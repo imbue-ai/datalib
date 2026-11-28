@@ -431,7 +431,8 @@ fn an_answer_says_how_many_rows_it_took() {
 /// A library's tree over the TNG fixture, a level at a time: the email
 /// source's top is its account, a place with places below it, and the
 /// account's places are its labels, with no thread or message among them,
-/// the same whether paged or read whole. A cursor it never gave is refused.
+/// the same whether paged or read whole; only Missions has labels below
+/// it. A cursor it never gave is refused.
 #[test]
 fn places_list_a_library_a_level_at_a_time() {
     let root = tempfile::tempdir().unwrap();
@@ -459,7 +460,8 @@ fn places_list_a_library_a_level_at_a_time() {
     assert_eq!(body["after"], serde_json::Value::Null, "{body}");
     for label in labels {
         assert_eq!(label["kind"], "Email Label", "{label}");
-        assert_eq!(label["places_below"], false, "{label}");
+        let nested = label["name"] == "Missions";
+        assert_eq!(label["places_below"], nested, "{label}");
     }
     let mut paged: Vec<serde_json::Value> = Vec::new();
     let mut path = format!("/places/{account}?limit=2");

@@ -248,9 +248,9 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM markdowns WHERE renderer_version IS NOT NULL AND kind <> ? AND markdown_uuid NOT IN ( SELECT scope_key FROM problems WHERE scope_kind = ? AND stage = ? AND reason IN (?…))"
+statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM markdowns WHERE renderer_version IS NOT NULL AND kind <> ? AND markdown_uuid NOT IN ( SELECT scope_key FROM problems WHERE scope_kind = ? AND stage = ? AND reason IN (?…)) UNION SELECT renderer_version FROM rendered_nodes"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Twice per render pass: which versions every document carries, so it reads every row of markdowns, which holds no text. The problems it leaves out are read once, as a set."
+why = "Twice per render pass: which versions every document and every node that owns itself carries, so it reads every row of markdowns and rendered_nodes, which hold no text. The problems it leaves out are read once, as a set."
 
 [[scan]]
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_id FROM emails WHERE thread_id IS NOT NULL ORDER BY thread_id LIMIT ?1"
@@ -598,6 +598,16 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per mailbox, few beside the documents."
 
 [[scan]]
+statement = "/* sql:email_render.list_mailbox_accounts */ SELECT id, account_id FROM mailboxes WHERE payload IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A render reads it whole on every pass, beside the mailboxes themselves: each mailbox's account, for the accounts and mailboxes it emits. One row per mailbox, few beside the documents."
+
+[[scan]]
+statement = "/* sql:pdf.list_path_ids */ SELECT id FROM pdf_paths"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A render reads every path to list the folders a PDF is in; the folders are emitted again only when a path changed. One row per file, read once a pass."
+
+[[scan]]
 statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM messages WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
@@ -883,9 +893,9 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_document_uuids */ SELECT markdown_uuid FROM markdowns"
+statement = "/* sql:etl.render.store.list_owners */ SELECT markdown_uuid FROM markdowns UNION ALL SELECT uuid FROM rendered_nodes"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
+why = "Reads every row by design: the statement has no WHERE. A sweep after a full walk compares every document and node the store holds with what the walk produced."
 
 [[scan]]
 statement = "/* sql:search_index.store.list_documents_of_dropped_sources */ SELECT markdown_uuid FROM search_documents WHERE source_id NOT IN (SELECT value FROM json_each(?))"
@@ -948,9 +958,9 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once per render pass: the render store's own problems by severity, a few rows beside the documents."
 
 [[scan]]
-statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, markdown_uuid FROM markdowns"
+statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, markdown_uuid FROM markdowns UNION ALL SELECT source_id, uuid AS markdown_uuid FROM rendered_nodes"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Reads every row by design: the statement has no WHERE."
+why = "Reads every row by design: the statement has no WHERE. Once a pass, every document and node the index holds, by source."
 
 [[scan]]
 statement = "/* sql:etl.time_series.list_sources */ SELECT source_id, store, commit_hash FROM time_series_sources ORDER BY source_id"

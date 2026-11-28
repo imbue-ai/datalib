@@ -344,6 +344,8 @@ pub struct RenderCtx<'a> {
     declare: DeclareSink<'a>,
     problems: ProblemsSink<'a>,
     consumed: Mutex<Option<String>>,
+    /// The render units [`Self::emit_containers`] declared this run.
+    containers: Mutex<HashSet<String>>,
 }
 
 impl<'a> RenderCtx<'a> {
@@ -379,6 +381,7 @@ impl<'a> RenderCtx<'a> {
                 cb: Mutex::new(on_problems),
             },
             consumed: Mutex::new(None),
+            containers: Mutex::new(HashSet::new()),
         }
     }
 
@@ -423,7 +426,15 @@ impl<'a> RenderCtx<'a> {
         self.end_render_unit(render_unit_key, RenderUnitEnd::Failed(why))
     }
 
+    /// A containers unit [`Self::emit_containers`] declared keeps that word:
+    /// it reads whole tables, so the driver's stale set names it, and a
+    /// renderer that declares every stale key it has no rows for as built
+    /// from nothing would otherwise keep containers that went.
     fn end_render_unit(&self, render_unit_key: &str, end: RenderUnitEnd<'_>) -> Result<()> {
+        let from_nothing = matches!(end, RenderUnitEnd::Read(inputs) if inputs.is_empty());
+        if from_nothing && self.containers.lock().unwrap().contains(render_unit_key) {
+            return Ok(());
+        }
         let mut cb = self.declare.cb.lock().unwrap();
         (cb)(render_unit_key, end)
     }
@@ -481,6 +492,10 @@ impl<'a> RenderCtx<'a> {
         }
         let inputs: Vec<Input> = unit.reads.iter().map(|t| Input::whole_table(*t)).collect();
         self.declare_render_unit(unit.render_unit_key, &inputs)?;
+        self.containers
+            .lock()
+            .unwrap()
+            .insert(unit.render_unit_key.to_string());
         Ok(true)
     }
 
@@ -557,5 +572,54 @@ impl<'a> RenderCtx<'a> {
 
     pub fn consumed_commit(&self) -> Option<String> {
         self.consumed.lock().unwrap().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A containers unit is declared by `emit_containers` with the tables it
+    /// reads; a renderer that later declares it built from nothing, as one
+    /// does every stale key it has no rows for, does not undo that, so the
+    /// containers a listing emptied of go rather than stay with a warning.
+    #[test]
+    fn a_containers_unit_keeps_the_word_emit_containers_gave() {
+        let progress = Progress::noop();
+        let ends: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+        let mut on_doc = |_: Emitted| Ok(());
+        let mut on_declare = |key: &str, end: RenderUnitEnd<'_>| {
+            let empty = matches!(end, RenderUnitEnd::Read(inputs) if inputs.is_empty());
+            ends.lock().unwrap().push((key.to_string(), empty));
+            Ok(())
+        };
+        let mut on_problems = |_: &ReadScope, _: &[ProblemRow]| Ok(());
+        let root = std::path::PathBuf::from("/nonexistent");
+        let ctx = RenderCtx::new(
+            "src",
+            &root,
+            "2364-01-01T00:00:00+00:00",
+            &progress,
+            None,
+            None,
+            None,
+            &mut on_doc,
+            &mut on_declare,
+            &mut on_problems,
+        );
+        let unit = Containers {
+            render_unit_key: "folders",
+            reads: &["paths"],
+            provider: Provider::Test,
+            source_label: "Test",
+            render_version: 1,
+        };
+        assert!(ctx.emit_containers(&unit, || Ok(Vec::new())).unwrap());
+        ctx.declare_empty(["folders", "doc-1"]).unwrap();
+        drop(ctx);
+        assert_eq!(
+            ends.into_inner().unwrap(),
+            [("folders".to_string(), false), ("doc-1".to_string(), true)]
+        );
     }
 }
