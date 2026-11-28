@@ -1,5 +1,6 @@
 /* The Dashboard's look, shared by the whole Dashboard card and by each
    of its sections shown as a card of its own (dashboardSections.ts). */
+@import "./tones.css";
 .dashboard {
   height: 100%;
   display: flex;
@@ -305,37 +306,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: currentColor;
-}
-.tone-ok {
-  color: var(--datalib-ok);
-}
-.tone-ok .dot {
-  background: var(--datalib-ok-dot);
-}
-.tone-run {
-  color: var(--datalib-accent);
-}
-.tone-wait {
-  color: var(--datalib-wait-fg);
-}
-.tone-wait .dot {
-  background: var(--datalib-wait-dot);
-}
-.tone-warn {
-  color: var(--datalib-warn-fg);
-}
-.tone-warn .dot {
-  background: var(--datalib-warn-dot);
-}
-.tone-error {
-  color: var(--datalib-error-fg);
-}
-.tone-muted {
-  color: var(--datalib-muted);
-}
-.tone-muted .dot {
-  background: var(--datalib-border);
+  background: var(--tone-dot, currentColor);
 }
 /* A section as a card of its own, in a Page: the Page draws the ground
    and the space below the last section; each panel the space above and
