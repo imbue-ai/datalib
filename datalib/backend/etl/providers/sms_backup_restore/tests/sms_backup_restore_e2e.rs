@@ -890,6 +890,10 @@ fn a_store_from_before_addrs_reads_its_export_once_more() -> Result<()> {
 /// prune would take every record only that file holds.
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
 fn a_backup_that_will_not_open_holds_deletions_back() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir()?;
@@ -938,12 +942,7 @@ fn a_backup_that_will_not_open_holds_deletions_back() -> Result<()> {
         let end = first + xml[first..].find("/>").expect("self-closing <sms>") + 2;
         fs::write(&sms, format!("{}{}", &xml[..first], &xml[end..]))?;
         set_mode(0o000)?;
-        if fs::read(&calls).is_ok() {
-            // Root reads through any mode; CI's container runs as root.
-            set_mode(0o644)?;
-            db.close().await;
-            return Ok(());
-        }
+        assert!(fs::read(&calls).is_err(), "this user reads a mode-000 file");
         let held = fetch_dir(&db, &input, &cache).await;
         set_mode(0o644)?;
         assert_eq!(held?.removed, 0);
