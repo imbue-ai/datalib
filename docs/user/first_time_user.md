@@ -709,7 +709,9 @@ The token is needed behind a reverse proxy too. Nothing a proxy adds to
 a request stands in for it.
 
 The server answers only to a request sent to `localhost`, a name under
-`.localhost`, `127.0.0.1` or `[::1]`, on any port; anything else gets a
+`.localhost`, `127.0.0.1`, `[::1]` or one of the names Imbue Studio
+serves it under (a name under `.personal-imbue.com`, and
+`studio.imbue.com`), on any port; anything else gets a
 `421` naming the host it was sent to. That stops a web page that points
 a DNS name of its own at your machine from reading what the server
 answers. To reach it by another name, through a reverse proxy that

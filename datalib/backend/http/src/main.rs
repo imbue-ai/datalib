@@ -18,7 +18,8 @@ pick a port). Every route needs the API token it writes to \
 `Authorization: Bearer <token>`; DATALIB_TOKEN pins it instead. The \
 guides <origin>/agent/config.md and <origin>/agent/cards.md need no token. \
 It answers only to a request sent to localhost, a name under .localhost, \
-127.0.0.1 or [::1]; DATALIB_ALLOWED_HOSTS adds the names a proxy or \
+127.0.0.1, [::1] or Imbue Studio's names (*.personal-imbue.com, \
+studio.imbue.com); DATALIB_ALLOWED_HOSTS adds the names a proxy or \
 another machine reaches it by (`datalib.lan *.proxy.example`).";
 
 const EXAMPLES: &[Example] = &[

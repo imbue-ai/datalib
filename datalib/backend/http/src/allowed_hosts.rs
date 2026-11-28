@@ -3,8 +3,8 @@
 //! server: it may read whatever the server answers without the token (the
 //! agent guides, the DACTAL page, `index.html`, every refusal's text). Its
 //! requests carry that name in `Host`, which a page cannot set, so the server
-//! answers only to a loopback name or one an operator lists in
-//! [`ALLOWED_HOSTS_ENV`], and refuses the rest before any route.
+//! answers only to a loopback name, one of Imbue Studio's, or one an operator
+//! lists in [`ALLOWED_HOSTS_ENV`], and refuses the rest before any route.
 
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -20,6 +20,10 @@ use std::sync::Arc;
 /// DNS name, `*.` and a DNS name for every name under it, an IPv4 address,
 /// or an IPv6 address in brackets. No port: every port of a name is allowed.
 pub const ALLOWED_HOSTS_ENV: &str = "DATALIB_ALLOWED_HOSTS";
+
+/// The names Imbue Studio serves the app under. Imbue holds both domains'
+/// DNS, so no stranger's page can point one of them at this machine.
+const IMBUE_STUDIO_HOSTS: [&str; 2] = ["*.personal-imbue.com", "studio.imbue.com"];
 
 /// The hosts an operator added. Cheap to clone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -52,12 +56,18 @@ impl AllowedHosts {
 
     fn admits(&self, host: &str) -> bool {
         is_loopback(host)
-            || self.0.iter().any(|name| match name.strip_prefix("*.") {
-                Some(parent) => host
-                    .strip_suffix(parent)
-                    .is_some_and(|sub| sub.len() > 1 && sub.ends_with('.')),
-                None => name == host,
-            })
+            || IMBUE_STUDIO_HOSTS.iter().any(|name| names(name, host))
+            || self.0.iter().any(|name| names(name, host))
+    }
+}
+
+/// `name` is `host`, or is `*.` and a name `host` is under.
+fn names(name: &str, host: &str) -> bool {
+    match name.strip_prefix("*.") {
+        Some(parent) => host
+            .strip_suffix(parent)
+            .is_some_and(|sub| sub.len() > 1 && sub.ends_with('.')),
+        None => name == host,
     }
 }
 
@@ -130,7 +140,8 @@ fn refusal(headers: &HeaderMap, uri: &Uri, allowed: &AllowedHosts) -> Option<Str
         Ok(Some(host)) if allowed.admits(&host) => None,
         Ok(Some(host)) => Some(format!(
             "this server answers only to localhost, a name under .localhost, 127.0.0.1, \
-             [::1], and the names in {ALLOWED_HOSTS_ENV}; this request was sent to {host:?}. \
+             [::1], Imbue Studio's names, and the names in {ALLOWED_HOSTS_ENV}; this request \
+             was sent to {host:?}. \
              To reach it by that name, start the server with {ALLOWED_HOSTS_ENV}={host}"
         )),
         Err(sent) => Some(format!(
@@ -188,6 +199,31 @@ mod tests {
             "[::1]:8731",
         ] {
             assert_eq!(sent_to(host, &none), None, "{host}");
+        }
+    }
+
+    /// Imbue Studio serves the app under its own names, and a launcher
+    /// that did not list them got a 421 for every request.
+    #[test]
+    fn imbue_studios_names_are_answered_with_nothing_set() {
+        let none = AllowedHosts::default();
+        for host in [
+            "thad.personal-imbue.com",
+            "a.b.personal-imbue.com:443",
+            "studio.imbue.com",
+            "STUDIO.IMBUE.COM:443",
+        ] {
+            assert_eq!(sent_to(host, &none), None, "{host}");
+        }
+        for host in [
+            "personal-imbue.com",
+            "xpersonal-imbue.com",
+            "personal-imbue.com.evil.example",
+            "imbue.com",
+            "other.imbue.com",
+            "studio.imbue.com.evil.example",
+        ] {
+            assert!(sent_to(host, &none).is_some(), "{host} was answered");
         }
     }
 
