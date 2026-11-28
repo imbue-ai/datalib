@@ -569,15 +569,17 @@ write the new one, and it clears a cursor table itself (`DELETE FROM
 sync_scope_state`) when the change alters what the cursor means. The
 test for a rung is always the same shape: build the store at
 `version - 1` by hand, open with the ladder, assert the rows —
-`app_store.rs`'s `a_store_from_before_the_utc_columns_is_migrated_on_open`
-is the template. A provider's `RawDb` takes its ladder as the third
+email's `ingest/listed.rs`
+`the_third_rung_carries_what_was_held_into_the_sidecar` is the
+template. A provider's `RawDb` takes its ladder as the third
 argument of `raw_db!` (email's `schema_raw::LADDER`); contacts, which
 opens by hand, passes it to `open_migrating`. The contacts app's store
 (`datalib_contacts::LADDER`) passes its own to `open_curated`: a rung
 there is how a change to the handle rules reaches the links a person
-made, and its test fails until one is added. The app stores' rungs
-(`core/src/app_store_migrate.rs`) are applied by `AppStore::open`
-itself rather than through `open_migrating`.
+made, and its test fails until one is added. The app stores
+`AppStore::open` opens (disk stats, remote media) have no ladder yet:
+it refuses one that records a schema version above 0, as it refuses one
+a newer build wrote.
 
 **The shared ladder.** A table every store holds rather than one an
 owner declares — `problems`, in every raw and render store — is

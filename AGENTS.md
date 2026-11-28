@@ -401,9 +401,9 @@ datalib/
                    datalib-http or datalib-pipeline.
     applets/       `datalib-applet`: the applet host, and `datalib-applet
                    search`, the search box with no server.
-    history/       a doltlite store's commit log; its one first-party dep
-                   is `pin`, so datalib-http can serve it without
-                   linking `etl`.
+    history/       a doltlite store's commit log; its first-party deps
+                   are `pin` and `sql`, so datalib-http can serve it
+                   without linking `etl`.
     http/          `datalib-http`: API server + sync loop + UI host +
                    applet gateway. Every route is behind a per-process
                    API token (src/auth.rs): read
@@ -610,7 +610,8 @@ a release ships the notices of everything it bundles:
 - **`scripts/third_party_notices.sh` assembles `licenses/`** for the
   tarball and the .app: the Rust crates, the UI bundle, curl-impersonate,
   DoltLite, emoji-data, latchkey-garmin, llama.cpp, Node, and the Gemma
-  notice.
+  notice. The .app adds Fluent Emoji's, for its icon
+  (`datalib/tauri/stage-runtime.sh`).
 - **The rest travel with what they cover.** The latchkey and modal npm
   trees in the runtime asset keep each package's own license
   (`modal/<version>/LICENSE` for modal itself), and NVIDIA's licenses

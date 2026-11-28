@@ -115,7 +115,12 @@ them, so re-fetch both from the release's tag when you bump.
 
 Steps:
 
-1. Find the new release: <https://github.com/dolthub/doltlite/releases>.
+1. Find the new release: <https://github.com/dolthub/doltlite/releases>,
+   the newest one published **at least 7 days ago**. Nothing bumps
+   doltlite for us, so this is the same wait Dependabot's `cooldown`
+   (`.github/dependabot.yml`) and `cargo-update.yml` keep for the
+   dependencies they bump ([`first_time_dev.md`](../../docs/dev/first_time_dev.md)
+   § "Version policy").
 2. You need **two** assets, at the same version:
    - `doltlite-amalgamation-X.Y.Z.zip` — the library (`doltlite.{c,h}`).
    - `doltlite-autoconf-X.Y.Z.tar.gz` — for its pre-generated `shell.c`

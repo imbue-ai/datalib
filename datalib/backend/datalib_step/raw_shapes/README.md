@@ -5,7 +5,7 @@ tables, indexes and migration-ladder heights — as one build creates it.
 `current.json` is this tree's. `<version>.json` is the shape a released
 build left in people's data roots.
 
-`migrate.rs`'s `every_recorded_raw_shape_migrates_to_this_build` builds a
+[`prepare.rs`](../src/prepare.rs)'s `every_recorded_raw_shape_migrates_to_this_build` builds a
 store from each recorded shape, puts one made-up row in every table, and
 migrates it the way a launch does (`dag/README.md` §"Upgrading a root").
 The row matters: an open rebuilds an empty table whatever shape it is
