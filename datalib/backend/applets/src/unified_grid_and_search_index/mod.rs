@@ -7,10 +7,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::{
-    body::Body,
     extract::{Path, Query, State},
-    http::{header, Response, StatusCode},
-    middleware::{self, Next},
+    http::StatusCode,
+    middleware,
     response::Json,
     routing::{get, post},
     Router,
@@ -229,45 +228,16 @@ pub fn serve(port: u16) -> Result<()> {
                 get(|| async { Json(serde_json::json!({"ok": true})) }),
             )
             .with_state(state)
-            .layer(middleware::from_fn_with_state(gate, require_gateway));
+            .layer(middleware::from_fn_with_state(
+                gate,
+                crate::gate::require_gateway,
+            ));
         tracing::info!(address = %bound, "listening");
         // There was nothing to write first, so binding is all this one
         // owes before the gateway may look.
         crate::print_port(bound.port());
         axum::serve(listener, app).await.context("serve")
     })
-}
-
-pub(crate) async fn require_gateway(
-    State(gate): State<Arc<crate::gate::Gate>>,
-    req: axum::extract::Request,
-    next: Next,
-) -> Response<Body> {
-    // Decided in its own block: a borrow of `req` alive across the
-    // `.await` below would make this future `!Send`.
-    let admitted = {
-        let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok());
-        gate.admits(header("host"), header(crate::gate::SECRET_HEADER))
-    };
-    if admitted {
-        let (mut resp, counted) = datalib_sql_work::counted(next.run(req)).await;
-        if let Some(c) = counted {
-            resp.headers_mut()
-                .insert(datalib_sql_work::ROWS_READ_HEADER, c.rows.into());
-            if let Ok(v) = datalib_sql_work::header_value(&c.statements).parse() {
-                resp.headers_mut()
-                    .insert(datalib_sql_work::SQL_WORK_HEADER, v);
-            }
-        }
-        return resp;
-    }
-    Response::builder()
-        .status(StatusCode::UNAUTHORIZED)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            r#"{"error":"this port answers only to the Datalib gateway"}"#,
-        ))
-        .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
 #[derive(Debug, Deserialize)]
