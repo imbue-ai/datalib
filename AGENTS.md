@@ -605,10 +605,26 @@ or slow in CI, count the opens first.
 
 The repo is MIT (`LICENSE`). Every dependency is gated by
 `datalib/backend/deny.toml`'s allow list (permissive licenses only), and
-a release ships the notices of everything it bundles — Rust crates, the
-UI bundle, DoltLite, curl-impersonate, Node — assembled by
-`scripts/third_party_notices.sh`. Two rules for code that is not a
-dependency:
+a release ships the notices of everything it bundles:
+
+- **`scripts/third_party_notices.sh` assembles `licenses/`** for the
+  tarball and the .app: the Rust crates, the UI bundle, curl-impersonate,
+  DoltLite, emoji-data, latchkey-garmin, llama.cpp, Node, and the Gemma
+  notice.
+- **The rest travel with what they cover.** The latchkey and modal npm
+  trees in the runtime asset keep each package's own license
+  (`modal/<version>/LICENSE` for modal itself), and NVIDIA's licenses
+  and our CUDA notice are inside the CUDA module's and cuBLAS's archives.
+
+**The one thing shipped that is not under a permissive license is the
+embedding model**, Google's EmbeddingGemma, under the [Gemma Terms of
+Use](https://gemma.ai/resources/terms/) and their use restrictions. The
+binaries fetch it from HuggingFace on first use, and the docker image
+carries it. Those terms require every copy passed on to come with a
+`NOTICE` file; ours is `third-party/embedding_models/NOTICE`, which goes
+beside the model in the image and into `licenses/gemma/`.
+
+Two rules for code that is not a dependency:
 
 - **Nothing copyleft gets vendored or ported**, however small. A GPL or
   AGPL project may be a test oracle or a source of facts about a wire
