@@ -323,8 +323,9 @@ document that names it (`grid_index/nodes.rs`). Every reader reads
 
 What a source emits is its own to say, and the choice follows what a
 person sees upstream. Email lists every account and mailbox, an empty
-one too, as a mail client does, and Lightroom every folder, keyword (but
-a person's) and collection (but a smart one) its catalog lists. PDF,
+one too, as a mail client does, and Lightroom every folder, keyword,
+person and collection its catalog lists, a smart collection among them
+holding nothing, since its catalog keeps its rules and not its members. PDF,
 Google Drive and Notion list only the folders, databases and pages their
 documents are in, at any depth: a PDF source mirrors the PDFs under a
 root, not every directory beside them, Drive keeps a folder deleted

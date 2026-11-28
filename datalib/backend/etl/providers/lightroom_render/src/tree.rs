@@ -9,8 +9,12 @@
 //!
 //! Every container is emitted once, from the catalog's own tables, as the
 //! Library panel lists it: an empty folder, a keyword no photo has and an
-//! empty collection too ([`containers`]). A photo's document carries its
-//! own node alone ([`of`]).
+//! empty collection too ([`containers`]). A person keyword names a person
+//! rather than a subject, so it is a place under the catalog's People, and
+//! a photo of that person is filed under it, as Lightroom's People view
+//! shows. A smart collection sits among the collections and holds nothing
+//! here: the catalog keeps its rules, not its members. A photo's document
+//! carries its own node alone ([`of`]).
 
 use std::collections::BTreeMap;
 
@@ -84,6 +88,7 @@ const KIND_FOLDER: &str = "folder";
 pub enum Section {
     Folders,
     Keywords,
+    People,
     Collections,
 }
 
@@ -92,6 +97,7 @@ impl Section {
         match self {
             Section::Folders => "folders",
             Section::Keywords => "keywords",
+            Section::People => "people",
             Section::Collections => "collections",
         }
     }
@@ -100,6 +106,7 @@ impl Section {
         match self {
             Section::Folders => "Folders",
             Section::Keywords => "Keywords",
+            Section::People => "People",
             Section::Collections => "Collections",
         }
     }
@@ -226,9 +233,30 @@ fn filed_chain(
     at
 }
 
-/// Every container of the catalog, once: the catalog, its three sections,
-/// each root folder and folder, each keyword that is no person and each
-/// collection and set, with or without a photo in it.
+/// A person keyword, a place directly under the catalog's People.
+fn person(nodes: &mut Nodes, source_id: &str, top: &Top, id: i64, name: &str) -> String {
+    let at = top.section(nodes, source_id, Section::People);
+    let node = DataNodeRow::new(
+        "",
+        filed_uuid(source_id, KEYWORD_TABLE, id),
+        source_id,
+        KIND_PERSON,
+    )
+    .named(Some(name.to_string()))
+    .upstream(KEYWORD_TABLE, id.to_string(), None)
+    .place();
+    let uuid = node.uuid.clone();
+    nodes.put(node, &at);
+    uuid
+}
+
+const KEYWORD_TABLE: &str = "AgLibraryKeyword";
+const KIND_PERSON: &str = "Lightroom person";
+const KIND_SMART_COLLECTION: &str = "Lightroom smart collection";
+
+/// Every container of the catalog, once: the catalog, its four sections,
+/// each root folder and folder, each keyword, each person and each
+/// collection and set, smart ones too, with or without a photo in it.
 pub fn containers(
     source_id: &str,
     containers: &Containers,
@@ -237,7 +265,7 @@ pub fn containers(
     let mut nodes = Nodes::default();
     let top = Top::new(&mut nodes, source_id, catalog_name);
     let in_folders = top.section(&mut nodes, source_id, Section::Folders);
-    for s in [Section::Keywords, Section::Collections] {
+    for s in [Section::Keywords, Section::People, Section::Collections] {
         top.section(&mut nodes, source_id, s);
     }
     let by_path: BTreeMap<(i64, &str), &str> = containers
@@ -267,17 +295,27 @@ pub fn containers(
         }
     }
     for (id, keyword) in &containers.keywords {
-        if keyword.person || keyword.name.is_none() {
+        let Some(name) = &keyword.name else {
             continue;
+        };
+        if keyword.person {
+            person(&mut nodes, source_id, &top, *id, name);
+        } else {
+            let path = containers.keyword_path(*id);
+            filed_chain(&mut nodes, source_id, &top, KEYWORD_TABLE, &path);
         }
-        let path = containers.keyword_path(*id);
-        filed_chain(&mut nodes, source_id, &top, "AgLibraryKeyword", &path);
     }
     for (table, tree) in &containers.collections {
-        for id in tree.keys() {
+        for (id, collection) in tree {
             let path = containers.collection_path(table, *id);
-            if !path.is_empty() {
-                filed_chain(&mut nodes, source_id, &top, table, &path);
+            if path.is_empty() {
+                continue;
+            }
+            filed_chain(&mut nodes, source_id, &top, table, &path);
+            if collection.smart {
+                if let Some(node) = nodes.0.get_mut(&filed_uuid(source_id, table, *id)) {
+                    node.kind = KIND_SMART_COLLECTION.to_string();
+                }
             }
         }
     }
@@ -313,12 +351,19 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
         .upstream(crate::photo::ENTITY_KIND, image.id_global.clone(), None)
         .read_together()
         .under(&photo);
-    let mut filings = Vec::with_capacity(image.filed.len());
+    let mut filings = Vec::with_capacity(image.filed.len() + image.pictured.len());
     for f in &image.filed {
         let at = filed_chain(&mut nodes, source_id, &top, f.table, &f.path);
         if let Some(under) = &at.parent_uuid {
             filings.push(FilingRow::new(md, md, under));
         }
+    }
+    for id in &image.pictured {
+        filings.push(FilingRow::new(
+            md,
+            md,
+            filed_uuid(source_id, KEYWORD_TABLE, *id),
+        ));
     }
     Tree {
         own,
@@ -347,6 +392,7 @@ mod tests {
         let collection = |name: &str, parent: Option<i64>| Collection {
             name: Some(name.to_string()),
             parent,
+            smart: false,
         };
         Containers {
             roots: vec![RootFolder {
@@ -379,6 +425,13 @@ mod tests {
                     (10, collection("Away missions", None)),
                     (11, collection("Shore leave", Some(10))),
                     (12, collection("Risa", Some(10))),
+                    (
+                        13,
+                        Collection {
+                            smart: true,
+                            ..collection("Five stars", Some(10))
+                        },
+                    ),
                 ]),
             )],
         }
@@ -386,8 +439,9 @@ mod tests {
 
     /// Every container the catalog lists is a node, a photo in it or not:
     /// the empty Holodeck folder, the Starbase keyword no photo has, the
-    /// empty Shore leave collection. A folder level with no row of its own
-    /// (Enterprise) is keyed by its path; a person keyword is no container.
+    /// empty Shore leave collection, the Five stars smart collection. A
+    /// folder level with no row of its own (Enterprise) is keyed by its
+    /// path; a person keyword is a person, under People.
     #[test]
     fn every_container_the_catalog_lists_is_a_node() {
         let nodes = containers("lr", &catalog(), Some("Enterprise-D"));
@@ -427,9 +481,16 @@ mod tests {
                 row("Lightroom keyword", "Places", Some("Keywords")),
                 row("Lightroom keyword", "Risa", Some("Places")),
                 row("Lightroom keyword", "Starbase", Some("Places")),
+                row("Lightroom person", "Jean-Luc Picard", Some("People")),
                 row("Lightroom section", "Collections", Some("Enterprise-D")),
                 row("Lightroom section", "Folders", Some("Enterprise-D")),
                 row("Lightroom section", "Keywords", Some("Enterprise-D")),
+                row("Lightroom section", "People", Some("Enterprise-D")),
+                row(
+                    "Lightroom smart collection",
+                    "Five stars",
+                    Some("Away missions")
+                ),
             ]
         );
         assert!(nodes.iter().all(|n| n.is_place && !n.read_together));
@@ -446,7 +507,8 @@ mod tests {
 
     /// A photo's document carries its own node alone, and every container
     /// it sits in or is filed under is one [`containers`] lists, under the
-    /// same uuid: in its folder, and filed under its keyword and collection.
+    /// same uuid: in its folder, and filed under its keyword, its
+    /// collection and the person in it.
     #[test]
     fn a_photo_points_at_the_containers_the_catalog_lists() {
         let image = ImageRow {
@@ -465,6 +527,7 @@ mod tests {
                     path: vec![(10, "Away missions".into()), (12, "Risa".into())],
                 },
             ],
+            pictured: vec![4],
             ..ImageRow::default()
         };
         let t = of("lr", &image, Some("Enterprise-D"));
@@ -479,14 +542,15 @@ mod tests {
         let unders: Vec<&str> = t.filings.iter().map(|f| f.under_uuid.as_str()).collect();
         let kw = filed_uuid("lr", "AgLibraryKeyword", 2);
         let col = filed_uuid("lr", "AgLibraryCollection", 12);
-        assert_eq!(unders, [kw.as_str(), col.as_str()]);
+        let picard = filed_uuid("lr", "AgLibraryKeyword", 4);
+        assert_eq!(unders, [kw.as_str(), col.as_str(), picard.as_str()]);
         assert!(t.filings.iter().all(|f| f.owner_uuid == photo));
 
         let listed: Vec<String> = containers("lr", &catalog(), Some("Enterprise-D"))
             .into_iter()
             .map(|n| n.uuid)
             .collect();
-        for uuid in [&bridge, &kw, &col] {
+        for uuid in [&bridge, &kw, &col, &picard] {
             assert!(listed.contains(uuid), "{uuid} is a listed container");
         }
     }

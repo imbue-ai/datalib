@@ -156,6 +156,9 @@ pub struct ImageRow {
     pub creator: Option<String>,
     pub keywords: Vec<Vec<String>>,
     pub people: Vec<Person>,
+    /// The person keywords of the people in it, by `id_local`, each once:
+    /// what it is filed under in the catalog's People.
+    pub pictured: Vec<i64>,
     /// Each collection it is in, as its path from the top: the sets
     /// above it, then its own name.
     pub albums: Vec<Vec<String>>,
@@ -567,12 +570,11 @@ async fn load_keywords(
             let Some(image) = images.get_mut(&r.get::<i64, _>("image")) else {
                 continue;
             };
-            let Some(name) = tree
-                .get(&r.get::<i64, _>("tag"))
-                .and_then(|k| k.name.clone())
-            else {
+            let tag: i64 = r.get("tag");
+            let Some(name) = tree.get(&tag).and_then(|k| k.name.clone()) else {
                 continue;
             };
+            image.pictured.push(tag);
             let corners: [Option<f64>; 4] = [
                 r.get("left_"),
                 r.get("top"),
@@ -611,6 +613,7 @@ async fn load_keywords(
         };
         match (&keyword.name, keyword.person) {
             (Some(name), true) => {
+                image.pictured.push(tag);
                 if !image.people.iter().any(|p| &p.name == name) {
                     image.people.push(Person {
                         name: name.clone(),
@@ -634,6 +637,8 @@ async fn load_keywords(
     for image in images.values_mut() {
         image.keywords.sort();
         image.keywords.dedup();
+        image.pictured.sort_unstable();
+        image.pictured.dedup();
     }
     Ok(())
 }
@@ -666,14 +671,15 @@ const QUICK_COLLECTION: &str = "quick collection";
 pub struct Collection {
     pub name: Option<String>,
     pub parent: Option<i64>,
+    /// A saved search: the catalog keeps its rules and no members.
+    pub smart: bool,
 }
 
-/// What a smart collection's `creationId` names it: a saved search, which
-/// holds no members, so it is no container.
+/// What a smart collection's `creationId` names it.
 const SMART_COLLECTION: &str = "com.adobe.ag.library.smart_collection";
 
 /// Every collection and set of one table but the system ones (the quick
-/// collection excepted) and the smart ones.
+/// collection excepted).
 async fn load_collection_tree(
     pool: &SqlitePool,
     tables: CollectionTables,
@@ -702,9 +708,7 @@ async fn load_collection_tree(
     .with_context(|| format!("read {}", tables.collections))?
     .into_iter()
     .filter_map(|r| {
-        if r.get::<Option<String>, _>("creation").as_deref() == Some(SMART_COLLECTION) {
-            return None;
-        }
+        let smart = r.get::<Option<String>, _>("creation").as_deref() == Some(SMART_COLLECTION);
         let name = non_empty(r.get("name"));
         let name = if r.get::<f64, _>("system") == 0.0 {
             name
@@ -718,6 +722,7 @@ async fn load_collection_tree(
             Collection {
                 name,
                 parent: r.get("parent"),
+                smart,
             },
         ))
     })
@@ -750,7 +755,7 @@ async fn load_albums(
     .with_context(|| format!("read {}", tables.members))?;
     for r in rows {
         let collection: i64 = r.get("collection");
-        if !tree.contains_key(&collection) {
+        if !tree.get(&collection).is_some_and(|c| !c.smart) {
             continue;
         }
         let path = path(collection);
@@ -908,9 +913,10 @@ mod tests {
         listed.sort();
         assert_eq!(
             listed,
-            [1, 2, 3],
-            "a smart collection is a search, and a system one but the quick collection is hidden"
+            [1, 2, 3, 4],
+            "a system collection but the quick collection is hidden"
         );
+        assert!(library[&4].smart && !library[&2].smart);
         load_albums(&pool, &mut images, COLLECTIONS, &library)
             .await
             .unwrap();

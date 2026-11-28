@@ -911,13 +911,15 @@ itself, live ([The previews](#the-previews)).
 
 A photo sits in its folder, under its root folder and the catalog's
 Folders section, and is filed under each keyword and collection it has,
-each under the Keywords or Collections section (`src/tree.rs`). Every
-container is emitted once, from the catalog's own tables, as the Library
-panel lists it: the catalog and its three sections, each root folder and
-folder, each keyword but a person's (which names a person rather than
-filing photos), and each collection and set but a smart one (a saved
-search, which holds no members) — an empty one too. A photo's document
-carries its own node alone.
+each under the Keywords or Collections section, and under each person in
+it, under the People section (`src/tree.rs`). Every container is emitted
+once, from the catalog's own tables, as the Library panel lists it: the
+catalog and its four sections, each root folder and folder, each keyword,
+each person keyword (a place under People rather than Keywords, as
+Lightroom's People view shows them), and each collection and set — an
+empty one too. A smart collection sits among them and holds nothing: the
+catalog keeps its rules (`AgLibraryCollectionContent`), not its members.
+A photo's document carries its own node alone.
 
 A photo's keywords are `keyword:` terms, the people tagged on its faces
 or by person keywords `pictured:` terms (which `with:` reads too), its
@@ -928,8 +930,9 @@ collection, which is the one `systemOnly` collection read, and saved
 books, slideshows, prints and web galleries) and
 `AgLibraryPublishedCollection` (each publish service's collections),
 each with its `…Image` table of members. A smart collection has no
-member rows (its rules are in `AgLibraryCollectionContent`), so it is
-not one. Keywords, people and collections are `label:` terms as well.
+member rows (its rules are in `AgLibraryCollectionContent`), so no photo
+is a `collection:` member of one. Keywords, people and collections are
+`label:` terms as well.
 
 ### Where a photo's facts are
 

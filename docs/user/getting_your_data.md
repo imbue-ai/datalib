@@ -3011,9 +3011,10 @@ then mirrors the catalog on top.
   Datalib's implementation: all photos are one render unit over 25 whole
   tables, so a sync that changed any of them redoes the whole grid.
   Nothing changes it.
-- **A smart collection is not a collection on the photo.** Cause: the
-  file format: a smart collection is stored as rules, with no member
-  rows. Nothing changes it.
+- **A smart collection holds no photos.** It is in the Library tree among
+  the collections, empty, and is not a collection on the photo. Cause:
+  the file format: a smart collection is stored as rules, with no member
+  rows, and Datalib does not evaluate them.
 - **Tables Lightroom declares no key for diff by position.** Two stack
   tables (`AgLibraryCollectionStackData`, `AgLibraryFolderStackData` in
   the measured catalogs) have no key and no unique index, so a row added

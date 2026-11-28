@@ -27,7 +27,9 @@ use crate::xmp::{self, XmpFields};
 /// v7: a folder is keyed by its catalog id, which a rename or a move
 ///     inside Lightroom keeps, not by its path.
 /// v8: every container is emitted once from the catalog's tables, empty
-///     ones too, and a photo's document carries its own node alone.
+///     ones too, a person keyword under People and a smart collection
+///     among the collections; a photo is filed under each person in it,
+///     and its document carries its own node alone.
 pub const RENDER_VERSION: u32 = 8;
 
 pub const SOURCE_LABEL: &str = "Lightroom";
