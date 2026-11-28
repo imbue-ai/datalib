@@ -10,7 +10,8 @@
 //! compare shapes with. What each function writes is its own business:
 //! the runner reads only the exit status and the outcome line.
 
-use std::path::Path;
+use std::fs::FileType;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::raw_layout::entities_db;
@@ -26,6 +27,7 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
         return prepare_raw_store(env, &tree, emitter).await;
     }
     remove_cache_tags(env, data_root, &tree)?;
+    delete_leftovers(env, data_root, &tree);
     if env.function == Function::EmbeddingMap {
         return prepare_embedding_map(env, data_root, emitter);
     }
@@ -82,6 +84,187 @@ fn remove_cache_tags(env: &StepEnv, data_root: &Path, tree: &Path) -> Result<()>
             .with_context(|| format!("remove the cache tag in {}", dir.display()))?;
     }
     Ok(())
+}
+
+/// What earlier builds wrote into a step's tree and nothing reads now,
+/// each named by its place in one of their layouts; anything else stays.
+#[derive(Debug, Default)]
+struct Leftovers {
+    files: Vec<PathBuf>,
+    /// Deleted with everything in them.
+    folders: Vec<PathBuf>,
+    /// Deleted when nothing is left in them, in this order.
+    emptied: Vec<PathBuf>,
+}
+
+/// The grid index's files before it was plain SQLite in `db.sqlite`: the
+/// doltlite store it was, with its locks, and the search terms file it
+/// now holds. Relative to the index step's tree.
+const RETIRED_GRID_FILES: &[&str] = &[
+    "db.doltlite_db",
+    "db.doltlite_db.lock",
+    ".db.doltlite_db-lock",
+    "search_terms.sqlite",
+    "search_terms.sqlite-wal",
+    "search_terms.sqlite-shm",
+];
+/// The search index's own file, before its tables moved into the grid
+/// index's; relative to the index's `search_index/`.
+const RETIRED_SEARCH_FILES: &[&str] = &["index.sqlite", "index.sqlite-wal", "index.sqlite-shm"];
+/// The retired `qmd_aggregator` step's tree, under the index's group.
+const RETIRED_QMD_DIR: &str = "qmd_aggregator";
+
+/// Deletes the [`Leftovers`] of this step's function. A library already
+/// clean costs a listing of the tree. Says how many entries went and how
+/// many bytes they held.
+fn delete_leftovers(env: &StepEnv, data_root: &Path, tree: &Path) -> (usize, u64) {
+    let found = match env.function {
+        Function::RenderMarkdown => render_leftovers(tree),
+        Function::UnifiedGridAndSearchIndex => index_leftovers(data_root),
+        _ => return (0, 0),
+    };
+    let (entries, bytes) = delete(&found);
+    if entries > 0 {
+        tracing::info!(
+            step = %env.step,
+            entries,
+            bytes,
+            "prepare: deleted files earlier builds left, which nothing reads"
+        );
+    }
+    (entries, bytes)
+}
+
+/// A render tree before the render store was a document's one copy: a
+/// `.md` per document in a folder named for the last two hex digits of
+/// its id, the same under `unindexed/` (and in `unindexed/` itself), a
+/// `blobs/` folder beside them, and `blobs/` and `plots/` at the top.
+fn render_leftovers(tree: &Path) -> Leftovers {
+    let mut found = Leftovers::default();
+    for (name, kind, path) in entries(tree) {
+        if !kind.is_dir() {
+            continue;
+        }
+        match name.as_str() {
+            "blobs" | "plots" => found.folders.push(path),
+            datalib_core::layout::UNINDEXED_DIR => page_folder(path, true, &mut found),
+            shard if is_shard(shard) => page_folder(path, false, &mut found),
+            _ => {}
+        }
+    }
+    found
+}
+
+fn page_folder(dir: PathBuf, holds_shards: bool, found: &mut Leftovers) {
+    for (name, kind, path) in entries(&dir) {
+        if kind.is_file() && name.ends_with(".md") {
+            found.files.push(path);
+        } else if kind.is_dir() && name == "blobs" {
+            found.folders.push(path);
+        } else if kind.is_dir() && holds_shards && is_shard(&name) {
+            page_folder(path, false, found);
+        }
+    }
+    found.emptied.push(dir);
+}
+
+fn is_shard(name: &str) -> bool {
+    name.len() == 2 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The index's group before the grid index was plain SQLite and the
+/// search index lived in its file.
+fn index_leftovers(data_root: &Path) -> Leftovers {
+    use datalib_core::layout::{
+        index_step_dir, unified_grid_and_search_index_dir, SEARCH_INDEX_DIR,
+    };
+    let group = unified_grid_and_search_index_dir(data_root);
+    let step = index_step_dir(data_root);
+    let search = group.join(SEARCH_INDEX_DIR);
+    let is = |path: &Path, want: fn(&FileType) -> bool| {
+        std::fs::symlink_metadata(path).is_ok_and(|m| want(&m.file_type()))
+    };
+    let files = RETIRED_GRID_FILES
+        .iter()
+        .map(|name| step.join(name))
+        .chain(RETIRED_SEARCH_FILES.iter().map(|name| search.join(name)))
+        .filter(|path| is(path, FileType::is_file))
+        .collect();
+    let qmd = group.join(RETIRED_QMD_DIR);
+    let folders = if is(&qmd, FileType::is_dir) {
+        vec![qmd]
+    } else {
+        Vec::new()
+    };
+    Leftovers {
+        files,
+        folders,
+        emptied: Vec::new(),
+    }
+}
+
+/// `dir`'s entries, symlinks as themselves. None where it is missing.
+fn entries(dir: &Path) -> Vec<(String, FileType, PathBuf)> {
+    let listing = match std::fs::read_dir(dir) {
+        Ok(listing) => listing,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            tracing::warn!(path = %dir.display(), error = %e, "prepare: could not list a folder");
+            return Vec::new();
+        }
+    };
+    listing
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            Some((name, entry.file_type().ok()?, entry.path()))
+        })
+        .collect()
+}
+
+/// How many entries `path` is, itself included, and the bytes of the
+/// files in it, following no symlink.
+fn measure(path: &Path) -> (usize, u64) {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return (0, 0);
+    };
+    if !meta.is_dir() {
+        return (1, if meta.is_file() { meta.len() } else { 0 });
+    }
+    entries(path)
+        .iter()
+        .map(|(_, _, child)| measure(child))
+        .fold((1, 0), |(n, b), (cn, cb)| (n + cn, b + cb))
+}
+
+fn delete(found: &Leftovers) -> (usize, u64) {
+    let (mut entries, mut bytes) = (0, 0);
+    let mut gone = |path: &Path, done: std::io::Result<()>, size: (usize, u64)| match done {
+        Ok(()) => {
+            entries += size.0;
+            bytes += size.1;
+        }
+        Err(e) => tracing::warn!(
+            path = %path.display(),
+            error = %e,
+            "prepare: could not delete a file an earlier build left"
+        ),
+    };
+    for path in &found.files {
+        let size = measure(path);
+        gone(path, std::fs::remove_file(path), size);
+    }
+    for path in &found.folders {
+        let size = measure(path);
+        gone(path, std::fs::remove_dir_all(path), size);
+    }
+    for path in &found.emptied {
+        // A folder still holding something not on the list stays.
+        if std::fs::remove_dir(path).is_ok() {
+            entries += 1;
+        }
+    }
+    (entries, bytes)
 }
 
 /// The one thing of the inference cache's shape prepare moves itself: its
@@ -1454,6 +1637,163 @@ mod tests {
                 "{dir} is still tagged"
             );
         }
+    }
+
+    fn touch(root: &Path, rel: &str, bytes: usize) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![b'x'; bytes]).unwrap();
+    }
+
+    /// Every path under `root`, folders included, relative and sorted,
+    /// following no symlink.
+    fn listing(root: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                out.push(
+                    path.strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+                if entry.file_type().unwrap().is_dir() {
+                    pending.push(path);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// A render tree an upgrade from a November build left: the `.md`
+    /// copies in their shard folders and under `unindexed/`, the
+    /// `blobs/` and `plots/` pages. They go; the store, its lock, and
+    /// everything not in one of those layouts stay, and so does what a
+    /// symlink in them points at. A second prepare finds nothing.
+    #[test]
+    fn a_render_tree_loses_the_markdown_files_earlier_builds_wrote() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        touch(outside.path(), "photo.png", 5);
+        let tree = root.path().join("mail/render_markdown");
+        for kept in [
+            "indexed_markdown.doltlite_db",
+            "indexed_markdown.doltlite_db.lock",
+            "notes.md",
+            "md-1/all.md",
+            "5g/a.md",
+            "AB/a.md",
+        ] {
+            touch(&tree, kept, 1);
+        }
+        for old in [
+            "55/00000000-0000-85ee-bff7-b3a1f5972355.md",
+            "55/00000000-0000-85ee-bff7-b3a1f5972455.md",
+            "55/blobs/photo-1.png",
+            "ff/00000000-0000-85ee-bff7-b3a1f59723ff.md",
+            "unindexed/0a/00000000-0000-85ee-bff7-b3a1f597230a.md",
+            "unindexed/00000000-0000-85ee-bff7-b3a1f5972300.md",
+            "blobs/photo-2.png",
+            "plots/pm25.html",
+        ] {
+            touch(&tree, old, 10);
+        }
+        std::os::unix::fs::symlink(outside.path(), tree.join("blobs/linked")).unwrap();
+        std::fs::create_dir_all(tree.join("0c")).unwrap();
+        let env = env_of("mail/render_markdown", Function::RenderMarkdown);
+
+        let (entries, bytes) = delete_leftovers(&env, root.path(), &tree);
+        assert_eq!(
+            listing(&tree),
+            [
+                "5g",
+                "5g/a.md",
+                "AB",
+                "AB/a.md",
+                "indexed_markdown.doltlite_db",
+                "indexed_markdown.doltlite_db.lock",
+                "md-1",
+                "md-1/all.md",
+                "notes.md",
+            ]
+        );
+        assert!(outside.path().join("photo.png").exists());
+        // Five `.md` files; 55/blobs, blobs and plots with the three
+        // pictures and the link in them; and the folders 55, ff, 0a, 0c and
+        // unindexed, left empty. Eight files of ten bytes.
+        assert_eq!((entries, bytes), (5 + 7 + 5, 80));
+        assert_eq!(delete_leftovers(&env, root.path(), &tree), (0, 0));
+    }
+
+    /// A file an earlier build did not write as a document, in a shard
+    /// folder, stays, and so does its folder.
+    #[test]
+    fn a_shard_folder_keeps_a_file_that_is_not_markdown() {
+        let root = tempfile::tempdir().unwrap();
+        let tree = root.path().join("mail/render_markdown");
+        touch(&tree, "55/00000000-0000-85ee-bff7-b3a1f5972355.md", 10);
+        touch(&tree, "55/kept.json", 1);
+        let env = env_of("mail/render_markdown", Function::RenderMarkdown);
+        assert_eq!(delete_leftovers(&env, root.path(), &tree), (1, 10));
+        assert_eq!(listing(&tree), ["55", "55/kept.json"]);
+    }
+
+    /// The index's group as a build before the grid index was plain SQLite
+    /// left it: the doltlite store and its locks, the search terms file,
+    /// the search index's own file, and the retired aggregator's tree with
+    /// its link to the shared models. They go; the index, the cache and
+    /// the models stay. A second prepare finds nothing.
+    #[test]
+    fn the_index_loses_the_files_earlier_builds_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let models = tempfile::tempdir().unwrap();
+        touch(models.path(), "m.gguf", 7);
+        let group = root.path().join("unified_grid_and_search_index");
+        let tree = group.join("unified_grid_and_search_index");
+        for kept in [
+            "unified_grid_and_search_index/db.sqlite",
+            "unified_grid_and_search_index/db.sqlite-wal",
+            "search_index/inference_cache.sqlite",
+        ] {
+            touch(&group, kept, 1);
+        }
+        for old in [
+            "unified_grid_and_search_index/db.doltlite_db",
+            "unified_grid_and_search_index/db.doltlite_db.lock",
+            "unified_grid_and_search_index/.db.doltlite_db-lock",
+            "unified_grid_and_search_index/search_terms.sqlite",
+            "unified_grid_and_search_index/search_terms.sqlite-wal",
+            "search_index/index.sqlite",
+            "qmd_aggregator/qmd/index.sqlite",
+        ] {
+            touch(&group, old, 10);
+        }
+        std::os::unix::fs::symlink(models.path(), group.join("qmd_aggregator/models")).unwrap();
+        let env = env_of(
+            "unified_grid_and_search_index/unified_grid_and_search_index",
+            Function::UnifiedGridAndSearchIndex,
+        );
+
+        let (entries, bytes) = delete_leftovers(&env, root.path(), &tree);
+        assert_eq!(
+            listing(&group),
+            [
+                "search_index",
+                "search_index/inference_cache.sqlite",
+                "unified_grid_and_search_index",
+                "unified_grid_and_search_index/db.sqlite",
+                "unified_grid_and_search_index/db.sqlite-wal",
+            ]
+        );
+        assert!(models.path().join("m.gguf").exists());
+        // Six files, and the aggregator's two folders with its index and
+        // the link. Seven files of ten bytes.
+        assert_eq!((entries, bytes), (6 + 4, 70));
+        assert_eq!(delete_leftovers(&env, root.path(), &tree), (0, 0));
     }
 
     /// A source that has never downloaded gets no store from a prepare:
