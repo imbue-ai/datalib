@@ -366,7 +366,10 @@ rust_test(
 rust_test(
     name = "launch_url_test",
     size = "small",
-    srcs = ["tests/launch_url.rs"],
+    srcs = [
+        "tests/launch_url.rs",
+        "tests/server/mod.rs",
+    ],
     crate_root = "tests/launch_url.rs",
     data = [
         ":datalib_http_bin",
