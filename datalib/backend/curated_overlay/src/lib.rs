@@ -379,7 +379,10 @@ fn mutes_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<Strin
         );
     }
     let counts = rt
-        .block_on(datalib_problem_mutes::counts(data_root))
+        .block_on(datalib_problem_mutes::counts(
+            data_root,
+            &Default::default(),
+        ))
         .expect("count the problems as the Manage rows do")
         .expect("counts");
     let muted_in_counts: i64 = counts

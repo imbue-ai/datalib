@@ -797,7 +797,7 @@ mod tests {
 
         let s = super::super::tests::index_over(root).await;
         let download = counter_of("riker", CountedBy::Download);
-        let counts = datalib_problem_mutes::counts(root)
+        let counts = datalib_problem_mutes::counts(root, &Default::default())
             .await
             .unwrap()
             .expect("counted");
@@ -1019,7 +1019,7 @@ mod tests {
         .await
         .unwrap();
 
-        let counts = datalib_problem_mutes::counts(tmp.path())
+        let counts = datalib_problem_mutes::counts(tmp.path(), &Default::default())
             .await
             .unwrap()
             .expect("the index is there");

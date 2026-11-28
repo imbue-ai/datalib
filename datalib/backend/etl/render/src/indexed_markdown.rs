@@ -2011,7 +2011,8 @@ impl IndexedMarkdownStore {
     }
 
     /// Counts by severity of the problems render itself found, over the
-    /// whole store: what the step reports at its end. The fetch-stage
+    /// whole store: what the step reports at each checkpoint and at its
+    /// end. The fetch-stage
     /// rows are the download's, copied here so the index can link them
     /// to a document; the download's own row counts them. A severity
     /// this build cannot name is an error — the store was written by a

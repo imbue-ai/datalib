@@ -1449,8 +1449,14 @@ pub async fn dag_snapshot(
         &datalib_runs::latest_metric(root, datalib_problems::METRIC).await?,
         &datalib_runs::latest_metric(root, datalib_metrics::FAILED_PROCESSES).await?,
     );
-    // Read-only, from the index and the mutes store (problem_mutes/README.md).
-    let problem_rows = datalib_problem_mutes::counts(root)
+    // Read-only, from every step's stores and the mutes store; a running
+    // step's own stores are not opened (problem_mutes/README.md).
+    let writing = manage::writing(
+        &state.steps,
+        run.as_ref().map(|r| r.run_id.as_str()),
+        &problems,
+    );
+    let problem_rows = datalib_problem_mutes::counts(root, &writing)
         .await
         .unwrap_or_else(|e| {
             tracing::warn!("could not count the problems in the index, so none are drawn: {e:#}");
