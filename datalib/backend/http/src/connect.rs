@@ -622,17 +622,7 @@ fn set_args(
     credential: &PastedCredential,
 ) -> Result<Vec<String>, String> {
     let ascii = |s: &str| s.chars().all(|c| c == ' ' || c.is_ascii_graphic());
-    let text = |s: &str| {
-        s.chars()
-            .all(|c| c == ' ' || c.is_ascii_graphic() || (!c.is_ascii() && !c.is_control()))
-    };
-    let mut args: Vec<String> = Vec::new();
-    if !account.is_empty() {
-        if account.starts_with('-') || !text(account) {
-            return Err("an account name is one line of text and does not start with '-'".into());
-        }
-        args.extend(["--account".to_string(), account.to_string()]);
-    }
+    let mut args = account_args(account)?;
     let set = match credential {
         PastedCredential::Directory { .. } => "set-nocurl",
         _ => "set",
@@ -665,7 +655,10 @@ fn set_args(
             if username.is_empty() || password.is_empty() {
                 return Err("both the username and the password are needed".into());
             }
-            if username.contains(':') || !text(username) || !text(password) {
+            if username.contains(':')
+                || !is_one_line_of_text(username)
+                || !is_one_line_of_text(password)
+            {
                 return Err(
                     "the username has no ':' and neither has a line break or control character"
                         .into(),
@@ -675,13 +668,33 @@ fn set_args(
         }
         PastedCredential::Directory { path } => {
             let path = path.trim();
-            if path.is_empty() || path.starts_with('-') || !text(path) {
+            if path.is_empty() || path.starts_with('-') || !is_one_line_of_text(path) {
                 return Err("a folder is one line of text and does not start with '-'".into());
             }
             args.push(path.to_string());
         }
     }
     Ok(args)
+}
+
+fn is_one_line_of_text(s: &str) -> bool {
+    s.chars()
+        .all(|c| c == ' ' || c.is_ascii_graphic() || (!c.is_ascii() && !c.is_control()))
+}
+
+/// `--account <a>`, or nothing for the unnamed account. It is a latchkey
+/// *global* option and must precede the subcommand, the rule
+/// `datalib_etl_web::latchkey` follows for `curl`; this crate links no ETL
+/// code to share it. The name comes from the wizard, so it must not read
+/// as another option or carry a control character into latchkey's argv.
+fn account_args(account: &str) -> Result<Vec<String>, String> {
+    if account.is_empty() {
+        return Ok(Vec::new());
+    }
+    if account.starts_with('-') || !is_one_line_of_text(account) {
+        return Err("an account name is one line of text and does not start with '-'".into());
+    }
+    Ok(vec!["--account".to_string(), account.to_string()])
 }
 
 /// A header's name, for an error message that must not echo the
@@ -714,7 +727,9 @@ pub async fn start_connect(
         return Err(err(StatusCode::CONFLICT, &gateway_refusal(&gateway)));
     }
     let body = body.map(|Json(b)| b).unwrap_or_default();
-    let account = body.account.unwrap_or_default().trim().to_string();
+    let account = body.account.unwrap_or_default();
+    let args = browser_login_args(&service, account.trim())
+        .map_err(|m| err(StatusCode::BAD_REQUEST, &m))?;
     let register = body.register.map(|r| register_args(&service, &r));
     let create_oauth_client = body.create_oauth_client;
     let login_env: Vec<(&str, &str)> = if body.ephemeral_browser {
@@ -736,17 +751,6 @@ pub async fn start_connect(
         .lock()
         .expect("connect attempts mutex")
         .insert(id.clone(), slot.clone());
-
-    // `--account` is a latchkey *global* option and must precede the
-    // subcommand — the same rule `datalib_etl_web::latchkey` writes down
-    // for `curl`. Built here rather than reused from there because
-    // this crate deliberately links no ETL code.
-    let mut args: Vec<String> = Vec::new();
-    if !account.is_empty() {
-        args.push("--account".into());
-        args.push(account.clone());
-    }
-    args.extend(["auth".to_string(), "browser".to_string(), service.clone()]);
 
     tokio::spawn(async move {
         if let Err(message) = install_plugin_for(&service).await {
@@ -868,6 +872,17 @@ fn succeed(slot: &Arc<Mutex<ConnectStatus>>, service: &str, account: Option<Stri
     let mut slot = slot.lock().expect("connect slot mutex");
     slot.status = ConnectState::Ok;
     slot.account = account;
+}
+
+/// `[--account <a>] auth browser <service>`.
+fn browser_login_args(service: &str, account: &str) -> Result<Vec<String>, String> {
+    let mut args = account_args(account)?;
+    args.extend([
+        "auth".to_string(),
+        "browser".to_string(),
+        service.to_string(),
+    ]);
+    Ok(args)
 }
 
 /// `ensure-browser`, restricted to the sources that use a browser
@@ -1629,6 +1644,27 @@ mod tests {
             path: "/Users/picard/Téléchargements/garmin".into(),
         };
         assert!(set_args("garmin", "Jean-Luc Picard", &folder).is_ok());
+    }
+
+    /// The browser login handed the wizard's account name to latchkey as it
+    /// came, so `--foo` became an option of latchkey's and a line break or
+    /// a NUL reached its argv; the pasted-credential path refused both.
+    #[test]
+    fn a_browser_login_refuses_the_account_names_a_paste_refuses() {
+        for bad in ["--foo", "-a", "pic\nard", "pic\0ard", "pic\x1bard"] {
+            assert!(
+                browser_login_args("slack", bad).is_err(),
+                "account {bad:?} reached latchkey"
+            );
+        }
+        assert_eq!(
+            browser_login_args("slack", "Jean-Luc Picard").unwrap(),
+            ["--account", "Jean-Luc Picard", "auth", "browser", "slack"]
+        );
+        assert_eq!(
+            browser_login_args("slack", "").unwrap(),
+            ["auth", "browser", "slack"]
+        );
     }
 
     /// A set-only service's paste note has to name the credential's
