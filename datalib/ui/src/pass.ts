@@ -5,6 +5,7 @@
 
 import type { FreeSpace, PassRow, PassState, Upgrade } from "@/api";
 import { formatBytes } from "@/config/bytes";
+import { statusTone, type Tone } from "@/cards/dashboard";
 
 const INDEX_GROUP = "unified_grid_and_search_index";
 
@@ -21,6 +22,11 @@ export function stepSource(step: string): StepSource {
 /// name the config gives it.
 export function keepsItsName(group: string): boolean {
   return group === INDEX_GROUP;
+}
+
+/// A source's state in the pass as the colour a step's status reads in.
+export function passStateTone(state: PassState): Tone {
+  return state === "done" ? "ok" : statusTone(state);
 }
 
 const WORST: PassState[] = ["failed", "running", "waiting", "done"];

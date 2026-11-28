@@ -7,13 +7,14 @@
 // throughout.
 import { onBeforeUnmount, ref, watch } from "vue";
 import type { PassView } from "@/pass";
-import { keepsItsName } from "@/pass";
+import { keepsItsName, passStateTone } from "@/pass";
 import { showCard, showDataSources } from "@/surface";
 import { uriFromEntity } from "@/cards/chipLinks";
 import ChipMenu from "@/cards/ChipMenu.ce.vue";
 import EntityChip from "@/cards/EntityChip.ce.vue";
 import { adoptStyles } from "@/cards/documentStyles";
 import "@/cards/chip.css";
+import "@/cards/tones.css";
 
 adoptStyles(EntityChip, ChipMenu);
 
@@ -93,7 +94,7 @@ onBeforeUnmount(() => (open.value = false));
               :open-card="showCard"
             />
           </span>
-          <span class="pass-state">{{ r.said }}</span>
+          <span class="pass-state" :class="`tone-${passStateTone(r.state)}`">{{ r.said }}</span>
           <span v-if="r.error" class="pass-error">{{ r.error }}</span>
         </li>
       </ul>
@@ -213,27 +214,8 @@ onBeforeUnmount(() => (open.value = false));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pass-state {
-  color: var(--datalib-muted);
-}
-li[data-state="done"] .pass-state {
-  color: var(--datalib-ok);
-}
-li[data-state="waiting"] .pass-state {
-  color: var(--datalib-wait-fg);
-}
-li[data-state="running"] .pass-state {
-  color: var(--datalib-warn-fg);
-  font-weight: 600;
-}
-li[data-state="failed"] .pass-state,
 .pass-error {
   color: var(--datalib-error-fg);
-}
-li[data-state="failed"] .pass-state {
-  font-weight: 600;
-}
-.pass-error {
   flex-basis: 100%;
   overflow-wrap: anywhere;
 }

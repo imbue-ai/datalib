@@ -106,7 +106,7 @@ function statusCell(s: StatusView | null, row: Row | undefined): HTMLElement {
   const wrap = document.createElement("span");
   if (!s) return wrap;
   const key = s.key.replace(/[\s_]+/g, "-");
-  wrap.className = `tg-status tg-status-${key} sx-status sx-tone-${statusTone(s.key)}`;
+  wrap.className = `tg-status tg-status-${key} sx-status tone-${statusTone(s.key)}`;
   wrap.title = s.detail ? `${s.label} — ${s.detail}` : s.label;
   const mark = document.createElement("span");
   mark.className = s.key === "running" ? "tg-spinner sx-spinner" : "sx-dot";

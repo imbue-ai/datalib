@@ -149,7 +149,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--tone-dot, currentColor);
 }
 .sx-spinner {
   width: 10px;
@@ -174,38 +174,6 @@
   content: "· ";
   color: var(--datalib-faint);
 }
-.sx-tone-ok {
-  color: var(--datalib-ok);
-}
-.sx-tone-ok .sx-dot {
-  background: var(--datalib-ok-dot);
-}
-.sx-tone-run {
-  color: var(--datalib-accent);
-}
-.sx-tone-wait {
-  color: var(--datalib-wait-fg);
-}
-.sx-tone-wait .sx-dot {
-  background: var(--datalib-wait-dot);
-}
-.sx-tone-warn {
-  color: var(--datalib-warn-fg);
-}
-.sx-tone-warn .sx-dot {
-  background: var(--datalib-warn-dot);
-}
-.sx-tone-error {
-  color: var(--datalib-error-fg);
-  font-weight: 600;
-}
-.sx-tone-muted {
-  color: var(--datalib-muted);
-}
-.sx-tone-muted .sx-dot {
-  background: var(--datalib-border);
-}
-
 /* The row's buttons: quiet until the row is under the pointer. */
 .sx .tg-icon-btn {
   width: 22px;
