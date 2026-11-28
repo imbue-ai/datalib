@@ -1746,6 +1746,12 @@ impl Runner {
                 version,
                 rows,
             } => (step, version, rows),
+            StepSignal::Read { step, from, rows } => {
+                if slots.get(&step).is_some_and(|s| s.running.is_some()) {
+                    queue.read(&step, &from, rows, &*self.sink);
+                }
+                return;
+            }
         };
         let Some(&p) = graph.by_id.get(&step) else {
             return;
@@ -1854,6 +1860,7 @@ impl Runner {
                 }
             }
             Err(step_err) => {
+                queue.abandoned(graph, i, &*self.sink);
                 // What a failed or stopped step reports it committed, its
                 // consumers read (dag/README.md §"Versions: reported by the step"). One that reports
                 // nothing moves nothing: its tree may be mid-write.

@@ -1412,10 +1412,24 @@ pub fn discover_sources(out_dir: &Path) -> Vec<String> {
     out
 }
 
+/// What the index build says as it goes: the step's status line, and how
+/// many of a source's documents it has loaded so far this pass. A closure
+/// over the status line is one that does not count.
+pub trait IndexProgress {
+    fn message(&self, msg: &str);
+    fn loaded(&self, _source: &str, _documents: usize) {}
+}
+
+impl<F: Fn(&str)> IndexProgress for F {
+    fn message(&self, msg: &str) {
+        self(msg)
+    }
+}
+
 pub async fn build_grid_index(
     pool: &SqlitePool,
     out_dir: &Path,
-    progress: impl Fn(&str),
+    progress: impl IndexProgress,
     now_override: Option<&str>,
 ) -> Result<GridIndexSummary> {
     let sources = discover_sources(out_dir);
@@ -1451,7 +1465,7 @@ pub async fn build_grid_index_for(
     pool: &SqlitePool,
     out_dir: &Path,
     sources: &[String],
-    progress: impl Fn(&str),
+    progress: impl IndexProgress,
     now_override: Option<&str>,
     stop: &StopFlag,
 ) -> Result<GridIndexSummary> {
@@ -1652,7 +1666,7 @@ async fn retire_source(
     source: &str,
     documents: Option<&HashSet<String>>,
     held: usize,
-    progress: &impl Fn(&str),
+    progress: &impl IndexProgress,
 ) -> Result<bool> {
     write_lock
         .begin_transaction()
@@ -1961,7 +1975,7 @@ async fn apply_source(
     read_ms: u64,
     held: Option<usize>,
     now: &datalib_time::StoredStamp,
-    progress: &impl Fn(&str),
+    progress: &impl IndexProgress,
     stop: &StopFlag,
     summary: &mut GridIndexSummary,
 ) -> Result<bool> {
@@ -2237,7 +2251,7 @@ async fn remove_documents(
     stanza: &str,
     markdown_uuids: &[String],
     held: Option<usize>,
-    progress: &impl Fn(&str),
+    progress: &impl IndexProgress,
 ) -> Result<bool> {
     if markdown_uuids.is_empty() {
         return Ok(false);
@@ -2253,7 +2267,7 @@ async fn remove_documents(
         }
         _ => false,
     };
-    progress(&format!(
+    progress.message(&format!(
         "{stanza}: removing {} document(s)",
         markdown_uuids.len()
     ));
@@ -2339,7 +2353,7 @@ async fn load_source(
     store: &crate::indexed_markdown::IndexedMarkdownStore,
     to_read: &[String],
     probe: Option<&RemakeProbe>,
-    progress: &impl Fn(&str),
+    progress: &impl IndexProgress,
     stop: &StopFlag,
 ) -> Result<Option<Loaded>> {
     let pin = store.pin().expect("a reader is pinned at open").clone();
@@ -2371,7 +2385,8 @@ async fn load_source(
             .await
             .with_context(|| format!("load {} documents from {stanza}", docs.len()))?;
         applied += page.len();
-        progress(&format!("{stanza}: loaded {applied}/{}", to_read.len()));
+        progress.message(&format!("{stanza}: loaded {applied}/{}", to_read.len()));
+        progress.loaded(stanza, applied);
         if stop.requested() {
             return Ok(None);
         }
@@ -3758,7 +3773,7 @@ mod source_cursor_tests {
 
     use crate::grid_index::{
         build_grid_index, build_grid_index_for, discover_sources, load_source_cursors, misfiled,
-        RenderedMarkdown,
+        IndexProgress, RenderedMarkdown, LOAD_PAGE,
     };
     use crate::indexed_markdown::IndexedMarkdownStore;
     use datalib_etl::stop::StopFlag;
@@ -3870,7 +3885,7 @@ mod source_cursor_tests {
         render(root, "dropped", &[doc("dropped", "md-d", "dropped body")]);
 
         let listed = ["kept".to_string(), "not-rendered-yet".to_string()];
-        build_grid_index_for(&pool, root, &listed, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &listed, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         assert_eq!(index_row_count(&pool).await, 1, "only `kept`");
@@ -3880,7 +3895,9 @@ mod source_cursor_tests {
             discover_sources(root),
             vec!["dropped".to_string(), "kept".to_string()]
         );
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(index_row_count(&pool).await, 2);
     }
 
@@ -3902,7 +3919,9 @@ mod source_cursor_tests {
             ),
         ];
         render(root, "ten-forward", &[d.clone()]);
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         let hash: Option<String> =
             test_sql!("SELECT content_hash FROM markdowns WHERE markdown_uuid = 'md-s'")
                 .query_scalar()
@@ -3927,7 +3946,7 @@ mod source_cursor_tests {
         render(root, "kept", &[doc("kept", "md-k", "kept body")]);
         render(root, "dropped", &[doc("dropped", "md-d", "dropped body")]);
         let both = ["dropped".to_string(), "kept".to_string()];
-        build_grid_index_for(&pool, root, &both, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &both, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         assert_eq!(index_row_count(&pool).await, 2);
@@ -3936,7 +3955,7 @@ mod source_cursor_tests {
             &pool,
             root,
             &["kept".to_string()],
-            |_| {},
+            |_: &str| {},
             None,
             &StopFlag::new(),
         )
@@ -3947,7 +3966,7 @@ mod source_cursor_tests {
         let cursors = load_source_cursors(&pool).await.unwrap();
         assert!(!cursors.contains_key("dropped"), "{cursors:?}");
 
-        build_grid_index_for(&pool, root, &both, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &both, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         assert_eq!(index_row_count(&pool).await, 2, "read whole again");
@@ -3971,7 +3990,9 @@ mod source_cursor_tests {
         let feb = doc_in_render_unit("src", "md-feb", conv);
         let other = doc_in_render_unit("src", "md-other", "conv-2");
         render(root, "src", &[jan, feb, other]);
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(index_row_count(&pool).await, 3);
 
         let store = IndexedMarkdownStore::open(&rendered_root(root, "src")).unwrap();
@@ -3993,7 +4014,9 @@ mod source_cursor_tests {
 
         // And the index picks the removal up from the store's own diff,
         // which is the only way it ever learns about one.
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(
             index_row_count(&pool).await,
             1,
@@ -4024,6 +4047,45 @@ mod source_cursor_tests {
         .await;
     }
 
+    /// The load says how many of a source's documents it has loaded after
+    /// every page, not only once it has them all: the step reports it as
+    /// `read{from=…}`, which is what drains its queue while it runs.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_load_counts_each_sources_documents_page_by_page() {
+        struct Counts<'a>(&'a std::sync::Mutex<Vec<(String, usize)>>);
+        impl IndexProgress for Counts<'_> {
+            fn message(&self, _: &str) {}
+            fn loaded(&self, source: &str, documents: usize) {
+                self.0.lock().unwrap().push((source.to_string(), documents));
+            }
+        }
+        let td = tempdir().unwrap();
+        let root = td.path();
+        let pool = index_pool(root).await;
+        let docs: Vec<_> = (0..=LOAD_PAGE)
+            .map(|i| doc("big", &format!("md-{i}"), "body"))
+            .collect();
+        render(root, "big", &docs);
+        let counts = std::sync::Mutex::default();
+        build_grid_index_for(
+            &pool,
+            root,
+            &["big".to_string()],
+            Counts(&counts),
+            None,
+            &StopFlag::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            counts.into_inner().unwrap(),
+            vec![
+                ("big".to_string(), LOAD_PAGE),
+                ("big".to_string(), LOAD_PAGE + 1)
+            ]
+        );
+    }
+
     /// A render store an older build wrote, and whose source has not
     /// re-rendered since, left the whole grid empty: the index failed on
     /// it and indexed nothing. It must cost only its own source: the rest
@@ -4037,7 +4099,7 @@ mod source_cursor_tests {
         let sources = ["fresh".to_string(), "stale".to_string()];
         render(root, "fresh", &[doc("fresh", "md-f", "fresh body")]);
         render(root, "stale", &[doc("stale", "md-s", "stale body")]);
-        build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
 
@@ -4050,7 +4112,7 @@ mod source_cursor_tests {
             .execute(&pool)
             .await
             .unwrap();
-        let s = build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        let s = build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .expect("the other sources are indexed");
         assert_eq!(s.sources_unreadable, vec!["stale".to_string()]);
@@ -4075,7 +4137,7 @@ mod source_cursor_tests {
 
         // Its next render rebuilds the store in the current shape.
         render(root, "stale", &[doc("stale", "md-s", "stale body")]);
-        let s = build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        let s = build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         assert!(s.sources_unreadable.is_empty());
@@ -4098,14 +4160,14 @@ mod source_cursor_tests {
         // "broken" sorts first, so a pass that stops on it reaches nothing.
         let sources = ["broken".to_string(), "fresh".to_string()];
         render(root, "broken", &[doc("broken", "md-b", "broken body")]);
-        build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
 
         render(root, "fresh", &[doc("fresh", "md-f", "fresh body")]);
         let store = crate::indexed_markdown::path_for(&rendered_root(root, "broken"));
         std::fs::write(&store, b"not a doltlite store").unwrap();
-        let s = build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        let s = build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .expect("the other sources are indexed");
         assert_eq!(
@@ -4130,7 +4192,7 @@ mod source_cursor_tests {
 
         std::fs::remove_file(&store).unwrap();
         render(root, "broken", &[doc("broken", "md-b", "broken body")]);
-        let s = build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        let s = build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         assert!(s.sources_failed.is_empty());
@@ -4157,7 +4219,7 @@ mod source_cursor_tests {
         std::fs::create_dir_all(store.parent().unwrap()).unwrap();
         std::fs::write(&store, b"").unwrap();
 
-        let s = build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        let s = build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         assert!(s.sources_failed.is_empty(), "{:?}", s.sources_failed);
@@ -4211,7 +4273,7 @@ mod source_cursor_tests {
             "md-a", "md-a", "label",
         )];
         render(root, "s", &[d]);
-        build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         let count = |table: &'static str| {
@@ -4227,7 +4289,7 @@ mod source_cursor_tests {
         assert_eq!((count("data_nodes").await, count("filings").await), (1, 1));
 
         render(root, "s", &[doc("s", "md-a", "body again")]);
-        build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         assert_eq!((count("data_nodes").await, count("filings").await), (0, 0));
@@ -4260,7 +4322,7 @@ mod source_cursor_tests {
             d
         };
         let build = || async {
-            build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+            build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
                 .await
                 .unwrap();
         };
@@ -4396,7 +4458,7 @@ mod source_cursor_tests {
             d
         };
         let build = || async {
-            build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+            build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
                 .await
                 .unwrap();
         };
@@ -4415,7 +4477,7 @@ mod source_cursor_tests {
             let fresh = tempdir().unwrap();
             let db = fresh.path().join("db.sqlite");
             let pool = crate::grid_index::open_index(&db).await.unwrap();
-            build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+            build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
                 .await
                 .unwrap();
             let held = nodes_and_their_rows(&pool).await;
@@ -4506,7 +4568,7 @@ mod source_cursor_tests {
             // "damaged" sorts first, so a pass that stops on it reaches nothing.
             let sources = ["damaged".to_string(), "fresh".to_string()];
             render(root, "damaged", &[doc("damaged", "md-d", "kept")]);
-            build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+            build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
                 .await
                 .unwrap();
 
@@ -4519,9 +4581,10 @@ mod source_cursor_tests {
                 "a build without this table",
             )
             .await;
-            let s = build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
-                .await
-                .unwrap_or_else(|e| panic!("without {table}: {e:#}"));
+            let s =
+                build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
+                    .await
+                    .unwrap_or_else(|e| panic!("without {table}: {e:#}"));
             // A table the pass does not read is not missed here; one it
             // does fails, saying which.
             assert!(
@@ -4558,24 +4621,26 @@ mod source_cursor_tests {
             let pool = index_pool(root).await;
             let sources = ["old".to_string()];
             render(root, "old", &[doc("old", "md-1", "one")]);
-            build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+            build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
                 .await
                 .unwrap();
 
             render(root, "old", &[doc("old", "md-2", "two")]);
             alter_store(root, "old", change.clone(), "another build's shape").await;
-            let s = build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
-                .await
-                .unwrap();
+            let s =
+                build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
+                    .await
+                    .unwrap();
             assert_eq!(s.sources_unreadable, ["old"], "{change}");
             assert_eq!(s.markdowns_total, 0, "{change}: nothing was read");
             assert_eq!(rows_of(&pool, "old").await, ["md-1"], "{change}");
 
             // Its next render writes this build's shape, and it reads again.
             render(root, "old", &[doc("old", "md-2", "two")]);
-            let s = build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
-                .await
-                .unwrap();
+            let s =
+                build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
+                    .await
+                    .unwrap();
             assert!(s.sources_unreadable.is_empty(), "{change}");
             assert_eq!(rows_of(&pool, "old").await, ["md-1", "md-2"], "{change}");
             pool.close().await;
@@ -4604,12 +4669,16 @@ mod source_cursor_tests {
             &[doc("src", "md-1", "a"), doc("src", "md-2", "b")],
         );
 
-        let first = build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        let first = build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(first.markdowns_total, 2, "cold start reads the whole store");
         assert_eq!(first.markdowns_loaded, 2);
         assert_eq!(index_row_count(&pool).await, 2);
 
-        let second = build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        let second = build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(
             second.markdowns_total, 0,
             "nothing changed, so nothing should have been READ — a non-zero \
@@ -4636,11 +4705,15 @@ mod source_cursor_tests {
         let pool = index_pool(root).await;
         let empty = generation(&pool).await;
         render(root, "src", &[doc("src", "md-1", "a")]);
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         let first = generation(&pool).await;
         assert_ne!(first, empty, "the first pass loaded a document");
 
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(
             generation(&pool).await,
             first,
@@ -4652,7 +4725,9 @@ mod source_cursor_tests {
             "src",
             &[doc("src", "md-1", "a"), doc("src", "md-2", "b")],
         );
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_ne!(
             generation(&pool).await,
             first,
@@ -4691,7 +4766,7 @@ mod source_cursor_tests {
         render(root, "src", &[carrying, doc("src", "md-2", "other")]);
         let sources = ["src".to_string()];
         let pool = index_pool(root).await;
-        build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         let (held, rows) = (people(&pool).await, index_row_count(&pool).await);
@@ -4709,9 +4784,10 @@ mod source_cursor_tests {
         let pool = index_pool(root).await;
         assert!(people(&pool).await.is_empty(), "the open empties them");
         assert_eq!(index_row_count(&pool).await, rows, "and keeps the grid");
-        let filled = build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
-            .await
-            .unwrap();
+        let filled =
+            build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
+                .await
+                .unwrap();
         assert_eq!(
             (filled.markdowns_total, filled.markdowns_loaded),
             (0, 0),
@@ -4773,7 +4849,7 @@ mod source_cursor_tests {
         let sources = ["a".to_string(), "b".to_string()];
 
         let pool = index_pool(root).await;
-        build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         assert_eq!(missing_search_indexes(&pool).await, Vec::<&str>::new());
@@ -4787,7 +4863,7 @@ mod source_cursor_tests {
             &pool,
             root,
             &sources,
-            |m| {
+            |m: &str| {
                 if m.starts_with("b: loaded ") {
                     stop.request();
                 }
@@ -4820,10 +4896,14 @@ mod source_cursor_tests {
                 .collect()
         };
         render(root, "src", &docs("before"));
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
 
         render(root, "src", &docs("after"));
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(missing_search_indexes(&pool).await, Vec::<&str>::new());
         let bodies: Vec<String> = test_sql!("SELECT DISTINCT preview FROM grid_rows")
             .query_scalar()
@@ -4858,7 +4938,7 @@ mod source_cursor_tests {
         render(root, "big", &many);
         render(root, "small", &[doc("small", "md-small", "small")]);
         let both = ["big".to_string(), "small".to_string()];
-        build_grid_index_for(&pool, root, &both, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &both, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         assert_eq!(index_row_count(&pool).await, 21);
@@ -4868,9 +4948,10 @@ mod source_cursor_tests {
         store.remove_documents(&gone[..19]).unwrap();
         store.commit("test: most of big is gone").unwrap();
         store.close();
-        let emptied = build_grid_index_for(&pool, root, &both, |_| {}, None, &StopFlag::new())
-            .await
-            .unwrap();
+        let emptied =
+            build_grid_index_for(&pool, root, &both, |_: &str| {}, None, &StopFlag::new())
+                .await
+                .unwrap();
         assert_eq!(emptied.markdowns_removed, 19);
         assert_eq!(emptied.search_indexes_remade, 1, "{emptied:?}");
         assert_eq!(missing_search_indexes(&pool).await, Vec::<&str>::new());
@@ -4880,7 +4961,7 @@ mod source_cursor_tests {
             &pool,
             root,
             &["small".to_string()],
-            |_| {},
+            |_: &str| {},
             None,
             &StopFlag::new(),
         )
@@ -4922,7 +5003,7 @@ mod source_cursor_tests {
             &pool,
             root,
             &sources,
-            |m| {
+            |m: &str| {
                 if m.starts_with("b: loaded ") {
                     stop.request();
                 }
@@ -4944,9 +5025,10 @@ mod source_cursor_tests {
             "b's first row did not stay"
         );
 
-        let second = build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
-            .await
-            .unwrap();
+        let second =
+            build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
+                .await
+                .unwrap();
         assert_eq!(
             second.markdowns_total, 3,
             "b alone is read; a's cursor held"
@@ -4978,7 +5060,9 @@ mod source_cursor_tests {
         store.put_document(&doc("src", "md-2", "b")).unwrap();
         store.close();
 
-        let summary = build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        let summary = build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(
             summary.markdowns_total, 1,
             "only the committed document should have been read"
@@ -4997,7 +5081,9 @@ mod source_cursor_tests {
         let root = td.path();
         let pool = index_pool(root).await;
         render(root, "src", &[doc("src", "md-1", "a")]);
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
 
         let cursors = load_source_cursors(&pool).await.unwrap();
         let recorded = cursors.get("src").expect("a cursor for src").clone();
@@ -5071,18 +5157,24 @@ mod source_cursor_tests {
             &[doc("src", "md-1", "a"), doc("src", "md-2", "b")],
         );
         render(root, "src", &[doc("src", "md-2", "b-again")]);
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         let before = load_source_cursors(&pool).await.unwrap()["src"].clone();
 
         fold(root, "src").await;
-        let s = build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        let s = build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(s.markdowns_total, 0, "the fold changed no document");
         let after = load_source_cursors(&pool).await.unwrap()["src"].clone();
         assert_ne!(after.commit, before.commit);
         assert_eq!(after.tree, before.tree);
 
         render(root, "src", &[doc("src", "md-1", "a-changed")]);
-        let s = build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        let s = build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(s.markdowns_total, 1, "one document read, not two");
     }
 
@@ -5098,11 +5190,15 @@ mod source_cursor_tests {
             "src",
             &[doc("src", "md-1", "a"), doc("src", "md-2", "b")],
         );
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
 
         // md-2 changes; md-1 does not.
         render(root, "src", &[doc("src", "md-2", "b-changed")]);
-        let s = build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        let s = build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(s.markdowns_total, 1, "one document read, not two");
         assert_eq!(s.markdowns_loaded, 1);
 
@@ -5126,11 +5222,15 @@ mod source_cursor_tests {
             "src",
             &[doc("src", "md-1", "a"), doc("src", "md-2", "b")],
         );
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(index_row_count(&pool).await, 2);
 
         unrender(root, "src", "md-2");
-        let s = build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        let s = build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(s.markdowns_removed, 1, "the dropped document is reported");
         assert_eq!(index_row_count(&pool).await, 1, "and its rows are gone");
         let left: String = test_sql!("SELECT uuid FROM grid_rows")
@@ -5163,7 +5263,9 @@ mod source_cursor_tests {
         let mut bad = doc("src", "md-1", "a");
         bad.problems.push(problem.clone());
         render(root, "src", &[bad, doc("src", "md-2", "b")]);
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         let count = || async {
             test_sql!("SELECT COUNT(*) FROM problems")
                 .query_scalar::<i64>()
@@ -5186,7 +5288,9 @@ mod source_cursor_tests {
             .await
             .unwrap();
         render(root, "src", &[doc("src", "md-2", "b again")]);
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(count().await, 0, "an older build's copy went");
     }
 
@@ -5200,7 +5304,9 @@ mod source_cursor_tests {
         let root = td.path();
         let pool = index_pool(root).await;
         render(root, "src", &[doc("src", "md-1", "a")]);
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
 
         // A commit and a tree from no history anyone has.
         test_sql!(
@@ -5213,7 +5319,9 @@ mod source_cursor_tests {
         .await
         .unwrap();
 
-        let s = build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        let s = build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(
             s.markdowns_total, 1,
             "an unusable cursor must re-read the store, not skip it"
@@ -5235,7 +5343,9 @@ mod source_cursor_tests {
             "src",
             &[doc("src", "md-1", "a"), doc("src", "md-2", "b")],
         );
-        let first = build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        let first = build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
 
         render(root, "src", &[doc("src", "md-2", "b, changed")]);
         test_sql!("DELETE FROM source_cursors")
@@ -5243,7 +5353,9 @@ mod source_cursor_tests {
             .execute(&pool)
             .await
             .unwrap();
-        let s = build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        let s = build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(s.markdowns_total, 2, "read whole");
         assert!(first.terms_written > 0);
         assert_eq!(
@@ -5288,7 +5400,9 @@ mod source_cursor_tests {
             &[doc("src", "md-1", "a"), doc("src", "md-2", "b")],
         );
         render(root, "other", &[doc("other", "md-3", "c")]);
-        build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(index_row_count(&pool).await, 3);
 
         unrender(root, "src", "md-2");
@@ -5299,7 +5413,9 @@ mod source_cursor_tests {
             .await
             .unwrap();
 
-        let s = build_grid_index(&pool, root, |_| {}, None).await.unwrap();
+        let s = build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
         assert_eq!(s.markdowns_removed, 1, "the dropped document is reported");
         let mut left: Vec<String> = test_sql!("SELECT uuid FROM grid_rows")
             .query_scalar()
@@ -5336,7 +5452,7 @@ mod source_cursor_tests {
         render(root, "src", &[holding("md-b")]);
 
         let pool = index_pool(root).await;
-        build_grid_index(&pool, root, |_| {}, None)
+        build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .expect("a store whose row moved still reads whole");
         let moved: (String, Option<String>) =
@@ -5455,7 +5571,7 @@ mod work_tests {
             sources.push("large".to_string());
             render(root, "large", &documents("large", LARGE));
         }
-        build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         render(
@@ -5468,7 +5584,7 @@ mod work_tests {
         );
         unrender(root, "small", "small-00001");
         recording.take();
-        build_grid_index_for(&pool, root, &sources, |_| {}, None, &StopFlag::new())
+        build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
             .await
             .unwrap();
         let ran = recording.take();

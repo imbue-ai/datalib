@@ -839,7 +839,7 @@ impl World {
     }
 
     async fn index(&self) {
-        build_grid_index(&self.index, &self.data_root, |_| {}, Some(NOW))
+        build_grid_index(&self.index, &self.data_root, |_: &str| {}, Some(NOW))
             .await
             .unwrap();
     }
