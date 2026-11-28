@@ -45,9 +45,6 @@ pub struct ParsedNotion {
     /// Every page, database and block the store places in the tree, by
     /// id: what the path above a page is walked through.
     pub tree: HashMap<String, TreeRow>,
-    /// Every page last seen in Notion's trash, rendered this run or not:
-    /// what the table of contents marks.
-    pub trashed: HashSet<String>,
     /// `notion_attachments` row ids per page, bytes fetched or not.
     pub attachment_ids_by_page: HashMap<String, Vec<String>>,
     /// The attachment refs whose bytes were fetched, per page: what
@@ -99,12 +96,6 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
     let mut page_markdown = db.load_page_markdown().await?;
     let comments = db.load_comments().await?;
     let attachments = db.load_attachments().await?;
-    let trashed: HashSet<String> = pages
-        .iter()
-        .filter(|p| in_trash(p))
-        .filter_map(id_of)
-        .map(String::from)
-        .collect();
 
     let forward =
         changed.map(|changed| forward_render_units(&changed, &pages, &comments, &attachments));
@@ -150,7 +141,6 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
         user_emails,
         anchor_text,
         tree,
-        trashed,
         attachment_ids_by_page,
         refs_by_page,
         db_path: None,

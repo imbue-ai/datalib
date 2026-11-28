@@ -1293,7 +1293,6 @@ fn doc_kind_for(grid_kind: &str) -> &'static str {
         "PDF Document" => "document",
         // Likewise a Claude Project: written context, not a conversation.
         "Project" => "document",
-        "Notion Table of Contents" => "document",
         // The per-source storage report: datalib describing a mirror,
         // not anything the upstream authored.
         "Source Size" => datalib_schema::measurements::DOC_KIND,
@@ -1327,8 +1326,8 @@ pub struct RenderedMarkdown {
     /// back from the store for indexing.
     pub sections: Vec<Section>,
     /// Whether the search indexes it: false for a document kept for the
-    /// grid alone (Notion's table of contents), which only repeats what
-    /// other documents say at a size that would cost real embedding time.
+    /// grid alone, which only repeats what other documents say at a size
+    /// that would cost real embedding time.
     pub searchable: bool,
     /// The `content_hash` the store holds for this document, when it is
     /// read back; `None` from a renderer, whose sections give it.
