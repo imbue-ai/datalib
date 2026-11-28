@@ -186,8 +186,9 @@ impl Emitted {
 }
 
 /// A render processor emits each finished document and node through this
-/// callback, and the orchestrator's sink writes it into the store inside
-/// it. `Send` so a render processor's `run` future stays `Send` like every
+/// callback. The one the render step passes (`datalib_step/lib/src/render.rs`,
+/// `render_diff.rs` for a diff group) writes it into the render store.
+/// `Send` so a render processor's `run` future stays `Send` like every
 /// other processor's.
 pub type DocCallback<'a> = dyn FnMut(Emitted) -> Result<()> + Send + 'a;
 
@@ -293,7 +294,8 @@ pub fn document_failed(
     )
 }
 
-/// Interior-mutable wrapper around the orchestrator's [`DocCallback`],
+/// Interior-mutable wrapper around the [`DocCallback`] passed to
+/// [`RenderCtx::new`],
 /// which [`RenderCtx::emit_doc`] calls with each rendered document, so a
 /// render processor can hand documents over through a shared
 /// `&RenderCtx`. The `Mutex`

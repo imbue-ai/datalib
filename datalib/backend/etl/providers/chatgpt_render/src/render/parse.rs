@@ -148,8 +148,6 @@ pub struct ParsedChatGPTApi {
     pub accounts: Vec<OAAccountRow>,
     pub conversations: Vec<ChatGPTConversation>,
     /// Count of conversations `dolt_diff` reported as unchanged.
-    /// Reported into the render summary so the orchestrator's
-    /// progress accounting stays accurate.
     pub docs_skipped: usize,
     /// Scan diagnostics propagated up to render so it can write the
     /// cursor + log elapsed_ms.

@@ -134,8 +134,8 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     );
     assert_eq!(summary.blob_errors, 0, "no download-side blob errors");
 
-    // Mirror what the orchestrator does in production: dolt_commit
-    // the freshly-extracted rows so the `dolt_diff_<table>` vtabs the
+    // Commit the freshly-extracted rows, as `RawStoreSession::finish`
+    // does after a real download, so the `dolt_diff_<table>` vtabs the
     // render path queries actually resolve. Without a commit the
     // vtabs may report "no such table" on a brand-new working set,
     // and the second-pass docs_skipped assertion below would fail.

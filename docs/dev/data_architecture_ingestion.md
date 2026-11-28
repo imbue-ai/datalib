@@ -8,7 +8,7 @@ Parts of this are not novel — the data pipeline aspect shares shape with Flume
 - Single user, single laptop
     - No cluster, no scheduler service, no DAG server
 - Easy to install, configure, run, and monitor
-    - One config file, one orchestrator binary, one local data directory
+    - One config file, one binary that runs the pipeline (`datalib-pipeline`), one local data directory
 - User can "own" their data
     - It exists in files they can see and inspect themselves in non-proprietary formats.
 

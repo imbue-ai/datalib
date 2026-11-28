@@ -91,13 +91,13 @@ impl MirrorKnobs {
 }
 
 datalib_etl::raw_db! {
-    /// Opened once by the orchestrator at the start of an ingest run (so
-    /// SIGINT can flush in-flight stores) and passed into `fetch`.
+    /// Opened once by the download processor (`processor.rs`) at the
+    /// start of a run and passed into `fetch`.
     pub RawDb: CasEntityStore, ALL_DDL
 }
 
 /// Standalone: open, fetch, commit, close. The DAG step goes through
-/// [`fetch`] with a store the orchestrator opened.
+/// [`fetch`] with a store its download processor opened.
 pub async fn ingest(
     backup_dir: &Path,
     root_key: &[u8; 32],

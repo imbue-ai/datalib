@@ -1,5 +1,6 @@
 //! `render_all` — one document + one [`GridRow`] per contact, handed to
-//! the `on_doc_complete` callback the orchestrator threads through.
+//! the `on_doc_complete` callback the provider's render processor passes
+//! in (`RenderCtx::emit_doc`).
 //! Provider-agnostic: everything provider-specific arrives via
 //! [`ContactRenderProfile`] + the [`ContactDoc`]s.
 

@@ -382,7 +382,7 @@ pub enum HttpError {
     PlaybackMiss(String),
     PlaybackInvalid(String),
     /// The shared retry loop respected rate limits / backed off but the
-    /// orchestrator's give-up policy ([`crate::retry::RetryGuard`]) tripped
+    /// give-up policy ([`crate::retry::RetryGuard`]) tripped
     /// before the request ever succeeded. Terminal — the caller should
     /// surface it as a hard error for this source.
     GaveUp {

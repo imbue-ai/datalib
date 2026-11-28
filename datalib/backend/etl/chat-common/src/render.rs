@@ -1,6 +1,6 @@
 //! `render_all` — drives every chat's documents through
-//! [`render_one`] and feeds rendered docs into the orchestrator's
-//! `on_doc_complete` callback.
+//! [`render_one`] and hands each rendered document to the
+//! `on_doc_complete` callback its caller passes in.
 
 use std::collections::HashMap;
 

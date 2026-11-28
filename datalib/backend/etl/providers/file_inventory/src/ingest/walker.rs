@@ -87,10 +87,9 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Convenience: collect every scan-result into a `Vec<ScanResult>`
-    /// in memory. Suitable for tests and the stamping orchestrator
-    /// path, NOT for production large-tree scans (memory grows with
-    /// row count). Production calls `collect_streaming` directly.
+    /// Collects every scan result into a `Vec<ScanResult>` in memory,
+    /// which grows with the row count. The download calls
+    /// `collect_streaming` instead.
     pub fn collect(&self) -> Result<(Vec<ScanResult>, Vec<WalkerError>, WalkerSummary)> {
         let mut out: Vec<ScanResult> = Vec::new();
         let counters = WalkerCounters::default();
