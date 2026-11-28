@@ -24,6 +24,8 @@ use crate::grid_index::{RenderedMarkdown, RenderedNode};
 pub use crate::indexed_markdown::Input;
 use crate::inputs::{RawRange, RenderUnit};
 use crate::pages::PageSize;
+use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::providers::Provider;
 
 /// One processor of a source's render step, as the step driver runs it.
 #[async_trait]
@@ -145,6 +147,16 @@ impl<R: SourceRender> RenderProcessor for SourceRenderProcessor<R> {
     fn upstream_of_entity(&self, table: &str, id: &str) -> Option<(&'static str, String)> {
         self.render.upstream_of_entity(table, id)
     }
+}
+
+/// The render unit a source emits its containers under: which tables it
+/// reads whole, and what each node's row says of the source.
+pub struct Containers<'a> {
+    pub render_unit_key: &'a str,
+    pub reads: &'a [&'static str],
+    pub provider: Provider,
+    pub source_label: &'a str,
+    pub render_version: u32,
 }
 
 /// What a render emits: a document, or a data node that is no document
@@ -445,6 +457,31 @@ impl<'a> RenderCtx<'a> {
     pub fn emit_node(&self, node: RenderedNode) -> Result<()> {
         let mut cb = self.emit.cb.lock().unwrap();
         (cb)(Emitted::Node(node))
+    }
+
+    /// A source's containers, emitted under one render unit that reads
+    /// `inputs`, when the driver finds it stale: `nodes` is called only
+    /// then. Returns whether it ran.
+    pub fn emit_containers(
+        &self,
+        unit: &Containers<'_>,
+        nodes: impl FnOnce() -> Result<Vec<DataNodeRow>>,
+    ) -> Result<bool> {
+        if !self.raw_range().is_stale(unit.render_unit_key) {
+            return Ok(false);
+        }
+        for node in nodes()? {
+            self.emit_node(RenderedNode::new(
+                node,
+                unit.provider,
+                unit.source_label,
+                unit.render_unit_key,
+                unit.render_version,
+            ))?;
+        }
+        let inputs: Vec<Input> = unit.reads.iter().map(|t| Input::whole_table(*t)).collect();
+        self.declare_render_unit(unit.render_unit_key, &inputs)?;
+        Ok(true)
     }
 
     /// What this run could not do with raw entities, before it knew

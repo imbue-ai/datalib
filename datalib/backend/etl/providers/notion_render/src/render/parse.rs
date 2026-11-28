@@ -162,8 +162,9 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
 /// The render units the changed rows name, through the rows still there: a
 /// row that went names nothing here, and the render unit that read it is
 /// the driver's to find. A page names its threads too, which read its
-/// title. A `tree` row names the table of contents, which has read
-/// nothing yet if the store held no page when it last rendered.
+/// title. A `tree` row names the render unit the databases and unmirrored
+/// pages are emitted under, which has read nothing yet if the store held
+/// no page when it last rendered.
 fn forward_render_units(
     changed: &HashMap<String, HashSet<String>>,
     pages: &[Value],
@@ -213,7 +214,7 @@ fn forward_render_units(
         }
     }
     if of("tree").is_some_and(|ids| !ids.is_empty()) {
-        out.insert(super::toc::RENDER_UNIT.to_string());
+        out.insert(super::tree::RENDER_UNIT.to_string());
     }
     out
 }

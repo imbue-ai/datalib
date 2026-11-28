@@ -8,9 +8,8 @@ use datalib_etl::processor::PlanContext;
 use datalib_etl_email::ingest;
 use datalib_etl_email_config::EmailOutlink;
 use datalib_etl_email_config::EmailRenderConfig;
-use datalib_etl_render::grid_index::RenderedNode;
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::providers::Provider;
 use std::path::Path;
@@ -61,7 +60,7 @@ impl SourceRender for EmailRender {
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         use crate::render::parse::open;
         use crate::render::render::{
-            containers, containers_inputs, render_store, PageEnd, CONTAINERS_RENDER_UNIT,
+            containers, render_store, PageEnd, CONTAINERS_READ, CONTAINERS_RENDER_UNIT,
         };
 
         let db = ingest::db_path_for(raw_path);
@@ -93,18 +92,16 @@ impl SourceRender for EmailRender {
                 self.render_version(),
             ),
         )?;
-        if ctx.raw_range().is_stale(CONTAINERS_RENDER_UNIT) {
-            for node in containers(ctx.name, &store.shared) {
-                ctx.emit_node(RenderedNode::new(
-                    node,
-                    Provider::Email,
-                    SOURCE_LABEL,
-                    CONTAINERS_RENDER_UNIT,
-                    self.render_version(),
-                ))?;
-            }
-            ctx.declare_render_unit(CONTAINERS_RENDER_UNIT, &containers_inputs())?;
-        }
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: CONTAINERS_RENDER_UNIT,
+                reads: CONTAINERS_READ,
+                provider: Provider::Email,
+                source_label: SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            || Ok(containers(ctx.name, &store.shared)),
+        )?;
         ctx.declare_empty(store.scan.gone.iter().map(String::as_str))?;
         // Each page is declared before the next is read. A stale thread
         // no email still belongs to builds no chat: declared with

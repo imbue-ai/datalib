@@ -27,7 +27,7 @@ use datalib_etl_render::html::{
     code_span_parts, escape_md_block, escape_md_inline, escape_text, md_code_block,
     without_bidi_controls,
 };
-use datalib_etl_render::inputs::{Input, Inputs, Lookup};
+use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::pages::{batches, PageSize};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -778,13 +778,7 @@ fn account_node(source_id: &str, account_id: &str, label: Option<String>) -> Dat
 /// The render unit every account and label is emitted under. It reads both
 /// tables whole, so any change to either names it.
 pub const CONTAINERS_RENDER_UNIT: &str = "accounts and mailboxes";
-
-pub fn containers_inputs() -> Vec<Input> {
-    vec![
-        Input::whole_table("accounts"),
-        Input::whole_table("mailboxes"),
-    ]
-}
+pub const CONTAINERS_READ: &[&str] = &["accounts", "mailboxes"];
 
 /// Every account and every mailbox the store holds, each once, under its
 /// account and the labels above it: an empty mailbox too, as the mail

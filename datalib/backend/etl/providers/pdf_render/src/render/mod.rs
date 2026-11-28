@@ -98,10 +98,7 @@ pub async fn load(raw_dir: &Path, range: RawRange<'_>) -> Result<Option<Loaded>>
 /// The render unit every folder is emitted under. It reads the paths
 /// whole, so a PDF added, moved or removed anywhere names it.
 pub const FOLDERS_RENDER_UNIT: &str = "folders";
-
-pub fn folders_inputs() -> Vec<Input> {
-    vec![Input::whole_table("pdf_paths")]
-}
+pub const FOLDERS_READ: &[&str] = &["pdf_paths"];
 
 /// What a document reads: its own row, every path that holds its bytes,
 /// and the scan row its absolute path is rooted at.

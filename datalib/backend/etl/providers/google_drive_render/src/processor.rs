@@ -8,10 +8,9 @@ use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_google_drive::ingest::{db_path_for, RawDb};
 use datalib_etl_google_drive_config::GoogleDriveRenderConfig;
-use datalib_etl_render::grid_index::RenderedNode;
-use datalib_etl_render::inputs::{Input, Inputs, RenderUnit};
+use datalib_etl_render::inputs::{Inputs, RenderUnit};
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::providers::Provider;
 
@@ -73,7 +72,7 @@ impl SourceRender for GoogleDriveRender {
 /// The render unit every folder and drive is emitted under. Which folders
 /// a Doc is in comes from all of these, so a change to any names it.
 const FOLDERS_RENDER_UNIT: &str = "folders";
-const FOLDERS_INPUTS: &[&str] = &["folders", "drives", "file_parents", "files", "captures"];
+const FOLDERS_READ: &[&str] = &["folders", "drives", "file_parents", "files", "captures"];
 
 async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
     let head = db.pin().map(|p| p.commit().to_string());
@@ -87,24 +86,16 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
     ctx.progress.set_length(Some(listing.docs.len() as u64));
 
     let mut render_units: Vec<RenderUnit> = Vec::new();
-    if ctx.raw_range().is_stale(FOLDERS_RENDER_UNIT) {
-        for node in listing.places.containers(ctx.name, &listing.rendered_docs) {
-            ctx.emit_node(RenderedNode::new(
-                node,
-                Provider::GoogleDrive,
-                SOURCE_LABEL,
-                FOLDERS_RENDER_UNIT,
-                RENDER_VERSION,
-            ))?;
-        }
-        render_units.push(RenderUnit {
-            key: FOLDERS_RENDER_UNIT.to_string(),
-            inputs: FOLDERS_INPUTS
-                .iter()
-                .map(|t| Input::whole_table(*t))
-                .collect(),
-        });
-    }
+    ctx.emit_containers(
+        &Containers {
+            render_unit_key: FOLDERS_RENDER_UNIT,
+            reads: FOLDERS_READ,
+            provider: Provider::GoogleDrive,
+            source_label: SOURCE_LABEL,
+            render_version: RENDER_VERSION,
+        },
+        || Ok(listing.places.containers(ctx.name, &listing.rendered_docs)),
+    )?;
     for (file_id, capture) in work {
         ctx.progress.inc(1);
         let native = store::native(db, &capture).await?;
