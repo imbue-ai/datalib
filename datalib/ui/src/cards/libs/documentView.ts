@@ -9,13 +9,23 @@ import DocTitleBar from "../DocTitleBar.ce.vue";
 import chipCss from "../chip.css?inline";
 import { vueCard } from "../vueCard";
 import type { CardRender } from "../types";
+import { isUuid } from "@/uri";
 
 const STYLES = { styleSources: [ChatBody, ChipMenu, DocTitleBar, chipCss] };
+
+const uuidOrNone = (id: unknown) => id === undefined || id === null || isUuid(id);
 
 export function documentView(
   markdownUuid?: string | null,
   sectionUuid?: string | null,
 ): CardRender {
+  // Both go into the request for the document, and card source can come
+  // from a link.
+  if (!uuidOrNone(markdownUuid) || !uuidOrNone(sectionUuid)) {
+    throw new Error(
+      'documentView takes a document\'s uuid and a message\'s, as in documentView("<uuid>", "<uuid>")',
+    );
+  }
   // The card titles itself in DocCard via ctx.setTitle: "Document"
   // while loading (the uuid means nothing to a human), then the
   // document's actual name once the fetch lands.

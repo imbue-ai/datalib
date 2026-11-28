@@ -131,20 +131,14 @@ export function rewriteStyleUrls(
   return { style: decl.cssText, remote };
 }
 
-/** The attributes a browser fetches from, by element. `href` fetches
- *  on SVG's `<image>` and a filter's `<feImage>` (`<use>` cannot reach
- *  another origin); on `<a>` it is a link, which is the person's to
- *  click. */
-export function loadingAttributes(nodeName: string): string[] {
-  const name = nodeName.toLowerCase();
-  if (name === "image" || name === "feimage") return ["href", "xlink:href", "style"];
-  return ["src", "poster", "background", "srcset", "style"];
-}
+/** The attributes the sanitizer keeps that a browser fetches from. An
+ *  `href` is on `<a>` alone, where it is a link, the person's to click. */
+export const LOADING_ATTRIBUTES = ["src", "poster", "srcset", "style"];
 
 export function kindOf(nodeName: string, attr: string): RemoteKind {
   const name = nodeName.toLowerCase();
   if (attr === "style") return "style";
-  if (name === "video" || name === "audio" || name === "source" || name === "track") return "media";
+  if (name === "video" || name === "audio" || name === "source") return "media";
   return "image";
 }
 
@@ -165,7 +159,7 @@ export function blockAttribute(el: Element, attr: string, stripped: string | nul
 
 /** The one URL a blocked element is shown by. */
 export function primaryUrl(el: Element): string | null {
-  for (const attr of ["src", "poster", "href", "xlink:href", "background"]) {
+  for (const attr of ["src", "poster"]) {
     const v = el.getAttribute(`${BLOCKED_PREFIX}${attr}`);
     if (v) return v;
   }
