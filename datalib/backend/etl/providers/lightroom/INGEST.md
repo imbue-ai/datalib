@@ -909,6 +909,16 @@ photo's facts are](#where-a-photos-facts-are) below, and the crate's
 the `photos` applet reads of a source; the applet reads the previews
 itself, live ([The previews](#the-previews)).
 
+A photo sits in its folder, under its root folder and the catalog's
+Folders section, and is filed under each keyword and collection it has,
+each under the Keywords or Collections section (`src/tree.rs`). Every
+container is emitted once, from the catalog's own tables, as the Library
+panel lists it: the catalog and its three sections, each root folder and
+folder, each keyword but a person's (which names a person rather than
+filing photos), and each collection and set but a smart one (a saved
+search, which holds no members) — an empty one too. A photo's document
+carries its own node alone.
+
 A photo's keywords are `keyword:` terms, the people tagged on its faces
 or by person keywords `pictured:` terms (which `with:` reads too), its
 stars a `rating:` term, and every collection it is a member of a

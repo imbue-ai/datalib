@@ -1,10 +1,10 @@
 # The Library tree holds everything: Manage, folders, links, pins
 
-*Proposal (2026-11-28). Nothing in it is built. What the screens do
-now was seen by using the TNG demo (`//datalib:dev_tng`) that day; what
-the code does was read from the tree the same day. Thad's answers the
-same day are written into the sections they settle; §"Questions" lists
-what is still open.*
+*Proposal (2026-11-28). Of it, only §"What a node is" is built (#2119);
+§1 to §4 are not. What the screens do now was seen by using the TNG
+demo (`//datalib:dev_tng`) that day; what the code does was read from
+the tree the same day. Thad's answers the same day are written into the
+sections they settle; §"Questions" lists what is still open.*
 
 ## The idea
 
@@ -17,6 +17,11 @@ is a file with a path. Datalib can do the same with a **node**:
 2. Everything sits somewhere in one tree, the Library, and is browsed
    and opened from there.
 
+3. A node need not be a document. A document is a node that has
+   markdown; a folder, a label, an account or a database is a node with
+   none, and each is a node of its own rather than something the
+   documents inside it describe (§"What a node is").
+
 This plan does four things with that:
 
 1. Every source and step chip, wherever it is drawn, shows its sync
@@ -25,6 +30,38 @@ This plan does four things with that:
 3. A person can make folders in the tree and put links in them, to
    any node.
 4. A person can pin any node of the tree to the sidebar.
+
+## What a node is
+
+Built (#2119). Everything in the tree is a data node, as everything on
+Unix is a file, and a document is one kind of data node: one with
+markdown. Every row of a render store is filed under an **owner**:
+
+- **a document** owns its rows and its own node: a thread, a page, a PDF,
+  a photo;
+- **a data node a render emits on its own** owns itself: a folder, a
+  label, an account, a Notion database. Its render unit lists it from
+  where the source keeps such things and removes it by not emitting it
+  again, as a thread deleted upstream goes.
+
+Before, a container that was no document lived only as a copy in every
+document under it, and went with the last copy: a label on 10,000
+threads was stored 10,000 times, and an empty label or folder could not
+be in the tree at all. Which containers a source shows follows what a
+person sees upstream (`grid_rows.md` §"`parent_uuid`, …"):
+
+- **Every one the source lists**, empty or not, where the source is the
+  app's own organisation of what is mirrored: an email account's
+  mailboxes, a Lightroom catalog's folders, keywords and collections.
+- **Only those its documents are in**, at any depth, where the source
+  mirrors one kind of thing out of something larger: a PDF source's
+  folders, a Drive's folders, the Notion pages and databases above a
+  mirrored page.
+
+So the Library tree is the whole table of contents of a source, and
+Notion's generated "Table of Contents" document is gone. The chat
+sources but email, calendars, address books, agent sessions, forges and
+Todoist still carry copies, and move to the same call one at a time.
 
 ## What is there now
 

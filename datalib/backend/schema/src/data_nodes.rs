@@ -1,9 +1,9 @@
-// What each document says of the containers its rows live in: a chat, a
-// thread, a channel, a label, a page. A container is carried by every
-// document that names it, the way a person is (`document_contacts`): a
-// re-render replaces its own rows, and a channel named by many threads
-// has a row under each. The index step combines them into one row per
-// container, `nodes`, which is what a reader reads.
+// What is said of each data node, filed under its owner: a document's own
+// node under the document, a node a render emits on its own (a folder, a
+// label) under itself, and, for a source that does not emit its
+// containers yet, a copy of each container above a document under that
+// document. The index step combines them into one row per node, `nodes`,
+// which is what a reader reads.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,8 @@ pub const BY_UUID_INDEX: &str =
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "data_nodes", primary_key = "markdown_uuid, uuid")]
 pub struct DataNodeRow {
-    /// The document that carries this row.
+    /// Its owner: the document that carries this row, or the node itself
+    /// when it owns itself (`rendered_nodes`).
     #[col(sql = "VARCHAR(96)")]
     pub markdown_uuid: String,
     #[col(sql = "VARCHAR(96)")]

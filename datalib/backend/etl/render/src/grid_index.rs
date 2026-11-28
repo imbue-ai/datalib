@@ -1339,9 +1339,10 @@ pub struct RenderedMarkdown {
     /// renderers that don't emit edges; the DELETE still runs, so stale rows
     /// from a previous render get cleaned up.
     pub edges: Vec<EdgeRow>,
-    /// The containers this document's rows live in, from its own up to the
-    /// top of the source; owned by the document like its contacts, so a
-    /// channel named by many threads has a row under each.
+    /// Its own node, and a copy of each container above it that its source
+    /// does not emit on its own (`RenderedNode`); owned by the document like
+    /// its contacts, so such a channel named by many threads has a row
+    /// under each.
     pub data_nodes: Vec<DataNodeRow>,
     /// What its rows and containers are filed under besides their parent.
     pub filings: Vec<FilingRow>,

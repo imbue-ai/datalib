@@ -211,8 +211,7 @@ other than one fails the render (`document_row` in
 `etl/render/src/grid_index.rs`), so the flag is declared, never
 inferred. A Browse of a source opens on these rows (`is:document`).
 Several sources have more than one document kind: Claude's `Chat` and
-`Project`, Notion's `Notion Page`, `Notion Comment Thread` and `Notion
-Table of Contents`, LinkedIn's `Contact`, `LinkedIn Chat`, `LinkedIn
+`Project`, Notion's `Notion Page` and `Notion Comment Thread`, LinkedIn's `Contact`, `LinkedIn Chat`, `LinkedIn
 Post` and `LinkedIn Skills`.
 
 ### `created_at`, `modified_at` and `touched_at`
@@ -294,14 +293,42 @@ workspace and its channel) is its tree, below.
 ### `parent_uuid`, `sort_key`, `read_uuid`, `place_uuid`: where a row sits
 
 Every row sits in a tree of **containers**: the chat, thread, channel,
-page, calendar or label it lives in, each one row of the grid index's
-`nodes` table, by its uuid. Each `nodes` row is recomputed from what
-the documents say: each carries a `data_nodes` row for every container it sits in, the
-way it carries its contacts, so a channel has one there under every
-thread. A container's `nodes` row is taken from the document that holds
-its own grid row, else from the newest document that names it. Every
-reader reads `nodes`; `data_nodes` is kept so that when that document
-is deleted, the row can be taken from the next one.
+page, calendar, folder or label it lives in, each one row of the grid
+index's `nodes` table, by its uuid. A container is a **data node**, and
+a document is one kind of data node: one that has markdown. What is
+said of each node is a `data_nodes` row, filed under its **owner** in
+that row's `markdown_uuid`:
+
+1. **A document owns its own node**: a thread, a chat, a page, a PDF, a
+   photo, under its own uuid.
+2. **A node a render emits on its own owns itself**
+   (`RenderCtx::emit_containers`, `emit_node`): a folder, a label, an
+   account, a Notion database. Its owner record is its `rendered_nodes`
+   row, as a document's is its `markdowns` row: which source and render
+   unit made it, under which version, and the provider and label its grid
+   row takes. Its render unit removes it by not emitting it again, as a
+   thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
+3. **A document may carry a copy of a container above it**, the way it
+   carries its contacts, so a channel has one under every thread. That is
+   how a source that does not yet emit its containers keeps them alive:
+   Slack, Discord, calendars, address books, Claude Code and Codex
+   projects, forges, Todoist. Email, PDF, Lightroom, Google Drive and
+   Notion emit theirs, and a document there carries its own node alone;
+   chat-common carries no container that owns itself.
+
+A node's `nodes` row is taken from the document that holds its own grid
+row, else from its own account when it owns itself, else from the newest
+document that names it (`grid_index/nodes.rs`). Every reader reads
+`nodes`.
+
+What a source emits is its own to say, and the choice follows what a
+person sees upstream. Email lists every account and mailbox, an empty
+one too, as a mail client does, and Lightroom every folder, keyword (but
+a person's) and collection (but a smart one) its catalog lists. PDF,
+Google Drive and Notion list only the folders, databases and pages their
+documents are in, at any depth: a PDF source mirrors the PDFs under a
+root, not every directory beside them, Drive keeps a folder deleted
+upstream, and Notion's `tree` names pages all over a workspace.
 
 `parent_uuid` is the container that holds the row. `sort_key` is how
 it sorts among that container's children: its `created_at` in UTC
@@ -333,14 +360,15 @@ filed under it, and its own document when it is one, off
 **Every container is a row.** Most are already a document's row: a
 thread or a chat is the document that holds its messages, under the
 same uuid. The rest (a Slack channel or workspace, an email label or
-account, a project, a calendar, an address book) are written by the
-`unified_grid_and_search_index` step from `nodes`, one row per
+account, a folder, a project, a calendar, an address book) are written
+by the `unified_grid_and_search_index` step from `nodes`, one row per
 container: its `kind`, its name as `conversation_name`, its place in the
 tree and its upstream id, and no author, time or text
-(`etl/render/src/grid_index/nodes.rs`).
-Such a row has no `markdown_uuid`, because no document owns it: it is
-kept while any document carries its container and deleted with the
-last. So a container's uuid opens a row like any other.
+(`etl/render/src/grid_index/nodes.rs`). Its `provider` and
+`source_label` are its `rendered_nodes` row's when it owns itself, else
+its newest carrier's document row's. Such a row has no `markdown_uuid`,
+because it is no document's: it is kept while its node is, and deleted
+with it. So a container's uuid opens a row like any other.
 
 ### `conversation_uuid`, `preview`, `content_hash`
 
@@ -414,7 +442,6 @@ Two nullable measurements. What each one measures is decided per
 | baby_connect.Child (a child's month) | — | its entries; each entry row 1 |
 | a calendar event, a contact, a Notion page, a Perseus book or chapter | — | 1 |
 | lightroom.Photo, lightroom.Video | — | 1 |
-| notion.Notion Table of Contents | — | 0: a list of the source's pages adds nothing to its count |
 
 On a `datalib.*` row, `byte_size` is bytes on disk **as of the last
 render that rewrote the row** (see "Storage rows" below). On a
