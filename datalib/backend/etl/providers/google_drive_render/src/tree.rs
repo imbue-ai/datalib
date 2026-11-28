@@ -3,11 +3,11 @@
 //! parents; it sits in the first, in the order the download sorted them,
 //! and is filed under the others.
 //!
-//! A folder is carried by every Doc in or under it, and the grid index
-//! takes its name and kind from one of those Docs, so nothing a place row
-//! says may come from the Doc that carries it.
+//! Every folder and shared drive a rendered Doc is in, at any depth, is
+//! emitted once ([`Places::containers`]); a Doc's document carries its own
+//! node alone and points at them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use datalib_etl_google_drive::ingest::schema_raw::{DRIVES, FILE_PARENTS, FOLDERS};
 use datalib_etl_render::inputs::Inputs;
@@ -96,6 +96,7 @@ impl Place<'_> {
             .named(name.map(str::to_string))
             .upstream(entity_kind, id, None)
             .place()
+            .owning_itself()
     }
 }
 
@@ -141,34 +142,67 @@ impl Places {
         out
     }
 
-    /// The place rows one Doc carries, the filings of it under every
-    /// parent but the first, and where its own row sits.
+    /// The folders and drives above `parents`, each under the one above
+    /// it, into `nodes`; where something in each parent sits.
+    fn place(
+        &self,
+        source_id: &str,
+        parents: &[String],
+        inputs: &Inputs,
+        nodes: &mut BTreeMap<String, DataNodeRow>,
+    ) -> Vec<Lineage> {
+        parents
+            .iter()
+            .map(|parent| {
+                let mut at = Lineage::top();
+                for place in self.chain(parent, inputs) {
+                    let node = place.node("", source_id).under(&at);
+                    at = at.below(&node);
+                    nodes.entry(node.uuid.clone()).or_insert(node);
+                }
+                at
+            })
+            .collect()
+    }
+
+    /// The filings of one Doc under every parent but the first, and where
+    /// its own row sits. The folders themselves are [`Self::containers`]'s.
     pub fn tree(
         &self,
         source_id: &str,
         md: &str,
         parents: &[String],
         inputs: &Inputs,
-    ) -> (Vec<DataNodeRow>, Vec<FilingRow>, Lineage) {
-        let mut nodes: Vec<DataNodeRow> = Vec::new();
+    ) -> (Vec<FilingRow>, Lineage) {
         let mut filings = Vec::new();
         let mut file = Lineage::top();
-        for (i, parent) in parents.iter().enumerate() {
-            let mut at = Lineage::top();
-            for place in self.chain(parent, inputs) {
-                let node = place.node(md, source_id).under(&at);
-                at = at.below(&node);
-                if !nodes.iter().any(|n| n.uuid == node.uuid) {
-                    nodes.push(node);
-                }
-            }
+        let at = self.place(source_id, parents, inputs, &mut BTreeMap::new());
+        for (i, at) in at.into_iter().enumerate() {
             match (i, at.parent_uuid.as_deref()) {
                 (0, _) => file = at,
                 (_, Some(under)) => filings.push(FilingRow::new(md, md, under)),
                 (_, None) => {}
             }
         }
-        (nodes, filings, file)
+        (filings, file)
+    }
+
+    /// Every folder and shared drive a rendered Doc is in, at any depth,
+    /// each once: `docs` are every rendered Doc and the parents its
+    /// captured entry names. A folder with no Doc under it is none of the
+    /// source's, as one deleted upstream that still holds a kept Doc is.
+    pub fn containers(
+        &self,
+        source_id: &str,
+        docs: &BTreeMap<String, Vec<String>>,
+    ) -> Vec<DataNodeRow> {
+        let inputs = Inputs::default();
+        let mut nodes = BTreeMap::new();
+        for (file, captured) in docs {
+            let parents = self.parents_of(file, captured, &inputs);
+            self.place(source_id, &parents, &inputs, &mut nodes);
+        }
+        nodes.into_values().collect()
     }
 }
 
@@ -196,26 +230,44 @@ mod tests {
         }
     }
 
+    /// Each node's (kind, name, parent), in order.
     fn shape(nodes: &[DataNodeRow]) -> Vec<(&str, Option<&str>, Option<&str>)> {
-        nodes
+        let mut out: Vec<_> = nodes
             .iter()
             .map(|n| (n.kind.as_str(), n.name.as_deref(), n.parent_uuid.as_deref()))
-            .collect()
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn sorted<T: Ord>(mut v: Vec<T>) -> Vec<T> {
+        v.sort();
+        v
+    }
+
+    /// The containers of one rendered Doc in `parents`.
+    fn listed(p: &Places, parents: &[&str]) -> Vec<DataNodeRow> {
+        let docs = BTreeMap::from([(
+            "doc".to_string(),
+            parents.iter().map(|s| s.to_string()).collect(),
+        )]);
+        p.containers("src", &docs)
     }
 
     /// The download listed no folders, so a Doc sat in a nameless folder
     /// of one level. It sits under its whole chain now, named, top first,
-    /// and is filed under its second parent.
+    /// and is filed under its second parent; each folder above either is
+    /// listed once, and owns itself.
     #[test]
     fn a_doc_sits_under_its_first_parent_and_is_filed_under_the_rest() {
         let p = places();
         let inputs = Inputs::default();
-        let (nodes, filings, file) =
-            p.tree("src", "md", &["41000".into(), "ready".into()], &inputs);
+        let (filings, file) = p.tree("src", "md", &["41000".into(), "ready".into()], &inputs);
+        let nodes = listed(&p, &["41000", "ready"]);
         let f = |id| ids::folder("src", id).uuid;
         assert_eq!(
             shape(&nodes),
-            vec![
+            sorted(vec![
                 (KIND_FOLDER, Some("My Drive"), None),
                 (
                     KIND_FOLDER,
@@ -228,10 +280,10 @@ mod tests {
                     Some(f("logs").as_str())
                 ),
                 (KIND_FOLDER, Some("Ready room"), Some(f("root").as_str())),
-            ]
+            ])
         );
         assert!(nodes.iter().all(|n| n.is_place && !n.read_together));
-        assert!(nodes.iter().all(|n| n.markdown_uuid == "md"));
+        assert!(nodes.iter().all(DataNodeRow::owns_itself));
         assert_eq!(
             file,
             Lineage {
@@ -259,34 +311,39 @@ mod tests {
     /// drive is the top place, by its name.
     #[test]
     fn a_shared_drive_is_named_at_the_top() {
-        let (nodes, _, _) = places().tree("src", "md", &["eng".into()], &Inputs::default());
+        let nodes = listed(&places(), &["eng"]);
         let drive = ids::drive("src", "drive").uuid;
         assert_eq!(
             shape(&nodes),
-            vec![
+            sorted(vec![
                 (KIND_DRIVE, Some("Enterprise-D"), None),
                 (KIND_FOLDER, Some("Engineering"), Some(drive.as_str())),
-            ]
+            ])
         );
     }
 
-    /// Two Docs carry the folders they share as the same rows, whichever
-    /// of their parents reached them.
+    /// The folders two Docs share are listed once, and a folder no
+    /// rendered Doc is in, at any depth, is not listed.
     #[test]
-    fn every_carrier_describes_a_folder_alike() {
-        let p = places();
-        let inputs = Inputs::default();
-        let (a, _, _) = p.tree("src", "a", &["41000".into()], &inputs);
-        let (b, _, _) = p.tree("src", "b", &["ready".into(), "logs".into()], &inputs);
-        let carried = |nodes: &[DataNodeRow], uuid: &str| {
-            let mut n = nodes.iter().find(|n| n.uuid == uuid).unwrap().clone();
-            n.markdown_uuid.clear();
-            n
-        };
-        for id in ["root", "logs"] {
-            let uuid = ids::folder("src", id).uuid;
-            assert_eq!(carried(&a, &uuid), carried(&b, &uuid), "{id}");
-        }
+    fn each_folder_a_doc_is_in_is_listed_once() {
+        let docs = BTreeMap::from([
+            ("a".to_string(), vec!["41000".to_string()]),
+            (
+                "b".to_string(),
+                vec!["ready".to_string(), "logs".to_string()],
+            ),
+        ]);
+        let nodes = places().containers("src", &docs);
+        let names: Vec<_> = sorted(nodes.iter().filter_map(|n| n.name.as_deref()).collect());
+        assert_eq!(
+            names,
+            [
+                "Captain's logs",
+                "My Drive",
+                "Ready room",
+                "Stardate 41000s"
+            ]
+        );
     }
 
     /// A parent the store does not hold is a folder with no name at the
@@ -296,18 +353,23 @@ mod tests {
     fn an_unknown_parent_or_a_loop_ends_the_chain() {
         let p = places();
         let inputs = Inputs::default();
-        let (nodes, _, _) = p.tree("src", "md", &["gone".into()], &inputs);
-        assert_eq!(shape(&nodes), vec![(KIND_FOLDER, None, None)]);
+        p.tree("src", "md", &["gone".into()], &inputs);
+        assert_eq!(
+            shape(&listed(&p, &["gone"])),
+            vec![(KIND_FOLDER, None, None)]
+        );
         let read: Vec<String> = inputs
             .declared()
             .iter()
             .map(|i| format!("{}:{}", i.table, i.id))
             .collect();
         assert!(read.contains(&"drives:gone".to_string()), "{read:?}");
-        let (nodes, _, _) = p.tree("src", "md", &["loop".into()], &Inputs::default());
-        assert_eq!(shape(&nodes), vec![(KIND_FOLDER, Some("Loop"), None)]);
-        let (nodes, filings, file) = p.tree("src", "md", &[], &Inputs::default());
-        assert!(nodes.is_empty() && filings.is_empty());
+        assert_eq!(
+            shape(&listed(&p, &["loop"])),
+            vec![(KIND_FOLDER, Some("Loop"), None)]
+        );
+        let (filings, file) = p.tree("src", "md", &[], &Inputs::default());
+        assert!(listed(&p, &[]).is_empty() && filings.is_empty());
         assert_eq!(file, Lineage::top());
     }
 

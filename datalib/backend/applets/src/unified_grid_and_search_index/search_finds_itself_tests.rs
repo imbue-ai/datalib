@@ -357,7 +357,6 @@ async fn every_row_is_found_by_what_it_holds() {
         tokio::spawn(by_each_id_pasted(f.clone())),
         tokio::spawn(by_each_number_however_written(f.clone())),
         tokio::spawn(by_the_rarest_word_on_the_words(f.clone())),
-        tokio::spawn(the_table_of_contents_not_on_the_words(f.clone())),
         tokio::spawn(by_the_opening_words_on_the_meaning(f.clone())),
     ];
     let mut failures: Vec<String> = Vec::new();
@@ -752,23 +751,6 @@ async fn by_the_rarest_word_on_the_words(f: Arc<Fixture>) -> Findings {
         found
             .coverage
             .checked("words: its rarest word", &f.source_of_document(&md));
-    }
-    found
-}
-
-/// Notion's table of contents is filed for the grid alone: the words,
-/// which read the search index, do not return it.
-async fn the_table_of_contents_not_on_the_words(f: Arc<Fixture>) -> Findings {
-    let s = index_over(&f.root).await;
-    let mut found = Findings::default();
-    let by_words = every_uuid(&s, "Table-of-Contents", Some(Part::Words)).await;
-    if by_words
-        .iter()
-        .any(|r| r.kind == "Notion Table of Contents")
-    {
-        found
-            .failures
-            .push("the words returned the table of contents".to_string());
     }
     found
 }

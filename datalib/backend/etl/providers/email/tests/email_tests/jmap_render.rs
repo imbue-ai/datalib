@@ -57,6 +57,7 @@ fn one_thread(
                 json!({"name": "thad@example.com", "isPersonal": true}),
             )],
             mailboxes: vec![json!({"id": "M-inbox", "name": "Inbox", "role": "inbox"})],
+            mailbox_accounts: [("M-inbox".to_string(), "A1".to_string())].into(),
         },
         docs: vec![EmailThreadRenderUnit {
             account_id: "A1".into(),

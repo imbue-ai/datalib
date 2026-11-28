@@ -1,0 +1,23 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/container_answers.rs
+expression: out
+---
+# nodes, and the grid row each has
+uuid="00000000-0000-85d9-b5a3-420c27c71680" source_id="sms-backup-restore" kind="SMS Conversation" name="Geordi La Forge" sort_key="2369-04-15T11:00:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="conversation" upstream_id="sms:+12025550104" row_markdown_uuid="00000000-0000-85d9-b5a3-420c27c71680" row_is_document=1 row_kind="SMS Conversation" row_provider="sms_backup_restore" row_source_label="SMS" row_name="Geordi La Forge"
+uuid="00000000-0000-8709-8732-c5f02579e8d6" source_id="sms-backup-restore" kind="SMS Conversation" name="Deanna Troi" sort_key="2369-04-14T20:30:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="conversation" upstream_id="sms:+12025550103" row_markdown_uuid="00000000-0000-8709-8732-c5f02579e8d6" row_is_document=1 row_kind="SMS Conversation" row_provider="sms_backup_restore" row_source_label="SMS" row_name="Deanna Troi"
+uuid="00000000-0000-8a32-861f-a85bca667a83" source_id="sms-backup-restore" kind="SMS Conversation" name="Worf" sort_key="2369-04-14T19:30:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="conversation" upstream_id="sms:+12025550102" row_markdown_uuid="00000000-0000-8a32-861f-a85bca667a83" row_is_document=1 row_kind="SMS Conversation" row_provider="sms_backup_restore" row_source_label="SMS" row_name="Worf"
+uuid="00000000-0000-8a35-a540-630d0aa1cfba" source_id="sms-backup-restore" kind="Storage report" name="sms-backup-restore storage" sort_key="2369-04-15T00:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="tree" upstream_id="sms-backup-restore/ingest" row_markdown_uuid="00000000-0000-8a35-a540-630d0aa1cfba" row_is_document=1 row_kind="Source Size" row_provider="datalib" row_source_label="Storage" row_name="sms-backup-restore storage"
+uuid="00000000-0000-8c57-9571-2bd28212d376" source_id="sms-backup-restore" kind="SMS Conversation" name="Jean-Luc Picard" sort_key="2369-04-14T18:30:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="conversation" upstream_id="sms:+12025550101" row_markdown_uuid="00000000-0000-8c57-9571-2bd28212d376" row_is_document=1 row_kind="SMS Conversation" row_provider="sms_backup_restore" row_source_label="SMS" row_name="Jean-Luc Picard"
+
+# GET /places, level by level
+source:sms-backup-restore
+  00000000-0000-8c57-9571-2bd28212d376 Some("Jean-Luc Picard") SMS Conversation sort_key="2369-04-14T18:30:00.000000Z" markdown_uuid=Some("00000000-0000-8c57-9571-2bd28212d376") places_below=false
+  00000000-0000-8a32-861f-a85bca667a83 Some("Worf") SMS Conversation sort_key="2369-04-14T19:30:00.000000Z" markdown_uuid=Some("00000000-0000-8a32-861f-a85bca667a83") places_below=false
+  00000000-0000-8709-8732-c5f02579e8d6 Some("Deanna Troi") SMS Conversation sort_key="2369-04-14T20:30:00.000000Z" markdown_uuid=Some("00000000-0000-8709-8732-c5f02579e8d6") places_below=false
+  00000000-0000-85d9-b5a3-420c27c71680 Some("Geordi La Forge") SMS Conversation sort_key="2369-04-15T11:00:00.000000Z" markdown_uuid=Some("00000000-0000-85d9-b5a3-420c27c71680") places_below=false
+
+# at:<place>
+at:00000000-0000-85d9-b5a3-420c27c71680 -> 00000000-0000-85d9-b5a3-420c27c71680 0b75ba9e-0f80-8ad5-8bd8-d3e3fd659bed
+at:00000000-0000-8709-8732-c5f02579e8d6 -> 00000000-0000-8709-8732-c5f02579e8d6 0b75b781-8d40-89bb-8299-ebbc766db091
+at:00000000-0000-8a32-861f-a85bca667a83 -> 00000000-0000-8a32-861f-a85bca667a83 0b75b74a-9ec0-83ec-af8b-969533e62bc5 0b75ba67-2100-8288-a8b2-df54cf9b6b1c 0b75ba68-0b60-887e-b930-8855bf9650de
+at:00000000-0000-8c57-9571-2bd28212d376 -> 00000000-0000-8c57-9571-2bd28212d376 0b75b713-b040-84e2-aa8e-c1c59f7a1ca4 0b75ba30-3280-85bd-b058-e3f81fd3f403 0b75ba31-1ce0-8607-a757-33aa9851eb7b 0b75ba32-0740-8993-adf7-73c1d3d06442 0b75ba32-f1a0-824c-915f-32273472fad4

@@ -59,41 +59,51 @@ pub fn folder(source_id: &str, path: &str) -> Identity {
     identity(source_id, ENTITY_KIND_FOLDER, path.to_string(), None)
 }
 
-/// Where a PDF sits among the folders under the source's root, and the
-/// folders on the way. A document is its bytes, so the same PDF can be at
-/// several paths: it sits in the folder of its first path (`rel_path`,
+/// A folder's node, under the folder its path is in: every folder is a
+/// place and nothing above it is read together.
+fn folder_node(source_id: &str, path: &str) -> DataNodeRow {
+    let id = folder(source_id, path);
+    let (parent, name) = match path.rsplit_once('/') {
+        Some((parent, name)) => (Some(folder(source_id, parent).uuid), name),
+        None => (None, path),
+    };
+    DataNodeRow::new("", id.uuid, source_id, KIND_FOLDER)
+        .named(Some(name.to_string()))
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+        .under(&Lineage {
+            parent_uuid: parent.clone(),
+            read_uuid: None,
+            place_uuid: parent,
+        })
+}
+
+/// Every folder of the tree, each once: `paths` are root-relative and
+/// hold their parents.
+pub fn folder_nodes(source_id: &str, paths: &[String]) -> Vec<DataNodeRow> {
+    paths.iter().map(|p| folder_node(source_id, p)).collect()
+}
+
+/// Where a PDF sits among the folders under the source's root, which
+/// [`folder_nodes`] lists. A document is its bytes, so the same PDF can be
+/// at several paths: it sits in the folder of its first path (`rel_path`,
 /// the least), and is filed under the folder of every other, so each
 /// folder lists what is in it. A PDF at the root sits at the top.
 pub struct Folders {
     /// Where the document sits.
     pub at: Lineage,
-    /// Each folder on the way to any of its paths, once, top first.
-    pub nodes: Vec<DataNodeRow>,
     pub filings: Vec<FilingRow>,
 }
 
 pub fn folders(source_id: &str, md: &str, rel_path: &str, paths: &[String]) -> Folders {
-    let mut nodes: Vec<DataNodeRow> = Vec::new();
-    let mut chain = |path: &str| {
-        let mut at = Lineage::top();
-        let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-        let Some((_file, dirs)) = parts.split_last() else {
-            return at;
-        };
-        for depth in 1..=dirs.len() {
-            let prefix = dirs[..depth].join("/");
-            let id = folder(source_id, &prefix);
-            let node = DataNodeRow::new(md, id.uuid, source_id, KIND_FOLDER)
-                .named(Some(dirs[depth - 1].to_string()))
-                .upstream(id.entity_kind, id.natural_key, None)
-                .place()
-                .under(&at);
-            at = at.below(&node);
-            if !nodes.iter().any(|n| n.uuid == node.uuid) {
-                nodes.push(node);
-            }
+    let chain = |path: &str| {
+        let dir = path.rsplit_once('/').map(|(dir, _file)| dir);
+        let uuid = dir.map(|d| folder(source_id, d).uuid);
+        Lineage {
+            parent_uuid: uuid.clone(),
+            read_uuid: None,
+            place_uuid: uuid,
         }
-        at
     };
     let at = chain(rel_path);
     let mut filings: Vec<FilingRow> = Vec::new();
@@ -107,7 +117,7 @@ pub fn folders(source_id: &str, md: &str, rel_path: &str, paths: &[String]) -> F
             filings.push(FilingRow::new(md, md, &under));
         }
     }
-    Folders { at, nodes, filings }
+    Folders { at, filings }
 }
 
 pub fn page(source_id: &str, blake3: &str, number: u32, when: Option<&str>) -> Identity {
@@ -607,20 +617,12 @@ mod tests {
         assert!(!rows[0].preview.contains("distinctive body text"));
     }
 
-    /// A PDF sits in the folder of its first path, each folder on the way
-    /// a place under the one above it and named for its own part of the
-    /// path; a copy elsewhere is filed under that folder too, and a copy
-    /// at the root files nothing.
+    /// Each folder is a place under the one above it, named for its own
+    /// part of the path.
     #[test]
-    fn a_pdf_sits_in_its_first_folder_and_is_filed_under_the_others() {
-        let paths = vec![
-            "Missions/Borg/wolf359.pdf".to_string(),
-            "Reports/wolf359.pdf".to_string(),
-            "wolf359.pdf".to_string(),
-        ];
-        let f = folders("pdf", "doc", "Missions/Borg/wolf359.pdf", &paths);
-        let named: Vec<(String, Option<String>, Option<String>)> = f
-            .nodes
+    fn each_folder_is_a_place_under_its_parent() {
+        let paths = ["Missions", "Missions/Borg", "Missions/Borg/Wolf 359"].map(String::from);
+        let named: Vec<(String, Option<String>, Option<String>)> = folder_nodes("pdf", &paths)
             .iter()
             .map(|n| (n.uuid.clone(), n.name.clone(), n.parent_uuid.clone()))
             .collect();
@@ -634,10 +636,29 @@ mod tests {
                     Some("Borg".into()),
                     Some(id("Missions"))
                 ),
-                (id("Reports"), Some("Reports".into()), None),
+                (
+                    id("Missions/Borg/Wolf 359"),
+                    Some("Wolf 359".into()),
+                    Some(id("Missions/Borg"))
+                ),
             ]
         );
-        assert!(f.nodes.iter().all(|n| n.is_place && n.kind == KIND_FOLDER));
+        assert!(folder_nodes("pdf", &paths)
+            .iter()
+            .all(|n| n.is_place && n.kind == KIND_FOLDER && n.place_uuid == n.parent_uuid));
+    }
+
+    /// A PDF sits in the folder of its first path; a copy elsewhere is
+    /// filed under that folder too, and a copy at the root files nothing.
+    #[test]
+    fn a_pdf_sits_in_its_first_folder_and_is_filed_under_the_others() {
+        let paths = vec![
+            "Missions/Borg/wolf359.pdf".to_string(),
+            "Reports/wolf359.pdf".to_string(),
+            "wolf359.pdf".to_string(),
+        ];
+        let f = folders("pdf", "doc", "Missions/Borg/wolf359.pdf", &paths);
+        let id = |p: &str| folder("pdf", p).uuid;
         assert_eq!(f.at.parent_uuid, Some(id("Missions/Borg")));
         assert_eq!(f.at.place_uuid, Some(id("Missions/Borg")));
         let filed: Vec<(&str, &str)> = f
@@ -654,7 +675,7 @@ mod tests {
     fn a_pdf_at_the_root_sits_at_the_top_and_its_rows_carry_its_folder() {
         let top = folders("pdf", "doc", "warp.pdf", &["warp.pdf".to_string()]);
         assert_eq!(top.at, Lineage::top());
-        assert!(top.nodes.is_empty() && top.filings.is_empty());
+        assert!(top.filings.is_empty());
 
         let m = meta(Some("T"), "Missions/warp.pdf");
         let f = folders(

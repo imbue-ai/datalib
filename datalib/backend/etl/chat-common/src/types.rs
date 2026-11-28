@@ -380,13 +380,16 @@ pub struct NormalizedChat {
     pub chat_uuid: String,
     /// The containers above the chat, top first: a Slack thread's
     /// workspace and channel. Each document of the chat carries them, with
-    /// its own `markdown_uuid`; their places in the tree are filled from
-    /// this order. Empty for a chat with nothing above it.
+    /// the document as its `owner_uuid`, but one that owns itself
+    /// (`DataNodeRow::owns_itself`), which the source emits on its own
+    /// and which only says where the chat sits. Their places in the tree are
+    /// filled from this order. Empty for a chat with nothing above it.
     pub containers: Vec<datalib_schema::data_nodes::DataNodeRow>,
     /// What the chat is filed under besides its containers: an email
     /// thread's labels. Each is a path of containers, top first (a nested
     /// label's parents, then the label); the chat is filed under the last.
-    /// Paths may share their top: one container, carried once.
+    /// Paths may share their top: one container, carried once, or not at
+    /// all when it owns itself, as above.
     pub filed_under: Vec<Vec<datalib_schema::data_nodes::DataNodeRow>>,
     /// Human-readable label that goes into the chat-level grid_row's
     /// `conversation_name` (and the page title when `title` is unset).

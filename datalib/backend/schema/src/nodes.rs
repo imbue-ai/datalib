@@ -1,7 +1,6 @@
 // The data nodes themselves, one row each: what every reader of the tree
-// reads. A document says of each node it sits in what it knows
-// (`data_nodes`), so a channel has a row there under every thread; the
-// index step combines those into one row here. In the grid index alone.
+// reads, combined from what is said of each (`data_nodes`). In the grid
+// index alone.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
@@ -64,7 +63,7 @@ mod tests {
         let wanted: Vec<&str> = account
             .iter()
             .copied()
-            .filter(|c| *c != "markdown_uuid")
+            .filter(|c| *c != "owner_uuid")
             .collect();
         let (_, node) = super::COLUMNS[0];
         assert_eq!(node, wanted);

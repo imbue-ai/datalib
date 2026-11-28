@@ -14,7 +14,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `tng_pdfs/ingest` | <size> | 2 files | `00000000` |
 | Store | ingest | `tng_pdfs/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `tng_pdfs/ingest/entities.doltlite_db#pdf_documents` |  | 6 rows | `00000000` |
-| Table | ingest | `tng_pdfs/ingest/entities.doltlite_db#pdf_paths` |  | 7 rows | `00000000` |
+| Table | ingest | `tng_pdfs/ingest/entities.doltlite_db#pdf_paths` |  | 8 rows | `00000000` |
 | Table | ingest | `tng_pdfs/ingest/entities.doltlite_db#pdf_scan_meta` |  | 1 row | `00000000` |
 
 === tng_pdfs 00000000-0000-8a13-8568-fa91d9598906 Hull Integrity Survey
@@ -42,7 +42,7 @@ Warp Core Maintenance, Galaxy Class Recalibrate the dilithium articulation frame
 title: Captain's Log | text: Source: PDF
 Author: Jean-Luc Picard
 Pages: 1
-Path: archive/captains_log_copy.pdf
+Path: archive/2364/stardate_41153/captains_log.pdf
 
 # Captain's Log
 Captain’s Log, Stardate 41153.7 Our destination is planet Deneb IV, beyond which lies the great unexplored mass of the galaxy.

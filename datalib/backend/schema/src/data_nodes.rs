@@ -1,9 +1,9 @@
-// What each document says of the containers its rows live in: a chat, a
-// thread, a channel, a label, a page. A container is carried by every
-// document that names it, the way a person is (`document_contacts`): a
-// re-render replaces its own rows, and a channel named by many threads
-// has a row under each. The index step combines them into one row per
-// container, `nodes`, which is what a reader reads.
+// What is said of each data node, filed under its owner: a document's own
+// node under the document, a node a render emits on its own (a folder, a
+// label) under itself, and, for a source that does not emit its
+// containers yet, a copy of each container above a document under that
+// document. The index step combines them into one row per node, `nodes`,
+// which is what a reader reads.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
@@ -12,14 +12,15 @@ use serde::{Deserialize, Serialize};
 /// many documents name it. In the grid index alone, which combines them
 /// into `nodes`.
 pub const BY_UUID_INDEX: &str =
-    "CREATE INDEX IF NOT EXISTS data_nodes_by_uuid ON data_nodes (uuid, markdown_uuid)";
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_uuid ON data_nodes (uuid, owner_uuid)";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "data_nodes", primary_key = "markdown_uuid, uuid")]
+#[portable_table(table = "data_nodes", primary_key = "owner_uuid, uuid")]
 pub struct DataNodeRow {
-    /// The document that carries this row.
+    /// The data node that owns this row: the document that carries it, or
+    /// the node itself when it owns itself (`rendered_nodes`).
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub owner_uuid: String,
     #[col(sql = "VARCHAR(96)")]
     pub uuid: String,
     #[col(sql = "VARCHAR(128)")]
@@ -93,13 +94,13 @@ impl Lineage {
 
 impl DataNodeRow {
     pub fn new(
-        markdown_uuid: impl Into<String>,
+        owner_uuid: impl Into<String>,
         uuid: impl Into<String>,
         source_id: impl Into<String>,
         kind: impl Into<String>,
     ) -> Self {
         DataNodeRow {
-            markdown_uuid: markdown_uuid.into(),
+            owner_uuid: owner_uuid.into(),
             uuid: uuid.into(),
             source_id: source_id.into(),
             kind: kind.into(),
@@ -146,6 +147,19 @@ impl DataNodeRow {
     pub fn sort_key(mut self, key: impl Into<Option<String>>) -> Self {
         self.sort_key = key.into().unwrap_or_default();
         self
+    }
+
+    /// Filed under itself: a node a render emits on its own
+    /// (`RenderCtx::emit_node`) rather than one a document carries.
+    pub fn owning_itself(mut self) -> Self {
+        self.owner_uuid = self.uuid.clone();
+        self
+    }
+
+    /// Whether it is filed under itself: a document's own node, or one a
+    /// render emits on its own, which no other document may carry.
+    pub fn owns_itself(&self) -> bool {
+        self.owner_uuid == self.uuid
     }
 
     pub fn under(mut self, at: &Lineage) -> Self {

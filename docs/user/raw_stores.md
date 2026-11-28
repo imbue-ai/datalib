@@ -6136,8 +6136,8 @@ One row per user a page, a people property or a comment names, read once.
 ### `tree`
 
 One row per page, database and block a page sits under, and per page
-itself. It is what the path above a page and the table of contents are
-built from.
+itself. It is what the path above a page and the Library tree's pages
+and databases are built from.
 
 | column | what it holds |
 |---|---|

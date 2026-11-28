@@ -408,7 +408,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             page_title: title,
             inputs,
             rows,
-            data_nodes: at.data_nodes,
+            data_nodes: vec![at.own],
             problems,
         });
     }
@@ -461,7 +461,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
         let markdown_uuid = ids::discussion(stanza, disc_id).uuid;
         let created_time = page_created.get(page_id.as_str()).copied().flatten();
         let page_uuid = ids::page(stanza, &page_id, created_time).uuid;
-        let mut at = tree::page(
+        let at = tree::page(
             &markdown_uuid,
             stanza,
             &PageNode {
@@ -486,7 +486,6 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             inputs.lookup("users", &parsed.user_emails),
             &mut problems,
         );
-        at.data_nodes.push(thread_node);
         threads.push(ThreadDocument {
             markdown_uuid,
             discussion_uuid: disc_id.clone(),
@@ -495,7 +494,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             anchor_block_uuid: parent_block_id.clone(),
             inputs,
             rows,
-            data_nodes: at.data_nodes,
+            data_nodes: vec![thread_node],
             problems,
         });
     }
@@ -618,10 +617,11 @@ mod tests {
         assert_eq!(page_doc.data_nodes[0].uuid, page_uuid);
         assert_eq!(page_doc.rows[0].parent_uuid, None, "a top page");
         let t = &docs.threads[0];
-        let thread_node = t.data_nodes.last().unwrap();
+        let [thread_node] = &t.data_nodes[..] else {
+            panic!("a thread carries its own node alone: {:?}", t.data_nodes)
+        };
         assert_eq!(thread_node.uuid, t.markdown_uuid);
         assert_eq!(thread_node.parent_uuid.as_deref(), Some(page_uuid));
-        assert_eq!(t.data_nodes[0].uuid, page_uuid);
         assert_eq!(t.rows[0].parent_uuid.as_deref(), Some(page_uuid));
         assert_eq!(t.rows[0].read_uuid.as_deref(), Some(page_uuid));
         assert_eq!(

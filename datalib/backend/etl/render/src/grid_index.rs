@@ -35,6 +35,8 @@ use datalib_schema::grid_rows::{GridRow, DDL as GRID_ROWS_DDL, INDEXES as GRID_R
 use datalib_schema::markdowns::DDL as MARKDOWNS_TABLE_DDL;
 use datalib_schema::nodes::{DDL as NODES_DDL, PLACE_INDEX, TREE_INDEXES};
 use datalib_schema::problems::{ProblemRow, Severity, DDL as PROBLEMS_DDL};
+use datalib_schema::providers::Provider;
+use datalib_schema::rendered_nodes::{RenderedNodeRow, DDL as RENDERED_NODES_DDL};
 use datalib_schema::search_terms::{TERMS_DDL, TERMS_SHAPE};
 use datalib_schema::source_cursors::{SourceCursorRow, DDL as SOURCE_CURSORS_DDL};
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
@@ -709,6 +711,7 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
         .chain(DATA_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(FILINGS_DDL.iter().map(|(_table, ddl)| *ddl))
+        .chain(RENDERED_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_PHOTOS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(PROBLEMS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_CURSORS_DDL.iter().map(|(_table, ddl)| *ddl))
@@ -1290,7 +1293,6 @@ fn doc_kind_for(grid_kind: &str) -> &'static str {
         "PDF Document" => "document",
         // Likewise a Claude Project: written context, not a conversation.
         "Project" => "document",
-        "Notion Table of Contents" => "document",
         // The per-source storage report: datalib describing a mirror,
         // not anything the upstream authored.
         "Source Size" => datalib_schema::measurements::DOC_KIND,
@@ -1324,8 +1326,8 @@ pub struct RenderedMarkdown {
     /// back from the store for indexing.
     pub sections: Vec<Section>,
     /// Whether the search indexes it: false for a document kept for the
-    /// grid alone (Notion's table of contents), which only repeats what
-    /// other documents say at a size that would cost real embedding time.
+    /// grid alone, which only repeats what other documents say at a size
+    /// that would cost real embedding time.
     pub searchable: bool,
     /// The `content_hash` the store holds for this document, when it is
     /// read back; `None` from a renderer, whose sections give it.
@@ -1337,9 +1339,10 @@ pub struct RenderedMarkdown {
     /// renderers that don't emit edges; the DELETE still runs, so stale rows
     /// from a previous render get cleaned up.
     pub edges: Vec<EdgeRow>,
-    /// The containers this document's rows live in, from its own up to the
-    /// top of the source; owned by the document like its contacts, so a
-    /// channel named by many threads has a row under each.
+    /// Its own node, and a copy of each container above it that its source
+    /// does not emit on its own (`RenderedNode`); owned by the document like
+    /// its contacts, so such a channel named by many threads has a row
+    /// under each.
     pub data_nodes: Vec<DataNodeRow>,
     /// What its rows and containers are filed under besides their parent.
     pub filings: Vec<FilingRow>,
@@ -1354,6 +1357,73 @@ pub struct RenderedMarkdown {
     /// document so the rows and the record of what was lost commit together.
     /// Empty when read back from the store, where they are already rows.
     pub problems: Vec<datalib_schema::problems::ProblemRow>,
+}
+
+/// A data node a render emitted on its own rather than inside a document:
+/// a folder, a label, an account. It owns itself as a document owns its
+/// rows: its `data_nodes` row is filed under its own uuid, and the render
+/// unit that emits it removes it by not emitting it again. Its grid row is
+/// the index's to write (`grid_index/nodes.rs`), with this provider and
+/// label.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenderedNode {
+    pub node: DataNodeRow,
+    pub provider: Provider,
+    pub source_label: String,
+    pub render_unit_key: String,
+    pub render_version: u32,
+}
+
+impl RenderedNode {
+    /// `node`, filed under itself.
+    pub fn new(
+        node: DataNodeRow,
+        provider: Provider,
+        source_label: impl Into<String>,
+        render_unit_key: impl Into<String>,
+        render_version: u32,
+    ) -> Self {
+        RenderedNode {
+            node: node.owning_itself(),
+            provider,
+            source_label: source_label.into(),
+            render_unit_key: render_unit_key.into(),
+            render_version,
+        }
+    }
+
+    pub fn uuid(&self) -> &str {
+        &self.node.uuid
+    }
+
+    /// What the store keeps of it beside its `data_nodes` row.
+    pub fn row(&self) -> RenderedNodeRow {
+        RenderedNodeRow {
+            uuid: self.node.uuid.clone(),
+            source_id: self.node.source_id.clone(),
+            provider: self.provider.as_str().to_string(),
+            source_label: self.source_label.clone(),
+            renderer_version: format!("{RENDERER_VERSION}.{}", self.render_version),
+            render_unit_key: self.render_unit_key.clone(),
+        }
+    }
+
+    /// Read back from a store: its row there and its `data_nodes` row.
+    /// `None` for a provider tag this build does not know.
+    pub fn from_rows(row: RenderedNodeRow, node: DataNodeRow) -> Option<Self> {
+        Some(RenderedNode {
+            provider: Provider::parse(&row.provider)?,
+            render_version: row
+                .renderer_version
+                .rsplit('.')
+                .next()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+            source_label: row.source_label,
+            render_unit_key: row.render_unit_key,
+            node,
+        })
+    }
 }
 
 /// Why a document cannot be indexed: it names no source, or it holds a
@@ -1390,6 +1460,13 @@ pub async fn apply_one(write_lock: &WriteLock, md: &RenderedMarkdown) -> Result<
 /// order, would. Returns how many grid rows the page holds.
 pub async fn apply_page(write_lock: &WriteLock, page: &[RenderedMarkdown]) -> Result<usize> {
     page::apply_page(write_lock, page).await
+}
+
+/// Write nodes that own themselves, each replacing what the store held
+/// under its uuid. Every node reaches a render store or the grid index
+/// through here.
+pub async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) -> Result<()> {
+    page::apply_nodes(write_lock, nodes).await
 }
 
 /// Every source under the data root with a render store: the directory
@@ -1918,13 +1995,10 @@ fn read_open_store(
     let mut present: Vec<String> = match &scan.render {
         Some(changed) if changed.is_empty() => Vec::new(),
         Some(changed) => store
-            .markdown_rows_in(&changed.iter().cloned().collect::<Vec<_>>())
-            .with_context(|| format!("read which changed documents {stanza} holds"))?
-            .into_iter()
-            .map(|m| m.markdown_uuid)
-            .collect(),
+            .owners_in(&changed.iter().cloned().collect::<Vec<_>>())
+            .with_context(|| format!("read which changed documents {stanza} holds"))?,
         None => store
-            .all_document_uuids()
+            .all_owners()
             .with_context(|| format!("list the documents of {stanza}"))?,
     };
     present.sort_unstable();
@@ -2384,6 +2458,21 @@ async fn load_source(
         rows += apply_page(write_lock, &docs)
             .await
             .with_context(|| format!("load {} documents from {stanza}", docs.len()))?;
+        let nodes: Vec<RenderedNode> = store
+            .nodes_matching(&wanted)
+            .map_err(|e| UnreadPage(format!("read nodes from {stanza}: {e:#}")))?
+            .into_iter()
+            .map(|n| RenderedNode {
+                node: DataNodeRow {
+                    source_id: stanza.to_string(),
+                    ..n.node
+                },
+                ..n
+            })
+            .collect();
+        apply_nodes(write_lock, &nodes)
+            .await
+            .with_context(|| format!("load {} nodes from {stanza}", nodes.len()))?;
         applied += page.len();
         progress.message(&format!("{stanza}: loaded {applied}/{}", to_read.len()));
         progress.loaded(stanza, applied);
@@ -2406,7 +2495,8 @@ async fn load_source(
 /// the whole index, not with what changed.
 const INDEXED_DOCUMENTS: Sql = sql!(
     "etl.render.grid.list_documents_by_source",
-    "SELECT source_id, markdown_uuid FROM markdowns"
+    "SELECT source_id, markdown_uuid FROM markdowns \
+     UNION ALL SELECT source_id, uuid AS markdown_uuid FROM rendered_nodes"
 );
 
 async fn load_markdown_uuids_by_source(
@@ -2502,7 +2592,7 @@ pub(crate) const DELETE_DOCUMENT_GRID_ROWS: Sql = sql!(
 );
 const DELETE_DOCUMENT_NODES: Sql = sql!(
     "etl.render.grid.delete_nodes_of_documents",
-    "DELETE FROM data_nodes WHERE markdown_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
+    "DELETE FROM data_nodes WHERE owner_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
 );
 pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
     sql!(
@@ -2511,7 +2601,7 @@ pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
     ),
     sql!(
         "etl.render.grid.delete_filings_of_documents",
-        "DELETE FROM filings WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM filings WHERE owner_uuid IN (SELECT value FROM json_each(?))"
     ),
     sql!(
         "etl.render.grid.delete_photos_of_documents",
@@ -2520,6 +2610,10 @@ pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
     sql!(
         "etl.render.grid.delete_markdowns_of_documents",
         "DELETE FROM markdowns WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+    ),
+    sql!(
+        "etl.render.grid.delete_rendered_nodes",
+        "DELETE FROM rendered_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
     ),
 ];
 
@@ -2567,7 +2661,9 @@ impl Removed {
 }
 
 /// The rows the documents own: their grid rows, their outgoing edges and
-/// their `markdowns` rows. Not their `problems`, which say why a document
+/// their `markdowns` rows; and of a node that owns itself, its
+/// `rendered_nodes` row, since an owner's uuid is a document's or a
+/// node's, never both. Not their `problems`, which say why a document
 /// is the way it is and outlive one that ends with nothing.
 pub(crate) async fn delete_document_rows(
     conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
@@ -3773,7 +3869,7 @@ mod source_cursor_tests {
 
     use crate::grid_index::{
         build_grid_index, build_grid_index_for, discover_sources, load_source_cursors, misfiled,
-        IndexProgress, RenderedMarkdown, LOAD_PAGE,
+        IndexProgress, RenderedMarkdown, RenderedNode, LOAD_PAGE,
     };
     use crate::indexed_markdown::IndexedMarkdownStore;
     use datalib_etl::stop::StopFlag;
@@ -4381,6 +4477,107 @@ mod source_cursor_tests {
         unrender(root, "s", "md-b");
         build().await;
         assert_eq!(node_rows().await, []);
+    }
+
+    /// A node a render emits on its own is a row while it is emitted,
+    /// whatever is in it: an empty one too, and one whose last document
+    /// went. A document under it carries its own node alone, and the index
+    /// holds each container once. The node's row takes the provider and
+    /// label it was emitted with, since no document says them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_node_emitted_on_its_own_stays_while_it_is_emitted() {
+        use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+        let td = tempdir().unwrap();
+        let root = td.path();
+        let pool = index_pool(root).await;
+        let sources = ["s".to_string()];
+        let workspace = DataNodeRow::new("", "ws", "s", "Workspace")
+            .named(Some("Enterprise".to_string()))
+            .place();
+        let in_ws = Lineage::top().below(&workspace);
+        let channel = DataNodeRow::new("", "chan", "s", "Channel")
+            .named(Some("bridge".to_string()))
+            .place()
+            .under(&in_ws);
+        let empty = DataNodeRow::new("", "empty", "s", "Channel")
+            .named(Some("holodeck".to_string()))
+            .place()
+            .under(&in_ws);
+        let emitted =
+            |n: &DataNodeRow| RenderedNode::new(n.clone(), Provider::Slack, "Slack", "channels", 1);
+        let mut thread = doc("s", "md-a", "body");
+        let in_chan = in_ws.below(&channel);
+        thread.rows[0].parent_uuid = in_chan.parent_uuid.clone();
+        thread.rows[0].place_uuid = in_chan.place_uuid.clone();
+        thread.data_nodes = vec![DataNodeRow::new("md-a", "md-a", "s", "Chat")
+            .read_together()
+            .under(&in_chan)];
+        {
+            let store = IndexedMarkdownStore::open(&rendered_root(root, "s")).unwrap();
+            store
+                .put_nodes(&[emitted(&workspace), emitted(&channel), emitted(&empty)])
+                .unwrap();
+            store.put_document(&thread).unwrap();
+            store.commit("test render").unwrap();
+            store.close();
+        }
+        let build = || async {
+            build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
+                .await
+                .unwrap();
+        };
+        let node_rows = || async {
+            test_sql!(
+                "SELECT uuid, provider, source_label, conversation_name, parent_uuid \
+                 FROM grid_rows WHERE markdown_uuid IS NULL ORDER BY uuid"
+            )
+            .query_as::<(String, String, String, Option<String>, Option<String>)>()
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        };
+        let accounts = || async {
+            test_sql!("SELECT count(*), count(DISTINCT uuid) FROM data_nodes")
+                .query_as::<(i64, i64)>()
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        let row = |uuid: &str, name: &str, parent: Option<&str>| {
+            (
+                uuid.to_string(),
+                "slack".to_string(),
+                "Slack".to_string(),
+                Some(name.to_string()),
+                parent.map(String::from),
+            )
+        };
+
+        build().await;
+        assert_eq!(
+            node_rows().await,
+            [
+                row("chan", "bridge", Some("ws")),
+                row("empty", "holodeck", Some("ws")),
+                row("ws", "Enterprise", None),
+            ]
+        );
+        assert_eq!(accounts().await, (4, 4), "each node is told of once");
+
+        unrender(root, "s", "md-a");
+        build().await;
+        assert_eq!(node_rows().await.len(), 3, "the nodes own themselves");
+
+        unrender(root, "s", "empty");
+        build().await;
+        assert_eq!(
+            node_rows().await,
+            [
+                row("chan", "bridge", Some("ws")),
+                row("ws", "Enterprise", None)
+            ]
+        );
+        assert_eq!(accounts().await, (2, 2));
     }
 
     /// What an index says of every node and of the rows written for them.

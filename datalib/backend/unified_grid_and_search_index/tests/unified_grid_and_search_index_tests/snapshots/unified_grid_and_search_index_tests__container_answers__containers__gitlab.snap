@@ -1,0 +1,16 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/container_answers.rs
+expression: out
+---
+# nodes, and the grid row each has
+uuid="00000000-0000-8946-b151-0dc5c01fe4fc" source_id="gitlab" kind="GitLab project" name="enterprise-d/holodeck" sort_key="" read_together=0 is_place=1 upstream_entity_kind="project" upstream_id="1701017" row_is_document=0 row_kind="GitLab project" row_provider="gitlab" row_source_label="GitLab" row_name="enterprise-d/holodeck"
+uuid="00000000-0000-8b91-8399-3668763e7fba" source_id="gitlab" kind="Storage report" name="gitlab storage" sort_key="2369-04-15T00:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="tree" upstream_id="gitlab/ingest" row_markdown_uuid="00000000-0000-8b91-8399-3668763e7fba" row_is_document=1 row_kind="Source Size" row_provider="datalib" row_source_label="Storage" row_name="gitlab storage"
+uuid="0b75b9f9-4400-887d-bae6-937c2e6ee3a6" source_id="gitlab" kind="GitLab MR" name="Add Earl Grey, hot to replicator menu" parent_uuid="00000000-0000-8946-b151-0dc5c01fe4fc" sort_key="2369-04-15T08:00:00.000000Z" read_together=1 is_place=0 place_uuid="00000000-0000-8946-b151-0dc5c01fe4fc" upstream_entity_kind="merge_request" upstream_id="enterprise-d/holodeck#17" row_markdown_uuid="0b75b9f9-4400-887d-bae6-937c2e6ee3a6" row_is_document=1 row_kind="GitLab MR" row_provider="gitlab" row_source_label="GitLab" row_name="Add Earl Grey, hot to replicator menu" row_parent_uuid="00000000-0000-8946-b151-0dc5c01fe4fc" row_place_uuid="00000000-0000-8946-b151-0dc5c01fe4fc"
+uuid="0b75bad4-fe00-8155-aa7c-9db9f663482a" source_id="gitlab" kind="GitLab MR" name="Holodeck safety interlock regression test" parent_uuid="00000000-0000-8946-b151-0dc5c01fe4fc" sort_key="2369-04-15T12:00:00.000000Z" read_together=1 is_place=0 place_uuid="00000000-0000-8946-b151-0dc5c01fe4fc" upstream_entity_kind="merge_request" upstream_id="enterprise-d/holodeck#18" row_markdown_uuid="0b75bad4-fe00-8155-aa7c-9db9f663482a" row_is_document=1 row_kind="GitLab MR" row_provider="gitlab" row_source_label="GitLab" row_name="Holodeck safety interlock regression test" row_parent_uuid="00000000-0000-8946-b151-0dc5c01fe4fc" row_place_uuid="00000000-0000-8946-b151-0dc5c01fe4fc"
+
+# GET /places, level by level
+source:gitlab
+  00000000-0000-8946-b151-0dc5c01fe4fc Some("enterprise-d/holodeck") GitLab project sort_key="" markdown_uuid=None places_below=false
+
+# at:<place>
+at:00000000-0000-8946-b151-0dc5c01fe4fc -> 0b75b9f9-4400-887d-bae6-937c2e6ee3a6 0b75ba67-2100-8cc2-a0d4-510cce260212 0b75ba6b-b4e0-8d87-b39b-6e62030598db 0b75ba82-9840-81d6-88bc-01156ea95dd6 0b75bad4-fe00-8155-aa7c-9db9f663482a 0b75bb42-db00-8df2-988c-d4c436597bec 0b75bb4c-02c0-816b-93e3-fa09181a699d 0b75bb55-2a80-8a4c-abf0-af3670ee359e 0b75bb5e-5240-8a34-b5b2-12c9558a6379

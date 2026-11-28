@@ -104,12 +104,12 @@ test("a mailbox's labels are places, and a label lists the threads filed under i
   page,
 }) => {
   await openLibrary(page);
-  // A folder of PDFs opens onto its folders; holodeck/ holds nothing
-  // rendered, so it is no place.
+  // A folder of PDFs opens onto its folders, each one a PDF is in:
+  // holodeck/ holds only scans, which never render, and is one too.
   await treeRow(page, "tng_pdfs").click();
   await expect(treeRow(page, "engineering")).toBeVisible();
   await expect(treeRow(page, "archive")).toBeVisible();
-  await expect(treeRow(page, "holodeck")).toHaveCount(0);
+  await expect(treeRow(page, "holodeck")).toBeVisible();
   await treeRow(page, "tng_email").click();
   await treeRow(page, "Email Account").click();
   await expect(treeRow(page, "Inbox")).toBeVisible();

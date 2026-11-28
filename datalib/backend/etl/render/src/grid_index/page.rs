@@ -13,9 +13,12 @@ use datalib_sql::values::fetch as values;
 use datalib_sql::{sql, sql_id};
 use sqlx::{Row, SqliteConnection};
 
+use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::rendered_nodes::RenderedNodeRow;
+
 use super::{
     contact_records, delete_document_rows, doc_kind_for, document_row, first_repeated, misfiled,
-    uuids_one_way, RenderedMarkdown, Store, WriteLock, RENDERER_VERSION,
+    uuids_one_way, RenderedMarkdown, RenderedNode, Store, WriteLock, RENDERER_VERSION,
 };
 
 /// Write `page`, replacing what the store held for each of its documents.
@@ -36,6 +39,60 @@ pub(super) async fn apply_page(write_lock: &WriteLock, page: &[RenderedMarkdown]
     }
     rows += apply_run(write_lock, &run).await?;
     Ok(rows)
+}
+
+/// Write `nodes`, each replacing whatever the store held under its uuid: a
+/// node's earlier self, or the document that uuid was, whose rows go.
+pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) -> Result<()> {
+    if nodes.is_empty() {
+        return Ok(());
+    }
+    let mut owners: Vec<String> = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        if n.node.source_id.is_empty() {
+            bail!("node {} names no source", n.uuid());
+        }
+        if n.node.owner_uuid != n.node.uuid {
+            bail!(
+                "node {} is filed under {}, not under itself",
+                n.uuid(),
+                n.node.owner_uuid
+            );
+        }
+        owners.push(n.uuid().to_string());
+    }
+    if let Some(twice) = first_repeated(&owners.iter().map(String::as_str).collect::<Vec<_>>()) {
+        bail!("node {twice} was emitted twice in one page");
+    }
+    let mut guard = write_lock.acquire().await?;
+    let pool_conn = guard.conn();
+    delete_document_rows(pool_conn, write_lock.store(), &owners)
+        .await?
+        .note(write_lock);
+    let conn: &mut SqliteConnection = pool_conn;
+    let data_nodes: Vec<&DataNodeRow> = nodes.iter().map(|n| &n.node).collect();
+    insert_data_nodes(conn, write_lock, &data_nodes).await?;
+    let rows: Vec<RenderedNodeRow> = nodes.iter().map(RenderedNode::row).collect();
+    values(
+        conn,
+        sql_id!("etl.render.grid.insert_rendered_nodes"),
+        "INSERT INTO rendered_nodes \
+         (uuid, source_id, provider, source_label, renderer_version, render_unit_key)",
+        6,
+        "",
+        &rows,
+        |q, r| {
+            q.bind(&r.uuid)
+                .bind(&r.source_id)
+                .bind(&r.provider)
+                .bind(&r.source_label)
+                .bind(&r.renderer_version)
+                .bind(&r.render_unit_key)
+        },
+    )
+    .await
+    .context("insert rendered nodes")?;
+    Ok(())
 }
 
 /// What a run of documents, each named once, writes: the checks every
@@ -80,25 +137,21 @@ fn check<'a>(run: &[&'a RenderedMarkdown]) -> Result<Checked<'a>> {
         if let Some(node) = md
             .data_nodes
             .iter()
-            .find(|n| n.markdown_uuid != md.markdown_uuid)
+            .find(|n| n.owner_uuid != md.markdown_uuid)
         {
             bail!(
                 "document {} carries container {} under document {}",
                 md.markdown_uuid,
                 node.uuid,
-                node.markdown_uuid
+                node.owner_uuid
             );
         }
-        if let Some(f) = md
-            .filings
-            .iter()
-            .find(|f| f.markdown_uuid != md.markdown_uuid)
-        {
+        if let Some(f) = md.filings.iter().find(|f| f.owner_uuid != md.markdown_uuid) {
             bail!(
                 "document {} carries a filing of {} under document {}",
                 md.markdown_uuid,
                 f.node_uuid,
-                f.markdown_uuid
+                f.owner_uuid
             );
         }
         checked.kept.push(md);
@@ -383,7 +436,7 @@ async fn put_nodes(
 ) -> Result<()> {
     let carried: Vec<String> = sql!(
         "etl.render.grid.delete_nodes_of_page",
-        "DELETE FROM data_nodes WHERE markdown_uuid IN (SELECT value FROM json_each(?)) \
+        "DELETE FROM data_nodes WHERE owner_uuid IN (SELECT value FROM json_each(?)) \
          RETURNING uuid"
     )
     .query_scalar()
@@ -393,17 +446,25 @@ async fn put_nodes(
     .context("delete prior containers")?;
     write_lock.touch_nodes(carried);
     let nodes: Vec<_> = kept.iter().flat_map(|md| &md.data_nodes).collect();
+    insert_data_nodes(conn, write_lock, &nodes).await
+}
+
+async fn insert_data_nodes(
+    conn: &mut SqliteConnection,
+    write_lock: &WriteLock,
+    nodes: &[&DataNodeRow],
+) -> Result<()> {
     values(
         conn,
         sql_id!("etl.render.grid.upsert_data_nodes"),
         "INSERT OR REPLACE INTO data_nodes \
-         (markdown_uuid, uuid, source_id, kind, name, parent_uuid, sort_key, read_together, \
+         (owner_uuid, uuid, source_id, kind, name, parent_uuid, sort_key, read_together, \
           is_place, read_uuid, place_uuid, upstream_entity_kind, upstream_id, upstream_account)",
         14,
         "",
-        &nodes,
+        nodes,
         |q, n| {
-            q.bind(&n.markdown_uuid)
+            q.bind(&n.owner_uuid)
                 .bind(&n.uuid)
                 .bind(&n.source_id)
                 .bind(&n.kind)
@@ -432,7 +493,7 @@ async fn put_filings(
 ) -> Result<()> {
     sql!(
         "etl.render.grid.delete_filings_of_page",
-        "DELETE FROM filings WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM filings WHERE owner_uuid IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(documents)
@@ -443,15 +504,11 @@ async fn put_filings(
     values(
         conn,
         sql_id!("etl.render.grid.insert_filings"),
-        "INSERT OR IGNORE INTO filings (markdown_uuid, node_uuid, under_uuid)",
+        "INSERT OR IGNORE INTO filings (owner_uuid, node_uuid, under_uuid)",
         3,
         "",
         &filings,
-        |q, f| {
-            q.bind(&f.markdown_uuid)
-                .bind(&f.node_uuid)
-                .bind(&f.under_uuid)
-        },
+        |q, f| q.bind(&f.owner_uuid).bind(&f.node_uuid).bind(&f.under_uuid),
     )
     .await
     .context("insert filings")?;
@@ -602,6 +659,15 @@ async fn put_markdowns(
     .execute(&mut *conn)
     .await
     .context("delete prior markdowns rows")?;
+    sql!(
+        "etl.render.grid.delete_rendered_nodes_of_page",
+        "DELETE FROM rendered_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(documents)
+    .execute(&mut *conn)
+    .await
+    .context("delete the nodes these documents now are")?;
     let rows = kept
         .iter()
         .map(|md| {
@@ -702,7 +768,7 @@ mod tests {
 
     fn node(md: &str, uuid: &str) -> DataNodeRow {
         DataNodeRow {
-            markdown_uuid: md.into(),
+            owner_uuid: md.into(),
             uuid: uuid.into(),
             source_id: "src".into(),
             kind: "Channel".into(),

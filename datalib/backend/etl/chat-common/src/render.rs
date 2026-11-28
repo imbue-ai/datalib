@@ -917,12 +917,14 @@ fn tree_of(
     let mut at = Lineage::top();
     for container in &chat.containers {
         let node = DataNodeRow {
-            markdown_uuid: md.clone(),
+            owner_uuid: md.clone(),
             ..container.clone()
         }
         .under(&at);
         at = at.below(&node);
-        data_nodes.push(node);
+        if !container.owns_itself() {
+            data_nodes.push(node);
+        }
     }
     let mut chat_node = DataNodeRow::new(md, &chat.chat_uuid, source_id, &profile.chat_kind)
         .named(Some(chat.display.clone()))
@@ -976,19 +978,19 @@ fn tree_of(
 
 /// The chat filed under the last container of each path in
 /// `chat.filed_under`, and each container of every path added to `data_nodes`
-/// once, in its place.
+/// once, in its place, but one that owns itself.
 fn filed(chat: &NormalizedChat, md: &str, data_nodes: &mut Vec<DataNodeRow>) -> Vec<FilingRow> {
     let mut filings = Vec::with_capacity(chat.filed_under.len());
     for path in &chat.filed_under {
         let mut at = Lineage::top();
         for container in path {
             let node = DataNodeRow {
-                markdown_uuid: md.to_string(),
+                owner_uuid: md.to_string(),
                 ..container.clone()
             }
             .under(&at);
             at = at.below(&node);
-            if !data_nodes.iter().any(|n| n.uuid == node.uuid) {
+            if !container.owns_itself() && !data_nodes.iter().any(|n| n.uuid == node.uuid) {
                 data_nodes.push(node);
             }
         }
@@ -1561,7 +1563,7 @@ mod tests {
             panic!("{:?}", tree.data_nodes)
         };
         assert_eq!(node.uuid, chat.chat_uuid);
-        assert_eq!(node.markdown_uuid, doc.markdown_uuid);
+        assert_eq!(node.owner_uuid, doc.markdown_uuid);
         assert!(node.read_together && node.is_place, "{node:?}");
         assert_eq!(node.parent_uuid, None);
         assert_eq!(node.upstream_id.as_deref(), Some("bridge-crew@g.us"));
@@ -1610,7 +1612,7 @@ mod tests {
         assert!(tree
             .data_nodes
             .iter()
-            .all(|n| n.markdown_uuid == doc.markdown_uuid));
+            .all(|n| n.owner_uuid == doc.markdown_uuid));
         assert_eq!(tree.inside.place_uuid.as_deref(), Some("channel"));
         assert_eq!(
             tree.inside.read_uuid.as_deref(),
@@ -1704,6 +1706,42 @@ mod tests {
             "{uuids:?}"
         );
         assert_eq!(docs[0].filings.len(), 1);
+    }
+
+    /// A container that owns itself is one its source emits on its own:
+    /// the document carries none of it, and still sits in it and is filed
+    /// under it.
+    #[test]
+    fn a_document_carries_no_container_that_owns_itself() {
+        let mut chat = whole(mk_chat());
+        let account = DataNodeRow::new("", "account", "src", "Account")
+            .place()
+            .owning_itself();
+        let label = DataNodeRow::new("", "label", "src", "Label")
+            .place()
+            .owning_itself();
+        chat.containers = vec![account.clone()];
+        chat.filed_under = vec![vec![account, label]];
+        let mut docs = Vec::new();
+        render_all(
+            &test_profile(),
+            &[chat],
+            "test",
+            &HashMap::new(),
+            &Progress::noop(),
+            &mut |doc| {
+                docs.push(doc);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let doc = &docs[0];
+        let uuids: Vec<_> = doc.data_nodes.iter().map(|n| n.uuid.as_str()).collect();
+        assert_eq!(uuids, [doc.markdown_uuid.as_str()], "its own node alone");
+        assert_eq!(doc.data_nodes[0].parent_uuid.as_deref(), Some("account"));
+        assert_eq!(doc.data_nodes[0].place_uuid.as_deref(), Some("account"));
+        let unders: Vec<_> = doc.filings.iter().map(|f| f.under_uuid.as_str()).collect();
+        assert_eq!(unders, ["label"]);
     }
 
     /// A reply becomes an edge from it to what it answers, when that is in

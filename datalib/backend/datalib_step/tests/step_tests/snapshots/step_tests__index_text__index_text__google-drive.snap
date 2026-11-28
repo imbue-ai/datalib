@@ -99,6 +99,6 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Table | ingest | `google-drive/ingest/entities.doltlite_db#drives` |  | 1 row | `00000000` |
 | Table | ingest | `google-drive/ingest/entities.doltlite_db#file_parents` |  | 3 rows | `00000000` |
 | Table | ingest | `google-drive/ingest/entities.doltlite_db#files` |  | 3 rows | `00000000` |
-| Table | ingest | `google-drive/ingest/entities.doltlite_db#folders` |  | 7 rows | `00000000` |
+| Table | ingest | `google-drive/ingest/entities.doltlite_db#folders` |  | 8 rows | `00000000` |
 | Table | ingest | `google-drive/ingest/entities.doltlite_db#revision_exports` |  | 0 rows | `00000000` |
 | Table | ingest | `google-drive/ingest/entities.doltlite_db#revisions` |  | 1 row | `00000000` |

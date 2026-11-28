@@ -1,11 +1,14 @@
-//! `nodes`, one row per data node, written from what the documents say of
-//! each (`data_nodes`); and a grid row for every data node that has none
-//! of its own: a channel, a label, a project, most places. A node that is
-//! also a document's row (a thread, a chat) already has one and is left to
-//! that document. The rest are written here, so every node of the tree can
-//! be found, linked and listed like any row. Such a row belongs to no
+//! `nodes`, one row per data node, written from what is said of each
+//! (`data_nodes`): by the node itself when a render emitted it on its own
+//! (`rendered_nodes`: a folder, a label), else by the documents that carry
+//! it. And a grid row for every data node that has none of its own: a
+//! channel, a label, a project, most places. A node that is also a
+//! document's row (a thread, a chat) already has one and is left to that
+//! document. The rest are written here, so every node of the tree can be
+//! found, linked and listed like any row. Such a row belongs to no
 //! document (`markdown_uuid` is null). A node, and a row written for one,
-//! are deleted when the last document that carries the node is.
+//! are deleted when the last account of it is: its own, or its last
+//! carrier's.
 //!
 //! Only the nodes a pass touched are rewritten ([`super::WriteLock`] keeps
 //! them): a node whose accounts changed, or whose grid row moved between
@@ -26,15 +29,16 @@ use datalib_sql::{sql, sql_id, Sql};
 /// index's shape, as the terms' is, and an index in another shape is built
 /// again: change it whenever what a node or its row holds, or which nodes
 /// get a row, changes.
-pub(super) const NODES_SHAPE: &str = "2";
+pub(super) const NODES_SHAPE: &str = "3";
 
 /// How many nodes one statement rewrites, its uuids bound as one array.
 const AT_ONCE: usize = 4_000;
 
 /// Writes each node of the JSON array `?` as one account of it tells it:
-/// the document that holds the node's own grid row, which knows it best,
-/// else its newest, the one with the greatest `markdown_uuid`, whose
-/// stamp-led ids make that the latest. A node already so is not written.
+/// the document that holds the node's own grid row, which knows it best;
+/// else its own, when a render emitted it on its own; else its newest, the
+/// one with the greatest `owner_uuid`, whose stamp-led ids make that the
+/// latest. A node already so is not written.
 pub(super) static WRITE_FROM_BEST_ACCOUNT: LazyLock<Sql> = LazyLock::new(|| {
     let columns: Vec<&str> = std::iter::once(NodeRow::ID_COLUMN)
         .chain(NodeRow::TYPED_COLUMNS.iter().copied())
@@ -55,11 +59,12 @@ pub(super) static WRITE_FROM_BEST_ACCOUNT: LazyLock<Sql> = LazyLock::new(|| {
         format!(
             "INSERT INTO nodes ({}) \
          SELECT {} FROM json_each(?) CROSS JOIN data_nodes n \
-            ON n.uuid = json_each.value AND n.markdown_uuid = COALESCE(\
-               (SELECT d.markdown_uuid FROM grid_rows g CROSS JOIN data_nodes d \
-                   ON d.markdown_uuid = g.markdown_uuid AND d.uuid = g.uuid \
+            ON n.uuid = json_each.value AND n.owner_uuid = COALESCE(\
+               (SELECT d.owner_uuid FROM grid_rows g CROSS JOIN data_nodes d \
+                   ON d.owner_uuid = g.markdown_uuid AND d.uuid = g.uuid \
                 WHERE g.uuid = json_each.value), \
-               (SELECT max(d.markdown_uuid) FROM data_nodes d INDEXED BY data_nodes_by_uuid \
+               (SELECT r.uuid FROM rendered_nodes r WHERE r.uuid = json_each.value), \
+               (SELECT max(d.owner_uuid) FROM data_nodes d INDEXED BY data_nodes_by_uuid \
                 WHERE d.uuid = json_each.value)) \
          WHERE true \
          ON CONFLICT (uuid) DO UPDATE SET {} WHERE ({}) IS NOT ({})",
@@ -94,23 +99,27 @@ pub(super) const ORPHANED: Sql = sql!(
 );
 
 /// The nodes of the JSON array `?` no document holds a row for, with what
-/// the document row of each one's newest account says of the source.
+/// each says of its source: a node emitted on its own in its
+/// `rendered_nodes` row, any other in the document row of its newest
+/// account.
 pub(super) const WITHOUT_A_ROW: Sql = sql!(
     "etl.render.grid.list_nodes_without_row",
     "\
-    SELECT n.*, d.provider, d.source_label \
+    SELECT n.*, COALESCE(r.provider, d.provider) AS provider, \
+           COALESCE(r.source_label, d.source_label) AS source_label \
     FROM json_each(?) CROSS JOIN nodes n ON n.uuid = json_each.value \
+    LEFT JOIN rendered_nodes r ON r.uuid = n.uuid \
     LEFT JOIN grid_rows d INDEXED BY grid_rows_by_markdown \
        ON d.is_document = 1 AND d.markdown_uuid = \
-          (SELECT max(a.markdown_uuid) FROM data_nodes a INDEXED BY data_nodes_by_uuid \
+          (SELECT max(a.owner_uuid) FROM data_nodes a INDEXED BY data_nodes_by_uuid \
            WHERE a.uuid = n.uuid) \
     WHERE NOT EXISTS (SELECT 1 FROM grid_rows g \
                       WHERE g.uuid = n.uuid AND g.markdown_uuid IS NOT NULL)"
 );
 
 /// A node no document holds a row for. The source's facts are `None` while
-/// its newest account's document has lost its own row to another document
-/// and not been rendered again.
+/// a carried node's newest account's document has lost its own row to
+/// another document and not been rendered again.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub(super) struct Unrowed {
     #[sqlx(flatten)]

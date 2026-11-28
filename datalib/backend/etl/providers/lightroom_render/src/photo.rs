@@ -26,7 +26,13 @@ use crate::xmp::{self, XmpFields};
 /// each hang under a place of their own in the catalog (tree.rs).
 /// v7: a folder is keyed by its catalog id, which a rename or a move
 ///     inside Lightroom keeps, not by its path.
-pub const RENDER_VERSION: u32 = 7;
+/// v8: every container is emitted once from the catalog's tables, empty
+///     ones too, a person keyword under People and a smart collection
+///     among the collections; a photo is filed under each person in it,
+///     and its document carries its own node alone.
+pub const RENDER_VERSION: u32 = 8;
+
+pub const SOURCE_LABEL: &str = "Lightroom";
 
 /// How a nested collection's path is shown.
 pub const PATH_SEPARATOR: &str = " › ";
@@ -203,7 +209,7 @@ fn grid_row(
             MediaKind::Photo => "Photo",
             MediaKind::Video => "Video",
         })
-        .source_label("Lightroom")
+        .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(1))
         .created_at(photo.captured_at.clone())

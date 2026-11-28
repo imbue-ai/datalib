@@ -138,9 +138,14 @@ A folder's own chain follows its first parent up to the top:
   top itself; an id the store holds neither as a folder nor as a drive
   is a folder with no name, at the top.
 
-A folder is carried by every Doc in or under it, and the grid index
-takes its name and kind from one of those Docs, so a place row says
-nothing that comes from the Doc carrying it (no account, no sort key).
+Each folder and shared drive a rendered Doc is in, at any depth, is
+emitted once on its own (`Places::containers`), under a `folders` render
+unit that reads `folders`, `drives`, `file_parents`, `files` and
+`captures` whole, so any change to which Docs sit where emits them again;
+a Doc's document carries its own node alone. A folder no rendered Doc is
+under is not shown: the download keeps a folder Drive deleted, so every
+folder it holds would keep that one in the tree for good. A place row
+carries no account and no sort key.
 Folders sort before the Docs beside them. A file in no folder sits at
 the top of the source. Each comment thread is read together inside the
 Doc; the thread is its first comment's row, and its replies sit in it.

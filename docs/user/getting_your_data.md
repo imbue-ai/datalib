@@ -3011,9 +3011,10 @@ then mirrors the catalog on top.
   Datalib's implementation: all photos are one render unit over 25 whole
   tables, so a sync that changed any of them redoes the whole grid.
   Nothing changes it.
-- **A smart collection is not a collection on the photo.** Cause: the
-  file format: a smart collection is stored as rules, with no member
-  rows. Nothing changes it.
+- **A smart collection holds no photos.** It is in the Library tree among
+  the collections, empty, and is not a collection on the photo. Cause:
+  the file format: a smart collection is stored as rules, with no member
+  rows, and Datalib does not evaluate them.
 - **Tables Lightroom declares no key for diff by position.** Two stack
   tables (`AgLibraryCollectionStackData`, `AgLibraryFolderStackData` in
   the measured catalogs) have no key and no unique index, so a row added
@@ -3567,13 +3568,13 @@ rows.
 - **A first sync of a large workspace takes hours.** Notion allows about 3 requests a second (measured). After the listing, each page costs one request for its body and one for its comments, made one at a time. A later sync is usually two requests, one page of search results and the trash listing, plus two per edited page. Cause: the Notion API's rate limit; one request at a time is Datalib's.
 - **In roots mode, a database under a root with 10,000 rows or more makes that sync list the whole workspace.** Notion caps a database query at 10,000 results, so the rows past it are found through the search instead, which costs a request per 100 pages of the workspace once. Cause: the Notion API.
 - **`max_pages` (unset means no limit) stops the sync after that many pages.** The rest are listed by the next sync. It is a guard against a misconfigured source, not a way to mirror part of a workspace.
-- **The table of contents is in A-to-Z order, not Notion's sidebar order.** Cause: Datalib's implementation (the store keeps no position among sibling pages).
+- **In the Library tree a level of pages is in A-to-Z order, not Notion's sidebar order.** Cause: Datalib's implementation (the store keeps no position among sibling pages).
 
 ### Reading the copy
 
 - One rendered document per page: its title, the path of pages and databases it sits under, then its body; a page with no body (most database rows) shows its properties as a table instead. A page in Notion's trash says so under its title. Grid kind `Notion Page`.
 - One rendered document per comment discussion, separate from its page: the quoted text it was made on, then each comment. Grid kind `Notion Comment Thread` for the thread and `Notion Comment` for each comment.
-- One more document per source, "Notion TOC: Table-of-Contents (Datalib generated)", grid kind `Notion Table of Contents`: every page as a nested list. It is not in free-text search, and its row adds nothing to the Items count.
+- The Library tree holds every page under the pages and databases above it. A database, or a page roots mode places and does not mirror, is a place there with no document of its own, shown when a mirrored page is under it.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `pages` holds the page objects (properties included), `page_markdown` the bodies, `comments` the comments, `tree` the title and parent of every page, database and block a page sits under.
 - A database row is a `pages` row whose `parent_id` is the database's id; the database's title is its `tree` row (`kind = 'database'`). A page's title is not a column of `pages`; read it from `tree.title` or from the payload's `title`-typed property.

@@ -190,15 +190,20 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
     );
     db.close().await;
 
-    let places: Vec<(&str, Option<&str>)> = md
-        .data_nodes
+    assert!(
+        md.data_nodes.iter().all(|n| !n.is_place),
+        "a Doc carries no folder: {:?}",
+        md.data_nodes
+    );
+    let listed = listing.places.containers("drive", &listing.rendered_docs);
+    let mut places: Vec<(&str, Option<&str>)> = listed
         .iter()
-        .filter(|n| n.is_place)
         .map(|n| (n.kind.as_str(), n.name.as_deref()))
         .collect();
+    places.sort();
     assert_eq!(
         places,
-        vec![("Shared drive", Some("Bridge")), ("Folder", Some("Logs"))]
+        vec![("Folder", Some("Logs")), ("Shared drive", Some("Bridge"))]
     );
     assert_eq!(
         md.rows[0].place_uuid,
@@ -375,21 +380,12 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
             )
         })
         .collect();
-    let root = ids::folder("drive", "0Root").uuid;
     let folder = ids::folder("drive", "0BridgeLogs").uuid;
     let file = md.markdown_uuid.as_str();
     let thread = md.rows[1].uuid.as_str();
     assert_eq!(
         roles,
         vec![
-            ("Folder", Some("My Drive"), true, false, None),
-            (
-                "Folder",
-                Some("Bridge logs"),
-                true,
-                false,
-                Some(root.as_str())
-            ),
             (
                 "Google Doc",
                 Some("Captain's log, supplemental"),
@@ -400,7 +396,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
             ("Google Doc comment thread", None, false, true, Some(file)),
         ]
     );
-    assert_eq!(md.data_nodes[3].uuid, thread);
+    assert_eq!(md.data_nodes[1].uuid, thread);
     let at: Vec<(Option<&str>, Option<&str>, Option<&str>)> = md
         .rows
         .iter()

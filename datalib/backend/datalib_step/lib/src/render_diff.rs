@@ -15,7 +15,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl_render::diff::{diff_document, Counts};
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
-use datalib_etl_render::processor::{Input, RenderCtx, RenderProcessor, RenderUnitEnd};
+use datalib_etl_render::processor::{Emitted, Input, RenderCtx, RenderProcessor, RenderUnitEnd};
 use datalib_etl_render::section::Section;
 use datalib_schema::render_cursor::RenderCursorRow;
 
@@ -467,7 +467,12 @@ fn collect(
     max_documents: usize,
 ) -> Result<Side> {
     let mut side = Side::default();
-    let mut on_doc = |md: RenderedMarkdown| -> Result<()> {
+    // A diff compares documents; the nodes a side emits on their own are
+    // its tree, which a diff group does not carry (`fixture_tree_snapshot`).
+    let mut on_doc = |out: Emitted| -> Result<()> {
+        let Emitted::Document(md) = out else {
+            return Ok(());
+        };
         if side.capped
             || (side.docs.len() >= max_documents && !side.docs.contains_key(&md.markdown_uuid))
         {

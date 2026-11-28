@@ -300,6 +300,20 @@ unreadable as a grid cell either way. The full value stays in
   encoding is a property of the font, and a document generally uses one
   set throughout.
 
+## Where a document sits
+
+A document sits in the folder of its first path (the least, as text) and
+is filed under the folder of each other path that holds its bytes; one
+at the root sits at the top. The source's folders are those a PDF is in,
+at any depth, worked out from `pdf_paths`: a folder with no PDF anywhere
+under it is not the source's, since the source mirrors the PDFs under a
+root and not every directory beside them. A folder that holds only PDFs
+that never render (scans) is one. Each is emitted once
+(`pdf_render/src/render/grid_rows.rs`, `folder_nodes`), under a `folders`
+render unit that reads `pdf_paths` whole, and a document carries its own
+node alone. A folder is keyed by its path, so a rename on disk is a new
+folder.
+
 ## `source_url` is absolute, and that has consequences
 
 `grid_rows.source_url` holds an absolute `file://` URL, because that is

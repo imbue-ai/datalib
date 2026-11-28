@@ -1,5 +1,6 @@
-//! Emit one document per Notion page, one per comment thread, and the
-//! source's table of contents (`toc.rs`).
+//! Emit one document per Notion page and one per comment thread. The
+//! databases and pages this source does not mirror are nodes of their own
+//! (`tree::containers`).
 //!
 //! Notion returns a page body already rendered as its enhanced markdown,
 //! and the download step stores it whole. This resolves each attachment
@@ -26,7 +27,7 @@ use serde_json::Value;
 use super::enhanced;
 use super::grid_rows::{comment_author_handle, gather_documents, PageDocument, ThreadDocument};
 use super::parse::{in_trash, ParsedNotion, ATTACHMENTS_PROJECTION_SQL};
-use super::toc;
+use super::tree;
 use datalib_etl_notion::ingest::db::{RawDb, TreeRow};
 use datalib_etl_notion::ingest::schema_raw::TreeKind;
 use datalib_etl_render::pages::batches;
@@ -53,7 +54,10 @@ use datalib_etl_render::pages::batches;
 ///      writes.
 /// v17: a page is a place as well as read together, so the pages under
 ///      pages are a tree a person browses, as Notion's sidebar is.
-pub const RENDER_VERSION: u32 = 17;
+/// v18: no table of contents: a database or a page this source does not
+///      mirror is a node of its own, which the path above a page links,
+///      and a page or a thread carries its own node alone.
+pub const RENDER_VERSION: u32 = 18;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -129,10 +133,11 @@ fn title_line(title: &str, markdown_uuid: &str, page: &Value) -> String {
 
 /// The line above a page naming where it sits, top first: each page,
 /// database and titled block above it, up to the top of what the store
-/// knows. A page this source renders links its document; anything else
-/// has no document, so it links its entry in the table of contents, where
-/// the way on to Notion is. A column or a toggle is walked through and
-/// not shown. Empty for a page at the top of the workspace.
+/// knows. A page this source renders links its document, and a database
+/// or a page it does not mirror links its node in the Library tree
+/// (`tree::containers`); a titled block is named and links nothing. A
+/// column or a toggle is walked through and not shown. Empty for a page at
+/// the top of the workspace.
 fn breadcrumb(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>, stanza: &str) -> String {
     let mut crumbs: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -144,15 +149,22 @@ fn breadcrumb(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>, stanza:
         let Some(row) = tree.get(&id) else {
             break;
         };
-        if let Some(title) = toc::shown_title(row) {
+        if let Some(title) = tree::shown_title(row) {
+            let page = || super::ids::page(stanza, &id, row.created_time.as_deref()).uuid;
             let href = match row.kind {
-                Some(TreeKind::Page) => {
-                    let uuid = super::ids::page(stanza, &id, row.created_time.as_deref()).uuid;
-                    format!("/chat/{uuid}")
-                }
-                _ => toc::entry_href(stanza, &id),
+                Some(TreeKind::Page) => Some(format!("/chat/{}", page())),
+                Some(TreeKind::UnmirroredPage) => Some(format!("/name/node/{}", page())),
+                Some(TreeKind::Database) => Some(format!(
+                    "/name/node/{}",
+                    super::ids::database(stanza, &id).uuid
+                )),
+                Some(TreeKind::Block) | None => None,
             };
-            crumbs.push(format!("[{}]({href})", escape_name_inline(title)));
+            let name = escape_name_inline(title);
+            crumbs.push(match href {
+                Some(href) => format!("[{name}]({href})"),
+                None => name,
+            });
         }
         next = parent_of(row);
     }
@@ -503,11 +515,7 @@ pub fn render_notion(
     blob_bytes: u64,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
-    let contents = parsed
-        .renders(toc::RENDER_UNIT)
-        .then(|| toc::document(&parsed.tree, &parsed.trashed, stanza))
-        .flatten();
-    if parsed.pages.is_empty() && parsed.comments.is_empty() && contents.is_none() {
+    if parsed.pages.is_empty() && parsed.comments.is_empty() {
         return Ok(summary);
     }
 
@@ -517,9 +525,7 @@ pub fn render_notion(
         .iter()
         .filter_map(|p| p.get("id").and_then(|v| v.as_str()).map(|id| (id, p)))
         .collect();
-    progress.set_length(Some(
-        (docs.pages.len() + docs.threads.len() + usize::from(contents.is_some())) as u64,
-    ));
+    progress.set_length(Some((docs.pages.len() + docs.threads.len()) as u64));
 
     let empty_bundle = BlobBundle::default();
     let page_ids: Vec<&str> = docs.pages.iter().map(|d| d.page_uuid.as_str()).collect();
@@ -655,30 +661,6 @@ pub fn render_notion(
             key: discussion_uuid.clone(),
             inputs: inputs.declared(),
         });
-        summary.rendered += 1;
-        progress.inc(1);
-    }
-    if let Some(doc) = contents {
-        let rows = doc.rows.clone();
-        on_doc_complete(RenderedMarkdown {
-            searchable: false,
-            content_hash: None,
-            markdown_uuid: doc.markdown_uuid,
-            source_id: stanza.to_string(),
-            upstream_cursor: None,
-            render_unit_key: Some(toc::RENDER_UNIT.to_string()),
-            render_version: RENDER_VERSION,
-            rows,
-            front: doc.front,
-            sections: vec![Section::unkeyed(doc.markdown)],
-            edges: Vec::new(),
-            contacts: Vec::new(),
-            data_nodes: Vec::new(),
-            filings: Vec::new(),
-            photos: Vec::new(),
-            problems: doc.problems,
-        })?;
-        summary.render_units.push(toc::render_unit());
         summary.rendered += 1;
         progress.inc(1);
     }
@@ -834,24 +816,28 @@ mod tests {
         let inputs = datalib_etl_render::inputs::Inputs::default();
         let line = breadcrumb("row", inputs.lookup("tree", &tree), "notion");
         let bridge = super::super::ids::page("notion", "bridge", None).uuid;
-        let db = toc::entry_href("notion", "db");
+        let db = super::super::ids::database("notion", "db").uuid;
         assert_eq!(
             line,
-            format!("[Bridge](/chat/{bridge}) › [Crew \\[manifest\\]]({db})\n\n")
+            format!("[Bridge](/chat/{bridge}) › [Crew \\[manifest\\]](/name/node/{db})\n\n")
         );
         let read: Vec<String> = inputs.declared().into_iter().map(|i| i.id).collect();
         assert_eq!(read, ["bridge", "col", "db", "row"]);
     }
 
     /// A page above a root that roots mode placed but does not mirror
-    /// has no document here, so its crumb links its entry in the table of
-    /// contents, and that entry is there to land on.
+    /// has no document here, so its crumb links its node, which
+    /// `tree::containers` lists; a titled block is named and links nothing.
     #[test]
-    fn a_page_this_source_does_not_mirror_links_its_contents_entry() {
+    fn a_page_this_source_does_not_mirror_links_its_node() {
         let tree: HashMap<String, TreeRow> = [
             (
                 "debrief",
-                node(TreeKind::Page, Some("Debrief"), ("page_id", "wiki")),
+                node(TreeKind::Page, Some("Debrief"), ("block_id", "toggle")),
+            ),
+            (
+                "toggle",
+                node(TreeKind::Block, Some("Agenda"), ("page_id", "wiki")),
             ),
             (
                 "wiki",
@@ -866,20 +852,16 @@ mod tests {
         .map(|(id, row)| (id.to_string(), row))
         .collect();
         let inputs = datalib_etl_render::inputs::Inputs::default();
-        let href = toc::entry_href("notion", "wiki");
+        let wiki = super::super::ids::page("notion", "wiki", None).uuid;
         assert_eq!(
             breadcrumb("debrief", inputs.lookup("tree", &tree), "notion"),
-            format!("[Wiki]({href})\n\n")
+            format!("[Wiki](/name/node/{wiki}) › Agenda\n\n")
         );
-        let doc = toc::document(&tree, &HashSet::new(), "notion").unwrap();
-        let (toc_link, entry) = href.split_once('#').unwrap();
-        assert_eq!(toc_link, format!("/chat/{}", doc.markdown_uuid));
-        assert!(
-            doc.markdown
-                .contains(&format!("data-section-uuid=\"{entry}\">[Wiki]")),
-            "{}",
-            doc.markdown
-        );
+        let listed: Vec<String> = tree::containers("notion", &tree)
+            .into_iter()
+            .map(|n| n.uuid)
+            .collect();
+        assert_eq!(listed, [wiki]);
     }
 
     fn top_page(title: &str) -> Value {
@@ -915,39 +897,6 @@ mod tests {
         (emitted, summary)
     }
 
-    /// A cold render writes the table of contents beside the pages, kept
-    /// out of free-text search, reading the two tables whose rows can
-    /// change what it says.
-    #[test]
-    fn a_cold_render_writes_the_table_of_contents() {
-        let parsed = ParsedNotion {
-            pages: vec![top_page("Bridge")],
-            tree: [top_row("Bridge")].into_iter().collect(),
-            ..Default::default()
-        };
-        let (emitted, summary) = render(&parsed);
-        assert_eq!(emitted.len(), 2, "the page and the contents");
-        let contents = emitted
-            .iter()
-            .find(|d| d.render_unit_key.as_deref() == Some(toc::RENDER_UNIT))
-            .expect("the contents");
-        let md = join(&contents.sections);
-        assert!(md.contains(toc::TITLE), "{md}");
-        assert!(md.contains("[Bridge](/chat/"), "{md}");
-        assert!(!contents.searchable, "free-text search leaves it out");
-        let render_unit = summary
-            .render_units
-            .iter()
-            .find(|b| b.key == toc::RENDER_UNIT)
-            .expect("declared");
-        let read: Vec<(&str, &str)> = render_unit
-            .inputs
-            .iter()
-            .map(|i| (i.table.as_str(), i.id.as_str()))
-            .collect();
-        assert_eq!(read, [("tree", "*"), ("pages", "*")]);
-    }
-
     /// A page's text is one block, keyed by the page's own row, so a hit on
     /// the page lands on it; its front matter is layout, which the store
     /// keeps as drawn and the search draws nothing from.
@@ -959,10 +908,9 @@ mod tests {
             ..Default::default()
         };
         let (emitted, _) = render(&parsed);
-        let page = emitted
-            .iter()
-            .find(|d| d.render_unit_key.as_deref() != Some(toc::RENDER_UNIT))
-            .expect("the page");
+        let [page] = &emitted[..] else {
+            panic!("the page alone: {emitted:?}")
+        };
         let row = page.rows.iter().find(|r| r.is_document).expect("its row");
         let shape: Vec<(Option<&str>, bool)> = page
             .sections
@@ -974,27 +922,9 @@ mod tests {
         assert!(page.sections[1].md.contains("Bridge"), "the title and text");
     }
 
-    /// A rename of a database changes `tree` and no page, so this run has
-    /// no pages to render and the contents still has to. An early return
-    /// on "no pages" would leave it showing the old name.
+    /// A run that names a page writes that page alone.
     #[test]
-    fn a_run_that_names_only_the_contents_renders_only_the_contents() {
-        let parsed = ParsedNotion {
-            tree: [top_row("Bridge")].into_iter().collect(),
-            render: Some([toc::RENDER_UNIT.to_string()].into_iter().collect()),
-            ..Default::default()
-        };
-        let (emitted, _) = render(&parsed);
-        let keys: Vec<_> = emitted
-            .iter()
-            .map(|d| d.render_unit_key.as_deref())
-            .collect();
-        assert_eq!(keys, [Some(toc::RENDER_UNIT)]);
-    }
-
-    /// And a run that names a page and not the contents leaves it alone.
-    #[test]
-    fn a_run_that_does_not_name_the_contents_does_not_write_it() {
+    fn a_run_that_names_a_page_writes_it_alone() {
         let parsed = ParsedNotion {
             pages: vec![top_page("Bridge")],
             tree: [top_row("Bridge")].into_iter().collect(),
