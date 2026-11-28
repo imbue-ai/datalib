@@ -1308,9 +1308,11 @@ pub struct RenderedMarkdown {
     /// User-facing config name (e.g. `tiny-slack`), falling back to the
     /// provider string.
     pub source_id: String,
-    /// A cheap probe the orchestrator can check *before* loading payloads to
-    /// decide whether a markdown moved. Slack stamps each thread's
-    /// `MAX(fetched_at_utc)`. None when the provider has nothing cheap.
+    /// The source's own mark of the version this document was rendered
+    /// from (a calendar event's or a contact's `modified_at`), stored in
+    /// the `markdowns` row's `upstream_cursor` column. Nothing reads it
+    /// to decide whether a document changed. `None` when the provider has
+    /// no such mark.
     pub upstream_cursor: Option<String>,
     /// The render unit this document was rendered from — the same key the
     /// provider declares through `RenderCtx::declare_render_unit`. `None`

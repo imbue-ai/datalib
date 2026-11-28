@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `sms_backup_restore` source.
-//! Schema-only (serde + anyhow), so the orchestrator can name
+//! Schema-only (serde + anyhow), so `datalib-step` can name
 //! `SmsBackupRestoreConfig` without linking the provider.
 
 use datalib_source_common::{LocalPath, SourceCommon};

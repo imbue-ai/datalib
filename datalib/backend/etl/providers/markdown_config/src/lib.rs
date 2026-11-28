@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `markdown` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name [`MarkdownConfig`]
+//! (serde + anyhow), so `datalib-step` can name [`MarkdownConfig`]
 //! without linking the provider.
 
 use datalib_source_common::{byte_size, LocalPath, SourceCommon};
