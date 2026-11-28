@@ -387,6 +387,18 @@ pub(crate) async fn run_subprocess(
                             streams_output: true,
                             ..
                         } => ctx.declare_streams_output(true),
+                        // Charted as the step's own series, and counted
+                        // against the queue the runner keeps for it.
+                        Event::Metric {
+                            name,
+                            labels,
+                            value,
+                            ..
+                        } if name == datalib_metrics::READ => {
+                            if let Some(from) = labels.get("from") {
+                                ctx.read_from(from, (*value).max(0) as u64);
+                            }
+                        }
                         _ => {}
                     }
                     sink.emit(&retag(ev, &ctx.step_id))
@@ -1403,6 +1415,100 @@ mod tests {
         // outcome's 3, drained by the last one. The seal printed again
         // counts once.
         assert_eq!(queued, vec![7, 0, 3, 0]);
+    }
+
+    /// A consumer process that reads one large seal reports how far it has
+    /// got as `read{from=…}`, and the queue the runner keeps for it falls
+    /// while that process still runs. Guards against the queue standing at
+    /// the seal's size until the process ends, which left the ETA saying
+    /// "measuring" for the whole of a 26-minute pass.
+    #[tokio::test]
+    async fn a_consumer_reading_a_seal_drains_its_queue_while_it_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let producer = StepSpec::new(
+            "slack/rendered_md",
+            sh(r#"
+                out="$DATALIB_DAG_DATA_ROOT/slack/rendered_md"
+                mkdir -p "$out"
+                echo rows > "$out/data.md"
+                echo '{"event":"capabilities","step":"me","streams_output":true}'
+                i=0
+                while [ $i -lt 400 ]; do
+                    echo '{"event":"checkpoint","step":"me","version":"v1","rows":100}'
+                    if [ -f "$DATALIB_DAG_DATA_ROOT/consumed" ]; then break; fi
+                    sleep 0.05
+                    i=$((i+1))
+                done
+                echo '{"event":"outcome","outputs":[{"path":"slack/rendered_md","version":"final"}]}'
+            "#),
+        );
+        // Says it has read 40 of the seal's 100, then holds until the test
+        // has seen the queue fall.
+        let consumer = StepSpec::new(
+            "unified_grid_and_search_index/grid",
+            sh(r#"
+                mkdir -p "$DATALIB_DAG_DATA_ROOT/unified_grid_and_search_index/grid"
+                echo '{"event":"metric","step":"me","name":"read","labels":{"from":"slack/rendered_md"},"value":40}'
+                i=0
+                while [ $i -lt 400 ] && [ ! -f "$DATALIB_DAG_DATA_ROOT/release" ]; do
+                    sleep 0.05
+                    i=$((i+1))
+                done
+                touch "$DATALIB_DAG_DATA_ROOT/consumed"
+                echo '{"event":"outcome","outputs":[{"path":"unified_grid_and_search_index/grid","version":"x"}]}'
+            "#),
+        )
+        .input("slack/rendered_md");
+
+        let g = Graph::build(vec![producer, consumer]).unwrap();
+        let rec = Arc::new(Recorder::default());
+        let runner = Runner::new(root.path()).sink(rec.clone());
+        let run = tokio::spawn(async move { runner.run(&g).await });
+
+        let series = |name: &str| -> Vec<i64> {
+            rec.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Metric {
+                        step,
+                        name: n,
+                        labels,
+                        value,
+                    } if step == "unified_grid_and_search_index/grid"
+                        && n == name
+                        && labels.get("from").map(String::as_str) == Some("slack/rendered_md") =>
+                    {
+                        Some(*value)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while series(datalib_metrics::QUEUED).last() != Some(&60) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the queue never fell to 60 while the consumer ran: queued {:?}, dequeued {:?}",
+                series(datalib_metrics::QUEUED),
+                series(datalib_metrics::DEQUEUED),
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(series(datalib_metrics::DEQUEUED).last(), Some(&40));
+        std::fs::write(root.path().join("release"), "1").unwrap();
+
+        let rep = tokio::time::timeout(std::time::Duration::from_secs(30), run)
+            .await
+            .expect("the run must terminate")
+            .unwrap()
+            .unwrap();
+        assert!(rep.all_ok(), "{rep:#?}");
+        // The process's end takes off the 60 it had not said it read, not
+        // the whole 100 again.
+        assert_eq!(series(datalib_metrics::QUEUED).last(), Some(&0));
+        assert_eq!(series(datalib_metrics::DEQUEUED).last(), Some(&100));
     }
 
     /// A step that seals and then finishes on the commit it sealed moved

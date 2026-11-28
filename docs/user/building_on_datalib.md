@@ -233,8 +233,11 @@ sqlite3 <data_root>/system/runs/runs.sqlite \
 
 `metrics` holds each series' newest value per run, and `metric_samples`
 holds the same series over time, for a rate or an ETA of your own. A
-`queued` with a `from=<step>` label is something else: the seals of
-that producer this step has not read yet. Other ways to watch the same
+`queued` with a `from=<step>` label is something else: the rows that
+producer has sealed and this step has not read yet, which fall as the
+step reports reading them (its `read` series with the same label), and
+`dequeued_total` with that label counts the ones that came off. Other
+ways to watch the same
 numbers:
 
 - The `datalib-pipeline` that runs the loop prints `progress_length` and

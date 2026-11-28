@@ -350,6 +350,22 @@ checkpoint you report again (which you should, until a consumer has
 run — one arriving while the consumer's process is running is dropped)
 counts once, and one that arrives after your outcome is ignored.
 
+A consumer whose process reads a large seal for a long time should say
+how far it has got, or its queue stands at the seal's size, with no
+ETA, until the process ends. Report, as you go, the rows of each
+producer's output this process has read, labelled with that producer's
+step id, from zero each process:
+
+```json
+{"event":"metric","step":"me","name":"read","labels":{"from":"lightroom/render_markdown"},"value":59000}
+```
+
+The runner takes that many off your `queued{from=lightroom/render_markdown}`
+and counts them as come off, so the ETA has a pace while you run. Count
+in the producer's unit, the one its checkpoints' `rows` count (a
+render's is documents), since a figure is never taken off beyond what
+the queue holds.
+
 Everything above lands in `<data_root>/system/runs/runs.sqlite`, plain
 SQLite: one row per log line, the newest value per metric, every step's
 state, for this run and the ones before it. That is what the Manage

@@ -2058,7 +2058,7 @@ mod tests {
             &pool,
             root,
             &sources,
-            |_| {},
+            |_: &str| {},
             None,
             &datalib_etl::stop::StopFlag::new(),
         )

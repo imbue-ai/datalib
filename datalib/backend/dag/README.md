@@ -696,7 +696,25 @@ ETA reads. The scheduler keeps a pair of its own per producer for each
 consumer (`ConsumerQueues`): `queued{from=…}`, the rows sealed and not
 yet read, which rises seal by seal and falls to zero when the
 consumer's process ends, and `dequeued_total{from=…}`, the rows taken off so far, which only
-grows — the pace a sampled sawtooth can lose the bottoms of. When a
+grows — the pace a sampled sawtooth can lose the bottoms of.
+
+A consumer whose one process reads a large seal for a long time says
+how far it has got with a `read{from=<producer>}` metric
+(`datalib_metrics::READ`): the rows of that producer's seals this
+process has read, from zero each process. `subprocess.rs` hands it to
+the scheduler as a `StepSignal::Read` as well as to the event stream,
+and `ConsumerQueues` takes that many off `queued{from=…}` and adds them
+to `dequeued_total{from=…}` at once, never more than the queue holds
+and never taking any back when the figure is smaller than the last.
+When the process ends having read its inputs, it takes off only the
+rest of the seals it read; when it fails or is stopped, its seals go
+back on the queue for the next process, and what it read stays counted
+as come off. So the grid index, which reports each source's documents
+loaded page by page, shows its queue falling and an ETA during a pass
+over 86,418 Lightroom documents, rather than "measuring" until the
+pass ends.
+
+When a
 step ends, however it ended — succeeded, failed, stopped, turned off —
 the sink sets every `queued` series of that step to zero, its own and
 each `queued{from=…}`: a step that is not running has nothing ahead of

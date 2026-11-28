@@ -2,8 +2,9 @@
 //! `queued` gauges, and when that work is done at the pace work has come
 //! off the queue lately. The pace is what came *off*, not how the queue
 //! changed: a queue the runner keeps for a consumer rises seal by seal
-//! and falls to nothing when one of the consumer's processes ends, and
-//! its net change reads as growing at every peak. A group waits on the
+//! and falls as the consumer's process reports reading it, or all at
+//! once when that process ends, and its net change reads as growing at
+//! every peak. A group waits on the
 //! slowest of its steps and has no queue of its own: its steps count
 //! different things. Once a step is at rest, what its queue still held
 //! when it ended is what it owes.
@@ -81,7 +82,8 @@ pub struct QueueDrain {
     pub counted: bool,
     /// Nothing came off in the recent window, so the stretch reaches back
     /// to when the step started: a consumer whose process runs longer
-    /// than the window takes its work off only when that process ends.
+    /// than the window and does not report what it has read takes its
+    /// work off only when that process ends.
     pub since_start: bool,
 }
 
@@ -597,6 +599,39 @@ mod tests {
         let now = current(&[("queued{from=a}", 50), ("dequeued_total{from=a}", 100)]);
         let d = queue_drain(&refs, &now, Some(STARTED), NOW).unwrap();
         assert_eq!((d.taken, d.secs, d.since_start), (100, 300.0, true));
+    }
+
+    /// A consumer 30 seconds into one long process over a seal of 1,000,
+    /// which has said it read 300 of them: the runner has taken them off
+    /// its queue and counted them as come off, so the ETA has a figure
+    /// within the measuring window instead of "measuring" until the
+    /// process ends.
+    #[test]
+    fn a_consumer_mid_pass_gets_an_estimate_from_what_it_has_read() {
+        let from = "from=lightroom/render_markdown";
+        let started = at("04:30");
+        let samples = [
+            sample("queued", from, "04:30", 1000),
+            sample("dequeued_total", from, "04:30", 0),
+            sample("queued", from, "04:45", 850),
+            sample("dequeued_total", from, "04:45", 150),
+        ];
+        let refs: Vec<&MetricSampleRow> = samples.iter().collect();
+        let now = current(&[
+            ("queued{from=lightroom/render_markdown}", 700),
+            ("dequeued_total{from=lightroom/render_markdown}", 300),
+        ]);
+        let d = queue_drain(&refs, &now, Some(&started), NOW).unwrap();
+        assert_eq!((d.taken, d.secs, d.since_start), (300, 30.0, false));
+        let c = step_cells(
+            Some(&DagStepProgress {
+                queue_drain: Some(d),
+                ..progress(&[("queued{from=lightroom/render_markdown}", 700)], None)
+            }),
+            Activity::Running,
+        );
+        // 300 in 30s is 10 a second; 700 left is 70s.
+        assert_eq!((c.queue.value, c.eta.value), (Some(700), Some(70)));
     }
 
     /// `done_total` counts the step's own bar, so it paces the step's own

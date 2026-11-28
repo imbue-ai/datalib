@@ -8,8 +8,9 @@ use futures::future::BoxFuture;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::grid_index::{build_grid_index_for, open_index};
+use datalib_etl_render::grid_index::{build_grid_index_for, open_index, IndexProgress};
 use datalib_schema::problems::{Severity, METRIC};
 use serde::Deserialize;
 
@@ -74,6 +75,29 @@ fn render_inputs(inputs: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The load's status line, and how far it has read each source's render
+/// store, as `read{from=<that render step>}`: the runner takes it off the
+/// queue it keeps for this step from that render, so a pass over one large
+/// seal shows its queue falling and an ETA while it runs.
+struct Loading<'a> {
+    progress: &'a Progress,
+    inputs: &'a [String],
+}
+
+impl IndexProgress for Loading<'_> {
+    fn message(&self, msg: &str) {
+        self.progress.set_message(msg);
+    }
+
+    fn loaded(&self, source: &str, documents: usize) {
+        let from = format!("{source}/{}", datalib_etl::layout::RENDER_MARKDOWN_DIR);
+        if self.inputs.contains(&from) {
+            self.progress
+                .metric(datalib_metrics::READ, &[("from", &from)], documents as i64);
+        }
+    }
+}
+
 /// The step. It needs no embedding model: its keyword pass is SQLite's
 /// FTS5, and each source's `embed` cuts the chunks the model reads.
 pub fn run<'a>(
@@ -112,7 +136,10 @@ async fn run_unboxed(
         &pool,
         data_root,
         &sources,
-        |m| progress.set_message(m),
+        Loading {
+            progress: &progress,
+            inputs: &render_inputs,
+        },
         now,
         stop,
     )

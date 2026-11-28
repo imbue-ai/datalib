@@ -161,7 +161,7 @@ pub(crate) async fn sync(root: &Path, docs: Vec<RenderedMarkdown>, gone: Vec<&st
         &pool,
         root,
         &[SOURCE.to_string()],
-        |_| {},
+        |_: &str| {},
         None,
         &StopFlag::new(),
     )
