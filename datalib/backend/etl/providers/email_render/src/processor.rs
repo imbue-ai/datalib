@@ -134,9 +134,8 @@ mod tests {
     use datalib_etl::doltlite_raw::commit_run;
     use datalib_etl::progress::Progress;
     use datalib_etl_email::ingest::db::RawDb;
-    use datalib_etl_render::grid_index::RenderedMarkdown;
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
-    use datalib_etl_render::processor::RenderUnitEnd;
+    use datalib_etl_render::processor::{Emitted, RenderUnitEnd};
     use datalib_schema::problems::ProblemRow;
 
     /// What one render reports under each scope, against a store that
@@ -247,7 +246,10 @@ mod tests {
         // as it writes the document, so the test reads back what the
         // store holds.
         let store = IndexedMarkdownStore::open(out.path()).unwrap();
-        let mut on_doc = |md: RenderedMarkdown| store.put_document(&md);
+        let mut on_doc = |out: Emitted| match out {
+            Emitted::Document(md) => store.put_document(&md),
+            Emitted::Node(node) => store.put_nodes(&[node]),
+        };
         let mut on_declare = |_: &str, _: RenderUnitEnd<'_>| Ok(());
         let mut on_problems = |_: &ReadScope, _: &[ProblemRow]| Ok(());
         let ctx = RenderCtx::new(

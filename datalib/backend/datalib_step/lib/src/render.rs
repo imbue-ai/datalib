@@ -9,9 +9,10 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::pages::PageSize;
-use datalib_etl_render::processor::{Input, ReadScope, RenderCtx, RenderProcessor, RenderUnitEnd};
+use datalib_etl_render::processor::{
+    Emitted, Input, ReadScope, RenderCtx, RenderProcessor, RenderUnitEnd,
+};
 use datalib_schema::problems::{ProblemRow, Severity, Stage, METRIC};
 use datalib_schema::render_cursor::RenderCursorRow;
 
@@ -357,20 +358,27 @@ pub fn render_source(
     // hand us a `RenderedMarkdown` through `ctx.emit_doc`, the same
     // value `grid_index::apply_one` consumes.
     store.begin_batch()?;
-    let mut on_doc = |md: RenderedMarkdown| -> Result<()> {
+    let mut on_doc = |out: Emitted| -> Result<()> {
         let write_started = std::time::Instant::now();
-        // Every emitted document is written. One that came out the same
+        // Everything emitted is written. One that came out the same
         // writes the same rows, and doltlite's content-addressed tables
         // then carry no diff for it — nothing here decides "unchanged".
-        store
-            .put_document(&md)
-            .with_context(|| format!("store document {}", md.markdown_uuid))?;
-        emitted.insert(md.markdown_uuid);
-        if let Some(render_unit) = md.render_unit_key {
-            emitted_under.insert(render_unit);
+        emitted.insert(out.owner().to_string());
+        if let Some(render_unit) = out.render_unit_key() {
+            emitted_under.insert(render_unit.to_string());
         }
-        docs += 1;
-        progress.metric("documents_rendered_total", &[], docs as i64);
+        match &out {
+            Emitted::Document(md) => {
+                store
+                    .put_document(md)
+                    .with_context(|| format!("store document {}", md.markdown_uuid))?;
+                docs += 1;
+                progress.metric("documents_rendered_total", &[], docs as i64);
+            }
+            Emitted::Node(node) => store
+                .put_nodes(std::slice::from_ref(node))
+                .with_context(|| format!("store node {}", node.uuid()))?,
+        }
         // What a consumer reading a checkpoint may see is a document
         // this run is about to sweep. That is stale, not torn: the
         // sweep's deletions reach the consumer through the same diff
@@ -867,7 +875,7 @@ pub(crate) fn seal_run(store: &IndexedMarkdownStore, end: RunEnd<'_>) -> Result<
             held_by_kept.iter().map(|(_, uuid)| uuid.as_str()).collect();
         if end.sweep {
             let gone: Vec<String> = store
-                .all_document_uuids()?
+                .all_owners()?
                 .into_iter()
                 .filter(|uuid| !end.keep.contains(uuid) && !kept_documents.contains(uuid.as_str()))
                 .collect();
@@ -1475,6 +1483,7 @@ mod render_pages_tests {
 #[cfg(test)]
 mod plan_tests {
     use super::*;
+    use datalib_etl_render::grid_index::RenderedMarkdown;
     use serde_json::json;
 
     fn cursor(raw_commit: &str, params: serde_json::Value) -> RenderCursorRow {

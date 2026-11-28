@@ -331,6 +331,7 @@ pub(crate) fn store_tables() -> impl Iterator<Item = (&'static str, &'static str
         .chain(EDGES_DDL.iter())
         .chain(datalib_schema::data_nodes::DDL.iter())
         .chain(datalib_schema::filings::DDL.iter())
+        .chain(datalib_schema::rendered_nodes::DDL.iter())
         .chain(datalib_schema::sections::DDL.iter())
         .chain(datalib_schema::drawings::DDL.iter())
         .chain(datalib_schema::folds::DDL.iter())
@@ -356,6 +357,7 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
             datalib_schema::problems::BY_SCOPE_INDEX_DDL,
             // The render asks it at every checkpoint (`documents_for_render_units`).
             "CREATE INDEX IF NOT EXISTS markdowns_by_render_unit ON markdowns (render_unit_key)",
+            datalib_schema::rendered_nodes::BY_RENDER_UNIT_INDEX,
             // Every render pass asks it once per download problem.
             "CREATE INDEX IF NOT EXISTS grid_rows_by_upstream_key \
              ON grid_rows (upstream_entity_kind, upstream_id)",
@@ -370,10 +372,14 @@ const GRID_ROW_BY_UPSTREAM: Sql = sql!(
 );
 
 const DOCUMENTS_FOR_RENDER_UNITS: Sql = sql!(
-    "etl.render.store.list_documents_of_render_units",
+    "etl.render.store.list_owners_of_render_units",
     "SELECT render_unit_key, markdown_uuid \
      FROM markdowns INDEXED BY markdowns_by_render_unit \
-     WHERE render_unit_key IN (SELECT value FROM json_each(?))"
+     WHERE render_unit_key IN (SELECT value FROM json_each(?1)) \
+     UNION ALL \
+     SELECT render_unit_key, uuid \
+     FROM rendered_nodes INDEXED BY rendered_nodes_by_render_unit \
+     WHERE render_unit_key IN (SELECT value FROM json_each(?1))"
 );
 
 /// This store's shape: what its `_datalib_meta` records, what the render
@@ -585,7 +591,8 @@ impl IndexedMarkdownStore {
                  WHERE renderer_version IS NOT NULL AND kind <> ? \
                    AND markdown_uuid NOT IN ( \
                        SELECT scope_key FROM problems \
-                        WHERE scope_kind = ? AND stage = ? AND reason IN (?, ?))"
+                        WHERE scope_kind = ? AND stage = ? AND reason IN (?, ?)) \
+                 UNION SELECT renderer_version FROM rendered_nodes"
             )
             .query()
             .bind(datalib_schema::measurements::DOC_KIND)
@@ -675,9 +682,41 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// Drop documents and everything the store keeps of them. However many
-    /// there are, they go in a handful of statements, each binding the
-    /// whole set once.
+    /// Store data nodes that own themselves, each replacing what the store
+    /// held under its uuid: its earlier self, or the document that uuid
+    /// was, whose sections go with its rows.
+    pub fn put_nodes(&self, nodes: &[crate::grid_index::RenderedNode]) -> Result<()> {
+        if nodes.is_empty() {
+            return Ok(());
+        }
+        self.transaction(|| {
+            blocking(async {
+                crate::grid_index::apply_nodes(&self.write_lock, nodes)
+                    .await
+                    .context("store nodes")?;
+                let set = serde_json::to_string(
+                    &nodes
+                        .iter()
+                        .map(crate::grid_index::RenderedNode::uuid)
+                        .collect::<Vec<_>>(),
+                )?;
+                let mut guard = self.write_lock.acquire().await?;
+                let conn = guard.conn();
+                for sql in [REMOVED_SECTIONS, REMOVED_DRAWN, REMOVED_FOLDS] {
+                    sql.query()
+                        .bind(&set)
+                        .execute(&mut **conn)
+                        .await
+                        .context("remove the sections of what these nodes were")?;
+                }
+                Ok(())
+            })
+        })
+    }
+
+    /// Drop documents and nodes, and everything the store keeps of them.
+    /// However many there are, they go in a handful of statements, each
+    /// binding the whole set once.
     pub fn remove_documents(&self, markdown_uuids: &[String]) -> Result<()> {
         if markdown_uuids.is_empty() {
             return Ok(());
@@ -935,8 +974,8 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// Every document rendered under any of `render_unit_keys`, as
-    /// `(render unit, document)`. One query rather than one per render unit — a run
+    /// Every document and node rendered under any of `render_unit_keys`, as
+    /// `(render unit, its uuid)`. One query rather than one per render unit — a run
     /// declares as many render units as it rendered.
     pub fn documents_for_render_units(
         &self,
@@ -1342,9 +1381,98 @@ impl IndexedMarkdownStore {
             .collect())
     }
 
-    /// Every document this store holds. The other half of a sweep: a
-    /// renderer that walked its whole raw store says what should be here,
-    /// and whatever else is here is what the store lost.
+    /// Every document and every node that owns itself this store holds.
+    /// The other half of a sweep: a renderer that walked its whole raw
+    /// store says what should be here, and whatever else is here is what
+    /// the store lost.
+    pub fn all_owners(&self) -> Result<Vec<String>> {
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            sql!(
+                "etl.render.store.list_owners",
+                "SELECT markdown_uuid FROM markdowns UNION ALL SELECT uuid FROM rendered_nodes"
+            )
+            .query_scalar()
+            .fetch_all(&mut **guard.conn())
+            .await
+            .context("list every document and node in the store")
+        })
+    }
+
+    /// Which of `uuids` the store holds as a document or a node.
+    pub fn owners_in(&self, uuids: &[String]) -> Result<Vec<String>> {
+        blocking(async {
+            sql!(
+                "etl.render.store.list_owners_in",
+                "SELECT markdown_uuid FROM markdowns \
+                  WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
+                 UNION ALL \
+                 SELECT uuid FROM rendered_nodes \
+                  WHERE uuid IN (SELECT value FROM json_each(?1))"
+            )
+            .query_scalar()
+            .bind(serde_json::to_string(uuids)?)
+            .fetch_all(&self.pool)
+            .await
+            .context("read which documents and nodes the store holds")
+        })
+    }
+
+    /// The nodes among `uuids` that own themselves, as the store holds
+    /// them; a uuid with none behind it is absent, as in
+    /// [`documents_matching`](Self::documents_matching). Read at the pin
+    /// the reader was opened at.
+    pub fn nodes_matching(
+        &self,
+        uuids: &HashSet<String>,
+    ) -> Result<Vec<crate::grid_index::RenderedNode>> {
+        if uuids.is_empty() {
+            return Ok(Vec::new());
+        }
+        blocking(async {
+            let set = serde_json::to_string(uuids)?;
+            let rows: Vec<datalib_schema::rendered_nodes::RenderedNodeRow> = sql!(
+                "etl.render.store.read_back_rendered_nodes",
+                "SELECT * FROM rendered_nodes \
+                  WHERE uuid IN (SELECT value FROM json_each(?1)) ORDER BY uuid"
+            )
+            .query_as()
+            .bind(&set)
+            .fetch_all(&self.pool)
+            .await
+            .context("read rendered nodes")?;
+            let mut nodes: HashMap<String, datalib_schema::data_nodes::DataNodeRow> = sql!(
+                "etl.render.store.read_back_nodes_of_rendered_nodes",
+                "SELECT * FROM data_nodes \
+                  WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
+                    AND uuid = markdown_uuid"
+            )
+            .query_as::<datalib_schema::data_nodes::DataNodeRow>()
+            .bind(&set)
+            .fetch_all(&self.pool)
+            .await
+            .context("read the data nodes of rendered nodes")?
+            .into_iter()
+            .map(|n| (n.uuid.clone(), n))
+            .collect();
+            let mut out = Vec::with_capacity(rows.len());
+            for row in rows {
+                let uuid = row.uuid.clone();
+                let node = nodes
+                    .remove(&uuid)
+                    .with_context(|| format!("rendered node {uuid} has no data_nodes row"))?;
+                let provider = row.provider.clone();
+                out.push(
+                    crate::grid_index::RenderedNode::from_rows(row, node).with_context(|| {
+                        format!("rendered node {uuid} names provider {provider:?}")
+                    })?,
+                );
+            }
+            Ok(out)
+        })
+    }
+
+    /// Every document this store holds.
     pub fn all_document_uuids(&self) -> Result<Vec<String>> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
@@ -1805,6 +1933,10 @@ impl IndexedMarkdownStore {
                         UNION
                         SELECT coalesce(to_markdown_uuid, from_markdown_uuid) AS markdown_uuid
                           FROM dolt_diff_filings
+                         WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                        UNION
+                        SELECT coalesce(to_uuid, from_uuid) AS markdown_uuid
+                          FROM dolt_diff_rendered_nodes
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     )
                     WHERE markdown_uuid IS NOT NULL
@@ -2346,6 +2478,74 @@ mod tests {
         assert!(handles(&st).is_empty());
         let rows: i64 = blocking(
             test_sql!("SELECT count(*) FROM source_contacts")
+                .query_scalar()
+                .fetch_one(&st.pool),
+        )
+        .unwrap();
+        assert_eq!(rows, 0);
+        st.close();
+    }
+
+    /// A node that owns itself is one of the store's owners as a document
+    /// is: listed under its render unit, by the sweep, by its version and
+    /// read back whole; a document that takes its uuid ends it as a node,
+    /// and removing it takes its row.
+    #[test]
+    fn a_node_emitted_on_its_own_is_an_owner_like_a_document() {
+        use crate::grid_index::RenderedNode;
+        use datalib_schema::data_nodes::DataNodeRow;
+        let td = tempfile::tempdir().unwrap();
+        let st = store(td.path());
+        let label = RenderedNode::new(
+            DataNodeRow::new("", "label", "src", "Email Label")
+                .named(Some("Missions".to_string()))
+                .place(),
+            Provider::Email,
+            "Email",
+            "mailboxes",
+            7,
+        );
+        st.put_nodes(std::slice::from_ref(&label)).unwrap();
+        st.put_document(&doc("a", "fp")).unwrap();
+        assert_eq!(
+            st.documents_for_render_units(&["mailboxes"]).unwrap(),
+            [("mailboxes".to_string(), "label".to_string())]
+        );
+        let mut owners = st.all_owners().unwrap();
+        owners.sort();
+        assert_eq!(owners, ["a", "label"]);
+        assert_eq!(st.all_document_uuids().unwrap(), ["a"]);
+        assert!(st.render_versions().unwrap().contains(&7));
+        st.commit("a node and a document").unwrap();
+        st.close();
+
+        let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+            .unwrap()
+            .expect("a committed store is readable");
+        let wanted: HashSet<String> = ["label".to_string(), "a".to_string()].into();
+        assert_eq!(
+            rd.nodes_matching(&wanted).unwrap(),
+            std::slice::from_ref(&label)
+        );
+        assert_eq!(rd.owners_in(&["label".to_string()]).unwrap(), ["label"]);
+        rd.close();
+
+        let st = store(td.path());
+        st.put_document(&doc("label", "fp")).unwrap();
+        assert!(st
+            .documents_for_render_units(&["mailboxes"])
+            .unwrap()
+            .is_empty());
+        st.put_nodes(std::slice::from_ref(&label)).unwrap();
+        assert_eq!(
+            st.all_document_uuids().unwrap(),
+            ["a"],
+            "the node ends the document"
+        );
+        st.remove_documents(&["label".to_string()]).unwrap();
+        assert_eq!(st.all_owners().unwrap(), ["a"]);
+        let rows: i64 = blocking(
+            test_sql!("SELECT count(*) FROM data_nodes")
                 .query_scalar()
                 .fetch_one(&st.pool),
         )

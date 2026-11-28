@@ -31,6 +31,10 @@ pub mod filings {
     include!("filings.rs");
 }
 
+pub mod rendered_nodes {
+    include!("rendered_nodes.rs");
+}
+
 pub mod sections {
     include!("sections.rs");
 }

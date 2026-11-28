@@ -20,7 +20,7 @@ use datalib_etl::processor::PlanContext;
 use datalib_etl::progress::Progress;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 
-use crate::grid_index::RenderedMarkdown;
+use crate::grid_index::{RenderedMarkdown, RenderedNode};
 pub use crate::indexed_markdown::Input;
 use crate::inputs::{RawRange, RenderUnit};
 use crate::pages::PageSize;
@@ -147,11 +147,37 @@ impl<R: SourceRender> RenderProcessor for SourceRenderProcessor<R> {
     }
 }
 
-/// A render processor emits each finished document through this callback,
-/// and the orchestrator's sink writes the document into the store inside
+/// What a render emits: a document, or a data node that is no document
+/// and owns itself (a folder, a label). Both belong to the render unit
+/// they name.
+#[derive(Debug, Clone)]
+pub enum Emitted {
+    Document(RenderedMarkdown),
+    Node(RenderedNode),
+}
+
+impl Emitted {
+    /// The uuid it is stored under, a document's or a node's.
+    pub fn owner(&self) -> &str {
+        match self {
+            Emitted::Document(md) => &md.markdown_uuid,
+            Emitted::Node(n) => n.uuid(),
+        }
+    }
+
+    pub fn render_unit_key(&self) -> Option<&str> {
+        match self {
+            Emitted::Document(md) => md.render_unit_key.as_deref(),
+            Emitted::Node(n) => Some(&n.render_unit_key),
+        }
+    }
+}
+
+/// A render processor emits each finished document and node through this
+/// callback, and the orchestrator's sink writes it into the store inside
 /// it. `Send` so a render processor's `run` future stays `Send` like every
 /// other processor's.
-pub type DocCallback<'a> = dyn FnMut(RenderedMarkdown) -> Result<()> + Send + 'a;
+pub type DocCallback<'a> = dyn FnMut(Emitted) -> Result<()> + Send + 'a;
 
 /// How a run ended one render unit it looked at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,7 +437,14 @@ impl<'a> RenderCtx<'a> {
 
     pub fn emit_doc(&self, md: RenderedMarkdown) -> Result<()> {
         let mut cb = self.emit.cb.lock().unwrap();
-        (cb)(md)
+        (cb)(Emitted::Document(md))
+    }
+
+    /// A data node that is no document, under its render unit: what the
+    /// unit does not emit again goes, as its documents do.
+    pub fn emit_node(&self, node: RenderedNode) -> Result<()> {
+        let mut cb = self.emit.cb.lock().unwrap();
+        (cb)(Emitted::Node(node))
     }
 
     /// What this run could not do with raw entities, before it knew

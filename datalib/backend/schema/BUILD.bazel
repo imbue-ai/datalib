@@ -10,6 +10,7 @@ rust_library(
         "src/data_nodes.rs",
         "src/nodes.rs",
         "src/filings.rs",
+        "src/rendered_nodes.rs",
         "src/sections.rs",
         "src/drawings.rs",
         "src/folds.rs",
