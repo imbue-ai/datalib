@@ -1829,6 +1829,43 @@ mod tests {
         );
     }
 
+    /// Owns the process environment while a test changes it: one test at
+    /// a time, and each variable put back as it was on drop, a panicking
+    /// test included. A test binary's tests are threads of one process,
+    /// so a variable one sets is every test's until it is restored.
+    struct EnvGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        restore: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl EnvGuard {
+        fn set(vars: &[(&'static str, &str)]) -> Self {
+            static LOCK: Mutex<()> = Mutex::new(());
+            let mut guard = Self {
+                // A panicking test poisons the lock after its variables
+                // were restored; that must not fail every test after it.
+                _lock: LOCK.lock().unwrap_or_else(|e| e.into_inner()),
+                restore: Vec::new(),
+            };
+            for &(key, value) in vars {
+                guard.restore.push((key, std::env::var_os(key)));
+                std::env::set_var(key, value);
+            }
+            guard
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            while let Some((key, previous)) = self.restore.pop() {
+                match previous {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
     /// A step is handed what it is listed for and nothing else of the
     /// runner's environment: not a secret the server holds for itself
     /// (its API token, say), but the variable its params name as a key.
@@ -1836,8 +1873,7 @@ mod tests {
     async fn a_step_sees_only_the_environment_it_is_handed() {
         const UNRELATED: &str = "DATALIB_TEST_STEP_ENV_UNRELATED_SECRET";
         const NAMED: &str = "DATALIB_TEST_STEP_ENV_NAMED_KEY";
-        std::env::set_var(UNRELATED, "tng-unrelated");
-        std::env::set_var(NAMED, "tng-named");
+        let env = EnvGuard::set(&[(UNRELATED, "tng-unrelated"), (NAMED, "tng-named")]);
         let root = tempfile::tempdir().unwrap();
         let spec = StepSpec::new(
             "env/out",
@@ -1861,6 +1897,12 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.path().join("env/out/probe.txt")).unwrap(),
             "unset/tng-named/path\n"
+        );
+        drop(env);
+        assert_eq!(
+            (std::env::var_os(UNRELATED), std::env::var_os(NAMED)),
+            (None, None),
+            "the test leaves the environment as it found it"
         );
     }
 
