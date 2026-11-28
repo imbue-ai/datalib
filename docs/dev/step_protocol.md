@@ -687,6 +687,30 @@ were drawn by another version, which its keyword pass reads again.
 bring up to date, and reports nothing.
 Any of them refuses a store a newer build wrote.
 
+`datalib-step`'s `--prepare` also deletes what earlier builds wrote in
+the step's tree and nothing reads any more, so a library upgraded from
+an old build gets the disk back. It deletes exactly these, and nothing
+else:
+
+* in a render step's tree (`<group>/render_markdown/`): the `.md` files
+  in the folders named by two lowercase hex digits (`00` … `ff`), in
+  `unindexed/` and in its two-digit folders; a `blobs/` folder in any of
+  those; `blobs/` and `plots/` at the top; then those folders, where
+  nothing else is left in them. The render store and its lock stay, and
+  so does any other file, a non-`.md` file in a two-digit folder
+  included.
+* in `unified_grid_and_search_index`'s: the retired
+  `unified_grid_and_search_index/qmd_aggregator/` tree; in the index
+  step's tree, `db.doltlite_db` with its two lock files and
+  `search_terms.sqlite` with its `-wal` and `-shm`; and
+  `search_index/index.sqlite` with its `-wal` and `-shm`.
+
+It follows no symlink: a link on the list is deleted as a link, and
+what it points at stays. It logs one `info` line with how many entries
+it deleted and how many bytes of file they held, and a `warn` naming
+each path it could not delete, then carries on. On a library with none
+of these it costs a listing of the tree.
+
 ## Check
 
 `datalib-pipeline check`, and the app each time a config is saved, run
