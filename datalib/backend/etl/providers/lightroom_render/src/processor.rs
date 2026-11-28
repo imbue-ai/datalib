@@ -24,7 +24,10 @@ use datalib_schema::grid_rows::GridRow;
 
 /// Every photo is filed under one render unit, read from whole tables: a sync
 /// where the catalog did not change costs one lookup, and one where it
-/// did renders every photo again.
+/// did renders every photo again. So the first photo's document carries
+/// every container above the photos for all of them (`tree::Shared`): the
+/// documents are replaced together, and a photo deleted takes no
+/// container with it that another still names.
 const RENDER_UNIT: &str = "catalog";
 
 pub fn plan_render(
@@ -80,6 +83,8 @@ impl SourceRender for LightroomRender {
             .as_deref()
             .or(catalog.catalog_path.as_deref());
         let mut emitted = 0usize;
+        let mut shared = tree::Shared::default();
+        let mut carrier = None;
         for image in catalog.images.values() {
             let built = photo::build(
                 image,
@@ -96,7 +101,8 @@ impl SourceRender for LightroomRender {
                 place_uuid: tree.photo.place_uuid.clone(),
                 ..r
             });
-            ctx.emit_doc(RenderedMarkdown {
+            shared.add(tree.above);
+            let doc = RenderedMarkdown {
                 searchable: true,
                 content_hash: None,
                 markdown_uuid: built.photo.uuid.clone(),
@@ -109,13 +115,23 @@ impl SourceRender for LightroomRender {
                 front: built.front,
                 edges: Vec::new(),
                 contacts: Vec::new(),
-                data_nodes: tree.data_nodes,
+                data_nodes: vec![tree.own],
                 filings: tree.filings,
                 photos: vec![built.photo],
                 problems: built.problems,
-            })?;
+            };
+            if carrier.is_none() {
+                carrier = Some(doc);
+            } else {
+                ctx.emit_doc(doc)?;
+            }
             emitted += 1;
             ctx.progress.inc(1);
+        }
+        if let Some(mut first) = carrier {
+            let above = shared.carried_by(&first.markdown_uuid);
+            first.data_nodes.extend(above);
+            ctx.emit_doc(first)?;
         }
         ctx.report_entity_problems(
             &ReadScope::Whole(vec!["Adobe_AdditionalMetadata"]),

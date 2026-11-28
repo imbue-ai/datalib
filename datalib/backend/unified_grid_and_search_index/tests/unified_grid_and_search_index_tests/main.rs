@@ -7,6 +7,7 @@ mod fixture_db_snapshot;
 mod fixture_terms_snapshot;
 mod fixture_tree_snapshot;
 mod fixture_vectors;
+mod lightroom_answers;
 mod people;
 mod places;
 mod planner_facts;

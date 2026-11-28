@@ -277,7 +277,7 @@ async fn every_folder_is_keyed_by_its_catalog_id() {
     let mut levels = 0;
     for image in catalog.images.values() {
         let folders: Vec<_> = tree::of("lr", image, None)
-            .data_nodes
+            .above
             .into_iter()
             .filter(|n| n.kind == "Lightroom folder")
             .collect();

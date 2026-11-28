@@ -5,7 +5,11 @@
 //! as Lightroom's Library panel lists them. Keywords and collections are
 //! keyed by the catalog's `id_local`, and a folder by its `id_global`,
 //! which a rename or a move inside Lightroom keeps; a folder level the
-//! catalog has no row for, by its path.
+//! catalog has no row for, by its path. A photo's document carries its
+//! own node; one document carries every container above the photos for
+//! all of them ([`Shared`]).
+
+use std::collections::BTreeMap;
 
 use datalib_id::{IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -124,10 +128,41 @@ fn root_name(root: &str) -> &str {
 }
 
 pub struct Tree {
-    pub data_nodes: Vec<DataNodeRow>,
+    /// The photo's own node, which its document carries.
+    pub own: DataNodeRow,
+    /// The catalog, its sections, folders, keywords and collections above
+    /// the photo and what it is filed under, which other photos name too.
+    pub above: Vec<DataNodeRow>,
     pub filings: Vec<FilingRow>,
     /// Where the photo's own row sits.
     pub photo: Lineage,
+}
+
+/// The containers every photo names, each once. The catalog renders as
+/// one unit, so its documents are replaced together and one of them can
+/// carry these for all; a photo carries its own node alone. Every photo
+/// tells a container alike, from the one catalog row it is, so the first
+/// account of each is kept.
+#[derive(Default)]
+pub struct Shared(BTreeMap<String, DataNodeRow>);
+
+impl Shared {
+    pub fn add(&mut self, above: Vec<DataNodeRow>) {
+        for node in above {
+            self.0.entry(node.uuid.clone()).or_insert(node);
+        }
+    }
+
+    /// Each container, filed under the document `markdown_uuid`.
+    pub fn carried_by(self, markdown_uuid: &str) -> Vec<DataNodeRow> {
+        self.0
+            .into_values()
+            .map(|node| DataNodeRow {
+                markdown_uuid: markdown_uuid.to_string(),
+                ..node
+            })
+            .collect()
+    }
 }
 
 pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree {
@@ -136,7 +171,7 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
         .named(catalog_name.map(String::from))
         .place();
     let in_catalog = Lineage::top().below(&catalog);
-    let mut data_nodes = vec![catalog];
+    let mut above = vec![catalog];
     let push = |nodes: &mut Vec<DataNodeRow>, node: DataNodeRow| {
         if !nodes.iter().any(|n| n.uuid == node.uuid) {
             nodes.push(node);
@@ -158,11 +193,11 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
     if let Some(root) = image.root_absolute.as_deref().filter(|r| !r.is_empty()) {
         let folders = section(Section::Folders);
         let mut at = in_catalog.below(&folders);
-        push(&mut data_nodes, folders);
+        push(&mut above, folders);
         let root_id = image.root_id.as_deref().map(|id| (ROOT_FOLDER_TABLE, id));
         let root_node = folder_node(md, source_id, root_name(root), root_id, (root, "")).under(&at);
         at = at.below(&root_node);
-        push(&mut data_nodes, root_node);
+        push(&mut above, root_node);
         for (i, (part, from_root)) in folder_levels(image.folder.as_deref()).enumerate() {
             let id = image
                 .folder_ids
@@ -171,7 +206,7 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
                 .map(|id| (FOLDER_TABLE, id));
             let node = folder_node(md, source_id, part, id, (root, &from_root)).under(&at);
             at = at.below(&node);
-            push(&mut data_nodes, node);
+            push(&mut above, node);
         }
         photo = at;
     }
@@ -179,13 +214,12 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
         .upstream(crate::photo::ENTITY_KIND, image.id_global.clone(), None)
         .read_together()
         .under(&photo);
-    data_nodes.push(own);
 
     let mut filings = Vec::with_capacity(image.filed.len());
     for f in &image.filed {
         let top = section(section_of(f.table));
         let mut at = in_catalog.below(&top);
-        push(&mut data_nodes, top);
+        push(&mut above, top);
         for (id, name) in &f.path {
             let node = DataNodeRow::new(
                 md,
@@ -198,14 +232,15 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
             .place()
             .under(&at);
             at = at.below(&node);
-            push(&mut data_nodes, node);
+            push(&mut above, node);
         }
         if let Some(under) = &at.parent_uuid {
             filings.push(FilingRow::new(md, md, under));
         }
     }
     Tree {
-        data_nodes,
+        own,
+        above,
         filings,
         photo,
     }
@@ -244,8 +279,8 @@ mod tests {
         let kw = |id| filed_uuid("lr", "AgLibraryKeyword", id);
         let col = |id| filed_uuid("lr", "AgLibraryCollection", id);
         assert_ne!(kw(1), col(1), "the table separates one id_local");
-        let data_nodes: Vec<(String, Option<String>, bool, bool)> = t
-            .data_nodes
+        let above: Vec<(String, Option<String>, bool, bool)> = t
+            .above
             .iter()
             .map(|n| {
                 (
@@ -259,10 +294,13 @@ mod tests {
         let keywords = section_uuid("lr", Section::Keywords);
         let collections = section_uuid("lr", Section::Collections);
         assert_eq!(
-            data_nodes,
+            (&t.own.uuid, &t.own.parent_uuid, t.own.read_together),
+            (&photo, &Some(catalog.clone()), true)
+        );
+        assert_eq!(
+            above,
             vec![
                 (catalog.clone(), None, true, false),
-                (photo.clone(), Some(catalog.clone()), false, true),
                 (keywords.clone(), Some(catalog.clone()), true, false),
                 (kw(1), Some(keywords), true, false),
                 (kw(2), Some(kw(1)), true, false),
@@ -304,7 +342,7 @@ mod tests {
         let folders = section_uuid("lr", Section::Folders);
         let root = "/Users/picard/Pictures/Away missions/";
         let chain: Vec<(Option<String>, Option<String>, Option<String>)> = a
-            .data_nodes
+            .above
             .iter()
             .filter(|n| n.kind == KIND_FOLDER_ROW || n.uuid == folders)
             .map(|n| (Some(n.uuid.clone()), n.name.clone(), n.parent_uuid.clone()))
@@ -336,6 +374,38 @@ mod tests {
         assert_eq!(b.photo, a.photo, "two photos in one folder share it");
     }
 
+    /// Two photos in one folder name the catalog, its Folders and each
+    /// folder level once between them, all on the one document that
+    /// carries them, and each keeps its own node.
+    #[test]
+    fn the_containers_photos_share_are_carried_once() {
+        let image = |id: &str| ImageRow {
+            id_global: id.into(),
+            root_absolute: Some("/Users/picard/Pictures/".into()),
+            folder: Some("2369/Risa/".into()),
+            ..ImageRow::default()
+        };
+        let (a, b) = (
+            of("lr", &image("IMG-1"), None),
+            of("lr", &image("IMG-2"), None),
+        );
+        assert_eq!(a.above.len(), 5, "catalog, Folders, root and two levels");
+        let mut shared = Shared::default();
+        shared.add(a.above.clone());
+        shared.add(b.above);
+        let carrier = crate::photo::uuid("lr", "IMG-1");
+        let carried = shared.carried_by(&carrier);
+        let mut want: Vec<&str> = a.above.iter().map(|n| n.uuid.as_str()).collect();
+        want.sort();
+        assert_eq!(
+            carried.iter().map(|n| n.uuid.as_str()).collect::<Vec<_>>(),
+            want
+        );
+        assert!(carried.iter().all(|n| n.markdown_uuid == carrier));
+        assert_eq!(a.own.markdown_uuid, a.own.uuid);
+        assert_ne!(a.own.uuid, b.own.uuid);
+    }
+
     /// A folder renamed or moved inside Lightroom keeps its catalog id, and
     /// so its node; a level the catalog has no row for is keyed by its path.
     #[test]
@@ -349,7 +419,7 @@ mod tests {
             ..ImageRow::default()
         };
         let folders = |t: &Tree| -> Vec<(String, Option<String>, Option<String>)> {
-            t.data_nodes
+            t.above
                 .iter()
                 .filter(|n| n.kind == KIND_FOLDER_ROW)
                 .map(|n| (n.uuid.clone(), n.name.clone(), n.upstream_id.clone()))

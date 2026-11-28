@@ -303,6 +303,16 @@ its own grid row, else from the newest document that names it. Every
 reader reads `nodes`; `data_nodes` is kept so that when that document
 is deleted, the row can be taken from the next one.
 
+So a container needs only one document to carry it; the copies are what
+keep it alive while its documents come and go one at a time. A source
+whose documents all render as one unit, and so are always replaced
+together, needs no copies: a Lightroom photo carries its own node alone,
+and the first photo's document carries the catalog, its sections,
+folders, keywords and collections for all of them
+(`lightroom_render/src/tree.rs`, `Shared`). A container that is no
+document's grid row takes its provider and source label from its
+carrier's document row, so its carrier must be a document with one.
+
 `parent_uuid` is the container that holds the row. `sort_key` is how
 it sorts among that container's children: its `created_at` in UTC
 unless the source orders children without times, as a page orders its

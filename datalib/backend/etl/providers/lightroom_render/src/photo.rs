@@ -26,7 +26,9 @@ use crate::xmp::{self, XmpFields};
 /// each hang under a place of their own in the catalog (tree.rs).
 /// v7: a folder is keyed by its catalog id, which a rename or a move
 ///     inside Lightroom keeps, not by its path.
-pub const RENDER_VERSION: u32 = 7;
+/// v8: a photo's document carries its own node alone; the first photo's
+///     carries every container above the photos (tree.rs `Shared`).
+pub const RENDER_VERSION: u32 = 8;
 
 /// How a nested collection's path is shown.
 pub const PATH_SEPARATOR: &str = " › ";

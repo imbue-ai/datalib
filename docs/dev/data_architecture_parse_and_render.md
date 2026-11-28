@@ -96,9 +96,10 @@ database per source, at
   - `edges` — its outgoing links: a `Link` the page draws, or a
     `ReplyTo` from an item to the one it answers.
   - `data_nodes` and `filings` — the containers its rows live in, from its
-    own up to the top of the source, and what they are filed under
-    besides (`docs/dev/grid_rows.md` § "`parent_uuid`, …"). Like edges
-    they belong to the document.
+    own up to the top of the source (or, in a source whose documents all
+    render as one unit, only its own: one of them carries the rest), and
+    what they are filed under besides (`docs/dev/grid_rows.md` §
+    "`parent_uuid`, …"). Like edges they belong to the document.
   - `sections` — what each piece of the document says, in order, kept
     apart from how it is drawn. An item a renderer hands over as facts
     (chat-common's, `etl/render/src/item.rs`) keeps its body alone and,

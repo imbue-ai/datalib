@@ -2,8 +2,10 @@
 // thread, a channel, a label, a page. A container is carried by every
 // document that names it, the way a person is (`document_contacts`): a
 // re-render replaces its own rows, and a channel named by many threads
-// has a row under each. The index step combines them into one row per
-// container, `nodes`, which is what a reader reads.
+// has a row under each. A source whose documents render as one unit
+// carries each container once instead (`docs/dev/grid_rows.md`). The
+// index step combines them into one row per container, `nodes`, which is
+// what a reader reads.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
