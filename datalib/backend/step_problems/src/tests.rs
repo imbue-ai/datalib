@@ -430,10 +430,9 @@ fn what_could_not_be_read_is_said_once_while_it_lasts() {
 }
 
 /// A Manage refresh while a step writes its doltlite store reopened it
-/// every time, and that open held up the writer's `COMMIT` until it gave
-/// up (`database is locked`). While the step is writing, its store is
-/// not opened, and what the last read found stands in for it; its plain
-/// `problems.sqlite` is still read, which holds up no writer.
+/// every time, and each reopen of a large store took seconds. While the
+/// step is writing, its store is not opened, and what the last read
+/// found stands in for it; its plain `problems.sqlite` is still read.
 #[tokio::test]
 async fn a_store_its_step_is_writing_is_not_opened() {
     let dir = tempfile::tempdir().unwrap();

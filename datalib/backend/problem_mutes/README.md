@@ -74,9 +74,11 @@ place, `datalib_problem_mutes`:
    store it could not read is `unified_grid_and_search_index`'s, and every other row is
    the source's `render_markdown` step's. An `info` row is in no count.
    While a step is running, its `.doltlite_db` stores are not opened:
-   opening one holds a lock its writer's `COMMIT` waits on, and the
-   commit fails with `database is locked` after its 5 s busy timeout
-   (`docs/dev/doltlite.md` §"Locks and writers"). Its count is then the
+   a store being written changes at every seal, so every refresh would
+   reopen it, and reopening a large store during a sync has taken
+   seconds (`docs/dev/doltlite.md` §"Not yet measured"). The open does
+   not hold up the writer's `COMMIT` (§"Locks and writers" there); what
+   it costs is the refresh's time. Its count is then the
    whole-store `problems{severity=…}` it last reported in this run (a
    download sends it at each seal, a render at each checkpoint) less
    the rows of it that the last read found muted; before its first

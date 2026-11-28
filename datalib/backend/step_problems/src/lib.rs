@@ -572,12 +572,10 @@ pub async fn of_step(data_root: &Path, step_id: &str) -> OfStep {
     of_step_with(data_root, step_id, false).await
 }
 
-/// [`of_step`], but while `writing`, a `.doltlite_db` is not opened:
-/// opening one holds a lock its writer's `COMMIT` waits on, and gives up
-/// on after its busy timeout (`docs/dev/doltlite.md` §"Locks and
-/// writers"). Its rows are then what the last read found. A plain
-/// `.sqlite` file is read either way; a WAL reader does not hold up its
-/// writer.
+/// [`of_step`], but while `writing`, a `.doltlite_db` is not opened: it
+/// changes at every seal, so each call would reopen it, and reopening a
+/// large store during a sync has taken seconds. Its rows are then what
+/// the last read found. A plain `.sqlite` file is read either way.
 async fn of_step_with(data_root: &Path, step_id: &str, writing: bool) -> OfStep {
     let mut out = OfStep {
         step_id: step_id.to_string(),

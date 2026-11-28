@@ -1306,11 +1306,10 @@ async fn the_contacts_and_time_series_apps_can_be_browsed_and_another_applet_can
 }
 
 /// A Manage refresh opened the store of a download that was writing it,
-/// on every poll, and that open held up the download's `COMMIT` until it
-/// failed with `database is locked`. While a step runs, its count is
-/// what it reported of its store in this run, less what was muted; its
-/// store is not opened. Once it has ended, its store's rows are the
-/// count again.
+/// on every poll, and each reopen of a large store took seconds. While
+/// a step runs, its count is what it reported of its store in this run,
+/// less what was muted; its store is not opened. Once it has ended, its
+/// store's rows are the count again.
 #[tokio::test]
 async fn a_running_steps_count_is_its_report_and_its_store_is_not_opened() {
     use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};

@@ -137,7 +137,10 @@ row counts toward, and why a count opens exactly the rows it counted,
 is [`problem_mutes/README.md`](../problem_mutes/README.md). A reader
 keeps each file's rows until the file changes, so a refresh reopens
 only what moved, and it never opens a `.doltlite_db` whose step is
-running: that open holds up the writer's `COMMIT`. A step reports
+running: such a store changes at every seal, so each refresh would
+reopen it, and reopening a large store during a sync has taken seconds
+([`doltlite.md`](/docs/dev/doltlite.md#not-yet-measured)). A step
+reports
 whole-store counts of the rows it found itself as
 `problems{severity=…}` metrics — a download at each seal, a render at
 each checkpoint, every step at its end — and those are what a running
