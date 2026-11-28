@@ -8,12 +8,14 @@ use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_google_drive::ingest::{db_path_for, RawDb};
 use datalib_etl_google_drive_config::GoogleDriveRenderConfig;
-use datalib_etl_render::inputs::{Inputs, RenderUnit};
+use datalib_etl_render::grid_index::RenderedNode;
+use datalib_etl_render::inputs::{Input, Inputs, RenderUnit};
 use datalib_etl_render::processor::{
     plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
+use datalib_schema::providers::Provider;
 
-use crate::render::{render_doc, DocInput, RENDER_VERSION};
+use crate::render::{render_doc, DocInput, RENDER_VERSION, SOURCE_LABEL};
 use crate::{ids, store};
 
 pub fn plan_render(
@@ -68,6 +70,11 @@ impl SourceRender for GoogleDriveRender {
     }
 }
 
+/// The render unit every folder and drive is emitted under. Which folders
+/// a Doc is in comes from all of these, so a change to any names it.
+const FOLDERS_RENDER_UNIT: &str = "folders";
+const FOLDERS_INPUTS: &[&str] = &["folders", "drives", "file_parents", "files", "captures"];
+
 async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
     let head = db.pin().map(|p| p.commit().to_string());
     let listing = store::load(db, ctx.raw_range()).await?;
@@ -80,6 +87,24 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
     ctx.progress.set_length(Some(listing.docs.len() as u64));
 
     let mut render_units: Vec<RenderUnit> = Vec::new();
+    if ctx.raw_range().is_stale(FOLDERS_RENDER_UNIT) {
+        for node in listing.places.containers(ctx.name, &listing.rendered_docs) {
+            ctx.emit_node(RenderedNode::new(
+                node,
+                Provider::GoogleDrive,
+                SOURCE_LABEL,
+                FOLDERS_RENDER_UNIT,
+                RENDER_VERSION,
+            ))?;
+        }
+        render_units.push(RenderUnit {
+            key: FOLDERS_RENDER_UNIT.to_string(),
+            inputs: FOLDERS_INPUTS
+                .iter()
+                .map(|t| Input::whole_table(*t))
+                .collect(),
+        });
+    }
     for (file_id, capture) in work {
         ctx.progress.inc(1);
         let native = store::native(db, &capture).await?;

@@ -35,9 +35,11 @@ use crate::unsupported;
 /// v6: the files that are not Docs are a note, not a warning.
 /// v7: a Doc sits under its folders, named, top first from My Drive or a
 ///     shared drive, and is filed under every other folder that holds it.
-pub const RENDER_VERSION: u32 = 7;
+/// v8: every folder and drive a Doc is in is emitted once, and a Doc
+///     carries its own node alone (tree.rs, `Places::containers`).
+pub const RENDER_VERSION: u32 = 8;
 
-const SOURCE_LABEL: &str = "Google Drive";
+pub const SOURCE_LABEL: &str = "Google Drive";
 const KIND_DOC: &str = "Google Doc";
 const KIND_COMMENT: &str = "Google Doc Comment";
 
@@ -294,7 +296,7 @@ impl FileFacts {
     fn tree(&self, places: &Places, inputs: &Inputs) -> FileTree {
         let md = &self.id.uuid;
         let parents = places.parents_of(&self.file_id, &self.parents, inputs);
-        let (mut data_nodes, filings, at) = places.tree(&self.source_id, md, &parents, inputs);
+        let (filings, at) = places.tree(&self.source_id, md, &parents, inputs);
         let file = DataNodeRow::new(md, md, &self.source_id, KIND_DOC)
             .named(Some(self.title.clone()))
             .upstream(
@@ -305,9 +307,8 @@ impl FileFacts {
             .read_together()
             .under(&at);
         let inside = at.below(&file);
-        data_nodes.push(file);
         FileTree {
-            data_nodes,
+            data_nodes: vec![file],
             filings,
             file: at,
             inside,
