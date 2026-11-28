@@ -37,7 +37,7 @@ const AT_ONCE: usize = 4_000;
 /// Writes each node of the JSON array `?` as one account of it tells it:
 /// the document that holds the node's own grid row, which knows it best;
 /// else its own, when a render emitted it on its own; else its newest, the
-/// one with the greatest `markdown_uuid`, whose stamp-led ids make that the
+/// one with the greatest `owner_uuid`, whose stamp-led ids make that the
 /// latest. A node already so is not written.
 pub(super) static WRITE_FROM_BEST_ACCOUNT: LazyLock<Sql> = LazyLock::new(|| {
     let columns: Vec<&str> = std::iter::once(NodeRow::ID_COLUMN)
@@ -59,12 +59,12 @@ pub(super) static WRITE_FROM_BEST_ACCOUNT: LazyLock<Sql> = LazyLock::new(|| {
         format!(
             "INSERT INTO nodes ({}) \
          SELECT {} FROM json_each(?) CROSS JOIN data_nodes n \
-            ON n.uuid = json_each.value AND n.markdown_uuid = COALESCE(\
-               (SELECT d.markdown_uuid FROM grid_rows g CROSS JOIN data_nodes d \
-                   ON d.markdown_uuid = g.markdown_uuid AND d.uuid = g.uuid \
+            ON n.uuid = json_each.value AND n.owner_uuid = COALESCE(\
+               (SELECT d.owner_uuid FROM grid_rows g CROSS JOIN data_nodes d \
+                   ON d.owner_uuid = g.markdown_uuid AND d.uuid = g.uuid \
                 WHERE g.uuid = json_each.value), \
                (SELECT r.uuid FROM rendered_nodes r WHERE r.uuid = json_each.value), \
-               (SELECT max(d.markdown_uuid) FROM data_nodes d INDEXED BY data_nodes_by_uuid \
+               (SELECT max(d.owner_uuid) FROM data_nodes d INDEXED BY data_nodes_by_uuid \
                 WHERE d.uuid = json_each.value)) \
          WHERE true \
          ON CONFLICT (uuid) DO UPDATE SET {} WHERE ({}) IS NOT ({})",
@@ -111,7 +111,7 @@ pub(super) const WITHOUT_A_ROW: Sql = sql!(
     LEFT JOIN rendered_nodes r ON r.uuid = n.uuid \
     LEFT JOIN grid_rows d INDEXED BY grid_rows_by_markdown \
        ON d.is_document = 1 AND d.markdown_uuid = \
-          (SELECT max(a.markdown_uuid) FROM data_nodes a INDEXED BY data_nodes_by_uuid \
+          (SELECT max(a.owner_uuid) FROM data_nodes a INDEXED BY data_nodes_by_uuid \
            WHERE a.uuid = n.uuid) \
     WHERE NOT EXISTS (SELECT 1 FROM grid_rows g \
                       WHERE g.uuid = n.uuid AND g.markdown_uuid IS NOT NULL)"

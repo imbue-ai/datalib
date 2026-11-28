@@ -471,7 +471,7 @@ mod tests {
         let photo = crate::photo::uuid("lr", "IMG-1");
         let bridge = folder_id_uuid("lr", FOLDER_TABLE, "F-BRIDGE");
         assert_eq!(
-            (&t.own.uuid, &t.own.markdown_uuid, t.own.read_together),
+            (&t.own.uuid, &t.own.owner_uuid, t.own.read_together),
             (&photo, &photo, true)
         );
         assert_eq!(t.own.parent_uuid.as_deref(), Some(bridge.as_str()));
@@ -480,7 +480,7 @@ mod tests {
         let kw = filed_uuid("lr", "AgLibraryKeyword", 2);
         let col = filed_uuid("lr", "AgLibraryCollection", 12);
         assert_eq!(unders, [kw.as_str(), col.as_str()]);
-        assert!(t.filings.iter().all(|f| f.markdown_uuid == photo));
+        assert!(t.filings.iter().all(|f| f.owner_uuid == photo));
 
         let listed: Vec<String> = containers("lr", &catalog(), Some("Enterprise-D"))
             .into_iter()

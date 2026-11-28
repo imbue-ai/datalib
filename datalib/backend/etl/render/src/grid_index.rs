@@ -2592,7 +2592,7 @@ pub(crate) const DELETE_DOCUMENT_GRID_ROWS: Sql = sql!(
 );
 const DELETE_DOCUMENT_NODES: Sql = sql!(
     "etl.render.grid.delete_nodes_of_documents",
-    "DELETE FROM data_nodes WHERE markdown_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
+    "DELETE FROM data_nodes WHERE owner_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
 );
 pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
     sql!(
@@ -2601,7 +2601,7 @@ pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
     ),
     sql!(
         "etl.render.grid.delete_filings_of_documents",
-        "DELETE FROM filings WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM filings WHERE owner_uuid IN (SELECT value FROM json_each(?))"
     ),
     sql!(
         "etl.render.grid.delete_photos_of_documents",

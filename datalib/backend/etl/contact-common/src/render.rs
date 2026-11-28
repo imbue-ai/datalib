@@ -198,7 +198,7 @@ fn tree(
     let mut at = Lineage::top();
     if let Some(book) = &doc.address_book {
         let book = DataNodeRow {
-            markdown_uuid: md.clone(),
+            owner_uuid: md.clone(),
             ..book.clone()
         }
         .under(&at);
@@ -209,7 +209,7 @@ fn tree(
     let mut filings = Vec::with_capacity(doc.groups.len());
     for group in &doc.groups {
         let group = DataNodeRow {
-            markdown_uuid: md.clone(),
+            owner_uuid: md.clone(),
             ..group.clone()
         }
         .under(&at);
@@ -741,7 +741,7 @@ mod tests {
             .iter()
             .map(|n| {
                 (
-                    n.markdown_uuid.as_str(),
+                    n.owner_uuid.as_str(),
                     n.uuid.as_str(),
                     n.parent_uuid.as_deref(),
                     n.is_place,

@@ -250,7 +250,7 @@ mod tests {
             ),
             ("Notion page", Some("Stardate 41153"), true, true)
         );
-        assert_eq!(own.markdown_uuid, "md");
+        assert_eq!(own.owner_uuid, "md");
         assert_eq!(own.parent_uuid.as_deref(), Some(db.uuid.as_str()));
         assert_eq!(own.place_uuid.as_deref(), Some(db.uuid.as_str()));
         assert_eq!(own.uuid, ids::page("notion", "p", None).uuid);

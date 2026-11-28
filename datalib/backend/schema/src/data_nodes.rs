@@ -12,15 +12,15 @@ use serde::{Deserialize, Serialize};
 /// many documents name it. In the grid index alone, which combines them
 /// into `nodes`.
 pub const BY_UUID_INDEX: &str =
-    "CREATE INDEX IF NOT EXISTS data_nodes_by_uuid ON data_nodes (uuid, markdown_uuid)";
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_uuid ON data_nodes (uuid, owner_uuid)";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "data_nodes", primary_key = "markdown_uuid, uuid")]
+#[portable_table(table = "data_nodes", primary_key = "owner_uuid, uuid")]
 pub struct DataNodeRow {
-    /// Its owner: the document that carries this row, or the node itself
-    /// when it owns itself (`rendered_nodes`).
+    /// The data node that owns this row: the document that carries it, or
+    /// the node itself when it owns itself (`rendered_nodes`).
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub owner_uuid: String,
     #[col(sql = "VARCHAR(96)")]
     pub uuid: String,
     #[col(sql = "VARCHAR(128)")]
@@ -94,13 +94,13 @@ impl Lineage {
 
 impl DataNodeRow {
     pub fn new(
-        markdown_uuid: impl Into<String>,
+        owner_uuid: impl Into<String>,
         uuid: impl Into<String>,
         source_id: impl Into<String>,
         kind: impl Into<String>,
     ) -> Self {
         DataNodeRow {
-            markdown_uuid: markdown_uuid.into(),
+            owner_uuid: owner_uuid.into(),
             uuid: uuid.into(),
             source_id: source_id.into(),
             kind: kind.into(),
@@ -152,14 +152,14 @@ impl DataNodeRow {
     /// Filed under itself: a node a render emits on its own
     /// (`RenderCtx::emit_node`) rather than one a document carries.
     pub fn owning_itself(mut self) -> Self {
-        self.markdown_uuid = self.uuid.clone();
+        self.owner_uuid = self.uuid.clone();
         self
     }
 
     /// Whether it is filed under itself: a document's own node, or one a
     /// render emits on its own, which no other document may carry.
     pub fn owns_itself(&self) -> bool {
-        self.markdown_uuid == self.uuid
+        self.owner_uuid == self.uuid
     }
 
     pub fn under(mut self, at: &Lineage) -> Self {

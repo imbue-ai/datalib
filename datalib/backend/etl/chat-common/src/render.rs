@@ -917,7 +917,7 @@ fn tree_of(
     let mut at = Lineage::top();
     for container in &chat.containers {
         let node = DataNodeRow {
-            markdown_uuid: md.clone(),
+            owner_uuid: md.clone(),
             ..container.clone()
         }
         .under(&at);
@@ -985,7 +985,7 @@ fn filed(chat: &NormalizedChat, md: &str, data_nodes: &mut Vec<DataNodeRow>) -> 
         let mut at = Lineage::top();
         for container in path {
             let node = DataNodeRow {
-                markdown_uuid: md.to_string(),
+                owner_uuid: md.to_string(),
                 ..container.clone()
             }
             .under(&at);
@@ -1563,7 +1563,7 @@ mod tests {
             panic!("{:?}", tree.data_nodes)
         };
         assert_eq!(node.uuid, chat.chat_uuid);
-        assert_eq!(node.markdown_uuid, doc.markdown_uuid);
+        assert_eq!(node.owner_uuid, doc.markdown_uuid);
         assert!(node.read_together && node.is_place, "{node:?}");
         assert_eq!(node.parent_uuid, None);
         assert_eq!(node.upstream_id.as_deref(), Some("bridge-crew@g.us"));
@@ -1612,7 +1612,7 @@ mod tests {
         assert!(tree
             .data_nodes
             .iter()
-            .all(|n| n.markdown_uuid == doc.markdown_uuid));
+            .all(|n| n.owner_uuid == doc.markdown_uuid));
         assert_eq!(tree.inside.place_uuid.as_deref(), Some("channel"));
         assert_eq!(
             tree.inside.read_uuid.as_deref(),

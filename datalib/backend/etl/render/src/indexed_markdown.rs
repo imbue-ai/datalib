@@ -1444,8 +1444,8 @@ impl IndexedMarkdownStore {
             let mut nodes: HashMap<String, datalib_schema::data_nodes::DataNodeRow> = sql!(
                 "etl.render.store.read_back_nodes_of_rendered_nodes",
                 "SELECT * FROM data_nodes \
-                  WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
-                    AND uuid = markdown_uuid"
+                  WHERE owner_uuid IN (SELECT value FROM json_each(?1)) \
+                    AND uuid = owner_uuid"
             )
             .query_as::<datalib_schema::data_nodes::DataNodeRow>()
             .bind(&set)
@@ -1927,11 +1927,11 @@ impl IndexedMarkdownStore {
                           FROM dolt_diff_source_contacts
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
-                        SELECT coalesce(to_markdown_uuid, from_markdown_uuid) AS markdown_uuid
+                        SELECT coalesce(to_owner_uuid, from_owner_uuid) AS markdown_uuid
                           FROM dolt_diff_data_nodes
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
-                        SELECT coalesce(to_markdown_uuid, from_markdown_uuid) AS markdown_uuid
+                        SELECT coalesce(to_owner_uuid, from_owner_uuid) AS markdown_uuid
                           FROM dolt_diff_filings
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
@@ -2024,10 +2024,10 @@ impl IndexedMarkdownStore {
                 sql!(
                     "etl.render.store.read_back_data_nodes",
                     "SELECT * FROM data_nodes \
-                  WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
-                  ORDER BY markdown_uuid, uuid"
+                  WHERE owner_uuid IN (SELECT value FROM json_each(?1)) \
+                  ORDER BY owner_uuid, uuid"
                 ),
-                "markdown_uuid",
+                "owner_uuid",
                 &wanted,
             )
             .await
@@ -2037,10 +2037,10 @@ impl IndexedMarkdownStore {
                 sql!(
                     "etl.render.store.read_back_filings",
                     "SELECT * FROM filings \
-                  WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
-                  ORDER BY markdown_uuid, node_uuid, under_uuid"
+                  WHERE owner_uuid IN (SELECT value FROM json_each(?1)) \
+                  ORDER BY owner_uuid, node_uuid, under_uuid"
                 ),
-                "markdown_uuid",
+                "owner_uuid",
                 &wanted,
             )
             .await

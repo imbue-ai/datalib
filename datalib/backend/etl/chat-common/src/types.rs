@@ -380,7 +380,7 @@ pub struct NormalizedChat {
     pub chat_uuid: String,
     /// The containers above the chat, top first: a Slack thread's
     /// workspace and channel. Each document of the chat carries them, with
-    /// its own `markdown_uuid`, but one that owns itself
+    /// the document as its `owner_uuid`, but one that owns itself
     /// (`DataNodeRow::owns_itself`), which the source emits on its own
     /// and which only says where the chat sits. Their places in the tree are
     /// filled from this order. Empty for a chat with nothing above it.

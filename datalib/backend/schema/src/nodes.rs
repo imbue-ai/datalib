@@ -63,7 +63,7 @@ mod tests {
         let wanted: Vec<&str> = account
             .iter()
             .copied()
-            .filter(|c| *c != "markdown_uuid")
+            .filter(|c| *c != "owner_uuid")
             .collect();
         let (_, node) = super::COLUMNS[0];
         assert_eq!(node, wanted);

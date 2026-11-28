@@ -297,7 +297,7 @@ page, calendar, folder or label it lives in, each one row of the grid
 index's `nodes` table, by its uuid. A container is a **data node**, and
 a document is one kind of data node: one that has markdown. What is
 said of each node is a `data_nodes` row, filed under its **owner** in
-that row's `markdown_uuid`:
+that row's `owner_uuid`:
 
 1. **A document owns its own node**: a thread, a chat, a page, a PDF, a
    photo, under its own uuid.
