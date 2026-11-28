@@ -296,7 +296,7 @@ fn routes(state: AppState) -> Router {
         .route("/api/frontend", get(get_frontend))
         // Remote media a document was let load (remote_media.rs): the
         // bytes, fetched once into the CAS, and the allow-list.
-        .route("/api/remote_media", get(remote_media::get_media))
+        .route(remote_media::ROUTE, get(remote_media::get_media))
         .route(
             "/api/remote_media/allow",
             get(remote_media::list_allows).post(remote_media::post_allow),
