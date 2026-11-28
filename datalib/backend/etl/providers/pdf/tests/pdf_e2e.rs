@@ -912,12 +912,11 @@ async fn a_document_no_path_names_goes() -> Result<()> {
     Ok(())
 }
 
-/// Every folder the scan goes into is a row, as a file manager lists it:
-/// one that holds no PDF, an empty one, and one that holds only a PDF
-/// that never renders. A folder removed from the tree goes after a clean
-/// walk.
+/// The source's folders are the ones a PDF is in, at any depth: one that
+/// holds only PDFs that never render is one, one that holds no PDF or
+/// nothing at all is not, and one emptied of its PDFs goes.
 #[tokio::test(flavor = "multi_thread")]
-async fn every_folder_the_scan_goes_into_is_a_row() -> Result<()> {
+async fn a_folder_is_one_a_pdf_is_in() -> Result<()> {
     let h = Harness::on_a_copy();
     std::fs::create_dir_all(h.root.join("holodeck/programs/empty"))?;
     std::fs::create_dir_all(h.root.join("sickbay"))?;
@@ -925,12 +924,9 @@ async fn every_folder_the_scan_goes_into_is_a_row() -> Result<()> {
     h.scan().await?;
     let folders = || async {
         let db = h.db().await;
-        let rows: Vec<String> = test_sql!("SELECT id FROM pdf_folders ORDER BY id")
-            .query_scalar()
-            .fetch_all(db.pool())
-            .await?;
+        let folders = db.folders().await;
         db.close().await;
-        anyhow::Ok(rows)
+        folders
     };
     assert_eq!(
         folders().await?,
@@ -940,14 +936,11 @@ async fn every_folder_the_scan_goes_into_is_a_row() -> Result<()> {
             "archive/2364/stardate_41153",
             "engineering",
             "holodeck",
-            "holodeck/programs",
-            "holodeck/programs/empty",
-            "sickbay",
         ]
     );
-    std::fs::remove_dir_all(h.root.join("holodeck/programs"))?;
+    std::fs::remove_dir_all(h.root.join("engineering"))?;
     h.scan().await?;
-    assert!(!folders().await?.iter().any(|f| f.starts_with("holodeck/")));
+    assert!(!folders().await?.contains(&"engineering".to_string()));
     Ok(())
 }
 

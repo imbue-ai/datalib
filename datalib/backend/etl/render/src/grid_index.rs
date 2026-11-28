@@ -1384,10 +1384,7 @@ impl RenderedNode {
         render_version: u32,
     ) -> Self {
         RenderedNode {
-            node: DataNodeRow {
-                markdown_uuid: node.uuid.clone(),
-                ..node
-            },
+            node: node.owning_itself(),
             provider,
             source_label: source_label.into(),
             render_unit_key: render_unit_key.into(),

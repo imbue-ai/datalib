@@ -55,7 +55,7 @@ pub async fn load_targets(raw_dir: &Path) -> Result<Option<Vec<RenderTarget>>> {
 /// The corpus at one commit, with what the diff since the cursor named.
 pub struct Loaded {
     pub targets: Vec<RenderTarget>,
-    /// Every folder of the tree, root-relative, each once.
+    /// Every folder a PDF is in, at any depth, root-relative, each once.
     pub folders: Vec<String>,
     /// The `pdf_scan_meta` row every document's absolute path comes from.
     pub scan_meta_id: Option<String>,
@@ -95,15 +95,12 @@ pub async fn load(raw_dir: &Path, range: RawRange<'_>) -> Result<Option<Loaded>>
     loaded.map(Some)
 }
 
-/// The render unit every folder is emitted under. It reads the folders
-/// and the paths whole, so any change to either names it.
+/// The render unit every folder is emitted under. It reads the paths
+/// whole, so a PDF added, moved or removed anywhere names it.
 pub const FOLDERS_RENDER_UNIT: &str = "folders";
 
 pub fn folders_inputs() -> Vec<Input> {
-    vec![
-        Input::whole_table("pdf_folders"),
-        Input::whole_table("pdf_paths"),
-    ]
+    vec![Input::whole_table("pdf_paths")]
 }
 
 /// What a document reads: its own row, every path that holds its bytes,

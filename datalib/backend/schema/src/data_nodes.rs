@@ -148,6 +148,19 @@ impl DataNodeRow {
         self
     }
 
+    /// Filed under itself: a node a render emits on its own
+    /// (`RenderCtx::emit_node`) rather than one a document carries.
+    pub fn owning_itself(mut self) -> Self {
+        self.markdown_uuid = self.uuid.clone();
+        self
+    }
+
+    /// Whether it is filed under itself: a document's own node, or one a
+    /// render emits on its own, which no other document may carry.
+    pub fn owns_itself(&self) -> bool {
+        self.markdown_uuid == self.uuid
+    }
+
     pub fn under(mut self, at: &Lineage) -> Self {
         self.parent_uuid = at.parent_uuid.clone();
         self.read_uuid = at.read_uuid.clone();

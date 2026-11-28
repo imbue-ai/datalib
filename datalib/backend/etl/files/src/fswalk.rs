@@ -335,29 +335,15 @@ struct Walker<'a, F> {
 #[derive(Default)]
 struct Found {
     files: Vec<WalkedFile>,
-    dirs: Vec<String>,
     errors: Vec<WalkError>,
 }
 
 impl Found {
     fn merge(mut self, other: Found) -> Found {
         self.files.extend(other.files);
-        self.dirs.extend(other.dirs);
         self.errors.extend(other.errors);
         self
     }
-}
-
-/// What a walk found: every file it accepted, and every folder it went
-/// into, a file in it or not.
-#[derive(Default)]
-pub struct Walked {
-    pub files: Vec<WalkedFile>,
-    /// Root-relative and slash-separated, as [`WalkedFile::rel`], in
-    /// order; the root itself is not one. An ignored folder is not walked
-    /// and is not here.
-    pub dirs: Vec<String>,
-    pub errors: Vec<WalkError>,
 }
 
 impl<F: Fn(&Path) -> bool + Sync> Walker<'_, F> {
@@ -367,7 +353,6 @@ impl<F: Fn(&Path) -> bool + Sync> Walker<'_, F> {
             Err(e) => {
                 return Found {
                     files: Vec::new(),
-                    dirs: Vec::new(),
                     errors: vec![WalkError {
                         path: dir.to_path_buf(),
                         error: e.to_string(),
@@ -395,21 +380,10 @@ impl<F: Fn(&Path) -> bool + Sync> Walker<'_, F> {
                 if self.skips(&path, true, &rules) {
                     return Found::default();
                 }
-                let mut found = self.walk(&path, depth + 1, Some(rules.clone()));
-                found.dirs.push(self.rel(&path));
-                found
+                self.walk(&path, depth + 1, Some(rules.clone()))
             })
             .reduce(Found::default, Found::merge)
             .merge(found)
-    }
-
-    fn rel(&self, path: &Path) -> String {
-        path.strip_prefix(self.root)
-            .unwrap_or(path)
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/")
     }
 
     fn skips(&self, path: &Path, is_dir: bool, rules: &IgnoreRules) -> bool {
@@ -453,7 +427,13 @@ impl<F: Fn(&Path) -> bool + Sync> Walker<'_, F> {
                 }
             },
         };
-        let rel = self.rel(&path);
+        let rel = path
+            .strip_prefix(self.root)
+            .unwrap_or(&path)
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
         found.files.push(WalkedFile {
             path,
             rel,
@@ -499,21 +479,6 @@ pub fn walk_files_with<F>(
 where
     F: Fn(&Path) -> bool + Sync,
 {
-    let Walked { files, errors, .. } = walk_tree(root, extra_ignores, max_depth, links, accept)?;
-    Ok((files, errors))
-}
-
-/// [`walk_files_with`], and the folders it went into.
-pub fn walk_tree<F>(
-    root: &Path,
-    extra_ignores: &[String],
-    max_depth: Option<usize>,
-    links: Links,
-    accept: F,
-) -> Result<Walked>
-where
-    F: Fn(&Path) -> bool + Sync,
-{
     let mut overrides = OverrideBuilder::new(root);
     for pat in extra_ignores {
         // Override syntax is inverted relative to gitignore: a bare glob
@@ -530,20 +495,11 @@ where
         overrides: overrides.build().context("build ignore overrides")?,
         accept,
     };
-    let Found {
-        mut files,
-        mut dirs,
-        errors,
-    } = walker.walk(root, 0, None);
+    let Found { mut files, errors } = walker.walk(root, 0, None);
     // Deterministic order so two scans of an unchanged tree produce
     // identical row ordering (and therefore identical dolt diffs).
     files.par_sort_unstable_by(|a, b| a.rel.cmp(&b.rel));
-    dirs.sort_unstable();
-    Ok(Walked {
-        files,
-        dirs,
-        errors,
-    })
+    Ok((files, errors))
 }
 
 fn has_no_blocks(md: &std::fs::Metadata) -> bool {
@@ -981,29 +937,6 @@ mod tests {
         .unwrap();
         let rels: Vec<&str> = files.iter().map(|f| f.rel.as_str()).collect();
         assert_eq!(rels, vec!["keep.pdf"]);
-    }
-
-    /// A walk lists every folder it goes into, an empty one and one that
-    /// holds no accepted file too, as a person's file manager would; a
-    /// folder an ignore leaves out is not walked and not listed.
-    #[test]
-    fn a_walk_lists_the_folders_it_goes_into() {
-        let d = tempfile::tempdir().unwrap();
-        for dir in ["empty", "logs/2364/q1", "notes", "skipme/inner"] {
-            std::fs::create_dir_all(d.path().join(dir)).unwrap();
-        }
-        std::fs::write(d.path().join("logs/2364/q1/a.pdf"), b"x").unwrap();
-        std::fs::write(d.path().join("notes/readme.txt"), b"y").unwrap();
-        let walked = walk_tree(d.path(), &["skipme".into()], None, Links::default(), |p| {
-            p.extension().and_then(|e| e.to_str()) == Some("pdf")
-        })
-        .unwrap();
-        assert_eq!(
-            walked.dirs,
-            ["empty", "logs", "logs/2364", "logs/2364/q1", "notes"]
-        );
-        let rels: Vec<&str> = walked.files.iter().map(|f| f.rel.as_str()).collect();
-        assert_eq!(rels, ["logs/2364/q1/a.pdf"]);
     }
 
     /// What `ignore`'s own walker makes of the same options: the semantics

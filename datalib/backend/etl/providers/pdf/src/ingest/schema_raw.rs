@@ -6,14 +6,14 @@ use sqlx::Sqlite;
 
 use datalib_etl::bulk::BulkUpsertable;
 
-/// Entity tables truncated and rebuilt by a scan. `pdf_paths` and
-/// `pdf_folders` are rebuilt so deletions fall out naturally (a path absent
-/// this scan is simply not re-inserted); `pdf_documents` is **not** in this
-/// list — see [`DATA_TABLES`] docs below.
-pub const DATA_TABLES: &[&str] = &["pdf_paths", "pdf_folders"];
+/// Entity tables truncated and rebuilt by a scan. `pdf_paths` is
+/// rebuilt so deletions fall out naturally (a path absent this scan is
+/// simply not re-inserted); `pdf_documents` is **not** in this list —
+/// see [`DATA_TABLES`] docs below.
+pub const DATA_TABLES: &[&str] = &["pdf_paths"];
 
 /// All tables, for DDL.
-pub const ALL_TABLES: &[&str] = &["pdf_documents", "pdf_paths", "pdf_folders", "pdf_scan_meta"];
+pub const ALL_TABLES: &[&str] = &["pdf_documents", "pdf_paths", "pdf_scan_meta"];
 
 pub const PDF_DOCUMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_documents (
     blake3                   TEXT PRIMARY KEY,
@@ -56,12 +56,6 @@ pub const PDF_PATHS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_paths (
     blake3           TEXT NOT NULL
 )";
 
-/// Every folder under the root the scan went into, a PDF in it or not:
-/// root-relative and slash-separated, as `pdf_paths.id`. Not the root.
-pub const PDF_FOLDERS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_folders (
-    id               TEXT PRIMARY KEY
-)";
-
 /// Where the scan actually ran.
 pub const PDF_SCAN_META_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_scan_meta (
     id             TEXT PRIMARY KEY,
@@ -84,7 +78,6 @@ pub fn full_ddl() -> Vec<String> {
     let mut out = vec![
         PDF_DOCUMENTS_DDL.to_string(),
         PDF_PATHS_DDL.to_string(),
-        PDF_FOLDERS_DDL.to_string(),
         PDF_SCAN_META_DDL.to_string(),
     ];
     out.extend(
@@ -307,7 +300,7 @@ mod tests {
         // Truncating it would drop the document's bookkeeping and re-convert every
         // document whose path merely moved. Only the path table is
         // rebuilt.
-        assert_eq!(DATA_TABLES, &["pdf_paths", "pdf_folders"]);
+        assert_eq!(DATA_TABLES, &["pdf_paths"]);
         assert!(ALL_TABLES.contains(&"pdf_documents"));
     }
 

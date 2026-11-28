@@ -173,10 +173,6 @@ pub struct Scan<F = ScannedFile> {
     /// the way.
     pub given_resolved: PathBuf,
     pub files: Vec<F>,
-    /// Every folder the walk went into, root-relative, in order, a file it
-    /// accepts in it or not: what a source that shows the tree lists as
-    /// its folders. Not the root, and nothing an ignore leaves out.
-    pub dirs: Vec<String>,
     /// Root-relative paths the walk found and did not read: refused by the
     /// caller's admit hook, [`Self::over_max_bytes`], or
     /// [`Self::unreadable`]. They are there, so a caller keyed by path
@@ -592,21 +588,18 @@ where
     };
 
     let listing_progress = ListProgress::new(&opts.progress, &root);
-    let fswalk::Walked {
-        files: walked,
-        dirs,
-        errors,
-    } = fswalk::walk_tree(&root, &opts.ignore, max_depth, opts.links, |p| {
-        let accepted = only
-            .as_ref()
-            .is_none_or(|name| p.file_name() == Some(name.as_os_str()))
-            && accept(p);
-        if accepted {
-            listing_progress.found_one();
-        }
-        accepted
-    })
-    .with_context(|| format!("walk {}", root.display()))?;
+    let (walked, errors) =
+        fswalk::walk_files_with(&root, &opts.ignore, max_depth, opts.links, |p| {
+            let accepted = only
+                .as_ref()
+                .is_none_or(|name| p.file_name() == Some(name.as_os_str()))
+                && accept(p);
+            if accepted {
+                listing_progress.found_one();
+            }
+            accepted
+        })
+        .with_context(|| format!("walk {}", root.display()))?;
 
     let mut files = Vec::with_capacity(walked.len());
     let mut present_unread = Vec::new();
@@ -663,7 +656,6 @@ where
             root_as_given: given.to_path_buf(),
             given_resolved: resolved,
             files,
-            dirs,
             present_unread,
             over_max_bytes,
             unreadable: Vec::new(),
@@ -864,7 +856,6 @@ impl Listing {
             root_as_given: self.root_as_given.clone(),
             given_resolved: self.given_resolved.clone(),
             files: out,
-            dirs: self.dirs.clone(),
             present_unread,
             over_max_bytes: self.over_max_bytes.clone(),
             unreadable,

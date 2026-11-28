@@ -618,10 +618,10 @@ mod tests {
     }
 
     /// Each folder is a place under the one above it, named for its own
-    /// part of the path, whether or not a PDF is in it.
+    /// part of the path.
     #[test]
     fn each_folder_is_a_place_under_its_parent() {
-        let paths = ["Missions", "Missions/Borg", "Missions/Borg/empty"].map(String::from);
+        let paths = ["Missions", "Missions/Borg", "Missions/Borg/Wolf 359"].map(String::from);
         let named: Vec<(String, Option<String>, Option<String>)> = folder_nodes("pdf", &paths)
             .iter()
             .map(|n| (n.uuid.clone(), n.name.clone(), n.parent_uuid.clone()))
@@ -637,8 +637,8 @@ mod tests {
                     Some(id("Missions"))
                 ),
                 (
-                    id("Missions/Borg/empty"),
-                    Some("empty".into()),
+                    id("Missions/Borg/Wolf 359"),
+                    Some("Wolf 359".into()),
                     Some(id("Missions/Borg"))
                 ),
             ]
