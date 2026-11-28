@@ -299,9 +299,15 @@ renews must check the account it got before using it
 ## When it fails
 
 - `latchkey curl` exits 1 when latchkey will not send the request at
-  all: no credential, a missing plugin, a refresh that failed. Every
-  later request would fail the same way, so a provider should end the
-  run on it rather than retry (see `garmin/src/ingest/api.rs`).
+  all: no credential, a missing plugin, a refresh that failed, a
+  keychain prompt nobody answered, a gateway that did not answer. Every
+  later request would fail the same way, so a provider ends the run on
+  it rather than retry. The exit alone cannot say whether signing in
+  again would help, so a provider asks `HttpError::what_failed`
+  (`datalib/backend/etl/web/src/http.rs`), which reads what latchkey
+  printed: `Credential` is a sign-in to ask for; `Latchkey` is anything
+  else that stops every request, shown as latchkey wrote it with no
+  sign-in advice.
 - When latchkey's permissions refuse a request, a local latchkey exits
   126 and a gateway answers 403 with `"latchkeyError": true`. The HTTP
   layer turns both into `HttpError::NotPermitted` before a provider

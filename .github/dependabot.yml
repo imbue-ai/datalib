@@ -19,13 +19,13 @@
 # The two npm trees under third-party/ (latchkey's and modal's) are the
 # packages the shipped binaries run (see MODULE.bazel); a bump there
 # also bumps the Rust version constants (`//tools:version_pins_test`
-# says which), so those PRs need a hand.
+# says which), so those PRs need a hand. tools/lint's pyright is pinned
+# beside the pip one for the same reason.
 #
 # Every entry waits 7 days after a release before proposing it
 # (`cooldown`), the same burn-in a hand-made bump keeps
 # (docs/dev/first_time_dev.md § "Version policy") and cargo-update.yml
-# keeps for the backend's crates. A security update does not wait. tools/lint's pyright is pinned beside the pip one
-# for the same reason.
+# keeps for the backend's crates. A security update does not wait.
 #
 # One batch a week, every entry on the same Monday-morning slot, a few
 # PRs at a time: every PR is a full CI run on the shared BuildBuddy

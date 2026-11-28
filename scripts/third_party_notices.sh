@@ -28,7 +28,7 @@
 #                           embeddinggemma, the embedding model the binaries
 #                           fetch on first use and the docker image carries
 #                           (third-party/embedding_models/NOTICE)
-#   latchkey-garmin/       the MIT license of the Garmin latchkey plugin
+#   latchkey-garmin/        the MIT license of the Garmin latchkey plugin
 #                           datalib-http embeds (third-party/latchkey-garmin)
 #   llama.cpp/              the MIT licenses of llama.cpp and of llamafile's
 #                           matrix kernels, which datalib-step links to embed
