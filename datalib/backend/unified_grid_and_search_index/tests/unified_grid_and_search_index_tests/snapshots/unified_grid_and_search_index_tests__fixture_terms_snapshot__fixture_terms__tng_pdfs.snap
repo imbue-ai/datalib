@@ -2,6 +2,8 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-81cd-9a3c-f96f5d70722f  Folder
+  title: holodeck
 00000000-0000-84fc-b3dd-f6370166624a  Folder
   title: stardate_41153
 00000000-0000-88f8-b1ff-c893230dad95  Folder

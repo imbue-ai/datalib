@@ -2,6 +2,7 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
+Folder "holodeck"  00000000-0000-81cd-9a3c-f96f5d70722f [place]
 Folder "archive"  00000000-0000-88f8-b1ff-c893230dad95 [place]
   Folder "2364"  00000000-0000-8df3-a741-486d52da5da5 [place]
     Folder "stardate_41153"  00000000-0000-84fc-b3dd-f6370166624a [place]

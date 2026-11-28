@@ -16,7 +16,6 @@ is a file with a path. Datalib can do the same with a **node**:
    document, a contact, a contact label, and the new things below.
 2. Everything sits somewhere in one tree, the Library, and is browsed
    and opened from there.
-
 3. A node need not be a document. A document is a node that has
    markdown; a folder, a label, an account or a database is a node with
    none, and each is a node of its own rather than something the
