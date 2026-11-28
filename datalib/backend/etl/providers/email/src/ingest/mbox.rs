@@ -2479,17 +2479,11 @@ mod tests {
         rows
     }
 
-    /// `path` made unreadable, or `None` where the test runs as a user
-    /// that reads it anyway (root, in a container).
     #[cfg(unix)]
-    fn unreadable(path: &Path) -> Option<()> {
+    fn unreadable(path: &Path) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if File::open(path).is_ok() {
-            tracing::info!("skipped: this user reads a mode-000 file");
-            return None;
-        }
-        Some(())
+        assert!(File::open(path).is_err(), "this user reads a mode-000 file");
     }
 
     #[cfg(unix)]
@@ -2524,6 +2518,10 @@ mod tests {
     /// so, and reads it again next time.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_file_that_will_not_open_is_a_row_not_a_failed_run() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.mbox"), TWO_MSG_MBOX).unwrap();
@@ -2541,9 +2539,7 @@ mod tests {
         // The filter widens to take in Worf's drill, which only b.mbox
         // holds.
         let b = dir.path().join("b.mbox");
-        if unreadable(&b).is_none() {
-            return;
-        }
+        unreadable(&b);
         let widened = |db| FetchOptions {
             only_labels: labels(&["Sent", "Archived"]),
             whole_threads: false,
@@ -2597,6 +2593,10 @@ mod tests {
     /// longer holds.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_held_back_deletion_happens_once_every_file_reads() {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("a.mbox");
@@ -2610,9 +2610,7 @@ mod tests {
         assert_eq!(stored(&db_path).await.0.len(), 3);
 
         std::fs::write(&a, msg_one()).unwrap();
-        if unreadable(&b).is_none() {
-            return;
-        }
+        unreadable(&b);
         assert_eq!(run().await.emails_removed, 0);
         assert_eq!(
             problems(&db_path)
@@ -2658,6 +2656,10 @@ mod tests {
     /// stay until it reads again.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn an_unchanged_file_that_will_not_read_is_a_row() {
         let dir = tempfile::tempdir().unwrap();
         let b = dir.path().join("b.mbox");
@@ -2668,9 +2670,7 @@ mod tests {
         let run = || run_once(&db_path, dir.path(), FetchOptions::new);
         run().await;
 
-        if unreadable(&b).is_none() {
-            return;
-        }
+        unreadable(&b);
         assert_eq!(run().await.emails_removed, 0);
         assert_eq!(
             problems(&db_path)

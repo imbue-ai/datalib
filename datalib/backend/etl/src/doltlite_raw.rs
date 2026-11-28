@@ -3596,8 +3596,7 @@ pub async fn upsert_scope_state<'e>(
 }
 
 #[cfg(test)]
-// Test diagnostics print under stock libsqlite3, where the probe is meant
-// to fail.
+// The pool-size probes print what they saw, to compare doltlite versions by.
 #[allow(clippy::disallowed_macros)]
 mod tests {
 
@@ -4753,10 +4752,10 @@ mod tests {
         const EDGE: &str =
             "CREATE TABLE IF NOT EXISTS edges (id TEXT PRIMARY KEY, blake3 TEXT NULL)";
         let pool = open(&p, &[WIDGETS_DDL, EDGE]).await.unwrap();
-        if !has_dolt_extensions(&pool).await {
-            pool.close().await;
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         for sql in [
             test_sql!("INSERT INTO widgets (id) VALUES ('w1')"),
             test_sql!("INSERT INTO edges VALUES ('e1', 'aa')"),
@@ -4805,10 +4804,10 @@ mod tests {
         const EDGE: &str =
             "CREATE TABLE IF NOT EXISTS edges (id TEXT PRIMARY KEY, blake3 TEXT NULL)";
         let pool = open(&p, &[WIDGETS_DDL, EDGE]).await.unwrap();
-        if !has_dolt_extensions(&pool).await {
-            pool.close().await;
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         for sql in [
             test_sql!(r#"CREATE TABLE "odd""; DROP TABLE ""edges" (id TEXT PRIMARY KEY)"#),
             test_sql!(r#"INSERT INTO "odd""; DROP TABLE ""edges" VALUES ('o1')"#),
@@ -4833,10 +4832,10 @@ mod tests {
         let d = tempdir().unwrap();
         let p = d.path().join("entities.doltlite_db");
         let pool = open(&p, &[WIDGETS_DDL]).await.unwrap();
-        if !has_dolt_extensions(&pool).await {
-            pool.close().await;
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         test_sql!(r#"CREATE TABLE "odd t" ("my ""key" TEXT PRIMARY KEY, v TEXT)"#)
             .query()
             .execute(&pool)
@@ -4867,10 +4866,10 @@ mod tests {
         let d = tempdir().unwrap();
         let p = d.path().join("entities.doltlite_db");
         let pool = open(&p, &[WIDGETS_DDL]).await.unwrap();
-        if !has_dolt_extensions(&pool).await {
-            pool.close().await;
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         test_sql!("INSERT INTO widgets (id, name) VALUES ('w1', 'a'), ('w2', 'b')")
             .query()
             .execute(&pool)
@@ -5640,23 +5639,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn commit_run_returns_hash_and_dolt_log_entry_or_skips() {
+    async fn commit_run_returns_hash_and_dolt_log_entry() {
         let d = tempdir().unwrap();
         let pool = open_test(&d.path().join("commit.doltlite_db")).await;
-
-        if !has_dolt_extensions(&pool).await {
-            // Stock SQLite: commit_run returns None without error, and there
-            // is no dolt_log to inspect.
-            let hash = commit_run(&pool, "stock-sqlite probe")
-                .await
-                .expect("commit_run ok");
-            assert!(
-                hash.is_none(),
-                "expected None on stock SQLite, got {hash:?}"
-            );
-            eprintln!("[commit_run test] stock libsqlite3 — dolt_log not asserted");
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
 
         // Per-session committer identity, so dolt_commit doesn't error on a
         // missing user.email.
@@ -5745,8 +5734,6 @@ mod tests {
     /// path and print what happens, so a future doltlite upgrade can be
     /// compared against the historical shape — asserting there would codify a
     /// bug as a requirement.
-    ///
-    /// Skips out on stock libsqlite3.
     #[tokio::test]
     async fn dolt_log_visibility_across_pool_sizes() {
         for max_conns in [1u32, 2, 4] {
@@ -5765,10 +5752,10 @@ mod tests {
                 .await
                 .unwrap();
 
-            if !has_dolt_extensions(&pool).await {
-                eprintln!("[pool_probe] stock libsqlite3 — skipping (max_conns={max_conns})");
-                continue;
-            }
+            assert!(
+                has_dolt_extensions(&pool).await,
+                "this build links doltlite"
+            );
 
             test_sql!("SELECT dolt_config('user.name', 'pool-probe')")
                 .query()
@@ -5931,9 +5918,10 @@ mod tests {
         )
         .await
         .unwrap();
-        if !has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         for sql in [
             test_sql!("INSERT INTO notes VALUES ('n1', 'b1')"),
             test_sql!("INSERT INTO notes VALUES ('n2', 'b2')"),
@@ -5991,9 +5979,10 @@ mod tests {
         )
         .await
         .unwrap();
-        if !has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         test_sql!("INSERT INTO notes VALUES ('n1', 'b1')")
             .query()
             .execute(&pool)
@@ -6044,9 +6033,10 @@ mod tests {
         )
         .await
         .unwrap();
-        if !has_dolt_extensions(&owner).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&owner).await,
+            "this build links doltlite"
+        );
         test_sql!("INSERT INTO t VALUES (1)")
             .query()
             .execute(&owner)
@@ -6110,9 +6100,7 @@ mod tests {
         )
         .await
         .unwrap();
-        if !has_dolt_extensions(&a).await {
-            return;
-        }
+        assert!(has_dolt_extensions(&a).await, "this build links doltlite");
         test_sql!("INSERT INTO t VALUES (1, 'sealed')")
             .query()
             .execute(&a)
@@ -6207,9 +6195,10 @@ mod tests {
         // The first open, up to the moment of the kill: on the writer's
         // branch, the table made, a row written, nothing committed.
         let dead = connect_pool(&path, Access::ReadWrite, true).await.unwrap();
-        if !has_dolt_extensions(&dead).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&dead).await,
+            "this build links doltlite"
+        );
         Sql::ddl(test_sql_id!(), ddl)
             .query()
             .execute(&dead)
@@ -6310,9 +6299,7 @@ mod tests {
         const T2: &str = "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, v TEXT)";
 
         let a = open(&path, &[T1]).await.unwrap();
-        if !has_dolt_extensions(&a).await {
-            return;
-        }
+        assert!(has_dolt_extensions(&a).await, "this build links doltlite");
         let meta = datalib_store_meta::read(&a)
             .await
             .unwrap()
@@ -6383,9 +6370,7 @@ mod tests {
         const NARROW: &str = "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)";
 
         let a = open(&path, &[WIDE]).await.unwrap();
-        if !has_dolt_extensions(&a).await {
-            return;
-        }
+        assert!(has_dolt_extensions(&a).await, "this build links doltlite");
         test_sql!("INSERT INTO t VALUES (1, 'kept')")
             .query()
             .execute(&a)
@@ -6462,9 +6447,10 @@ mod tests {
             "CREATE TABLE IF NOT EXISTS widgets (id TEXT PRIMARY KEY, name TEXT, colour TEXT)";
         {
             let pool = open(&path, &[V1]).await.unwrap();
-            if !has_dolt_extensions(&pool).await {
-                return;
-            }
+            assert!(
+                has_dolt_extensions(&pool).await,
+                "this build links doltlite"
+            );
             test_sql!("INSERT INTO widgets VALUES ('w1', 'gadget'), ('w2', 'widget')")
                 .query()
                 .execute(&pool)
@@ -6530,9 +6516,10 @@ mod tests {
         )
         .await
         .unwrap();
-        if !has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         let active: String = test_sql!("SELECT active_branch()")
             .query_scalar()
             .fetch_one(&pool)
@@ -6586,9 +6573,10 @@ mod tests {
         )
         .await
         .unwrap();
-        if !has_dolt_extensions(&first).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&first).await,
+            "this build links doltlite"
+        );
         // The writer is on its own branch, and a checkout somewhere else
         // again is still only this connection's business.
         test_sql!("SELECT dolt_checkout('-b', ?)")

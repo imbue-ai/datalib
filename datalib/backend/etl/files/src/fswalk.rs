@@ -1116,17 +1116,20 @@ mod tests {
     /// walk cannot see is only what is under it.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     fn a_folder_that_will_not_list_is_the_error() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         write_tree(d.path(), &[("ok/a.txt", ""), ("locked/b.txt", "")]);
         let locked = d.path().join("locked");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if std::fs::read_dir(&locked).is_ok() {
-            // Root reads through any mode; CI's container runs as root.
-            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-            return;
-        }
+        assert!(
+            std::fs::read_dir(&locked).is_err(),
+            "this user lists a mode-000 folder"
+        );
         let (walked, errors) = walk_files(d.path(), &[], None, |_| true).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(walked.len(), 1);

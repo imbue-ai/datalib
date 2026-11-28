@@ -87,7 +87,7 @@ async fn write(args: &Args) -> Result<Value> {
     let open_ms = started.elapsed().as_millis() as u64;
     if !doltlite_raw::has_dolt_extensions(&pool).await {
         pool.close().await;
-        return Ok(json!({ "role": "write", "dolt": false }));
+        anyhow::bail!("this build does not link doltlite");
     }
 
     let mut errors: Vec<String> = Vec::new();
@@ -151,7 +151,6 @@ async fn write(args: &Args) -> Result<Value> {
     pool.close().await;
     Ok(json!({
         "role": "write",
-        "dolt": true,
         "open_ms": open_ms,
         "seed_pin": seed_pin,
         "commits": commits,
@@ -406,10 +405,7 @@ async fn hang(args: &Args) -> Result<Value> {
         .context("open read-write")?;
     if !doltlite_raw::has_dolt_extensions(&pool).await {
         pool.close().await;
-        write_atomic(&args.path("out")?, b"{\"dolt\": false}")?;
-        write_atomic(&args.path("ready-out")?, b"no-dolt")?;
-        std::future::pending::<()>().await;
-        unreachable!();
+        anyhow::bail!("this build does not link doltlite");
     }
     for i in 0..SEED_ROWS {
         insert(&pool, &format!("seed-{i}")).await?;
@@ -517,7 +513,7 @@ async fn hold(args: &Args) -> Result<Value> {
         .context("open read-write")?;
     if !doltlite_raw::has_dolt_extensions(&pool).await {
         pool.close().await;
-        return Ok(json!({ "role": "hold", "dolt": false }));
+        anyhow::bail!("this build does not link doltlite");
     }
     for i in 0..SEED_ROWS {
         insert(&pool, &format!("seed-{i}")).await?;
@@ -584,7 +580,6 @@ async fn hold(args: &Args) -> Result<Value> {
     pool.close().await;
     Ok(json!({
         "role": "hold",
-        "dolt": true,
         "seed_pin": seed,
         "commit": commit,
         "steps": steps,

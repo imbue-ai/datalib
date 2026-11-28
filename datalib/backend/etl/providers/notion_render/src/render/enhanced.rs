@@ -18,7 +18,7 @@ use datalib_etl_notion::ingest::db::TreeRow;
 use datalib_etl_notion::ingest::schema_raw::TreeKind;
 use datalib_etl_render::html::{
     code_span_parts, escape_attr, escape_md_inline, escape_name_inline, escape_name_text,
-    escape_text, md_link_dest,
+    escape_text, md_link_dest, safe_url,
 };
 use datalib_etl_render::inputs::Lookup;
 use datalib_etl_render::message::{chip_link, stamp_text_html};
@@ -409,11 +409,14 @@ fn mention(c: &Captures, cx: &Context<'_>, html: bool) -> String {
     let inner = c.get(3).map_or("", |m| m.as_str()).trim();
     let link = |text: &str, href: &str| {
         if html {
-            format!(
-                "<a href=\"{}\">{}</a>",
-                escape_attr(href),
-                escape_text(text)
-            )
+            match safe_url(href).or_else(|| is_document_link(href).then_some(href)) {
+                Some(href) => format!(
+                    "<a href=\"{}\">{}</a>",
+                    escape_attr(href),
+                    escape_text(text)
+                ),
+                None => escape_text(text),
+            }
         } else {
             format!("[{}]({})", escape_md_inline(text), md_link_dest(href))
         }
@@ -461,6 +464,13 @@ fn mention(c: &Captures, cx: &Context<'_>, html: bool) -> String {
     }
 }
 
+/// The `/chat/{uuid}` link `Context::target` makes for a mirrored page.
+fn is_document_link(href: &str) -> bool {
+    href.strip_prefix("/chat/").is_some_and(|uuid| {
+        !uuid.is_empty() && uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+    })
+}
+
 static MD_LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[([^\]]*)\]\(([^)\s]*)\)").unwrap());
 static MD_BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*(.+?)\*\*").unwrap());
@@ -505,7 +515,12 @@ fn markdown_lite(text: &str) -> String {
             _ => esc.push(c),
         }
     }
-    let esc = MD_LINK.replace_all(&esc, "<a href=\"$2\">$1</a>");
+    // `esc` is already escaped, so an address that starts with a safe
+    // scheme here still starts with it once the browser decodes it.
+    let esc = MD_LINK.replace_all(&esc, |c: &Captures| match safe_url(&c[2]) {
+        Some(href) => format!("<a href=\"{href}\">{}</a>", &c[1]),
+        None => c[0].to_string(),
+    });
     let esc = MD_BOLD.replace_all(&esc, "<strong>$1</strong>");
     MD_ITALIC.replace_all(&esc, "<em>$1</em>").into_owned()
 }
@@ -658,6 +673,46 @@ mod tests {
             md.contains("<strong>Stardate</strong> <code>log</code></summary>\n\n- Docked at Starbase 74\n\n</details>\n\nAfter\n"),
             "{md}"
         );
+    }
+
+    /// A link in a toggle's summary is drawn as HTML, which markdown does
+    /// not check: only a web or mail address, or a mirrored page's
+    /// document, becomes an `href`; a `javascript:` or `data:` link is text.
+    #[test]
+    fn a_summary_links_only_a_web_or_mail_address() {
+        let md = render(
+            "<details>\n\
+             <summary>[Bridge](https://example.com/bridge) [Hail](mailto:riker@example.com) \
+             [Engage](javascript:alert) [Logs](JavaScript\\:alert) \
+             [Pic](data:text/html,x) \
+             <mention-page url=\"https://app.notion.com/p/1a2b3c4d000040008000000000001701\"/> \
+             <mention-page url=\"javascript:alert\">Holodeck</mention-page> \
+             <link-preview url=\"https://app.notion.com/p/x\" source=\"data:text/html,y\"/></summary>\n\
+             \t- Docked\n\
+             </details>",
+        );
+        assert!(
+            md.contains("<a href=\"https://example.com/bridge\">Bridge</a>"),
+            "{md}"
+        );
+        assert!(
+            md.contains("<a href=\"mailto:riker@example.com\">Hail</a>"),
+            "{md}"
+        );
+        let handbook =
+            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        assert!(
+            md.contains(&format!(
+                "<a href=\"/chat/{handbook}\">Bridge Operations Handbook</a>"
+            )),
+            "a mirrored page opens its document: {md}"
+        );
+        assert_eq!(md.matches("<a href=").count(), 3, "{md}");
+        assert!(md.contains(" Holodeck "), "{md}");
+        assert!(md.contains(" data:text/html,y</summary>"), "{md}");
+        assert!(md.contains("[Engage](javascript:alert)"), "{md}");
+        assert!(md.contains("[Logs](JavaScript&#58;alert)"), "{md}");
+        assert!(md.contains("[Pic](data:text/html,x)"), "{md}");
     }
 
     /// A tag a person typed into Notion comes back escaped, `\\<div\\>`

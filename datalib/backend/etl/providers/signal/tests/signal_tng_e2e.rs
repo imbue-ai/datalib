@@ -139,15 +139,16 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     // render path queries actually resolve. Without a commit the
     // vtabs may report "no such table" on a brand-new working set,
     // and the second-pass docs_skipped assertion below would fail.
-    // Self-skips on stock libsqlite3.
     {
         for q in [
             test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
             test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
         ] {
-            let _ = q.query().execute(db.pool()).await;
+            q.query().execute(db.pool()).await.unwrap();
         }
-        let _ = datalib_etl::store_handle::RawStoreHandle::commit_all(&db, "test download").await;
+        datalib_etl::store_handle::RawStoreHandle::commit_all(&db, "test download")
+            .await
+            .unwrap();
     }
     db.close().await;
 
