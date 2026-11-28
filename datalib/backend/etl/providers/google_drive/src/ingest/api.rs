@@ -15,7 +15,7 @@ use datalib_etl_google_drive_config::{ExportFormat, FileKind};
 use datalib_etl_web::google::{is_googleusercontent, retryability};
 use datalib_etl_web::http::{
     latchkey_curl_classified, percent_encode, HttpError, HttpRequest, HttpResponse, HttpService,
-    LatchkeySettings, ShownUrl,
+    LatchkeySettings, ShownUrl, WhatFailed,
 };
 
 pub const HTTP_SERVICE: HttpService = HttpService::GoogleDrive;
@@ -239,11 +239,12 @@ pub fn req_signed(url: &str) -> HttpRequest {
 /// Why a request came to nothing.
 #[derive(thiserror::Error, Debug)]
 pub enum ApiError {
-    /// Nothing else on this service will fare better: latchkey would not
-    /// send it (no sign-in), the credential was refused, a scope was not
-    /// granted, or the API is off for the OAuth project.
+    /// Nothing else on this service will fare better: latchkey holds no
+    /// sign-in it will send, the credential was refused, a scope was not
+    /// granted, or the API is off for the OAuth project; or latchkey sends
+    /// nothing at all, for a reason signing in does not mend.
     #[error("{0}")]
-    Service(String, #[source] Upstream),
+    Service(String, #[source] Option<Upstream>),
     /// Google declined to export a file this large (10 MB).
     #[error("{0}")]
     ExportTooLarge(String),
@@ -361,21 +362,18 @@ async fn get_ok(req: HttpRequest) -> Result<HttpResponse> {
     Err(status_error(&req.url, &resp).into())
 }
 
-/// latchkey exits 1 when it will not send the request at all: no
-/// credential for the service that signs this host. curl's own failures
-/// (DNS, a refused connection, a timeout) have codes of their own.
 fn transport_error(e: HttpError, url: &str) -> ApiError {
-    match e {
-        HttpError::Curl { exit: 1, .. } | HttpError::Spawn { .. } => ApiError::Service(
-            format!(
-                "GET {}: {e}{}",
-                ShownUrl::new(HTTP_SERVICE, url),
-                sign_in_hint(url)
-            ),
-            Upstream::CredentialRefused,
+    let shown = ShownUrl::new(HTTP_SERVICE, url);
+    match e.what_failed() {
+        WhatFailed::Credential => ApiError::Service(
+            format!("GET {shown}: {e}{}", sign_in_hint(url)),
+            Some(Upstream::CredentialRefused),
         ),
-        HttpError::TooLarge { .. } => ApiError::TooLarge(e.to_string()),
-        other => ApiError::Request(other.to_string()),
+        WhatFailed::Latchkey => ApiError::Service(format!("GET {shown}: {e}"), e.upstream()),
+        WhatFailed::Service | WhatFailed::Request => match e {
+            HttpError::TooLarge { .. } => ApiError::TooLarge(e.to_string()),
+            other => ApiError::Request(other.to_string()),
+        },
     }
 }
 
@@ -406,7 +404,7 @@ pub fn status_error(url: &str, resp: &HttpResponse) -> ApiError {
     if service_wide {
         ApiError::Service(
             format!("{said}{}", sign_in_hint(url)),
-            Upstream::CredentialRefused,
+            Some(Upstream::CredentialRefused),
         )
     } else if resp.status == 403 && body.contains("exportSizeLimitExceeded") {
         ApiError::ExportTooLarge(said)
@@ -486,6 +484,20 @@ mod tests {
         );
         assert!(matches!(e, ApiError::Service(..)), "{e}");
         assert!(e.to_string().contains("google-sheets"), "{e}");
+
+        let url = native_url(FileKind::Document, "x", true);
+        let keychain = transport_error(
+            HttpError::curl_exit(
+                HTTP_SERVICE,
+                &url,
+                1,
+                "Error: Could not access the system keyring within 30 seconds \u{2014} it may be \
+                 locked or unavailable.",
+            ),
+            &url,
+        );
+        assert!(matches!(keychain, ApiError::Service(_, None)), "{keychain}");
+        assert!(!keychain.to_string().contains("Sign in"), "{keychain}");
     }
 
     #[test]

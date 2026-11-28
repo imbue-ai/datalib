@@ -16,7 +16,7 @@ use serde_json::Value;
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{
     default_retryability, latchkey_curl_classified, percent_encode, HttpError, HttpMethod,
-    HttpRequest, HttpResponse, HttpService, LatchkeySettings,
+    HttpRequest, HttpResponse, HttpService, LatchkeySettings, WhatFailed,
 };
 
 pub const BASE: &str = "https://app.babyconnect.com";
@@ -30,6 +30,10 @@ pub enum BabyConnectError {
     /// nothing else this run asks will work.
     #[error("{0}")]
     Unauthorized(String),
+    /// latchkey sends nothing, for a reason signing in does not mend:
+    /// nothing else this run asks will work either.
+    #[error(transparent)]
+    Latchkey(HttpError),
     /// The shared retry guard gave up on the service.
     #[error("{0}")]
     GaveUp(String, Option<Upstream>),
@@ -44,14 +48,17 @@ pub enum BabyConnectError {
 impl BabyConnectError {
     /// Going on would only fail every request left.
     pub fn ends_the_run(&self) -> bool {
-        matches!(self, Self::Unauthorized(_) | Self::GaveUp(..))
+        matches!(
+            self,
+            Self::Unauthorized(_) | Self::Latchkey(_) | Self::GaveUp(..)
+        )
     }
 
     pub fn upstream(&self) -> Option<Upstream> {
         match self {
             Self::Unauthorized(_) => Some(Upstream::CredentialRefused),
             Self::GaveUp(_, why) => *why,
-            Self::Transport(e) => e.upstream(),
+            Self::Latchkey(e) | Self::Transport(e) => e.upstream(),
             Self::Permanent(_) => None,
         }
     }
@@ -144,15 +151,14 @@ impl Refusal {
     }
 }
 
-/// latchkey exits 1 when it will not send the request at all: no session
-/// stored for `babyconnect`. curl's own failures have codes of their own.
 fn transport_error(e: HttpError, url: &str) -> BabyConnectError {
-    match e {
-        HttpError::Curl { exit: 1, .. } | HttpError::Spawn { .. } => {
+    match e.what_failed() {
+        WhatFailed::Credential => {
             BabyConnectError::Unauthorized(format!("{url}: {e}. {}", sign_in()))
         }
-        HttpError::GaveUp { .. } => BabyConnectError::GaveUp(e.to_string(), e.upstream()),
-        other => BabyConnectError::Transport(other),
+        WhatFailed::Latchkey => BabyConnectError::Latchkey(e),
+        WhatFailed::Service => BabyConnectError::GaveUp(e.to_string(), e.upstream()),
+        WhatFailed::Request => BabyConnectError::Transport(e),
     }
 }
 
@@ -228,9 +234,16 @@ mod tests {
         assert!(status_error("u", &resp(302, "")).ends_the_run());
         assert!(!status_error("u", &resp(500, "boom")).ends_the_run());
         let missing = transport_error(
-            HttpError::curl_exit(HTTP_SERVICE, "u", 1, "No credentials found for babyconnect"),
+            HttpError::curl_exit(
+                HTTP_SERVICE,
+                "u",
+                1,
+                "Error: No credentials found for babyconnect.\nRun 'latchkey auth browser babyconnect' or \
+                 'latchkey auth set babyconnect' first.",
+            ),
             "u",
         );
         assert!(missing.ends_the_run());
+        assert_eq!(missing.upstream(), Some(Upstream::CredentialRefused));
     }
 }
