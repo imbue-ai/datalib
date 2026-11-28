@@ -311,8 +311,8 @@ that row's `owner_uuid`:
 3. **A document may carry a copy of a container above it**, the way it
    carries its contacts, so a channel has one under every thread. That is
    how a source that does not yet emit its containers keeps them alive:
-   Slack, Discord, calendars, address books, Claude Code and Codex
-   projects, forges, Todoist. Email, PDF, Lightroom, Google Drive and
+   calendars, address books, Claude Code and Codex projects, forges,
+   Todoist. Email, Slack, Discord, PDF, Lightroom, Google Drive and
    Notion emit theirs, and a document there carries its own node alone;
    chat-common carries no container that owns itself.
 
