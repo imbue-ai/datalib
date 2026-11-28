@@ -6320,13 +6320,19 @@ This heading deliberately has no `(`perseus`)` code span: the check on
 
 ### Is the copy complete?
 
-Perseus keeps no store, so there are no `problems`, `sync_runs` or
-owed-record rows to read. The only signals are:
+Perseus keeps no store, so there are no `sync_runs` or owed-record
+rows to read. The signals are:
 
 1. **The ingest step's last run.** A run that did not download every
    file fails, naming each file that failed (`N of M perseus files did
    not download`). The app's Manage row and the step's logs show it.
-2. **The files on disk.** Every name in `files` (or in the default
+2. **Its `problems.sqlite`.** A file larger than 64 MiB is not
+   downloaded and does not fail the run: it is a warning row
+   (`over_size_limit`, scope `file:<path>`) in
+   `<data_root>/<group>/ingest/problems.sqlite`, a plain SQLite file,
+   and any earlier copy of it is kept. The row goes once the file
+   downloads.
+3. **The files on disk.** Every name in `files` (or in the default
    list) should be in `<data_root>/<group>/ingest/` under its base name.
    A file's modification time is when it was last downloaded.
 
