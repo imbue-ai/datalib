@@ -34,7 +34,7 @@ filegroup(
 # This must match the version in the `doltlite_amalgamation` /
 # `doltlite_autoconf` URLs in MODULE.bazel; `//tools:version_pins_test`
 # enforces that.
-DOLTLITE_VERSION = "0.51.13"
+DOLTLITE_VERSION = "0.51.16"
 
 # Feature defines shared by the library and the CLI. Both compile
 # against the same amalgamation, so they must agree: `shell.c` has 12

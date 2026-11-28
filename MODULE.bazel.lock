@@ -8958,10 +8958,10 @@
             "https://files.pythonhosted.org/packages/39/a4/5180d9afc57e8fca05601dd652bdff19604c218814037fe90ffc7625a50a/docutils-0.23.tar.gz": "sha256:746f5060322511280a1e50eb76846ed6bf2342984b2ac04dc42caa1a8d78799e"
           },
           "doltlite": {
-            "https://files.pythonhosted.org/packages/27/45/9732c4872d445b12bfd28686b3628dfc94ef53360d6b80960283e66ddac7/doltlite-0.51.13-py3-none-macosx_11_0_arm64.whl": "sha256:28bd1f493f1b7cc656aa3e38a43ac6c3ebb374d1e0525658c339401431b27e39",
-            "https://files.pythonhosted.org/packages/7d/3f/0c13132ab88c82465a5196f9cfb436dca2e5fcc1a8781124a83fb4ac0e78/doltlite-0.51.13-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl": "sha256:661d5584b37e8a2b9e5d25ed1aa0a02166120ead06260c18e9c95a2217bfd1dd",
-            "https://files.pythonhosted.org/packages/83/a1/3af547bed32838e9c35c8d1b596c100efd04f6dd9ff2ec5f89e98a117fd4/doltlite-0.51.13-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl": "sha256:33c06dc9e9780d226b1c22462d4982a40110e022d0b0b7989023b84a9e8ccd8b",
-            "https://files.pythonhosted.org/packages/bf/56/127f16d5486b7679ba0db6949ced4caa8795abf7fc2b736378955e9dc505/doltlite-0.51.13.tar.gz": "sha256:53edc9ad67ae467c0c26bf845ed0650d46f3f5ca7f26e3326b081eee87a4dea1"
+            "https://files.pythonhosted.org/packages/63/00/d19dc94966b85cc9a0c9a84108c2afa2290d4babf4f354581c6ebc63cee5/doltlite-0.51.16-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl": "sha256:72b98274711278647a2f5d010bef23256faea93357437dbe93ace9d5a8b4cbac",
+            "https://files.pythonhosted.org/packages/65/91/d013dbdd1fe311388b0ad4775a6a027ac8fe9e6b6a3967fa07e6352163c5/doltlite-0.51.16-py3-none-macosx_11_0_arm64.whl": "sha256:4ad7d45ff7be2a1a633ebc82b5fb89f24fa9e4aa5e76a311563bbe53b3b6bb33",
+            "https://files.pythonhosted.org/packages/90/2d/9d47ade6fa867377a5c31d4467ac99a94f7b18a4b9545040cfa20e863d39/doltlite-0.51.16.tar.gz": "sha256:648f1f13b2ff759acb476c42035557201436ff8aec862f74e4514c368c249d89",
+            "https://files.pythonhosted.org/packages/bb/f7/22b55fda87e69a8cf78e6ae6dea89661b966019fc8e1e5eb090dbebe11a4/doltlite-0.51.16-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl": "sha256:934d4e2f49b1a44264d9815a0561f03800133bb3bd8089bd0412ff21c4d1cc2d"
           },
           "id": {
             "https://files.pythonhosted.org/packages/42/77/de194443bf38daed9452139e960c632b0ef9f9a5dd9ce605fdf18ca9f1b1/id-1.6.1-py3-none-any.whl": "sha256:f5ec41ed2629a508f5d0988eda142e190c9c6da971100612c4de9ad9f9b237ca",
