@@ -145,14 +145,7 @@ async fn run_unboxed(
     // Manage row's errors/warnings cell reads, so they are reported
     // every run, zero included: a missing series means "never counted",
     // not "clean".
-    let errors = report.problems.get(&Severity::Error).copied().unwrap_or(0);
-    let warnings = report
-        .problems
-        .get(&Severity::Warning)
-        .copied()
-        .unwrap_or(0);
-    progress.metric(METRIC, &[Severity::Error.metric_label()], errors);
-    progress.metric(METRIC, &[Severity::Warning.metric_label()], warnings);
+    let (errors, warnings) = report_problems(&progress, &report.problems);
     if errors + warnings > 0 {
         tracing::debug!(
             source = %name,
@@ -166,6 +159,18 @@ async fn run_unboxed(
         ));
     }
     Ok(claims(&env.step, &report))
+}
+
+/// Render's whole-store errors and warnings as its `problems` metric,
+/// zero included. Sent at each checkpoint and at the end: while the step
+/// runs, the Manage row counts this rather than opening the store its
+/// writer holds (`problem_mutes/README.md`).
+fn report_problems(progress: &Progress, counts: &HashMap<Severity, i64>) -> (i64, i64) {
+    let of = |s| counts.get(&s).copied().unwrap_or(0);
+    let (errors, warnings) = (of(Severity::Error), of(Severity::Warning));
+    progress.metric(METRIC, &[Severity::Error.metric_label()], errors);
+    progress.metric(METRIC, &[Severity::Warning.metric_label()], warnings);
+    (errors, warnings)
 }
 
 /// The Manage screen's Documents and Items, as one pair so they never
@@ -402,6 +407,7 @@ pub fn render_source(
             // screen's Documents column moving while a render runs;
             // between seals it stands still, which is honest.
             report_holdings(&progress, store.holdings(storage_uuid.as_deref())?);
+            report_problems(&progress, &store.own_problem_counts()?);
             store.begin_batch()?;
         }
         writing_micros.fetch_add(
