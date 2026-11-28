@@ -167,11 +167,11 @@ async fn scan_dedups_by_content_and_records_scanned_docs() -> Result<()> {
     let h = Harness::new();
     let s = h.scan().await?;
 
-    // 8 .pdf files in the tree; readme.txt must not be among them.
-    assert_eq!(s.pdfs_seen, 8, "walker should find exactly the .pdf files");
+    // 9 .pdf files in the tree; readme.txt must not be among them.
+    assert_eq!(s.pdfs_seen, 9, "walker should find exactly the .pdf files");
 
-    // captains_log.pdf and archive/captains_log_copy.pdf are byte-identical,
-    // so the 8 paths collapse to 7 distinct contents — minus the corrupt
+    // captains_log.pdf and its two copies under archive/ are byte-identical,
+    // so the 9 paths collapse to 7 distinct contents — minus the corrupt
     // one, which fails to identify. 6 real documents, 4 of them
     // convertible (neither scanned blueprint is; the mixed hull survey
     // is, for its one text page).
@@ -200,7 +200,7 @@ async fn scan_dedups_by_content_and_records_scanned_docs() -> Result<()> {
     .fetch_one(db.pool())
     .await?
     .get("c");
-    assert_eq!(dupes, 2, "both copies should resolve to the same document");
+    assert_eq!(dupes, 3, "every copy should resolve to the same document");
 
     // The image-only pages are recorded, not silently dropped. Three
     // documents carry one: the blueprint, its retitled twin, and the

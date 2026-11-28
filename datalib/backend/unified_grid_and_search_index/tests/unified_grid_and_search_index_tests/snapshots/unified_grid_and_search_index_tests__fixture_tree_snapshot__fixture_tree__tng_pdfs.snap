@@ -3,8 +3,11 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: text
 ---
 Folder "archive"  00000000-0000-88f8-b1ff-c893230dad95 [place]
-  PDF Document "Captain's Log"  0b50f5ba-0c60-856f-8ff1-ea60e22c037d [read]
-    PDF Page  0b50f5ba-0c60-8a87-b679-02b6594b484d
+  Folder "2364"  00000000-0000-8df3-a741-486d52da5da5 [place]
+    Folder "stardate_41153"  00000000-0000-84fc-b3dd-f6370166624a [place]
+      PDF Document "Captain's Log"  0b50f5ba-0c60-856f-8ff1-ea60e22c037d [read]
+        also under 00000000-0000-88f8-b1ff-c893230dad95 (Folder)
+        PDF Page  0b50f5ba-0c60-8a87-b679-02b6594b484d
 Folder "engineering"  00000000-0000-8f52-b89b-de803b47abaf [place]
   PDF Document "Hull Integrity Survey"  00000000-0000-8a13-8568-fa91d9598906 [read]
     PDF Page  00000000-0000-8304-97dd-79bdf3daf5a9
