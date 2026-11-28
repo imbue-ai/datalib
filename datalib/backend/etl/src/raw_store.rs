@@ -472,9 +472,10 @@ mod tests {
     async fn a_stop_seals_at_the_next_consistent_point_whatever_the_cadence() {
         let dir = tempfile::tempdir().unwrap();
         let entities = store(&dir.path().join("entities.doltlite_db")).await;
-        if !crate::doltlite_raw::has_dolt_extensions(&entities).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
         let state = state_with_cadence(
             entities.clone(),
             None,
@@ -513,9 +514,10 @@ mod tests {
     async fn a_batch_commits_when_a_seal_is_due_and_at_its_finish() {
         let dir = tempfile::tempdir().unwrap();
         let entities = store(&dir.path().join("entities.doltlite_db")).await;
-        if !crate::doltlite_raw::has_dolt_extensions(&entities).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
         let rows = |pool: &SqlitePool| {
             let pool = pool.clone();
             async move {
@@ -585,9 +587,10 @@ mod tests {
     async fn a_batch_past_its_byte_limit_commits_without_sealing() {
         let dir = tempfile::tempdir().unwrap();
         let entities = store(&dir.path().join("entities.doltlite_db")).await;
-        if !crate::doltlite_raw::has_dolt_extensions(&entities).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
         let sealer = Sealer {
             state: Arc::new(state_with_cadence(
                 entities.clone(),
@@ -630,9 +633,10 @@ mod tests {
     async fn a_seal_reports_the_commit_it_made() {
         let dir = tempfile::tempdir().unwrap();
         let entities = store(&dir.path().join("entities.doltlite_db")).await;
-        if !crate::doltlite_raw::has_dolt_extensions(&entities).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
         test_sql!("INSERT INTO rows_t VALUES ('e')")
             .query()
             .execute(&entities)
@@ -670,9 +674,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("entities.doltlite_db");
         let entities = store(&path).await;
-        if !crate::doltlite_raw::has_dolt_extensions(&entities).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
         let counts = Arc::new(std::sync::Mutex::new(Vec::<(String, i64)>::new()));
         struct Counts(Arc<std::sync::Mutex<Vec<(String, i64)>>>);
         impl crate::progress::ProgressSink for Counts {
@@ -798,9 +803,10 @@ mod tests {
     async fn a_failed_seal_waits_for_the_next_cadence_rather_than_every_row() {
         let dir = tempfile::tempdir().unwrap();
         let entities = store(&dir.path().join("entities.doltlite_db")).await;
-        if !crate::doltlite_raw::has_dolt_extensions(&entities).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
         let st = state(entities.clone(), None, crate::progress::Progress::noop());
         // A seal that finds nothing dirty still counts as done.
         st.seal().await.unwrap();
