@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use datalib_etl::upstream::Upstream;
 use datalib_etl_google_drive_config::{ExportFormat, FileKind};
-use datalib_etl_web::google::{is_googleusercontent, retryability};
+use datalib_etl_web::google::{is_google_image_link, is_googleusercontent, retryability};
 use datalib_etl_web::http::{
     latchkey_curl_classified, percent_encode, HttpError, HttpRequest, HttpResponse, HttpService,
     LatchkeySettings, ShownUrl, WhatFailed,
@@ -301,9 +301,16 @@ pub async fn get_bytes(url: &str, lk: &LatchkeySettings) -> Result<Vec<u8>> {
     get(req_bytes(url).latchkey(lk.clone())).await
 }
 
+/// An image link from the native JSON, as the request that fetches it:
+/// `None` for a link on any host but Google's content hosts, which is
+/// never asked.
+pub fn image_request(url: &str) -> Option<HttpRequest> {
+    is_google_image_link(url).then(|| req_signed(url))
+}
+
 /// An image's bytes and the type its response names.
-pub async fn get_image(url: &str) -> Result<(Vec<u8>, Option<String>)> {
-    let resp = get_ok(req_signed(url)).await?;
+pub async fn get_image(req: HttpRequest) -> Result<(Vec<u8>, Option<String>)> {
+    let resp = get_ok(req).await?;
     let content_type = resp.header("content-type").map(str::to_string);
     Ok((resp.body, content_type))
 }
