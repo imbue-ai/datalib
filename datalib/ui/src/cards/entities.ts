@@ -48,17 +48,50 @@ export function movesEntities(e: RootEvent): boolean {
   return changed(e, "manage.rows") || e.kind === "config_changed";
 }
 
+/// How often, at most, a burst of `manage.rows` frames asks again. During
+/// a sync those frames come about once a second, and each answer of
+/// `/api/entities` reads every step's problems.
+export const REVALIDATE_EVERY_MS = 5000;
+
+/** `run` now, then at most once per `everyMs` however often it is called,
+ *  with one more call at the end of a window that was asked for, so the
+ *  last change is never dropped. */
+export function throttled(run: () => void, everyMs: number): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let owed = false;
+  const windowEnds = () => {
+    timer = null;
+    if (owed) {
+      owed = false;
+      run();
+      timer = setTimeout(windowEnds, everyMs);
+    }
+  };
+  return () => {
+    if (timer) {
+      owed = true;
+      return;
+    }
+    run();
+    timer = setTimeout(windowEnds, everyMs);
+  };
+}
+
 /// A status moves on its own while a sync runs, so the answers held are
-/// asked again on every frame that can have moved one. Subscribed on the
-/// first question, for the life of the page: the toolbar keeps the one
-/// live connection open regardless.
+/// asked again on the frames that can have moved one: a config change at
+/// once, the Manage rows moving at most every `REVALIDATE_EVERY_MS`.
+/// Subscribed on the first question, for the life of the page: the
+/// toolbar keeps the one live connection open regardless.
 let following = false;
 function followLive() {
   if (following) return;
   following = true;
+  const rowsMoved = throttled(() => entities.revalidate(), REVALIDATE_EVERY_MS);
   subscribeLive({
     root: (e) => {
-      if (movesEntities(e)) entities.revalidate();
+      if (!movesEntities(e)) return;
+      if (e.kind === "config_changed") entities.revalidate();
+      else rowsMoved();
     },
     resync: () => entities.revalidate(),
   });
