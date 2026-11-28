@@ -28,6 +28,7 @@ platform_transition_filegroup(
 rust_library(
     name = "datalib_http",
     srcs = [
+        "src/allowed_hosts.rs",
         "src/applet_memory.rs",
         "src/applets.rs",
         "src/auth.rs",
@@ -365,7 +366,10 @@ rust_test(
 rust_test(
     name = "launch_url_test",
     size = "small",
-    srcs = ["tests/launch_url.rs"],
+    srcs = [
+        "tests/launch_url.rs",
+        "tests/server/mod.rs",
+    ],
     crate_root = "tests/launch_url.rs",
     data = [
         ":datalib_http_bin",

@@ -28,6 +28,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod allowed_hosts;
 pub mod applet_memory;
 pub mod applets;
 pub mod auth;
@@ -63,6 +64,7 @@ pub mod ui_state;
 pub mod usage;
 pub mod watch;
 
+pub use allowed_hosts::AllowedHosts;
 pub use auth::ApiToken;
 pub use boot::build_state;
 pub use embed::FrameAncestors;
@@ -100,6 +102,9 @@ pub struct AppState {
     /// Who may frame the app page (`$DATALIB_FRAME_ANCESTORS`); nobody,
     /// unless Imbue Studio's launcher names its frames.
     pub frame_ancestors: FrameAncestors,
+    /// The `Host` names the server answers to besides the loopback ones
+    /// (`$DATALIB_ALLOWED_HOSTS`); see [`crate::allowed_hosts`].
+    pub allowed_hosts: AllowedHosts,
     /// Bytes on disk, over time. A background task folds what it finds in
     /// here so `GET /api/pipeline/storage` reads a snapshot rather than
     /// walking the disk per open tab. See [`crate::usage`].
@@ -208,6 +213,7 @@ pub fn router(state: AppState) -> Router {
 fn routes(state: AppState) -> Router {
     // Cloned out before `state` is moved into `with_state` below.
     let gate = state.api_token.clone();
+    let allowed_hosts = state.allowed_hosts.clone();
     let echoes = state.echoes.clone();
     Router::new()
         .route("/api/health", get(health))
@@ -290,7 +296,7 @@ fn routes(state: AppState) -> Router {
         .route("/api/frontend", get(get_frontend))
         // Remote media a document was let load (remote_media.rs): the
         // bytes, fetched once into the CAS, and the allow-list.
-        .route("/api/remote_media", get(remote_media::get_media))
+        .route(remote_media::ROUTE, get(remote_media::get_media))
         .route(
             "/api/remote_media/allow",
             get(remote_media::list_allows).post(remote_media::post_allow),
@@ -341,7 +347,11 @@ fn routes(state: AppState) -> Router {
             gate,
             auth::require_token,
         ))
-        // Outside the token gate, so a refused request is logged too.
+        .layer(axum::middleware::from_fn_with_state(
+            allowed_hosts,
+            allowed_hosts::only_allowed_hosts,
+        ))
+        // Outside both gates, so a refused request is logged too.
         .layer(axum::middleware::from_fn_with_state(
             echoes,
             request_log::record,
