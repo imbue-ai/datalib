@@ -1572,20 +1572,24 @@ def _check_no_playback_set_var(root: Path) -> int:
 # page's CSP has no 'unsafe-eval' (docs/dev/cards.md § "Card source").
 # An evaluator anywhere in datalib/ui/src would need the CSP widened
 # again and would undo that, so none is allowed: `Function`, with or
-# without `new`, `eval`, and a timer handed a string. A string drawn as
-# HTML — set as markup, parsed into a document or a fragment, or made a
-# frame's document — or a module imported from a computed URL, is
-# allowed only where the entry below says why the string is not data
-# someone else wrote. And every SlickGrid spreads `TEXT_ONLY_GRID`
-# (datalib/ui/src/grid/textOnly.ts), or a cell's formatter output is
-# drawn as HTML; nothing else turns HTML rendering on or swaps the
-# grid's sanitizer.
+# without `new`, reached through the global object or not, `eval`, and a
+# timer handed a string. A string drawn as HTML — set as markup however
+# the property is named, inserted by the editing commands, parsed into a
+# document or a fragment, or made a frame's document — or a module
+# imported from a computed URL, is allowed only on a line the entry below
+# names, with why the string is not data someone else wrote. And every
+# SlickGrid spreads `TEXT_ONLY_GRID` (datalib/ui/src/grid/textOnly.ts),
+# or a cell's formatter output is drawn as HTML; nothing else turns HTML
+# rendering on or swaps the grid's sanitizer.
 _UI_EVAL = re.compile(
     r"(?<![\w$.])Function\s*\(|\bnew\s+Function\b|\beval\s*\("
+    r"|\b(?:globalThis|window|self|top|parent|frames)\s*"
+    r"(?:\.\s*Function\b|\[\s*[\"'`]Function[\"'`]\s*\])"
     r"|\bset(?:Timeout|Interval)\s*\(\s*[\"'`]"
 )
 _UI_HTML_OR_IMPORT = re.compile(
     r"\.(?:inner|outer)HTML\s*\+?=(?!=)|\bv-html\b|\binsertAdjacentHTML\b"
+    r"|[\"'`](?:inner|outer)HTML[\"'`]|[\"'`]insertHTML[\"'`]"
     r"|\bdocument\.write(?:ln)?\s*\(|\bimport\s*\(\s*(?![\"'])"
     r"|\bsetHTMLUnsafe\b|\bcreateContextualFragment\b|\bparseFromString\b"
     r"|\b(?:inner|outer)HTML\s*:|:(?:inner|outer)-?html\s*=|v-bind:(?:inner|outer)-?html\b"
@@ -1597,18 +1601,72 @@ _UI_SLICKGRID = re.compile(r"\bnew\s+SlickVanillaGridBundle\b")
 _UI_SLICKGRID_TEXT_ONLY = re.compile(r"\.\.\.TEXT_ONLY_GRID\b")
 _UI_SLICKGRID_TEXT_ONLY_HOME = "datalib/ui/src/grid/textOnly.ts"
 _UI_SLICKGRID_HTML_OPTION = re.compile(r"\benableHtmlRendering\s*:|\bsanitizer\s*:")
+_UI_DOCUMENT_BODY = (
+    "a document body, through the sanitizer, into the document frame, "
+    "whose CSP has script-src 'none'"
+)
+# (file, the line as written, stripped) -> why it is not someone else's data.
 _UI_SINK_ALLOWED = {
-    "datalib/ui/src/cards/ChatBody.ce.vue": "a document body, through the "
-    "sanitizer, into the document frame, whose CSP has script-src 'none'",
-    "datalib/ui/src/components/CardControls.vue": "a card's help, which only "
-    "the card's own code sets (cards/help.ts)",
-    "datalib/ui/src/cards/frontendRegistry.ts": "a component from "
-    "/modules/<hash>, which only the token holder or a configured applet writes",
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        "el.innerHTML = s.html;",
+    ): _UI_DOCUMENT_BODY,
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        'el.insertAdjacentHTML("beforeend", below.html);',
+    ): _UI_DOCUMENT_BODY,
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        'el.insertAdjacentHTML("afterbegin", above.html);',
+    ): _UI_DOCUMENT_BODY,
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        ':srcdoc="DOC_FRAME_SRCDOC"',
+    ): "the frame's own fixed document (cards/docFrame.ts)",
+    (
+        "datalib/ui/src/components/CardControls.vue",
+        '<div class="card-help-body" v-html="help" />',
+    ): "a card's help, which only the card's own code sets (cards/help.ts)",
+    (
+        "datalib/ui/src/cards/frontendRegistry.ts",
+        "const mod = await import(/* @vite-ignore */ `/modules/${meta.component_hash}`);",
+    ): "a component from /modules/<hash>, which only the token holder or a "
+    "configured applet writes",
 }
+
+
+def ui_code_sinks(rel: str, text: str) -> tuple[list[str], set[tuple[str, str]]]:
+    hits: list[str] = []
+    allowed_seen: set[tuple[str, str]] = set()
+    for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith(("//", "*", "/*")):
+            continue
+        html = _UI_HTML_OR_IMPORT.search(line)
+        if html and (rel, stripped) in _UI_SINK_ALLOWED:
+            allowed_seen.add((rel, stripped))
+            html = None
+        sink = (
+            _UI_EVAL.search(line)
+            or html
+            or (
+                rel != _UI_SLICKGRID_TEXT_ONLY_HOME
+                and _UI_SLICKGRID_HTML_OPTION.search(line)
+            )
+        )
+        if sink:
+            hits.append(f"  {rel}:{lineno}: {stripped}")
+    grids = len(_UI_SLICKGRID.findall(text))
+    if grids > len(_UI_SLICKGRID_TEXT_ONLY.findall(text)):
+        hits.append(
+            f"  {rel}: {grids} SlickGrid(s), not each spreading `TEXT_ONLY_GRID`"
+        )
+    return hits, allowed_seen
 
 
 def _check_no_ui_code_sinks(root: Path) -> int:
     hits: list[str] = []
+    seen: set[tuple[str, str]] = set()
     for rel in _git_ls_files(root, "datalib/ui/src"):
         if not rel.endswith((".ts", ".js", ".mjs", ".vue")) or ".test." in rel:
             continue
@@ -1616,24 +1674,11 @@ def _check_no_ui_code_sinks(root: Path) -> int:
             text = (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if line.strip().startswith(("//", "*", "/*")):
-                continue
-            sink = (
-                _UI_EVAL.search(line)
-                or (rel not in _UI_SINK_ALLOWED and _UI_HTML_OR_IMPORT.search(line))
-                or (
-                    rel != _UI_SLICKGRID_TEXT_ONLY_HOME
-                    and _UI_SLICKGRID_HTML_OPTION.search(line)
-                )
-            )
-            if sink:
-                hits.append(f"  {rel}:{lineno}: {line.strip()}")
-        grids = len(_UI_SLICKGRID.findall(text))
-        if grids > len(_UI_SLICKGRID_TEXT_ONLY.findall(text)):
-            hits.append(
-                f"  {rel}: {grids} SlickGrid(s), not each spreading `TEXT_ONLY_GRID`"
-            )
+        found, allowed = ui_code_sinks(rel, text)
+        hits += found
+        seen |= allowed
+    for rel, line in sorted(_UI_SINK_ALLOWED.keys() - seen):
+        hits.append(f"  _UI_SINK_ALLOWED names a line {rel} no longer has: {line}")
     if not hits:
         print(
             "OK: no evaluator in datalib/ui/src, and HTML from strings only where allowed."
@@ -1645,7 +1690,7 @@ def _check_no_ui_code_sinks(root: Path) -> int:
         + "\n\n  `new Function` and `eval` are never allowed: the page's CSP has no\n"
         "  'unsafe-eval', and neither are `Function(...)` or a timer given a string.\n"
         "  For HTML, set `textContent` instead; if the string\n"
-        "  really is the app's own markup, add the file to _UI_SINK_ALLOWED in\n"
+        "  really is the app's own markup, add the line to _UI_SINK_ALLOWED in\n"
         "  scripts/lint_repo.py with the reason it is not someone else's data.",
         file=sys.stderr,
     )
