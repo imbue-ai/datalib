@@ -1,11 +1,12 @@
 //! The render step for the pdf source: its planner and the
 //! [`RenderProcessor`] it plans.
 
-use crate::render;
+use crate::render::{self, grid_rows};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_pdf_config::PdfRenderConfig;
+use datalib_etl_render::grid_index::RenderedNode;
 use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
 use std::path::Path;
 
@@ -33,6 +34,7 @@ impl SourceRender for PdfRender {
         // the pass rather than look like a corpus that lost every document.
         let Some(render::Loaded {
             targets,
+            folders,
             scan_meta_id,
             scan,
         }) = render::load(raw_path, ctx.raw_range())
@@ -63,6 +65,18 @@ impl SourceRender for PdfRender {
             "[render] pdf dolt_diff scan"
         );
 
+        if ctx.raw_range().is_stale(render::FOLDERS_RENDER_UNIT) {
+            for node in grid_rows::folder_nodes(ctx.name, &folders) {
+                ctx.emit_node(RenderedNode::new(
+                    node,
+                    grid_rows::PROVIDER,
+                    grid_rows::SOURCE_LABEL,
+                    render::FOLDERS_RENDER_UNIT,
+                    self.render_version(),
+                ))?;
+            }
+            ctx.declare_render_unit(render::FOLDERS_RENDER_UNIT, &render::folders_inputs())?;
+        }
         let mut on_doc = |md| ctx.emit_doc(md);
         let s = render::render_targets(&to_render, ctx.name, ctx.progress, &mut on_doc)
             .context("pdf render")?;

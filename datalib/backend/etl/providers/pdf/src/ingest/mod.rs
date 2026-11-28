@@ -139,6 +139,10 @@ async fn scan_tree(
     if scan.errors.is_empty() {
         opts.db.reset_paths().await.context("reset pdf_paths")?;
     }
+    opts.db
+        .write_folders(&scan.dirs)
+        .await
+        .context("record the folders")?;
     // A file the scan found and did not read (over `max_bytes`) is still
     // there, so it keeps the path row the last scan wrote.
     let mut path_batch: Vec<PdfPathRow> = scan

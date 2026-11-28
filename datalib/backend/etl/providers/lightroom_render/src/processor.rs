@@ -9,22 +9,23 @@ use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_lightroom_config::LightroomRenderConfig;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::{RenderedMarkdown, RenderedNode};
 use datalib_etl_render::inputs::Input;
 use datalib_etl_render::processor::{
     plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Stage};
+use datalib_schema::providers::Provider;
 use datalib_time::NamedZone;
 
-use crate::photo::{self, Context as PhotoContext, RENDER_VERSION};
+use crate::photo::{self, Context as PhotoContext, RENDER_VERSION, SOURCE_LABEL};
 use crate::read::{self, Catalog};
 use crate::tree;
 use datalib_schema::grid_rows::GridRow;
 
-/// Every photo is filed under one render unit, read from whole tables: a sync
-/// where the catalog did not change costs one lookup, and one where it
-/// did renders every photo again.
+/// Every photo and every container is filed under one render unit, read
+/// from whole tables: a sync where the catalog did not change costs one
+/// lookup, and one where it did renders every photo and container again.
 const RENDER_UNIT: &str = "catalog";
 
 pub fn plan_render(
@@ -79,6 +80,16 @@ impl SourceRender for LightroomRender {
             .catalog_path
             .as_deref()
             .or(catalog.catalog_path.as_deref());
+        let name = catalog_name(catalog_path);
+        for node in tree::containers(ctx.name, &catalog.containers, name) {
+            ctx.emit_node(RenderedNode::new(
+                node,
+                Provider::Lightroom,
+                SOURCE_LABEL,
+                RENDER_UNIT,
+                RENDER_VERSION,
+            ))?;
+        }
         let mut emitted = 0usize;
         for image in catalog.images.values() {
             let built = photo::build(
@@ -89,7 +100,7 @@ impl SourceRender for LightroomRender {
                     zone: zone.as_ref(),
                 },
             );
-            let tree = tree::of(ctx.name, image, catalog_name(catalog_path));
+            let tree = tree::of(ctx.name, image, name);
             let row = built.row.map(|r| GridRow {
                 parent_uuid: tree.photo.parent_uuid.clone(),
                 read_uuid: tree.photo.read_uuid.clone(),
@@ -109,7 +120,7 @@ impl SourceRender for LightroomRender {
                 front: built.front,
                 edges: Vec::new(),
                 contacts: Vec::new(),
-                data_nodes: tree.data_nodes,
+                data_nodes: vec![tree.own],
                 filings: tree.filings,
                 photos: vec![built.photo],
                 problems: built.problems,

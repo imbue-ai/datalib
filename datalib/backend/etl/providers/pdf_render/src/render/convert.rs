@@ -16,7 +16,9 @@ use std::path::Path;
 /// v11: a document sits in the folder of its first path, and is filed
 ///      under the folder of each other (grid_rows.rs, `folders`).
 /// v12: a page's box is a part of the page (`PAGE_PART`), drawn flat.
-pub const RENDER_VERSION: u32 = 12;
+/// v13: every folder is emitted once, an empty one too, and a document
+///      carries its own node alone (grid_rows.rs, `folder_nodes`).
+pub const RENDER_VERSION: u32 = 13;
 
 /// One page of converted text.
 pub struct Page {

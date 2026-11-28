@@ -33,6 +33,7 @@ rust_library(
         "@datalib_crates//:flate2",
         "@datalib_crates//:lopdf",
         "@datalib_crates//:pdf-inspector",
+        "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
     ],
 )

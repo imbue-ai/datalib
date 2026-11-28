@@ -49,6 +49,58 @@ pub struct Catalog {
     pub xmp_mirrored: bool,
     /// By `id_local`, in catalog order.
     pub images: BTreeMap<i64, ImageRow>,
+    /// Every container the catalog lists, a photo in it or not.
+    pub containers: Containers,
+}
+
+/// What Lightroom's Library panel lists photos under, whole: every root
+/// folder and folder, keyword and collection, empty ones too.
+#[derive(Debug, Clone, Default)]
+pub struct Containers {
+    pub roots: Vec<RootFolder>,
+    pub folders: Vec<FolderRow>,
+    /// By `id_local`; person keywords too, which name people rather than
+    /// filing photos, and Lightroom's nameless root.
+    pub keywords: HashMap<i64, Keyword>,
+    /// Each collection table, by `id_local`: the library's and the publish
+    /// services'.
+    pub collections: Vec<(&'static str, HashMap<i64, Collection>)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RootFolder {
+    pub id_local: i64,
+    pub id_global: String,
+    pub absolute: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FolderRow {
+    pub root: i64,
+    /// From its root, with a trailing `/`; `""` for the root itself.
+    pub path: String,
+    pub id_global: String,
+}
+
+impl Containers {
+    /// The named keywords and their parents from the top down to `id`.
+    pub fn keyword_path(&self, id: i64) -> Vec<(i64, String)> {
+        named_path(id, |id| {
+            self.keywords
+                .get(&id)
+                .map(|k| (k.name.as_deref(), k.parent))
+        })
+    }
+
+    /// The named collections and sets from the top down to `id` in `table`.
+    pub fn collection_path(&self, table: &str, id: i64) -> Vec<(i64, String)> {
+        let Some((_, tree)) = self.collections.iter().find(|(t, _)| *t == table) else {
+            return Vec::new();
+        };
+        named_path(id, |id| {
+            tree.get(&id).map(|c| (c.name.as_deref(), c.parent))
+        })
+    }
 }
 
 /// A keyword or a collection a photo is filed under, with the keywords or
@@ -122,7 +174,11 @@ pub async fn load(pool: &SqlitePool) -> Result<Catalog> {
         .is_some_and(|sql| sql.contains("\"xmp\""));
 
     let mut images = load_images(pool).await?;
-    load_folder_ids(pool, &mut images).await?;
+    let mut containers = Containers {
+        roots: load_root_folders(pool).await?,
+        folders: load_folder_ids(pool, &mut images).await?,
+        ..Containers::default()
+    };
     if has("AgLibraryIPTC") {
         load_iptc(pool, &mut images).await?;
     }
@@ -132,18 +188,27 @@ pub async fn load(pool: &SqlitePool) -> Result<Catalog> {
     if has("AgHarvestedIptcMetadata") {
         load_place(pool, &mut images).await?;
     }
+    if has("AgLibraryKeyword") {
+        containers.keywords = load_keyword_tree(pool).await?;
+    }
     if has("AgLibraryKeywordImage") {
         load_keywords(
             pool,
             &mut images,
+            &containers.keywords,
             has("AgLibraryFace") && has("AgLibraryKeywordFace"),
         )
         .await?;
     }
     for tables in [COLLECTIONS, PUBLISHED] {
-        if has(tables.collections) && has(tables.members) {
-            load_albums(pool, &mut images, tables).await?;
+        let Some(sql) = schema.get(tables.collections) else {
+            continue;
+        };
+        let tree = load_collection_tree(pool, tables, sql.contains("creationId")).await?;
+        if has(tables.members) {
+            load_albums(pool, &mut images, tables, &tree).await?;
         }
+        containers.collections.push((tables.collections, tree));
     }
     for image in images.values_mut() {
         image.albums.sort();
@@ -177,6 +242,7 @@ pub async fn load(pool: &SqlitePool) -> Result<Catalog> {
         catalog_path,
         xmp_mirrored,
         images,
+        containers,
     })
 }
 
@@ -258,10 +324,38 @@ async fn load_images(pool: &SqlitePool) -> Result<BTreeMap<i64, ImageRow>> {
         .collect())
 }
 
+/// Every root folder, a photo under it or not.
+async fn load_root_folders(pool: &SqlitePool) -> Result<Vec<RootFolder>> {
+    let rows = sql!(
+        "lightroom_render.list_root_folders",
+        "SELECT CAST(id_local AS INTEGER) AS id, CAST(id_global AS TEXT) AS id_global, \
+                CAST(absolutePath AS TEXT) AS absolute \
+           FROM AgLibraryRootFolder ORDER BY id_local"
+    )
+    .query()
+    .fetch_all(pool)
+    .await
+    .context("read AgLibraryRootFolder")?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| {
+            Some(RootFolder {
+                id_local: r.get("id"),
+                id_global: non_empty(r.get("id_global"))?,
+                absolute: non_empty(r.get("absolute"))?,
+            })
+        })
+        .collect())
+}
+
 /// Each level of each photo's folder, by its `AgLibraryFolder` row: the
 /// catalog keeps one per folder it knows, keyed by its root and its path
-/// under it (`2369/`, `2369/Risa/`).
-async fn load_folder_ids(pool: &SqlitePool, images: &mut BTreeMap<i64, ImageRow>) -> Result<()> {
+/// under it (`2369/`, `2369/Risa/`). Returns every such row, a photo in
+/// it or not.
+async fn load_folder_ids(
+    pool: &SqlitePool,
+    images: &mut BTreeMap<i64, ImageRow>,
+) -> Result<Vec<FolderRow>> {
     let rows = sql!(
         "lightroom_render.list_folder_ids",
         "SELECT CAST(rootFolder AS INTEGER) AS root, CAST(pathFromRoot AS TEXT) AS path, \
@@ -292,7 +386,16 @@ async fn load_folder_ids(pool: &SqlitePool, images: &mut BTreeMap<i64, ImageRow>
             .map(|(_, path)| ids.get(&(root, path)).cloned())
             .collect();
     }
-    Ok(())
+    let mut folders: Vec<FolderRow> = ids
+        .into_iter()
+        .map(|((root, path), id_global)| FolderRow {
+            root,
+            path,
+            id_global,
+        })
+        .collect();
+    folders.sort_by(|a, b| (a.root, &a.path).cmp(&(b.root, &b.path)));
+    Ok(folders)
 }
 
 /// Each level of a folder path under its root, top first: its name, and
@@ -398,20 +501,16 @@ async fn load_place(pool: &SqlitePool, images: &mut BTreeMap<i64, ImageRow>) -> 
     Ok(())
 }
 
-struct Keyword {
-    name: Option<String>,
-    parent: Option<i64>,
-    person: bool,
+#[derive(Debug, Clone, PartialEq)]
+pub struct Keyword {
+    pub name: Option<String>,
+    pub parent: Option<i64>,
+    /// It names a person, so it files no photo: its photos show the person.
+    pub person: bool,
 }
 
-/// Keywords as paths from the top of the tree, and people: a face named
-/// with a person keyword, or the keyword alone where no face was drawn.
-async fn load_keywords(
-    pool: &SqlitePool,
-    images: &mut BTreeMap<i64, ImageRow>,
-    faces: bool,
-) -> Result<()> {
-    let tree: HashMap<i64, Keyword> = sql!(
+async fn load_keyword_tree(pool: &SqlitePool) -> Result<HashMap<i64, Keyword>> {
+    Ok(sql!(
         "lightroom_render.list_keywords",
         "SELECT CAST(id_local AS INTEGER) AS id, CAST(name AS TEXT) AS name, \
                 CAST(parent AS INTEGER) AS parent, CAST(keywordType AS TEXT) AS kind \
@@ -432,7 +531,17 @@ async fn load_keywords(
             },
         )
     })
-    .collect();
+    .collect())
+}
+
+/// Keywords as paths from the top of the tree, and people: a face named
+/// with a person keyword, or the keyword alone where no face was drawn.
+async fn load_keywords(
+    pool: &SqlitePool,
+    images: &mut BTreeMap<i64, ImageRow>,
+    tree: &HashMap<i64, Keyword>,
+    faces: bool,
+) -> Result<()> {
     let path = |id: i64| {
         named_path(id, |id| {
             tree.get(&id).map(|k| (k.name.as_deref(), k.parent))
@@ -553,25 +662,36 @@ const PUBLISHED: CollectionTables = CollectionTables {
 /// shows it as "Quick Collection".
 const QUICK_COLLECTION: &str = "quick collection";
 
-struct Collection {
-    name: Option<String>,
-    parent: Option<i64>,
+#[derive(Debug, Clone, PartialEq)]
+pub struct Collection {
+    pub name: Option<String>,
+    pub parent: Option<i64>,
 }
 
-/// Every collection an image is a member of, by its path. A smart
-/// collection is a saved search with no members, so it never appears.
-async fn load_albums(
+/// What a smart collection's `creationId` names it: a saved search, which
+/// holds no members, so it is no container.
+const SMART_COLLECTION: &str = "com.adobe.ag.library.smart_collection";
+
+/// Every collection and set of one table but the system ones (the quick
+/// collection excepted) and the smart ones.
+async fn load_collection_tree(
     pool: &SqlitePool,
-    images: &mut BTreeMap<i64, ImageRow>,
     tables: CollectionTables,
-) -> Result<()> {
-    // Both table names are the constants above.
-    let tree: HashMap<i64, Collection> = Sql::dynamic(
+    has_creation_id: bool,
+) -> Result<HashMap<i64, Collection>> {
+    let creation = if has_creation_id {
+        "CAST(creationId AS TEXT)"
+    } else {
+        "NULL"
+    };
+    // The table name is one of the constants above, and `creation` one of
+    // the two literals.
+    Ok(Sql::dynamic(
         sql_id!("lightroom_render.list_collections"),
         format!(
             "SELECT CAST(id_local AS INTEGER) AS id, CAST(name AS TEXT) AS name, \
                 CAST(parent AS INTEGER) AS parent, \
-                COALESCE(CAST(systemOnly AS REAL), 0.0) AS system \
+                COALESCE(CAST(systemOnly AS REAL), 0.0) AS system, {creation} AS creation \
            FROM {}",
             tables.collections
         ),
@@ -582,6 +702,9 @@ async fn load_albums(
     .with_context(|| format!("read {}", tables.collections))?
     .into_iter()
     .filter_map(|r| {
+        if r.get::<Option<String>, _>("creation").as_deref() == Some(SMART_COLLECTION) {
+            return None;
+        }
         let name = non_empty(r.get("name"));
         let name = if r.get::<f64, _>("system") == 0.0 {
             name
@@ -598,7 +721,16 @@ async fn load_albums(
             },
         ))
     })
-    .collect();
+    .collect())
+}
+
+/// Every collection an image is a member of, by its path.
+async fn load_albums(
+    pool: &SqlitePool,
+    images: &mut BTreeMap<i64, ImageRow>,
+    tables: CollectionTables,
+    tree: &HashMap<i64, Collection>,
+) -> Result<()> {
     let path = |id: i64| {
         named_path(id, |id| {
             tree.get(&id).map(|c| (c.name.as_deref(), c.parent))
@@ -768,8 +900,23 @@ mod tests {
         .await
         .unwrap();
         let mut images: BTreeMap<i64, ImageRow> = [(10, ImageRow::default())].into();
-        load_albums(&pool, &mut images, COLLECTIONS).await.unwrap();
-        load_albums(&pool, &mut images, PUBLISHED).await.unwrap();
+        let library = load_collection_tree(&pool, COLLECTIONS, true)
+            .await
+            .unwrap();
+        let published = load_collection_tree(&pool, PUBLISHED, true).await.unwrap();
+        let mut listed: Vec<i64> = library.keys().copied().collect();
+        listed.sort();
+        assert_eq!(
+            listed,
+            [1, 2, 3],
+            "a smart collection is a search, and a system one but the quick collection is hidden"
+        );
+        load_albums(&pool, &mut images, COLLECTIONS, &library)
+            .await
+            .unwrap();
+        load_albums(&pool, &mut images, PUBLISHED, &published)
+            .await
+            .unwrap();
         let filed: Vec<(&str, Vec<i64>)> = images[&10]
             .filed
             .iter()

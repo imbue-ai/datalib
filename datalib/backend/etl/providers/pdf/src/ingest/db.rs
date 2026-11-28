@@ -158,6 +158,34 @@ impl RawDb {
         }))
     }
 
+    /// Every folder the tree holds: each the last scan went into, and each
+    /// a PDF's path sits in, which a store a scan has not listed folders
+    /// for yet holds alone. Root-relative, each once, in order.
+    pub async fn folders(&self) -> Result<Vec<String>> {
+        let rows = sql!(
+            "pdf.list_folders_and_paths",
+            "SELECT id, 1 AS is_folder FROM pdf_folders UNION ALL SELECT id, 0 FROM pdf_paths"
+        )
+        .query()
+        .fetch_all(self.pool())
+        .await
+        .context("read pdf_folders and pdf_paths")?;
+        let mut out = std::collections::BTreeSet::new();
+        for r in rows {
+            let id: String = r.get("id");
+            let parts: Vec<&str> = id.split('/').filter(|p| !p.is_empty()).collect();
+            let depth = if r.get::<bool, _>("is_folder") {
+                parts.len()
+            } else {
+                parts.len().saturating_sub(1)
+            };
+            for d in 1..=depth {
+                out.insert(parts[..d].join("/"));
+            }
+        }
+        Ok(out.into_iter().collect())
+    }
+
     pub async fn write_batch(
         &self,
         docs: &[PdfDocumentRow],
@@ -172,6 +200,20 @@ impl RawDb {
             .await
             .context("upsert pdf_paths")?;
         tx.commit().await.context("commit write tx")?;
+        Ok(())
+    }
+
+    /// Record the folders a scan went into, each once.
+    pub async fn write_folders(&self, folders: &[String]) -> Result<()> {
+        sql!(
+            "pdf.insert_folders",
+            "INSERT OR IGNORE INTO pdf_folders (id) SELECT value FROM json_each(?)"
+        )
+        .query()
+        .bind(serde_json::to_string(folders)?)
+        .execute(self.pool())
+        .await
+        .context("insert pdf_folders")?;
         Ok(())
     }
 

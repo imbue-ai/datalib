@@ -912,6 +912,45 @@ async fn a_document_no_path_names_goes() -> Result<()> {
     Ok(())
 }
 
+/// Every folder the scan goes into is a row, as a file manager lists it:
+/// one that holds no PDF, an empty one, and one that holds only a PDF
+/// that never renders. A folder removed from the tree goes after a clean
+/// walk.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_folder_the_scan_goes_into_is_a_row() -> Result<()> {
+    let h = Harness::on_a_copy();
+    std::fs::create_dir_all(h.root.join("holodeck/programs/empty"))?;
+    std::fs::create_dir_all(h.root.join("sickbay"))?;
+    std::fs::write(h.root.join("sickbay/notes.txt"), b"not a PDF")?;
+    h.scan().await?;
+    let folders = || async {
+        let db = h.db().await;
+        let rows: Vec<String> = test_sql!("SELECT id FROM pdf_folders ORDER BY id")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await?;
+        db.close().await;
+        anyhow::Ok(rows)
+    };
+    assert_eq!(
+        folders().await?,
+        [
+            "archive",
+            "archive/2364",
+            "archive/2364/stardate_41153",
+            "engineering",
+            "holodeck",
+            "holodeck/programs",
+            "holodeck/programs/empty",
+            "sickbay",
+        ]
+    );
+    std::fs::remove_dir_all(h.root.join("holodeck/programs"))?;
+    h.scan().await?;
+    assert!(!folders().await?.iter().any(|f| f.starts_with("holodeck/")));
+    Ok(())
+}
+
 /// A file rewritten under a hash the host cache still vouched for was
 /// classified from its new bytes and filed under the old bytes' hash. The
 /// document is named by the hash of what was read.

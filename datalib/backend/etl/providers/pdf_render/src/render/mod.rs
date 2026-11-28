@@ -55,6 +55,8 @@ pub async fn load_targets(raw_dir: &Path) -> Result<Option<Vec<RenderTarget>>> {
 /// The corpus at one commit, with what the diff since the cursor named.
 pub struct Loaded {
     pub targets: Vec<RenderTarget>,
+    /// Every folder of the tree, root-relative, each once.
+    pub folders: Vec<String>,
     /// The `pdf_scan_meta` row every document's absolute path comes from.
     pub scan_meta_id: Option<String>,
     pub scan: PdfScan,
@@ -81,6 +83,7 @@ pub async fn load(raw_dir: &Path, range: RawRange<'_>) -> Result<Option<Loaded>>
         let scan = scan_changed(&db, range).await?;
         Ok::<_, anyhow::Error>(Loaded {
             targets,
+            folders: db.folders().await?,
             scan_meta_id,
             scan,
         })
@@ -90,6 +93,17 @@ pub async fn load(raw_dir: &Path, range: RawRange<'_>) -> Result<Option<Loaded>>
     // this store is a second connection until this one is gone.
     db.close().await;
     loaded.map(Some)
+}
+
+/// The render unit every folder is emitted under. It reads the folders
+/// and the paths whole, so any change to either names it.
+pub const FOLDERS_RENDER_UNIT: &str = "folders";
+
+pub fn folders_inputs() -> Vec<Input> {
+    vec![
+        Input::whole_table("pdf_folders"),
+        Input::whole_table("pdf_paths"),
+    ]
 }
 
 /// What a document reads: its own row, every path that holds its bytes,
@@ -329,7 +343,7 @@ fn render_one(
         sections,
         edges: Vec::new(),
         contacts: Vec::new(),
-        data_nodes: folders.nodes.into_iter().chain([node]).collect(),
+        data_nodes: vec![node],
         filings: folders.filings,
         photos: Vec::new(),
         problems,
