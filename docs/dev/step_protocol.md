@@ -378,7 +378,11 @@ not fetch, a file it could not read. It is a row of the `problems`
 table, the same table in every store. A reader finds a step's problems
 in the stores directly in its folder (`<data root>/<group>/<function>/`):
 each `.doltlite_db` as its `main` commit has it, and each plain
-`.sqlite` file. A step with no store of its own keeps them in
+`.sqlite` file. While your step runs, the Manage screen does not open
+its `.doltlite_db` files, since an open holds up your `COMMIT`: it
+counts the `problems` metric you last reported in this run instead
+(§"stdout: the event protocol"), so a step that keeps its problems in
+one reports that whole-store count each time it seals. A step with no store of its own keeps them in
 `problems.sqlite` there, and either writes that file itself or sends two
 kinds of line and lets the runner write it:
 

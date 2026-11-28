@@ -406,6 +406,11 @@ struct Held {
 }
 
 async fn read_with(path: &Path, opts: SqliteConnectOptions) -> Result<Held> {
+    *OPENED
+        .lock()
+        .expect("unpoisoned")
+        .entry(path.to_path_buf())
+        .or_default() += 1;
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .idle_timeout(None)
@@ -495,6 +500,29 @@ fn seen(file: &Path) -> Seen {
 static READ: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (Seen, Held)>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+/// How many times this process has opened each file to read its problems.
+static OPENED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// How many times this process has opened `file` to read its problems:
+/// what a test of "this refresh did not open that store" asserts on.
+pub fn times_opened(file: &Path) -> usize {
+    OPENED
+        .lock()
+        .expect("unpoisoned")
+        .get(file)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// What the last read of `file` found, without looking at the file.
+fn last_read(file: &Path) -> Option<Held> {
+    READ.lock()
+        .expect("unpoisoned")
+        .get(file)
+        .map(|(_, held)| held.clone())
+}
+
 async fn read_cached(file: &Path, plain: bool) -> Result<Held> {
     let before = seen(file);
     if let Some((was, held)) = READ.lock().expect("unpoisoned").get(file) {
@@ -525,6 +553,12 @@ pub struct OfStep {
     /// download's problem names to the grid row it belongs to.
     pub items: Vec<(String, String)>,
     pub unread: Vec<String>,
+    /// The step is writing its doltlite stores, so they were not opened
+    /// (`of_steps_but_writing`): the rows they held when last read, empty
+    /// if this process never read them.
+    pub as_last_read: Vec<ProblemRow>,
+    /// Whether any store was left unopened for that reason.
+    pub held_back: bool,
     /// Stores in another shape than this build reads, whose problems are
     /// read once the step runs again and rewrites them. Not a failure: a
     /// step turned off after an upgrade keeps one for good.
@@ -535,11 +569,23 @@ pub struct OfStep {
 /// directly in its folder (a `.doltlite_db` read at `main`, or a plain
 /// `.sqlite` file, its own `problems.sqlite` among them).
 pub async fn of_step(data_root: &Path, step_id: &str) -> OfStep {
+    of_step_with(data_root, step_id, false).await
+}
+
+/// [`of_step`], but while `writing`, a `.doltlite_db` is not opened:
+/// opening one holds a lock its writer's `COMMIT` waits on, and gives up
+/// on after its busy timeout (`docs/dev/doltlite.md` §"Locks and
+/// writers"). Its rows are then what the last read found. A plain
+/// `.sqlite` file is read either way; a WAL reader does not hold up its
+/// writer.
+async fn of_step_with(data_root: &Path, step_id: &str, writing: bool) -> OfStep {
     let mut out = OfStep {
         step_id: step_id.to_string(),
         rows: Vec::new(),
         items: Vec::new(),
         unread: Vec::new(),
+        as_last_read: Vec::new(),
+        held_back: false,
         other_shape: Vec::new(),
     };
     let dir = data_root.join(step_id);
@@ -553,6 +599,14 @@ pub async fn of_step(data_root: &Path, step_id: &str) -> OfStep {
     files.sort();
     for file in files {
         let read = match file.extension().and_then(|e| e.to_str()) {
+            Some("doltlite_db") if writing => {
+                out.held_back = true;
+                if let Some(held) = last_read(&file) {
+                    out.as_last_read.extend(held.rows);
+                    out.items.extend(held.items);
+                }
+                continue;
+            }
             Some(ext @ ("doltlite_db" | "sqlite")) => read_cached(&file, ext == "sqlite").await,
             _ => continue,
         };
@@ -575,6 +629,15 @@ pub async fn of_step(data_root: &Path, step_id: &str) -> OfStep {
 /// to the grid row its record belongs to ([`link`]). A folder with no
 /// store holding either table gives none.
 pub async fn of_steps(data_root: &Path) -> Vec<OfStep> {
+    of_steps_but_writing(data_root, &std::collections::BTreeSet::new()).await
+}
+
+/// [`of_steps`], leaving unopened the doltlite stores of the steps in
+/// `writing`, the ones running now ([`of_step_with`]).
+pub async fn of_steps_but_writing(
+    data_root: &Path,
+    writing: &std::collections::BTreeSet<String>,
+) -> Vec<OfStep> {
     let mut steps = Vec::new();
     for group in sorted_dirs(data_root) {
         for function in sorted_dirs(&group) {
@@ -589,8 +652,9 @@ pub async fn of_steps(data_root: &Path) -> Vec<OfStep> {
     }
     let mut out = Vec::with_capacity(steps.len());
     for step in steps {
-        let read = of_step(data_root, &step).await;
+        let read = of_step_with(data_root, &step, writing.contains(&step)).await;
         if !read.rows.is_empty()
+            || read.held_back
             || !read.items.is_empty()
             || !read.unread.is_empty()
             || !read.other_shape.is_empty()

@@ -73,6 +73,17 @@ place, `datalib_problem_mutes`:
    `render_occurrences` step's, the index's own row about a render
    store it could not read is `unified_grid_and_search_index`'s, and every other row is
    the source's `render_markdown` step's. An `info` row is in no count.
+   While a step is running, its `.doltlite_db` stores are not opened:
+   opening one holds a lock its writer's `COMMIT` waits on, and the
+   commit fails with `database is locked` after its 5 s busy timeout
+   (`docs/dev/doltlite.md` §"Locks and writers"). Its count is then the
+   whole-store `problems{severity=…}` it last reported in this run (a
+   download sends it at each seal, a render at each checkpoint) less
+   the rows of it that the last read found muted; before its first
+   report this run, the rows that last read found. A plain `.sqlite`
+   file is read as usual. Once the step has ended, its stores are read
+   again (`count_steps`; the loop's `steps.state` says which steps are
+   running).
 3. The row's number is the unmuted rows; the muted ones are said on
    hover. With the number the row carries `problems_query`, the grid's
    query for exactly those rows (`query`, and `group_query` for a
@@ -98,7 +109,16 @@ any other step's (`etl/README.md` §"Problems stay in the step that found
 them").
 
 So `datalib-http` reads the mutes store and every step's `problems`,
-each read-only, and holds none of them.
+each read-only, and holds none of them. The Manage rows and every chip
+(`POST /api/entities`) ask for these counts on each refresh, often at
+the same moment; a caller that asks while a read is being made waits
+for it and takes it, so one refresh is one read.
+
+While a step runs, its number and the list a double-click opens can
+differ in one way: a mute made during the run, of a row that run
+found, is taken off the number only once the step ends. Both move at
+a seal and stand still between seals, since the list reads each store
+at `main`, as its step last sealed it.
 
 A mute is a commit to a store under `datalib_curated/`, which the app's
 watch reports as `curated`; that, and the index moving, make the Manage

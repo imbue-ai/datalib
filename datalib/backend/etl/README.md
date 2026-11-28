@@ -136,10 +136,13 @@ where each step keeps them, less the ones a person muted. Which step a
 row counts toward, and why a count opens exactly the rows it counted,
 is [`problem_mutes/README.md`](../problem_mutes/README.md). A reader
 keeps each file's rows until the file changes, so a refresh reopens
-only what moved. A step still reports whole-store counts of the rows
-it found itself as `problems{severity=…}` metrics, and those are what
-a step that writes no rows (a package's own program) is drawn from, in
-grey.
+only what moved, and it never opens a `.doltlite_db` whose step is
+running: that open holds up the writer's `COMMIT`. A step reports
+whole-store counts of the rows it found itself as
+`problems{severity=…}` metrics — a download at each seal, a render at
+each checkpoint, every step at its end — and those are what a running
+step's count is, and what a step that writes no rows (a package's own
+program) is drawn from, in grey.
 
 ## Volatile fields: split them out, don't diff them
 

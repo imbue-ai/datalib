@@ -471,7 +471,9 @@ reads the stores' commit logs (`history/`) and never their rows, except
 a step's blob store, whose one table it serves at `/data/…`
 (`datalib/backend/blob_store/README.md`), and every step's `problems`,
 each read where its step keeps it, which it counts, less the muted
-ones, for the Manage counts (`datalib/backend/problem_mutes/README.md`). A render
+ones, for the Manage counts — but a running step's doltlite stores,
+which it counts from that step's reported `problems` metric instead
+(`datalib/backend/problem_mutes/README.md`). A render
 store is readable at every commit: the documents between two checkpoints
 share one transaction. The loop's record — each step's state now, its
 last run and success, each sink's version — is in
