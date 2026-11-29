@@ -1468,6 +1468,16 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "One row, or two as another account signs in."
 
 [[scan]]
+statement = "/* sql:chatgpt_render.list_gizmos */ WITH RECURSIVE g(id) AS ( SELECT min(json_extract(payload, '$.gizmo_id')) FROM conversations INDEXED BY conversations_by_gizmo UNION ALL SELECT (SELECT min(json_extract(payload, '$.gizmo_id')) FROM conversations INDEXED BY conversations_by_gizmo WHERE json_extract(payload, '$.gizmo_id') > g.id) FROM g WHERE g.id IS NOT NULL) SELECT id FROM g WHERE id IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "What is walked is the recursion's own rows, one per project; each is found by a seek past the one before it in an expression index, which reads no payload (doltlite_facts plans::an_expression_index_lists_a_payload_fields_values_by_seeks)."
+
+[[scan]]
+statement = "/* sql:claude_render.list_conversation_projects */ WITH RECURSIVE p(id) AS ( SELECT min(json_extract(payload, '$.project.uuid')) FROM conversations INDEXED BY conversations_by_project UNION ALL SELECT (SELECT min(json_extract(payload, '$.project.uuid')) FROM conversations INDEXED BY conversations_by_project WHERE json_extract(payload, '$.project.uuid') > p.id) FROM p WHERE p.id IS NOT NULL) SELECT id FROM p WHERE id IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "What is walked is the recursion's own rows, one per project; each is found by a seek past the one before it in an expression index, which reads no payload (doltlite_facts plans::an_expression_index_lists_a_payload_fields_values_by_seeks)."
+
+[[scan]]
 statement = "/* sql:discord_render.list_conversations */ WITH RECURSIVE c(id) AS ( SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel UNION ALL SELECT (SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel WHERE channel_id > c.id) FROM c WHERE c.id IS NOT NULL) SELECT id FROM c WHERE id IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "What is walked is the recursion's own rows, one per conversation; each is found by a seek past the one before it."
