@@ -70,7 +70,9 @@ use datalib_schema::providers::Provider;
 /// v15: a conversation in a project sits in the project.
 /// v16: text written before a message's last tool call or thought is an
 ///     item of its own, where it was written, not joined to the answer.
-pub const RENDER_VERSION: u32 = 16;
+/// v17: a conversation in a stored project carries no copy of the
+///     project, whose page owns its node.
+pub const RENDER_VERSION: u32 = 17;
 
 fn profile() -> RenderProfile {
     RenderProfile {
@@ -484,7 +486,17 @@ fn build_chat(
     let containers = conv
         .project_uuid
         .iter()
-        .map(|uuid| project_node(source_id, uuid, project_names.get(uuid).cloned()))
+        .map(|uuid| {
+            let node = project_node(source_id, uuid, project_names.get(uuid).cloned());
+            // A stored project is its own page, which owns its node; one the
+            // store holds no row of is known only from its conversations,
+            // so each carries it.
+            if parsed.stored_projects.contains(uuid) {
+                node.owning_itself()
+            } else {
+                node
+            }
+        })
         .collect();
     NormalizedChat {
         named_after: Vec::new(),
@@ -1540,7 +1552,12 @@ mod tree_tests {
                 inputs: Inputs::default(),
             }],
             project_name_by_uuid: [("p1".to_string(), "Holodeck".to_string())].into(),
-            conversations: vec![conversation("c1", Some("p1")), conversation("c2", None)],
+            stored_projects: ["p1".to_string()].into(),
+            conversations: vec![
+                conversation("c1", Some("p1")),
+                conversation("c2", None),
+                conversation("c3", Some("p2")),
+            ],
             ..Default::default()
         };
         let mut docs = Vec::new();
@@ -1566,22 +1583,33 @@ mod tree_tests {
         };
         assert_eq!(roles(page_node), (None, true, true));
 
+        // The page owns the project's node; a conversation in it only
+        // points there.
         let in_project = doc(&ids::conversation("cl", "c1").uuid);
-        let [above, chat] = in_project.data_nodes.as_slice() else {
+        let [chat] = in_project.data_nodes.as_slice() else {
             panic!("{:?}", in_project.data_nodes)
         };
+        assert_eq!(roles(chat), (Some(project.clone()), true, false));
+
+        // A project the store holds no row of is known only from its
+        // conversations, so each carries it, as the page would describe it.
+        let in_unstored = doc(&ids::conversation("cl", "c3").uuid);
+        let [above, chat] = in_unstored.data_nodes.as_slice() else {
+            panic!("{:?}", in_unstored.data_nodes)
+        };
+        let project = ids::project("cl", "p2").uuid;
         assert_eq!(above.uuid, project);
         assert_eq!(roles(above), roles(page_node));
         assert_eq!(
             (above.kind.as_str(), above.name.as_deref()),
-            (page_node.kind.as_str(), Some("Holodeck"))
+            (page_node.kind.as_str(), None)
         );
         assert_eq!(
             (
                 above.upstream_entity_kind.as_deref(),
                 above.upstream_id.as_deref()
             ),
-            (page_node.upstream_entity_kind.as_deref(), Some("p1"))
+            (page_node.upstream_entity_kind.as_deref(), Some("p2"))
         );
         assert_eq!(roles(chat), (Some(project.clone()), true, false));
 

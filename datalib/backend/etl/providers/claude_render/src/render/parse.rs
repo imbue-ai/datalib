@@ -189,6 +189,9 @@ pub struct ParsedExport {
     /// `project` grid column, and a conversation can be re-rendered in a
     /// pass where its project didn't change.
     pub project_name_by_uuid: std::collections::HashMap<String, String>,
+    /// Every stored project, each its own page, over every stored project
+    /// as above.
+    pub stored_projects: std::collections::HashSet<String>,
     pub conversations: Vec<ClaudeConversation>,
     /// Conversations whose rows would not build, by raw id, and why.
     pub failed: Vec<(String, String)>,
@@ -342,6 +345,10 @@ async fn parse_open(
     // conversation that *is* being re-rendered (because something else
     // in its render unit moved) still has to resolve its project's name.
     parsed.project_name_by_uuid = name_index(&all_projects);
+    parsed.stored_projects = all_projects
+        .iter()
+        .map(|p| p.project_uuid.clone())
+        .collect();
     parsed.projects = match &scan.render {
         None => all_projects,
         Some(changed) => {
