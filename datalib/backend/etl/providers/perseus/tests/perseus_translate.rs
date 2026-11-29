@@ -130,7 +130,7 @@ fn documents_carry_stable_uuids_and_provider_metadata() {
     let row = &chapter.rows[0];
     assert_eq!(row.uuid, expected);
     assert_eq!(row.provider, "perseus");
-    assert_eq!(row.kind, format!("Chapter ({GRC})"));
+    assert_eq!(row.kind, "Chapter");
     assert_eq!(row.source_label, "Perseus");
     assert_eq!(row.markdown_uuid.as_deref(), Some(expected.as_str()));
     // conversation_name carries the "<b>.<c> <edition-title>" form;
@@ -158,9 +158,9 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_markdown_uuid() {
         .find(|d| d.markdown_uuid == ch11_grc)
         .expect("ch1.1 grc doc not emitted");
     assert_eq!(doc.rows.len(), 3, "expected chapter + 2 section rows");
-    assert_eq!(doc.rows[0].kind, format!("Chapter ({GRC})"));
-    assert_eq!(doc.rows[1].kind, format!("Section ({GRC})"));
-    assert_eq!(doc.rows[2].kind, format!("Section ({GRC})"));
+    assert_eq!(doc.rows[0].kind, "Chapter");
+    assert_eq!(doc.rows[1].kind, "Section");
+    assert_eq!(doc.rows[2].kind, "Section");
     assert_eq!(
         doc.rows[1].markdown_uuid.as_deref(),
         Some(ch11_grc.as_str())

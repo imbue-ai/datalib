@@ -248,7 +248,7 @@ mod tests {
                 own.read_together,
                 own.is_place
             ),
-            ("Notion page", Some("Stardate 41153"), true, true)
+            ("Notion Page", Some("Stardate 41153"), true, true)
         );
         assert_eq!(own.owner_uuid, "md");
         assert_eq!(own.parent_uuid.as_deref(), Some(db.uuid.as_str()));
