@@ -27,7 +27,6 @@ rust_library(
         "//datalib/backend/etl/providers/claude_code_config:datalib_etl_claude_code_config",
         "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:base64",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",

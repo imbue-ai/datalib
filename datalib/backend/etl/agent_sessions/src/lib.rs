@@ -22,7 +22,10 @@ use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 
-pub use blobs::{RecordBlobRow, SessionBlob, RECORD_BLOBS_PROJECTION};
+pub use blobs::{
+    move_stored_images, ImageRung, MovedImages, RecordBlobRow, SessionBlob,
+    RECORD_BLOBS_PROJECTION, REF_KEY,
+};
 
 /// The two tables every agent-session raw store keeps: `transcripts`,
 /// one row per session file, and `records`, one per line it keeps from

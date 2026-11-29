@@ -4,14 +4,11 @@
 //! sync, and stamping thousands of unchanged rows each time would churn
 //! the store for nothing (the same call `airvisual` and `file_inventory` made).
 
-use anyhow::{Context, Result};
-use datalib_etl::blob_cas::{self, BlobCas, CasEdgeRow as _};
+use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
-use datalib_etl_agent_sessions::{blobs, RecordBlobRow};
+use datalib_etl_agent_sessions::{move_stored_images, ImageRung, RecordBlobRow};
 use datalib_etl_macros::WirePayloadRow;
-use datalib_sql::{sql, Sql};
-use serde_json::Value;
-use sqlx::SqliteConnection;
+use datalib_sql::sql;
 
 use super::images;
 
@@ -87,102 +84,26 @@ pub const LADDER: &[Migration] = &[
     Migration {
         version: 2,
         name: "a record's images move to the blob store",
-        apply: |conn| Box::pin(move_images_to_the_blob_store(conn)),
+        apply: |conn| Box::pin(move_stored_images(conn, &IMAGE_RUNG)),
     },
 ];
 
-/// Records a rung rewrites per round trip: a page of a few hundred
-/// screenshots at most, rather than every one the store holds.
-const IMAGE_RECORDS_PER_PASS: usize = 200;
-
-/// Every record still carrying an image's base64 gets what a download
-/// writes now ([`images::move_out`]). A rung is handed the store's
-/// connection alone, so it finds the blob store beside the file that
-/// connection has open; the bytes commit there before this rung's
-/// transaction commits the records that name them.
-async fn move_images_to_the_blob_store(conn: &mut SqliteConnection) -> Result<()> {
-    for ddl in RecordBlobRow::all_ddl() {
-        // Audited: the derive's DDL, from a `&'static` table name.
-        Sql::dynamic(
-            datalib_sql::sql_id!("claude_code.rung_images.create_record_blobs"),
-            ddl,
-        )
-        .query()
-        .execute(&mut *conn)
-        .await
-        .context("create record_blobs")?;
-    }
-    // `"base64"` unescaped is a key or a value of the JSON itself: a
-    // message that says the word has it escaped in its text.
-    let ids: Vec<(String, String)> = sql!(
-        "claude_code.rung_images.list_records_with_base64",
-        "SELECT transcript_id, id FROM records WHERE instr(json(payload), '\"base64\"') > 0"
-    )
-    .query_as()
-    .fetch_all(&mut *conn)
-    .await
-    .context("find the records that carry an image")?;
-    if ids.is_empty() {
-        return Ok(());
-    }
-    let main: String = sql!(
-        "claude_code.rung_images.locate_store_file",
-        "SELECT file FROM pragma_database_list WHERE name = 'main'"
-    )
-    .query_scalar()
-    .fetch_one(&mut *conn)
-    .await
-    .context("find the file this store is")?;
-    let cas = BlobCas::open(&blob_cas::cas_path_for(std::path::Path::new(&main))).await?;
-    let moved = move_images_of(conn, &cas, &ids).await;
-    cas.close().await;
-    moved
-}
-
-async fn move_images_of(
-    conn: &mut SqliteConnection,
-    cas: &BlobCas,
-    ids: &[(String, String)],
-) -> Result<()> {
-    for chunk in ids.chunks(IMAGE_RECORDS_PER_PASS) {
-        let record_ids: Vec<&str> = chunk.iter().map(|(_, id)| id.as_str()).collect();
-        let rows: Vec<(String, String, String)> = sql!(
-            "claude_code.rung_images.load_records_by_id",
-            "SELECT transcript_id, id, json(payload) FROM records INDEXED BY records_by_id
-              WHERE id IN (SELECT value FROM json_each(?))"
-        )
-        .query_as()
-        .bind(serde_json::to_string(&record_ids)?)
-        .fetch_all(&mut *conn)
-        .await
-        .context("load the records that carry an image")?;
-        let mut rewritten = Vec::new();
-        let mut found = Vec::new();
-        for (transcript_id, id, payload) in rows {
-            let mut record: Value = serde_json::from_str(&payload)
-                .with_context(|| format!("record {id} is not JSON"))?;
-            let moved = images::move_out(&transcript_id, &id, &mut record);
-            if !moved.blobs.is_empty() {
-                found.extend(moved.blobs);
-                rewritten.push((id, record.to_string()));
-            }
-        }
-        blobs::store(cas, &mut *conn, &found).await?;
-        for (id, payload) in rewritten {
-            sql!(
-                "claude_code.rung_images.rewrite_record",
-                "UPDATE records INDEXED BY records_by_id SET payload = jsonb(?) WHERE id = ?"
-            )
-            .query()
-            .bind(payload)
-            .bind(&id)
-            .execute(&mut *conn)
-            .await
-            .with_context(|| format!("rewrite record {id}"))?;
-        }
-    }
-    Ok(())
-}
+/// Where a record's images are, for rung 2. `"base64"` unescaped is a
+/// key or a value of the JSON itself: a message that says the word has
+/// it escaped in its text.
+static IMAGE_RUNG: ImageRung = ImageRung {
+    marker: "\"base64\"",
+    load_records: sql!(
+        "claude_code.rung_images.load_records_by_id",
+        "SELECT transcript_id, id, json(payload) FROM records INDEXED BY records_by_id
+          WHERE id IN (SELECT value FROM json_each(?))"
+    ),
+    rewrite_record: sql!(
+        "claude_code.rung_images.rewrite_record",
+        "UPDATE records INDEXED BY records_by_id SET payload = jsonb(?) WHERE id = ?"
+    ),
+    move_out: images::move_out,
+};
 
 /// The records go into a table keyed `(transcript_id, id)` as
 /// [`RecordRow`] declares it, then take the old one's name. The rows

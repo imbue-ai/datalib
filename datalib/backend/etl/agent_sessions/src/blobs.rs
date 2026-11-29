@@ -8,12 +8,18 @@
 //! tables").
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use anyhow::{Context, Result};
-use datalib_etl::blob_cas::{BlobCas, CasEdgeRow as _, CasInsert};
+use base64::Engine as _;
+use datalib_etl::blob_cas::{self, BlobCas, CasEdgeRow as _, CasInsert};
 use datalib_etl_macros::CasEdgeRow;
-use datalib_sql::sql;
+use datalib_sql::{sql, Sql};
+use serde_json::Value;
 use sqlx::SqliteConnection;
+
+/// The key a moved image's ref is written under, where its base64 was.
+pub const REF_KEY: &str = "datalib_ref";
 
 /// One run of bytes a record carried, by the ref the record now names
 /// it with.
@@ -25,6 +31,41 @@ pub struct SessionBlob {
     /// What the record said the bytes are; the CAS trusts the bytes'
     /// own signature over it.
     pub content_type: Option<String>,
+}
+
+/// What moving the images out of a record found.
+#[derive(Debug, Default)]
+pub struct MovedImages {
+    pub blobs: Vec<SessionBlob>,
+    /// Images left as written: their base64 did not decode.
+    pub undecodable: usize,
+}
+
+impl MovedImages {
+    /// Decodes `encoded`, one image of the record `record_id`, and keeps
+    /// its bytes under the ref returned: `<record_id>/image<n>`, counting
+    /// the record's images in order. `None`, and the image counted as
+    /// undecodable, when the base64 does not decode.
+    pub fn take(
+        &mut self,
+        transcript_id: &str,
+        record_id: &str,
+        encoded: &str,
+        media_type: Option<&str>,
+    ) -> Option<String> {
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
+            self.undecodable += 1;
+            return None;
+        };
+        let ref_id = format!("{record_id}/image{}", self.blobs.len());
+        self.blobs.push(SessionBlob {
+            transcript_id: transcript_id.to_string(),
+            ref_id: ref_id.clone(),
+            bytes,
+            content_type: media_type.map(str::to_string),
+        });
+        Some(ref_id)
+    }
 }
 
 /// `record_blobs`: a record's ref to bytes in the blob store, and their
@@ -90,6 +131,110 @@ pub async fn store(
         .execute(&mut *conn)
         .await
         .context("write a record's blob edge")?;
+    }
+    Ok(())
+}
+
+/// What a store's ladder rung needs to know to move the images its
+/// records still carry into the blob store: everything else about the
+/// move is the same for every agent-session store.
+pub struct ImageRung {
+    /// Text every record carrying an image's base64 has in its JSON, and
+    /// few others do.
+    pub marker: &'static str,
+    /// `(transcript_id, id, json(payload))` of the records whose ids are
+    /// the JSON array bound first.
+    pub load_records: Sql,
+    /// Sets the payload of the record whose id is bound second to the
+    /// JSON bound first.
+    pub rewrite_record: Sql,
+    /// What the download does to a record: `(transcript_id, record_id,
+    /// record)`.
+    pub move_out: fn(&str, &str, &mut Value) -> MovedImages,
+}
+
+/// Records a rung rewrites per round trip: a page of a few hundred
+/// screenshots at most, rather than every one the store holds.
+const IMAGE_RECORDS_PER_PASS: usize = 200;
+
+/// Every record still carrying an image's base64 gets what a download
+/// writes now. A rung is handed the store's connection alone, so this
+/// finds the blob store beside the file that connection has open; the
+/// bytes commit there before the rung's transaction commits the records
+/// that name them.
+pub async fn move_stored_images(conn: &mut SqliteConnection, rung: &ImageRung) -> Result<()> {
+    for ddl in RecordBlobRow::all_ddl() {
+        // Audited: the derive's DDL, from a `&'static` table name.
+        Sql::dynamic(
+            datalib_sql::sql_id!("etl.agent_sessions.rung_images.create_record_blobs"),
+            ddl,
+        )
+        .query()
+        .execute(&mut *conn)
+        .await
+        .context("create record_blobs")?;
+    }
+    let ids: Vec<String> = sql!(
+        "etl.agent_sessions.rung_images.list_records_with_marker",
+        "SELECT id FROM records WHERE instr(json(payload), ?) > 0"
+    )
+    .query_scalar()
+    .bind(rung.marker)
+    .fetch_all(&mut *conn)
+    .await
+    .context("find the records that carry an image")?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let main: String = sql!(
+        "etl.agent_sessions.rung_images.locate_store_file",
+        "SELECT file FROM pragma_database_list WHERE name = 'main'"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await
+    .context("find the file this store is")?;
+    let cas = BlobCas::open(&blob_cas::cas_path_for(Path::new(&main))).await?;
+    let moved = move_images_of(conn, &cas, rung, &ids).await;
+    cas.close().await;
+    moved
+}
+
+async fn move_images_of(
+    conn: &mut SqliteConnection,
+    cas: &BlobCas,
+    rung: &ImageRung,
+    ids: &[String],
+) -> Result<()> {
+    for chunk in ids.chunks(IMAGE_RECORDS_PER_PASS) {
+        let rows: Vec<(String, String, String)> = rung
+            .load_records
+            .query_as()
+            .bind(serde_json::to_string(chunk)?)
+            .fetch_all(&mut *conn)
+            .await
+            .context("load the records that carry an image")?;
+        let mut rewritten = Vec::new();
+        let mut found = Vec::new();
+        for (transcript_id, id, payload) in rows {
+            let mut record: Value = serde_json::from_str(&payload)
+                .with_context(|| format!("record {id} is not JSON"))?;
+            let moved = (rung.move_out)(&transcript_id, &id, &mut record);
+            if !moved.blobs.is_empty() {
+                found.extend(moved.blobs);
+                rewritten.push((id, record.to_string()));
+            }
+        }
+        store(cas, &mut *conn, &found).await?;
+        for (id, payload) in rewritten {
+            rung.rewrite_record
+                .query()
+                .bind(payload)
+                .bind(&id)
+                .execute(&mut *conn)
+                .await
+                .with_context(|| format!("rewrite record {id}"))?;
+        }
     }
     Ok(())
 }

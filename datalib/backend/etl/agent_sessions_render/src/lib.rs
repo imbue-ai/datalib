@@ -7,9 +7,12 @@ mod paged;
 
 pub use paged::{render_paged, titles, PagedOutcome, ReadClock, SessionRender};
 
+use datalib_etl::blob_cas::extension_for_content_type;
 use datalib_etl_chat_common::normalize::json_pretty_sorted;
 use datalib_etl_chat_common::render::RenderProfile;
-use datalib_etl_chat_common::types::{AuthorKind, ItemKind, NormalizedChatItem, UpstreamRef};
+use datalib_etl_chat_common::types::{
+    AuthorKind, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
+};
 use datalib_etl_render::html::{escape_text, md_code_block};
 use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_id::Identity;
@@ -52,6 +55,36 @@ pub const TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL: &str = "
     )
     WHERE render_unit IS NOT NULL
 ";
+
+/// `it`, with `images` attached: each a `(ref, media type)` the download
+/// filed an image's bytes under in the blob store.
+pub fn with_images<'a>(
+    mut it: NormalizedChatItem,
+    images: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+) -> NormalizedChatItem {
+    it.attachments = images
+        .into_iter()
+        .map(|(ref_id, mime_type)| {
+            let stem = ref_id.rsplit('/').next().unwrap_or(ref_id);
+            let file_name = match extension_for_content_type(mime_type) {
+                Some(ext) => format!("{stem}.{ext}"),
+                None => stem.to_string(),
+            };
+            NormalizedAttachment {
+                href: None,
+                file_name: Some(file_name),
+                mime_type: mime_type.map(str::to_string),
+                byte_len: None,
+                source_url: None,
+                ref_id: Some(ref_id.to_string()),
+            }
+        })
+        .collect();
+    if !it.attachments.is_empty() {
+        it.kind = ItemKind::Attachment;
+    }
+    it
+}
 
 /// One item of a transcript, as chat-common renders it.
 pub fn item(

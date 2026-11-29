@@ -17,7 +17,7 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_agent_sessions::{read_changed, ParsedSession, SessionCounts, SessionTree};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 
-pub use datalib_etl_agent_sessions::{FetchSummary, RECORD_BLOBS_PROJECTION};
+pub use datalib_etl_agent_sessions::{FetchSummary, RECORD_BLOBS_PROJECTION, REF_KEY};
 
 use self::parse::{agent_id_from_path, parse_transcript, ParsedTranscript};
 use self::schema_raw::{full_ddl, RecordRow, TranscriptRow, CURSOR_SCOPE};

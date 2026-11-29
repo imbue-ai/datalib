@@ -7,13 +7,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use datalib_etl::blob_cas::extension_for_content_type;
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::normalize::iso_to_ms;
 use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    UpstreamRef,
+    AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::RenderTarget;
 use datalib_etl_render::grid_index::RenderedMarkdown;
@@ -24,15 +22,14 @@ use datalib_handle::Handle;
 use serde_json::Value;
 use sqlx::SqlitePool;
 
-use datalib_etl_claude_code::ingest::images::REF_KEY;
 use datalib_etl_claude_code::ingest::parse::{human_text, transcript_id};
-use datalib_etl_claude_code::ingest::{db_path_for, RECORD_BLOBS_PROJECTION};
+use datalib_etl_claude_code::ingest::{db_path_for, RECORD_BLOBS_PROJECTION, REF_KEY};
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
     clamp, details, fenced, item, json_block, parent_session_node, project_node, project_of,
-    render_paged, str_of, PagedOutcome, ReadClock, SessionRender,
+    render_paged, str_of, with_images as attach, PagedOutcome, ReadClock, SessionRender,
     TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
@@ -473,33 +470,14 @@ fn image_ref(block: &Value) -> Option<&str> {
 
 /// `it`, with the images of `content` attached by the refs the download
 /// filed their bytes under.
-fn with_images(mut it: NormalizedChatItem, content: Option<&Value>) -> NormalizedChatItem {
-    it.attachments = images_of(content)
-        .filter_map(|b| {
-            let ref_id = image_ref(b)?;
-            let mime_type = b
-                .get("source")
-                .and_then(|s| str_of(s, "media_type"))
-                .map(str::to_string);
-            let stem = ref_id.rsplit('/').next().unwrap_or(ref_id);
-            let file_name = match extension_for_content_type(mime_type.as_deref()) {
-                Some(ext) => format!("{stem}.{ext}"),
-                None => stem.to_string(),
-            };
-            Some(NormalizedAttachment {
-                href: None,
-                file_name: Some(file_name),
-                mime_type,
-                byte_len: None,
-                source_url: None,
-                ref_id: Some(ref_id.to_string()),
-            })
-        })
-        .collect();
-    if !it.attachments.is_empty() {
-        it.kind = ItemKind::Attachment;
-    }
-    it
+fn with_images(it: NormalizedChatItem, content: Option<&Value>) -> NormalizedChatItem {
+    attach(
+        it,
+        images_of(content).filter_map(|b| {
+            let media_type = b.get("source").and_then(|s| str_of(s, "media_type"));
+            Some((image_ref(b)?, media_type))
+        }),
+    )
 }
 
 /// The tags a record the harness writes in the person's place opens with,

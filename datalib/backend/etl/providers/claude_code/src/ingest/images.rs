@@ -11,24 +11,13 @@
 //! `record_blobs` is filed under. Everything else in the record stays
 //! as written.
 
-use base64::Engine as _;
-use datalib_etl_agent_sessions::SessionBlob;
+use datalib_etl_agent_sessions::{MovedImages, REF_KEY};
 use serde_json::{Map, Value};
-
-/// The key a moved image's ref is written under, where its base64 was.
-pub const REF_KEY: &str = "datalib_ref";
-
-#[derive(Debug, Default)]
-pub struct Moved {
-    pub blobs: Vec<SessionBlob>,
-    /// Images left as written: their base64 did not decode.
-    pub undecodable: usize,
-}
 
 /// Moves every image out of `record`, the record `record_id` of the
 /// transcript `transcript_id`.
-pub fn move_out(transcript_id: &str, record_id: &str, record: &mut Value) -> Moved {
-    let mut moved = Moved::default();
+pub fn move_out(transcript_id: &str, record_id: &str, record: &mut Value) -> MovedImages {
+    let mut moved = MovedImages::default();
     let owner = Owner {
         transcript_id,
         record_id,
@@ -54,7 +43,7 @@ struct Owner<'a> {
     record_id: &'a str,
 }
 
-fn walk(owner: &Owner<'_>, v: &mut Value, moved: &mut Moved) {
+fn walk(owner: &Owner<'_>, v: &mut Value, moved: &mut MovedImages) {
     match v {
         Value::Array(items) => items.iter_mut().for_each(|i| walk(owner, i, moved)),
         Value::Object(o) => {
@@ -85,24 +74,21 @@ fn take(
     holder: &mut Map<String, Value>,
     key: &str,
     media_type: Option<String>,
-    moved: &mut Moved,
+    moved: &mut MovedImages,
 ) {
     let Some(Value::String(encoded)) = holder.get(key) else {
         return;
     };
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
-        moved.undecodable += 1;
+    let Some(ref_id) = moved.take(
+        owner.transcript_id,
+        owner.record_id,
+        encoded,
+        media_type.as_deref(),
+    ) else {
         return;
     };
-    let ref_id = format!("{}/image{}", owner.record_id, moved.blobs.len());
     holder.remove(key);
-    holder.insert(REF_KEY.to_string(), Value::String(ref_id.clone()));
-    moved.blobs.push(SessionBlob {
-        transcript_id: owner.transcript_id.to_string(),
-        ref_id,
-        bytes,
-        content_type: media_type,
-    });
+    holder.insert(REF_KEY.to_string(), Value::String(ref_id));
 }
 
 #[cfg(test)]

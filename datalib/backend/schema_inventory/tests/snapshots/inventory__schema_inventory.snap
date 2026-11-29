@@ -1750,6 +1750,11 @@ ingested_files
     size_bytes
     last_finished_at_utc
     tz_offset
+record_blobs
+    id
+    transcript_id
+    ref_id
+    blake3
 records
     id
     payload
