@@ -2038,7 +2038,6 @@ markdowns
     render_unit_key
     content_hash
     front
-    searchable
 problems
     problem_uuid
     source_id
