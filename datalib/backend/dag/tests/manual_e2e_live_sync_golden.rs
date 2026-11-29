@@ -688,6 +688,18 @@ fn manual_e2e_live_sync_golden() {
         assert_snapshot!("search_terms", search_terms(&data_root));
     });
 
+    // The Library tree with every level opened, and how many threads,
+    // documents and photos of each kind each place holds, held or filed:
+    // where each source's records sit, as a person browsing finds them
+    // (`library_tree.rs` in the index crate; the TNG golden names them).
+    insta::with_settings!({
+        snapshot_path => snap_base().join("unified_grid_and_search_index").display().to_string(),
+        prepend_module_to_snapshot => false,
+        description => "the Library tree, every level opened, and how many items of each kind each place holds",
+    }, {
+        assert_snapshot!("library_tree", library_tree(&data_root));
+    });
+
     // Every calendar's occurrences, one a line, and each calendar
     // mirrored whole beside what the service lists for the same days
     // (`manual_e2e_occurrences.rs`).
@@ -1478,6 +1490,25 @@ async fn latest_sync_run(path: &Path) -> Value {
     serde_json::json!({
         "status": status,
         "summary": summary,
+    })
+}
+
+/// The Library tree over `data_root`'s grid index, every level opened, each
+/// place's items counted by kind.
+fn library_tree(data_root: &Path) -> String {
+    use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
+    use datalib_unified_grid_and_search_index::library_tree::{text, Contents};
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("build tokio runtime for the tree read");
+    rt.block_on(async {
+        let repo = DoltRepo::open(std::sync::Arc::new(data_root.to_path_buf()))
+            .await
+            .expect("open the grid index");
+        text(&repo, Contents::Counted)
+            .await
+            .expect("read the Library tree")
     })
 }
 
