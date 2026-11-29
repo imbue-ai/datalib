@@ -130,9 +130,12 @@ async fn lightroom_containers_answer_as_recorded() {
 }
 
 /// The sources that emit each container once rather than copy it into
-/// every document under it. Each of their nodes is one `data_nodes` row;
-/// a source that still copies has more rows than nodes (claude-code's
-/// sessions, say).
+/// every document under it, or whose containers are documents of their
+/// own. Each of their nodes is one `data_nodes` row; a source that copies
+/// has more rows than nodes, as each of these but the first six did
+/// before it moved (claude-code 8 rows for 5 nodes, tng_contacts 27 for
+/// 16). ChatGPT is left out: its projects and custom GPTs are still
+/// copied into each conversation.
 const EMITTED_ONCE: &[&str] = &[
     "discord",
     "google-drive",
@@ -140,6 +143,13 @@ const EMITTED_ONCE: &[&str] = &[
     "slack",
     "tng_email",
     "tng_pdfs",
+    "claude-api",
+    "claude-code",
+    "codex",
+    "github",
+    "gitlab",
+    "tng_calendar",
+    "tng_contacts",
 ];
 
 /// `(source, rows, nodes)` of `data_nodes` for each of `sources`.

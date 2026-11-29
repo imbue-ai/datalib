@@ -51,16 +51,19 @@ person sees upstream (`grid_rows.md` §"`parent_uuid`, …"):
 
 - **Every one the source lists**, empty or not, where the source is the
   app's own organisation of what is mirrored: an email account's
-  mailboxes, a Lightroom catalog's folders, keywords and collections.
+  mailboxes, a Lightroom catalog's folders, keywords and collections,
+  an account's calendars, the address books a contacts source lists.
 - **Only those its documents are in**, at any depth, where the source
   mirrors one kind of thing out of something larger: a PDF source's
   folders, a Drive's folders, the Notion pages and databases above a
-  mirrored page, the Slack and Discord channels a stored message is in.
+  mirrored page, the Slack and Discord channels a stored message is in,
+  a forge's repositories, an agent's project directories.
 
 So the Library tree is the whole table of contents of a source, and
-Notion's generated "Table of Contents" document is gone. The other chat
-sources, calendars, address books, agent sessions, forges and
-Todoist still carry copies, and move to the same call one at a time.
+Notion's generated "Table of Contents" document is gone. Every source
+emits its containers but ChatGPT, whose projects and custom GPTs are
+known only from each conversation's payload and are still copied into
+it, as is a Claude project the store holds no row of.
 
 ## What is there now
 

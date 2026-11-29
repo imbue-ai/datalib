@@ -309,12 +309,14 @@ that row's `owner_uuid`:
    row takes. Its render unit removes it by not emitting it again, as a
    thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
 3. **A document may carry a copy of a container above it**, the way it
-   carries its contacts, so a channel has one under every thread. That is
-   how a source that does not yet emit its containers keeps them alive:
-   calendars, address books, Claude Code and Codex projects, forges,
-   Todoist. Email, Slack, Discord, PDF, Lightroom, Google Drive and
-   Notion emit theirs, and a document there carries its own node alone;
-   chat-common carries no container that owns itself.
+   carries its contacts, where the container is known only from the
+   documents under it and listing them all would read every document
+   whole: a ChatGPT project or custom GPT, and a Claude project the store
+   holds no row of. Every other source emits its containers, or a
+   container is a document of its own (a Notion page, a Todoist project,
+   a Claude project, a contact group's card, a sub-agent's session), and
+   a document carries its own node alone, pointing at the one above it;
+   chat-common and contact-common carry no container that owns itself.
 
 A node's `nodes` row is taken from the document that holds its own grid
 row, else from its own account when it owns itself, else from the newest

@@ -293,6 +293,32 @@ mod tests {
         parsed
     }
 
+    /// Every calendar the account lists is emitted once, one with no event
+    /// too, and an event carries none of them.
+    #[test]
+    fn every_calendar_is_emitted_once_an_empty_one_too() {
+        let mut parsed = tng();
+        parsed.calendars.push(LoadedCalendar {
+            id: "Holodeck".into(),
+            display_name: Some("Holodeck".into()),
+            time_zone: None,
+        });
+        let events = normalize_all(&parsed, "tng_calendar");
+        let mut got: Vec<_> = containers(&parsed, &events, "tng_calendar", None)
+            .into_iter()
+            .map(|n| (n.name.clone(), n.parent_uuid.clone(), n.owns_itself()))
+            .collect();
+        got.sort();
+        let names: Vec<_> = parsed
+            .calendars
+            .iter()
+            .map(|c| (c.display_name.clone(), None, true))
+            .collect();
+        let mut want = names;
+        want.sort();
+        assert_eq!(got, want);
+    }
+
     /// Nine events in the fixture become ten documents: the briefing's
     /// moved occurrence has its own, its cancelled one does not, and the
     /// lecture invitation stands alone.

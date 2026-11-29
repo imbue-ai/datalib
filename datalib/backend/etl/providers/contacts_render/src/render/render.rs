@@ -445,6 +445,47 @@ mod tests {
         }
     }
 
+    /// Every address book the store lists is emitted, an empty one too, and
+    /// each category a card names sits in the card's book; a card carries
+    /// neither.
+    #[test]
+    fn every_address_book_and_category_is_emitted_once() {
+        let mut card = sample();
+        card.categories = vec!["Senior staff".into(), "myContacts".into()];
+        let parsed = ParsedContacts {
+            contacts: vec![card.clone(), sample()],
+            addressbooks: vec![
+                ("acct!/books/bridge/".into(), "Bridge".into()),
+                ("acct!/books/ten-forward/".into(), "Ten Forward".into()),
+            ],
+            ..ParsedContacts::default()
+        };
+        let bridge = ids::addressbook("tng", "acct!/books/bridge/").uuid;
+        let ten_forward = ids::addressbook("tng", "acct!/books/ten-forward/").uuid;
+        let staff = ids::category("tng", "acct!/books/bridge/", "Senior staff").uuid;
+        let mut got: Vec<_> = containers(&parsed, "tng")
+            .into_iter()
+            .map(|n| {
+                (
+                    n.uuid.clone(),
+                    n.parent_uuid.clone(),
+                    n.name.clone(),
+                    n.owns_itself(),
+                )
+            })
+            .collect();
+        got.sort();
+        let mut want = vec![
+            (bridge.clone(), None, Some("Bridge".to_string()), true),
+            (ten_forward, None, Some("Ten Forward".to_string()), true),
+            (staff, Some(bridge), Some("Senior staff".to_string()), true),
+        ];
+        want.sort();
+        assert_eq!(got, want);
+        let doc = normalize(&card, "tng", &Cards::new(), &Groups::new(), &HashMap::new());
+        assert!(doc.address_book.as_ref().is_some_and(|b| b.owns_itself()));
+    }
+
     /// A card's photo the blob store holds is that stored photo; one it
     /// lacks leaves the card without a photo and with a `blob_missing`
     /// problem, so its absence is never silent.

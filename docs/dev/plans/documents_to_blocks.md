@@ -462,11 +462,12 @@ against the eval before the next.
      folder, label, account or database once (`RenderCtx::emit_containers`)
      rather than every document under it carrying a copy, which on one
      Lightroom library came to 1.31M `data_nodes` rows for 173k nodes.
-     Email, Slack, Discord, PDF, Lightroom, Google Drive and Notion do
-     (Notion's table of contents went with it: the Library tree is that
-     list); the other chat sources, calendars, address books, agent
-     sessions, forges and Todoist still carry copies, and move one at a
-     time.
+     Every source does (Notion's table of contents went with it: the
+     Library tree is that list), but where a container is known only from
+     the documents under it: ChatGPT's projects and custom GPTs, and a
+     Claude project the store holds no row of, are still copied into each
+     conversation. Listing them would read every conversation's payload,
+     so each needs a promoted column on its raw table first.
      Still to come in 4a:
      - **A path on each data node.** The ancestors' ids from the top of
        its source, so everything under a node is a prefix range, as
