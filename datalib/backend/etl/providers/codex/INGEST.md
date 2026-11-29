@@ -124,9 +124,9 @@ INGEST.md, "An image's bytes are in the blob store"), from
 place that knows where Codex puts an image. A URL that is not base64
 data, or whose base64 does not decode, stays as written. A store
 written before this is converted by the ladder's rung 1 at its next
-start, and the base64 it removes stays in the store's history until
-that is folded away (`docs/dev/doltlite.md` §"Disk space and
-`dolt_gc`").
+start. The base64 it removes stays in the commits before the rung,
+and a raw store keeps every commit (`docs/user/raw_stores.md`), so the
+conversion makes the store's file no smaller.
 
 The **title** is a sub-agent's nickname, else the first typed prompt
 (from the tags or the events, above), cut to a line of at most 100

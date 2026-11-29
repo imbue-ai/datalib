@@ -95,8 +95,10 @@ commit to the blob store before the records that name them commit, so
 a reader never finds a ref without its bytes. An image whose base64
 does not decode stays in its record as written and is counted on the
 file's problem row. A store written before this is converted by the
-ladder's rung 2 at its next start; the base64 it removes stays in the
-store's history until that is folded away (`docs/dev/doltlite.md` §"Disk space and `dolt_gc`").
+ladder's rung 2 at its next start. The base64 it removes stays in the
+commits before the rung, and a raw store keeps every commit
+(`docs/user/raw_stores.md`), so the conversion makes the store's file
+no smaller.
 `ingest/images.rs` is the one place that knows where images are.
 
 The bookkeeping lines fold into the transcript row and are not rows of
