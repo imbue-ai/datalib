@@ -228,8 +228,8 @@ readable without a token — they're what tells an agent how to get one.
 
 ### Re-run ingestion
 
-Ingestion is a DAG of subprocess steps orchestrated by `datalib-pipeline`
-(`//datalib/backend/dag:datalib_pipeline_bin`), which reads the data root's
+Ingestion is a DAG of steps. `datalib-pipeline`
+(`//datalib/backend/dag:datalib_pipeline_bin`) reads the data root's
 `config.toml` (the `[[groups]]` + `[[steps]]` format) and runs each step
 as a subprocess. Datalib's own steps write
 `command = "datalib-step run <function> <type>"`

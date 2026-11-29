@@ -379,8 +379,9 @@ table, the same table in every store. A reader finds a step's problems
 in the stores directly in its folder (`<data root>/<group>/<function>/`):
 each `.doltlite_db` as its `main` commit has it, and each plain
 `.sqlite` file. While your step runs, the Manage screen does not open
-its `.doltlite_db` files, since an open holds up your `COMMIT`: it
-counts the `problems` metric you last reported in this run instead
+its `.doltlite_db` files, which change at every seal and would be
+reopened on every refresh: it counts the `problems` metric you last
+reported in this run instead
 (§"stdout: the event protocol"), so a step that keeps its problems in
 one reports that whole-store count each time it seals. A step with no store of its own keeps them in
 `problems.sqlite` there, and either writes that file itself or sends two

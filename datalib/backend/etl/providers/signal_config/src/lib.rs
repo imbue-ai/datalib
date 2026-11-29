@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `signal` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name `SignalConfig`
+//! (serde + anyhow), so `datalib-step` can name `SignalConfig`
 //! without linking the provider.
 
 use std::path::PathBuf;

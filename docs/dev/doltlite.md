@@ -1241,6 +1241,15 @@ probe, and that nothing in the tree checks:
   open read-only connection stay on the pre-gc state for good, even
   across transactions. Nothing runs gc on a store a reader holds open,
   but confirm through sqlx before relying on either answer.
+- **How long a large store takes to open while it is being written.**
+  On a real library during a sync, with a 1–5 GB render store, the
+  first statement on each reopen took 1.1–2.8 s on 0.51.13, when the
+  open held the read lock through its replay, so the reopens and the
+  writer's commits waited on each other; how much of the time was
+  waiting is not known. On 0.51.16 the open holds the lock only to find
+  where the log ends, and a synthetic 2.6 GB store opens in about 2 ms. The
+  Manage counts skip a running step's stores on the strength of the
+  first number (`datalib/backend/problem_mutes/README.md`).
 - **Full-size numbers.** The 1.3 GB read-transaction measurement and
   the multi-GB open time were taken on 0.50.3 and earlier against real
   stores, and re-checked only on synthetic ones since. A 197 MB store

@@ -2,7 +2,7 @@
 //! with a `backup` table contributes download + render; the
 //! render processor is always present (renders whatever is in the raw
 //! store). The source owns its raw store (open/commit/checkpoint); the
-//! orchestrator only drives `run`.
+//! step's ingest driver (`datalib_step/lib/src/ingest.rs`) only calls `run`.
 
 use std::path::PathBuf;
 

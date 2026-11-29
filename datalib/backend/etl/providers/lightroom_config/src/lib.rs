@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `lightroom` source.
-//! Schema-only (serde + anyhow), so the orchestrator can name
+//! Schema-only (serde + anyhow), so `datalib-step` can name
 //! [`LightroomConfig`] without linking the provider.
 
 use std::collections::BTreeMap;

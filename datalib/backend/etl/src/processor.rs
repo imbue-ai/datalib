@@ -12,8 +12,8 @@ use crate::control::DownloadControl;
 use crate::download_metrics::DownloadMetrics;
 use crate::progress::Progress;
 
-/// One config-driven, monitorable unit of work the orchestrator runs.
-/// Single method.
+/// One config-driven, monitorable unit of work the step's ingest driver
+/// (`datalib_step/lib/src/ingest.rs`) runs. Single method.
 #[async_trait]
 pub trait DataProcessor: Send + Sync {
     fn id(&self) -> &str;
@@ -38,23 +38,23 @@ pub trait DataProcessor: Send + Sync {
 }
 
 /// What a provider's `plan()` needs that is not part of its config: the
-/// source's orchestrator-owned identity. Everything else — the resolved paths,
-/// blob cap, event-tape flag, download give-up bound — it reads from
+/// source's id. Everything else — the resolved paths, blob cap,
+/// event-tape flag, download give-up bound — it reads from
 /// `config.common` (a resolved [`datalib_source_common::SourceCommon`]).
-/// Built once per source.
+/// `datalib-step`'s `dispatch::plan` builds it once per step.
 #[derive(Debug, Clone)]
 pub struct PlanContext {
-    /// `sources[].name` — the source's identity in the orchestrator's list
-    /// (used for processor IDs and labels). Orchestrator-owned; deliberately
-    /// NOT part of any provider's config schema.
+    /// The source's group id, taken from the step's id (used for processor
+    /// IDs and labels). Deliberately NOT part of any provider's config
+    /// schema.
     pub name: String,
 }
 
-/// Orchestrator-owned context handed to every [`DataProcessor::run`]. Carries
-/// only storage-agnostic concerns; anything about *how* a source persists
-/// stays inside the source.
+/// The context the step's ingest driver hands to every
+/// [`DataProcessor::run`]. Carries only storage-agnostic concerns;
+/// anything about *how* a source persists stays inside the source.
 pub struct RunCtx<'a> {
-    /// Source name (`sources[].name`).
+    /// The source's group id.
     pub name: &'a str,
     /// Workspace root — the parent of the `render_markdown/` tree render
     /// processors write into.
@@ -65,8 +65,8 @@ pub struct RunCtx<'a> {
     pub progress: &'a Progress,
     /// Cross-provider download knobs (the checkpoint cadence, the stop flag).
     pub control: &'a DownloadControl,
-    /// Per-source "what changed" counters, which the orchestrator also
-    /// installs as the ambient scope.
+    /// Per-source "what changed" counters, which the ingest driver also
+    /// installs as the ambient scope (`download_metrics::scope`).
     metrics: Arc<DownloadMetrics>,
 }
 
