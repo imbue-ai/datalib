@@ -758,6 +758,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per workspace member, few beside the documents."
 
 [[scan]]
+statement = "/* sql:slack_render.list_conversations */ WITH RECURSIVE c(id) AS ( SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel_ts UNION ALL SELECT (SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel_ts WHERE channel_id > c.id) FROM c WHERE c.id IS NOT NULL) SELECT (SELECT team_id FROM messages INDEXED BY messages_by_channel_ts WHERE channel_id = c.id LIMIT 1), id FROM c WHERE id IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "What is walked is the recursion's own rows, one per channel; each is found by a seek past the one before it, and its team by a seek into it. Runs when the workspaces-and-channels render unit is stale."
+
+[[scan]]
 statement = "/* sql:slack_render.load_channels */ SELECT id, name, is_dm, dm_user_ids FROM channels"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."

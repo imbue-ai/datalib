@@ -337,8 +337,8 @@ by itself.
 Escaping covers only text that was plain upstream: markup a source
 authored goes in as it is, and a renderer can miss a field. Rendered as
 one string, a tag one message leaves open would run
-on through every message after it: an unclosed
-`<div style="display:none">` would hide the rest of the conversation,
+on through every message after it: an unclosed `<details>` would
+fold the rest of the conversation away,
 and a copied `<div id="m-…" data-section-uuid="…" class="msg">` could
 pose as a later message, so that a click on that message's grid row
 landed on the copy. Markdown has no "close everything here" marker.

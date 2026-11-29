@@ -5,18 +5,20 @@
 //! of the same user can connect, and a web page whose hostname resolves to
 //! 127.0.0.1 can too. The gateway keeps its own routes behind the API
 //! token; without this gate the applet would be a second, open door to
-//! the same data. The variable's name is `datalib_env`'s, shared with
-//! the gateway; the header name mirrors
-//! `datalib_http::applets::APPLET_SECRET_HEADER`, and the gateway
-//! round-trip test keeps those two spellings together.
+//! the same data. The variable's and the header's names are
+//! `datalib_env`'s, shared with the gateway.
 
 use anyhow::{Context, Result};
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::{header, Response, StatusCode};
+use axum::middleware::Next;
 use std::path::Path;
+use std::sync::Arc;
 
 pub const ENV_SECRET_FILE: &str = datalib_env::DATALIB_APPLET_SECRET_FILE;
-/// Lower-case, since that is how axum and the hand-rolled parser both
-/// present header names.
-pub const SECRET_HEADER: &str = "x-datalib-applet-secret";
+pub const SECRET_HEADER: &str = datalib_env::APPLET_SECRET_HEADER;
+pub const REFUSAL: &str = r#"{"error":"this port answers only to the Datalib gateway"}"#;
 
 pub struct Gate {
     secret: String,
@@ -53,6 +55,39 @@ impl Gate {
         host == Some(self.host.as_str())
             && secret.is_some_and(|s| constant_time_eq(s, &self.secret))
     }
+}
+
+/// In front of every route of an axum applet, so its `/health` too
+/// answers only the gateway. An admitted request's answer carries what its
+/// statements read, for the gateway's request log.
+pub async fn require_gateway(
+    State(gate): State<Arc<Gate>>,
+    req: Request,
+    next: Next,
+) -> Response<Body> {
+    // Decided in its own block: a borrow of `req` alive across the
+    // `.await` below would make this future `!Send`.
+    let admitted = {
+        let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok());
+        gate.admits(header("host"), header(SECRET_HEADER))
+    };
+    if !admitted {
+        return Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(REFUSAL))
+            .unwrap_or_else(|_| Response::new(Body::empty()));
+    }
+    let (mut resp, counted) = datalib_sql_work::counted(next.run(req)).await;
+    if let Some(c) = counted {
+        resp.headers_mut()
+            .insert(datalib_sql_work::ROWS_READ_HEADER, c.rows.into());
+        if let Ok(v) = datalib_sql_work::header_value(&c.statements).parse() {
+            resp.headers_mut()
+                .insert(datalib_sql_work::SQL_WORK_HEADER, v);
+        }
+    }
+    resp
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {

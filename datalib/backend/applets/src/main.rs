@@ -4,6 +4,8 @@
 mod datalib_contacts;
 mod gate;
 #[cfg(test)]
+mod gate_tests;
+#[cfg(test)]
 mod hangup_tests;
 mod photos;
 mod slack;

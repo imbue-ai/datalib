@@ -46,7 +46,13 @@
 # key is the URL and the digest — and the script retries a 429 with
 # backoff, which is the failure that made these bazel inputs in the first
 # place.
-exports_files(["BUILD.bazel"])  # read by //tools:model_pins_test
+exports_files([
+    "BUILD.bazel",  # read by //tools:model_pins_test
+    # The text the Gemma Terms of Use require beside every copy of
+    # embeddinggemma passed on: the docker image puts it beside the
+    # model, and //third-party:bundled_licenses into every `licenses/`.
+    "NOTICE",
+])
 
 MODELS = [
     (

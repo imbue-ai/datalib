@@ -63,6 +63,19 @@ export function entriesOfManifest(id: string, sha256: string, m: PackageManifest
   });
 }
 
+/// The manifest's homepage when it is an https page, else nothing to
+/// link: the publisher writes the manifest, and the review draws the
+/// link under the package's own host.
+export function homepageLink(homepage: string | null | undefined): string | null {
+  if (!homepage) return null;
+  try {
+    const url = new URL(homepage);
+    return url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /// The id a new package gets: its name, made path-safe, unless taken.
 export function packageIdFor(text: string, m: PackageManifest): string {
   const taken = new Set(listPackages(text).map((p) => p.id));

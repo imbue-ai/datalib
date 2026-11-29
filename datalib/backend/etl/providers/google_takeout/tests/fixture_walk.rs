@@ -1843,17 +1843,14 @@ async fn reading_an_unchanged_export_again_commits_nothing() {
     );
 }
 
-/// Make `path` unreadable, or `false` where the test cannot: root reads
-/// through any mode, and CI's container runs as root.
 #[cfg(unix)]
-fn lock(path: &Path) -> bool {
+fn lock(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    if std::fs::read(path).is_ok() {
-        unlock(path);
-        return false;
-    }
-    true
+    assert!(
+        std::fs::read(path).is_err(),
+        "this user reads a mode-000 file"
+    );
 }
 
 #[cfg(unix)]
@@ -1867,6 +1864,10 @@ fn unlock(path: &Path) {
 /// error before; once it was not, the prune took what only it held.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
 async fn a_voice_file_that_will_not_open_holds_deletions_back() {
     let e = Export::new();
     e.sync().await;
@@ -1880,9 +1881,7 @@ async fn a_voice_file_that_will_not_open_holds_deletions_back() {
         )
     });
     let locked = e.root.join("Voice/Bills.html");
-    if !lock(&locked) {
-        return;
-    }
+    lock(&locked);
     let s = e.sync().await;
     unlock(&locked);
     assert_eq!(s.removed, 0, "{s:?}");
@@ -1904,6 +1903,10 @@ async fn a_voice_file_that_will_not_open_holds_deletions_back() {
 /// a row of its own saying why, until the sidecar opens.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
 async fn a_maps_photo_sidecar_that_will_not_open_keeps_its_row() {
     let e = Export::new();
     e.sync().await;
@@ -1911,9 +1914,7 @@ async fn a_maps_photo_sidecar_that_will_not_open_keeps_its_row() {
 
     let rel = MAPS_PHOTO_SIDECAR;
     let locked = e.root.join(rel);
-    if !lock(&locked) {
-        return;
-    }
+    lock(&locked);
     let s = e.sync().await;
     unlock(&locked);
     assert_eq!(s.removed, 0, "{s:?}");

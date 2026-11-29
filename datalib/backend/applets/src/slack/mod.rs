@@ -358,8 +358,7 @@ fn handle(
 
     let (status, body, rows_read) =
         if !gate.admits(header("host"), header(crate::gate::SECRET_HEADER)) {
-            let refused = r#"{"error":"this port answers only to the Datalib gateway"}"#;
-            (401, refused.to_string(), None)
+            (401, crate::gate::REFUSAL.to_string(), None)
         } else {
             let (answer, rows_read) =
                 datalib_sql_work::counted_blocking(|| answer(tree, workspace, path, query));

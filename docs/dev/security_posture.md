@@ -119,7 +119,7 @@ That does nothing about the build scripts that run once one starts.
 | guard | what it stops | what it does not stop |
 |---|---|---|
 | Lockfiles; `cargo deny` allows only the crates.io registry and fails on a known advisory; required to merge | An unpinned version, an unknown source, a bad version once it has an advisory | A bad version nobody has reported yet |
-| 7-day burn-in in `cargo-update.yml` | A bad backend crate noticed within the week | One nobody notices. Dependabot's PRs have no `cooldown`, so the desktop app's crates and the npm trees do not wait |
+| 7-day burn-in: `cargo-update.yml` for the backend's crates, Dependabot's `cooldown` for everything else it bumps, and the same rule by hand for doltlite | A bad release noticed within the week | One nobody notices. A security update from Dependabot does not wait |
 | A release reads no cache: no BuildBuddy key, no restored repository cache, no Docker layer cache (check 21) | An entry written on `main`, or with a stolen key, reaching what a release ships. On the mac legs this was the repository cache: v0.49.0's restored an entry saved on `main` by `latchkey-auth.yml`'s daily run, while BuildBuddy gave them no hits | Bad code a release compiles itself (item 1) |
 | Two BuildBuddy orgs | A laptop or a PR run writing what `main`'s CI replays | Anything that runs on `main` |
 | The write key is a secret of the `main-ci` environment, which only `main` may use (check 21, and a setting below) | A PR's code, or a workflow edited on a branch, getting the key before it merges | Anything that runs on `main` |
@@ -334,7 +334,7 @@ is not what this section defends, and the desktop app does not use it.
 | Temp files, which hold web responses, decrypted databases, unpacked archives and a sign-in browser's state | `TMPDIR` names `<library>/system/tmp` for the server and everything it runs; the server empties it at start | A program that ignores `TMPDIR`, which macOS's own tools do (below). Anything written there by earlier builds, until macOS clears it | `protected_temp_test`, on the real server with a real step. One launch of the real desktop app at the protected path, with a scratch home: the server and its applets had this `TMPDIR`, and what a crash left was gone |
 | The web view's disk cache, which would hold documents and search results | The server of a protected library answers everything but `/assets/`, the app's own code, `Cache-Control: no-store` (`keep_off_disk`), and the shell empties `~/Library/Caches/com.imbue.datalib/WebKit/NetworkCache` at launch for anyone with a protected folder, which clears what earlier builds stored | A library's pages in the web view's memory while it runs | The cache's files opened from a shell with no prompt (measured, 2,142 files). `disk_cache` tests, and the header read off a real server. That WKWebView obeys it follows from the standard and has not been measured |
 | A `datalib:` link, which any app or web page can hand macOS | The desktop app passes on only `datalib:<kind>/<id>` of letters, digits, dashes and underscores, with a `library` that is a uuid, and only to `/name/` on the open library's server, whose page opens a card and never writes (`cards.md` § "Card source"). It opens or closes a library only after the person clicks Open in a native dialog | A link that opens a card in the open library unasked, as a card link in a browser already can | `deep_link_test` (`only_plain_links_are_handed_on`) |
-| An applet's own port | Each applet requires the secret in `system/applet-secret` (`datalib_env::secret_file`) | A published applet that skips the check or hands the secret on | Measured on two real applets: `401` with what `ps` shows, `200` through the gateway. `applet_tests` |
+| An applet's own port | Each applet requires the secret in `system/applet-secret` (`datalib_env::secret_file`), and a `Host` of `127.0.0.1:<its port>` (`applets/src/gate.rs`) | A published applet that skips the check or hands the secret on | Measured on two real applets: `401` with what `ps` shows, `200` through the gateway. `applet_tests`; `gate_tests::every_applet_refuses_a_request_without_the_gateways_secret` starts every applet `datalib-applet` serves, and failed with the contacts applet's check taken off |
 
 **`TMPDIR` only moves what follows it.** Rust's `temp_dir()` and Node's
 `os.tmpdir()` do, and they are what Datalib's code and latchkey use. macOS's own
@@ -483,18 +483,60 @@ code before repeating it as current.
 
 | threat | who | what guards it | start reading at |
 |---|---|---|---|
-| Something a person received runs script in the app. From there it could rewrite the config, whose step `command` runs any program | a stranger | Every served file gets the sandbox policy and keeps its type only if that type is on a short list; message bodies go through a sanitizer | `set_data_headers` in `http/src/embed.rs`, `ui/tests/e2e/document-sandbox.spec.ts`, [`chat-common/README.md`](../../datalib/backend/etl/chat-common/README.md) |
-| A website drives the local server | a website | A per-process API token; a cross-site request is refused unless it is a navigation, and named routes refuse those too | `fetch_policy` and `only_from_this_site` in `http/src/auth.rs` |
+| Something a person received runs script in the app. From there it could rewrite the config, whose step `command` runs any program | a stranger | Every served file but a PDF gets the sandbox policy (below), and keeps its type only if that type is on a short list; message bodies go through a sanitizer | `set_data_headers` in `http/src/embed.rs`, `ui/tests/e2e/document-sandbox.spec.ts`, [`chat-common/README.md`](../../datalib/backend/etl/chat-common/README.md) |
+| A website drives the local server, or reads it through a DNS name of its own pointed at 127.0.0.1 | a website | A request sent to any name but `localhost`, a name under `.localhost`, a loopback address, Imbue Studio's names (under `.personal-imbue.com`, and `studio.imbue.com`, whose DNS Imbue holds), or one the operator lists in `DATALIB_ALLOWED_HOSTS` is refused before any route, the token's own refusal included; a per-process API token; a cross-site request is refused unless it is a navigation, and `/api/*`, `/metrics`, `/modules/*` and `/applet/*` refuse those too | `http/src/allowed_hosts.rs`, `http_tests::allowed_hosts`; `fetch_policy` and `only_from_this_site` in `http/src/auth.rs` |
 | A link in a message tells its sender where you read it | a stranger | Every response the server sends carries `Referrer-Policy: no-referrer`, and a link the UI opens in a new window asks for `noreferrer` | `send_no_referrer` in `http/src/lib.rs`, `http_tests::referrer_policy` |
 | A message's remote image tells its sender you read it | a stranger | Remote media is fetched only for an allowed sender or document, through the server | `http/src/remote_media.rs` |
 | A crafted file or export breaks a sync or reaches SQL | a stranger | Values are bound and names quoted; where a parser's work is wrapped in `catching_panics`, a panic costs that one record, not the step | AGENTS.md §"Dynamic SQL needs a reason", `etl/src/run_problems.rs` |
 | A crafted mail or PDF takes over the parser that reads it, in the docker image | a stranger | Nothing in the image runs as root: everything runs as uid 1000, which owns only the data root, the credential store and the demo, and cannot write the binaries. Reasoned, not measured: no exploit was tried | [`docker.md`](docker.md) § "Permissions and signals" |
 | A secret reaches a log, an error or a child process | any of the above, or an accident | A child process gets a named environment, and an error carries only a safe form of a URL. The one exception is the server's runner, `datalib-pipeline serve`, which gets the server's environment but its token, its address and the protected-library flag, as it would from a terminal: it is the runner that hands each step only its named environment and the variables the step's params name, and a source added later may name any variable | `datalib/backend/env/src/lib.rs` (`inherit_for_runner`) |
-| A link makes a card run code | a website, or a stranger who sent the link | A card's source is data, opening a card never writes, and nothing a query says runs as code: the DACTAL frame has no `eval` and no `'unsafe-eval'` | [`cards.md`](cards.md) § "Card source", [`dactal.md`](dactal.md) caveat 5 |
+| A link makes a card run code | a website, or a stranger who sent the link | A card's source is data, and names only a view or a component already in the library's store (below); opening a card never writes, and nothing a query says runs as code: the DACTAL frame has no `eval` and no `'unsafe-eval'` | [`cards.md`](cards.md) § "Card source", [`dactal.md`](dactal.md) caveat 5 |
 | Datalib reports on you without saying so | us, or a dependency | Nothing we ship sends telemetry: every `latchkey` we start, or that a person runs from our launcher, has its usage count off. A check of the real package, not a scan for others | `latchkey_counting_test`, `README.md` §"Read this before you point an agent at it" |
 | A source's text goes to Modal without the person choosing it | us, by a bug | Only an `embed` step with `embed_on_modal_from_n_chunks` set sends anything, and only what it owes | § "What leaves the machine for Modal" above |
 | A downloaded runtime or model is swapped | whoever controls the host | Every Bazel download, the runtime and CUDA module fetches and the embedding models are pinned by sha256; the docker image fetches nothing at run time (`DATALIB_NO_FETCH`) | [`runtime_fetch.md`](runtime_fetch.md) |
 | A person's data lands in this public repo | us, by accident | A rule, not a check | AGENTS.md §"Real data stays out of the repo" |
+
+**A PDF is the one file served without the sandbox.** `set_data_headers`
+leaves the policy off `application/pdf`, because the sandbox turns off the
+browser's PDF viewer (`a_pdf_is_the_one_shown_type_without_the_sandbox` in
+`embed.rs`). A PDF a stranger sent is then opened from the app's origin,
+with the session cookie, and the viewer is what stands between it and the
+app. The viewer is not a page of that origin: Chromium draws a PDF in an
+extension's frame, Firefox in pdf.js with the PDF's own scripts in a
+sandbox of their own, and Safari with PDFKit. That is reasoned from how
+those browsers are built; no hostile PDF has been tried. What it leaves
+open:
+
+- **A hole in the browser's viewer.** We take that on as every site that
+  shows a PDF does.
+- **A link in the PDF that the person clicks.** Nobody has checked what
+  `Sec-Fetch-Site` a browser sends for it. If it is `same-origin`,
+  `only_from_this_site` lets it through to a `GET` that does more than
+  read, such as `/api/remote_media` or `/api/packages`.
+
+**A component is code, and runs in the app's page.** A card's source is
+data, but a component it names (`comp.<namespace>.<name>`) is a
+JavaScript module the page imports from `/modules/<hash>` and runs in the
+app's origin, with the session (`ui/src/cards/frontendRegistry.ts`).
+`/modules/` serves only what is in the library's component store,
+`system/frontend/`, and three things put a module there:
+
+1. `PUT /api/lib/<name>`, which writes into the `user` namespace and needs
+   the API token: a person, or an agent they handed the token to.
+2. An applet the config names, which writes its own namespace when the
+   gateway starts it with `--frontend-dir`: Datalib's own, or one from a
+   package the person added.
+3. Any program that can write in the library's folder.
+
+A stranger has none of these. A link can only name a component already in
+the store, by its exact name, and opening it writes nothing. Nothing else
+the server answers runs as script: the only JavaScript it serves is what is
+built into the binary (the app's bundle, the DACTAL page's scripts) and
+`/modules/`, and everything a sender, a service or an applet chose goes out
+through `set_data_headers`, under which a script's type becomes
+`application/octet-stream`. So a component is trusted as much as whoever
+wrote it, and the open case is a package's component, which is code a
+person chose to install (§ "Who we guard against"). Read from source.
 
 Two guards were considered against script from outside and not built:
 
@@ -502,5 +544,6 @@ Two guards were considered against script from outside and not built:
   step's `command`.** It limits what the next script bug could do rather
   than preventing one, and it costs the config editor its command
   editing. Revisit it if another such bug turns up.
-- **Running a card's code in a sandboxed frame.** A card's source is
-  data, so there is no code to contain.
+- **Running a component in a sandboxed frame.** A stranger cannot put
+  one in the store (above), so the frame would contain only code a person
+  or a package they installed wrote. Revisit it with packages.

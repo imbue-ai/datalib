@@ -175,6 +175,28 @@ that are ignored for the ordinary reason
 (`//datalib/backend/dag:manual_e2e_live_sync_golden`). Two meanings in
 one binary would be indistinguishable.
 
+### A file or folder that will not open
+
+A test of what a source does with a file it cannot open, or a folder it
+cannot list, sets the mode to `000`. Root opens it anyway, and CI's
+container runs as root, so on Linux such a test is ignored, visibly,
+rather than passing having checked nothing:
+
+```rust
+#[tokio::test]
+#[cfg_attr(target_os = "linux", ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user")]
+async fn a_file_that_will_not_open_is_a_row() {
+    // …
+    set_mode(&locked, 0o000);
+    assert!(std::fs::read(&locked).is_err(), "this user reads a mode-000 file");
+```
+
+It runs on a Mac. The `assert!` is the precondition: a test run as
+root with `--ignored` fails on it rather than skipping the rest. Root
+opens any file and lists any folder whatever its mode; staging the
+error as root would mean dropping the process's capabilities, which no
+test here does.
+
 ## The Playwright suite runs in two engines
 
 `//datalib/ui:e2e_test`'s projects (see
@@ -604,8 +626,10 @@ The test makes three pipeline runs, each asserting something different:
    (each group's `ingest/`, `render_markdown/` and, for a time-series
    source, `render_time_series/`, plus the time-series index), one per
    document a render store holds, as the store spells it, at
-   `<group>/render_markdown/<id>.md`, a manifest and the
-   layout invariants. A snapshot of a file the bake no
+   `<group>/render_markdown/<id>.md`, a manifest, the Library tree with
+   every level opened and each place's items counted by kind
+   (`library_tree.snap`; the TNG golden of the same tree names them), and
+   the layout invariants. A snapshot of a file the bake no
    longer writes is deleted, and so is the folder of a group that is no
    longer in the root, which is what renaming a group leaves. Then it
    opens the curated stores it laid over the root before the run, the

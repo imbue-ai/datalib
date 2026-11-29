@@ -30,7 +30,8 @@
 //! the same *site* — another port of `127.0.0.1`, another app of a Studio
 //! workspace — could make it send one, and any page at all can send it by
 //! navigating. [`fetch_policy`] refuses what another page sends from where
-//! it sits, and [`only_from_this_site`] keeps its links off the named routes.
+//! it sits, and [`only_from_this_site`] keeps its links off the API, the
+//! applets and the modules.
 //!
 //! Who may frame the app is `embed::FrameAncestors`; nothing here trusts a
 //! proxy's word in place of the token.
@@ -124,12 +125,14 @@ pub(crate) fn link_a_page_wrote(headers: &HeaderMap) -> bool {
         && !matches!(fetch_header(headers, "sec-fetch-site"), None | Some("none"))
 }
 
-/// In front of every route the router names, and not its fallback: a link
-/// from another site may open a page of the app, and nothing more. Some
-/// `GET`s here do more than read (`/api/remote_media` fetches and keeps a
-/// URL, `/api/packages` starts downloads), an applet's `GET` is whatever its
-/// author made it, and a route added later is covered without anyone
-/// remembering to.
+/// In front of the routes `lib.rs` names above it: `/api/*`, `/metrics`,
+/// `/modules/*` and `/applet/*`. Not in front of the agent guides, `/data/*`
+/// or the fallback that serves the app's pages, which only read: a link
+/// from another site may open those, and nothing more. Some `GET`s it
+/// guards do more than read (`/api/remote_media` fetches and keeps a URL,
+/// `/api/packages` starts downloads), an applet's `GET` is whatever its
+/// author made it, and a route added above it later is covered without
+/// anyone remembering to.
 pub async fn only_from_this_site(req: Request<Body>, next: Next) -> Response {
     if from_another_site(req.headers()) {
         return forbidden(
@@ -602,7 +605,7 @@ mod tests {
             // `curl`, an agent: no fetch metadata at all.
             (Method::POST, None, None, Allow),
             // A link from anywhere, and Studio's frame, get past this
-            // check; `only_from_this_site` guards the named routes.
+            // check; `only_from_this_site` guards the API and the applets.
             (Method::GET, Some("cross-site"), Some("navigate"), Allow),
             (Method::GET, Some("same-site"), Some("navigate"), Allow),
             (Method::HEAD, Some("cross-site"), Some("navigate"), Allow),

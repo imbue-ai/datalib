@@ -3,11 +3,11 @@
 // searches (cards/LibraryCard.ce.vue, cards/libs/nodeView.ts).
 import type { ManageRow, Place } from "@/api";
 import { filterToken } from "@/grid/query";
+import { isUuid } from "@/uri";
 import { nodeSource, type NodeViewOpts } from "./cardSources";
 import { uriFromEntity } from "./chipLinks";
 import type { LabelCount } from "./contacts";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /// A group id, as the config loader takes one: path segments of the
 /// portable filename characters, none of them `.` or `..`.
 const GROUP_ID =
@@ -19,7 +19,7 @@ const GROUP_ID =
 export function isNodeId(node: unknown): node is string {
   if (typeof node !== "string") return false;
   const group = node.startsWith("source:") ? node.slice("source:".length) : null;
-  return group === null ? UUID.test(node) : GROUP_ID.test(group);
+  return group === null ? isUuid(node) : GROUP_ID.test(group);
 }
 
 /// What a source holds at its top, as `/places` names it.
@@ -190,7 +190,7 @@ export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
     );
   }
   const doc = opts.doc ?? null;
-  if (doc !== null && !(typeof doc === "string" && UUID.test(doc))) {
+  if (doc !== null && !isUuid(doc)) {
     throw new Error(
       'nodeView takes the document a node is by its uuid: nodeView({ node, doc: "<uuid>" })',
     );

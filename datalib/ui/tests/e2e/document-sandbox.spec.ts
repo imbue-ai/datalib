@@ -466,8 +466,9 @@ test.describe("Quark's prize email", () => {
     expect(await whatIsInFrame(page)).toEqual({
       unsubscribe: null, // the `javascript:` href taken off
       askQuark: "datalib:person/%%%", // the malformed link reaches the app: `errors` below
-      // so the renderer was skipped; the style as the browser's CSS parser writes it back
-      claimStyle: "display: block; padding: 12px; background: rgb(255, 204, 0);",
+      // so the renderer was skipped; the style as the browser's CSS parser writes it
+      // back, less `display`, which is not on the sanitizer's list
+      claimStyle: "padding: 12px; background: rgb(255, 204, 0);",
       iframes: "0", // every iframe dropped
       handlers: "", // and every handler
     });

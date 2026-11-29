@@ -16,11 +16,16 @@
 # Actions are pinned to full commit SHAs (a tag can be moved; a SHA
 # cannot), and Dependabot keeps the SHA and the `# vN` comment in step.
 #
-# The two npm trees under third-party/ are the packages the shipped
-# binaries run (see MODULE.bazel); a bump there also bumps the Rust
-# version constants (`//tools:version_pins_test` says which), so those
-# PRs need a hand. tools/lint's pyright is pinned beside the pip one
-# for the same reason.
+# The two npm trees under third-party/ (latchkey's and modal's) are the
+# packages the shipped binaries run (see MODULE.bazel); a bump there
+# also bumps the Rust version constants (`//tools:version_pins_test`
+# says which), so those PRs need a hand. tools/lint's pyright is pinned
+# beside the pip one for the same reason.
+#
+# Every entry waits 7 days after a release before proposing it
+# (`cooldown`), the same burn-in a hand-made bump keeps
+# (docs/dev/first_time_dev.md § "Version policy") and cargo-update.yml
+# keeps for the backend's crates. A security update does not wait.
 #
 # One batch a week, every entry on the same Monday-morning slot, a few
 # PRs at a time: every PR is a full CI run on the shared BuildBuddy
@@ -39,6 +44,8 @@ updates:
       time: "04:00"
       timezone: Europe/Zurich
     open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: cargo
     directory: /datalib/tauri
@@ -48,6 +55,8 @@ updates:
       time: "04:00"
       timezone: Europe/Zurich
     open-pull-requests-limit: 2
+    cooldown:
+      default-days: 7
     versioning-strategy: lockfile-only
 
   - package-ecosystem: npm
@@ -58,6 +67,8 @@ updates:
       time: "04:00"
       timezone: Europe/Zurich
     open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
     # A package goes to the first group that matches it, so slickgrid
     # comes first. Its packages are released together and import each
     # other's types: one bumped alone fails the typecheck, and a major
@@ -81,6 +92,8 @@ updates:
       time: "04:00"
       timezone: Europe/Zurich
     open-pull-requests-limit: 2
+    cooldown:
+      default-days: 7
   - package-ecosystem: npm
     directory: /tools/lint
     schedule:
@@ -89,6 +102,8 @@ updates:
       time: "04:00"
       timezone: Europe/Zurich
     open-pull-requests-limit: 2
+    cooldown:
+      default-days: 7
   - package-ecosystem: npm
     directory: /third-party/latchkey/runtime
     schedule:
@@ -97,6 +112,18 @@ updates:
       time: "04:00"
       timezone: Europe/Zurich
     open-pull-requests-limit: 1
+    cooldown:
+      default-days: 7
+  - package-ecosystem: npm
+    directory: /third-party/modal/runtime
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Europe/Zurich
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: docker
     directory: /datalib/docker
@@ -106,6 +133,8 @@ updates:
       time: "04:00"
       timezone: Europe/Zurich
     open-pull-requests-limit: 1
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker
     directory: /.devcontainer
     schedule:
@@ -114,3 +143,5 @@ updates:
       time: "04:00"
       timezone: Europe/Zurich
     open-pull-requests-limit: 1
+    cooldown:
+      default-days: 7

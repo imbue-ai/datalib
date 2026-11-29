@@ -157,8 +157,9 @@ fn get(port: u16, path: &str, extra: &str) -> Answer {
     let mut conn = TcpStream::connect(("127.0.0.1", port)).unwrap();
     write!(
         conn,
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-datalib-applet-secret: {SECRET}\r\n\
-         {extra}Connection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}: {SECRET}\r\n\
+         {extra}Connection: close\r\n\r\n",
+        datalib_env::APPLET_SECRET_HEADER
     )
     .unwrap();
     let mut raw = Vec::new();
