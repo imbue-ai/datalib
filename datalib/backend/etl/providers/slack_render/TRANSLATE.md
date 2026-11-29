@@ -25,8 +25,12 @@ is `{channel_id}#{thread_ts}` and its link is the thread's permalink.
 
 ## Where a thread sits
 
-A thread is in its channel or DM, which is in its workspace. Each
-workspace and channel is emitted once, owning itself
+A thread is in its channel or DM. A channel is in its workspace; a DM
+or group DM is in the workspace's `DMs` (kind `Slack DMs`, which Slack
+has no record of), so the DMs do not bury the channels in the Library
+tree. `DMs` is emitted only for a workspace with a DM that holds a
+stored message. Each workspace, `DMs` and channel is emitted once,
+owning itself
 (`RenderCtx::emit_containers`, [`grid_rows.md`](../../../../../docs/dev/grid_rows.md)
 §"`parent_uuid`, …"), under the render unit `workspaces and channels`,
 which reads `workspaces`, `channels`, `users` (a DM is named after its

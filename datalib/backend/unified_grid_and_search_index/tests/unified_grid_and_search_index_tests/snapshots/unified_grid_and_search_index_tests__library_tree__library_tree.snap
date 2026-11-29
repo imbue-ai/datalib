@@ -149,16 +149,17 @@ slack
   USS Enterprise NCC-1701-D  [Slack Workspace]
     #ten-forward  [Slack Channel]
       - #ten-forward  (Slack Thread)
-    @Lt. Cmdr. Data  [Slack DM]
-      - @Lt. Cmdr. Data  (Slack Thread)
     #engineering  [Slack Channel]
       - #engineering  (Slack Thread)
-    @William T. Riker, Worf  [Slack DM]
-      - @William T. Riker, Worf  (Slack Thread)
+    DMs  [Slack DMs]
+      @Lt. Cmdr. Data  [Slack DM]
+        - @Lt. Cmdr. Data  (Slack Thread)
+      @William T. Riker, Worf  [Slack DM]
+        - @William T. Riker, Worf  (Slack Thread)
+      @William T. Riker  [Slack DM]
+        - @William T. Riker  (Slack Thread)
     #bridge  [Slack Channel]
       - #bridge  (Slack Thread)
-    @William T. Riker  [Slack DM]
-      - @William T. Riker  (Slack Thread)
 sms-backup-restore
   Jean-Luc Picard  [SMS Conversation] · document
   Worf  [SMS Conversation] · document
