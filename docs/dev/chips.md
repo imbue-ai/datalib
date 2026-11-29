@@ -548,18 +548,23 @@ and no resolver.
 |---|---|---|---|
 | **click** | nothing (in a grid, it selects the row); the href is never followed | the same | the same |
 | **double-click** | the person card (`personView`): your contact and each source's record of them, the source the chip was seen in first | the source's card (`sourceView`), on its documents | its group's card on Sync, scrolled to the step's section |
-| **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); add them to your contacts, which opens their card | `entityChipMenu`: open its dashboard; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, history, step log, reveal, copy path, Reset; then copy the id, the name or both | the same, for the step's row |
+| **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); add them to your contacts, which opens their card | `entityChipMenu`: open its card; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, Edit settings, Rename, history, Compare, step log, sync dashboard, reveal, copy path, Reset, Remove; then copy the id, the name or both | the same, for the step's row, less Rename and the sync dashboard (the chip's own open is that) |
 | **hover** | the tooltip: who, the identifier, what each source calls them, their other handles | the tooltip: name and id, its type, its status | the same |
 | **copy** | `Will Riker <riker@enterprise.org>` as text, a working `mailto:` link as HTML | `Work Slack (datalib:group/slack)`, and the link | the same |
 
 **A group or step chip's menu is its row of the Sources table.**
 `/api/entities` answers each with its `row`, and the menu is built as
 the right-click lands by the Sources table's own `rowMenu`
-(`chipActions.ts::entityChipMenu`), less what needs the config's text
-(Edit settings, Rename, Remove, Compare) and what the chip's own entries
-already are. An entry runs through `rowActions` on rows read fresh at
-that moment, and says what it did in a toast. Until the answer lands,
-the chip offers its own entries alone.
+(`chipActions.ts::entityChipMenu`), less what the chip's own entries
+already are (Copy id; a step's sync dashboard). An entry runs through
+`rowActions` on rows read fresh at that moment, and says what it did in
+a toast. Edit settings, Rename and Remove need the config's text and the
+Sources card's own editors, so they open the Sources card, which does
+the entry there: the source form, the Name cell's editor, the removal
+question (`sourcesAsk.ts`). What to do is held in the page's memory,
+never in the card's source, so a link can open the Sources card but
+never start one of these (`cards.md` § "Card source"). Until the answer
+lands, the chip offers its own entries alone.
 
 **`ui/src/cards/chipActions.ts` is the one place a chip's clicks are
 decided**: which chip a press landed on (`chipElAt`, `chipOf`), what its

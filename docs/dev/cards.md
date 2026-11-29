@@ -668,15 +668,16 @@ besides components:
   (`useSourcesCard`); the component holds only the template and styles.
 - `sourceView({ group, step, tab })` — one source as one card
   (`cards/SourceCard.ce.vue`), what a source's chip opens. The group's
-  Manage row is at the top: its chip, status, ETA, what it owes, items, size and a
-  toolbar of its row-menu actions. Under it are two tabs. **Documents**
+  Manage row is at the top: its chip, status, ETA, what it owes, items
+  and size; its actions are its chip's menu, the row's. Under it are two
+  tabs. **Documents**
   is the group's Browse, a `GridCard` drawn inside this card with the
   query and columns that suit its type (`rowActions.ts::groupBrowseOpts`);
   it gets a context of its own that opens cards beside this one and keeps
   its state inside this card's. A group that has no documents has no
   tabs, only its sync. **Sync** is each step's row under the group's,
-  laid out vertically, each with a toolbar of its row-menu actions and
-  small charts over one run
+  laid out vertically, each under its step chip, whose menu is the
+  row's, with small charts over one run
   (`cards/TimeChart.ce.vue`, on the shared chart setup in §"Charts";
   which charts, and their arithmetic, are `cards/dashboardCharts.ts`). The series are
   `GET /api/manage/groups/{id}/dashboard`: every metric the step
