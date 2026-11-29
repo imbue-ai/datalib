@@ -763,6 +763,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "What is walked is the recursion's own rows, one per channel; each is found by a seek past the one before it, and its team by a seek into it. Runs when the workspaces-and-channels render unit is stale."
 
 [[scan]]
+statement = "/* sql:contacts.list_addressbooks_with_label */ SELECT id, COALESCE(display_name, href) FROM addressbooks ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: every address book is a place in the tree, empty or not. One row per address book, a handful per account."
+
+[[scan]]
 statement = "/* sql:slack_render.load_channels */ SELECT id, name, is_dm, dm_user_ids FROM channels"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
