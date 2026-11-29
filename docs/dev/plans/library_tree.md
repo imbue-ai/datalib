@@ -57,7 +57,8 @@ person sees upstream (`grid_rows.md` §"`parent_uuid`, …"):
   mirrors one kind of thing out of something larger: a PDF source's
   folders, a Drive's folders, the Notion pages and databases above a
   mirrored page, the Slack and Discord channels a stored message is in,
-  a forge's repositories, an agent's project directories.
+  a forge's repositories, an agent's project directories, the ChatGPT
+  projects and custom GPTs a stored conversation was held in.
 
 So the Library tree is the whole table of contents of a source, and
 Notion's generated "Table of Contents" document is gone, and every
