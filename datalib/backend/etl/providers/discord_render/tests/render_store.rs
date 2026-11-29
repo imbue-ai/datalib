@@ -102,6 +102,8 @@ async fn download(root: &Path, name: &str, world: &Value) -> String {
 
 struct Rendered {
     docs: BTreeMap<String, RenderedMarkdown>,
+    /// The servers and channels, as `(name, parent's name)`.
+    containers: Vec<(Option<String>, Option<String>)>,
     /// Each conversation's declared inputs, as `table id`.
     inputs: BTreeMap<String, BTreeSet<String>>,
     render: Option<HashSet<String>>,
@@ -137,9 +139,16 @@ fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
     )
     .unwrap();
     let render = s.render.clone();
+    let nodes = render::containers("discord", &s.shared, &s.held);
+    let name_of = |uuid: &str| nodes.iter().find(|n| n.uuid == uuid)?.name.clone();
+    let containers = nodes
+        .iter()
+        .map(|n| (n.name.clone(), n.parent_uuid.as_deref().and_then(name_of)))
+        .collect();
     s.close();
     Rendered {
         docs,
+        containers,
         inputs,
         render,
     }
@@ -178,18 +187,26 @@ async fn each_conversation_is_a_document_and_declares_what_it_read() {
     assert_eq!(top.item_count, Some(2));
     assert!(bridge.problems.is_empty(), "{:?}", bridge.problems);
 
-    // The thread sits in the channel, which sits in the server.
-    let places: Vec<Option<String>> = doc(&r, THREAD)
-        .data_nodes
-        .iter()
-        .map(|n| n.name.clone())
-        .collect();
+    // The thread sits in the channel, which sits in the server. Each is
+    // emitted once, and the thread's document carries only its own node.
+    let thread = doc(&r, THREAD);
+    let places: Vec<Option<String>> = thread.data_nodes.iter().map(|n| n.name.clone()).collect();
+    assert_eq!(places, [Some("Warp core".to_string())]);
+    let bridge_uuid = ids::channel("discord", BRIDGE).uuid;
     assert_eq!(
-        places,
+        thread.data_nodes[0].parent_uuid.as_deref(),
+        Some(bridge_uuid.as_str())
+    );
+    let mut containers = r.containers.clone();
+    containers.sort();
+    assert_eq!(
+        containers,
         [
-            Some("USS Enterprise".to_string()),
-            Some("#bridge".into()),
-            Some("Warp core".into())
+            (
+                Some("#bridge".to_string()),
+                Some("USS Enterprise".to_string())
+            ),
+            (Some("USS Enterprise".to_string()), None),
         ]
     );
 

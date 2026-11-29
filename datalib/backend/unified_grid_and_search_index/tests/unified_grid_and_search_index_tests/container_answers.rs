@@ -128,3 +128,49 @@ async fn every_sources_containers_answer_as_recorded() {
 async fn lightroom_containers_answer_as_recorded() {
     answers(&lightroom_index_path(), "lightroom_containers").await;
 }
+
+/// The sources that emit each container once rather than copy it into
+/// every document under it. Each of their nodes is one `data_nodes` row;
+/// a source that still copies has more rows than nodes (claude-code's
+/// sessions, say).
+const EMITTED_ONCE: &[&str] = &[
+    "discord",
+    "google-drive",
+    "notion",
+    "slack",
+    "tng_email",
+    "tng_pdfs",
+];
+
+/// `(source, rows, nodes)` of `data_nodes` for each of `sources`.
+async fn rows_and_nodes(index: &Path, sources: &[&str]) -> Vec<(String, i64, i64)> {
+    let pool = open_readonly(index).await;
+    let mut out = Vec::new();
+    for source in sources {
+        let (rows, nodes): (i64, i64) =
+            test_sql!("SELECT count(*), count(DISTINCT uuid) FROM data_nodes WHERE source_id = ?")
+                .query_as()
+                .bind(source)
+                .fetch_one(&pool)
+                .await
+                .expect("count the nodes");
+        assert!(rows > 0, "{source} has no nodes in {}", index.display());
+        out.push((source.to_string(), rows, nodes));
+    }
+    pool.close().await;
+    out
+}
+
+/// Guards against a moved source copying a container into its documents
+/// again: the tree would still answer the same, from more rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_source_that_emits_its_containers_stores_each_node_once() {
+    let lightroom = lightroom_index_path();
+    let mut counts = rows_and_nodes(&fixture_db_path(), EMITTED_ONCE).await;
+    counts.extend(rows_and_nodes(&lightroom, &["tng_lightroom"]).await);
+    let copied: Vec<_> = counts
+        .iter()
+        .filter(|(_, rows, nodes)| rows != nodes)
+        .collect();
+    assert!(copied.is_empty(), "(source, rows, nodes): {copied:?}");
+}

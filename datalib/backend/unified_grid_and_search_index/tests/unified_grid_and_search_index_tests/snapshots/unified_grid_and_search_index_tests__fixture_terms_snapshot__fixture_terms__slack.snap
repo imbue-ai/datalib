@@ -10,6 +10,8 @@ expression: source.render()
   title: @Lt. Cmdr. Data
 00000000-0000-8560-a345-34ddcbee305d  Slack Channel
   title: #engineering
+00000000-0000-871b-8ecd-e61be4bcba78  Slack DMs
+  title: DMs
 00000000-0000-882c-9e90-663d2972a8f2  Slack DM
   title: @William T. Riker, Worf
 00000000-0000-8f60-ba32-16c7cfd5d914  Slack Channel

@@ -23,6 +23,25 @@ store keys messages and threads by `{team}#{channel}#{ts}`, the
 upstream's own key, never an entity id. The document's `external_id`
 is `{channel_id}#{thread_ts}` and its link is the thread's permalink.
 
+## Where a thread sits
+
+A thread is in its channel or DM. A channel is in its workspace; a DM
+or group DM is in the workspace's `DMs` (kind `Slack DMs`, which Slack
+has no record of), so the DMs do not bury the channels in the Library
+tree. `DMs` is emitted only for a workspace with a DM that holds a
+stored message. Each workspace, `DMs` and channel is emitted once,
+owning itself
+(`RenderCtx::emit_containers`, [`grid_rows.md`](../../../../../docs/dev/grid_rows.md)
+§"`parent_uuid`, …"), under the render unit `workspaces and channels`,
+which reads `workspaces`, `channels`, `users` (a DM is named after its
+people) and `messages` whole. The login's workspace is always emitted;
+a channel only when a stored message is in it, found by a seek per
+channel on `messages_by_channel_ts`. The `channels` listing names every
+channel of the workspace, archived and unjoined ones too (850 on one
+real workspace), and the download walks only the ones its config asks
+for. A thread's document carries its own node alone, pointing at its
+channel.
+
 A permalink is built the way Slack's `chat.getPermalink` answers, on
 the workspace's own host from `auth.test`'s `url` (the `workspaces`
 row): `https://<workspace>.slack.com/archives/<channel>/p<ts without
