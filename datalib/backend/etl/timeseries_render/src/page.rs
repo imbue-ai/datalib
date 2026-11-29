@@ -247,7 +247,6 @@ pub fn write_page(
     let rows = build_rows(&mut problems);
 
     on_doc_complete(RenderedMarkdown {
-        searchable: true,
         content_hash: None,
         markdown_uuid: m_uuid.to_string(),
         source_id: source_id.to_string(),

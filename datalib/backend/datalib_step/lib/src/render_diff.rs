@@ -319,7 +319,6 @@ pub fn render_diff_source(
             // own row keeps its uuid. `upstream_id` is the backpointer to
             // the real thing, which is what a person copying it wants.
             let doc = RenderedMarkdown {
-                searchable: true,
                 content_hash: None,
                 markdown_uuid: uuid.to_string(),
                 source_id: name.clone(),
@@ -589,7 +588,6 @@ mod tests {
             async fn run(&self, ctx: &RenderCtx<'_>) -> Result<String> {
                 for i in 0..self.0 {
                     let emitted = ctx.emit_doc(RenderedMarkdown {
-                        searchable: true,
                         content_hash: None,
                         markdown_uuid: format!("d{i}"),
                         source_id: "s".into(),

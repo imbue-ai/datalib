@@ -221,8 +221,8 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
     insert_rows(&writer, &[chat_row("c-1", "chats"), message]).await;
     test_sql!(
         "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title, searchable) \
-         VALUES ('c-1','test','claude','chat','test-v1','Test conv',1)"
+         renderer_version, title) \
+         VALUES ('c-1','test','claude','chat','test-v1','Test conv')"
     )
     .query()
     .execute(&writer)
@@ -1142,8 +1142,8 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     let writer = writer(&root).await;
     test_sql!(
         "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title, searchable) \
-         VALUES ('md-1','slack','slack','thread','test-v1','Away team',1)"
+         renderer_version, title) \
+         VALUES ('md-1','slack','slack','thread','test-v1','Away team')"
     )
     .query()
     .execute(&writer)

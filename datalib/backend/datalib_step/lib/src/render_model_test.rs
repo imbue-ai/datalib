@@ -406,7 +406,6 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
         })
         .collect();
     RenderedMarkdown {
-        searchable: true,
         content_hash: None,
         markdown_uuid: id.to_string(),
         source_id: SOURCE.into(),

@@ -692,9 +692,8 @@ async fn put_markdowns(
         sql_id!("etl.render.grid.insert_markdowns_rows"),
         "INSERT INTO markdowns \
          (markdown_uuid, source_id, provider, kind, title, created_at, modified_at, \
-          item_count, upstream_cursor, renderer_version, render_unit_key, content_hash, front, \
-          searchable)",
-        14,
+          item_count, upstream_cursor, renderer_version, render_unit_key, content_hash, front)",
+        13,
         "",
         &rows,
         |q, r| {
@@ -711,7 +710,6 @@ async fn put_markdowns(
                 .bind(&r.md.render_unit_key)
                 .bind(&r.content_hash)
                 .bind(&r.front)
-                .bind(r.md.searchable)
         },
     )
     .await

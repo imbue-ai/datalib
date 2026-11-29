@@ -116,11 +116,10 @@ async fn read_rows(
         source_id: String,
         markdown_uuid: Option<String>,
         is_document: bool,
-        searchable: Option<bool>,
         group_id: Option<String>,
     }
     let read: Vec<Read> = test_sql!(
-        "SELECT g.uuid, g.source_id, g.markdown_uuid, g.is_document, m.searchable, \
+        "SELECT g.uuid, g.source_id, g.markdown_uuid, g.is_document, \
                 m.source_id AS group_id \
            FROM grid_rows g LEFT JOIN markdowns m ON m.markdown_uuid = g.markdown_uuid"
     )
@@ -132,10 +131,7 @@ async fn read_rows(
     let mut rows = HashMap::new();
     let mut searched: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for r in read {
-        // A document kept for the grid alone has no text in the search.
-        if let (true, Some(md), Some(true), Some(group)) =
-            (r.is_document, &r.markdown_uuid, r.searchable, &r.group_id)
-        {
+        if let (true, Some(md), Some(group)) = (r.is_document, &r.markdown_uuid, &r.group_id) {
             // The group whose store holds it, which for a storage report
             // is not the source its row is filed under.
             searched.entry(group.clone()).or_default().push(md.clone());

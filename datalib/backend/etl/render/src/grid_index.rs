@@ -644,8 +644,11 @@ fn indexes() -> impl Iterator<Item = &'static str> {
                 .filter(|ddl| *ddl != HANDLES_BY_HANDLE),
         )
         .chain(contact_records::INDEXES.iter().copied())
-        .chain([AUTHORS_INDEX, DATA_NODES_BY_UUID_INDEX])
-        .chain(SEARCHABLE_DOCUMENTS_INDEXES.iter().copied())
+        .chain([
+            AUTHORS_INDEX,
+            DATA_NODES_BY_UUID_INDEX,
+            GRID_ROWS_BY_MARKDOWN_SOURCE,
+        ])
 }
 
 async fn record_shape(pool: &SqlitePool, shape: &datalib_store_meta::Shape) -> Result<()> {
@@ -685,13 +688,11 @@ pub(crate) const DOCUMENT_LOOKUP_INDEXES: &[&str] = &[
 pub(crate) const AUTHORS_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_author \
      ON grid_rows (author_handle, source_id, markdown_uuid, created_at_utc, author)";
 
-/// For listing a search's searchable documents from indexes alone. No
-/// statement reads by them now: they are kept for a count of the documents
-/// search by meaning cannot reach, which no answer may wait for.
-pub(crate) const SEARCHABLE_DOCUMENTS_INDEXES: &[&str] = &[
-    "CREATE INDEX IF NOT EXISTS markdowns_searchable ON markdowns (searchable, markdown_uuid)",
-    "CREATE INDEX IF NOT EXISTS grid_rows_by_markdown_source ON grid_rows (markdown_uuid, source_id)",
-];
+/// For listing a source's documents from an index alone. No statement
+/// reads by it now: it is kept for a count of the documents search by
+/// meaning cannot reach, which no answer may wait for.
+const GRID_ROWS_BY_MARKDOWN_SOURCE: &str =
+    "CREATE INDEX IF NOT EXISTS grid_rows_by_markdown_source ON grid_rows (markdown_uuid, source_id)";
 
 /// The grid index's tables, and the terms' with their indexes, then the
 /// contacts' and the keyword index's.
@@ -1327,10 +1328,6 @@ pub struct RenderedMarkdown {
     /// concatenated they are the document's markdown. Empty when read
     /// back from the store for indexing.
     pub sections: Vec<Section>,
-    /// Whether the search indexes it: false for a document kept for the
-    /// grid alone, which only repeats what other documents say at a size
-    /// that would cost real embedding time.
-    pub searchable: bool,
     /// The `content_hash` the store holds for this document, when it is
     /// read back; `None` from a renderer, whose sections give it.
     pub content_hash: Option<String>,
@@ -3089,7 +3086,6 @@ mod write_lock_tests {
             h3: None,
         };
         RenderedMarkdown {
-            searchable: true,
             content_hash: None,
             markdown_uuid: uuid.clone(),
             source_id: "test".into(),
@@ -3350,8 +3346,8 @@ mod shape_tests {
     async fn holding_one_document(db: &Path) -> SqlitePool {
         let pool = open_index(db).await.unwrap();
         test_sql!(
-            "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, searchable) \
-             VALUES ('md-1', 'claude_web', 'claude', 'Chat', 1)"
+            "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind) \
+             VALUES ('md-1', 'claude_web', 'claude', 'Chat')"
         )
         .query()
         .execute(&pool)
@@ -3901,7 +3897,6 @@ mod source_cursor_tests {
             .build()
             .unwrap();
         RenderedMarkdown {
-            searchable: true,
             content_hash: None,
             markdown_uuid: uuid.to_string(),
             source_id: source.to_string(),

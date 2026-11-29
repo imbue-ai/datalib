@@ -324,7 +324,6 @@ fn render_one(
     let node = grid_rows::document_node(source_id, &meta, &folders.at);
 
     RenderedMarkdown {
-        searchable: true,
         content_hash: None,
         markdown_uuid: doc_uuid.to_string(),
         source_id: source_id.to_string(),
