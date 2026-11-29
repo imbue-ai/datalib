@@ -20,7 +20,7 @@ pub const BY_RENDER_UNIT_INDEX: &str = "CREATE INDEX IF NOT EXISTS rendered_node
 #[portable_table(table = "rendered_nodes", primary_key = "uuid")]
 pub struct RenderedNodeRow {
     /// The node's uuid, which its `data_nodes` row is filed under as its
-    /// `markdown_uuid`.
+    /// `owner_uuid`.
     #[col(sql = "VARCHAR(96)")]
     pub uuid: String,
     #[col(sql = "VARCHAR(64)")]

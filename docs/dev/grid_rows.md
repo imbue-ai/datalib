@@ -376,9 +376,9 @@ with it. So a container's uuid opens a row like any other.
 ### `conversation_uuid`, `preview`, `content_hash`
 
 `conversation_uuid` is the conversation's id on every row in it, the
-conversation's own row included. A document that is part of a
-conversation, as a sub-agent's transcript is of its session, carries
-the session's.
+conversation's own row included. A sub-agent's transcript is a
+conversation of its own: it carries its own id, and sits in its
+session through `parent_uuid`.
 
 A producer hands the builder the row's whole text (`.body(…)`), and the
 builder keeps two things from it: `preview`, the first 240 characters
