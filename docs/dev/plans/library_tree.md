@@ -1,8 +1,9 @@
 # The Library tree holds everything: Manage, folders, links, pins
 
 *Proposal (2026-11-28), revised 2026-11-29. Of it, §"What a node is"
-is built (#2119) and so is §1, status on every chip; §2 to §4 are
-not. What the screens do now was
+is built (#2119), and so are order-of-work steps 1 (§1, status on
+every chip) and 2 (every group chip's menu is its Sources row's); the
+rest of §2 to §4 is not. What the screens do now was
 seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections

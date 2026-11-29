@@ -175,6 +175,39 @@ test("a source is its chip, with its Sources row's menu", async ({ page }) => {
   await expect(chipMenu(page)).toHaveCount(0);
 });
 
+/// The tree's menu on a source lacked Edit settings, Rename and Remove,
+/// which need the config's text and the Sources card's editors: they open
+/// the Sources card and start there. Rename once opened its editor and lost
+/// it a moment later, when the grid measured the card it had just drawn.
+test("a source's Rename and Edit settings in the tree open the Sources card on it", async ({
+  page,
+}) => {
+  await openLibrary(page);
+  const slack = treeRow(page, "slack").locator("a.chip[data-entity='datalib:group/slack']");
+  const entry = (name: string) => chipMenu(page).locator(".chip-menu-item", { hasText: name });
+  const pick = async (name: string) => {
+    await expect(async () => {
+      await page.keyboard.press("Escape");
+      await slack.click({ button: "right" });
+      await expect(entry(name)).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    await entry(name).click();
+  };
+
+  await pick("Rename…");
+  const editor = page.locator(".sx input.editor-name");
+  await expect(editor).toBeVisible();
+  await expect(editor).toHaveValue("slack");
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+
+  await page.goto("/" + encodeURIComponent("libraryTreeView()"));
+  await expect(slack).toBeVisible();
+  await pick("Edit settings…");
+  await expect(page.getByRole("heading", { name: "Edit slack" })).toBeVisible();
+});
+
 test("a place's chip opens its own card", async ({ page }) => {
   await openLibrary(page);
   await treeRow(page, "slack").click();

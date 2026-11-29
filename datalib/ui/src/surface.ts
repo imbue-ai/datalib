@@ -6,8 +6,9 @@
 import { ref } from "vue";
 import router, { MANAGE_STACK } from "@/router";
 import { searchSource } from "@/cards/cardSources";
+import { SOURCES_CARD } from "@/cards/sourcesAsk";
 
-export const SOURCES_CARD = "sourcesView()";
+export { SOURCES_CARD };
 export const LOG_CARD = "logView()";
 export const SEARCH_CARD = "searchView()";
 
