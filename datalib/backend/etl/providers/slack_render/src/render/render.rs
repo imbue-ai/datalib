@@ -80,7 +80,8 @@ use datalib_schema::providers::Provider;
 ///     block whose address is not a web one keeps its label.
 /// v25: a bot's message is named by the name it posted under or its
 ///     bot's, not "unknown".
-pub const RENDER_VERSION: u32 = 25;
+/// v26: a DM or group DM sits under its workspace's `DMs`.
+pub const RENDER_VERSION: u32 = 26;
 
 #[derive(Debug, Default)]
 pub struct RenderSummary {
@@ -414,8 +415,9 @@ fn build_chat(
     }
 }
 
-/// The workspace, then the channel or direct message: both places a
-/// person browses, each keyed on Slack's own id.
+/// The workspace, then the channel or direct message, each keyed on
+/// Slack's own id. A DM or group DM sits under the workspace's `DMs`, so
+/// a workspace's many DMs do not bury its channels in the Library tree.
 fn containers_of(
     source_id: &str,
     root: &Message,
@@ -426,7 +428,7 @@ fn containers_of(
     let workspace = ids::workspace(source_id, &root.team_id);
     let channel = ids::channel(source_id, &root.team_id, &root.channel_id);
     let channel_kind = if is_dm { "Slack DM" } else { "Slack Channel" };
-    vec![
+    let mut containers = vec![
         DataNodeRow::new("", workspace.uuid, source_id, "Slack Workspace")
             .named(workspace_name)
             .upstream(
@@ -435,6 +437,16 @@ fn containers_of(
                 root.team_id.clone(),
             )
             .place(),
+    ];
+    if is_dm {
+        let dms = ids::dms(source_id, &root.team_id);
+        containers.push(
+            DataNodeRow::new("", dms.uuid, source_id, "Slack DMs")
+                .named(Some("DMs".to_string()))
+                .place(),
+        );
+    }
+    containers.push(
         DataNodeRow::new("", channel.uuid, source_id, channel_kind)
             .named(Some(channel_name))
             .upstream(
@@ -443,7 +455,8 @@ fn containers_of(
                 root.team_id.clone(),
             )
             .place(),
-    ]
+    );
+    containers
 }
 
 /// Each user who wrote in the thread, once, in the order they first did.
@@ -1075,6 +1088,84 @@ mod tests {
             assert_eq!(row.place_uuid.as_deref(), Some(channel.as_str()));
         }
         assert!(doc.edges.is_empty(), "{:?}", doc.edges);
+    }
+
+    /// A workspace's DMs sat beside its channels, and on a real workspace
+    /// they outnumbered them in the Library tree. Every DM and group DM now
+    /// sits under one `DMs` place in its workspace.
+    #[test]
+    fn a_dm_sits_under_its_workspaces_dms() {
+        let root = |channel: &str| Message {
+            team_id: "T1".into(),
+            channel_id: channel.into(),
+            ts: "12604000100.000100".into(),
+            thread_ts: None,
+            effective_thread_ts: "12604000100.000100".into(),
+            is_thread_root: true,
+            user_id: Some("U1".into()),
+            text: "Make it so.".into(),
+            ts_iso: None,
+            raw_json: serde_json::json!({}),
+        };
+        let mut shared = Shared {
+            workspace: Some(super::super::Workspace {
+                row_id: "T1".into(),
+                team_id: "T1".into(),
+                team_name: Some("Enterprise".into()),
+                team_url: None,
+                self_user_id: None,
+            }),
+            ..Default::default()
+        };
+        for id in ["D1", "G1"] {
+            shared.channels.insert(
+                id.into(),
+                super::super::Channel {
+                    channel_id: id.into(),
+                    is_dm: true,
+                    ..Default::default()
+                },
+            );
+        }
+        let parsed = ParsedSlack {
+            shared,
+            threads: ["D1", "G1"]
+                .map(|c| SlackThreadRenderUnit {
+                    thread_key: format!("T1#{c}#12604000100.000100"),
+                    messages: vec![root(c)],
+                    blobs: Default::default(),
+                    inputs: Inputs::default(),
+                })
+                .into(),
+        };
+        let mut docs = Vec::new();
+        render_all(&parsed, "src", &Progress::noop(), &mut |d| {
+            docs.push(d);
+            Ok(())
+        })
+        .unwrap();
+        let workspace = ids::workspace("src", "T1").uuid;
+        let dms = ids::dms("src", "T1").uuid;
+        assert_eq!(docs.len(), 2);
+        for (doc, channel) in docs.iter().zip(["D1", "G1"]) {
+            let dm = ids::channel("src", "T1", channel).uuid;
+            let tree: Vec<_> = doc
+                .data_nodes
+                .iter()
+                .take(3)
+                .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref(), n.kind.as_str()))
+                .collect();
+            assert_eq!(
+                tree,
+                [
+                    (workspace.as_str(), None, "Slack Workspace"),
+                    (dms.as_str(), Some(workspace.as_str()), "Slack DMs"),
+                    (dm.as_str(), Some(dms.as_str()), "Slack DM"),
+                ]
+            );
+            assert_eq!(doc.data_nodes[1].name.as_deref(), Some("DMs"));
+            assert!(doc.data_nodes[1].is_place);
+        }
     }
 
     /// A root opening with a ``` block was titled "```Kitchen".
