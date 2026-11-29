@@ -781,19 +781,20 @@ besides components:
   own tree as a custom element (`third-party/vscode-tree/README.md`),
   which Bazel copies beside the UI's sources as `vendor/vs-tree.js` and
   Vite loads as its own chunk when the card first draws; its colours are
-  the app's, through its `--vs-tree-*` variables. The top level is
-  *Contacts*, where the library has the contacts app, then the
-  configured sources (`GET /api/manage/rows`; a comparison's `diff`
-  group is none). Under *Contacts* is each label your contacts carry
-  (`GET /applet/datalib_contacts/labels`), and picking it or a label
-  shows `contactsView` beside the tree, held to that label
-  (`library.ts::contactsNodeOf`). Each place below a source, an account, a label, a
-  workspace, a channel, a folder, a page, a chat, is a level of
-  `GET /places/{parent}` read when it is opened
-  (`docs/user/applets.md` § "Places"); a thread or a
-  message is no place, so it is not in the tree. A source that holds no
-  places has no arrow: `GET /sources_with_places` says which hold some,
-  and "Loading…" stands in for the tree until it answers. Every row is a chip (`docs/dev/chips.md`): a source its
+  the app's, through its `--vs-tree-*` variables. Every level is one
+  answer of `GET /applet/unified_grid_and_search_index/library/children`
+  (`docs/user/applets.md` § "The Library tree"), read when it is opened;
+  what a level holds and its order are that route's, and the card only
+  draws them (`library.ts::treeNode`). The top level is *Contacts*,
+  where the library has a contacts store, then the configured sources
+  in the config's order (a comparison's `diff` group is none). Under
+  *Contacts* is each label your contacts carry, and picking it or a
+  label shows `contactsView` beside the tree, held to that label
+  (`library.ts::contactsNodeOf`). Each place below a source, an
+  account, a label, a workspace, a channel, a folder, a page, a chat, is
+  a level of places; a thread or a message is no place, so it is not in
+  the tree. A source that holds no places has no arrow, and "Loading…"
+  stands in for the tree until its top answers. Every row is a chip (`docs/dev/chips.md`): a source its
   group's, any other node its node's, drawn into the tree's own shadow
   root through its `renderLabel` and `extraCss`. Picking a node shows it
   beside the tree as a `nodeView`, drawn in a shadow root of its own as

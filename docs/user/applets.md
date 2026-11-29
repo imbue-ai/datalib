@@ -90,7 +90,8 @@ has the parameters.
 | `GET /docs` | the documents |
 | `GET /chat/{markdown_uuid}` | one document: its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
 | `GET /places/{parent}?after=&limit=` | the places directly in a place, a page at a time; `source:<id>` for those at a source's top ([below](#places)) |
-| `GET /sources_with_places` | the sources that hold places, by id: the ones a library's tree opens |
+| `GET /sources_with_places` | the sources that hold places, by id |
+| `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
 | `GET /people/unfiled` | everyone who wrote and is on no contact, most first, as a typed table; `?not_real=true` adds the senders marked not real |
@@ -126,6 +127,26 @@ language](searching.md#sorting-and-grouping) says. Each row carries:
 `query_echo` says how the query was read; `refused`, `query_echo.partial`
 and `errors` say what it could not do ([when the search says
 no](searching.md#when-the-search-says-no)).
+
+### The Library tree
+
+`GET /library/children` answers each level of the Library tree, every
+kind of node through the one route. `node` says which:
+
+- none: the top. *Contacts*, when the library has a contacts store,
+  then each source the config declares, in its order;
+- `contacts:`: the labels your contacts carry, by name;
+- `contacts:label:<label>`: nothing; a label's contacts are the contacts
+  app's to list;
+- `source:<group id>`, or a place's uuid: the places in it, as
+  `/places` lists them ([below](#places)), in the source's order and
+  then by name.
+
+The answer is `{"children": [ … ]}`, the whole level. Each child has the
+`id` to ask for to open it, its `label` and `has_children`; a place also
+its `kind` and, when it is a document, its `doc`; a label its
+`description`, how many contacts carry it; a source its `mark`. A
+`node` in any other shape is refused with a 400.
 
 ### Places
 

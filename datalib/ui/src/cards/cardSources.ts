@@ -137,7 +137,7 @@ export function searchSource(q: string): string {
 }
 
 /// What a node card shows: a place by uuid, or a source
-/// (`library.ts::sourceTop`). `name` titles it, and `doc` is the document
+/// (`source:<group id>`). `name` titles it, and `doc` is the document
 /// the place is, when it is one.
 export type NodeViewOpts = { node: string; name?: string | null; doc?: string | null };
 
