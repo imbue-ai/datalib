@@ -581,11 +581,14 @@ reads.
 One row per group, its steps and applets under a chevron. Of a group
 row:
 
-- its status is running if any child is, else waiting, else failed,
-  else queued, else stopped, else the last step's, passing over a child
-  turned off (the group reads off only when every child is) and one
-  that has never run while a sibling has (it reads never run only when
-  nothing under it has run);
+- its status is its worst child's: running if any child is, else
+  waiting, failed, not loaded, interrupted, queued, stopped, blocked,
+  can't run, never run, in that order, else the last step's. A child
+  turned off is passed over (the group reads off only when every child
+  is). So is one that has never run unless a step after it has run: an
+  Import that never ran under a render that did reads never run, while
+  an `embed` step the sync has not reached yet does not unsay the sync
+  before it (`manage/group.rs::group_status`);
 - last synced and last success are the ingest step's instants, else
   the newest child's;
 - bytes are the group directory's own measured series, never a sum

@@ -29,7 +29,7 @@ export function statusTone(key: string): Tone {
 }
 
 /// A problems chip carries a bare count; this says what it counts.
-function countOf(chip: ManageRow["problems"][number]): string {
+export function countOf(chip: ManageRow["problems"][number]): string {
   const noun = chip.kind === "error" ? "error" : "warning";
   return `${chip.text} ${noun}${chip.text === "1" ? "" : "s"}`;
 }

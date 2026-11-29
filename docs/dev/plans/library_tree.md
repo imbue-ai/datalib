@@ -1,7 +1,8 @@
 # The Library tree holds everything: Manage, folders, links, pins
 
-*Proposal (2026-11-28), revised 2026-11-29. Of it, only §"What a node
-is" is built (#2119); §1 to §4 are not. What the screens do now was
+*Proposal (2026-11-28), revised 2026-11-29. Of it, §"What a node is"
+is built (#2119) and so is §1, status on every chip; §2 to §4 are
+not. What the screens do now was
 seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections
@@ -184,9 +185,11 @@ What it takes:
   because its `embed` succeeded. The Sources card's Status column takes
   the same rule (decided 2026-11-28), so the chip and the row agree;
   `config_model.md` § "What the Manage screen and the wizard make of it"
-  changes with it. Worst means, in order: running, waiting, failed or
-  not loaded, interrupted, blocked or can't run, queued, stopped, never
-  run, then the last step's. One case keeps the rule that
+  changes with it. Worst means, in order: running, waiting, failed,
+  not loaded, interrupted, queued, stopped, blocked, can't run, never
+  run, then the last step's. Blocked comes after stopped because a step
+  blocked by a stopped or failed one before it says less than that
+  step. One case keeps the rule that
   `b54f515f3` added: a step that has never run counts as never run
   **only when a step after it, in pipeline order, has run**; otherwise
   the sync has not reached it yet and it is passed over. So a demo
