@@ -59,9 +59,9 @@ test("a row's menu offers the actions for its kind, grouped, wherever the pointe
 });
 
 /// The dashboard is the row laid out vertically: the group's section
-/// first, one per step under it, each with its row's actions — less the
-/// ones that need the config's text, which stay on the Sources card.
-test("Show sync dashboard opens the group step by step, each with its row's actions", async ({
+/// first, one per step under it. Each step's actions are its chip's menu,
+/// the row's; the row of buttons each section once had is gone.
+test("Show sync dashboard opens the group step by step, each step's chip with its row's menu", async ({
   page,
 }) => {
   await openManager(page);
@@ -73,9 +73,18 @@ test("Show sync dashboard opens the group step by step, each with its row's acti
   const section = (id: string) => page.locator(`.sd-section[data-step="${id}"]`);
   await expect(section("unified_grid_and_search_index")).toBeVisible();
   const grid = section("unified_grid_and_search_index/unified_grid_and_search_index");
-  await expect(grid.locator(".sd-btn", { hasText: "Show step log" })).toBeVisible();
-  await expect(grid.locator(".sd-btn", { hasText: "Sync now" })).toBeVisible();
-  await expect(page.locator(".sd-btn", { hasText: "Edit settings…" })).toHaveCount(0);
+  await expect(grid.getByRole("navigation")).toHaveCount(0);
+  const chip = grid.locator(
+    'a.chip[data-entity="datalib:step/unified_grid_and_search_index/unified_grid_and_search_index"]',
+  );
+  const items = page.locator(".chip-menu .chip-menu-item");
+  await expect(async () => {
+    await page.keyboard.press("Escape");
+    await chip.click({ button: "right" });
+    await expect(items.filter({ hasText: "Sync now" })).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await expect(items.filter({ hasText: "Show step log" })).toBeVisible();
+  await page.keyboard.press("Escape");
 });
 
 /// The same card, from the row's own button rather than its menu.
