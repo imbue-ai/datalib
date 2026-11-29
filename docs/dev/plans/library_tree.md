@@ -2,8 +2,9 @@
 
 *Proposal (2026-11-28), revised 2026-11-29. Of it, §"What a node is"
 is built (#2119), and so are order-of-work steps 1 (§1, status on
-every chip) and 2 (every group chip's menu is its Sources row's); the
-rest of §2 to §4 is not. What the screens do now was
+every chip), 2 (every group chip's menu is its Sources row's) and 3
+(one route answers every level of the tree, for the kinds of node the
+tree has now); the rest of §2 to §4 is not. What the screens do now was
 seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections
@@ -457,7 +458,13 @@ Each step is one PR and is useful alone.
 3. **One route for a node's children**, for every kind (an applet, a
    label, a source and its steps, a place, Manage), replacing the four
    reads the card puts together. Folders need it: an arranged entry and
-   a generated one sit in the same level.
+   a generated one sit in the same level. Built for the kinds the tree
+   has now (the top, Contacts, a label, a source's top, a place):
+   `GET /applet/unified_grid_and_search_index/library/children`
+   (`applets/src/unified_grid_and_search_index/library.rs`), which reads
+   the config, the contacts store and the index, and the tree shows what
+   it did before. A source's steps, the areas and Manage are added to it
+   in step 4; a chip's status is still the chip's own to ask for.
 4. **The Manage area** (§2), its pane the Sources table; the Sources
    pin moves to it.
 5. **Folders and links** (§3): the store, its routes, *Home*, the

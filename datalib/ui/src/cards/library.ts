@@ -1,12 +1,11 @@
 // The Library card's decisions, apart from what draws them: what a level
 // of the tree holds, how it is ordered, what a node opens and what its card
 // searches (cards/LibraryCard.ce.vue, cards/libs/nodeView.ts).
-import type { ManageRow, Place } from "@/api";
+import type { LibraryChild } from "@/api";
 import { filterToken } from "@/grid/query";
 import { isUuid } from "@/uri";
 import { nodeSource, type NodeViewOpts } from "./cardSources";
 import { uriFromEntity } from "./chipLinks";
-import type { LabelCount } from "./contacts";
 
 /// A group id, as the config loader takes one: path segments of the
 /// portable filename characters, none of them `.` or `..`.
@@ -20,11 +19,6 @@ export function isNodeId(node: unknown): node is string {
   if (typeof node !== "string") return false;
   const group = node.startsWith("source:") ? node.slice("source:".length) : null;
   return group === null ? isUuid(node) : GROUP_ID.test(group);
-}
-
-/// What a source holds at its top, as `/places` names it.
-export function sourceTop(groupId: string): string {
-  return `source:${groupId}`;
 }
 
 /// One node of the tree, as `<vs-tree>` draws it.
@@ -44,52 +38,26 @@ export type TreeNode = {
   mark?: string;
 };
 
-/// The library's top: each configured source, in the config's order, as a
-/// node whose children are the places it holds at its top, opening only
-/// where `holdsPlaces` says it holds some. A source is drawn as its
-/// group's chip, led by the mark its Manage row leads with. A group with no type
-/// is not a source (the index's own group), nor is a comparison of two of
-/// a source's commits (a `diff` group): neither holds places.
-export function sourceNodes(
-  rows: ManageRow[],
-  holdsPlaces: (id: string) => boolean = () => true,
-): TreeNode[] {
-  return rows
-    .filter((r) => r.kind === "group" && r.type !== null && r.type.id !== "diff")
-    .map((r) => {
-      const mark = r.name.icon ?? r.type?.icon;
-      return {
-        id: sourceTop(r.id),
-        label: r.name.label,
-        ...(mark ? { mark } : {}),
-        hasChildren: holdsPlaces(sourceTop(r.id)),
-      };
-    });
+/// A node as the tree route answers it, as `<vs-tree>` draws it. What each
+/// level holds and its order are the route's (`library.rs` in the
+/// `unified_grid_and_search_index` applet).
+export function treeNode(c: LibraryChild): TreeNode {
+  return {
+    id: c.id,
+    label: c.label,
+    hasChildren: c.has_children,
+    ...(c.kind ? { kind: c.kind } : {}),
+    ...(c.description ? { description: c.description } : {}),
+    ...(c.doc ? { doc: c.doc } : {}),
+    ...(c.mark ? { mark: c.mark } : {}),
+  };
 }
 
-/// Your contacts' place in the tree, ahead of the sources: a node whose
-/// children are the labels your contacts carry, as an address book's
-/// groups are its children. Picking it lists your contacts beside the
-/// tree; picking a label, those that carry it.
+/// Your contacts' place in the tree, ahead of the sources: its labels are
+/// its children, as an address book's groups are. Picking it lists your
+/// contacts beside the tree; picking a label, those that carry it.
 export const CONTACTS_NODE = "contacts:";
 const LABEL_NODE = "contacts:label:";
-
-export function contactsNode(labels: number): TreeNode {
-  return { id: CONTACTS_NODE, label: "Contacts", hasChildren: labels > 0 };
-}
-
-/// The labels under Contacts, by name, each saying how many carry it.
-export function labelNodes(labels: LabelCount[]): TreeNode[] {
-  return [...labels]
-    .sort((a, b) => a.label.localeCompare(b.label))
-    .map((l) => ({
-      id: `${LABEL_NODE}${l.label}`,
-      label: l.label,
-      kind: "Label",
-      description: `${l.contacts}`,
-      hasChildren: false,
-    }));
-}
 
 /// What a node of your contacts lists: every contact (`label: null`), or
 /// those carrying one label. Null for a node of a source.
@@ -134,29 +102,6 @@ export const TREE_PICKS = {
   doubleClickOnChip: "card",
   doubleClickElsewhere: "pane",
 } as const satisfies Record<string, "pane" | "card">;
-
-/// A level of places, as `/places` listed it: in the
-/// source's own order, and by name where the source gives none (a
-/// mailbox's labels, a workspace's channels).
-export function placeNodes(places: Place[]): TreeNode[] {
-  return [...places]
-    .sort(
-      (a, b) => a.sort_key.localeCompare(b.sort_key) || placeLabel(a).localeCompare(placeLabel(b)),
-    )
-    .map((p) => ({
-      id: p.uuid,
-      label: placeLabel(p),
-      kind: p.kind,
-      hasChildren: p.places_below,
-      ...(p.markdown_uuid ? { doc: p.markdown_uuid } : {}),
-    }));
-}
-
-/// What a place is called: its name, else the start of its text, else
-/// its kind.
-export function placeLabel(p: Place): string {
-  return p.name?.trim() || p.preview?.trim().split("\n")[0] || p.kind;
-}
 
 /// The card a node of the tree opens.
 export function nodeCardSource(node: TreeNode): string {

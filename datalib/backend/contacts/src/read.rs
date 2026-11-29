@@ -11,7 +11,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw;
 
-use crate::{search_in, store_path, ContactSummary};
+use crate::{label_counts_in, search_in, store_path, ContactSummary, LabelCount};
 use datalib_sql::sql;
 
 pub struct ContactsReader {
@@ -171,6 +171,12 @@ impl ContactsReader {
                 .filter(|s| !s.starts_with(crate::contact_subject("").as_str()))
                 .collect(),
         })
+    }
+
+    /// Every label a listed contact carries, and how many carry it, as the
+    /// contacts app counts them ([`crate::Store::label_counts`]).
+    pub async fn label_counts(&self) -> Result<Vec<LabelCount>> {
+        label_counts_in(self.reader.pool()).await
     }
 
     /// Contacts whose name contains `q`, as the store's own search.

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // `libraryTreeView()`: the library as VS Code's tree (`<vs-tree>`,
-// third-party/vscode-tree) — its sources, then their places, a level at a
-// time, each drawn as its chip — and, beside it, the node picked there as
+// third-party/vscode-tree) — your contacts, its sources, then their
+// places, a level at a time, each level one answer of the tree route
+// (`…/library/children`) and each node drawn as its chip — and, beside it, the node picked there as
 // a node card (`nodeView`: the search list held to it), drawn in a shadow
 // root of its own the way the Search card draws its preview. A chip's double-click and right-click are a chip's everywhere
 // (docs/dev/chips.md § Clicks). What is open in the tree, and the node
@@ -11,7 +12,6 @@ import type { VsTree, VsTreeNode, VsTreeViewState } from "vs-tree";
 import { useApi } from "@/cards/cardApi";
 import type { CardCtx, Teardown } from "./types";
 import { contactsSource, nodeSource, type NodeViewOpts } from "./cardSources";
-import { labelCounts } from "./contacts";
 import { contactsView } from "./libs/contactsView";
 import { nodeView } from "./libs/nodeView";
 import ChipMenu from "./ChipMenu.ce.vue";
@@ -29,16 +29,11 @@ import {
 import { entities, entityCell } from "./entities";
 import { nodeCell } from "./nodeChip";
 import {
-  CONTACTS_NODE,
   TREE_PICKS,
-  contactsNode,
   contactsNodeOf,
-  labelNodes,
   nodeOpts,
-  placeNodes,
-  sourceNodes,
-  sourceTop,
   treeChip,
+  treeNode,
   type TreeChip,
   type TreeNode,
 } from "./library";
@@ -67,33 +62,11 @@ const failed = ref<string | null>(null);
 const loading = ref(true);
 let tree: VsTree | null = null;
 
-/// A level of places, every page of it: a level is a few dozen places, a
-/// few thousand at the most (a drive's folders).
-async function placesUnder(parent: string): Promise<TreeNode[]> {
-  const places = [];
-  let after: string | undefined;
-  do {
-    const page = await api.fetchPlaces(parent, { limit: 1000, after });
-    places.push(...page.places);
-    after = page.after ?? undefined;
-  } while (after);
-  return placeNodes(places);
-}
-
 const dataSource = {
   async getChildren(node: VsTreeNode | null): Promise<VsTreeNode[]> {
-    if (node?.id === CONTACTS_NODE) return labelNodes(await labelCounts());
-    if (node !== null) return placesUnder(node.id);
+    if (node !== null) return (await api.fetchLibraryChildren(node.id)).map(treeNode);
     try {
-      const [{ rows }, held, labels] = await Promise.all([
-        api.fetchManageRows(),
-        api.fetchSourcesWithPlaces(),
-        // A library with no contacts app has no Contacts in its tree.
-        labelCounts().catch(() => null),
-      ]);
-      const opens = new Set(held.map(sourceTop));
-      const contacts = labels === null ? [] : [contactsNode(labels.length)];
-      return [...contacts, ...sourceNodes(rows, (id) => opens.has(id))];
+      return (await api.fetchLibraryChildren(null)).map(treeNode);
     } catch (e) {
       failed.value = `The library could not be read: ${(e as Error).message}`;
       return [];

@@ -26,7 +26,8 @@ test("the tree says it is loading until its sources answer, and why when they ca
 }) => {
   let release = () => {};
   const released = new Promise<void>((resolve) => (release = resolve));
-  const top = "**/applet/unified_grid_and_search_index/sources_with_places";
+  // The top alone: a level below is asked for with `?node=`.
+  const top = "**/applet/unified_grid_and_search_index/library/children";
   let asked = 0;
   await page.route(top, async (route) => {
     asked++;

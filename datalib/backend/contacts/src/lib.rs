@@ -836,45 +836,20 @@ impl Store {
     /// said Yes to, in, but `REAL`, which is about whether they are spam.
     /// What the contacts list's *Labels* and the Library tree's labels read.
     pub async fn contact_labels(&self) -> Result<BTreeMap<String, Vec<String>>> {
-        let rows: Vec<(String, String)> = sql!(
-            "contacts_app.list_contact_labels",
-            "SELECT substr(subject, length('contact:') + 1), label FROM labels \
-              WHERE subject LIKE 'contact:%' AND applies = 1 AND label <> ? \
-                AND (decided_how = 'manual' OR reviewed_at_utc IS NOT NULL) \
-              ORDER BY 1, 2"
-        )
-        .query_as()
-        .bind(REAL)
-        .fetch_all(&self.pool)
-        .await
-        .context("list the contacts' labels")?;
-        let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (id, label) in rows {
-            out.entry(id).or_default().push(label);
-        }
-        Ok(out)
+        contact_labels_in(&self.pool).await
+    }
+
+    /// Every label a listed contact carries, by label, and how many carry
+    /// it: the Library tree's labels, and the contacts app's `/labels`.
+    pub async fn label_counts(&self) -> Result<Vec<LabelCount>> {
+        label_counts_in(&self.pool).await
     }
 
     /// Every contact, by name, as [`Store::contact`] answers each: what the
     /// contacts app's own table lists. Merged-away contacts are left out.
     /// Four reads, whatever the count.
     pub async fn list(&self) -> Result<Vec<NormalizedContact>> {
-        let rows = sql!(
-            "contacts_app.list_unmerged_contacts",
-            "SELECT contact_id, name, note, created_at_utc, updated_at_utc \
-               FROM contacts c WHERE merged_into IS NULL AND NOT (agent IS NOT NULL \
-                AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
-                             WHERE h.contact_id = c.contact_id \
-                               AND h.linked_how = 'agent' AND h.reviewed_at_utc IS NULL) \
-                AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
-                                 WHERE h.contact_id = c.contact_id \
-                                   AND (h.linked_how = 'manual' OR h.reviewed_at_utc IS NOT NULL))) \
-              ORDER BY name COLLATE NOCASE, contact_id"
-        )
-        .query()
-        .fetch_all(&self.pool)
-        .await
-        .context("list contacts")?;
+        let rows = listed_rows_in(&self.pool).await?;
         let mut links: HashMap<String, Vec<ContactHandle>> = HashMap::new();
         for h in sql!(
             "contacts_app.list_all_handles",
@@ -1684,6 +1659,77 @@ async fn insert_handle(
     .await
     .context("link a handle")?;
     Ok(())
+}
+
+/// Each contact's labels, by its id ([`Store::contact_labels`]).
+async fn contact_labels_in(pool: &SqlitePool) -> Result<BTreeMap<String, Vec<String>>> {
+    let rows: Vec<(String, String)> = sql!(
+        "contacts_app.list_contact_labels",
+        "SELECT substr(subject, length('contact:') + 1), label FROM labels \
+          WHERE subject LIKE 'contact:%' AND applies = 1 AND label <> ? \
+            AND (decided_how = 'manual' OR reviewed_at_utc IS NOT NULL) \
+          ORDER BY 1, 2"
+    )
+    .query_as()
+    .bind(REAL)
+    .fetch_all(pool)
+    .await
+    .context("list the contacts' labels")?;
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, label) in rows {
+        out.entry(id).or_default().push(label);
+    }
+    Ok(out)
+}
+
+/// The contacts the contacts app lists, by name: every one not merged
+/// away and not an agent's suggestion nobody has said Yes to.
+async fn listed_rows_in(pool: &SqlitePool) -> Result<Vec<sqlx::sqlite::SqliteRow>> {
+    let rows = sql!(
+        "contacts_app.list_unmerged_contacts",
+        "SELECT contact_id, name, note, created_at_utc, updated_at_utc \
+           FROM contacts c WHERE merged_into IS NULL AND NOT (agent IS NOT NULL \
+            AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
+                         WHERE h.contact_id = c.contact_id \
+                           AND h.linked_how = 'agent' AND h.reviewed_at_utc IS NULL) \
+            AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
+                             WHERE h.contact_id = c.contact_id \
+                               AND (h.linked_how = 'manual' OR h.reviewed_at_utc IS NOT NULL))) \
+          ORDER BY name COLLATE NOCASE, contact_id"
+    )
+    .query()
+    .fetch_all(pool)
+    .await
+    .context("list contacts")?;
+    Ok(rows)
+}
+
+/// [`Store::label_counts`], over any open of the store.
+pub async fn label_counts_in(pool: &SqlitePool) -> Result<Vec<LabelCount>> {
+    let listed: BTreeSet<String> = listed_rows_in(pool)
+        .await?
+        .iter()
+        .map(|r| r.get::<String, _>("contact_id"))
+        .collect();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for (id, labels) in contact_labels_in(pool).await? {
+        if listed.contains(&id) {
+            for label in labels {
+                *counts.entry(label).or_default() += 1;
+            }
+        }
+    }
+    Ok(counts
+        .into_iter()
+        .map(|(label, contacts)| LabelCount { label, contacts })
+        .collect())
+}
+
+/// A label, and how many listed contacts carry it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LabelCount {
+    pub label: String,
+    pub contacts: usize,
 }
 
 #[cfg(test)]
