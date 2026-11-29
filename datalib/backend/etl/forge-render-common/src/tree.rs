@@ -1,7 +1,9 @@
 //! Where a change request's rows sit in the grid's tree: its repository
 //! or project is a **place**, and the change request is **read together**
 //! (`docs/dev/grid_rows.md` §"`parent_uuid`, `sort_key`, `read_uuid`,
-//! `place_uuid`: where a row sits"). Its own row is the description, so the
+//! `place_uuid`: where a row sits"). The repository or project is emitted
+//! once, and the document carries only the change request's own node.
+//! Its own row is the description, so the
 //! document's row is the container's, as a Notion page's is. Its
 //! comments sit inside it, and a reply is an edge to what it answers.
 //! No account, as on the rows: the login that fetched a change request
@@ -12,7 +14,7 @@ use std::collections::HashMap;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::edges::{EdgeKind, EdgeRow};
 
-use crate::{ChangeRequest, Comment, ForgeProfile};
+use crate::{ChangeRequest, Comment, Container, ForgeProfile};
 
 pub(crate) struct Tree {
     pub data_nodes: Vec<DataNodeRow>,
@@ -24,15 +26,10 @@ pub(crate) struct Tree {
 
 pub(crate) fn of(profile: &ForgeProfile, cr: &ChangeRequest, stanza: &str) -> Tree {
     let md = &cr.uuid;
-    let mut data_nodes = Vec::with_capacity(2);
+    let mut data_nodes = Vec::with_capacity(1);
     let mut at = Lineage::top();
     if let Some(c) = &cr.container_node {
-        let node = DataNodeRow::new(md, &c.uuid, stanza, c.kind)
-            .named(Some(cr.container.clone()))
-            .upstream(c.entity_kind, c.upstream_id.clone(), None)
-            .place();
-        at = at.below(&node);
-        data_nodes.push(node);
+        at = at.below(&container(c, &cr.container, stanza));
     }
     let own = DataNodeRow::new(md, md, stanza, profile.doc_kind)
         .named(Some(cr.title.clone()))
@@ -50,6 +47,16 @@ pub(crate) fn of(profile: &ForgeProfile, cr: &ChangeRequest, stanza: &str) -> Tr
         change_request: at,
         inside,
     }
+}
+
+/// A repository or project, a place. It owns itself: each is emitted once
+/// ([`crate::containers`]), and a change request only says it sits there.
+pub(crate) fn container(c: &Container, name: &str, stanza: &str) -> DataNodeRow {
+    DataNodeRow::new("", &c.uuid, stanza, c.kind)
+        .named(Some(name.to_string()))
+        .upstream(c.entity_kind, c.upstream_id.clone(), None)
+        .place()
+        .owning_itself()
 }
 
 /// An edge from each comment to the one it replies to, when that one is

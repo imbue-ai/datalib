@@ -70,13 +70,17 @@ use datalib_schema::providers::Provider;
 /// v15: a conversation in a project sits in the project.
 /// v16: text written before a message's last tool call or thought is an
 ///     item of its own, where it was written, not joined to the answer.
-pub const RENDER_VERSION: u32 = 16;
+/// v17: a conversation carries no copy of its project: a stored one's
+///     page owns its node, and one with no page is emitted once.
+pub const RENDER_VERSION: u32 = 17;
+
+pub const SOURCE_LABEL: &str = "Claude";
 
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Claude,
-        source_label: "Claude".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
         chat_kind: "Chat".to_string(),
         // Per-item kind is always set via `kind_label`; nominal fallback.
         message_kind: "LLM Response".to_string(),
@@ -98,7 +102,7 @@ fn project_profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Claude,
-        source_label: "Claude".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
         chat_kind: "Project".to_string(),
         message_kind: "Project Knowledge".to_string(),
         // Projects have no reactions; chat-common needs the field set.
@@ -538,8 +542,9 @@ fn source_url(raw: &Value, id: &str) -> String {
 }
 
 /// The project a conversation is in: the same node as the project's own
-/// page, which chat-common makes read together and a place, so every
-/// document that names it says the same of it.
+/// page, which chat-common makes read together and a place. It owns
+/// itself: a stored project is its page's, and one the store holds no row
+/// of is emitted once ([`containers`]).
 fn project_node(source_id: &str, project_uuid: &str, name: Option<String>) -> DataNodeRow {
     let id = ids::project(source_id, project_uuid);
     DataNodeRow::new("", id.uuid, source_id, project_profile().chat_kind)
@@ -547,6 +552,23 @@ fn project_node(source_id: &str, project_uuid: &str, name: Option<String>) -> Da
         .upstream(id.entity_kind, id.natural_key, None)
         .read_together()
         .place()
+        .owning_itself()
+}
+
+/// The render unit the projects with no page are emitted under: which
+/// projects conversations are in, less the ones the store holds.
+pub const CONTAINERS_RENDER_UNIT: &str = "projects with no page";
+pub const CONTAINERS_READ: &[&str] = &["conversations", "projects"];
+
+/// Each project a stored conversation is in that the store holds no row
+/// of, so no page, once. Its name is on the project's row, so it has none.
+pub fn containers(parsed: &ParsedExport, source_id: &str) -> Vec<DataNodeRow> {
+    parsed
+        .conversation_projects
+        .iter()
+        .filter(|p| !parsed.stored_projects.contains(*p))
+        .map(|p| project_node(source_id, p, None))
+        .collect()
 }
 
 fn build_project_page(
@@ -1540,7 +1562,12 @@ mod tree_tests {
                 inputs: Inputs::default(),
             }],
             project_name_by_uuid: [("p1".to_string(), "Holodeck".to_string())].into(),
-            conversations: vec![conversation("c1", Some("p1")), conversation("c2", None)],
+            stored_projects: ["p1".to_string()].into(),
+            conversations: vec![
+                conversation("c1", Some("p1")),
+                conversation("c2", None),
+                conversation("c3", Some("p2")),
+            ],
             ..Default::default()
         };
         let mut docs = Vec::new();
@@ -1566,24 +1593,43 @@ mod tree_tests {
         };
         assert_eq!(roles(page_node), (None, true, true));
 
+        // The page owns the project's node; a conversation in it only
+        // points there.
         let in_project = doc(&ids::conversation("cl", "c1").uuid);
-        let [above, chat] = in_project.data_nodes.as_slice() else {
+        let [chat] = in_project.data_nodes.as_slice() else {
             panic!("{:?}", in_project.data_nodes)
         };
-        assert_eq!(above.uuid, project);
-        assert_eq!(roles(above), roles(page_node));
+        assert_eq!(roles(chat), (Some(project.clone()), true, false));
+
+        // A project the store holds no row of has no page: the conversation
+        // only points at it, and it is emitted once, with no name.
+        let in_unstored = doc(&ids::conversation("cl", "c3").uuid);
+        let unstored = ids::project("cl", "p2").uuid;
+        let [chat] = in_unstored.data_nodes.as_slice() else {
+            panic!("{:?}", in_unstored.data_nodes)
+        };
+        assert_eq!(roles(chat), (Some(unstored.clone()), true, false));
+        let parsed = ParsedExport {
+            conversation_projects: vec!["p1".into(), "p2".into()],
+            ..parsed
+        };
+        let [above] = containers(&parsed, "cl")
+            .try_into()
+            .unwrap_or_else(|n| panic!("{n:?}"));
+        assert_eq!(above.uuid, unstored);
+        assert_eq!(roles(&above), roles(page_node));
+        assert!(above.owns_itself());
         assert_eq!(
             (above.kind.as_str(), above.name.as_deref()),
-            (page_node.kind.as_str(), Some("Holodeck"))
+            (page_node.kind.as_str(), None)
         );
         assert_eq!(
             (
                 above.upstream_entity_kind.as_deref(),
                 above.upstream_id.as_deref()
             ),
-            (page_node.upstream_entity_kind.as_deref(), Some("p1"))
+            (page_node.upstream_entity_kind.as_deref(), Some("p2"))
         );
-        assert_eq!(roles(chat), (Some(project.clone()), true, false));
 
         let alone = doc(&ids::conversation("cl", "c2").uuid);
         let [chat] = alone.data_nodes.as_slice() else {

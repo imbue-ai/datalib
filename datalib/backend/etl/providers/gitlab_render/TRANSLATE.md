@@ -22,7 +22,8 @@ GitLab `ForgeProfile` (`src/render/mod.rs`). What differs:
 - **Rows**: the MR's own row is `kind = "GitLab MR"`; a note's is
   `"GitLab Discussion Note"` or `"GitLab Inline Note"`.
 - **The project** is the place, keyed by the MR's `project_id`, which a
-  rename or a move keeps. A note after a discussion's first is a
+  rename or a move keeps, emitted once for every project a stored MR is
+  in (render unit `repositories`). A note after a discussion's first is a
   `ReplyTo` edge to that first note.
 
 ## Tests

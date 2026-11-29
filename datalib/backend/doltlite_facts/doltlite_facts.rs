@@ -1782,6 +1782,59 @@ mod plans {
         );
     }
 
+    /// The distinct values of a field in a JSONB payload, listed through
+    /// an expression index made after the rows were written, by a seek past
+    /// the value before: every step reads the index alone, never a
+    /// payload. How ChatGPT's and Claude's renders list the projects their
+    /// conversations are in.
+    #[tokio::test]
+    async fn an_expression_index_lists_a_payload_fields_values_by_seeks() {
+        let s = Store::new();
+        let mut w = s.rw().await;
+        ok(&mut w, "CREATE TABLE c (id TEXT PRIMARY KEY, payload BLOB)").await;
+        ok(
+            &mut w,
+            "INSERT INTO c VALUES \
+             ('c1', jsonb('{\"g\": \"g-p-engineering\", \"mapping\": {\"m\": \"long\"}}')), \
+             ('c2', jsonb('{\"g\": \"g-p-engineering\"}')), \
+             ('c3', jsonb('{\"g\": null}')), \
+             ('c4', jsonb('{}')), \
+             ('c5', jsonb('{\"g\": \"g-p-bridge\"}'))",
+        )
+        .await;
+        commit(&mut w, "rows").await;
+        ok(
+            &mut w,
+            "CREATE INDEX c_by_g ON c (json_extract(payload, '$.g'))",
+        )
+        .await;
+        commit(&mut w, "index").await;
+        const SEEKS: &str = "WITH RECURSIVE v(g) AS ( \
+               SELECT min(json_extract(payload, '$.g')) FROM c INDEXED BY c_by_g \
+               UNION ALL \
+               SELECT (SELECT min(json_extract(payload, '$.g')) FROM c INDEXED BY c_by_g \
+                        WHERE json_extract(payload, '$.g') > v.g) \
+                 FROM v WHERE v.g IS NOT NULL) \
+             SELECT g FROM v WHERE g IS NOT NULL";
+        assert_eq!(
+            texts(&mut w, SEEKS).await,
+            vec!["g-p-bridge", "g-p-engineering"]
+        );
+        let p = plan(&mut w, SEEKS).await;
+        let reads_of_c: Vec<&str> = p
+            .split(" | ")
+            .filter(|step| step.starts_with("SCAN c") || step.starts_with("SEARCH c"))
+            .collect();
+        assert_eq!(
+            reads_of_c,
+            [
+                "SEARCH c USING COVERING INDEX c_by_g",
+                "SEARCH c USING COVERING INDEX c_by_g (<expr>>?)"
+            ],
+            "the first value and each seek past one read the index alone: {p}"
+        );
+    }
+
     #[tokio::test]
     async fn dbstat_is_not_supported() {
         let (s, _) = store_with_rows().await;

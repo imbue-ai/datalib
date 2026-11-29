@@ -30,9 +30,11 @@ use crate::store::{flag, str_of, uid_of, Store};
 ///     names no one's clock (`Z`).
 /// v3: a task, a description or a comment is markdown as written, HTML
 ///     included.
-pub const RENDER_VERSION: u32 = 3;
+/// v4: a project carries its own node alone; the projects above it are
+///     their own documents.
+pub const RENDER_VERSION: u32 = 4;
 
-const SOURCE_LABEL: &str = "Todoist";
+pub const SOURCE_LABEL: &str = "Todoist";
 const KIND_PROJECT: &str = "Todoist Project";
 const KIND_TASK: &str = "Todoist Task";
 const KIND_COMMENT: &str = "Todoist Comment";
@@ -398,52 +400,105 @@ pub fn build(
     }
 }
 
-/// The projects above this one, then this one: each read together and a
-/// place, as each is its own document. Returns where the project's own
-/// row sits and where what is in it sits.
+/// A project: read together and a place. It owns itself, whether as its
+/// own document or, for one no document is rendered for, emitted once
+/// ([`containers`]); a project below it only says it sits there.
+fn project_node(
+    source_id: &str,
+    id: &str,
+    name: Option<String>,
+    account: Option<String>,
+) -> DataNodeRow {
+    DataNodeRow::new(
+        "",
+        ids::project(source_id, id).uuid,
+        source_id,
+        KIND_PROJECT,
+    )
+    .named(name)
+    .upstream(ids::KIND_PROJECT, id, account)
+    .read_together()
+    .place()
+    .owning_itself()
+}
+
+/// The projects above `project_id`, top first, by id and name; a loop in
+/// the parents stops where it comes round again.
+fn ancestors<'s>(store: &'s Store, project_id: &str) -> Vec<(&'s str, Option<&'s str>)> {
+    let mut chain = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::from([project_id]);
+    let mut next = store
+        .projects
+        .get(project_id)
+        .and_then(|p| str_of(p, "parent_id"));
+    while let Some(id) = next.filter(|id| seen.insert(id)) {
+        let parent = store.projects.get(id);
+        chain.push((id, parent.and_then(|p| str_of(p, "name"))));
+        next = parent.and_then(|p| str_of(p, "parent_id"));
+    }
+    chain.reverse();
+    chain
+}
+
+/// Where a project sits: under the projects above it.
+fn lineage_of(source_id: &str, chain: &[(&str, Option<&str>)]) -> Lineage {
+    let mut at = Lineage::top();
+    for (id, name) in chain {
+        at = at.below(&project_node(source_id, id, name.map(String::from), None));
+    }
+    at
+}
+
+/// This project's own node, under the projects above it. Returns where
+/// the project's own row sits and where what is in it sits.
 fn project_nodes(
     facts: &ProjectFacts,
     store: &Store,
     inputs: &Inputs,
 ) -> (Vec<DataNodeRow>, Lineage, Lineage) {
-    let md = &facts.id.uuid;
-    let node = |id: &str, name: Option<String>| {
-        DataNodeRow::new(
-            md,
-            ids::project(&facts.source_id, id).uuid,
-            &facts.source_id,
-            KIND_PROJECT,
-        )
-        .named(name)
-        .upstream(ids::KIND_PROJECT, id, facts.account.clone())
-        .read_together()
-        .place()
-    };
-    let mut chain: Vec<DataNodeRow> = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::from([facts.project_id.as_str()]);
-    let mut next = store
-        .projects
-        .get(&facts.project_id)
-        .and_then(|p| str_of(p, "parent_id"));
-    while let Some(id) = next.filter(|id| seen.insert(id)) {
+    let chain = ancestors(store, &facts.project_id);
+    for (id, _) in &chain {
         inputs.read("projects", id);
-        let parent = store.projects.get(id);
-        chain.push(node(
-            id,
-            parent.and_then(|p| str_of(p, "name")).map(String::from),
-        ));
-        next = parent.and_then(|p| str_of(p, "parent_id"));
     }
-    chain.reverse();
-    let mut at = Lineage::top();
-    for n in &mut chain {
-        *n = n.clone().under(&at);
-        at = at.below(n);
-    }
-    let own = node(&facts.project_id, Some(facts.name.clone())).under(&at);
+    let at = lineage_of(&facts.source_id, &chain);
+    let own = project_node(
+        &facts.source_id,
+        &facts.project_id,
+        Some(facts.name.clone()),
+        facts.account.clone(),
+    )
+    .under(&at);
     let inside = at.below(&own);
-    chain.push(own);
-    (chain, at, inside)
+    (vec![own], at, inside)
+}
+
+/// The render unit the projects no document is rendered for are emitted
+/// under.
+pub const CONTAINERS_RENDER_UNIT: &str = "projects above a project";
+pub const CONTAINERS_READ: &[&str] = &["projects", "items", "completed"];
+
+/// Each project above a rendered one that is no document of its own,
+/// once: one Todoist deleted, or one the store holds no row of. Every
+/// other project is its own document, and owns its node there.
+pub fn containers(store: &Store, source_id: &str) -> Vec<DataNodeRow> {
+    let documents: HashSet<String> = store
+        .project_ids()
+        .into_iter()
+        .filter(|p| !store.projects.get(p).is_some_and(|p| flag(p, "is_deleted")))
+        .collect();
+    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
+    for project in &documents {
+        let chain = ancestors(store, project);
+        for (i, (id, name)) in chain.iter().enumerate() {
+            if documents.contains(*id) {
+                continue;
+            }
+            let node = project_node(source_id, id, name.map(String::from), None)
+                .under(&lineage_of(source_id, &chain[..i]));
+            out.insert(node.uuid.clone(), node);
+        }
+    }
+    out.into_values().collect()
 }
 
 /// Upstream's order among siblings as a key that sorts as text: a

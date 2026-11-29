@@ -10,7 +10,7 @@ pub mod rrule;
 pub mod types;
 pub mod when;
 
-pub use render::{render_all, CalendarRenderProfile, RenderSummary};
+pub use render::{calendar_node, render_all, CalendarRenderProfile, RenderSummary};
 pub use types::{
     Attendee, EventLink, EventShape, GuestAnswers, NormalizedEvent, OccurrenceRef, Person,
     QuestionAnswer, SeriesRef,

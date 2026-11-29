@@ -9,8 +9,9 @@ use datalib_etl::processor::PlanContext;
 use datalib_etl_calendar::ingest;
 use datalib_etl_calendar_config::CalendarRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
+use datalib_schema::providers::Provider;
 
 pub fn plan_render(
     ctx: PlanContext,
@@ -56,6 +57,16 @@ impl SourceRender for CalendarRender {
             &mut on_doc,
         )
         .context("calendar render_all")?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: render::CONTAINERS_RENDER_UNIT,
+                reads: render::CONTAINERS_READ,
+                provider: Provider::Calendar,
+                source_label: render::source_label(parsed.account.as_ref()),
+                render_version: self.render_version(),
+            },
+            || Ok(rendered.calendars.clone()),
+        )?;
         for key in &rendered.gone {
             ctx.exclude_render_unit(key)?;
         }

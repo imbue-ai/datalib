@@ -26,6 +26,7 @@ use sqlx::SqlitePool;
 
 use datalib_etl_codex::ingest::db_path_for;
 use datalib_etl_codex::ingest::parse::is_typed_message;
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
@@ -44,13 +45,14 @@ use datalib_sql::sql;
 /// v7: a prompt, a reply or a harness message is markdown as written
 ///     again, HTML included.
 /// v8: a thread sits in its project, and a sub-agent's in its parent thread.
-pub const RENDER_VERSION: u32 = 8;
+/// v9: the project is emitted once, not copied into every thread.
+pub const RENDER_VERSION: u32 = 9;
 
 /// Who the harness's own rows are by: its notes, a tool's result. A tool's
 /// name is not a person, and `from:` must not find it as one.
 const HARNESS: &str = "Codex";
 
-fn profile() -> RenderProfile {
+pub fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Codex,
@@ -142,6 +144,15 @@ impl SessionRender for Codex<'_> {
         })
     }
 
+    fn containers_of(
+        &self,
+        _id: &str,
+        meta: &Value,
+        titles: &HashMap<String, String>,
+    ) -> Vec<DataNodeRow> {
+        containers_of(self.source_id, meta, parent_title(meta, titles))
+    }
+
     fn build_chats(
         &self,
         page: &[(String, Value)],
@@ -177,8 +188,7 @@ fn build_chats(
     for (tid, meta) in transcripts {
         let mut rows = by_thread.remove(tid.as_str()).unwrap_or_default();
         rows.sort_by_key(|r| r.2);
-        let parent_title =
-            str_of(meta, "parent_thread_id").and_then(|p| titles.get(p).map(String::as_str));
+        let parent_title = parent_title(meta, titles);
         chats.push(build_chat(
             source_id,
             tid,
@@ -189,6 +199,27 @@ fn build_chats(
         ));
     }
     chats
+}
+
+/// The project a thread ran in, then for a sub-agent's the thread it was
+/// spawned from, top first.
+fn containers_of(source_id: &str, meta: &Value, parent_title: Option<&str>) -> Vec<DataNodeRow> {
+    let project = str_of(meta, "cwd")
+        .map(|cwd| project_node(source_id, PROJECT_KIND, ids::project(source_id, cwd)));
+    let parent = str_of(meta, "parent_thread_id").map(|parent| {
+        parent_session_node(
+            source_id,
+            &profile().chat_kind,
+            ids::thread(source_id, parent),
+            parent_title,
+        )
+    });
+    project.into_iter().chain(parent).collect()
+}
+
+/// The title of the thread a sub-agent's was spawned from.
+fn parent_title<'t>(meta: &Value, titles: &'t HashMap<String, String>) -> Option<&'t str> {
+    str_of(meta, "parent_thread_id").and_then(|p| titles.get(p).map(String::as_str))
 }
 
 fn build_chat(
@@ -285,20 +316,10 @@ fn build_chat(
         (false, _) => own_title.clone(),
     };
     let id = ids::thread(source_id, tid);
-    let project = str_of(meta, "cwd")
-        .map(|cwd| project_node(source_id, PROJECT_KIND, ids::project(source_id, cwd)));
-    let parent = str_of(meta, "parent_thread_id").map(|parent| {
-        parent_session_node(
-            source_id,
-            &profile().chat_kind,
-            ids::thread(source_id, parent),
-            parent_title,
-        )
-    });
     NormalizedChat {
         named_after: Vec::new(),
         id: tid.to_string(),
-        containers: project.into_iter().chain(parent).collect(),
+        containers: containers_of(source_id, meta, parent_title),
         filed_under: Vec::new(),
         chat_uuid: id.uuid.clone(),
         display,
@@ -935,27 +956,17 @@ mod tree_tests {
     ) {
         let doc = |uuid: &str| docs.iter().find(|d| d.markdown_uuid == uuid).unwrap();
         let s = |x: &str| x.to_string();
-        let project_node = (s(project), None, false, true);
-        let session_node = (s(session), Some(s(project)), true, false);
+        // Each document carries its own node alone; the project is emitted
+        // once, and the session is its own document.
         assert_eq!(
             tree(doc(session)),
-            [project_node.clone(), session_node.clone()]
+            [(s(session), Some(s(project)), true, false)]
         );
         assert_eq!(
             tree(doc(subagent)),
-            [
-                project_node,
-                session_node,
-                (s(subagent), Some(s(session)), true, false)
-            ]
+            [(s(subagent), Some(s(session)), true, false)]
         );
         let sub = doc(subagent);
-        let project_row = &sub.data_nodes[0];
-        assert_eq!(project_row.name.as_deref(), Some("enterprise"));
-        assert_eq!(
-            project_row.upstream_id.as_deref(),
-            Some("/Users/picard/src/enterprise")
-        );
         let messages: Vec<_> = sub.rows.iter().filter(|r| r.uuid != subagent).collect();
         assert!(!messages.is_empty());
         for row in messages {
@@ -998,5 +1009,32 @@ mod tree_tests {
             &ids::thread(SRC, "t1").uuid,
             &ids::thread(SRC, "t2").uuid,
         );
+        // The project is emitted once; the session too, but only while it
+        // has no transcript of its own to be its document.
+        let titles = titles(&transcripts);
+        let emitted = |documents: &[String]| -> Vec<(String, Option<String>, Option<String>)> {
+            let documents = documents.iter().cloned().collect();
+            let chains = transcripts
+                .iter()
+                .map(|(_, meta)| containers_of(SRC, meta, parent_title(meta, &titles)));
+            datalib_etl_agent_sessions_render::containers(chains, &documents)
+                .into_iter()
+                .map(|n| (n.uuid, n.parent_uuid, n.name))
+                .collect()
+        };
+        let project = ids::project(SRC, "/Users/picard/src/enterprise").uuid;
+        let (session, sub) = (ids::thread(SRC, "t1").uuid, ids::thread(SRC, "t2").uuid);
+        assert_eq!(
+            emitted(&[session.clone(), sub.clone()]),
+            [(project.clone(), None, Some("enterprise".to_string()))]
+        );
+        let mut without_session = emitted(&[sub]);
+        without_session.sort();
+        let mut want = vec![
+            (project.clone(), None, Some("enterprise".to_string())),
+            (session, Some(project), Some("Deflector".to_string())),
+        ];
+        want.sort();
+        assert_eq!(without_session, want);
     }
 }

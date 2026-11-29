@@ -6,7 +6,10 @@ use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_contacts::ingest;
 use datalib_etl_contacts_config::ContactsRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+};
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
 /// Always planned: it renders whatever is in the raw store.
@@ -48,6 +51,16 @@ impl SourceRender for ContactsRender {
             return Ok("no raw store yet".into());
         };
 
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: render::CONTAINERS_RENDER_UNIT,
+                reads: render::CONTAINERS_READ,
+                provider: Provider::Contacts,
+                source_label: &render::humanize_source_label(ctx.name),
+                render_version: render::RENDER_VERSION,
+            },
+            || Ok(render::containers(&parsed, ctx.name)),
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let render_units = render::render_all(
             &parsed,
