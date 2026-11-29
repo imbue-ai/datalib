@@ -36,8 +36,6 @@ pub struct CalendarRenderProfile {
     pub render_version: u32,
 }
 
-/// The grid's Kind column for each shape.
-
 /// `edges.label` is `VARCHAR(64)`.
 const EDGE_LABEL_CHARS: usize = 64;
 
