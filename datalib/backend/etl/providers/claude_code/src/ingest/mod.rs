@@ -2,6 +2,7 @@
 //! file under the transcripts root, read the way every agent-session
 //! source reads its files (`datalib_etl_agent_sessions`).
 
+pub mod images;
 pub mod parse;
 pub mod schema_raw;
 
@@ -16,14 +17,14 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_agent_sessions::{read_changed, ParsedSession, SessionCounts, SessionTree};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 
-pub use datalib_etl_agent_sessions::FetchSummary;
+pub use datalib_etl_agent_sessions::{FetchSummary, RECORD_BLOBS_PROJECTION};
 
 use self::parse::{agent_id_from_path, parse_transcript, ParsedTranscript};
 use self::schema_raw::{full_ddl, RecordRow, TranscriptRow, CURSOR_SCOPE};
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), schema_raw::LADDER);
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), schema_raw::LADDER);
 
 #[derive(Debug, Clone)]
 pub struct FetchOptions {
@@ -54,6 +55,7 @@ async fn read_transcripts(opts: FetchOptions, found: RunProblems) -> Result<Fetc
     }];
     read_changed(
         opts.db.pool(),
+        Some(opts.db.cas()),
         &opts.cache,
         &trees,
         &opts.progress,
@@ -84,25 +86,35 @@ fn rows(parsed: &ParsedTranscript) -> ParsedSession<TranscriptRow, RecordRow> {
         updated_at: meta.updated_at.clone(),
         rel_path: meta.rel_path.clone(),
     };
+    let mut blobs = Vec::new();
+    let mut undecodable_images = 0;
     let records = parsed
         .records
         .iter()
-        .map(|r| RecordRow {
-            id_and_payload: WirePayload {
-                id: r.uuid.clone(),
-                payload: r.raw.to_string(),
-            },
-            transcript_id: transcript_id.clone(),
+        .map(|r| {
+            let mut raw = r.raw.clone();
+            let moved = images::move_out(&transcript_id, &r.uuid, &mut raw);
+            blobs.extend(moved.blobs);
+            undecodable_images += moved.undecodable;
+            RecordRow {
+                id_and_payload: WirePayload {
+                    id: r.uuid.clone(),
+                    payload: raw.to_string(),
+                },
+                transcript_id: transcript_id.clone(),
+            }
         })
         .collect();
     ParsedSession {
         transcript,
         records,
+        blobs,
         counts: SessionCounts {
             records: parsed.records.len(),
             malformed_lines: parsed.stats.malformed,
             is_subagent: parsed.agent_id.is_some(),
             skipped: parsed.skipped.clone(),
+            undecodable_images,
         },
     }
 }

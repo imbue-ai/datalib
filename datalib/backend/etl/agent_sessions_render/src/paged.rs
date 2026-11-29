@@ -13,12 +13,12 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use datalib_etl::blob_cas::BlobBundle;
+use datalib_etl::blob_cas::{self, BlobBundle, BlobCas};
 use datalib_etl::doltlite_raw::{self, DiffScanSpec};
 use datalib_etl::pin::Pin;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
 use datalib_etl_chat_common::types::NormalizedChat;
-use datalib_etl_chat_common::RenderTarget;
+use datalib_etl_chat_common::{ChatBlobs, RenderTarget};
 use datalib_etl_render::inputs::{RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::pages::{batches, PageSize};
 use datalib_schema::data_nodes::DataNodeRow;
@@ -111,6 +111,18 @@ pub trait SessionRender {
 
     fn profile(&self) -> RenderProfile;
 
+    /// What a chat's attachment refs are read through
+    /// (`BlobBundle::load_many`), when the source keeps bytes.
+    fn blob_projection(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The diff scan's `render_unit_query`: which transcripts the
+    /// changes since its `?1` touched.
+    fn render_unit_query(&self) -> &'static str {
+        TRANSCRIPT_RENDER_UNITS_SQL
+    }
+
     /// The document id for a raw transcript id, with no row in hand.
     fn chat_uuid(&self, transcript_id: &str) -> String;
 
@@ -183,24 +195,37 @@ pub fn render_paged<S: SessionRender>(
     let Some(reader) = block_on(doltlite_raw::open_reader(db_path, range.pin))? else {
         return Ok(PagedOutcome::default());
     };
-    let rendered = render_open(
-        source,
-        reader.pool(),
-        reader.pin(),
-        range,
-        size,
-        target,
-        on_render_units,
-    );
+    let cas = match source.blob_projection() {
+        Some(_) => block_on(blob_cas::open_cas_for_render(db_path)),
+        None => Ok(None),
+    };
+    let rendered = cas.and_then(|cas| {
+        let rendered = render_open(
+            source,
+            reader.pool(),
+            cas.as_ref(),
+            reader.pin(),
+            range,
+            size,
+            target,
+            on_render_units,
+        );
+        if let Some(cas) = cas {
+            block_on(cas.close());
+        }
+        rendered
+    });
     // Closed, not dropped, on the error path too: the next open of this
     // store is a second connection until this one is gone.
     block_on(reader.close());
     rendered
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_open<S: SessionRender>(
     source: &S,
     pool: &SqlitePool,
+    cas: Option<&BlobCas>,
     pin: &Pin,
     range: RawRange<'_>,
     size: PageSize,
@@ -216,7 +241,7 @@ fn render_open<S: SessionRender>(
             pin,
             &DiffScanSpec {
                 fanout_query: None,
-                render_unit_query: TRANSCRIPT_RENDER_UNITS_SQL,
+                render_unit_query: source.render_unit_query(),
             },
         )
         .await?;
@@ -266,6 +291,9 @@ fn render_open<S: SessionRender>(
         .map(|(id, _)| counts.get(id).copied().unwrap_or(0))
         .collect();
     let no_blobs = BlobBundle::default();
+    let projection_sql = source.blob_projection();
+    let projection = move |_: &NormalizedChat| projection_sql.unwrap_or_default();
+    let blobs = projection_sql.map(|_| ChatBlobs::new(pool, cas, &projection));
     let reading = ReadClock::default();
     let mut total = PageTimes::default();
     for (n, page) in pages(&weights, size).into_iter().enumerate() {
@@ -276,8 +304,13 @@ fn render_open<S: SessionRender>(
         let (load_before, parse_before, write_before) =
             (reading.load.get(), reading.parse.get(), writing.get());
         let records = block_on(source.load_records(pool, &ids, &reading))?;
-        for chat in source.build_chats(page, &records, &titles) {
-            renderer.render_chat(&chat, &no_blobs)?;
+        let chats = source.build_chats(page, &records, &titles);
+        let bundles = match &blobs {
+            Some(blobs) => blobs.load(&chats.iter().collect::<Vec<_>>())?,
+            None => HashMap::new(),
+        };
+        for chat in &chats {
+            renderer.render_chat(chat, bundles.get(&chat.id).unwrap_or(&no_blobs))?;
         }
         let declaring = Instant::now();
         on_render_units(&renderer.take_render_units())?;

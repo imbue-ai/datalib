@@ -33,6 +33,26 @@ pub const TRANSCRIPT_RENDER_UNITS_SQL: &str = "
     WHERE render_unit IS NOT NULL
 ";
 
+/// [`TRANSCRIPT_RENDER_UNITS_SQL`] for a store that keeps its records'
+/// images in the blob store: an edge in `record_blobs` that changed
+/// re-renders its transcript too.
+pub const TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL: &str = "
+    SELECT DISTINCT render_unit FROM (
+        SELECT coalesce(to_transcript_id, from_transcript_id) AS render_unit
+          FROM dolt_diff_records
+         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
+        UNION
+        SELECT coalesce(to_id, from_id)
+          FROM dolt_diff_transcripts
+         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
+        UNION
+        SELECT coalesce(to_transcript_id, from_transcript_id)
+          FROM dolt_diff_record_blobs
+         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
+    )
+    WHERE render_unit IS NOT NULL
+";
+
 /// One item of a transcript, as chat-common renders it.
 pub fn item(
     id: Identity,

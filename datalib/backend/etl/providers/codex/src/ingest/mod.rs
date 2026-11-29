@@ -60,6 +60,7 @@ async fn read_rollouts(opts: FetchOptions, found: RunProblems) -> Result<FetchSu
         .collect();
     read_changed(
         opts.db.pool(),
+        None,
         &opts.cache,
         &trees,
         &opts.progress,
@@ -103,11 +104,13 @@ fn rows(parsed: &ParsedRollout) -> ParsedSession<TranscriptRow, RecordRow> {
     ParsedSession {
         transcript,
         records,
+        blobs: Vec::new(),
         counts: SessionCounts {
             records: parsed.records.len(),
             malformed_lines: parsed.stats.malformed,
             is_subagent: meta.parent_thread_id.is_some(),
             skipped: parsed.skipped.clone(),
+            undecodable_images: 0,
         },
     }
 }

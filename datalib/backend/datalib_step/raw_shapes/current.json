@@ -159,13 +159,16 @@
     ]
   },
   "claude_code": {
-    "schema_hash": "9330e63f78fd41db22ce980d2a5d81c05c7f888dc0c8d1d75242fd9dec09348c",
-    "schema_version": 1,
+    "schema_hash": "bf7c742d50574002df7f3c88f32957fe6638263155507df8f4259215a384cb9c",
+    "schema_version": 2,
     "shared_schema_version": 1,
     "sql": [
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
+      "CREATE TABLE record_blobs( id TEXT PRIMARY KEY, transcript_id TEXT NOT NULL, ref_id TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE INDEX record_blobs_by_ref_id ON record_blobs(ref_id, blake3)",
+      "CREATE INDEX record_blobs_by_transcript_id ON record_blobs(transcript_id)",
       "CREATE TABLE records( id TEXT NOT NULL, payload TEXT NULL, transcript_id TEXT NOT NULL, PRIMARY KEY(transcript_id, id))",
       "CREATE UNIQUE INDEX records_by_id ON records(id)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",

@@ -2683,6 +2683,13 @@ The store holds the session files Claude Code keeps on this machine.
 the structured result beside it as `toolUseResult`. The other kinds of
 line are not stored; `transcripts.payload` sums them up.
 
+**Images are not in the line.** Where Claude Code wrote an image's
+base64 — an `image` block's `source.data`, or `toolUseResult.file.base64`
+when a tool read an image file — the mirror keeps `datalib_ref` instead,
+and the bytes are in `blobs.sqlite`: look the ref up in `record_blobs`,
+then `cas_objects` on its `blake3`. An image whose base64 did not decode
+is kept in the line as written.
+
 **Which id is which:**
 
 | you have | it is in the mirror as |
@@ -2807,6 +2814,17 @@ One row per `user`, `assistant` or `system` line of a session file.
 | `id` | the line's `uuid` |
 | `payload` | the line as Claude Code wrote it; `payload ->> '$.type'` is its kind |
 | `transcript_id` | the `transcripts.id` of the file it is in |
+
+### `record_blobs`
+
+One row per image a line carried, its bytes in `blobs.sqlite`.
+
+| column | what it holds |
+|---|---|
+| `id` | `<transcript_id>#<ref_id>` |
+| `transcript_id` | the `transcripts.id` of the file the line is in |
+| `ref_id` | the `datalib_ref` the line names the image by: `<records.id>/image<n>`, the line's images counted in order from 0 |
+| `blake3` | the `cas_objects.blake3` holding the bytes |
 
 ## Codex (`codex`)
 
