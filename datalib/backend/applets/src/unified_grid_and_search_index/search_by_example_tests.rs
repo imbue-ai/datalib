@@ -102,13 +102,18 @@ fn chat(
     }
 }
 
-fn chat_profile(provider: Provider, label: &str, thread: &str, message: &str) -> RenderProfile {
+fn chat_profile(
+    provider: Provider,
+    label: &str,
+    thread: &'static str,
+    message: &'static str,
+) -> RenderProfile {
     RenderProfile {
         provider,
         source_label: label.into(),
-        chat_kind: thread.into(),
-        message_kind: message.into(),
-        reaction_kind: format!("{label} Reaction"),
+        chat_kind: datalib_schema::kinds::Kind::new(thread),
+        message_kind: datalib_schema::kinds::Kind::new(message),
+        reaction_kind: datalib_schema::kinds::Kind::interned(format!("{label} Reaction")),
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
@@ -347,7 +352,7 @@ fn cast_documents() -> Vec<RenderedMarkdown> {
         let profile = ContactRenderProfile {
             provider: Provider::Contacts,
             source_label: "Contacts".into(),
-            contact_kind: kind.into(),
+            contact_kind: datalib_schema::kinds::Kind::new(kind),
             contact_entity_kind: "contact",
             account: None,
             render_version: 1,
@@ -801,7 +806,7 @@ fn one_number_in_every_source() -> Vec<RenderedMarkdown> {
     let profile = ContactRenderProfile {
         provider: Provider::Contacts,
         source_label: "Contacts".into(),
-        contact_kind: "Contact".into(),
+        contact_kind: datalib_schema::kinds::Kind::new("Contact"),
         contact_entity_kind: "contact",
         account: None,
         render_version: 1,

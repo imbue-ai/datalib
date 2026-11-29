@@ -683,7 +683,7 @@ fn versions(
             reactions: Vec::new(),
             labels: Vec::new(),
             system_note: None,
-            kind_label: Some("Google Chat Message Version".to_string()),
+            kind_label: Some(crate::kinds::GOOGLE_CHAT_MESSAGE_VERSION),
             source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
             branch: vec![branch.clone()],
             problems,

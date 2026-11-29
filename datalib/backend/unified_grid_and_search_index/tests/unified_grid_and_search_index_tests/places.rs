@@ -33,7 +33,11 @@ pub(crate) fn row(uuid: &str, parent: &str, markdown: &str, created_at: &str) ->
     GridRow::builder()
         .uuid(uuid)
         .provider(Provider::Slack)
-        .kind(if document { "Slack Thread" } else { "Message" })
+        .kind(if document {
+            datalib_schema::kinds::Kind::new("Slack Thread")
+        } else {
+            datalib_schema::kinds::Kind::new("Message")
+        })
         .source_label("Slack")
         .is_document(document)
         .item_count(document.then_some(1))
@@ -55,19 +59,34 @@ fn thread(t: &str, minute: u32) -> RenderedMarkdown {
 /// Thread `t` at `minute`, carrying the channel it is in and the workspace
 /// above, as Slack's renderer does.
 pub(crate) fn thread_in(ws: &str, channel: &str, t: &str, minute: u32) -> RenderedMarkdown {
-    let workspace = DataNodeRow::new(t, ws, SOURCE, "Slack workspace")
-        .named(Some(format!("#{ws}")))
-        .place();
+    let workspace = DataNodeRow::new(
+        t,
+        ws,
+        SOURCE,
+        datalib_schema::kinds::Kind::new("Slack workspace"),
+    )
+    .named(Some(format!("#{ws}")))
+    .place();
     let in_workspace = Lineage::top().below(&workspace);
-    let channel = DataNodeRow::new(t, channel, SOURCE, "Slack channel")
-        .named(Some(format!("#{channel}")))
-        .place()
-        .under(&in_workspace);
+    let channel = DataNodeRow::new(
+        t,
+        channel,
+        SOURCE,
+        datalib_schema::kinds::Kind::new("Slack channel"),
+    )
+    .named(Some(format!("#{channel}")))
+    .place()
+    .under(&in_workspace);
     let in_channel = in_workspace.below(&channel);
-    let thread = DataNodeRow::new(t, t, SOURCE, "Slack thread")
-        .named(Some(format!("#{t}")))
-        .read_together()
-        .under(&in_channel);
+    let thread = DataNodeRow::new(
+        t,
+        t,
+        SOURCE,
+        datalib_schema::kinds::Kind::new("Slack thread"),
+    )
+    .named(Some(format!("#{t}")))
+    .read_together()
+    .under(&in_channel);
     let mut own = row(t, &channel.uuid, t, &stamp(minute));
     own.place_uuid = in_channel.place_uuid.clone();
     RenderedMarkdown {
@@ -102,17 +121,33 @@ fn documents() -> Vec<RenderedMarkdown> {
         t1.rows.push(row(&m, "t1", "t1", &stamp(9 + i)));
     }
     t1.data_nodes.push(
-        DataNodeRow::new("t1", "ops", SOURCE, "Slack channel")
-            .named(Some("#ops".to_string()))
-            .place()
-            .under(&Lineage::top().below(&t1.data_nodes[0])),
+        DataNodeRow::new(
+            "t1",
+            "ops",
+            SOURCE,
+            datalib_schema::kinds::Kind::new("Slack channel"),
+        )
+        .named(Some("#ops".to_string()))
+        .place()
+        .under(&Lineage::top().below(&t1.data_nodes[0])),
     );
-    let account = DataNodeRow::new("t2", "acct", SOURCE, "Account").place();
+    let account = DataNodeRow::new(
+        "t2",
+        "acct",
+        SOURCE,
+        datalib_schema::kinds::Kind::new("Account"),
+    )
+    .place();
     t2.data_nodes.push(
-        DataNodeRow::new("t2", "lbl", SOURCE, "Label")
-            .named(Some("#lbl".to_string()))
-            .place()
-            .under(&Lineage::top().below(&account)),
+        DataNodeRow::new(
+            "t2",
+            "lbl",
+            SOURCE,
+            datalib_schema::kinds::Kind::new("Label"),
+        )
+        .named(Some("#lbl".to_string()))
+        .place()
+        .under(&Lineage::top().below(&account)),
     );
     for under in ["lbl", "ws"] {
         t2.filings.push(FilingRow::new("t2", "t2", under));
@@ -234,11 +269,16 @@ async fn a_container_its_documents_place_differently_is_in_one_place() {
     assert_eq!(uuids(repo, "ws").await, ["bridge", "ops"]);
 
     let mut t4 = thread("t4", 4);
-    t4.data_nodes[1] = DataNodeRow::new("t4", "bridge", SOURCE, "Slack channel")
-        .named(Some("#main-bridge".to_string()))
-        .place()
-        .sort_key("9".to_string())
-        .under(&Lineage::top().below(&t4.data_nodes[0]));
+    t4.data_nodes[1] = DataNodeRow::new(
+        "t4",
+        "bridge",
+        SOURCE,
+        datalib_schema::kinds::Kind::new("Slack channel"),
+    )
+    .named(Some("#main-bridge".to_string()))
+    .place()
+    .sort_key("9".to_string())
+    .under(&Lineage::top().below(&t4.data_nodes[0]));
     library.sync(vec![t4], vec![]).await;
     assert_eq!(
         uuids(repo, "ws").await,
@@ -249,7 +289,13 @@ async fn a_container_its_documents_place_differently_is_in_one_place() {
     assert_eq!(p[1].name.as_deref(), Some("#main-bridge"));
 
     let mut t5 = thread("t5", 5);
-    t5.data_nodes[1] = DataNodeRow::new("t5", "bridge", SOURCE, "Slack channel").place();
+    t5.data_nodes[1] = DataNodeRow::new(
+        "t5",
+        "bridge",
+        SOURCE,
+        datalib_schema::kinds::Kind::new("Slack channel"),
+    )
+    .place();
     library.sync(vec![t5], vec![]).await;
     assert_eq!(uuids(repo, "ws").await, ["ops"], "moved out of ws");
     assert_eq!(uuids(repo, "source:slack").await, ["bridge", "ws"]);

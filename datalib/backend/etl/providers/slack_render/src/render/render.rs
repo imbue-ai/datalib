@@ -100,9 +100,9 @@ fn profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Slack,
         source_label: SOURCE_LABEL.to_string(),
-        chat_kind: "Slack Thread".to_string(),
-        message_kind: "Slack Message".to_string(),
-        reaction_kind: "Slack Reaction".to_string(),
+        chat_kind: crate::kinds::SLACK_THREAD,
+        message_kind: crate::kinds::SLACK_MESSAGE,
+        reaction_kind: crate::kinds::SLACK_REACTION,
         chat_entity_kind: ids::KIND_THREAD,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -451,7 +451,7 @@ fn containers_of(
 /// ([`containers`]), and a thread only says where it sits.
 fn workspace_node(source_id: &str, team_id: &str, name: Option<String>) -> DataNodeRow {
     let id = ids::workspace(source_id, team_id);
-    DataNodeRow::new("", id.uuid, source_id, "Slack Workspace")
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::SLACK_WORKSPACE)
         .named(name)
         .upstream(id.entity_kind, id.natural_key, team_id.to_string())
         .place()
@@ -461,7 +461,7 @@ fn workspace_node(source_id: &str, team_id: &str, name: Option<String>) -> DataN
 /// Slack has no record of its own for it, so it names none upstream.
 fn dms_node(source_id: &str, team_id: &str) -> DataNodeRow {
     let id = ids::dms(source_id, team_id);
-    DataNodeRow::new("", id.uuid, source_id, "Slack DMs")
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::SLACK_DMS)
         .named(Some("DMs".to_string()))
         .place()
         .owning_itself()
@@ -475,7 +475,11 @@ fn channel_node(
     is_dm: bool,
 ) -> DataNodeRow {
     let id = ids::channel(source_id, team_id, channel_id);
-    let kind = if is_dm { "Slack DM" } else { "Slack Channel" };
+    let kind = if is_dm {
+        crate::kinds::SLACK_DM
+    } else {
+        crate::kinds::SLACK_CHANNEL
+    };
     DataNodeRow::new("", id.uuid, source_id, kind)
         .named(Some(name))
         .upstream(id.entity_kind, id.natural_key, team_id.to_string())

@@ -426,6 +426,8 @@ pub fn document_identity(markdown_uuid: &str, title: Option<&str>, source: &Iden
 #[derive(Default)]
 pub struct Sources {
     groups: HashMap<String, Group>,
+    /// The groups' ids, in the config's order.
+    order: Vec<String>,
 }
 
 struct Group {
@@ -450,6 +452,10 @@ impl Sources {
                 .unwrap_or_default()
         };
         let s = |v: &toml::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        let order: Vec<String> = tables("groups")
+            .into_iter()
+            .filter_map(|v| s(v, "id"))
+            .collect();
         let mut groups: HashMap<String, Group> = tables("groups")
             .into_iter()
             .filter_map(|v| {
@@ -484,7 +490,18 @@ impl Sources {
                 .and_then(|p| serde_json::to_value(p).ok())
                 .unwrap_or(serde_json::Value::Null);
         }
-        Sources { groups }
+        Sources { groups, order }
+    }
+
+    /// The groups that are sources, in the config's order: those with a
+    /// type, less a comparison of two of a source's commits (`diff`).
+    pub fn source_ids(&self) -> impl Iterator<Item = &str> {
+        self.order.iter().map(String::as_str).filter(|id| {
+            self.groups
+                .get(*id)
+                .and_then(|g| g.r#type.as_deref())
+                .is_some_and(|t| t != "diff")
+        })
     }
 
     pub fn resolve(&self, row: &mut SearchRow) {

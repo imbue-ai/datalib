@@ -37,7 +37,7 @@ fn wrote(mut md: RenderedMarkdown, handle: &str, n: usize, at: &str) -> Rendered
         let row = GridRow::builder()
             .uuid(uuid.as_str())
             .provider(Provider::Email)
-            .kind("Email")
+            .kind(datalib_schema::kinds::Kind::new("Email"))
             .source_label("Mail")
             .created_at(Some(
                 if i + 1 == n {
@@ -63,7 +63,7 @@ fn document(uuid: &str, contacts: Vec<NormalizedContact>) -> RenderedMarkdown {
     let row = GridRow::builder()
         .uuid(uuid)
         .provider(Provider::Email)
-        .kind("Email Thread")
+        .kind(datalib_schema::kinds::Kind::new("Email Thread"))
         .source_label("Mail")
         .is_document(true)
         .created_at(Some("2369-01-01T10:00:00+00:00".to_string()))

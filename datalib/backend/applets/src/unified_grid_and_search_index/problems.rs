@@ -742,7 +742,7 @@ mod tests {
             ..GridRow::builder()
                 .uuid("msg-1")
                 .provider(Provider::Test)
-                .kind("Test")
+                .kind(datalib_schema::kinds::Kind::new("Test"))
                 .source_label("Test")
                 .conversation_uuid("doc-1")
                 .entire_chat("/chat/doc-1")

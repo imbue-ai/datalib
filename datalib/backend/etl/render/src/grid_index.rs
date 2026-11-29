@@ -1275,32 +1275,9 @@ pub async fn version(pool: &SqlitePool) -> Result<Option<String>> {
 
 /// The index side of `markdowns.renderer_version` (`"<index>.<render>"`).
 /// Bump when the rendered `.md` layout changes for every provider at
-/// once: every document's version then differs from its store's.
-pub const RENDERER_VERSION: &str = "rust-v1";
-
-/// Map a grid_rows display `kind` to the `documents.kind` enum. Anything
-/// unlisted is a child row and shouldn't be the canonical document row, but
-/// falls back to `"chat"` if it is the only candidate.
-fn doc_kind_for(grid_kind: &str) -> &'static str {
-    match grid_kind {
-        "Chat" => "chat",
-        "Slack Thread" => "thread",
-        "GitHub PR" => "pr",
-        "GitLab MR" => "mr",
-        "Notion Page" | "Notion Database" => "page",
-        "Notion Comment Thread" => "thread",
-        // A PDF is a document, not a conversation, and the sync page shows
-        // this string.
-        "PDF Document" => "document",
-        // Likewise a Claude Project: written context, not a conversation.
-        "Project" => "document",
-        // The per-source storage report: datalib describing a mirror,
-        // not anything the upstream authored.
-        "Source Size" => datalib_schema::measurements::DOC_KIND,
-        "Photo" | "Video" => "photo",
-        _ => "chat",
-    }
-}
+/// once: every document's version then differs from its store's. v2:
+/// `markdowns.kind` is the document's own kind, as its row's.
+pub const RENDERER_VERSION: &str = "rust-v2";
 
 /// One document as handed from render to the render store and the index.
 #[derive(Debug, Clone)]
@@ -3885,7 +3862,7 @@ mod source_cursor_tests {
         let row = GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Test)
-            .kind("Test")
+            .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
             .conversation_uuid(uuid)
             .entire_chat(format!("/chat/{uuid}"))
@@ -4361,7 +4338,13 @@ mod source_cursor_tests {
         let pool = index_pool(root).await;
         let sources = ["s".to_string()];
         let mut d = doc("s", "md-a", "body");
-        d.data_nodes = vec![DataNodeRow::new("md-a", "md-a", "s", "Chat").read_together()];
+        d.data_nodes = vec![DataNodeRow::new(
+            "md-a",
+            "md-a",
+            "s",
+            datalib_schema::kinds::Kind::new("Chat"),
+        )
+        .read_together()];
         d.filings = vec![datalib_schema::filings::FilingRow::new(
             "md-a", "md-a", "label",
         )];
@@ -4401,16 +4384,27 @@ mod source_cursor_tests {
         let sources = ["s".to_string()];
         let carrying = |uuid: &str| {
             let mut d = doc("s", uuid, "body");
-            let workspace = DataNodeRow::new(uuid, "ws", "s", "Workspace")
-                .named(Some("Enterprise".to_string()))
-                .place();
+            let workspace = DataNodeRow::new(
+                uuid,
+                "ws",
+                "s",
+                datalib_schema::kinds::Kind::new("Workspace"),
+            )
+            .named(Some("Enterprise".to_string()))
+            .place();
             let at = Lineage::top().below(&workspace);
-            let channel = DataNodeRow::new(uuid, "chan", "s", "Channel")
-                .named(Some("bridge".to_string()))
-                .place()
-                .under(&at);
+            let channel = DataNodeRow::new(
+                uuid,
+                "chan",
+                "s",
+                datalib_schema::kinds::Kind::new("Channel"),
+            )
+            .named(Some("bridge".to_string()))
+            .place()
+            .under(&at);
             let at = at.below(&channel);
-            let chat = DataNodeRow::new(uuid, uuid, "s", "Chat").read_together();
+            let chat = DataNodeRow::new(uuid, uuid, "s", datalib_schema::kinds::Kind::new("Chat"))
+                .read_together();
             d.data_nodes = vec![workspace, channel, chat.under(&at)];
             d
         };
@@ -4488,27 +4482,39 @@ mod source_cursor_tests {
         let root = td.path();
         let pool = index_pool(root).await;
         let sources = ["s".to_string()];
-        let workspace = DataNodeRow::new("", "ws", "s", "Workspace")
-            .named(Some("Enterprise".to_string()))
-            .place();
+        let workspace =
+            DataNodeRow::new("", "ws", "s", datalib_schema::kinds::Kind::new("Workspace"))
+                .named(Some("Enterprise".to_string()))
+                .place();
         let in_ws = Lineage::top().below(&workspace);
-        let channel = DataNodeRow::new("", "chan", "s", "Channel")
-            .named(Some("bridge".to_string()))
-            .place()
-            .under(&in_ws);
-        let empty = DataNodeRow::new("", "empty", "s", "Channel")
-            .named(Some("holodeck".to_string()))
-            .place()
-            .under(&in_ws);
+        let channel =
+            DataNodeRow::new("", "chan", "s", datalib_schema::kinds::Kind::new("Channel"))
+                .named(Some("bridge".to_string()))
+                .place()
+                .under(&in_ws);
+        let empty = DataNodeRow::new(
+            "",
+            "empty",
+            "s",
+            datalib_schema::kinds::Kind::new("Channel"),
+        )
+        .named(Some("holodeck".to_string()))
+        .place()
+        .under(&in_ws);
         let emitted =
             |n: &DataNodeRow| RenderedNode::new(n.clone(), Provider::Slack, "Slack", "channels", 1);
         let mut thread = doc("s", "md-a", "body");
         let in_chan = in_ws.below(&channel);
         thread.rows[0].parent_uuid = in_chan.parent_uuid.clone();
         thread.rows[0].place_uuid = in_chan.place_uuid.clone();
-        thread.data_nodes = vec![DataNodeRow::new("md-a", "md-a", "s", "Chat")
-            .read_together()
-            .under(&in_chan)];
+        thread.data_nodes = vec![DataNodeRow::new(
+            "md-a",
+            "md-a",
+            "s",
+            datalib_schema::kinds::Kind::new("Chat"),
+        )
+        .read_together()
+        .under(&in_chan)];
         {
             let store = IndexedMarkdownStore::open(&rendered_root(root, "s")).unwrap();
             store
@@ -4622,14 +4628,14 @@ mod source_cursor_tests {
         let sources = ["s".to_string()];
         // A page under a book, as `told` by the document `by`.
         let page = |by: &str, uuid: &str, name: &str, at: &Lineage, key: &str| {
-            DataNodeRow::new(by, uuid, "s", "Page")
+            DataNodeRow::new(by, uuid, "s", datalib_schema::kinds::Kind::new("Page"))
                 .named(Some(name.to_string()))
                 .place()
                 .sort_key(key.to_string())
                 .under(at)
         };
         let book = |by: &str, name: &str| {
-            DataNodeRow::new(by, "book", "s", "Book")
+            DataNodeRow::new(by, "book", "s", datalib_schema::kinds::Kind::new("Book"))
                 .named(Some(name.to_string()))
                 .place()
         };
@@ -5708,16 +5714,27 @@ mod work_tests {
     /// source.
     fn carrying(source: &str, uuid: &str, text: &str) -> RenderedMarkdown {
         let mut d = doc(source, uuid, text);
-        let workspace = DataNodeRow::new(uuid, format!("{source}-ws"), source, "Workspace")
-            .named(Some(format!("{source} workspace")))
-            .place();
+        let workspace = DataNodeRow::new(
+            uuid,
+            format!("{source}-ws"),
+            source,
+            datalib_schema::kinds::Kind::new("Workspace"),
+        )
+        .named(Some(format!("{source} workspace")))
+        .place();
         let at = Lineage::top().below(&workspace);
-        let channel = DataNodeRow::new(uuid, format!("{source}-chan"), source, "Channel")
-            .named(Some("bridge".to_string()))
-            .place()
-            .under(&at);
+        let channel = DataNodeRow::new(
+            uuid,
+            format!("{source}-chan"),
+            source,
+            datalib_schema::kinds::Kind::new("Channel"),
+        )
+        .named(Some("bridge".to_string()))
+        .place()
+        .under(&at);
         let at = at.below(&channel);
-        let chat = DataNodeRow::new(uuid, uuid, source, "Chat").read_together();
+        let chat = DataNodeRow::new(uuid, uuid, source, datalib_schema::kinds::Kind::new("Chat"))
+            .read_together();
         d.data_nodes = vec![workspace, channel, chat.under(&at)];
         let mut author =
             NormalizedContact::new(source, format!("{source}-picard"), ContactKind::Person);

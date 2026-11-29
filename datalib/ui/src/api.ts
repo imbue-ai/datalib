@@ -446,8 +446,8 @@ export type PlacesPage = {
   at: string | null;
 };
 
-/// A page of the places directly in `parent`: its uuid, or `source:<id>`
-/// for those at a source's top (`cards/library.ts::sourceTop`).
+/// A page of the places directly in `parent`: its uuid, or
+/// `source:<group id>` for those at a source's top.
 export function fetchPlaces(
   parent: string,
   opts: { after?: string; limit?: number },
@@ -477,11 +477,32 @@ export function fetchNode(uuid: string, signal?: AbortSignal): Promise<TreeNodeA
   return getJson<TreeNodeAbout>(path, signal, { toast: false });
 }
 
-/// The sources that hold places at their top, by id: the ones a library's
-/// tree opens.
-export async function fetchSourcesWithPlaces(signal?: AbortSignal): Promise<string[]> {
-  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/sources_with_places`;
-  return (await getJson<{ sources: string[] }>(path, signal)).sources;
+/// One node of the Library tree, as `GET …/library/children` answers it
+/// (`applets/src/unified_grid_and_search_index/library.rs`). Hand-kept in
+/// step with it.
+export type LibraryChild = {
+  /// What to ask for to open it.
+  id: string;
+  label: string;
+  kind?: string;
+  /// A word drawn after the label: how many contacts carry a label.
+  description?: string;
+  has_children: boolean;
+  /// The document a place is, when it is one.
+  doc?: string;
+  /// A source's mark, by its icon name.
+  mark?: string;
+};
+
+/// What lies directly under one node of the Library tree, whatever kind
+/// it is; `null` asks for the top.
+export async function fetchLibraryChildren(
+  node: string | null,
+  signal?: AbortSignal,
+): Promise<LibraryChild[]> {
+  const query = node === null ? "" : `?node=${encodeURIComponent(node)}`;
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/children${query}`;
+  return (await getJson<{ children: LibraryChild[] }>(path, signal)).children;
 }
 
 // --- The embedding map ------------------------------------------------------

@@ -60,18 +60,16 @@ pub fn profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Codex,
         source_label: "Codex".to_string(),
-        chat_kind: "Codex Thread".to_string(),
+        chat_kind: crate::kinds::CODEX_THREAD,
         // Per-item kind is always set via `kind_label`; nominal fallback.
-        message_kind: "LLM Response".to_string(),
-        reaction_kind: "Codex Reaction".to_string(),
+        message_kind: datalib_etl_chat_common::kinds::LLM_RESPONSE,
+        reaction_kind: crate::kinds::CODEX_REACTION,
         chat_entity_kind: ids::KIND_THREAD,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
     }
 }
-
-const PROJECT_KIND: &str = "Codex Project";
 
 /// Renders the threads this run has to, a page at a time; `on_render_units`
 /// hears each page's render units before the next is read.
@@ -215,12 +213,17 @@ fn build_chats(
 /// The project a thread ran in, then for a sub-agent's the thread it was
 /// spawned from, top first.
 fn containers_of(source_id: &str, meta: &Value, parent_title: Option<&str>) -> Vec<DataNodeRow> {
-    let project = str_of(meta, "cwd")
-        .map(|cwd| project_node(source_id, PROJECT_KIND, ids::project(source_id, cwd)));
+    let project = str_of(meta, "cwd").map(|cwd| {
+        project_node(
+            source_id,
+            crate::kinds::CODEX_PROJECT,
+            ids::project(source_id, cwd),
+        )
+    });
     let parent = str_of(meta, "parent_thread_id").map(|parent| {
         parent_session_node(
             source_id,
-            &profile().chat_kind,
+            profile().chat_kind,
             ids::thread(source_id, parent),
             parent_title,
         )
@@ -391,9 +394,24 @@ fn response_item(
                     .unwrap_or_else(|| typed.contains(text.trim()) || !looks_injected(&text))
             };
             let (author, author_kind, label, aside) = match str_of(p, "role") {
-                Some("assistant") => (model, AuthorKind::Named, "LLM Response", false),
-                Some("user") if typed_here() => ("Me", AuthorKind::Account, "User Input", false),
-                _ => (HARNESS, AuthorKind::Named, "Harness Message", true),
+                Some("assistant") => (
+                    model,
+                    AuthorKind::Named,
+                    datalib_etl_chat_common::kinds::LLM_RESPONSE,
+                    false,
+                ),
+                Some("user") if typed_here() => (
+                    "Me",
+                    AuthorKind::Account,
+                    datalib_etl_chat_common::kinds::USER_INPUT,
+                    false,
+                ),
+                _ => (
+                    HARNESS,
+                    AuthorKind::Named,
+                    datalib_etl_agent_sessions_render::kinds::HARNESS_MESSAGE,
+                    true,
+                ),
             };
             // An injected blob — a permissions primer, a whole AGENTS.md —
             // is cut like a tool output: the store keeps it, the page
@@ -404,7 +422,9 @@ fn response_item(
             Some(with_images(
                 NormalizedChatItem {
                     author_kind,
-                    author_handle: (label == "LLM Response").then_some(model_handle).flatten(),
+                    author_handle: (label == datalib_etl_chat_common::kinds::LLM_RESPONSE)
+                        .then_some(model_handle)
+                        .flatten(),
                     ..item(
                         ids::record(source_id, tid, line_no, ms),
                         author.to_string(),
@@ -430,7 +450,7 @@ fn response_item(
                     model.to_string(),
                     ms,
                     details("Thinking", &quoted),
-                    "LLM Thinking",
+                    datalib_etl_chat_common::kinds::LLM_THINKING,
                     true,
                 )
             })
@@ -513,7 +533,7 @@ fn response_item(
                     HARNESS.to_string(),
                     ms,
                     details(&summary, &fenced(&clamp(&text, max_bytes))),
-                    "Tool Result",
+                    datalib_etl_agent_sessions_render::kinds::TOOL_RESULT,
                     true,
                 ),
                 images_of(p.get("output")),
@@ -543,7 +563,7 @@ fn tool_call(
         model.to_string(),
         ms,
         details(&format!("Tool call: {name}"), &body),
-        "Tool Call",
+        datalib_etl_chat_common::kinds::TOOL_CALL,
         true,
     )
 }
@@ -564,7 +584,7 @@ fn compacted_item(
         HARNESS.to_string(),
         ms,
         String::new(),
-        "System",
+        crate::kinds::SYSTEM,
         true,
     );
     it.kind = ItemKind::System;
@@ -740,7 +760,11 @@ mod tests {
         let items = &c.render_units[0].items;
         let labels: Vec<&str> = items
             .iter()
-            .map(|i| i.kind_label.as_deref().unwrap())
+            .map(|i| {
+                i.kind_label
+                    .map(datalib_schema::kinds::Kind::label)
+                    .unwrap()
+            })
             .collect();
         assert_eq!(
             labels,
@@ -823,8 +847,14 @@ mod tests {
             .render_units
             .remove(0)
             .items;
-        assert_eq!(items[0].kind_label.as_deref(), Some("User Input"));
-        assert_eq!(items[1].kind_label.as_deref(), Some("Harness Message"));
+        assert_eq!(
+            items[0].kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("User Input")
+        );
+        assert_eq!(
+            items[1].kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("Harness Message")
+        );
     }
 
     #[test]

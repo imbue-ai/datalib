@@ -19,6 +19,7 @@ use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 
@@ -30,7 +31,7 @@ pub struct ForgeProfile {
     pub tag: &'static str,
     pub source_label: &'static str,
     /// `grid_rows.kind` of the change request's own row.
-    pub doc_kind: &'static str,
+    pub doc_kind: Kind,
     /// `upstream_entity_kind` of the change request's own row.
     pub doc_entity_kind: &'static str,
     /// The raw table the change requests are read from.
@@ -82,7 +83,7 @@ pub struct ChangeRequest {
 pub struct Container {
     pub uuid: String,
     /// What it is, for a person: "GitHub repository".
-    pub kind: &'static str,
+    pub kind: Kind,
     /// Its upstream record, as the provider's ids module spells it.
     pub entity_kind: &'static str,
     pub upstream_id: String,
@@ -108,7 +109,7 @@ pub struct Comment {
     pub row_id: String,
     /// The `row_id` of the change request it belongs to.
     pub parent_row_id: String,
-    pub kind: &'static str,
+    pub kind: Kind,
     /// `upstream_entity_kind`: what the forge's id is an id of.
     pub entity_kind: &'static str,
     pub section: Section,
@@ -410,7 +411,7 @@ mod tests {
             table: "t",
             row_id: format!("r{id}"),
             parent_row_id: "pr".into(),
-            kind: "k",
+            kind: datalib_schema::kinds::Kind::new("k"),
             entity_kind: "e",
             section,
             external_id: id,
@@ -438,7 +439,7 @@ mod tests {
             provider: Provider::Github,
             tag: "github",
             source_label: "GitHub",
-            doc_kind: "GitHub PR",
+            doc_kind: datalib_schema::kinds::Kind::new("GitHub PR"),
             doc_entity_kind: "pull_request",
             table: "pull_requests",
             container_key: "repo",
@@ -455,7 +456,7 @@ mod tests {
             container: "enterprise-d/warp".into(),
             container_node: Some(Container {
                 uuid: "repo".into(),
-                kind: "GitHub repository",
+                kind: datalib_schema::kinds::Kind::new("GitHub repository"),
                 entity_kind: "repository",
                 upstream_id: "1701".into(),
             }),

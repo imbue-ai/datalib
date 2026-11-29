@@ -7,6 +7,7 @@ pub mod common;
 pub mod edits;
 pub mod friends;
 pub mod ids;
+pub mod kinds;
 pub mod messenger;
 pub mod posts;
 pub mod processor;

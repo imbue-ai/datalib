@@ -3,6 +3,7 @@
 //! becomes, the folded block a run of tool traffic becomes, and the text
 //! helpers both read their JSON with.
 
+pub mod kinds;
 mod paged;
 
 pub use paged::{render_paged, titles, PagedOutcome, ReadClock, SessionRender};
@@ -17,6 +18,7 @@ use datalib_etl_render::html::{escape_text, md_code_block};
 use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::kinds::Kind;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
@@ -92,7 +94,7 @@ pub fn item(
     author_display: String,
     date_ms: Option<i64>,
     text: String,
-    kind_label: &str,
+    kind_label: Kind,
     is_aside: bool,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
@@ -110,7 +112,7 @@ pub fn item(
         labels: Vec::new(),
         system_note: None,
         source_url: None,
-        kind_label: Some(kind_label.to_string()),
+        kind_label: Some(kind_label),
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside,
         branch: Vec::new(),
@@ -171,7 +173,7 @@ pub fn project_of(cwd: &str) -> String {
 /// The project a session ran in: its working directory, a place. Upstream
 /// keeps no record of a project, so the directory is its key, and a
 /// project moved or renamed on disk is a new node.
-pub fn project_node(source_id: &str, kind: &str, id: Identity) -> DataNodeRow {
+pub fn project_node(source_id: &str, kind: Kind, id: Identity) -> DataNodeRow {
     let name = project_of(&id.natural_key);
     DataNodeRow::new("", id.uuid, source_id, kind)
         .named(Some(name))
@@ -186,7 +188,7 @@ pub fn project_node(source_id: &str, kind: &str, id: Identity) -> DataNodeRow {
 /// of its own, emitted once ([`containers`]).
 pub fn parent_session_node(
     source_id: &str,
-    kind: &str,
+    kind: Kind,
     id: Identity,
     name: Option<&str>,
 ) -> DataNodeRow {

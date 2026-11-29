@@ -51,9 +51,9 @@ pub fn profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Discord,
         source_label: SOURCE_LABEL.to_string(),
-        chat_kind: "Discord Chat".to_string(),
-        message_kind: "Discord Message".to_string(),
-        reaction_kind: "Discord Reaction".to_string(),
+        chat_kind: crate::kinds::DISCORD_CHAT,
+        message_kind: crate::kinds::DISCORD_MESSAGE,
+        reaction_kind: crate::kinds::DISCORD_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -227,12 +227,12 @@ fn containers_of(
     let server = ids::server(source_id, guild_id);
     let place = ids::channel(source_id, &channel.id);
     let name = channel.name.as_ref().map(|n| format!("#{n}"));
-    let server = DataNodeRow::new("", server.uuid, source_id, "Discord Server")
+    let server = DataNodeRow::new("", server.uuid, source_id, crate::kinds::DISCORD_SERVER)
         .named(guilds.get(guild_id).cloned())
         .upstream(server.entity_kind, server.natural_key, None)
         .place()
         .owning_itself();
-    let channel = DataNodeRow::new("", place.uuid, source_id, "Discord Channel")
+    let channel = DataNodeRow::new("", place.uuid, source_id, crate::kinds::DISCORD_CHANNEL)
         .named(name)
         .upstream(place.entity_kind, place.natural_key, None)
         .place()

@@ -47,8 +47,8 @@ pub const SOURCE_LABEL: &str = "Facebook";
 /// `chat_entity_kind` is the `datalib_id` kind of the chat's own id — a
 /// post's, an album's, a feed's.
 pub fn profile(
-    chat_kind: &str,
-    message_kind: &str,
+    chat_kind: datalib_schema::kinds::Kind,
+    message_kind: datalib_schema::kinds::Kind,
     chat_entity_kind: &'static str,
     text_format: TextFormat,
 ) -> RenderProfile {
@@ -56,9 +56,9 @@ pub fn profile(
         stamp_precision: crate::ids::STAMP_PRECISION,
         provider: Provider::Facebook,
         source_label: SOURCE_LABEL.to_string(),
-        chat_kind: chat_kind.to_string(),
-        message_kind: message_kind.to_string(),
-        reaction_kind: "Facebook Reaction".to_string(),
+        chat_kind,
+        message_kind,
+        reaction_kind: crate::kinds::FACEBOOK_REACTION,
         chat_entity_kind,
         render_version: RENDER_VERSION,
         text_format,

@@ -428,6 +428,121 @@ fn an_answer_says_how_many_rows_it_took() {
     child.kill().ok();
 }
 
+/// The Library tree read through one route, every kind of node: the top
+/// is Contacts (once the library has a contacts store) and then the
+/// config's sources in its order, less a comparison and the index's own
+/// group; Contacts holds its labels; a source and a place hold what
+/// `/places` lists. A node in no shape is refused.
+#[test]
+fn the_library_tree_is_one_route_for_every_kind_of_node() {
+    let root = tempfile::tempdir().unwrap();
+    datalib_search_fixture::copy_grid_index(root.path());
+    std::fs::write(
+        root.path().join("config.toml"),
+        r#"
+[[groups]]
+id = "tng_email"
+name = "Starfleet mail"
+type = "email"
+
+[[groups]]
+id = "unified_grid_and_search_index"
+
+[[groups]]
+id = "slack"
+type = "slack"
+
+[[groups]]
+id = "slack-diff"
+type = "diff"
+"#,
+    )
+    .unwrap();
+    let mut child = applet()
+        .env(super::DATA_ROOT_ENV, root.path())
+        .current_dir(root.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start the applet");
+    let port = printed_port(&mut child);
+    let children = |node: &str| -> Vec<serde_json::Value> {
+        let path = if node.is_empty() {
+            "/library/children".to_string()
+        } else {
+            format!("/library/children?node={node}")
+        };
+        let (status, body) = get(port, &path, Some(SECRET));
+        assert_eq!(status, 200, "{body}");
+        body["children"].as_array().unwrap().clone()
+    };
+    let ids = |level: &[serde_json::Value]| -> Vec<String> {
+        level
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let top = children("");
+    assert_eq!(
+        ids(&top),
+        ["source:tng_email", "source:slack"],
+        "no contacts store yet"
+    );
+    assert_eq!(top[0]["label"], "Starfleet mail");
+    assert_eq!(top[0]["mark"], "email");
+    assert_eq!(top[0]["has_children"], true);
+
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let store = datalib_contacts::Store::open(&datalib_contacts::store_path(root.path()))
+            .await
+            .unwrap();
+        let riker = store.create("Will Riker", &[]).await.unwrap();
+        store
+            .set_label(
+                &datalib_contacts::contact_subject(&riker),
+                "Away team",
+                Some(true),
+            )
+            .await
+            .unwrap();
+        store.close().await;
+    });
+    let top = children("");
+    assert_eq!(ids(&top), ["contacts:", "source:tng_email", "source:slack"]);
+    assert_eq!(top[0]["has_children"], true);
+    let labels = children("contacts:");
+    assert_eq!(ids(&labels), ["contacts:label:Away team"]);
+    assert_eq!(labels[0]["description"], "1");
+    assert!(children("contacts:label:Away%20team").is_empty());
+
+    // A source's top and a place hold what `/places` lists, by name.
+    let account = children("source:tng_email");
+    assert_eq!(account.len(), 1);
+    assert_eq!(account[0]["kind"], "Email Account");
+    let account_id = account[0]["id"].as_str().unwrap();
+    let (_, listed) = get(
+        port,
+        &format!("/places/{account_id}?limit=1000"),
+        Some(SECRET),
+    );
+    let mut from_places: Vec<String> = listed["places"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["uuid"].as_str().unwrap().to_string())
+        .collect();
+    let mailboxes = children(account_id);
+    let mut from_route = ids(&mailboxes);
+    from_places.sort();
+    from_route.sort();
+    assert_eq!(from_route, from_places);
+    assert!(mailboxes.iter().any(|m| m["label"] == "Inbox"));
+
+    let (status, body) = get(port, "/library/children?node=../config.toml", Some(SECRET));
+    assert_eq!(status, 400, "{body}");
+    child.kill().ok();
+}
+
 /// A library's tree over the TNG fixture, a level at a time: the email
 /// source's top is its account, a place with places below it, and the
 /// account's places are its labels, with no thread or message among them,

@@ -34,8 +34,10 @@ use super::parse::{
     shred, AttachmentRow, ContentBlockRow, MessageRow, ParsedExport, ProjectRow,
     ShreddedConversation, ATTACHMENTS_PROJECTION_SQL,
 };
+use datalib_etl_chat_common::kinds as chat_kinds;
 use datalib_id::Identity;
 use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::providers::Provider;
 
 /// Bump when the item-shape / column mapping changes meaningfully.
@@ -81,10 +83,10 @@ fn profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Claude,
         source_label: SOURCE_LABEL.to_string(),
-        chat_kind: "Chat".to_string(),
+        chat_kind: datalib_etl_chat_common::kinds::CHAT,
         // Per-item kind is always set via `kind_label`; nominal fallback.
-        message_kind: "LLM Response".to_string(),
-        reaction_kind: "Claude Reaction".to_string(),
+        message_kind: datalib_etl_chat_common::kinds::LLM_RESPONSE,
+        reaction_kind: crate::kinds::CLAUDE_REACTION,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -103,10 +105,10 @@ fn project_profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Claude,
         source_label: SOURCE_LABEL.to_string(),
-        chat_kind: "Project".to_string(),
-        message_kind: "Project Knowledge".to_string(),
+        chat_kind: crate::kinds::PROJECT,
+        message_kind: crate::kinds::PROJECT_KNOWLEDGE,
         // Projects have no reactions; chat-common needs the field set.
-        reaction_kind: "Claude Reaction".to_string(),
+        reaction_kind: crate::kinds::CLAUDE_REACTION,
         // A project page is not a conversation, and its id was minted
         // as `KIND_PROJECT`. Leaving the chat-common default here
         // stamped a `"conversation"` backpointer that regenerated a
@@ -270,16 +272,20 @@ fn build_chat(
         let sender = m.sender.as_deref().unwrap_or("unknown");
         let kind_label = kind_for_sender(sender);
         let author_display = match kind_label {
-            "LLM Response" => filter_nonempty(model.clone()).unwrap_or_else(|| "Assistant".into()),
+            chat_kinds::LLM_RESPONSE => {
+                filter_nonempty(model.clone()).unwrap_or_else(|| "Assistant".into())
+            }
             _ => capitalize(sender),
         };
         let author_kind = match (kind_label, &m.sender) {
-            ("User Input", _) => AuthorKind::Account,
+            (chat_kinds::USER_INPUT, _) => AuthorKind::Account,
             (_, None) => AuthorKind::Unknown,
             _ => AuthorKind::Named,
         };
         let author_handle = match kind_label {
-            "LLM Response" => filter_nonempty(model.clone()).and_then(|m| Handle::ai_model(&m)),
+            chat_kinds::LLM_RESPONSE => {
+                filter_nonempty(model.clone()).and_then(|m| Handle::ai_model(&m))
+            }
             _ => None,
         };
 
@@ -415,7 +421,7 @@ fn build_chat(
                 labels: Vec::new(),
                 system_note: None,
                 source_url: None,
-                kind_label: Some(block_kind.to_string()),
+                kind_label: Some(block_kind),
                 source_ref: Some(UpstreamRef::new(
                     block_id.entity_kind,
                     block_id.natural_key.clone(),
@@ -455,7 +461,7 @@ fn build_chat(
             labels: Vec::new(),
             system_note: None,
             source_url: None,
-            kind_label: Some(kind_label.to_string()),
+            kind_label: Some(kind_label),
             source_ref: Some(UpstreamRef::new(
                 msg_id.entity_kind,
                 msg_id.natural_key.clone(),
@@ -606,7 +612,7 @@ fn build_project_page(
         items.push(project_item(
             ids::project_description(source_id, &project_uuid, base_ms.map(|b| b + 1)),
             "Description",
-            "Project Description",
+            crate::kinds::PROJECT_DESCRIPTION,
             text,
         ));
     }
@@ -614,7 +620,7 @@ fn build_project_page(
         items.push(project_item(
             ids::project_instructions(source_id, &project_uuid, base_ms.map(|b| b + 2)),
             "Custom instructions",
-            "Project Instructions",
+            crate::kinds::PROJECT_INSTRUCTIONS,
             text,
         ));
     }
@@ -654,7 +660,7 @@ fn build_project_page(
             labels: Vec::new(),
             system_note: None,
             source_url: None,
-            kind_label: Some("Project Knowledge".to_string()),
+            kind_label: Some(crate::kinds::PROJECT_KNOWLEDGE),
             source_ref: Some(UpstreamRef::new(
                 doc_id.entity_kind,
                 doc_id.natural_key.clone(),
@@ -735,7 +741,7 @@ fn clamp_doc_text(content: &str, max_bytes: Option<usize>) -> String {
     )
 }
 
-fn project_item(id: Identity, heading: &str, kind_label: &str, text: String) -> NormalizedChatItem {
+fn project_item(id: Identity, heading: &str, kind_label: Kind, text: String) -> NormalizedChatItem {
     NormalizedChatItem {
         reply_to: None,
         message_uuid: id.uuid,
@@ -751,7 +757,7 @@ fn project_item(id: Identity, heading: &str, kind_label: &str, text: String) -> 
         labels: Vec::new(),
         system_note: None,
         source_url: None,
-        kind_label: Some(kind_label.to_string()),
+        kind_label: Some(kind_label),
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside: false,
         branch: Vec::new(),
@@ -763,19 +769,19 @@ fn project_item(id: Identity, heading: &str, kind_label: &str, text: String) -> 
     }
 }
 
-fn kind_for_sender(sender: &str) -> &'static str {
+fn kind_for_sender(sender: &str) -> Kind {
     match sender.to_ascii_lowercase().as_str() {
-        "human" | "user" => "User Input",
-        "assistant" => "LLM Response",
-        _ => "Tool Call",
+        "human" | "user" => chat_kinds::USER_INPUT,
+        "assistant" => chat_kinds::LLM_RESPONSE,
+        _ => chat_kinds::TOOL_CALL,
     }
 }
 
-fn kind_for_block(block_type: &str) -> &'static str {
+fn kind_for_block(block_type: &str) -> Kind {
     if block_type == "thinking" {
-        "LLM Thinking"
+        chat_kinds::LLM_THINKING
     } else {
-        "Tool Call"
+        chat_kinds::TOOL_CALL
     }
 }
 

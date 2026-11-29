@@ -206,8 +206,8 @@ fn grid_row(
         .uuid(photo.uuid.clone())
         .provider(Provider::Lightroom)
         .kind(match photo.kind {
-            MediaKind::Photo => "Photo",
-            MediaKind::Video => "Video",
+            MediaKind::Photo => crate::kinds::PHOTO,
+            MediaKind::Video => crate::kinds::VIDEO,
         })
         .source_label(SOURCE_LABEL)
         .is_document(true)

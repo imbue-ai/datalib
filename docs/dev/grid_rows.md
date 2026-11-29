@@ -194,9 +194,15 @@ stamp, and the account each provider names are in
 ### `kind` and `source_label`
 
 `kind` is the display label for the Kind column ("LLM Thinking",
-"GitHub PR", "Notion Comment Thread") and may be reworded freely; it is
-not `upstream_entity_kind`, which the id depends on. `source_label` is
-the plain product name ("Claude", "Slack").
+"GitHub PR", "Notion Comment Thread"), which `kind:` matches; it is not
+`upstream_entity_kind`, which the id depends on. It is set from a
+`datalib_schema::kinds::Kind` constant, defined once by the crate that
+writes it: a source's own in its render crate's `kinds.rs`, a kind
+several sources write in the crate they share (AGENTS.md §"Name a closed
+set of strings"). The node of the same thing takes the same constant, and
+a document's `markdowns.kind` is its row's. A label is reworded in its
+one place, but a `kind:` search a person saved under the old label then
+finds nothing, so a rewording is a change to say so in. `source_label` is the plain product name ("Claude", "Slack").
 
 ### `is_document`
 

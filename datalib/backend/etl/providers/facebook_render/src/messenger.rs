@@ -28,8 +28,8 @@ pub fn messenger_profile() -> RenderProfile {
         stamp_precision: ids::MESSENGER_STAMP_PRECISION,
         layout: datalib_etl_chat_common::Layout::Chat,
         ..profile(
-            "Facebook Conversation",
-            "Facebook Message",
+            crate::kinds::FACEBOOK_CONVERSATION,
+            crate::kinds::FACEBOOK_MESSAGE,
             ids::KIND_CONVERSATION,
             TextFormat::Markdown,
         )

@@ -35,9 +35,6 @@ use crate::store::{flag, str_of, uid_of, Store};
 pub const RENDER_VERSION: u32 = 4;
 
 pub const SOURCE_LABEL: &str = "Todoist";
-const KIND_PROJECT: &str = "Todoist Project";
-const KIND_TASK: &str = "Todoist Task";
-const KIND_COMMENT: &str = "Todoist Comment";
 
 pub fn project_url(id: &str) -> String {
     format!("https://app.todoist.com/app/project/{id}")
@@ -264,7 +261,7 @@ pub fn build(
             &facts.id.uuid,
             ids::section(source_id, id).uuid,
             source_id,
-            "Todoist section",
+            crate::kinds::TODOIST_SECTION,
         )
         .named(str_of(s, "name").map(String::from))
         .upstream(ids::KIND_SECTION, *id, facts.account.clone())
@@ -363,7 +360,7 @@ pub fn build(
     let doc_row = GridRow::builder()
         .uuid(facts.id.uuid.clone())
         .provider(Provider::Todoist)
-        .kind(KIND_PROJECT)
+        .kind(crate::kinds::TODOIST_PROJECT)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(items))
@@ -413,7 +410,7 @@ fn project_node(
         "",
         ids::project(source_id, id).uuid,
         source_id,
-        KIND_PROJECT,
+        crate::kinds::TODOIST_PROJECT,
     )
     .named(name)
     .upstream(ids::KIND_PROJECT, id, account)
@@ -673,7 +670,7 @@ impl Out<'_, '_, '_> {
         let built = GridRow::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
-            .kind(KIND_TASK)
+            .kind(crate::kinds::TODOIST_TASK)
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
             .created_at(added.map(String::from))
@@ -846,7 +843,7 @@ impl Out<'_, '_, '_> {
         let built = GridRow::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
-            .kind(KIND_COMMENT)
+            .kind(crate::kinds::TODOIST_COMMENT)
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
             .created_at(posted.map(String::from))

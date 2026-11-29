@@ -371,25 +371,7 @@ async fn list(State(store): AppState) -> Result<Json<serde_json::Value>, ApiErro
 /// `{labels: [{label, contacts}]}`: every label a listed contact carries,
 /// by label, and how many carry it. The Library tree's labels.
 async fn labels(State(store): AppState) -> Result<Json<serde_json::Value>, ApiError> {
-    let listed: std::collections::BTreeSet<String> = store
-        .list()
-        .await
-        .map_err(refused)?
-        .into_iter()
-        .map(|c| c.key)
-        .collect();
-    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
-    for (id, labels) in store.contact_labels().await.map_err(refused)? {
-        if listed.contains(&id) {
-            for l in labels {
-                *counts.entry(l).or_default() += 1;
-            }
-        }
-    }
-    let labels: Vec<serde_json::Value> = counts
-        .into_iter()
-        .map(|(label, contacts)| json!({ "label": label, "contacts": contacts }))
-        .collect();
+    let labels = store.label_counts().await.map_err(refused)?;
     Ok(Json(json!({ "labels": labels })))
 }
 

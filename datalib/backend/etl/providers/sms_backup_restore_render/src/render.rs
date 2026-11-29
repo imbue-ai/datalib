@@ -63,9 +63,9 @@ fn profile() -> RenderProfile {
         // Drives the grid "Source" column; keep
         // it short so it reads cleanly next to the SMS icon.
         source_label: "SMS".to_string(),
-        chat_kind: "SMS Conversation".to_string(),
-        message_kind: "SMS Message".to_string(),
-        reaction_kind: "SMS Reaction".to_string(),
+        chat_kind: crate::kinds::SMS_CONVERSATION,
+        message_kind: crate::kinds::SMS_MESSAGE,
+        reaction_kind: crate::kinds::SMS_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,

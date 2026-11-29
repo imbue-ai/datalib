@@ -17,9 +17,6 @@ use serde_json::Value;
 
 use crate::ids;
 
-pub const KIND_FOLDER: &str = "Folder";
-pub const KIND_DRIVE: &str = "Shared drive";
-
 /// A folder as its listing entry names it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Folder {
@@ -79,14 +76,14 @@ impl Place<'_> {
         let (uuid, kind, entity_kind, id, name) = match *self {
             Place::Folder { id, name } => (
                 ids::folder(source_id, id).uuid,
-                KIND_FOLDER,
+                datalib_etl_render::kinds::FOLDER,
                 ids::KIND_FOLDER,
                 id,
                 name,
             ),
             Place::Drive { id, name } => (
                 ids::drive(source_id, id).uuid,
-                KIND_DRIVE,
+                crate::kinds::SHARED_DRIVE,
                 ids::KIND_DRIVE,
                 id,
                 Some(name),
@@ -268,18 +265,26 @@ mod tests {
         assert_eq!(
             shape(&nodes),
             sorted(vec![
-                (KIND_FOLDER, Some("My Drive"), None),
                 (
-                    KIND_FOLDER,
+                    datalib_etl_render::kinds::FOLDER.label(),
+                    Some("My Drive"),
+                    None
+                ),
+                (
+                    datalib_etl_render::kinds::FOLDER.label(),
                     Some("Captain's logs"),
                     Some(f("root").as_str())
                 ),
                 (
-                    KIND_FOLDER,
+                    datalib_etl_render::kinds::FOLDER.label(),
                     Some("Stardate 41000s"),
                     Some(f("logs").as_str())
                 ),
-                (KIND_FOLDER, Some("Ready room"), Some(f("root").as_str())),
+                (
+                    datalib_etl_render::kinds::FOLDER.label(),
+                    Some("Ready room"),
+                    Some(f("root").as_str())
+                ),
             ])
         );
         assert!(nodes.iter().all(|n| n.is_place && !n.read_together));
@@ -316,8 +321,16 @@ mod tests {
         assert_eq!(
             shape(&nodes),
             sorted(vec![
-                (KIND_DRIVE, Some("Enterprise-D"), None),
-                (KIND_FOLDER, Some("Engineering"), Some(drive.as_str())),
+                (
+                    crate::kinds::SHARED_DRIVE.label(),
+                    Some("Enterprise-D"),
+                    None
+                ),
+                (
+                    datalib_etl_render::kinds::FOLDER.label(),
+                    Some("Engineering"),
+                    Some(drive.as_str())
+                ),
             ])
         );
     }
@@ -356,7 +369,7 @@ mod tests {
         p.tree("src", "md", &["gone".into()], &inputs);
         assert_eq!(
             shape(&listed(&p, &["gone"])),
-            vec![(KIND_FOLDER, None, None)]
+            vec![(datalib_etl_render::kinds::FOLDER.label(), None, None)]
         );
         let read: Vec<String> = inputs
             .declared()
@@ -366,7 +379,11 @@ mod tests {
         assert!(read.contains(&"drives:gone".to_string()), "{read:?}");
         assert_eq!(
             shape(&listed(&p, &["loop"])),
-            vec![(KIND_FOLDER, Some("Loop"), None)]
+            vec![(
+                datalib_etl_render::kinds::FOLDER.label(),
+                Some("Loop"),
+                None
+            )]
         );
         let (filings, file) = p.tree("src", "md", &[], &Inputs::default());
         assert!(listed(&p, &[]).is_empty() && filings.is_empty());

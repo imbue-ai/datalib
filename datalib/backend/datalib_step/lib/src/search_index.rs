@@ -851,7 +851,7 @@ mod tests {
         let row = GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Test)
-            .kind("Test")
+            .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
             .conversation_uuid(uuid)
             .conversation_name(Some("Ten Forward".to_string()))

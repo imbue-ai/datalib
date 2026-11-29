@@ -70,7 +70,7 @@ fn folder_node(
     path: (&str, &str),
 ) -> DataNodeRow {
     let node = |uuid: String| {
-        DataNodeRow::new(md, uuid, source_id, KIND_FOLDER_ROW)
+        DataNodeRow::new(md, uuid, source_id, crate::kinds::LIGHTROOM_FOLDER)
             .named(Some(name.to_string()))
             .place()
     };
@@ -112,11 +112,11 @@ impl Section {
     }
 }
 
-fn kind_of(table: &str) -> &'static str {
+fn kind_of(table: &str) -> datalib_schema::kinds::Kind {
     match table {
-        "AgLibraryKeyword" => "Lightroom keyword",
-        "AgLibraryPublishedCollection" => "Lightroom published collection",
-        _ => "Lightroom collection",
+        "AgLibraryKeyword" => crate::kinds::LIGHTROOM_KEYWORD,
+        "AgLibraryPublishedCollection" => crate::kinds::LIGHTROOM_PUBLISHED_COLLECTION,
+        _ => crate::kinds::LIGHTROOM_COLLECTION,
     }
 }
 
@@ -167,9 +167,14 @@ struct Top {
 
 impl Top {
     fn new(nodes: &mut Nodes, source_id: &str, catalog_name: Option<&str>) -> Self {
-        let catalog = DataNodeRow::new("", catalog_uuid(source_id), source_id, "Lightroom catalog")
-            .named(catalog_name.map(String::from))
-            .place();
+        let catalog = DataNodeRow::new(
+            "",
+            catalog_uuid(source_id),
+            source_id,
+            crate::kinds::LIGHTROOM_CATALOG,
+        )
+        .named(catalog_name.map(String::from))
+        .place();
         Top {
             in_catalog: nodes.put(catalog, &Lineage::top()),
         }
@@ -180,7 +185,7 @@ impl Top {
             "",
             section_uuid(source_id, s),
             source_id,
-            "Lightroom section",
+            crate::kinds::LIGHTROOM_SECTION,
         )
         .named(Some(s.name().to_string()))
         .place();
@@ -240,7 +245,7 @@ fn person(nodes: &mut Nodes, source_id: &str, top: &Top, id: i64, name: &str) ->
         "",
         filed_uuid(source_id, KEYWORD_TABLE, id),
         source_id,
-        KIND_PERSON,
+        crate::kinds::LIGHTROOM_PERSON,
     )
     .named(Some(name.to_string()))
     .upstream(KEYWORD_TABLE, id.to_string(), None)
@@ -251,8 +256,6 @@ fn person(nodes: &mut Nodes, source_id: &str, top: &Top, id: i64, name: &str) ->
 }
 
 const KEYWORD_TABLE: &str = "AgLibraryKeyword";
-const KIND_PERSON: &str = "Lightroom person";
-const KIND_SMART_COLLECTION: &str = "Lightroom smart collection";
 
 /// Every container of the catalog, once: the catalog, its four sections,
 /// each root folder and folder, each keyword, each person and each
@@ -314,7 +317,7 @@ pub fn containers(
             filed_chain(&mut nodes, source_id, &top, table, &path);
             if collection.smart {
                 if let Some(node) = nodes.0.get_mut(&filed_uuid(source_id, table, *id)) {
-                    node.kind = KIND_SMART_COLLECTION.to_string();
+                    node.kind = crate::kinds::LIGHTROOM_SMART_COLLECTION.into();
                 }
             }
         }
@@ -347,7 +350,7 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
             levels,
         );
     }
-    let own = DataNodeRow::new(md, md, source_id, "Lightroom photo")
+    let own = DataNodeRow::new(md, md, source_id, crate::kinds::LIGHTROOM_PHOTO)
         .upstream(crate::photo::ENTITY_KIND, image.id_global.clone(), None)
         .read_together()
         .under(&photo);
@@ -371,8 +374,6 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
         photo,
     }
 }
-
-const KIND_FOLDER_ROW: &str = "Lightroom folder";
 
 #[cfg(test)]
 mod tests {
