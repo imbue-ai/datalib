@@ -356,8 +356,7 @@ nodes, told apart by where their row is, not by their name:
   (`group/`, `step/`, `contact/`, `doc/`): each is already one name for
   one thing, and opens its own card.
 
-**A kind word before the uuid** (proposed 2026-11-29, Thad to
-confirm). A `doc` name may already carry the page's title as words
+**A kind word before the uuid** (decided 2026-11-29). A `doc` name may already carry the page's title as words
 before its uuid, which a reader skips (`datalib:doc/Ten-Forward-<uuid>`).
 A `node` name would take the same, led by the node's kind:
 
@@ -377,6 +376,16 @@ datalib:node/<uuid>                       (the same node as either, if the uuid 
 - Not a path segment of its own (`node/folder/<uuid>`): that reads as
   something a reader must check and could find disagreeing with the
   store.
+- Not a query (`node/<uuid>?kind=folder`): a query part is what a
+  reader acts on, as `library=` picks the library; every reader takes
+  only `library=<uuid>` there today, the desktop app's handler of
+  links from other apps among them; and the words would trail the uuid,
+  where a narrow view cuts them off. A query is kept for something a
+  reader must act on before it can look the node up.
+- Today's readers take a `node` name only as a bare uuid
+  (`ui/src/uri.ts::parseNode`, `datalib_uri::Name::parse`), so they
+  learn to skip the words, as `doc`'s `after_title` does, before any
+  copy writes them.
 
 ### Where the arrangement is kept
 
@@ -486,11 +495,13 @@ Settled on 2026-11-29:
 - a person's folder, a link and each area are named `datalib:node/<uuid>`,
   as a data node is; there is no `folder` kind;
 - a chip's status mark is the Status column's, in `statusTone`'s
-  colour.
+  colour;
+- a `node` name carries its kind and name as words before the uuid,
+  which a reader skips (`datalib:node/folder-Work-<uuid>`); not a path
+  segment and not a query.
 
 Not now (decided 2026-11-28): a home for agents beside the person's;
 folders Datalib fills from a saved search, grouped by column values.
 Nothing here should rule either out.
 
-Still open: whether a `node` name carries a kind word before its uuid
-(§"One name for a node"). It is needed by step 5, not before.
+Still open: nothing.
