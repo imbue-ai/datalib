@@ -52,6 +52,9 @@ instead from `bazel run //:precommit` and as a plain step in
      the files `_SERVER_STEP_PROGRAM_FILES` lists, each for an open item
      of `docs/dev/plans/decoupling_followups.md`; a listed file that no
      longer names it must leave the list.
+ 25. Every SQL statement's name (`sql!`, `sql_id!`) is written in one
+     place.
+ 26. `Kind::interned` is called only in a file named `kinds.rs`.
 
 Checks 4, 5 and 6 — a render read must be pinned, a reader must not
 open writably, a download takes its store rather than opening one —
@@ -367,6 +370,7 @@ def main() -> int:
     rc |= _check_runner_names_no_step_program(root)
     rc |= _check_sql_names_are_unique(root)
     rc |= _check_server_names_step_program_where_listed(root)
+    rc |= _check_kinds_are_composed_in_kinds_rs(root)
     return rc
 
 
@@ -1935,6 +1939,55 @@ def _check_sql_names_are_unique(root: Path) -> int:
         + "\n".join(lines)
         + "\n\n  A statement's name says what that one statement does, and its work\n"
         "  is counted under it. Give each its own. See lint_repo.py check 25.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 26: a kind is composed only in a crate's `kinds.rs` -----------
+#
+# A row's or a data node's kind is a `datalib_schema::kinds::Kind`,
+# defined once by the crate that knows it (AGENTS.md §"Name a closed set
+# of strings"). `Kind::new` takes a `&'static str`, so a constant is the
+# easy way; `Kind::interned` takes a `String`, for a kind composed from
+# what upstream names (Beeper's network and event type). Called anywhere
+# else, it would let a label be spelled again away from its crate's list,
+# which is what the type is there to stop. So it is called only in a
+# file named `kinds.rs`.
+_INTERNED = re.compile(r"\bKind::interned\s*\(")
+
+
+def interned_outside_kinds_rs(files: dict[str, str]) -> list[str]:
+    """Each `Kind::interned(` call outside a `kinds.rs`, as `path:line`.
+    A comment's mention is not a call."""
+    hits = []
+    for rel, text in sorted(files.items()):
+        if Path(rel).name == "kinds.rs":
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("//"):
+                continue
+            if _INTERNED.search(line):
+                hits.append(f"{rel}:{lineno}")
+    return hits
+
+
+def _check_kinds_are_composed_in_kinds_rs(root: Path) -> int:
+    files = {}
+    for rel in _git_ls_files(root, "datalib/*.rs"):
+        path = root / rel
+        if path.is_file():
+            files[rel] = path.read_text(encoding="utf-8")
+    hits = interned_outside_kinds_rs(files)
+    if not hits:
+        print("OK: every composed kind is composed in a kinds.rs.")
+        return 0
+    print(
+        "ERROR: Kind::interned called outside a kinds.rs:\n\n"
+        + "\n".join(f"  {h}" for h in hits)
+        + "\n\n  A kind is defined by the crate that knows it, in its kinds.rs:\n"
+        "  a `pub const` for a fixed label, or a function there that composes\n"
+        "  one. Call that instead. See lint_repo.py check 26.",
         file=sys.stderr,
     )
     return 1
