@@ -40,6 +40,9 @@ use url::{Host, Url};
 use crate::embed::{mime_essence, set_data_headers};
 use crate::AppState;
 
+/// The route that serves remote media, `?url=` naming what to load.
+pub const ROUTE: &str = "/api/remote_media";
+
 /// Set to `1` to let the route reach loopback and private addresses —
 /// for a test whose stand-in remote host is on this machine. Logged
 /// when it is on, because it removes the one guard this route has.
@@ -92,6 +95,16 @@ pub enum Refusal {
 }
 
 impl Refusal {
+    /// What the log keeps: never the URL, whose path and query can be a
+    /// sender's tracking token.
+    fn logged(&self) -> String {
+        match self {
+            Refusal::NotHttp(_) => "not an http(s) URL".to_string(),
+            Refusal::NotAllowed(_) => "refused: no rule lets it load".to_string(),
+            other => other.to_string(),
+        }
+    }
+
     pub fn status(&self) -> StatusCode {
         match self {
             Refusal::NotHttp(_) | Refusal::NoHost => StatusCode::BAD_REQUEST,
@@ -266,7 +279,7 @@ pub async fn fetch(raw: &str, policy: &RemotePolicy) -> Result<Fetched, Refusal>
             .get(url.clone())
             .send()
             .await
-            .map_err(|e| Refusal::Transport(e.to_string()))?;
+            .map_err(|e| Refusal::Transport(e.without_url().to_string()))?;
         let status = resp.status();
         // The host alone: the rest of an image's URL can be a sender's
         // tracking token.
@@ -306,7 +319,7 @@ pub async fn fetch(raw: &str, policy: &RemotePolicy) -> Result<Fetched, Refusal>
         while let Some(chunk) = resp
             .chunk()
             .await
-            .map_err(|e| Refusal::Transport(e.to_string()))?
+            .map_err(|e| Refusal::Transport(e.without_url().to_string()))?
         {
             if body.len() + chunk.len() > MAX_BYTES {
                 return Err(Refusal::TooLarge);
@@ -340,6 +353,12 @@ pub fn believed_context(context: Context, headers: &HeaderMap) -> Context {
     } else {
         context
     }
+}
+
+/// What a log line keeps of a URL a page asked for: its host, or nothing
+/// when it is not a URL.
+pub fn logged_host(raw: &str) -> String {
+    Url::parse(raw).map(|u| host_key(&u)).unwrap_or_default()
 }
 
 /// The host as a `host` row names it — the same spelling the page's
@@ -449,7 +468,7 @@ async fn bytes_for(s: &AppState, q: &MediaQuery) -> Result<(String, Vec<u8>), Re
             return Ok((row.content_type, body));
         }
         tracing::warn!(
-            url,
+            host = %host_key(&parsed),
             sha256 = row.sha256,
             "remote media: recorded but not in the CAS; fetching again"
         );
@@ -510,7 +529,8 @@ pub async fn get_media(
     match bytes_for(&s, &q).await {
         Ok((content_type, body)) => response(&content_type, body),
         Err(refusal) => {
-            tracing::info!(url = %q.url, "remote media: {refusal}");
+            let host = logged_host(&q.url);
+            tracing::info!(host, "remote media from {host}: {}", refusal.logged());
             (refusal.status(), refusal.to_string()).into_response()
         }
     }

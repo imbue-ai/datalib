@@ -14,6 +14,7 @@ import MarkdownIt from "markdown-it";
 import hljs from "highlight.js";
 import type { BodyFold, BodyNode, BodyPiece } from "@/api";
 import { chipLinks } from "./chipLinks";
+import { escapeHtml } from "./help";
 import { sanitizeRenderedHtml, type Sanitized, type SanitizeOptions } from "./sanitize";
 
 function highlight(code: string, lang: string): string {
@@ -24,7 +25,7 @@ function highlight(code: string, lang: string): string {
       /* fall through to escape */
     }
   }
-  return code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return escapeHtml(code);
 }
 
 const md = new MarkdownIt({
@@ -58,17 +59,14 @@ export function isFold(node: BodyNode): node is BodyFold {
   return "fold" in node;
 }
 
-const attr = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
 /// The opening tag of a message's box (`section::box_open`).
 function boxOpen(uuid: string, cls: string): string {
-  return `<div id="m-${attr(uuid)}" data-section-uuid="${attr(uuid)}" class="${attr(cls)}">`;
+  return `<div id="m-${escapeHtml(uuid)}" data-section-uuid="${escapeHtml(uuid)}" class="${escapeHtml(cls)}">`;
 }
 
 /// The opening tag of a fold (`section::draw_fold_open`).
 function foldOpen(fold: BodyFold): string {
-  return `<details class="${attr(fold.fold)}">`;
+  return `<details class="${escapeHtml(fold.fold)}">`;
 }
 
 /// The body as HTML for the page: rendered, then sanitized, because the

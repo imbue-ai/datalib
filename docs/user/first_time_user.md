@@ -708,6 +708,18 @@ need it stable across restarts.
 The token is needed behind a reverse proxy too. Nothing a proxy adds to
 a request stands in for it.
 
+The server answers only to a request sent to `localhost`, a name under
+`.localhost`, `127.0.0.1`, `[::1]` or one of the names Imbue Studio
+serves it under (a name under `.personal-imbue.com`, and
+`studio.imbue.com`), on any port; anything else gets a
+`421` naming the host it was sent to. That stops a web page that points
+a DNS name of its own at your machine from reading what the server
+answers. To reach it by another name, through a reverse proxy that
+passes its own `Host` on or from another machine, list the names in
+`DATALIB_ALLOWED_HOSTS`, separated by spaces or commas, with no port:
+for example `datalib.lan *.proxy.example 192.168.1.5`. `*.` allows every
+name under the one after it.
+
 The app page refuses to be framed, so no other page can lay it under its
 own buttons. To show it inside another page (Imbue Studio does), set
 `DATALIB_FRAME_ANCESTORS` to the origins allowed to frame it, as a CSP

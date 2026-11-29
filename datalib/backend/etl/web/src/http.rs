@@ -426,7 +426,8 @@ pub enum CurlFailure {
     NotPermitted,
     /// The latchkey gateway did not answer.
     GatewayUnreachable,
-    /// latchkey could not get its encryption key.
+    /// latchkey could not get its encryption key: the keychain did not
+    /// answer in time (a prompt nobody answered), or holds none.
     Keychain,
     /// curl's own failure; its exit code says which.
     Curl,
@@ -456,12 +457,70 @@ impl CurlFailure {
             CurlFailure::Expired
         } else if has("Failed to reach latchkey gateway") {
             CurlFailure::GatewayUnreachable
-        } else if has("No encryption key available") || has("Failed to decrypt file") {
+        } else if has("No encryption key available")
+            || has("Failed to decrypt file")
+            || has("Could not access the system keyring")
+            || has("encryption key was lost from the system keychain")
+        {
             CurlFailure::Keychain
         } else if exit != 1 && has("curl: (") {
             CurlFailure::Curl
         } else {
             CurlFailure::Unrecognised
+        }
+    }
+}
+
+/// What a failed request says about the rest of the run, decided here
+/// from what latchkey printed, so that no provider reads latchkey's exit
+/// code itself: latchkey exits 1 for every failure of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhatFailed {
+    /// latchkey holds no credential it will send for this request: none,
+    /// none under the account named, an expired one, or no service for
+    /// the URL. A person signs in again; until then every request fails
+    /// the same way.
+    Credential,
+    /// latchkey sends nothing, for a reason signing in does not mend: it
+    /// could not read its encryption key (a keychain prompt nobody
+    /// answered), its gateway did not answer, it could not start, it
+    /// holds several accounts and the source names none, or it exited 1
+    /// without saying why in words we know. Every request fails the same
+    /// way, and latchkey's own message says what to do.
+    Latchkey,
+    /// The retry guard gave up on the service.
+    Service,
+    /// This one request: the service did not answer it, or answered it
+    /// in a way asking again would not change. The next request may fare
+    /// better.
+    Request,
+}
+
+impl HttpError {
+    pub fn what_failed(&self) -> WhatFailed {
+        match self {
+            HttpError::Spawn { .. } => WhatFailed::Latchkey,
+            HttpError::GaveUp { .. } => WhatFailed::Service,
+            HttpError::Curl { exit, failure, .. } => match failure {
+                CurlFailure::NoServiceForUrl
+                | CurlFailure::NoCredential
+                | CurlFailure::NoCredentialForAccount
+                | CurlFailure::Expired => WhatFailed::Credential,
+                CurlFailure::AccountNotNamed
+                | CurlFailure::GatewayUnreachable
+                | CurlFailure::Keychain => WhatFailed::Latchkey,
+                CurlFailure::Unrecognised if *exit == 1 => WhatFailed::Latchkey,
+                CurlFailure::NotPermitted | CurlFailure::Curl | CurlFailure::Unrecognised => {
+                    WhatFailed::Request
+                }
+            },
+            HttpError::Timeout { .. }
+            | HttpError::Malformed { .. }
+            | HttpError::NotPermitted { .. }
+            | HttpError::PlaybackMiss(_)
+            | HttpError::PlaybackInvalid(_)
+            | HttpError::TooLarge { .. }
+            | HttpError::Interrupted { .. } => WhatFailed::Request,
         }
     }
 }
@@ -505,11 +564,9 @@ impl HttpError {
                 failure: CurlFailure::NotPermitted,
                 ..
             } => Some(Upstream::NotPermitted),
-            HttpError::Curl {
-                failure:
-                    CurlFailure::NoServiceForUrl | CurlFailure::NoCredential | CurlFailure::Expired,
-                ..
-            } => Some(Upstream::CredentialRefused),
+            HttpError::Curl { .. } if self.what_failed() == WhatFailed::Credential => {
+                Some(Upstream::CredentialRefused)
+            }
             HttpError::NotPermitted { .. } => Some(Upstream::NotPermitted),
             HttpError::GaveUp {
                 last_status: Some(429),
@@ -1421,6 +1478,91 @@ mod tests {
             "curl: (7) Failed to connect",
         );
         assert_eq!(unreachable.upstream(), Some(Upstream::Unavailable));
+    }
+
+    /// latchkey's own words for each failure, as `latchkey curl` 3.25
+    /// prints them (`errorMessages.js`, `keychain.js`, `cli.js`), and the
+    /// one decision each comes to. Every latchkey failure exits 1, so the
+    /// exit cannot tell a refused credential from a keychain prompt nobody
+    /// answered; each provider read it as a refused credential, and told
+    /// the person to sign in again.
+    #[test]
+    fn each_failure_is_judged_once_by_what_latchkey_said() {
+        let url = "https://discord.com/api/v9/users/@me";
+        let curl =
+            |exit: i32, stderr: &str| HttpError::curl_exit(HttpService::Discord, url, exit, stderr);
+        let sign_in = [
+            "Error: No credentials found for discord.\nRun 'latchkey auth browser discord' or \
+             'latchkey auth set discord' first.",
+            "Error: No credentials found for discord (account 'picard').\nRun 'latchkey \
+             --account picard auth browser discord' or 'latchkey --account picard auth set \
+             discord' first.",
+            "Error: Credentials for discord are expired.\nRun 'latchkey auth browser discord' or \
+             'latchkey auth set discord' to refresh them.",
+            "Error: No service matches URL: https://discord.com/api/v9/users/@me",
+            "Error: Service 'discord' has no credentials stored for account 'picard'.",
+        ];
+        for said in sign_in {
+            let e = curl(1, said);
+            assert_eq!(e.what_failed(), WhatFailed::Credential, "{said}");
+            assert_eq!(e.upstream(), Some(Upstream::CredentialRefused), "{said}");
+        }
+        let latchkey = [
+            "Error: Could not access the system keyring within 30 seconds \u{2014} it may be \
+             locked or unavailable.",
+            "No encryption key available.\n\nLatchkey needs an encryption key to store \
+             credentials securely.",
+            "Error: The encryption key was lost from the system keychain and encrypted data \
+             already exists.",
+            "Error: Failed to reach latchkey gateway at http://127.0.0.1:1989/latchkey: fetch \
+             failed",
+            "Multiple accounts are stored for service 'discord': picard, riker. Specify which \
+             one to use with --account.",
+            "file:///latchkey/dist/src/cli.js:93\n    throw error;\n    ^\nTypeError: fetch failed",
+        ];
+        for said in latchkey {
+            let e = curl(1, said);
+            assert_eq!(e.what_failed(), WhatFailed::Latchkey, "{said}");
+            assert_ne!(e.upstream(), Some(Upstream::CredentialRefused), "{said}");
+        }
+        assert_eq!(
+            CurlFailure::classify(1, latchkey[0]),
+            CurlFailure::Keychain,
+            "a keychain prompt that timed out"
+        );
+        let spawn = HttpError::Spawn {
+            service: HttpService::Discord,
+            message: "no bundled runtime for latchkey".into(),
+        };
+        assert_eq!(spawn.what_failed(), WhatFailed::Latchkey);
+
+        // The service did not answer this one request; it is retried.
+        let unanswered = curl(7, "curl: (7) Failed to connect to discord.com port 443");
+        assert_eq!(unanswered.what_failed(), WhatFailed::Request);
+        assert_eq!(unanswered.upstream(), Some(Upstream::Unavailable));
+        // The same every time: an error status curl was told to fail on,
+        // a certificate it will not trust, latchkey's permissions.
+        for (exit, said) in [
+            (22, "curl: (22) The requested URL returned error: 404"),
+            (
+                60,
+                "curl: (60) SSL certificate problem: unable to get local issuer certificate",
+            ),
+            (126, "Error: Request not permitted."),
+        ] {
+            let e = curl(exit, said);
+            assert_eq!(e.what_failed(), WhatFailed::Request, "{said}");
+            assert_ne!(e.upstream(), Some(Upstream::Unavailable), "{said}");
+            assert_ne!(e.upstream(), Some(Upstream::CredentialRefused), "{said}");
+        }
+
+        let gave_up = HttpError::GaveUp {
+            service: HttpService::Discord,
+            url: ShownUrl::new(HttpService::Discord, url),
+            reason: "5 sequential failed requests".into(),
+            last_status: Some(503),
+        };
+        assert_eq!(gave_up.what_failed(), WhatFailed::Service);
     }
 
     /// Google Calendar's one listing died on curl exit 16 (HTTP/2 framing)

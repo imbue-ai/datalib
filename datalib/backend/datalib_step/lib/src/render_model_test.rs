@@ -745,7 +745,6 @@ struct World {
     model: Model,
     counter: usize,
     index: SqlitePool,
-    dolt: bool,
     /// What each run saw, for the failure message.
     history: Vec<String>,
 }
@@ -758,10 +757,11 @@ impl World {
         let index = open_index(&datalib_core::layout::grid_index_db(data_root))
             .await
             .unwrap();
-        // Create the raw store's schema now, and ask it whether this
-        // build links doltlite at all.
         let pool = doltlite_raw::open(&raw_db, RAW_DDL).await.unwrap();
-        let dolt = doltlite_raw::has_dolt_extensions(&pool).await;
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         pool.close().await;
         World {
             data_root: data_root.to_path_buf(),
@@ -769,7 +769,6 @@ impl World {
             model: Model::default(),
             counter: 0,
             index,
-            dolt,
             history: Vec::new(),
         }
     }
@@ -940,9 +939,6 @@ async fn incremental_render_equals_cold_render_under_random_histories() {
     for seed in 1..=12u64 {
         let td = tempfile::tempdir().unwrap();
         let mut world = World::new(td.path()).await;
-        if !world.dolt {
-            return;
-        }
         let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
         let synth = SynthRender::new(world.raw_db.clone());
         let mut params = Params { upper: false };
@@ -1044,9 +1040,6 @@ async fn incremental_render_equals_cold_render_under_random_histories() {
 async fn a_changed_input_re_renders_only_the_render_units_that_declared_it() {
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     let parent = |n: u32, author: &str| {
         Mutation::InsertParent(
@@ -1110,9 +1103,6 @@ async fn an_unreadable_raw_row_is_a_problem_until_it_reads() {
     use datalib_schema::problems::Severity;
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     world
         .commit(&[Mutation::InsertParent(
@@ -1151,9 +1141,6 @@ async fn an_unreadable_raw_row_is_a_problem_until_it_reads() {
 async fn a_run_over_an_unchanged_store_moves_nothing() {
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let mut rng = Rng(7);
     let synth = SynthRender::new(world.raw_db.clone());
     world.commit_wave(&mut rng, 12).await;
@@ -1177,9 +1164,6 @@ async fn a_run_over_an_unchanged_store_moves_nothing() {
 async fn a_render_reports_its_head_as_the_store_spells_it() {
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     world
         .commit(&[
@@ -1214,9 +1198,6 @@ async fn a_render_reports_its_head_as_the_store_spells_it() {
 async fn a_raw_commit_with_nothing_to_render_moves_no_version() {
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     world
         .commit(&[Mutation::RenameAuthor("a0".into(), "ann".into()), parent(1)])
@@ -1275,9 +1256,6 @@ async fn a_render_unit_declared_with_nothing_whose_rows_did_not_leave_keeps_its_
     use datalib_schema::problems::Severity;
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     two_rendered(&mut world, &synth).await;
     let before = held(&world);
@@ -1320,9 +1298,6 @@ async fn a_render_unit_declared_with_nothing_whose_rows_did_not_leave_keeps_its_
 async fn a_render_unit_declared_with_nothing_whose_rows_left_loses_its_document() {
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     two_rendered(&mut world, &synth).await;
 
@@ -1350,9 +1325,6 @@ async fn a_failed_render_unit_survives_a_full_walk() {
     use datalib_schema::problems::Severity;
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     two_rendered(&mut world, &synth).await;
     let before = held(&world);
@@ -1380,9 +1352,6 @@ async fn a_render_unit_declared_with_nothing_keeps_its_document_through_a_full_w
     use datalib_schema::problems::Severity;
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     two_rendered(&mut world, &synth).await;
     let before = held(&world);
@@ -1408,9 +1377,6 @@ async fn a_render_unit_declared_with_nothing_keeps_its_document_through_a_full_w
 async fn a_render_unit_declared_with_nothing_whose_rows_left_goes_on_a_full_walk() {
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     two_rendered(&mut world, &synth).await;
 
@@ -1436,9 +1402,6 @@ async fn rows_another_render_unit_already_read_are_no_evidence() {
     use datalib_schema::problems::Severity;
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     synth
         .also_reads
@@ -1468,9 +1431,6 @@ async fn rows_another_render_unit_already_read_are_no_evidence() {
 async fn rows_a_new_render_unit_took_over_are_evidence() {
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     two_rendered(&mut world, &synth).await;
 
@@ -1500,9 +1460,6 @@ async fn rows_a_new_render_unit_took_over_are_evidence() {
 async fn an_excluded_render_unit_loses_its_document() {
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    if !world.dolt {
-        return;
-    }
     let synth = SynthRender::new(world.raw_db.clone());
     two_rendered(&mut world, &synth).await;
 
@@ -1586,7 +1543,6 @@ fn declared_inputs(world: &World, render_units: &[&str]) -> Vec<Input> {
 async fn a_reset_raw_store_is_looked_up_without_diffing_its_emptied_tables() {
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    assert!(world.dolt, "this build links doltlite");
     let synth = SynthRender::new(world.raw_db.clone());
     two_rendered_with_children(&mut world, &synth).await;
     let declared = declared_inputs(&world, &["p1", "p2"]);
@@ -1624,7 +1580,6 @@ async fn a_reset_raw_store_is_looked_up_without_diffing_its_emptied_tables() {
 async fn an_emptied_table_is_not_diffed_beside_tables_that_changed() {
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    assert!(world.dolt, "this build links doltlite");
     let synth = SynthRender::new(world.raw_db.clone());
     two_rendered_with_children(&mut world, &synth).await;
 
@@ -1663,7 +1618,6 @@ async fn an_emptied_table_is_not_diffed_beside_tables_that_changed() {
 async fn an_emptied_table_a_render_unit_only_missed_in_is_diffed() {
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
-    assert!(world.dolt, "this build links doltlite");
     let synth = SynthRender::new(world.raw_db.clone());
     two_rendered_with_children(&mut world, &synth).await;
     world

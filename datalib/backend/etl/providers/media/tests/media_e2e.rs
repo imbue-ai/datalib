@@ -1230,6 +1230,10 @@ async fn a_dataless_file_keeps_its_row() -> Result<()> {
 /// A media file or a playlist that would not open is a row, its stored
 /// rows are kept, and the next scan that opens it clears the row.
 #[tokio::test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
 async fn a_file_that_would_not_open_is_a_row_until_it_does() -> Result<()> {
     let h = Harness::on_a_copy().await?;
     h.scan().await?;
@@ -1245,12 +1249,10 @@ async fn a_file_that_would_not_open_is_a_row_until_it_does() -> Result<()> {
         .await?;
     set_mode(&media, 0o000)?;
     set_mode(&playlist, 0o000)?;
-    if std::fs::read(&media).is_ok() {
-        // Root reads through any mode; CI's container runs as root.
-        set_mode(&media, 0o644)?;
-        set_mode(&playlist, 0o644)?;
-        return Ok(());
-    }
+    assert!(
+        std::fs::read(&media).is_err(),
+        "this user reads a mode-000 file"
+    );
     h.restamp(&media).await?;
     h.restamp(&playlist).await?;
     let s = h.scan().await;
@@ -1466,17 +1468,20 @@ async fn a_playlist_too_large_to_read_keeps_its_row_and_says_so() -> Result<()> 
 /// its stored rows stay, a file deleted beside it goes, and the row
 /// clears once the file opens.
 #[tokio::test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
 async fn a_file_that_will_not_open_is_its_own_row_and_deletes_go_on() -> Result<()> {
     let h = Harness::on_a_copy().await?;
     h.scan().await?;
     let locked = h.root.join("music/untagged_hum.mp3");
     std::fs::remove_file(h.root.join("playlists/bridge_ambience.m3u"))?;
     set_mode(&locked, 0o000)?;
-    if std::fs::read(&locked).is_ok() {
-        // Root reads through any mode; CI's container runs as root.
-        set_mode(&locked, 0o644)?;
-        return Ok(());
-    }
+    assert!(
+        std::fs::read(&locked).is_err(),
+        "this user reads a mode-000 file"
+    );
     let s = h.scan().await;
     set_mode(&locked, 0o644)?;
     let s = s?;

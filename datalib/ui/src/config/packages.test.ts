@@ -8,6 +8,7 @@ import {
   addPackage,
   addSourceApplets,
   entriesOfManifest,
+  homepageLink,
   packageIdFor,
   removePackage,
   updatePackage,
@@ -277,5 +278,29 @@ describe("a package source", () => {
     );
     expect(index?.inputs).toEqual(["sfo/render_time_series"]);
     expect(setTimeSeriesStep(CONFIG, "sfo", "weather", entry.package)).toBe(CONFIG);
+  });
+});
+
+describe("a package's homepage", () => {
+  it("is linked only when it is an https page", () => {
+    expect(homepageLink("https://github.com/alice/datalib-weather")).toBe(
+      "https://github.com/alice/datalib-weather",
+    );
+    for (const h of [
+      "javascript:alert(1)",
+      "JavaScript:alert(1)",
+      " javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "http://github.com/alice/datalib-weather",
+      "file:///etc/passwd",
+      "datalib:group/weather",
+      "//attacker.example/",
+      "github.com/alice/datalib-weather",
+      "",
+      null,
+      undefined,
+    ]) {
+      expect(homepageLink(h), String(h)).toBeNull();
+    }
   });
 });

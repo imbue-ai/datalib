@@ -706,8 +706,10 @@ npm.npm_translate_lock(
 )
 use_repo(npm, "npm_lint")
 
-# The latchkey CLI's 7-package tree, from a checked-in lockfile where
-# every tarball carries a sha512, with lifecycle hooks disabled. It
+# The latchkey CLI's tree (latchkey and nine packages under it, plus
+# `@napi-rs/keyring`'s prebuilt binary for each platform), from a
+# checked-in lockfile where every tarball carries a sha512, with
+# lifecycle hooks disabled. It
 # replaces the `npm install
 # latchkey@<v>` that `datalib/tauri/stage-runtime.sh` ran against the
 # live registry — with no lockfile, no integrity checking, and

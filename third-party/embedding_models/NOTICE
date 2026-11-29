@@ -1,0 +1,13 @@
+Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms
+
+This notice covers embeddinggemma-300M-Q8_0.gguf, the embedding model
+Datalib's search by meaning loads: Google's EmbeddingGemma 300M, which
+ggml-org converted to GGUF and quantized to Q8_0
+(https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF, revision
+0f741b5a6585bd53aeb15cd1372c56f2a0f65e12). Datalib uses and passes on
+that file as ggml-org published it, without modifying it.
+
+The model is governed by the Gemma Terms of Use, not by Datalib's MIT
+license. Its use is subject to the use restrictions in Section 3.2 of
+those terms, which include the Gemma Prohibited Use Policy
+(https://gemma.ai/resources/prohibited-use/).

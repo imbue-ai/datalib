@@ -52,6 +52,7 @@ async fn fetch_framed_by(
         )),
         api_token: ApiToken::from_value(TOKEN, root.as_path()),
         frame_ancestors,
+        allowed_hosts: Default::default(),
     };
     let req = Request::get(path)
         .header("x-datalib-token", TOKEN)

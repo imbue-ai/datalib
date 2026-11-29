@@ -3,15 +3,20 @@
 // A message body reaches the markdown as the sender wrote it, and
 // markdown-it runs with `html: true` because the section wrappers the
 // renderers emit are HTML. So a message can carry any tag, and this page
-// holds the API session. What is stripped: scripts, event handlers,
-// `javascript:` URLs, iframes. What survives
-// is the vocabulary the renderers actually emit — the `div.msg` section
-// wrappers and their `data-*` ids (a chart's `data-time-series` among
-// them), `details`/`summary`, `time`, `audio` and `video`, links with
-// `target="_blank"`, and tables — plus whatever the UI decorates onto it
-// afterwards. No iframe survives: nothing a renderer writes frames a
-// page, and an `.html` attachment framed would sit inside the app's own
-// chrome.
+// holds the API session. Only the tags and attributes named in `TAGS`
+// and `ATTRS` survive: what the renderers and markdown-it write, and a
+// few text-level tags of markdown someone else wrote. Every other tag
+// goes, a form and its controls among them, keeping its text; a script,
+// a style, a frame, an SVG or MathML goes with everything inside it.
+// Every other attribute goes, event handlers among them. The UI
+// decorates the body after this runs. No iframe survives: nothing a
+// renderer writes frames a page, and an `.html` attachment framed would
+// sit inside the app's own chrome.
+//
+// A style keeps only the properties `STYLE` names. A message's box is the
+// containing block of whatever its body positions (`contain: paint` in
+// `documentBody.css`), so a body that could move a block out of its text
+// could draw a fake author, time or chip over the message's own header.
 //
 // A link is an `<a>`, in one of the schemes the app opens, and opens in
 // place or in a new window, never over the frame's parent: no `<area>`,
@@ -44,7 +49,7 @@ import {
   hostOf,
   isRemoteUrl,
   kindOf,
-  loadingAttributes,
+  LOADING_ATTRIBUTES,
   NO_CONTEXT,
   proxied,
   rewriteSrcset,
@@ -89,12 +94,118 @@ const CHIP_ATTRS = [
   "data-chip-header",
 ];
 
-// A presentation attribute of SVG's (`fill`, `filter`, `mask`, …) reads
-// as CSS, so a `url(…)` in one is a fetch. One naming a part of the
-// body itself (`url(#gradient)`) is not.
-const SVG_LOCAL_REF = /^\s*url\(\s*(["']?)#[\w.:-]+\1\s*\)\s*$/i;
-const SVG_REF = /url\(|image-set\(|\\/i;
-const SVG_NS = "http://www.w3.org/2000/svg";
+// What the renderers write (the `div.msg` wrappers, `details`/`summary`,
+// `time`, `audio`/`video`, `ins`/`del`, `sub`/`sup`, `small`, `dl`,
+// tables), what markdown-it writes, and the text-level tags of markdown
+// an assistant or a pull request's author wrote.
+const TAGS = [
+  "a",
+  "abbr",
+  "audio",
+  "b",
+  "blockquote",
+  "br",
+  "caption",
+  "cite",
+  "code",
+  "col",
+  "colgroup",
+  "dd",
+  "del",
+  "details",
+  "div",
+  "dl",
+  "dt",
+  "em",
+  "figcaption",
+  "figure",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "i",
+  "img",
+  "ins",
+  "kbd",
+  "li",
+  "mark",
+  "ol",
+  "p",
+  "picture",
+  "pre",
+  "q",
+  "s",
+  "samp",
+  "small",
+  "source",
+  "span",
+  "strong",
+  "sub",
+  "summary",
+  "sup",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "time",
+  "tr",
+  "u",
+  "ul",
+  "var",
+  "video",
+];
+
+const ATTRS = [
+  "alt",
+  "class",
+  "colspan",
+  "controls",
+  "datetime",
+  "height",
+  "href",
+  "id",
+  "loading",
+  "open",
+  "poster",
+  "rel",
+  "rowspan",
+  "src",
+  "srcset",
+  "start",
+  "style",
+  // `_blank` is the one target a link keeps (the hook below).
+  "target",
+  "title",
+  "width",
+  "data-section-uuid",
+  "data-page-title-uuid",
+  "data-time-series",
+  // Kept only on a link this render signed (`keepOnlyRenderedChips`).
+  CHIP_MARK,
+  ...CHIP_ATTRS,
+];
+
+// The ones of `ATTRS` whose value is a URL.
+const URL_ATTRS = ["href", "src", "srcset", "poster"];
+
+// The properties a style keeps, each with its longhands: the alignment
+// markdown-it writes on a table's cells, a body's colors and type, and
+// the two that hold an image the person may let load. None moves a box.
+const STYLE = [
+  "text-align",
+  "color",
+  "background",
+  "font-weight",
+  "font-style",
+  "text-decoration",
+  "padding",
+  "list-style",
+];
 
 /** Neither remote nor another scheme (`data:`, `blob:`, which the CSP
  *  judges): a path the browser resolves against this origin. */
@@ -117,24 +228,14 @@ function record(url: string, node: Node, attr: string, loaded: boolean): void {
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   const el = node as Element;
   if (!el.attributes) return;
-  // A `data-remote-*` the source itself wrote would read as a reference
-  // this page held.
-  for (const name of Array.from(el.attributes, (a) => a.name)) {
-    if (name.startsWith("data-remote-")) el.removeAttribute(name);
-  }
   // `_blank` is the one target a link may name: any other loads the link
   // over the frame's parent, the whole app.
   if (el.hasAttribute("target") && el.getAttribute("target") !== "_blank") {
     el.removeAttribute("target");
   }
   keepOnlyRenderedChips(el);
-  if (el.namespaceURI === SVG_NS) {
-    for (const { name, value } of Array.from(el.attributes)) {
-      if (name === "style" || loadingAttributes(el.nodeName).includes(name)) continue;
-      if (SVG_REF.test(value) && !SVG_LOCAL_REF.test(value)) el.removeAttribute(name);
-    }
-  }
-  for (const attr of loadingAttributes(el.nodeName)) {
+  keepStyleProperties(el);
+  for (const attr of LOADING_ATTRIBUTES) {
     const raw = el.getAttribute(attr);
     if (raw === null) continue;
     const value = ownPass(el, attr, raw);
@@ -162,6 +263,21 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     }
   }
 });
+
+/** The style as the browser's own CSS parser reads it, so a shorthand
+ *  (`inset`, `margin`) is judged by the longhands it sets. */
+function keepStyleProperties(el: Element): void {
+  const style = el.getAttribute("style");
+  if (style === null) return;
+  const decl = document.createElement("div").style;
+  decl.cssText = style;
+  const names = Array.from({ length: decl.length }, (_, i) => decl.item(i));
+  for (const name of names) {
+    if (!STYLE.some((p) => name === p || name.startsWith(`${p}-`))) decl.removeProperty(name);
+  }
+  if (decl.length === 0) el.removeAttribute("style");
+  else el.setAttribute("style", decl.cssText);
+}
 
 function keepOnlyRenderedChips(el: Element): void {
   const signed = chipMark !== null && el.getAttribute(CHIP_MARK) === chipMark;
@@ -201,30 +317,15 @@ export function sanitizeRenderedHtml(html: string, options: SanitizeOptions = {}
     // could not match to an attachment would load nothing anyway.
     ALLOWED_URI_REGEXP:
       /^(?:(?:https?|mailto|tel|slack|datalib):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
-    // `target` is what makes an outlink open outside the app; the hook
-    // keeps only `_blank`.
-    ADD_ATTR: ["target", "controls", "datetime", "loading"],
-    // An inline document would be a second page in our origin.
-    FORBID_ATTR: ["srcdoc"],
-    // No renderer emits a form or a control, and a form is a request the
-    // page would send with its session attached. The copy button the UI
-    // adds is injected after this runs, so it is unaffected.
-    // An image map's `<area>` and MathML are links of other shapes, which
-    // nothing a renderer writes uses.
-    FORBID_TAGS: [
-      "form",
-      "input",
-      "button",
-      "select",
-      "textarea",
-      "style",
-      "link",
-      "meta",
-      "base",
-      "map",
-      "area",
-      "math",
-    ],
+    ALLOWED_TAGS: TAGS,
+    ALLOWED_ATTR: ATTRS,
+    // DOMPurify reads every other attribute's value as a URL in those
+    // schemes, which would drop a chip's `data-handle="email:…"`.
+    ADD_URI_SAFE_ATTR: ATTRS.filter((a) => !URL_ATTRS.includes(a)),
+    // Else every `data-*` and `aria-*` attribute would pass besides the
+    // ones `ATTRS` names.
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
   });
   const remote = found;
   found = [];

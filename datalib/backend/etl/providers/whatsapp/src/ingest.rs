@@ -685,8 +685,7 @@ mod tests {
             .expect("read wa_media_files")
     }
 
-    /// `path` set to `mode`; `false` when that left it readable, as it does
-    /// for root in a container.
+    /// `path` set to `mode`; `false` when that left it readable.
     #[cfg(unix)]
     fn set_mode(path: &Path, mode: u32) -> bool {
         use std::os::unix::fs::PermissionsExt;
@@ -705,6 +704,10 @@ mod tests {
     /// unreadable folder left the registry, and only a log line said why.
     #[cfg(unix)]
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_media_folder_that_will_not_list_deletes_nothing() {
         let tmp = tempfile::tempdir().expect("tmpdir");
         let backup_dir = tmp.path().join("WhatsApp");
@@ -736,18 +739,17 @@ mod tests {
         assert_eq!(both.len(), 2);
 
         let video = backup_dir.join(MEDIA_DIR).join("WhatsApp Video");
-        if set_mode(&video, 0o000) {
-            run().await;
-            assert_eq!(
-                registry(&db).await,
-                both,
-                "a file it could not see is not gone"
-            );
-            assert_eq!(
-                problems(&db).await,
-                vec![("listing:media".into(), "error".into())]
-            );
-        }
+        assert!(set_mode(&video, 0o000), "this user lists a mode-000 folder");
+        run().await;
+        assert_eq!(
+            registry(&db).await,
+            both,
+            "a file it could not see is not gone"
+        );
+        assert_eq!(
+            problems(&db).await,
+            vec![("listing:media".into(), "error".into())]
+        );
         set_mode(&video, 0o755);
         run().await;
         assert!(problems(&db).await.is_empty());
@@ -759,6 +761,10 @@ mod tests {
     /// every row; then, once it was not, the refill dropped its row too.
     #[cfg(unix)]
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_media_file_that_will_not_open_keeps_its_registry_row() {
         let tmp = tempfile::tempdir().expect("tmpdir");
         let backup_dir = tmp.path().join("WhatsApp");
@@ -783,31 +789,30 @@ mod tests {
         let images = backup_dir.join(MEDIA_DIR).join("WhatsApp Images");
         std::fs::remove_file(images.join("IMG-0011.jpg")).expect("rm");
         let locked = images.join("IMG-0010.jpg");
-        if set_mode(&locked, 0o000) {
-            mirror_beside_msgstore(
-                &backup_dir,
-                &[0u8; 32],
-                &db,
-                &cache,
-                &mut Default::default(),
-            )
-            .await
-            .expect("ingest beside msgstore");
-            let paths: Vec<String> =
-                test_sql!("SELECT relative_path FROM wa_media_files ORDER BY relative_path")
-                    .query_scalar()
-                    .fetch_all(db.pool())
-                    .await
-                    .expect("read registry");
-            assert_eq!(paths, ["Media/WhatsApp Images/IMG-0010.jpg"]);
-            assert_eq!(
-                problems(&db).await,
-                vec![(
-                    "record:media:WhatsApp Images/IMG-0010.jpg".into(),
-                    "error".into()
-                )]
-            );
-        }
+        assert!(set_mode(&locked, 0o000), "this user reads a mode-000 file");
+        mirror_beside_msgstore(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &mut Default::default(),
+        )
+        .await
+        .expect("ingest beside msgstore");
+        let paths: Vec<String> =
+            test_sql!("SELECT relative_path FROM wa_media_files ORDER BY relative_path")
+                .query_scalar()
+                .fetch_all(db.pool())
+                .await
+                .expect("read registry");
+        assert_eq!(paths, ["Media/WhatsApp Images/IMG-0010.jpg"]);
+        assert_eq!(
+            problems(&db).await,
+            vec![(
+                "record:media:WhatsApp Images/IMG-0010.jpg".into(),
+                "error".into()
+            )]
+        );
         set_mode(&locked, 0o644);
         mirror_beside_msgstore(
             &backup_dir,
@@ -827,6 +832,10 @@ mod tests {
     /// to say why.
     #[cfg(unix)]
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_media_file_that_will_not_read_is_a_problem_until_it_does() {
         let tmp = tempfile::tempdir().expect("tmpdir");
         let backup_dir = tmp.path().join("WhatsApp");
@@ -857,25 +866,24 @@ mod tests {
         let file = backup_dir
             .join(MEDIA_DIR)
             .join("WhatsApp Images/IMG-1701.jpg");
-        if set_mode(&file, 0o000) {
-            cache.restamp_for_test(&file).await.expect("restamp");
-            mirror_beside_msgstore(
-                &backup_dir,
-                &[0u8; 32],
-                &db,
-                &cache,
-                &mut Default::default(),
-            )
-            .await
-            .expect("ingest beside msgstore");
-            assert_eq!(
-                problems(&db).await,
-                vec![(
-                    "record:wa_media_files:Media/WhatsApp Images/IMG-1701.jpg".into(),
-                    "error".into()
-                )]
-            );
-        }
+        assert!(set_mode(&file, 0o000), "this user reads a mode-000 file");
+        cache.restamp_for_test(&file).await.expect("restamp");
+        mirror_beside_msgstore(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &mut Default::default(),
+        )
+        .await
+        .expect("ingest beside msgstore");
+        assert_eq!(
+            problems(&db).await,
+            vec![(
+                "record:wa_media_files:Media/WhatsApp Images/IMG-1701.jpg".into(),
+                "error".into()
+            )]
+        );
         set_mode(&file, 0o644);
         mirror_beside_msgstore(
             &backup_dir,
@@ -954,6 +962,10 @@ mod tests {
     /// from being read, so the bytes never reached the CAS.
     #[cfg(unix)]
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn an_unreadable_copy_does_not_block_a_readable_one() {
         let tmp = tempfile::tempdir().expect("tmpdir");
         let backup_dir = tmp.path().join("WhatsApp");
@@ -983,25 +995,24 @@ mod tests {
         let file = backup_dir
             .join(MEDIA_DIR)
             .join("WhatsApp Images/IMG-0001.jpg");
-        if set_mode(&file, 0o000) {
-            cache.restamp_for_test(&file).await.expect("restamp");
-            mirror_beside_msgstore(
-                &backup_dir,
-                &[0u8; 32],
-                &db,
-                &cache,
-                &mut Default::default(),
-            )
+        assert!(set_mode(&file, 0o000), "this user reads a mode-000 file");
+        cache.restamp_for_test(&file).await.expect("restamp");
+        mirror_beside_msgstore(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &mut Default::default(),
+        )
+        .await
+        .expect("ingest beside msgstore");
+        assert!(problems(&db).await.is_empty());
+        let stored: i64 = test_sql!("SELECT count(*) FROM cas_objects")
+            .query_scalar()
+            .fetch_one(db.cas().pool())
             .await
-            .expect("ingest beside msgstore");
-            assert!(problems(&db).await.is_empty());
-            let stored: i64 = test_sql!("SELECT count(*) FROM cas_objects")
-                .query_scalar()
-                .fetch_one(db.cas().pool())
-                .await
-                .expect("count cas");
-            assert_eq!(stored, 1);
-        }
+            .expect("count cas");
+        assert_eq!(stored, 1);
         set_mode(&file, 0o644);
         db.close().await;
     }

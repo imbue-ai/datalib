@@ -181,10 +181,10 @@ jobs:
       - name: cargo deny check (tauri shell)
         run: cd datalib/tauri && cargo deny check
 
-  # The same for the two npm trees a release ships: the UI bundle, and
-  # the latchkey tree in the runtime asset, the app and the docker image.
-  # A high or critical advisory against a production dependency of either
-  # fails this job; the fix is a bump, or a pnpm `overrides` entry in that
+  # The same for the three npm trees a release ships: the UI bundle, and
+  # the latchkey and modal trees in the runtime asset, which the app and
+  # the docker image carry too. A high or critical advisory against a
+  # production dependency of any of them fails this job; the fix is a bump, or a pnpm `overrides` entry in that
   # tree's pnpm-workspace.yaml. Only when no fixed release exists, an
   # `auditConfig.ignoreGhsas` entry there skips the one advisory, with a
   # comment saying when to take it out. `pnpm audit` reads the lockfile
@@ -206,7 +206,7 @@ jobs:
         run: |
           set -uo pipefail
           failed=""
-          for tree in datalib/ui third-party/latchkey/runtime; do
+          for tree in datalib/ui third-party/latchkey/runtime third-party/modal/runtime; do
             echo "::group::$tree"
             (cd "$tree" && pnpm audit --prod --audit-level high) || failed="$failed $tree"
             echo "::endgroup::"

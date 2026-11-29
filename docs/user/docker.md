@@ -350,6 +350,13 @@ Toolkit license rather than Datalib's MIT license; the image carries the
 notice beside them (`/opt/datalib/licenses/CUDA-NOTICE.md`), with
 NVIDIA's own license text for each.
 
+Both images carry the embedding model search by meaning uses, Google's
+EmbeddingGemma. It is governed by the [Gemma Terms of
+Use](https://gemma.ai/resources/terms/), not Datalib's MIT license, and
+its use is subject to the restrictions in those terms, which include
+the [Gemma Prohibited Use Policy](https://gemma.ai/resources/prohibited-use/).
+The notice is beside the model, at `/root/.cache/qmd/models/NOTICE`.
+
 ## Checking who built the image
 
 The digest says which image you run, and this page names the one the

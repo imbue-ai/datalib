@@ -82,7 +82,7 @@ import {
   type RowsSpec,
   type SearchRow,
 } from "@/api";
-import { parseDoc } from "@/uri";
+import { isUuid, parseDoc } from "@/uri";
 import { thumbnailUrl } from "./photos";
 import { ensureFrontend, frontendManifest } from "./frontendRegistry";
 import { useApi } from "@/cards/cardApi";
@@ -776,12 +776,10 @@ function appendFilterToQuery(token: string) {
   query.value = withToken(query.value, token);
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 // Compose `slug-uuid` (Notion URL pattern). When `slug` is empty (no display
 // label available) or `uuid` is not UUID-shaped, falls back to just `uuid`.
 function formatSlugUuid(slug: string, uuid: string): string {
-  if (!UUID_RE.test(uuid)) return uuid;
+  if (!isUuid(uuid)) return uuid;
   const s = slugify(slug);
   return s.length === 0 ? uuid : `${s}-${uuid}`;
 }

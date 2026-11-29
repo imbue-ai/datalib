@@ -14,6 +14,11 @@ const DOC = "datalib:doc/";
 // other shape (`..`) could name another route.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** A uuid as Datalib writes one, with dashes, in either case. */
+export function isUuid(id: unknown): id is string {
+  return typeof id === "string" && UUID.test(id);
+}
+
 /** With a `title`, the page's uuid is written after it, as words and
  *  dashes (`datalib:doc/Ten-Forward-<uuid>`), for a person to read. The
  *  uuid alone says which page; a reader skips the words. */
@@ -33,7 +38,7 @@ export function parseDoc(link: string): DocName | null {
   const page = titled.slice(-UUID_LEN);
   const words = titled.slice(0, -UUID_LEN);
   if (words !== "" && !SLUG.test(words)) return null;
-  if (!UUID.test(page) || (section !== "" && !UUID.test(section))) return null;
+  if (!isUuid(page) || (section !== "" && !isUuid(section))) return null;
   return { page, section: section === "" ? null : section };
 }
 
@@ -74,7 +79,7 @@ export function writePhoto(id: string): string {
 export function parsePhoto(link: string): string | null {
   if (!link.startsWith(PHOTO)) return null;
   const id = link.slice(PHOTO.length);
-  return UUID.test(id) ? id : null;
+  return isUuid(id) ? id : null;
 }
 
 const NODE = "datalib:node/";
@@ -88,7 +93,7 @@ export function writeNode(id: string): string {
 export function parseNode(link: string): string | null {
   if (!link.startsWith(NODE)) return null;
   const id = link.slice(NODE.length);
-  return UUID.test(id) ? id : null;
+  return isUuid(id) ? id : null;
 }
 
 /** A name, and the library it is in when the link names one. */
@@ -114,6 +119,6 @@ export function splitLibrary(link: string): Link | null {
   const end = hash === -1 ? link.length : hash;
   const query = link.slice(q + 1, end);
   const library = query.startsWith(LIBRARY) ? query.slice(LIBRARY.length) : "";
-  if (!UUID.test(library)) return null;
+  if (!isUuid(library)) return null;
   return { name: link.slice(0, q) + link.slice(end), library };
 }

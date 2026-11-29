@@ -342,10 +342,15 @@ any HTML block that only a closing tag or marker ends, at the end of
 the body.
 
 What markdown does reach the page, `ui/src/cards/sanitize.ts` runs
-through DOMPurify: scripts, event handlers, `javascript:` URLs and form
-controls are dropped, and only the tags and attributes the renderers
-actually use survive. **A renderer that starts emitting a new tag or
-attribute has to add it there**, or the page will silently strip it;
+through DOMPurify with an allowlist: only the tags in its `TAGS`, the
+attributes in its `ATTRS` and, inside a `style`, the CSS properties in
+its `STYLE` survive. Those are what the renderers and markdown-it write,
+and a few text-level tags of markdown someone else wrote. Everything
+else is dropped: scripts, event handlers, forms and their controls,
+SVG, a `style` that would move a block (`position`, `margin`,
+`transform`), and links in schemes the app does not open. **A renderer
+that starts emitting a new tag, attribute or style property has to add
+it there**, or the page will silently strip it;
 `ui/tests/sanitize.test.ts` is where the vocabulary is pinned.
 
 A reference the browser would load from the app's own origin is a

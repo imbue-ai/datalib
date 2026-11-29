@@ -2470,6 +2470,22 @@ mod tests {
         store.request(id).await.unwrap().unwrap().closed
     }
 
+    /// How request `id` closed, once it has; past the deadline, a failure
+    /// naming `what`.
+    async fn until_closed(store: &Store, id: &str, what: &str) -> Option<RequestOutcome> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(closed) = outcome(store, id).await {
+                return closed;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what} to close"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     /// A request another process writes to the store while the loop runs
     /// is served by that loop, beside the one it was already running.
     #[tokio::test]
@@ -2712,21 +2728,14 @@ mod tests {
         // The loop is up and idle before the config moves.
         let warm = other.open_request(&["a/raw".into()], "ui").await.unwrap();
         t.go.store(true, Ordering::SeqCst);
-        while outcome(&other, &warm).await.is_none() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        until_closed(&other, &warm, "the request for a/raw").await;
 
         config.set(vec![t.step(0), t.step(1)]);
         let id = other.open_request(&["b/raw".into()], "ui").await.unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while outcome(&other, &id).await.is_none() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the request never closed"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        assert_eq!(outcome(&other, &id).await, Some(Some(RequestOutcome::Done)));
+        assert_eq!(
+            until_closed(&other, &id, "the request for b/raw").await,
+            Some(RequestOutcome::Done)
+        );
         assert_eq!(t.runs(1), 1);
 
         stop.send(true).unwrap();

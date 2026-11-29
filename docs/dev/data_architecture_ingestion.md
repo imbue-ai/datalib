@@ -346,7 +346,7 @@ the summary reports only the final batch — silently, since a smaller
 number looks like a smaller run. `deltas_span_a_mid_run_commit` in
 `download_run.rs` is the guard.
 
-**Only 13 of the 33 source types use `DownloadRun`** (baby_connect,
+**Only 13 of the 34 source types use `DownloadRun`** (baby_connect,
 calendar, chatgpt, claude's `api` method, discord, email's JMAP and Gmail paths,
 github and gitlab through `forge-ingest-common`, google_drive, linear,
 notion, slack, todoist). The
