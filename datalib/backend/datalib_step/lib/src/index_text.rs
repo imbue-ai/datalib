@@ -91,7 +91,6 @@ fn write_source(
         None => store
             .markdown_rows()?
             .into_iter()
-            .filter(crate::search_index::searchable)
             .map(|r| r.markdown_uuid)
             .collect(),
     };

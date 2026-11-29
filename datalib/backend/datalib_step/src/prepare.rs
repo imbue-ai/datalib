@@ -1426,7 +1426,7 @@ mod tests {
         assert!(!run_prepare().await, "this build's shape");
 
         // Made before an index this build reads by: prepare makes it.
-        edit("DROP INDEX markdowns_searchable").await;
+        edit("DROP INDEX grid_rows_by_author").await;
         edit("UPDATE _datalib_meta SET value = 'fewer' WHERE key = 'index_hash'").await;
         assert!(!run_prepare().await, "an index alone is made in place");
         let meta = datalib_store_meta::guard::read_at(&db).await.unwrap();

@@ -494,7 +494,6 @@ mod tests {
         let store = IndexedMarkdownStore::open(dir).unwrap();
         store
             .put_document(&RenderedMarkdown {
-                searchable: true,
                 content_hash: None,
                 markdown_uuid: md.to_string(),
                 source_id: "slack".into(),

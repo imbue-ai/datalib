@@ -2095,7 +2095,6 @@ impl IndexedMarkdownStore {
                     render_version,
                     rows,
                     sections: Vec::new(),
-                    searchable: md.searchable,
                     content_hash: md.content_hash.clone(),
                     front: md
                         .front
@@ -2396,7 +2395,6 @@ mod tests {
 
     fn doc_with(markdown_uuid: &str, _label: &str, problems: Vec<ProblemRow>) -> RenderedMarkdown {
         RenderedMarkdown {
-            searchable: true,
             content_hash: None,
             markdown_uuid: markdown_uuid.to_string(),
             source_id: "src".into(),

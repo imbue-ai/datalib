@@ -396,7 +396,6 @@ fn render_one(
     let reactions_rendered = doc.items.iter().map(|i| i.reactions.len()).sum();
 
     on_doc_complete(RenderedMarkdown {
-        searchable: true,
         content_hash: None,
         markdown_uuid: doc.markdown_uuid.clone(),
         source_id: source_id.to_string(),

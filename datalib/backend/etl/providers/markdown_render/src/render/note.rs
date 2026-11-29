@@ -151,7 +151,6 @@ pub fn render_note(
         .read_together();
 
     RenderedMarkdown {
-        searchable: true,
         content_hash: None,
         markdown_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),

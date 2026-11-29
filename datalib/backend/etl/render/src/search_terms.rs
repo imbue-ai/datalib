@@ -496,7 +496,6 @@ mod tests {
             .build()
             .unwrap();
         RenderedMarkdown {
-            searchable: true,
             content_hash: None,
             markdown_uuid: uuid.to_string(),
             source_id: "enterprise".into(),

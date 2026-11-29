@@ -464,7 +464,6 @@ pub fn plan(source_id: &str, subjects: Vec<Subject>, now: &str) -> Result<Option
     let body = report_body(source_id, &subjects, now);
     Ok(Some(Measured {
         doc: RenderedMarkdown {
-            searchable: true,
             content_hash: None,
             markdown_uuid,
             source_id: source_id.to_string(),

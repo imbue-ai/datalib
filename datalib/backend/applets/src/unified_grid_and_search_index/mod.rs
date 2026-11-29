@@ -1973,7 +1973,6 @@ mod tests {
             .clone()
             .unwrap_or_else(|| "enterprise".to_string());
         datalib_etl_render::grid_index::RenderedMarkdown {
-            searchable: true,
             content_hash: None,
             markdown_uuid: row.uuid.clone(),
             source_id: source,

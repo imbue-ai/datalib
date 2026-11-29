@@ -154,7 +154,6 @@ pub fn render_doc(source_id: &str, input: &DocInput<'_>, inputs: &Inputs) -> Ren
     }
 
     RenderedMarkdown {
-        searchable: true,
         content_hash: None,
         markdown_uuid: file.id.uuid.clone(),
         source_id: source_id.to_string(),

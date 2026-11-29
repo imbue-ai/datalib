@@ -18,7 +18,6 @@ use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
 use datalib_etl_render::indexed_markdown::{self, index_key, IndexedMarkdownStore};
 use datalib_runtime::layout;
-use datalib_schema::markdowns::MarkdownRow;
 #[cfg(test)]
 use datalib_search_index::text::{self, Piece, INDEX_TEXT_VERSION};
 use datalib_search_index::{ChunkedDoc, FiledChunk, Index, IndexDoc, InferenceCache};
@@ -85,12 +84,6 @@ struct Embedded {
     truncated: usize,
     prompt_bytes: usize,
     took: Duration,
-}
-
-/// A document the search covers: every one but those filed for the grid
-/// alone (`markdowns.searchable`).
-pub(crate) fn searchable(row: &MarkdownRow) -> bool {
-    row.searchable
 }
 
 /// `IndexedMarkdownStore::index_docs` off the runtime, opening the store at
@@ -192,7 +185,6 @@ async fn keyword_pass(
                 .await
                 .context("render store read panicked")??;
             rows.into_iter()
-                .filter(searchable)
                 .map(|r| (r.markdown_uuid.clone(), r))
                 .collect()
         }
@@ -871,7 +863,6 @@ mod tests {
             .build()
             .unwrap();
         RenderedMarkdown {
-            searchable: true,
             content_hash: None,
             markdown_uuid: uuid.to_string(),
             source_id: group.to_string(),
@@ -1295,17 +1286,14 @@ mod tests {
 
     /// The keyword pass takes what the render store holds, by its content
     /// hash: a new document is put, a changed one put again, an unchanged
-    /// one left, a removed one removed, and one kept for the grid alone
-    /// never indexed.
+    /// one left, and a removed one removed.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_keyword_pass_follows_the_render_store() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
         let tea = rendered_doc("d-tea", thread("Tea, Earl Grey"));
         let hush = rendered_doc("d-hush", thread("Shields up"));
-        let mut quiet = rendered_doc("d-quiet", thread("a repeat"));
-        quiet.searchable = false;
-        commit(root, &[tea.clone(), hush.clone(), quiet], &[]);
+        commit(root, &[tea.clone(), hush.clone()], &[]);
 
         assert_eq!(
             update(root).await,
@@ -1323,7 +1311,6 @@ mod tests {
                 blake3::hash(text.as_bytes()).to_hex()
             )
         );
-        assert!(!held.contains_key("d-quiet"));
 
         assert_eq!(update(root).await, Done::default(), "nothing changed");
 

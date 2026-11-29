@@ -506,14 +506,6 @@ no markdown: the `photos` applet draws the photo from the
 card. The search index holds nothing for it, which is why a photo's
 caption is a `caption:` term.
 
-**A document can be in the grid and not in the search index.** One its
-renderer hands over with `RenderedMarkdown::searchable` false has its rows
-and opens like any other, and is stored with `markdowns.searchable` false,
-which the keyword index and the source's `embed` read. Use it for a document that only repeats what others say, so
-a free-text search does not return it and nothing embeds it: Notion's
-table of contents is the one. Its row is still found by its own
-columns.
-
 ### `supplied_terms`
 
 What a row answers to in search that its other columns do not say:
