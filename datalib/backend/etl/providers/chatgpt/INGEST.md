@@ -49,6 +49,12 @@ authenticate as when more than one is stored for the service
 | `chatgpt_attachments` | (conversation, attachment) | `conversation_id`, `file_id`, `blake3`              |
 | `ingested_files`      | file of the export, as last read whole | `scope`, `rel_path`, `blake3` (`file_checkpoint`) |
 
+`conversations_by_gizmo` indexes each conversation's
+`json_extract(payload, '$.gizmo_id')`, the project or custom GPT it was
+held in, so the render lists them without reading a payload. It is an
+expression index, not a column: an open adds it over the rows a store
+already holds, with no rung and no refetch.
+
 `payload` is the endpoint's JSON response, stored as JSONB, with two
 changes, both because an unchanged conversation has to serialize
 identically to itself:

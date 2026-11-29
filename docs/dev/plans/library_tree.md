@@ -60,10 +60,8 @@ person sees upstream (`grid_rows.md` §"`parent_uuid`, …"):
   a forge's repositories, an agent's project directories.
 
 So the Library tree is the whole table of contents of a source, and
-Notion's generated "Table of Contents" document is gone. Every source
-emits its containers but ChatGPT, whose projects and custom GPTs are
-known only from each conversation's payload and are still copied into
-it, as is a Claude project the store holds no row of.
+Notion's generated "Table of Contents" document is gone, and every
+source emits its containers: no document carries a copy of one.
 
 ## What is there now
 

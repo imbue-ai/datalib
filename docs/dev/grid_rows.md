@@ -308,15 +308,15 @@ that row's `owner_uuid`:
    unit made it, under which version, and the provider and label its grid
    row takes. Its render unit removes it by not emitting it again, as a
    thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
-3. **A document may carry a copy of a container above it**, the way it
-   carries its contacts, where the container is known only from the
-   documents under it and listing them all would read every document
-   whole: a ChatGPT project or custom GPT, and a Claude project the store
-   holds no row of. Every other source emits its containers, or a
-   container is a document of its own (a Notion page, a Todoist project,
-   a Claude project, a contact group's card, a sub-agent's session), and
-   a document carries its own node alone, pointing at the one above it;
-   chat-common and contact-common carry no container that owns itself.
+3. **A document carries no copy of a container above it.** A container
+   is emitted on its own, as above, or is a document of its own (a
+   Notion page, a Todoist project, a Claude project, a contact group's
+   card, a sub-agent's session), and a document carries its own node
+   alone, pointing at the one above it; chat-common and contact-common
+   carry no container that owns itself. A container known only from the
+   documents under it (a ChatGPT project, a Claude project the store
+   holds no row of) is listed through an expression index on the raw
+   table, which reads no payload.
 
 A node's `nodes` row is taken from the document that holds its own grid
 row, else from its own account when it owns itself, else from the newest
