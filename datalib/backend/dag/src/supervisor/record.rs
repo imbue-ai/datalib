@@ -130,6 +130,37 @@ pub fn changes<'a>(prev: &'a LoopState, next: &'a LoopState) -> Vec<Change<'a>> 
     out
 }
 
+/// The steps the loop has running now, by `steps.state`, for a process
+/// that only reads the loop's record: it is opened read-only and never
+/// created. No record yet is no step running.
+pub async fn running(data_root: &std::path::Path) -> Result<std::collections::BTreeSet<String>> {
+    let path = datalib_runtime::layout::supervisor_db(data_root);
+    if !path.exists() {
+        return Ok(Default::default());
+    }
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(datalib_runtime::plain_sqlite::uri(&path))
+                .read_only(true)
+                .busy_timeout(std::time::Duration::from_secs(10)),
+        )
+        .await
+        .with_context(|| format!("open {} read-only", path.display()))?;
+    let running = sql!(
+        "dag.supervisor.list_running_steps",
+        "SELECT step FROM steps WHERE state = ?"
+    )
+    .query_scalar::<String>()
+    .bind(StateKind::Running.as_str())
+    .fetch_all(&pool)
+    .await
+    .with_context(|| format!("read which steps are running from {}", path.display()));
+    pool.close().await;
+    Ok(running?.into_iter().collect())
+}
+
 /// What a step read at its last success (`reads`, input path to
 /// version), under which definition, and what happened the last time a
 /// run reached it.

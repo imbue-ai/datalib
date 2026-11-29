@@ -737,21 +737,24 @@ mod tests {
         )
         .await
         .unwrap();
-        GridRow::builder()
-            .uuid("msg-1")
-            .provider(Provider::Test)
-            .kind("Test")
-            .source_label("Test")
-            .conversation_uuid("doc-1")
-            .entire_chat("/chat/doc-1")
-            .body("hello")
-            .markdown_uuid(Some("doc-1".to_string()))
-            .build()
-            .unwrap()
-            .bind_into(Sql::dynamic(test_sql_id!(), datalib_table::insert_sql::<GridRow>()).query())
-            .execute(&index)
-            .await
-            .unwrap();
+        GridRow {
+            source_id: Some("riker".to_string()),
+            ..GridRow::builder()
+                .uuid("msg-1")
+                .provider(Provider::Test)
+                .kind("Test")
+                .source_label("Test")
+                .conversation_uuid("doc-1")
+                .entire_chat("/chat/doc-1")
+                .body("hello")
+                .markdown_uuid(Some("doc-1".to_string()))
+                .build()
+                .unwrap()
+        }
+        .bind_into(Sql::dynamic(test_sql_id!(), datalib_table::insert_sql::<GridRow>()).query())
+        .execute(&index)
+        .await
+        .unwrap();
         datalib_etl_render::grid_index::seal(
             &datalib_etl_render::grid_index::WriteLock::for_index(index.clone()),
         )
