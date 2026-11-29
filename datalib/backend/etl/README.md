@@ -137,9 +137,8 @@ Three readers read problems, and each reads what its answer needs:
    opens only the stores of the document's own source's steps. In each
    it looks up by `problems_by_scope` the rows about the document, then
    the download rows of the raw records its rows were rendered from,
-   whose keys come from the render store's `entity_items`. That table
-   is read whole: it holds one row per download problem whose record
-   has a row. A step's own `problems.sqlite` has no index, and only it
+   whose keys come from the render store's `entity_items`, looked up by
+   `entity_items_by_item`. A step's own `problems.sqlite` has no index, and only it
    can hold an entity row that names its item (a `problem` line may
    carry one), so it is read in one statement over the file.
 2. **The Manage counts** (`datalib_step_problems::counts_of_steps_but_writing`)

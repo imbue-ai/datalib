@@ -90,7 +90,7 @@ pub async fn of_document(
     }
     for (file, pool, kind) in &open {
         if *kind == StoreKind::Render {
-            match entity_items_of(pool, items).await {
+            match entity_items_of(pool, file, items).await {
                 Ok(found) => linked.extend(found),
                 Err(e) => out.unread.push(format!("read {}: {e:#}", file.display())),
             }
@@ -152,15 +152,19 @@ fn is_about(
 }
 
 /// Which raw record each of `items` was rendered from, where a download
-/// had a problem with that record. `entity_items` holds one row per such
-/// record, so it is read whole.
-async fn entity_items_of(pool: &SqlitePool, items: &[String]) -> Result<Vec<(String, String)>> {
+/// had a problem with that record.
+async fn entity_items_of(
+    pool: &SqlitePool,
+    file: &Path,
+    items: &[String],
+) -> Result<Vec<(String, String)>> {
     if items.is_empty() {
         return Ok(Vec::new());
     }
+    require_index(pool, file, ENTITY_ITEMS_BY_ITEM).await?;
     sql!(
         "step_problems.list_entity_items_of_items",
-        "SELECT entity_key, item_uuid FROM entity_items \
+        "SELECT entity_key, item_uuid FROM entity_items INDEXED BY entity_items_by_item \
          WHERE item_uuid IN (SELECT value FROM json_each(?))"
     )
     .query_as()
@@ -201,13 +205,7 @@ async fn rows_of(
         .fetch_all(pool)
         .await?
     } else {
-        if !super::has_schema_object(pool, "index", datalib_problems::BY_SCOPE_INDEX).await? {
-            anyhow::bail!(
-                "{} has no {} index at its last seal; its step adds it when it runs again",
-                file.display(),
-                datalib_problems::BY_SCOPE_INDEX
-            );
-        }
+        require_index(pool, file, datalib_problems::BY_SCOPE_INDEX).await?;
         let mut rows = DOCUMENT_ROWS
             .query()
             .bind(ScopeKind::Markdown.as_str())
@@ -227,6 +225,23 @@ async fn rows_of(
         rows
     };
     rows.iter().map(ProblemRow::from_row).collect()
+}
+
+/// The render store's lookup of a row's raw records
+/// (`datalib_etl_render::indexed_markdown`'s lookup indexes).
+const ENTITY_ITEMS_BY_ITEM: &str = "entity_items_by_item";
+
+/// A store's last seal holds the index `name`, which a statement here
+/// names. One sealed by an older build may not: the prepare pass adds it
+/// when the app next starts.
+async fn require_index(pool: &SqlitePool, file: &Path, name: &str) -> Result<()> {
+    if super::has_schema_object(pool, "index", name).await? {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "{} has no {name} index at its last seal; the app adds it when it next starts",
+        file.display()
+    )
 }
 
 const DOCUMENT_ROWS: Sql = sql!(

@@ -25,9 +25,8 @@ use super::dolt_backend_integration::{commit, insert_rows, writer};
 /// How many problems each step the request is not about holds.
 const ELSEWHERE: usize = 2_000;
 /// How many other records of the document's own source a download had a
-/// problem with, and render linked to a row: `entity_items`, which a
-/// document read walks whole.
-const LINKED_ELSEWHERE: usize = 20;
+/// problem with, and render linked to a row, in `entity_items`.
+const LINKED_ELSEWHERE: usize = ELSEWHERE;
 
 const NOT_TEMP_COPIED: &str = "unified_grid_and_search_index.insert_temp_problem";
 const LISTED: &str = "step_problems.list_problems";
@@ -231,8 +230,7 @@ fn ids(rows: &[ProblemRow]) -> Vec<&str> {
 async fn a_documents_problems_cost_its_problems_not_the_librarys() {
     let lib = library().await;
     // Each store opened reads its catalog, some 80 rows; the problems
-    // themselves are a few rows, and `entity_items` the source's linked
-    // records.
+    // themselves are a few rows.
     let budget = Budget::rows_scanned(400)
         .runs(LISTED, 0)
         .runs(NOT_TEMP_COPIED, 0)
