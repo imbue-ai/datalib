@@ -124,18 +124,20 @@ export function menuPlacement(
   };
 }
 
-/** The row's entries a chip leaves out: the ones that need the config's
- *  text, which only the Sources card holds, and the ones the chip's own
- *  entries already are (its dashboard is the chip's Open; its id is the
- *  chip's Copy). */
-const NOT_ON_A_CHIP: MenuAction[] = ["edit", "rename", "remove", "compare", "dashboard", "copy_id"];
-const EDIT_IN_SOURCES = "Edit settings from the Sources card";
+/** The row's entries a chip leaves out, since the chip's own entries
+ *  already are them: its id is the chip's Copy, and a step's sync
+ *  dashboard is the step chip's Open. Edit settings, Rename and Remove
+ *  open the Sources card and do it there (`rowActions.ts`). */
+function notOnAChip(row: ManageRow): MenuAction[] {
+  return row.kind === "step" ? ["copy_id", "dashboard"] : ["copy_id"];
+}
 
 /** A group's or step's Sources row as chip entries: what `rowMenu` offers
- *  it, less `NOT_ON_A_CHIP`, a line where the row's menu draws one. */
+ *  it, less `notOnAChip`, a line where the row's menu draws one. */
 export function rowEntries(row: ManageRow): ChipEntry[] {
   const canReveal = isDesktopApp();
-  const target = menuTarget(withBrowse(row, new Map(), canReveal), EDIT_IN_SOURCES);
+  const target = menuTarget(withBrowse(row, new Map(), canReveal), null);
+  const left = notOnAChip(row);
   const out: ChipEntry[] = [];
   let line = true;
   for (const e of rowMenu([target], { canReveal, revealLabel: revealActionLabel() })) {
@@ -143,12 +145,12 @@ export function rowEntries(row: ManageRow): ChipEntry[] {
       line = true;
       continue;
     }
-    if (NOT_ON_A_CHIP.includes(e.action)) continue;
+    if (left.includes(e.action)) continue;
     out.push({
       id: `row:${e.action}`,
       label: e.name,
       disabled: e.disabled,
-      danger: e.action === "reset" || e.action === "stop",
+      danger: e.action === "reset" || e.action === "stop" || e.action === "remove",
       ...(line ? { separator: true } : {}),
     });
     line = false;

@@ -257,29 +257,50 @@ function manageRow(over: Partial<ManageRow> & { id: string; kind: ManageRow["kin
 }
 
 describe("entityChipMenu", () => {
-  /** A group chip offered copy and open while its Sources row offered
-   *  Sync, Stop, history and Reset: the chip's menu is now the row's. */
-  it("is Open, then the group's Sources row, then the copies", () => {
+  /** The Library tree's menu on a source lacked Edit settings, Rename,
+   *  Compare, Show sync dashboard and Remove, which its Sources row had:
+   *  every group chip's menu is now the row's whole menu. */
+  it("is Open, then the group's whole Sources row, then the copies", () => {
     const labels = entityChipMenu(
       "datalib:group/slack",
       "Work Slack",
       manageRow({ id: "slack", kind: "group" }),
     ).map((e) => e.label);
     expect(labels[0]).toBe("Open this source");
-    expect(labels).toContain("Sync now");
-    expect(labels).toContain("Turn off");
-    expect(labels).toContain("Show commit history");
-    expect(labels).toContain("Reset…");
-    // Its dashboard is the chip's Open, its id the chip's Copy; edits
-    // need the config's text, which the Sources card holds.
-    for (const gone of ["Show sync dashboard", "Copy id", "Edit settings…", "Rename…"]) {
-      expect(labels).not.toContain(gone);
+    for (const kept of [
+      "Sync now",
+      "Turn off",
+      "Edit settings…",
+      "Rename…",
+      "Show commit history",
+      "Compare two versions…",
+      "Show sync dashboard",
+      "Reset…",
+      "Remove from config, with everything under it",
+    ]) {
+      expect(labels).toContain(kept);
     }
+    // Its id is the chip's own Copy.
+    expect(labels).not.toContain("Copy id");
     expect(labels.slice(-3)).toEqual([
       "Copy slack",
       "Copy “Work Slack”",
       "Copy “Work Slack (datalib:group/slack)”",
     ]);
+  });
+
+  it("leaves a step chip the step's entries, its dashboard being the chip's Open", () => {
+    const entries = entityChipMenu(
+      "datalib:step/slack/ingest",
+      "Work Slack · Ingest",
+      manageRow({ id: "slack/ingest", kind: "step" }),
+    );
+    const labels = entries.map((e) => e.label);
+    expect(labels).toContain("Edit settings…");
+    expect(labels).toContain("Remove from config");
+    expect(labels).not.toContain("Rename…");
+    expect(labels).not.toContain("Show sync dashboard");
+    expect(entries.find((e) => e.id === "row:remove")?.danger).toBe(true);
   });
 
   it("offers Stop while a sync has work in it, and marks what stops or empties", () => {
