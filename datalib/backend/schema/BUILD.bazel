@@ -5,6 +5,7 @@ rust_library(
     srcs = [
         "src/lib.rs",
         "src/grid_rows.rs",
+        "src/kinds.rs",
         "src/grid_rows_builder.rs",
         "src/edges.rs",
         "src/data_nodes.rs",

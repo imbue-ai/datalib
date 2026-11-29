@@ -1952,7 +1952,7 @@ mod tests {
         datalib_schema::grid_rows::GridRow::builder()
             .uuid(uuid)
             .provider(datalib_schema::providers::Provider::Claude)
-            .kind(kind)
+            .stored_kind(kind)
             .source_label("Claude")
             .is_document(true)
             .created_at(Some(created_at.to_string()))

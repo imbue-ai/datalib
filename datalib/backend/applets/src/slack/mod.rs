@@ -524,9 +524,9 @@ mod tests {
                 .uuid(uuid)
                 .provider(Provider::Slack)
                 .kind(if index.is_some() {
-                    "Slack Message"
+                    datalib_schema::kinds::Kind::new("Slack Message")
                 } else {
-                    "Slack Thread"
+                    datalib_schema::kinds::Kind::new("Slack Thread")
                 })
                 .source_label("Slack")
                 .is_document(index.is_none())
@@ -561,7 +561,7 @@ mod tests {
         let thread = GridRow::builder()
             .uuid(md)
             .provider(Provider::Slack)
-            .kind("Slack Thread")
+            .kind(datalib_schema::kinds::Kind::new("Slack Thread"))
             .source_label("Slack")
             .is_document(true)
             .item_count(Some(msgs.len() as i64))
@@ -578,7 +578,7 @@ mod tests {
                 GridRow::builder()
                     .uuid(format!("{md}-m{index}"))
                     .provider(Provider::Slack)
-                    .kind("Slack Message")
+                    .kind(datalib_schema::kinds::Kind::new("Slack Message"))
                     .source_label("Slack")
                     .channel(Some(channel.to_string()))
                     .created_at(Some((*when).to_string()))

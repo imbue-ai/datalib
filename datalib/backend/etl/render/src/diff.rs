@@ -501,7 +501,7 @@ mod tests {
         GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Test)
-            .kind("Message")
+            .kind(datalib_schema::kinds::Kind::new("Message"))
             .source_label("Test")
             .conversation_uuid("chat")
             .entire_chat("/chat/chat")

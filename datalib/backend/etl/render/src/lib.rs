@@ -16,6 +16,7 @@ pub mod html;
 pub mod indexed_markdown;
 pub mod inputs;
 pub mod item;
+pub mod kinds;
 pub mod message;
 mod names;
 pub mod not_read;

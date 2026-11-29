@@ -55,4 +55,6 @@ mod tree;
 /// v18: the front matter's values are JSON-quoted (`yaml_scalar`).
 /// v19: the work and each edition are emitted once, not copied into
 ///      every document.
-pub const RENDER_VERSION: u32 = 19;
+/// v20: a chapter or section is of kind `Chapter` or `Section`; the
+///      edition it belongs to is its parent, not part of its kind.
+pub const RENDER_VERSION: u32 = 20;

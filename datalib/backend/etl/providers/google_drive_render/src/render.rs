@@ -37,11 +37,11 @@ use crate::unsupported;
 ///     shared drive, and is filed under every other folder that holds it.
 /// v8: every folder and drive a Doc is in is emitted once, and a Doc
 ///     carries its own node alone (tree.rs, `Places::containers`).
-pub const RENDER_VERSION: u32 = 8;
+/// v9: a comment thread's node is of the kind its first comment's row is,
+///     `Google Doc Comment`.
+pub const RENDER_VERSION: u32 = 9;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
-const KIND_DOC: &str = "Google Doc";
-const KIND_COMMENT: &str = "Google Doc Comment";
 
 /// Everything one Doc renders from.
 pub struct DocInput<'a> {
@@ -296,7 +296,7 @@ impl FileFacts {
         let md = &self.id.uuid;
         let parents = places.parents_of(&self.file_id, &self.parents, inputs);
         let (filings, at) = places.tree(&self.source_id, md, &parents, inputs);
-        let file = DataNodeRow::new(md, md, &self.source_id, KIND_DOC)
+        let file = DataNodeRow::new(md, md, &self.source_id, crate::kinds::GOOGLE_DOC)
             .named(Some(self.title.clone()))
             .upstream(
                 self.id.entity_kind,
@@ -322,7 +322,7 @@ impl FileFacts {
             &self.id.uuid,
             &first.uuid,
             &self.source_id,
-            "Google Doc comment thread",
+            crate::kinds::GOOGLE_DOC_COMMENT,
         )
         .named(t.quote.clone())
         .upstream(first.entity_kind, first.natural_key.clone(), self.account())
@@ -371,7 +371,7 @@ impl FileFacts {
         GridRow::builder()
             .uuid(self.id.uuid.clone())
             .provider(Provider::GoogleDrive)
-            .kind(KIND_DOC)
+            .kind(crate::kinds::GOOGLE_DOC)
             .source_label(SOURCE_LABEL)
             .is_document(true)
             .item_count(Some(1))
@@ -418,7 +418,7 @@ fn comment_rows_of(
             GridRow::builder()
                 .uuid(m.id.uuid.clone())
                 .provider(Provider::GoogleDrive)
-                .kind(KIND_COMMENT)
+                .kind(crate::kinds::GOOGLE_DOC_COMMENT)
                 .source_label(SOURCE_LABEL)
                 .item_count(Some(1))
                 .created_at(m.created.clone())

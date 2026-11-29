@@ -28,10 +28,11 @@ use crate::ids;
 use crate::store::{id_of, str_of, Store};
 
 /// v2: one document per child, where v1 had one per child per month.
-pub const RENDER_VERSION: u32 = 2;
+/// v3: an entry of a category this build does not know is an `Entry`, not
+///     `Entry (<code>)`.
+pub const RENDER_VERSION: u32 = 3;
 
 const SOURCE_LABEL: &str = "Baby Connect";
-const KIND_KID: &str = "Child";
 
 /// When an entry was logged for: its day (`Pdt`) and its clock time
 /// (`Utm`, `HHMM`), a reading with no zone.
@@ -131,7 +132,7 @@ pub fn build(
     entries.sort_by_key(|(id, e)| (wall_clock(e), id.to_string()));
 
     // The child is both the place and what is read together, as a chat is.
-    let kid_node = DataNodeRow::new(&id.uuid, id.uuid.clone(), source_id, KIND_KID)
+    let kid_node = DataNodeRow::new(&id.uuid, id.uuid.clone(), source_id, crate::kinds::CHILD)
         .named(Some(kid_name.clone()))
         .upstream(ids::KIND_KID, kid, None)
         .place()
@@ -187,7 +188,7 @@ pub fn build(
     let doc_row = GridRow::builder()
         .uuid(id.uuid.clone())
         .provider(Provider::BabyConnect)
-        .kind(KIND_KID)
+        .kind(crate::kinds::CHILD)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(items))
@@ -334,7 +335,7 @@ impl Out<'_> {
         let built = GridRow::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::BabyConnect)
-            .kind(category)
+            .kind(crate::kinds::of_category(cat))
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
             .created_at(at)

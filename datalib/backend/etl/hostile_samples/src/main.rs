@@ -16,6 +16,7 @@
 //! It also renders the text-edge library, `etl/text_edges/cases.toml`
 //! (`edges.rs`), for `text_edges.test.ts` to judge the same way.
 
+mod kinds;
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{bail, Context, Result};
@@ -209,9 +210,9 @@ fn chat_common() -> Result<Vec<Document>> {
     let profile = RenderProfile {
         provider: Provider::Signal,
         source_label: "Signal".to_string(),
-        chat_kind: "Chat".to_string(),
-        message_kind: "Message".to_string(),
-        reaction_kind: "Reaction".to_string(),
+        chat_kind: datalib_etl_chat_common::kinds::CHAT,
+        message_kind: crate::kinds::MESSAGE,
+        reaction_kind: crate::kinds::REACTION,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
@@ -493,7 +494,7 @@ fn contacts() -> Result<Vec<Document>> {
     let profile = ContactRenderProfile {
         provider: Provider::Contacts,
         source_label: "Contacts".into(),
-        contact_kind: "Contact".into(),
+        contact_kind: datalib_schema::kinds::Kind::new("Contact"),
         contact_entity_kind: "contact",
         account: None,
         render_version: 1,
@@ -534,7 +535,7 @@ fn forge() -> Result<Vec<Document>> {
         provider: Provider::Github,
         tag: "github",
         source_label: "GitHub",
-        doc_kind: "GitHub PR",
+        doc_kind: crate::kinds::GITHUB_PR,
         doc_entity_kind: "pull_request",
         table: "pull_requests",
         container_key: "repo",
@@ -572,7 +573,7 @@ fn forge() -> Result<Vec<Document>> {
         table: "review_comments",
         row_id: "c1".into(),
         parent_row_id: "r".into(),
-        kind: "Review Comment",
+        kind: crate::kinds::REVIEW_COMMENT,
         entity_kind: "review_comment",
         section: datalib_etl_forge_render_common::Section::Inline,
         external_id: 1,

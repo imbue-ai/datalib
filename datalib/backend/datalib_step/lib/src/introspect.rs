@@ -351,7 +351,7 @@ fn report_body(source_id: &str, subjects: &[Subject], now: &str) -> String {
         out.push_str(&format!(
             "| {kind} | {step} | `{path}` | {size} | {count} | \
              <span id=\"m-{uuid}\" data-section-uuid=\"{uuid}\">`{short}`</span> |\n",
-            kind = s.kind.label(),
+            kind = s.kind.kind().label(),
             step = s.step().map(step_link).unwrap_or_default(),
             path = s.path,
             size = s.bytes.map(human_bytes).unwrap_or_default(),
@@ -375,9 +375,14 @@ fn step_link(step: &str) -> String {
 /// The report, read together at the top of its source, as the subject
 /// that is its document describes it: every other measurement sits in it.
 fn report_node(source_id: &str, markdown_uuid: &str, subjects: &[Subject]) -> DataNodeRow {
-    let mut node = DataNodeRow::new(markdown_uuid, markdown_uuid, source_id, "Storage report")
-        .named(Some(format!("{source_id} storage")))
-        .read_together();
+    let mut node = DataNodeRow::new(
+        markdown_uuid,
+        markdown_uuid,
+        source_id,
+        datalib_schema::measurements::SOURCE_SIZE,
+    )
+    .named(Some(format!("{source_id} storage")))
+    .read_together();
     if let Some(s) = subjects.iter().find(|s| s.uuid(source_id) == markdown_uuid) {
         node = node.upstream(s.kind.as_str(), s.path.clone(), None);
     }
@@ -414,7 +419,7 @@ pub fn plan(source_id: &str, subjects: Vec<Subject>, now: &str) -> Result<Option
             GridRow::builder()
                 .uuid(uuid.clone())
                 .provider(Provider::Datalib)
-                .kind(s.kind.label())
+                .kind(s.kind.kind())
                 .source_label(SOURCE_LABEL)
                 .is_document(uuid == markdown_uuid)
                 // A measurement is an instant: it came to be and was

@@ -17,6 +17,7 @@ use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::grid_rows::GridRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 
@@ -34,11 +35,6 @@ pub struct CalendarRenderProfile {
     pub account: Option<String>,
     pub render_version: u32,
 }
-
-/// The grid's Kind column for each shape.
-pub const KIND_EVENT: &str = "Event";
-pub const KIND_SERIES: &str = "Recurring Event";
-pub const KIND_OCCURRENCE: &str = "Changed Occurrence";
 
 /// `edges.label` is `VARCHAR(64)`.
 const EDGE_LABEL_CHARS: usize = 64;
@@ -192,11 +188,11 @@ fn title_of(event: &NormalizedEvent) -> &str {
     event.title.as_deref().unwrap_or("(untitled event)")
 }
 
-fn kind_of(event: &NormalizedEvent) -> &'static str {
+fn kind_of(event: &NormalizedEvent) -> Kind {
     match event.shape {
-        EventShape::Single => KIND_EVENT,
-        EventShape::Series { .. } => KIND_SERIES,
-        EventShape::Occurrence { .. } => KIND_OCCURRENCE,
+        EventShape::Single => crate::kinds::EVENT,
+        EventShape::Series { .. } => crate::kinds::RECURRING_EVENT,
+        EventShape::Occurrence { .. } => crate::kinds::CHANGED_OCCURRENCE,
     }
 }
 
@@ -268,7 +264,7 @@ fn front(
         .plain("markdown_uuid", &event.event_uuid)
         .plain("source_id", source_id)
         .plain("provider", profile.provider)
-        .plain("kind", kind_of(event))
+        .plain("kind", kind_of(event).label())
         .text("calendar", &event.calendar_label)
         .name("title", title_of(event))
         .text("external_id", &event.upstream_id);
@@ -497,7 +493,7 @@ fn build_grid_row(
     GridRow::builder()
         .uuid(event.event_uuid.clone())
         .provider(profile.provider)
-        .kind(kind_of(event).to_string())
+        .kind(kind_of(event))
         .source_label(profile.source_label.clone())
         .is_document(true)
         .item_count(Some(1))
@@ -553,7 +549,7 @@ pub fn calendar_node(
     upstream_id: &str,
     account: Option<String>,
 ) -> DataNodeRow {
-    DataNodeRow::new("", uuid, source_id, "Calendar")
+    DataNodeRow::new("", uuid, source_id, crate::kinds::CALENDAR)
         .named(Some(label.to_string()))
         .upstream(entity_kind, upstream_id.to_string(), account)
         .place()
@@ -1017,7 +1013,7 @@ mod tests {
         )
         .expect("valid row");
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(row.kind, KIND_SERIES);
+        assert_eq!(row.kind, crate::kinds::RECURRING_EVENT);
         assert_eq!(row.created_at.as_deref(), Some("2026-01-05T09:00:00-08:00"));
         assert_eq!(
             row.modified_at, None,

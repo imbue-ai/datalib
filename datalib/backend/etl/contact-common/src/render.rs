@@ -18,6 +18,7 @@ use datalib_etl_render::section::Section;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
 use datalib_schema::grid_rows::GridRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Outcome, ProblemRow, Scope, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
@@ -41,7 +42,7 @@ pub struct ContactRenderProfile {
     /// `"Apple Contacts"`).
     pub source_label: String,
     /// Discriminator for the contact's grid row (e.g. `"Contact"`).
-    pub contact_kind: String,
+    pub contact_kind: Kind,
     /// `grid_rows.upstream_entity_kind` for every row — the
     /// `entity_kind` component of the `datalib_id` recipe that minted
     /// `doc_uuid`.
@@ -230,7 +231,7 @@ fn tree(
 /// same of it.
 pub fn card_node(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> DataNodeRow {
     let md = &doc.doc_uuid;
-    let node = DataNodeRow::new(md, md, source_id, &profile.contact_kind)
+    let node = DataNodeRow::new(md, md, source_id, profile.contact_kind)
         .named(Some(display_or_id(doc).to_string()))
         .upstream(
             profile.contact_entity_kind,
@@ -611,7 +612,7 @@ fn build_grid_row(
     GridRow::builder()
         .uuid(doc.doc_uuid.clone())
         .provider(profile.provider)
-        .kind(profile.contact_kind.clone())
+        .kind(profile.contact_kind)
         .source_label(profile.source_label.clone())
         .is_document(true)
         .item_count(Some(1))
@@ -710,7 +711,7 @@ mod tests {
         ContactRenderProfile {
             provider: Provider::Linkedin,
             source_label: "LinkedIn".to_string(),
-            contact_kind: "Contact".to_string(),
+            contact_kind: crate::kinds::CONTACT,
             contact_entity_kind: "contact",
             account: Some("jlp@enterprise.test".to_string()),
             render_version: 1,
@@ -723,9 +724,14 @@ mod tests {
     fn a_card_sits_in_its_address_book() {
         let mut doc = mk_contact();
         doc.address_book = Some(
-            DataNodeRow::new("", "book", "linkedin", "Address book")
-                .upstream("addressbook", "acct!/books/bridge/", None)
-                .place(),
+            DataNodeRow::new(
+                "",
+                "book",
+                "linkedin",
+                datalib_schema::kinds::Kind::new("Address book"),
+            )
+            .upstream("addressbook", "acct!/books/bridge/", None)
+            .place(),
         );
         let mut docs = Vec::new();
         render_all(
@@ -771,7 +777,13 @@ mod tests {
     /// book; a group's own card is a place, and the one node of it.
     #[test]
     fn a_card_is_filed_under_its_groups_and_a_group_is_a_place() {
-        let book = DataNodeRow::new("", "book", "linkedin", "Address book").place();
+        let book = DataNodeRow::new(
+            "",
+            "book",
+            "linkedin",
+            datalib_schema::kinds::Kind::new("Address book"),
+        )
+        .place();
         let mut group = mk_contact();
         group.doc_uuid = "group-doc".into();
         group.contact.kind = ContactKind::Group;

@@ -62,18 +62,16 @@ pub fn profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::ClaudeCode,
         source_label: "Claude Code".to_string(),
-        chat_kind: "Claude Code Session".to_string(),
+        chat_kind: crate::kinds::CLAUDE_CODE_SESSION,
         // Per-item kind is always set via `kind_label`; nominal fallback.
-        message_kind: "LLM Response".to_string(),
-        reaction_kind: "Claude Code Reaction".to_string(),
+        message_kind: datalib_etl_chat_common::kinds::LLM_RESPONSE,
+        reaction_kind: crate::kinds::CLAUDE_CODE_REACTION,
         chat_entity_kind: ids::KIND_SESSION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
     }
 }
-
-const PROJECT_KIND: &str = "Claude Code Project";
 
 /// Renders the transcripts this run has to, a page at a time;
 /// `on_render_units` hears each page's render units before the next is read.
@@ -225,12 +223,17 @@ fn containers_of(
     parent_title: Option<&str>,
 ) -> Vec<DataNodeRow> {
     let session_id = str_of(meta, "session_id").unwrap_or(tid);
-    let project = str_of(meta, "cwd")
-        .map(|cwd| project_node(source_id, PROJECT_KIND, ids::project(source_id, cwd)));
+    let project = str_of(meta, "cwd").map(|cwd| {
+        project_node(
+            source_id,
+            crate::kinds::CLAUDE_CODE_PROJECT,
+            ids::project(source_id, cwd),
+        )
+    });
     let session = str_of(meta, "agent_id").map(|_| {
         parent_session_node(
             source_id,
-            &profile().chat_kind,
+            profile().chat_kind,
             ids::transcript(source_id, session_id, None),
             parent_title,
         )
@@ -373,7 +376,7 @@ fn user_items(
             HARNESS.to_string(),
             ms.map(|m| m + n as i64),
             details(&summary, &body),
-            "Tool Result",
+            datalib_etl_agent_sessions_render::kinds::TOOL_RESULT,
             true,
         ));
         n += 1;
@@ -390,7 +393,7 @@ fn user_items(
                 HARNESS.to_string(),
                 ms.map(|m| m + n as i64),
                 reminders.join("\n\n"),
-                "Harness Message",
+                datalib_etl_agent_sessions_render::kinds::HARNESS_MESSAGE,
                 true,
             )
         });
@@ -418,11 +421,26 @@ fn user_items(
     // A subagent's brief is the parent agent's, and what its transcript
     // is about: shown, not folded away with the harness's notices.
     let (label, author, author_kind, aside) = if sidechain {
-        ("Agent Prompt", HARNESS, AuthorKind::Named, false)
+        (
+            crate::kinds::AGENT_PROMPT,
+            HARNESS,
+            AuthorKind::Named,
+            false,
+        )
     } else if written_by_the_harness(v, &text) {
-        ("Harness Message", HARNESS, AuthorKind::Named, true)
+        (
+            datalib_etl_agent_sessions_render::kinds::HARNESS_MESSAGE,
+            HARNESS,
+            AuthorKind::Named,
+            true,
+        )
     } else {
-        ("User Input", "Me", AuthorKind::Account, false)
+        (
+            datalib_etl_chat_common::kinds::USER_INPUT,
+            "Me",
+            AuthorKind::Account,
+            false,
+        )
     };
     out.push(NormalizedChatItem {
         author_kind,
@@ -524,7 +542,7 @@ fn assistant_items(
                         model.clone(),
                         block_ms,
                         details("Thinking", &quoted),
-                        "LLM Thinking",
+                        datalib_etl_chat_common::kinds::LLM_THINKING,
                         true,
                     )
                 });
@@ -544,7 +562,7 @@ fn assistant_items(
                     model.clone(),
                     block_ms,
                     details(&format!("Tool use: {name}"), &body),
-                    "Tool Call",
+                    datalib_etl_chat_common::kinds::TOOL_CALL,
                     true,
                 ));
             }
@@ -563,7 +581,7 @@ fn assistant_items(
             model,
             ms,
             text,
-            "LLM Response",
+            datalib_etl_chat_common::kinds::LLM_RESPONSE,
             false,
         )
     });
@@ -601,7 +619,7 @@ fn system_item(
         HARNESS.to_string(),
         ms,
         String::new(),
-        "System",
+        crate::kinds::SYSTEM,
         true,
     );
     it.kind = ItemKind::System;
@@ -713,7 +731,11 @@ mod tests {
         let items = &c.render_units[0].items;
         let labels: Vec<&str> = items
             .iter()
-            .map(|i| i.kind_label.as_deref().unwrap())
+            .map(|i| {
+                i.kind_label
+                    .map(datalib_schema::kinds::Kind::label)
+                    .unwrap()
+            })
             .collect();
         assert_eq!(
             labels,
@@ -854,7 +876,11 @@ mod tests {
         let labels: Vec<&str> = chats[0].render_units[0]
             .items
             .iter()
-            .map(|i| i.kind_label.as_deref().unwrap())
+            .map(|i| {
+                i.kind_label
+                    .map(datalib_schema::kinds::Kind::label)
+                    .unwrap()
+            })
             .collect();
         assert_eq!(
             labels,
@@ -874,7 +900,10 @@ mod tests {
         let it = &build_chats("cc", &transcripts, &records, &titles(&transcripts), 1024)[0]
             .render_units[0]
             .items[0];
-        assert_eq!(it.kind_label.as_deref(), Some("Harness Message"));
+        assert_eq!(
+            it.kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("Harness Message")
+        );
         assert!(it.is_aside);
     }
 
@@ -924,7 +953,9 @@ mod tests {
             .iter()
             .map(|i| {
                 (
-                    i.kind_label.as_deref().unwrap(),
+                    i.kind_label
+                        .map(datalib_schema::kinds::Kind::label)
+                        .unwrap(),
                     i.author_display.as_str(),
                     i.text.as_deref().unwrap_or(""),
                 )

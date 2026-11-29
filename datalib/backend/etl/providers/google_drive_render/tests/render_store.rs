@@ -393,7 +393,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
                 true,
                 Some(folder.as_str())
             ),
-            ("Google Doc comment thread", None, false, true, Some(file)),
+            ("Google Doc Comment", None, false, true, Some(file)),
         ]
     );
     assert_eq!(md.data_nodes[1].uuid, thread);

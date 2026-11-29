@@ -32,9 +32,9 @@ pub fn sample_profile() -> RenderProfile {
     RenderProfile {
         provider: Provider::Claude,
         source_label: "Claude".to_string(),
-        chat_kind: "Chat".to_string(),
-        message_kind: "Message".to_string(),
-        reaction_kind: "Reaction".to_string(),
+        chat_kind: datalib_schema::kinds::Kind::new("Chat"),
+        message_kind: datalib_schema::kinds::Kind::new("Message"),
+        reaction_kind: datalib_schema::kinds::Kind::new("Reaction"),
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
@@ -103,7 +103,7 @@ fn text(uuid: &str, author: &str, at: i64, body: &str) -> NormalizedChatItem {
 
 fn aside(uuid: &str, at: i64, body: &str) -> NormalizedChatItem {
     NormalizedChatItem {
-        kind_label: Some("Tool Call".to_string()),
+        kind_label: Some(datalib_schema::kinds::Kind::new("Tool Call")),
         is_aside: true,
         branch: Vec::new(),
         ..text(uuid, "claude-opus-5", at, body)

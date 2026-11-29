@@ -138,7 +138,7 @@ pub(super) fn node_row(unrowed: &Unrowed) -> Option<GridRow> {
     let row = GridRow::builder()
         .uuid(node.uuid.clone())
         .provider(provider)
-        .kind(node.kind.clone())
+        .stored_kind(node.kind.clone())
         .source_label(unrowed.source_label.clone()?)
         .conversation_uuid(node.uuid.clone())
         .conversation_name(node.name.clone())

@@ -157,9 +157,9 @@ fn profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Email,
         source_label: SOURCE_LABEL.to_string(),
-        chat_kind: "Email Thread".to_string(),
-        message_kind: "Email".to_string(),
-        reaction_kind: "Email Reaction".to_string(),
+        chat_kind: crate::kinds::EMAIL_THREAD,
+        message_kind: crate::kinds::EMAIL,
+        reaction_kind: crate::kinds::EMAIL_REACTION,
         chat_entity_kind: ids::KIND_THREAD,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -761,14 +761,12 @@ fn message_id_key(header: &str) -> Option<&str> {
     (!id.is_empty()).then_some(id)
 }
 
-const LABEL_KIND: &str = "Email Label";
-
 /// The account a thread is in, and the place its labels hang from. It
 /// owns itself, as every label does: each is emitted once
 /// ([`containers`]), and a thread only says where it sits.
 fn account_node(source_id: &str, account_id: &str, label: Option<String>) -> DataNodeRow {
     let id = ids::account(source_id, account_id);
-    DataNodeRow::new("", id.uuid, source_id, "Email Account")
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::EMAIL_ACCOUNT)
         .named(label)
         .upstream(id.entity_kind, id.natural_key, account_id.to_string())
         .place()
@@ -868,7 +866,7 @@ fn label_path(
 ) -> Vec<DataNodeRow> {
     let node = |id: &str, name: &str| {
         let i = ids::mailbox(source_id, account_id, id);
-        DataNodeRow::new("", i.uuid, source_id, LABEL_KIND)
+        DataNodeRow::new("", i.uuid, source_id, crate::kinds::EMAIL_LABEL)
             .named((!name.is_empty()).then(|| name.to_string()))
             .upstream(i.entity_kind, i.natural_key, account_id.to_string())
             .place()
@@ -890,7 +888,7 @@ fn label_path(
                 }
                 None => {
                     let i = ids::label_path(source_id, account_id, &prefix);
-                    DataNodeRow::new("", i.uuid, source_id, LABEL_KIND)
+                    DataNodeRow::new("", i.uuid, source_id, crate::kinds::EMAIL_LABEL)
                         .named(Some(name.to_string()))
                         .place()
                         .owning_itself()

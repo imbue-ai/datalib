@@ -892,8 +892,17 @@ build can name a value this binary lacks, and the caller decides.
 **Add a test that strum and serde agree** when a type derives both. Leave
 the stored `VARCHAR` alone and **bind** the value in SQL rather than
 interpolating it. Don't reach for an enum for values that come from
-upstream (block types, MIME types), free-form display text
-(`grid_rows.kind`), or JSON keys.
+upstream (block types, MIME types) or JSON keys.
+
+**A row's or a data node's kind is a named constant**, not an enum and
+not a string literal: a `datalib_schema::kinds::Kind`, defined once in
+the `kinds.rs` of the crate that writes it, or of the crate that the
+sources sharing it have in common (chat-common's `LLM Response`,
+contact-common's `Contact`). The `GridRow` builder and
+`DataNodeRow::new` take only a `Kind`, so a row and its node cannot
+spell one kind two ways. A kind composed from what upstream names
+(Beeper's network and event type) is made with `Kind::interned` in its
+crate's `kinds.rs`. A document's `markdowns.kind` is its own row's.
 
 | vocabulary | type | home |
 |---|---|---|

@@ -90,7 +90,7 @@ fn render_open(
     let profile = ContactRenderProfile {
         provider: Provider::Linkedin,
         source_label: "LinkedIn".to_string(),
-        contact_kind: "Contact".to_string(),
+        contact_kind: datalib_etl_contact_common::kinds::CONTACT,
         contact_entity_kind: ids::KIND_CONNECTION,
         account: account.map(str::to_string),
         render_version: RENDER_VERSION,

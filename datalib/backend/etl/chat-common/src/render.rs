@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::edges::{EdgeKind, EdgeRow};
 use datalib_schema::filings::FilingRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::sections::{AddressRole, Addressee, ItemForm, Reaction};
 
 /// Default `upstream_entity_kind` for a chat/thread-level row — the
@@ -132,12 +133,12 @@ pub struct RenderProfile {
     pub source_label: String,
     /// Discriminator for chat-level grid_rows (e.g. `"Signal Chat"`,
     /// `"WhatsApp Chat"`, `"Beeper Signal Chat"`).
-    pub chat_kind: String,
+    pub chat_kind: Kind,
     /// Discriminator for message-level grid_rows.
-    pub message_kind: String,
+    pub message_kind: Kind,
     /// Discriminator for reaction-level grid_rows. Reactions get their
     /// own rows so search can find them by emoji content.
-    pub reaction_kind: String,
+    pub reaction_kind: Kind,
     /// `grid_rows.upstream_entity_kind` for this profile's chat-level
     /// rows — the `entity_kind` component of the `datalib_id` recipe
     /// that minted their `uuid`.
@@ -925,7 +926,7 @@ fn tree_of(
             data_nodes.push(node);
         }
     }
-    let mut chat_node = DataNodeRow::new(md, &chat.chat_uuid, source_id, &profile.chat_kind)
+    let mut chat_node = DataNodeRow::new(md, &chat.chat_uuid, source_id, profile.chat_kind)
         .named(Some(chat.display.clone()))
         .read_together();
     if !chat.containers.iter().any(|c| c.is_place) {
@@ -956,7 +957,7 @@ fn tree_of(
             inside: in_chat,
         };
     }
-    let mut part = DataNodeRow::new(md, md, source_id, &profile.chat_kind).read_together();
+    let mut part = DataNodeRow::new(md, md, source_id, profile.chat_kind).read_together();
     if let Some(r) = &doc.source_ref {
         part = part.upstream(
             r.entity_kind.clone(),
@@ -1084,7 +1085,7 @@ fn build_grid_rows(
         GridRow::builder()
             .uuid(doc.markdown_uuid.clone())
             .provider(profile.provider)
-            .kind(profile.chat_kind.clone())
+            .kind(profile.chat_kind)
             .source_label(profile.source_label.clone())
             .is_document(true)
             .created_at(first_ts)
@@ -1155,11 +1156,7 @@ fn build_grid_rows(
                 .uuid(item.message_uuid.clone())
                 .provider(profile.provider)
                 // Per-item role override (ChatGPT/Claude) or the profile default.
-                .kind(
-                    item.kind_label
-                        .clone()
-                        .unwrap_or_else(|| profile.message_kind.clone()),
-                )
+                .kind(item.kind_label.unwrap_or(profile.message_kind))
                 .source_label(profile.source_label.clone())
                 .upstream_id(item.source_ref.as_ref().map(|r| r.native_id.clone()))
                 .upstream_entity_kind(item.source_ref.as_ref().map(|r| r.entity_kind.clone()))
@@ -1367,7 +1364,7 @@ fn reaction_row(
     GridRow::builder()
         .uuid(r.reaction_uuid.clone())
         .provider(profile.provider)
-        .kind(profile.reaction_kind.clone())
+        .kind(profile.reaction_kind)
         .source_label(profile.source_label.clone())
         .upstream_id(r.source_ref.as_ref().map(|s| s.native_id.clone()))
         .upstream_entity_kind(r.source_ref.as_ref().map(|s| s.entity_kind.clone()))
@@ -1590,8 +1587,20 @@ mod tests {
     fn a_chat_under_a_place_sits_in_it() {
         let mut chat = whole(mk_chat());
         chat.containers = vec![
-            DataNodeRow::new("", "workspace", "src", "Slack workspace").place(),
-            DataNodeRow::new("", "channel", "src", "Slack channel").place(),
+            DataNodeRow::new(
+                "",
+                "workspace",
+                "src",
+                datalib_schema::kinds::Kind::new("Slack workspace"),
+            )
+            .place(),
+            DataNodeRow::new(
+                "",
+                "channel",
+                "src",
+                datalib_schema::kinds::Kind::new("Slack channel"),
+            )
+            .place(),
         ];
         let doc = &chat.render_units[0];
         let tree = tree_of(&test_profile(), &chat, doc, "src");
@@ -1649,13 +1658,19 @@ mod tests {
     #[test]
     fn a_chat_is_filed_under_the_last_container_of_each_path() {
         let mut chat = whole(mk_chat());
-        let work = DataNodeRow::new("", "work", "src", "Label").place();
+        let work =
+            DataNodeRow::new("", "work", "src", datalib_schema::kinds::Kind::new("Label")).place();
         chat.filed_under = vec![
             vec![
                 work.clone(),
-                DataNodeRow::new("", "acme", "src", "Label").place(),
+                DataNodeRow::new("", "acme", "src", datalib_schema::kinds::Kind::new("Label"))
+                    .place(),
             ],
-            vec![work, DataNodeRow::new("", "zeta", "src", "Label").place()],
+            vec![
+                work,
+                DataNodeRow::new("", "zeta", "src", datalib_schema::kinds::Kind::new("Label"))
+                    .place(),
+            ],
         ];
         let doc = &chat.render_units[0];
         let tree = tree_of(&test_profile(), &chat, doc, "src");
@@ -1684,8 +1699,20 @@ mod tests {
     #[test]
     fn a_rendered_document_carries_the_containers_its_chat_names() {
         let mut chat = whole(mk_chat());
-        chat.containers = vec![DataNodeRow::new("", "channel", "src", "Slack channel").place()];
-        chat.filed_under = vec![vec![DataNodeRow::new("", "label", "src", "Label").place()]];
+        chat.containers = vec![DataNodeRow::new(
+            "",
+            "channel",
+            "src",
+            datalib_schema::kinds::Kind::new("Slack channel"),
+        )
+        .place()];
+        chat.filed_under = vec![vec![DataNodeRow::new(
+            "",
+            "label",
+            "src",
+            datalib_schema::kinds::Kind::new("Label"),
+        )
+        .place()]];
         let mut docs = Vec::new();
         render_all(
             &test_profile(),
@@ -1713,12 +1740,22 @@ mod tests {
     #[test]
     fn a_document_carries_no_container_that_owns_itself() {
         let mut chat = whole(mk_chat());
-        let account = DataNodeRow::new("", "account", "src", "Account")
-            .place()
-            .owning_itself();
-        let label = DataNodeRow::new("", "label", "src", "Label")
-            .place()
-            .owning_itself();
+        let account = DataNodeRow::new(
+            "",
+            "account",
+            "src",
+            datalib_schema::kinds::Kind::new("Account"),
+        )
+        .place()
+        .owning_itself();
+        let label = DataNodeRow::new(
+            "",
+            "label",
+            "src",
+            datalib_schema::kinds::Kind::new("Label"),
+        )
+        .place()
+        .owning_itself();
         chat.containers = vec![account.clone()];
         chat.filed_under = vec![vec![account, label]];
         let mut docs = Vec::new();
@@ -2008,15 +2045,15 @@ mod tests {
         // The chat row and the reaction row still made it: a bad
         // message does not take its neighbours with it.
         assert!(
-            rows.iter().any(|r| r.kind == profile.chat_kind),
+            rows.iter().any(|r| r.kind == profile.chat_kind.label()),
             "the chat-level row survives: {rows:?}"
         );
         assert!(
-            rows.iter().any(|r| r.kind == profile.reaction_kind),
+            rows.iter().any(|r| r.kind == profile.reaction_kind.label()),
             "the reaction row survives"
         );
         assert!(
-            !rows.iter().any(|r| r.kind == profile.message_kind),
+            !rows.iter().any(|r| r.kind == profile.message_kind.label()),
             "…and the unbuildable message row is not among them"
         );
 
@@ -2163,7 +2200,7 @@ mod tests {
         let rows = rows_of(&profile, &chat);
 
         let by_kind = |k: &str| rows.iter().filter(|r| r.kind == k).collect::<Vec<_>>();
-        let messages = by_kind(&profile.message_kind);
+        let messages = by_kind(profile.message_kind.label());
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].byte_size, Some("Make it so.".len() as i64));
         // Bytes, not characters: the vulcan salute is four of them.
@@ -2174,11 +2211,11 @@ mod tests {
         let tool = &by_kind("Tool Call")[0];
         assert_eq!(tool.item_count, None, "nor is a tool call");
 
-        let doc = &by_kind(&profile.chat_kind)[0];
+        let doc = &by_kind(profile.chat_kind.label())[0];
         assert_eq!(doc.byte_size, Some(11 + 16 + "tricorder scan".len() as i64));
         assert_eq!(doc.item_count, Some(1));
 
-        let reaction = &by_kind(&profile.reaction_kind)[0];
+        let reaction = &by_kind(profile.reaction_kind.label())[0];
         assert_eq!((reaction.byte_size, reaction.item_count), (None, None));
     }
 
@@ -2190,9 +2227,9 @@ mod tests {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
-            chat_kind: "Test Chat".to_string(),
-            message_kind: "Test Message".to_string(),
-            reaction_kind: "Test Reaction".to_string(),
+            chat_kind: Kind::new("Test Chat"),
+            message_kind: Kind::new("Test Message"),
+            reaction_kind: Kind::new("Test Reaction"),
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
@@ -2473,7 +2510,7 @@ mod tests {
             labels: Vec::new(),
             system_note: None,
             source_url: None,
-            kind_label: Some("Tool Call".to_string()),
+            kind_label: Some(Kind::new("Tool Call")),
             source_ref: None,
             is_aside: true,
             branch: Vec::new(),
@@ -2743,9 +2780,9 @@ mod tests {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
-            chat_kind: "Test Chat".to_string(),
-            message_kind: "Test Message".to_string(),
-            reaction_kind: "Test Reaction".to_string(),
+            chat_kind: Kind::new("Test Chat"),
+            message_kind: Kind::new("Test Message"),
+            reaction_kind: Kind::new("Test Reaction"),
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
@@ -2904,9 +2941,9 @@ mod tests {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
-            chat_kind: "Test Chat".to_string(),
-            message_kind: "Test Message".to_string(),
-            reaction_kind: "Test Reaction".to_string(),
+            chat_kind: Kind::new("Test Chat"),
+            message_kind: Kind::new("Test Message"),
+            reaction_kind: Kind::new("Test Reaction"),
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
@@ -2944,9 +2981,9 @@ mod tests {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
-            chat_kind: "Test Chat".to_string(),
-            message_kind: "Test Message".to_string(),
-            reaction_kind: "Test Reaction".to_string(),
+            chat_kind: Kind::new("Test Chat"),
+            message_kind: Kind::new("Test Message"),
+            reaction_kind: Kind::new("Test Reaction"),
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
@@ -2989,9 +3026,9 @@ mod tests {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
-            chat_kind: "Test Chat".to_string(),
-            message_kind: "Test Message".to_string(),
-            reaction_kind: "Test Reaction".to_string(),
+            chat_kind: Kind::new("Test Chat"),
+            message_kind: Kind::new("Test Message"),
+            reaction_kind: Kind::new("Test Reaction"),
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
@@ -3017,7 +3054,7 @@ mod tests {
         let rows = rows_of(&profile, &chat);
         let msg = rows
             .iter()
-            .find(|r| r.kind == profile.message_kind)
+            .find(|r| r.kind == profile.message_kind.label())
             .unwrap();
         assert_eq!(
             msg.source_url.as_deref(),
@@ -3030,9 +3067,9 @@ mod tests {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
-            chat_kind: "Test Chat".to_string(),
-            message_kind: "Test Message".to_string(),
-            reaction_kind: "Test Reaction".to_string(),
+            chat_kind: Kind::new("Test Chat"),
+            message_kind: Kind::new("Test Message"),
+            reaction_kind: Kind::new("Test Reaction"),
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
@@ -3040,7 +3077,7 @@ mod tests {
             layout: Layout::Conversation,
         };
         let mut chat = mk_chat();
-        chat.render_units[0].items[0].kind_label = Some("LLM Response".to_string());
+        chat.render_units[0].items[0].kind_label = Some(Kind::new("LLM Response"));
 
         let rows = rows_of(&profile, &chat);
         // The message row uses the override, not the profile default.
@@ -3052,9 +3089,9 @@ mod tests {
         RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
-            chat_kind: "Test Chat".to_string(),
-            message_kind: "Test Message".to_string(),
-            reaction_kind: "Test Reaction".to_string(),
+            chat_kind: Kind::new("Test Chat"),
+            message_kind: Kind::new("Test Message"),
+            reaction_kind: Kind::new("Test Reaction"),
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
@@ -3190,9 +3227,9 @@ mod tests {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
-            chat_kind: "Test Chat".to_string(),
-            message_kind: "Test Message".to_string(),
-            reaction_kind: "Test Reaction".to_string(),
+            chat_kind: Kind::new("Test Chat"),
+            message_kind: Kind::new("Test Message"),
+            reaction_kind: Kind::new("Test Reaction"),
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,

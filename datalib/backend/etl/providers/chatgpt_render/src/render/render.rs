@@ -28,7 +28,9 @@ use super::parse::{
     shred, OAAttachmentRef, OAContentPartRow, OAMessageRow, ParsedChatGPTApi, ShreddedConversation,
     ATTACHMENTS_PROJECTION_SQL,
 };
+use datalib_etl_chat_common::kinds as chat_kinds;
 use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -72,11 +74,11 @@ fn profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Chatgpt,
         source_label: SOURCE_LABEL.to_string(),
-        chat_kind: "Chat".to_string(),
+        chat_kind: datalib_etl_chat_common::kinds::CHAT,
         // Per-message kind is always set via `kind_label`; this is only a
         // nominal fallback.
-        message_kind: "LLM Response".to_string(),
-        reaction_kind: "ChatGPT Reaction".to_string(),
+        message_kind: datalib_etl_chat_common::kinds::LLM_RESPONSE,
+        reaction_kind: crate::kinds::CHATGPT_REACTION,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -183,8 +185,8 @@ fn build_chat(
 
         let kind_label = kind_for_role_and_type(m.role.as_deref(), m.content_type.as_deref());
         let author_display = match kind_label {
-            "User Input" => "User".to_string(),
-            "LLM Response" | "LLM Thinking" => m
+            chat_kinds::USER_INPUT => "User".to_string(),
+            chat_kinds::LLM_RESPONSE | chat_kinds::LLM_THINKING => m
                 .model_slug
                 .clone()
                 .filter(|s| !s.is_empty())
@@ -192,12 +194,14 @@ fn build_chat(
             _ => capitalize(m.role.as_deref().unwrap_or("unknown")),
         };
         let author_kind = match (kind_label, &m.role) {
-            ("User Input", _) => AuthorKind::Account,
+            (chat_kinds::USER_INPUT, _) => AuthorKind::Account,
             (_, None) => AuthorKind::Unknown,
             _ => AuthorKind::Named,
         };
         let author_handle = match kind_label {
-            "LLM Response" | "LLM Thinking" => m.model_slug.as_deref().and_then(Handle::ai_model),
+            chat_kinds::LLM_RESPONSE | chat_kinds::LLM_THINKING => {
+                m.model_slug.as_deref().and_then(Handle::ai_model)
+            }
             _ => None,
         };
 
@@ -238,7 +242,7 @@ fn build_chat(
             labels: Vec::new(),
             system_note: None,
             source_url: None,
-            kind_label: Some(kind_label.to_string()),
+            kind_label: Some(kind_label),
             source_ref: Some(UpstreamRef::new(
                 msg_id.entity_kind,
                 msg_id.natural_key.clone(),
@@ -306,9 +310,9 @@ fn build_chat(
 fn gizmo_node(source_id: &str, gizmo_id: &str) -> DataNodeRow {
     let id = ids::gizmo(source_id, gizmo_id);
     let kind = if gizmo_id.starts_with("g-p-") {
-        "ChatGPT Project"
+        crate::kinds::CHATGPT_PROJECT
     } else {
-        "Custom GPT"
+        crate::kinds::CUSTOM_GPT
     };
     DataNodeRow::new("", id.uuid, source_id, kind)
         .upstream(id.entity_kind, id.natural_key, None)
@@ -501,14 +505,14 @@ fn is_tool_role(role: Option<&str>) -> bool {
     )
 }
 
-fn kind_for_role_and_type(role: Option<&str>, content_type: Option<&str>) -> &'static str {
+fn kind_for_role_and_type(role: Option<&str>, content_type: Option<&str>) -> Kind {
     match role.unwrap_or("").to_ascii_lowercase().as_str() {
-        "user" => "User Input",
+        "user" => chat_kinds::USER_INPUT,
         "assistant" => match content_type {
-            Some("thoughts") | Some("reasoning_recap") => "LLM Thinking",
-            _ => "LLM Response",
+            Some("thoughts") | Some("reasoning_recap") => chat_kinds::LLM_THINKING,
+            _ => chat_kinds::LLM_RESPONSE,
         },
-        _ => "Tool Call",
+        _ => chat_kinds::TOOL_CALL,
     }
 }
 

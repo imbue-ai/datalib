@@ -379,7 +379,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
             GridRow::builder()
                 .uuid(uuid)
                 .provider(Provider::Test)
-                .kind("Synth")
+                .kind(datalib_schema::kinds::Kind::new("Synth"))
                 .source_label("Synth")
                 .conversation_uuid(id)
                 .entire_chat(format!("/chat/{id}"))
