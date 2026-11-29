@@ -1,7 +1,8 @@
 # The Library tree holds everything: Manage, folders, links, pins
 
-*Proposal (2026-11-28), revised 2026-11-29. Of it, only §"What a node
-is" is built (#2119); §1 to §4 are not. What the screens do now was
+*Proposal (2026-11-28), revised 2026-11-29. Of it, §"What a node is"
+is built (#2119) and so is §1, status on every chip; §2 to §4 are
+not. What the screens do now was
 seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections
@@ -184,9 +185,11 @@ What it takes:
   because its `embed` succeeded. The Sources card's Status column takes
   the same rule (decided 2026-11-28), so the chip and the row agree;
   `config_model.md` § "What the Manage screen and the wizard make of it"
-  changes with it. Worst means, in order: running, waiting, failed or
-  not loaded, interrupted, blocked or can't run, queued, stopped, never
-  run, then the last step's. One case keeps the rule that
+  changes with it. Worst means, in order: running, waiting, failed,
+  not loaded, interrupted, queued, stopped, blocked, can't run, never
+  run, then the last step's. Blocked comes after stopped because a step
+  blocked by a stopped or failed one before it says less than that
+  step. One case keeps the rule that
   `b54f515f3` added: a step that has never run counts as never run
   **only when a step after it, in pipeline order, has run**; otherwise
   the sync has not reached it yet and it is passed over. So a demo
@@ -353,8 +356,7 @@ nodes, told apart by where their row is, not by their name:
   (`group/`, `step/`, `contact/`, `doc/`): each is already one name for
   one thing, and opens its own card.
 
-**A kind word before the uuid** (proposed 2026-11-29, Thad to
-confirm). A `doc` name may already carry the page's title as words
+**A kind word before the uuid** (decided 2026-11-29). A `doc` name may already carry the page's title as words
 before its uuid, which a reader skips (`datalib:doc/Ten-Forward-<uuid>`).
 A `node` name would take the same, led by the node's kind:
 
@@ -374,6 +376,16 @@ datalib:node/<uuid>                       (the same node as either, if the uuid 
 - Not a path segment of its own (`node/folder/<uuid>`): that reads as
   something a reader must check and could find disagreeing with the
   store.
+- Not a query (`node/<uuid>?kind=folder`): a query part is what a
+  reader acts on, as `library=` picks the library; every reader takes
+  only `library=<uuid>` there today, the desktop app's handler of
+  links from other apps among them; and the words would trail the uuid,
+  where a narrow view cuts them off. A query is kept for something a
+  reader must act on before it can look the node up.
+- Today's readers take a `node` name only as a bare uuid
+  (`ui/src/uri.ts::parseNode`, `datalib_uri::Name::parse`), so they
+  learn to skip the words, as `doc`'s `after_title` does, before any
+  copy writes them.
 
 ### Where the arrangement is kept
 
@@ -483,11 +495,13 @@ Settled on 2026-11-29:
 - a person's folder, a link and each area are named `datalib:node/<uuid>`,
   as a data node is; there is no `folder` kind;
 - a chip's status mark is the Status column's, in `statusTone`'s
-  colour.
+  colour;
+- a `node` name carries its kind and name as words before the uuid,
+  which a reader skips (`datalib:node/folder-Work-<uuid>`); not a path
+  segment and not a query.
 
 Not now (decided 2026-11-28): a home for agents beside the person's;
 folders Datalib fills from a saved search, grouped by column values.
 Nothing here should rule either out.
 
-Still open: whether a `node` name carries a kind word before its uuid
-(§"One name for a node"). It is needed by step 5, not before.
+Still open: nothing.
