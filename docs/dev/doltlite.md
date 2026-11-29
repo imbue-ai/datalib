@@ -800,6 +800,14 @@ is the recipe in code.
   keys have an index.
 - **A `VIRTUAL` generated column with an index plans as an ordinary
   index search, not a covering one**; an expression index is covering.
+- **An expression index over a payload field lists that field's values
+  by seeks, reading no payload.** `CREATE INDEX … ON t
+  (json_extract(payload, '$.f'))`, made on a table that already holds
+  rows, serves a recursive `min()` past the value before, `INDEXED BY`
+  it, as one `SEARCH … USING COVERING INDEX` per value
+  (`plans::an_expression_index_lists_a_payload_fields_values_by_seeks`).
+  ChatGPT's and Claude's renders list the projects their conversations
+  are in this way.
 - **`rowid` on a table keyed by text is a hash of the key** and carries
   no order; a keyless table's rowids count up from 1. The rows
   themselves are stored in key order ([What a write costs](#what-a-write-costs)).
