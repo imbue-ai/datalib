@@ -874,19 +874,25 @@ async fn replace_cached_group(
     .execute(&mut *tx)
     .await
     .map_err(|e| internal("drop a group's problems", e))?;
-    let columns: Vec<&str> = std::iter::once(CACHED_GROUP)
-        .chain(std::iter::once(ProblemRow::ID_COLUMN))
-        .chain(ProblemRow::TYPED_COLUMNS.iter().copied())
-        .collect();
-    let one = format!("({})", vec!["?"; columns.len()].join(", "));
+    // The problems table's own one-row INSERT, its table renamed and our
+    // column put first, its values repeated once a row.
+    let one_row = datalib_table::insert_sql::<ProblemRow>();
+    let Some((into, values)) = one_row
+        .strip_prefix("INSERT INTO problems (")
+        .and_then(|rest| rest.split_once(") VALUES ("))
+    else {
+        return Err(RepoError::Internal(format!(
+            "the problems table's INSERT is not the shape this build extends: {one_row}"
+        )));
+    };
+    let one = format!("(?, {values}");
     // SQLite binds at most 32,766 values in one statement.
-    let per_statement = 32_000 / columns.len();
+    let per_statement = 32_000 / (2 + ProblemRow::TYPED_COLUMNS.len());
     for chunk in rows.chunks(per_statement) {
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.insert_cached_problems"),
             format!(
-                "INSERT INTO temp.step_problems ({}) VALUES {}",
-                columns.join(", "),
+                "INSERT INTO temp.step_problems ({CACHED_GROUP}, {into}) VALUES {}",
                 vec![one.as_str(); chunk.len()].join(", ")
             ),
         );

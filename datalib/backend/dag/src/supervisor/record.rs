@@ -140,6 +140,8 @@ pub async fn running(data_root: &std::path::Path) -> Result<std::collections::BT
     }
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
         .connect_with(
             sqlx::sqlite::SqliteConnectOptions::new()
                 .filename(datalib_runtime::plain_sqlite::uri(&path))
