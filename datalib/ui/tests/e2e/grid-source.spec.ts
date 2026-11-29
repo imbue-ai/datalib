@@ -23,9 +23,15 @@ import {
 
 const SOURCE_CELLS = '.grid-box .slick-row [col-id="source_ref"]';
 
-/// The distinct, non-empty texts in the Source column, in set order.
+/// The distinct, non-empty names in the Source column, in set order: a
+/// source's chip's name, without the problem counts after it, or the
+/// cell's text where it holds no chip (Datalib's own rows).
 async function distinctSourceCells(page: Page): Promise<string[]> {
-  const seen = await page.locator(SOURCE_CELLS).allInnerTexts();
+  const seen = await page
+    .locator(SOURCE_CELLS)
+    .evaluateAll((cells) =>
+      cells.map((c) => (c.querySelector(".chip-text") ?? c).textContent ?? ""),
+    );
   return [...new Set(seen.map((t) => t.trim()).filter(Boolean))];
 }
 
@@ -80,7 +86,7 @@ test("the Source column shows the configured name, and source: filters by id", a
   const cellText = await actOnRowByUuid(
     page,
     slackRow.rows[0].uuid,
-    (row) => row.locator('[col-id="source_ref"]').innerText({ timeout: 3_000 }),
+    (row) => row.locator('[col-id="source_ref"] .chip-text').innerText({ timeout: 3_000 }),
     "source_ref",
   );
   expect(cellText.trim()).toBe("slack");
