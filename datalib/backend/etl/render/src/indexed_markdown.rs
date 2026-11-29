@@ -597,7 +597,7 @@ impl IndexedMarkdownStore {
                  UNION SELECT renderer_version FROM rendered_nodes"
             )
             .query()
-            .bind(datalib_schema::measurements::DOC_KIND)
+            .bind(datalib_schema::measurements::SOURCE_SIZE.label())
             .bind(ScopeKind::Markdown.as_str())
             .bind(Stage::Render.as_str())
             .bind(Reason::RenderFailed.as_str())
@@ -2378,7 +2378,7 @@ mod tests {
         GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Test)
-            .kind("Test")
+            .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
             .conversation_uuid(markdown_uuid)
             .entire_chat(format!("/chat/{markdown_uuid}"))
@@ -2498,9 +2498,14 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
         let label = RenderedNode::new(
-            DataNodeRow::new("", "label", "src", "Email Label")
-                .named(Some("Missions".to_string()))
-                .place(),
+            DataNodeRow::new(
+                "",
+                "label",
+                "src",
+                datalib_schema::kinds::Kind::new("Email Label"),
+            )
+            .named(Some("Missions".to_string()))
+            .place(),
             Provider::Email,
             "Email",
             "mailboxes",
@@ -2563,14 +2568,30 @@ mod tests {
         use datalib_schema::filings::FilingRow;
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
-        let channel = DataNodeRow::new("a", "channel", "src", "Slack channel")
-            .named(Some("#bridge".to_string()))
-            .upstream("channel", "C01", None)
-            .place();
-        let thread = DataNodeRow::new("a", "a", "src", "Slack thread")
-            .read_together()
-            .under(&Lineage::top().below(&channel));
-        let label = DataNodeRow::new("a", "label", "src", "Label").place();
+        let channel = DataNodeRow::new(
+            "a",
+            "channel",
+            "src",
+            datalib_schema::kinds::Kind::new("Slack channel"),
+        )
+        .named(Some("#bridge".to_string()))
+        .upstream("channel", "C01", None)
+        .place();
+        let thread = DataNodeRow::new(
+            "a",
+            "a",
+            "src",
+            datalib_schema::kinds::Kind::new("Slack thread"),
+        )
+        .read_together()
+        .under(&Lineage::top().below(&channel));
+        let label = DataNodeRow::new(
+            "a",
+            "label",
+            "src",
+            datalib_schema::kinds::Kind::new("Label"),
+        )
+        .place();
         let mut d = doc("a", "fp");
         d.data_nodes = vec![channel.clone(), thread.clone(), label.clone()];
         d.filings = vec![FilingRow::new("a", "a", "label")];
@@ -2744,7 +2765,10 @@ mod tests {
         let st = store(td.path());
         let mut d = doc("a", "fp");
         d.data_nodes = vec![datalib_schema::data_nodes::DataNodeRow::new(
-            "b", "chat", "src", "Chat",
+            "b",
+            "chat",
+            "src",
+            datalib_schema::kinds::Kind::new("Chat"),
         )];
         let err = st.put_document(&d).unwrap_err();
         assert!(
@@ -2903,7 +2927,7 @@ mod tests {
         report.rows = vec![GridRow::builder()
             .uuid("storage-doc")
             .provider(datalib_schema::providers::Provider::Datalib)
-            .kind("Source Size")
+            .kind(datalib_schema::kinds::Kind::new("Source Size"))
             .source_label("Storage")
             .conversation_uuid("storage-doc")
             .entire_chat("/chat/storage-doc")

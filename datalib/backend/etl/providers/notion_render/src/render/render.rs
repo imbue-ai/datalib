@@ -57,7 +57,9 @@ use datalib_etl_render::pages::batches;
 /// v18: no table of contents: a database or a page this source does not
 ///      mirror is a node of its own, which the path above a page links,
 ///      and a page or a thread carries its own node alone.
-pub const RENDER_VERSION: u32 = 18;
+/// v19: a page's node and its row are of one kind, `Notion Page`, and a
+///      discussion's `Notion Comment Thread`.
+pub const RENDER_VERSION: u32 = 19;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -758,7 +760,7 @@ mod tests {
             "notion",
             &Progress::noop(),
             &mut |md: RenderedMarkdown| {
-                if md.rows.iter().any(|r| r.kind == "Notion Page") {
+                if md.rows.iter().any(|r| r.kind == crate::kinds::NOTION_PAGE) {
                     pages.push(join(&md.sections));
                 }
                 Ok(())

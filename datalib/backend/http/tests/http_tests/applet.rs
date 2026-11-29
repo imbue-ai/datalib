@@ -26,9 +26,9 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             .uuid(uuid)
             .provider(Provider::Slack)
             .kind(if index.is_some() {
-                "Slack Message"
+                datalib_schema::kinds::Kind::new("Slack Message")
             } else {
-                "Slack Thread"
+                datalib_schema::kinds::Kind::new("Slack Thread")
             })
             .source_label("Slack")
             .is_document(index.is_none())

@@ -37,7 +37,7 @@ pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Github,
     tag: "github",
     source_label: "GitHub",
-    doc_kind: "GitHub PR",
+    doc_kind: crate::kinds::GITHUB_PR,
     doc_entity_kind: ids::KIND_PR,
     table: "pull_requests",
     container_key: "repo",

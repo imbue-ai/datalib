@@ -483,7 +483,7 @@ mod tests {
         let row = GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Claude)
-            .kind("Chat")
+            .kind(datalib_schema::kinds::Kind::new("Chat"))
             .source_label("Claude")
             .is_document(true)
             .created_at(Some("2026-01-01T09:00:00+00:00".to_string()))

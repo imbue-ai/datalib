@@ -17,8 +17,8 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::rendered_nodes::RenderedNodeRow;
 
 use super::{
-    contact_records, delete_document_rows, doc_kind_for, document_row, first_repeated, misfiled,
-    uuids_one_way, RenderedMarkdown, RenderedNode, Store, WriteLock, RENDERER_VERSION,
+    contact_records, delete_document_rows, document_row, first_repeated, misfiled, uuids_one_way,
+    RenderedMarkdown, RenderedNode, Store, WriteLock, RENDERER_VERSION,
 };
 
 /// Write `page`, replacing what the store held for each of its documents.
@@ -680,7 +680,7 @@ async fn put_markdowns(
             Ok(MarkdownsRow {
                 md,
                 canonical,
-                kind: doc_kind_for(&canonical.kind),
+                kind: &canonical.kind,
                 version: format!("{RENDERER_VERSION}.{}", md.render_version),
                 content_hash,
                 front: (!md.front.is_empty()).then(|| md.front.to_json()),
@@ -720,7 +720,7 @@ async fn put_markdowns(
 struct MarkdownsRow<'a> {
     md: &'a RenderedMarkdown,
     canonical: &'a GridRow,
-    kind: &'static str,
+    kind: &'a str,
     version: String,
     content_hash: Option<String>,
     front: Option<String>,

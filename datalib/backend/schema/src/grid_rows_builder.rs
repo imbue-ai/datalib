@@ -208,7 +208,19 @@ macro_rules! opt_setter {
 
 impl GridRowBuilder {
     req_setter!(uuid);
-    req_setter!(kind);
+    /// What the row is ([`crate::kinds`]).
+    pub fn kind(mut self, kind: crate::kinds::Kind) -> Self {
+        self.kind = kind.label().to_string();
+        self
+    }
+
+    /// The kind a node's row is written with when the index rebuilds it
+    /// from the label its `nodes` row stored, which a [`crate::kinds::Kind`]
+    /// gave it when its source rendered.
+    pub fn stored_kind(mut self, label: impl Into<String>) -> Self {
+        self.kind = label.into();
+        self
+    }
     req_setter!(source_label);
     req_setter!(conversation_uuid);
     req_setter!(entire_chat);
@@ -457,7 +469,7 @@ mod builder_tests {
         GridRow::builder()
             .uuid("u-1")
             .provider(Provider::Linkedin)
-            .kind("Contact")
+            .kind(crate::kinds::Kind::new("Contact"))
             .source_label("LinkedIn")
             .conversation_uuid("c-1")
             .entire_chat("/contact/u-1")

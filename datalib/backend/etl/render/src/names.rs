@@ -261,7 +261,7 @@ mod tests {
         GridRow::builder()
             .uuid("row-1")
             .provider(Provider::Test)
-            .kind("Event")
+            .kind(datalib_schema::kinds::Kind::new("Event"))
             .source_label("Test")
             .conversation_uuid("md-1")
             .markdown_uuid(Some("md-1".to_string()))
@@ -282,8 +282,18 @@ mod tests {
             .build()
             .unwrap());
         d.data_nodes = vec![
-            DataNodeRow::new("md-1", "row-1", "src", "Chat"),
-            DataNodeRow::new("md-1", "channel", "src", "Channel"),
+            DataNodeRow::new(
+                "md-1",
+                "row-1",
+                "src",
+                datalib_schema::kinds::Kind::new("Chat"),
+            ),
+            DataNodeRow::new(
+                "md-1",
+                "channel",
+                "src",
+                datalib_schema::kinds::Kind::new("Channel"),
+            ),
         ];
         let cleaned_doc = cleaned(&d);
         let keys: Vec<&str> = cleaned_doc
@@ -293,8 +303,13 @@ mod tests {
             .collect();
         assert_eq!(keys, ["2026-03-01T14:00:00.000000Z", ""]);
 
-        d.data_nodes =
-            vec![DataNodeRow::new("md-1", "row-1", "src", "Chat").sort_key(Some("0007".into()))];
+        d.data_nodes = vec![DataNodeRow::new(
+            "md-1",
+            "row-1",
+            "src",
+            datalib_schema::kinds::Kind::new("Chat"),
+        )
+        .sort_key(Some("0007".into()))];
         assert!(matches!(super::cleaned(&d), Cow::Borrowed(_)));
     }
 
@@ -406,7 +421,7 @@ mod tests {
     #[test]
     fn a_row_s_email_phone_kind_and_source_label_lose_their_controls() {
         let r = row()
-            .kind(format!("Ev{RLO}ent"))
+            .stored_kind(format!("Ev{RLO}ent"))
             .source_label(format!("Te{RLO}st"))
             .email(Some(format!("worf{RLO}@enterprise.org")))
             .phone(Some(format!("+1 202 555 {RLO}0101")))

@@ -84,10 +84,10 @@ pub fn render_all(
     range: RawRange<'_>,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
 ) -> Result<RenderUnits> {
-    let profile = |contact_kind: &str| ContactRenderProfile {
+    let profile = |contact_kind: datalib_schema::kinds::Kind| ContactRenderProfile {
         provider: Provider::Contacts,
         source_label: humanize_source_label(source_id),
-        contact_kind: contact_kind.to_string(),
+        contact_kind,
         contact_entity_kind: ids::KIND_CONTACT,
         // Only a Google source says whose contacts these are.
         account: parsed.login.clone(),
@@ -109,7 +109,7 @@ pub fn render_all(
             )
         })
         .collect();
-    let group_profile = profile("Contact group");
+    let group_profile = profile(crate::kinds::CONTACT_GROUP);
     let group_nodes: HashMap<(&str, &str), DataNodeRow> = parsed
         .contacts
         .iter()
@@ -150,7 +150,10 @@ pub fn render_all(
         contacts.retain(|(_, c)| render.contains(&c.doc_uuid));
     }
     let (groups, people): (Vec<_>, Vec<_>) = contacts.into_iter().partition(|(g, _)| *g);
-    for (kind, cards) in [("Contact", people), ("Contact group", groups)] {
+    for (kind, cards) in [
+        (datalib_etl_contact_common::kinds::CONTACT, people),
+        (crate::kinds::CONTACT_GROUP, groups),
+    ] {
         let cards: Vec<ContactDoc> = cards.into_iter().map(|(_, c)| c).collect();
         let summary = cc_render_all(&profile(kind), &cards, source_id, progress, on_doc_complete)?;
         render_units.extend(summary.render_units);
@@ -195,7 +198,7 @@ fn book_node(source_id: &str, book: &str, label: &str) -> DataNodeRow {
         "",
         ids::addressbook(source_id, book).uuid,
         source_id,
-        "Address book",
+        crate::kinds::ADDRESS_BOOK,
     )
     .named(Some(label.to_string()))
     .upstream(ids::KIND_ADDRESSBOOK, book, None)
@@ -207,7 +210,7 @@ fn book_node(source_id: &str, book: &str, label: &str) -> DataNodeRow {
 /// its address book. It owns itself, as an address book does.
 fn category_node(source_id: &str, book: &str, name: String) -> DataNodeRow {
     let id = ids::category(source_id, book, &name);
-    DataNodeRow::new("", id.uuid, source_id, "Contact group")
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::CONTACT_GROUP)
         .named(Some(name))
         .upstream(id.entity_kind, id.natural_key, None)
         .place()

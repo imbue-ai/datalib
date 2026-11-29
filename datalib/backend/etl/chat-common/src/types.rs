@@ -220,7 +220,7 @@ pub struct NormalizedChatItem {
     /// `RenderProfile::message_kind`. `None` → use `message_kind` — the
     /// default for anything that doesn't set it. Grid-only; doesn't change
     /// the markdown layout.
-    pub kind_label: Option<String>,
+    pub kind_label: Option<datalib_schema::kinds::Kind>,
     /// What this item is upstream, for the message-level grid_row's
     /// backpointer columns. Every provider sets it; a `None` row cannot
     /// be taken back upstream and fails the fixture's round-trip check.

@@ -7,17 +7,19 @@
 // searchable — but only the current value: see the module docs on
 // `datalib_etl::introspect` for why the history is kept apart.
 
+use crate::kinds::Kind;
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// `markdowns.kind` for the per-source storage report.
+/// The per-source storage report's kind, and its document's.
 ///
-/// Load-bearing in two places that must agree: `grid_index::doc_kind_for`
-/// stamps it, and `IndexedMarkdownStore::render_versions` excludes it —
-/// the report is rendered by datalib rather than by any provider
-/// processor, so its version must not be measured against what those
-/// processors declare.
-pub const DOC_KIND: &str = "storage";
+/// Load-bearing where the render store's version check leaves the report
+/// out (`IndexedMarkdownStore::render_versions`): Datalib renders it, not
+/// any provider processor, so its version must not be measured against
+/// what those processors declare.
+pub const SOURCE_SIZE: Kind = Kind::new("Source Size");
+pub const STORE: Kind = Kind::new("Store");
+pub const TABLE: Kind = Kind::new("Table");
 
 /// What sort of thing a measurement is about.
 ///
@@ -65,15 +67,14 @@ impl MeasurementKind {
         s.parse().ok()
     }
 
-    /// The `grid_rows.kind` display label — what the grid's Type column
-    /// and row-type filter show. Separate from [`Self::as_str`] on
-    /// purpose: that one is part of an id and cannot be reworded, this
-    /// one is a label and can.
-    pub fn label(self) -> &'static str {
+    /// The row's kind, what the grid's Kind column and `kind:` show.
+    /// Separate from [`Self::as_str`] on purpose: that one is part of an id
+    /// and cannot be reworded, this one is a label and can.
+    pub fn kind(self) -> Kind {
         match self {
-            MeasurementKind::Tree => "Source Size",
-            MeasurementKind::Store => "Store",
-            MeasurementKind::Table => "Table",
+            MeasurementKind::Tree => SOURCE_SIZE,
+            MeasurementKind::Store => STORE,
+            MeasurementKind::Table => TABLE,
         }
     }
 }

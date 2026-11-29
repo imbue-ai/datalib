@@ -97,13 +97,13 @@ impl DataNodeRow {
         owner_uuid: impl Into<String>,
         uuid: impl Into<String>,
         source_id: impl Into<String>,
-        kind: impl Into<String>,
+        kind: crate::kinds::Kind,
     ) -> Self {
         DataNodeRow {
             owner_uuid: owner_uuid.into(),
             uuid: uuid.into(),
             source_id: source_id.into(),
-            kind: kind.into(),
+            kind: kind.label().to_string(),
             name: None,
             parent_uuid: None,
             sort_key: String::new(),
@@ -179,9 +179,15 @@ mod tests {
     /// it lacks passes down from above.
     #[test]
     fn lineage_passes_each_role_down_from_the_nearest_container_that_has_it() {
-        let channel = DataNodeRow::new("md", "channel", "s", "Slack channel").place();
+        let channel = DataNodeRow::new(
+            "md",
+            "channel",
+            "s",
+            crate::kinds::Kind::new("Slack channel"),
+        )
+        .place();
         let in_channel = Lineage::top().below(&channel);
-        let thread = DataNodeRow::new("md", "thread", "s", "Slack thread")
+        let thread = DataNodeRow::new("md", "thread", "s", crate::kinds::Kind::new("Slack thread"))
             .read_together()
             .under(&in_channel);
         assert_eq!(thread.parent_uuid.as_deref(), Some("channel"));

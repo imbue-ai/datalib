@@ -5,6 +5,10 @@ pub mod providers {
     include!("providers.rs");
 }
 
+pub mod kinds {
+    include!("kinds.rs");
+}
+
 pub mod grid_rows {
     include!("grid_rows.rs");
     // Hand-written validating builder for the `GridRow` struct above.

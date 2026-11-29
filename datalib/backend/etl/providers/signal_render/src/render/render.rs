@@ -58,12 +58,12 @@ pub fn profile() -> RenderProfile {
         stamp_precision: super::ids::STAMP_PRECISION,
         provider: PROVIDER,
         source_label: SOURCE_LABEL.to_string(),
-        chat_kind: "Signal Chat".to_string(),
-        message_kind: "Signal Message".to_string(),
+        chat_kind: crate::kinds::SIGNAL_CHAT,
+        message_kind: crate::kinds::SIGNAL_MESSAGE,
         // Signal Android backups carry reactions, but this provider's
         // parse does not read them yet, so nothing is ever tagged with
         // this. Named for when it does.
-        reaction_kind: "Signal Reaction".to_string(),
+        reaction_kind: crate::kinds::SIGNAL_REACTION,
         chat_entity_kind: super::ids::KIND_CHAT,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,

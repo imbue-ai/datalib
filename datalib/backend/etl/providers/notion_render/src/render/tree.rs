@@ -71,7 +71,7 @@ pub(super) fn page(
         md,
         ids::page(stanza, page.id, page.created_time).uuid,
         stanza,
-        "Notion page",
+        crate::kinds::NOTION_PAGE,
     )
     .named(Some(page.title.to_string()))
     .upstream(ids::KIND_PAGE, page.id, None)
@@ -114,7 +114,7 @@ pub(super) fn thread(md: &str, stanza: &str, discussion_id: &str, in_page: &Plac
         md,
         ids::discussion(stanza, discussion_id).uuid,
         stanza,
-        "Notion discussion",
+        crate::kinds::NOTION_COMMENT_THREAD,
     )
     .upstream(ids::KIND_DISCUSSION, discussion_id, None)
     .read_together()
@@ -158,7 +158,7 @@ fn container(stanza: &str, id: &str, row: &TreeRow) -> Option<(TreeKind, DataNod
             "",
             ids::page(stanza, id, row.created_time.as_deref()).uuid,
             stanza,
-            "Notion page",
+            crate::kinds::NOTION_PAGE,
         )
         .upstream(ids::KIND_PAGE, id, None)
         .read_together()
@@ -167,7 +167,7 @@ fn container(stanza: &str, id: &str, row: &TreeRow) -> Option<(TreeKind, DataNod
             "",
             ids::database(stanza, id).uuid,
             stanza,
-            "Notion database",
+            crate::kinds::NOTION_DATABASE,
         )
         .upstream(ids::KIND_DATABASE, id, None)
         .place(),

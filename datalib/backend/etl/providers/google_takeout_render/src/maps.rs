@@ -50,7 +50,7 @@ pub fn build(
             source_id,
             row,
             ids::KIND_MAPS_REVIEW,
-            "Google Maps Review",
+            crate::kinds::GOOGLE_MAPS_REVIEW,
             text,
             props,
         );
@@ -67,7 +67,7 @@ pub fn build(
             source_id,
             row,
             ids::KIND_MAPS_SAVED_PLACE,
-            "Google Maps Saved Place",
+            crate::kinds::GOOGLE_MAPS_SAVED_PLACE,
             text,
             props,
         );
@@ -86,7 +86,7 @@ pub fn build(
         let item = feeds::own_item(
             ids::feed_item(source_id, ids::KIND_MAPS_PHOTO, &row.id, date_ms),
             date_ms,
-            "Google Maps Photo",
+            crate::kinds::GOOGLE_MAPS_PHOTO,
             problems,
         );
         let caption = feeds::str_at(&row.payload, "/description").map(escape_md_block);
@@ -230,7 +230,7 @@ fn place_item(
     source_id: &str,
     row: &Row,
     kind: &'static str,
-    kind_label: &str,
+    kind_label: datalib_schema::kinds::Kind,
     text: Option<String>,
     props: &Value,
 ) -> NormalizedChatItem {

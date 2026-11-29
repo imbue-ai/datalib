@@ -37,7 +37,7 @@ pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Gitlab,
     tag: "gitlab",
     source_label: "GitLab",
-    doc_kind: "GitLab MR",
+    doc_kind: crate::kinds::GITLAB_MR,
     doc_entity_kind: ids::KIND_MR,
     table: "merge_requests",
     container_key: "project",

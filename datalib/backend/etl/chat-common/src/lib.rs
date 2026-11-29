@@ -6,6 +6,7 @@ pub mod blobs;
 pub mod branches;
 pub mod changed;
 pub mod findings;
+pub mod kinds;
 pub mod normalize;
 pub mod paged;
 pub mod people;

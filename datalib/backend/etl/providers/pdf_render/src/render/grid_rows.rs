@@ -11,9 +11,6 @@ use datalib_time::record_stamp_ms;
 
 pub const PROVIDER: Provider = Provider::Pdf;
 pub const SOURCE_LABEL: &str = "PDF";
-pub const KIND_DOCUMENT: &str = "PDF Document";
-pub const KIND_PAGE: &str = "PDF Page";
-pub const KIND_FOLDER: &str = "Folder";
 
 /// `grid_rows.upstream_entity_kind` values — the `entity_kind` component
 /// of the `datalib_id` recipe, in the provider's own vocabulary.
@@ -67,7 +64,7 @@ fn folder_node(source_id: &str, path: &str) -> DataNodeRow {
         Some((parent, name)) => (Some(folder(source_id, parent).uuid), name),
         None => (None, path),
     };
-    DataNodeRow::new("", id.uuid, source_id, KIND_FOLDER)
+    DataNodeRow::new("", id.uuid, source_id, datalib_etl_render::kinds::FOLDER)
         .named(Some(name.to_string()))
         .upstream(id.entity_kind, id.natural_key, None)
         .place()
@@ -198,7 +195,7 @@ pub fn display_author(author: Option<&str>) -> Option<String> {
 pub fn document_node(source_id: &str, meta: &DocumentMeta<'_>, at: &Lineage) -> DataNodeRow {
     let when = document_stamp(meta.created_at, meta.modified_at);
     let doc = document(source_id, meta.blake3, when);
-    DataNodeRow::new(&doc.uuid, &doc.uuid, source_id, KIND_DOCUMENT)
+    DataNodeRow::new(&doc.uuid, &doc.uuid, source_id, crate::kinds::PDF_DOCUMENT)
         .named(Some(display_title(meta.title, meta.rel_path)))
         .upstream(doc.entity_kind, doc.natural_key, None)
         .read_together()
@@ -234,7 +231,7 @@ pub fn rows_for_document(
     rows.push(GridRow {
         uuid: doc_uuid.clone(),
         provider: PROVIDER.as_str().into(),
-        kind: KIND_DOCUMENT.into(),
+        kind: crate::kinds::PDF_DOCUMENT.into(),
         source_label: SOURCE_LABEL.into(),
         is_document: true,
         created_at: when.map(str::to_string),
@@ -291,7 +288,7 @@ pub fn rows_for_document(
         rows.push(GridRow {
             uuid: page.uuid,
             provider: PROVIDER.as_str().into(),
-            kind: KIND_PAGE.into(),
+            kind: crate::kinds::PDF_PAGE.into(),
             source_label: SOURCE_LABEL.into(),
             is_document: false,
             created_at: when.map(str::to_string),
@@ -422,8 +419,8 @@ mod tests {
             &Lineage::top(),
         );
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].kind, KIND_DOCUMENT);
-        assert_eq!(rows[1].kind, KIND_PAGE);
+        assert_eq!(rows[0].kind, crate::kinds::PDF_DOCUMENT);
+        assert_eq!(rows[1].kind, crate::kinds::PDF_PAGE);
         assert_eq!(rows[1].message_index, Some(1));
         assert_eq!(rows[2].message_index, Some(2));
     }
@@ -643,9 +640,9 @@ mod tests {
                 ),
             ]
         );
-        assert!(folder_nodes("pdf", &paths)
-            .iter()
-            .all(|n| n.is_place && n.kind == KIND_FOLDER && n.place_uuid == n.parent_uuid));
+        assert!(folder_nodes("pdf", &paths).iter().all(|n| n.is_place
+            && n.kind == datalib_etl_render::kinds::FOLDER
+            && n.place_uuid == n.parent_uuid));
     }
 
     /// A PDF sits in the folder of its first path; a copy elsewhere is
