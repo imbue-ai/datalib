@@ -4,6 +4,7 @@
 //! (`datalib_etl_agent_sessions`). Each directory keeps its own
 //! checkpoint scope.
 
+pub mod images;
 pub mod parse;
 pub mod schema_raw;
 
@@ -18,7 +19,7 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_agent_sessions::{read_changed, ParsedSession, SessionCounts, SessionTree};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 
-pub use datalib_etl_agent_sessions::FetchSummary;
+pub use datalib_etl_agent_sessions::{FetchSummary, RECORD_BLOBS_PROJECTION, REF_KEY};
 use datalib_etl_codex_config::SESSION_DIRS;
 
 use self::parse::{parse_rollout, record_id, ParsedRollout};
@@ -26,7 +27,7 @@ use self::schema_raw::{cursor_scope, full_ddl, RecordRow, TranscriptRow};
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), schema_raw::LADDER);
 
 #[derive(Debug, Clone)]
 pub struct FetchOptions {
@@ -60,6 +61,7 @@ async fn read_rollouts(opts: FetchOptions, found: RunProblems) -> Result<FetchSu
         .collect();
     read_changed(
         opts.db.pool(),
+        Some(opts.db.cas()),
         &opts.cache,
         &trees,
         &opts.progress,
@@ -88,26 +90,37 @@ fn rows(parsed: &ParsedRollout) -> ParsedSession<TranscriptRow, RecordRow> {
         updated_at: meta.updated_at.clone(),
         rel_path: meta.rel_path.clone(),
     };
+    let mut blobs = Vec::new();
+    let mut undecodable_images = 0;
     let records = parsed
         .records
         .iter()
-        .map(|l| RecordRow {
-            id_and_payload: WirePayload {
-                id: record_id(&parsed.thread_id, l.line_no),
-                payload: l.raw.to_string(),
-            },
-            transcript_id: parsed.thread_id.clone(),
-            line_no: l.line_no,
+        .map(|l| {
+            let id = record_id(&parsed.thread_id, l.line_no);
+            let mut raw = l.raw.clone();
+            let moved = images::move_out(&parsed.thread_id, &id, &mut raw);
+            blobs.extend(moved.blobs);
+            undecodable_images += moved.undecodable;
+            RecordRow {
+                id_and_payload: WirePayload {
+                    id,
+                    payload: raw.to_string(),
+                },
+                transcript_id: parsed.thread_id.clone(),
+                line_no: l.line_no,
+            }
         })
         .collect();
     ParsedSession {
         transcript,
         records,
+        blobs,
         counts: SessionCounts {
             records: parsed.records.len(),
             malformed_lines: parsed.stats.malformed,
             is_subagent: meta.parent_thread_id.is_some(),
             skipped: parsed.skipped.clone(),
+            undecodable_images,
         },
     }
 }

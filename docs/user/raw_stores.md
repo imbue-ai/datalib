@@ -2683,6 +2683,13 @@ The store holds the session files Claude Code keeps on this machine.
 the structured result beside it as `toolUseResult`. The other kinds of
 line are not stored; `transcripts.payload` sums them up.
 
+**Images are not in the line.** Where Claude Code wrote an image's
+base64 — an `image` block's `source.data`, or `toolUseResult.file.base64`
+when a tool read an image file — the mirror keeps `datalib_ref` instead,
+and the bytes are in `blobs.sqlite`: look the ref up in `record_blobs`,
+then `cas_objects` on its `blake3`. An image whose base64 did not decode
+is kept in the line as written.
+
 **Which id is which:**
 
 | you have | it is in the mirror as |
@@ -2808,6 +2815,17 @@ One row per `user`, `assistant` or `system` line of a session file.
 | `payload` | the line as Claude Code wrote it; `payload ->> '$.type'` is its kind |
 | `transcript_id` | the `transcripts.id` of the file it is in |
 
+### `record_blobs`
+
+One row per image a line carried, its bytes in `blobs.sqlite`.
+
+| column | what it holds |
+|---|---|
+| `id` | `<transcript_id>#<ref_id>` |
+| `transcript_id` | the `transcripts.id` of the file the line is in |
+| `ref_id` | the `datalib_ref` the line names the image by: `<records.id>/image<n>`, the line's images counted in order from 0 |
+| `blake3` | the `cas_objects.blake3` holding the bytes |
+
 ## Codex (`codex`)
 
 The store holds the rollout files Codex keeps on this machine.
@@ -2819,6 +2837,15 @@ directory, the policies), `response_item` (what the model saw and said:
 `custom_tool_call`, `function_call_output`, …), `event_msg` (what the
 UI was told), `compacted`, and from 0.155 `world_state` and
 `token_usage_record`. Every line is kept.
+
+**Images are not in the line.** Where Codex wrote an image as a
+`data:…;base64,` URL — the `image_url` of an `input_image` item, in a
+prompt or in a tool's output, or an entry of a `user_message` event's
+`images` — the mirror keeps `{"datalib_ref": …, "media_type": …}`
+instead, and the bytes are in `blobs.sqlite`: look the ref up in
+`record_blobs`, then `cas_objects` on its `blake3`. An image whose
+base64 did not decode, or one Codex named by any other URL, is kept as
+written.
 
 **Which id is which:**
 
@@ -2943,6 +2970,17 @@ One row per line of a rollout, every kind of line.
 | `payload` | the line as Codex wrote it; `payload ->> '$.type'` is its kind, `payload ->> '$.payload.type'` an item's |
 | `transcript_id` | the thread it is in, a `transcripts.id` |
 | `line_no` | its line number in the file, counting from 1; the order to read a thread in |
+
+### `record_blobs`
+
+One row per image a line carried, its bytes in `blobs.sqlite`.
+
+| column | what it holds |
+|---|---|
+| `id` | `<transcript_id>#<ref_id>` |
+| `transcript_id` | the thread the line is in, a `transcripts.id` |
+| `ref_id` | the `datalib_ref` the line names the image by: `<records.id>/image<n>`, the line's images counted in order from 0 |
+| `blake3` | the `cas_objects.blake3` holding the bytes |
 
 ## Discord (`discord`)
 

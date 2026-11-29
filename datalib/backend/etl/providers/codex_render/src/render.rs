@@ -24,14 +24,15 @@ use datalib_handle::Handle;
 use serde_json::Value;
 use sqlx::SqlitePool;
 
-use datalib_etl_codex::ingest::db_path_for;
 use datalib_etl_codex::ingest::parse::is_typed_message;
+use datalib_etl_codex::ingest::{db_path_for, RECORD_BLOBS_PROJECTION, REF_KEY};
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
     clamp, details, fenced, item, json_block, parent_session_node, project_node, project_of,
-    render_paged, str_of, PagedOutcome, ReadClock, SessionRender,
+    render_paged, str_of, with_images, PagedOutcome, ReadClock, SessionRender,
+    TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
 use crate::ids;
@@ -46,7 +47,9 @@ use datalib_sql::sql;
 ///     again, HTML included.
 /// v8: a thread sits in its project, and a sub-agent's in its parent thread.
 /// v9: the project is emitted once, not copied into every thread.
-pub const RENDER_VERSION: u32 = 9;
+/// v10: an image in a prompt or a tool's output is drawn from the blob
+///     store.
+pub const RENDER_VERSION: u32 = 10;
 
 /// Who the harness's own rows are by: its notes, a tool's result. A tool's
 /// name is not a person, and `from:` must not find it as one.
@@ -112,6 +115,14 @@ impl SessionRender for Codex<'_> {
 
     fn chat_uuid(&self, transcript_id: &str) -> String {
         ids::thread(self.source_id, transcript_id).uuid
+    }
+
+    fn blob_projection(&self) -> Option<&'static str> {
+        Some(RECORD_BLOBS_PROJECTION)
+    }
+
+    fn render_unit_query(&self) -> &'static str {
+        TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL
     }
 
     async fn load_records(
@@ -364,13 +375,14 @@ fn response_item(
     let model = model.unwrap_or("Codex");
     match str_of(p, "type")? {
         "message" => {
-            let (mut text, images) = message_text(p.get("content"));
-            if images > 0 {
-                text = format!("{text}\n\n*[{images} image(s) not shown]*")
+            let (mut text, not_shown) = message_text(p.get("content"));
+            if not_shown > 0 {
+                text = format!("{text}\n\n*[{not_shown} image(s) not shown]*")
                     .trim()
                     .to_string();
             }
-            if text.trim().is_empty() {
+            let images = images_of(p.get("content"));
+            if text.trim().is_empty() && images.is_empty() {
                 return None;
             }
             // What the person typed, as against what Codex injected
@@ -407,20 +419,23 @@ fn response_item(
             if aside {
                 text = clamp(&text, max_bytes);
             }
-            Some(NormalizedChatItem {
-                author_kind,
-                author_handle: (label == datalib_etl_chat_common::kinds::LLM_RESPONSE)
-                    .then_some(model_handle)
-                    .flatten(),
-                ..item(
-                    ids::record(source_id, tid, line_no, ms),
-                    author.to_string(),
-                    ms,
-                    text,
-                    label,
-                    aside,
-                )
-            })
+            Some(with_images(
+                NormalizedChatItem {
+                    author_kind,
+                    author_handle: (label == datalib_etl_chat_common::kinds::LLM_RESPONSE)
+                        .then_some(model_handle)
+                        .flatten(),
+                    ..item(
+                        ids::record(source_id, tid, line_no, ms),
+                        author.to_string(),
+                        ms,
+                        text,
+                        label,
+                        aside,
+                    )
+                },
+                images,
+            ))
         }
         "reasoning" => {
             let thought = reasoning_text(p);
@@ -512,13 +527,16 @@ fn response_item(
             } else {
                 ids::tool_result(source_id, tid, call_id, ms)
             };
-            Some(item(
-                id,
-                HARNESS.to_string(),
-                ms,
-                details(&summary, &fenced(&clamp(&text, max_bytes))),
-                datalib_etl_agent_sessions_render::kinds::TOOL_RESULT,
-                true,
+            Some(with_images(
+                item(
+                    id,
+                    HARNESS.to_string(),
+                    ms,
+                    details(&summary, &fenced(&clamp(&text, max_bytes))),
+                    datalib_etl_agent_sessions_render::kinds::TOOL_RESULT,
+                    true,
+                ),
+                images_of(p.get("output")),
             ))
         }
         _ => None,
@@ -578,11 +596,12 @@ fn compacted_item(
     Some(it)
 }
 
-/// The text of a message's content items and how many images rode
-/// along.
+/// The text of a message's content items, and how many of its images
+/// the blob store does not hold: one whose URL was not base64 data, or
+/// whose base64 did not decode.
 fn message_text(content: Option<&Value>) -> (String, usize) {
     let mut parts = Vec::new();
-    let mut images = 0;
+    let mut not_shown = 0;
     for b in content.and_then(Value::as_array).into_iter().flatten() {
         match str_of(b, "type") {
             Some("input_text") | Some("output_text") => {
@@ -590,11 +609,30 @@ fn message_text(content: Option<&Value>) -> (String, usize) {
                     parts.push(t.trim_end().to_string());
                 }
             }
-            Some("input_image") => images += 1,
+            Some("input_image") if image_ref(b).is_none() => not_shown += 1,
             _ => {}
         }
     }
-    (parts.join("\n\n"), images)
+    (parts.join("\n\n"), not_shown)
+}
+
+/// The `(ref, media type)` of each image of a list of content items the
+/// download moved to the blob store.
+fn images_of(items: Option<&Value>) -> Vec<(&str, Option<&str>)> {
+    items
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|b| str_of(b, "type") == Some("input_image"))
+        .filter_map(|b| {
+            let moved = b.get("image_url")?;
+            Some((image_ref(b)?, str_of(moved, "media_type")))
+        })
+        .collect()
+}
+
+fn image_ref(item: &Value) -> Option<&str> {
+    item.get("image_url").and_then(|u| str_of(u, REF_KEY))
 }
 
 /// What Codex puts under the user role that nobody typed: its
@@ -642,6 +680,8 @@ fn output_text(output: Option<&Value>) -> (String, bool) {
                     Some("input_text") | Some("text") | Some("output_text") => {
                         parts.push(str_of(b, "text").unwrap_or("").to_string())
                     }
+                    // Drawn as the item's attachment.
+                    Some("input_image") if image_ref(b).is_some() => {}
                     Some(other) => parts.push(format!("[{other} content not shown]")),
                     None => parts.push(b.to_string()),
                 }

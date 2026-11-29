@@ -22,14 +22,15 @@ use datalib_handle::Handle;
 use serde_json::Value;
 use sqlx::SqlitePool;
 
-use datalib_etl_claude_code::ingest::db_path_for;
 use datalib_etl_claude_code::ingest::parse::{human_text, transcript_id};
+use datalib_etl_claude_code::ingest::{db_path_for, RECORD_BLOBS_PROJECTION, REF_KEY};
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
     clamp, details, fenced, item, json_block, parent_session_node, project_node, project_of,
-    render_paged, str_of, PagedOutcome, ReadClock, SessionRender,
+    render_paged, str_of, with_images as attach, PagedOutcome, ReadClock, SessionRender,
+    TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
 use crate::ids;
@@ -50,7 +51,9 @@ use datalib_sql::{sql, Sql};
 /// v10: a session sits in its project, and a subagent's transcript in its
 ///     session.
 /// v11: the project is emitted once, not copied into every session.
-pub const RENDER_VERSION: u32 = 11;
+/// v12: an image in a prompt or a tool's result is drawn from the blob
+///     store.
+pub const RENDER_VERSION: u32 = 12;
 
 /// Who the harness's own rows are by: what it writes in the person's place,
 /// a tool's result, its system notes. A tool's name is not a person, and
@@ -117,6 +120,14 @@ impl SessionRender for ClaudeCode<'_> {
 
     fn chat_uuid(&self, transcript_id: &str) -> String {
         chat_uuid_of(self.source_id, transcript_id)
+    }
+
+    fn blob_projection(&self) -> Option<&'static str> {
+        Some(RECORD_BLOBS_PROJECTION)
+    }
+
+    fn render_unit_query(&self) -> &'static str {
+        TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL
     }
 
     async fn load_records(
@@ -371,13 +382,16 @@ fn user_items(
             format!("Tool result: {name}")
         };
         let body = fenced(&clamp(&tool_result_text(b.get("content")), max_bytes));
-        out.push(item(
-            id,
-            HARNESS.to_string(),
-            ms.map(|m| m + n as i64),
-            details(&summary, &body),
-            datalib_etl_agent_sessions_render::kinds::TOOL_RESULT,
-            true,
+        out.push(with_images(
+            item(
+                id,
+                HARNESS.to_string(),
+                ms.map(|m| m + n as i64),
+                details(&summary, &body),
+                datalib_etl_agent_sessions_render::kinds::TOOL_RESULT,
+                true,
+            ),
+            b.get("content"),
         ));
         n += 1;
     }
@@ -398,20 +412,13 @@ fn user_items(
             )
         });
     }
-    let images = content
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter(|b| b.get("type").and_then(Value::as_str) == Some("image"))
-                .count()
-        })
-        .unwrap_or(0);
-    if images > 0 {
-        text = format!("{text}\n\n*[{images} image(s) not shown]*")
+    let undecoded = undecoded_images(Some(content));
+    if undecoded > 0 {
+        text = format!("{text}\n\n*[{undecoded} image(s) not shown: their base64 did not decode]*")
             .trim()
             .to_string();
     }
-    if text.trim().is_empty() {
+    if text.trim().is_empty() && images_of(Some(content)).next().is_none() {
         return;
     }
     let sidechain = v
@@ -442,17 +449,53 @@ fn user_items(
             false,
         )
     };
-    out.push(NormalizedChatItem {
-        author_kind,
-        ..item(
-            ids::record(source_id, uuid, ms.map(|m| m + n as i64)),
-            author.to_string(),
-            ms.map(|m| m + n as i64),
-            text,
-            label,
-            aside,
-        )
-    });
+    out.push(with_images(
+        NormalizedChatItem {
+            author_kind,
+            ..item(
+                ids::record(source_id, uuid, ms.map(|m| m + n as i64)),
+                author.to_string(),
+                ms.map(|m| m + n as i64),
+                text,
+                label,
+                aside,
+            )
+        },
+        Some(content),
+    ));
+}
+
+/// The `image` blocks of a content list.
+fn images_of(content: Option<&Value>) -> impl Iterator<Item = &Value> {
+    content
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("image"))
+}
+
+/// Images the download left as written, because their base64 did not
+/// decode: everything else it moved to the blob store.
+fn undecoded_images(content: Option<&Value>) -> usize {
+    images_of(content)
+        .filter(|b| image_ref(b).is_none())
+        .count()
+}
+
+fn image_ref(block: &Value) -> Option<&str> {
+    block.get("source").and_then(|s| str_of(s, REF_KEY))
+}
+
+/// `it`, with the images of `content` attached by the refs the download
+/// filed their bytes under.
+fn with_images(it: NormalizedChatItem, content: Option<&Value>) -> NormalizedChatItem {
+    attach(
+        it,
+        images_of(content).filter_map(|b| {
+            let media_type = b.get("source").and_then(|s| str_of(s, "media_type"));
+            Some((image_ref(b)?, media_type))
+        }),
+    )
 }
 
 /// The tags a record the harness writes in the person's place opens with,
@@ -638,6 +681,11 @@ fn tool_result_text(content: Option<&Value>) -> String {
             for b in blocks {
                 match b.get("type").and_then(Value::as_str) {
                     Some("text") => parts.push(str_of(b, "text").unwrap_or("").to_string()),
+                    // Drawn as the item's attachment.
+                    Some("image") if image_ref(b).is_some() => {}
+                    Some("image") => {
+                        parts.push("[image not shown: its base64 did not decode]".to_string())
+                    }
                     Some(other) => parts.push(format!("[{other} content not shown]")),
                     None => parts.push(b.to_string()),
                 }

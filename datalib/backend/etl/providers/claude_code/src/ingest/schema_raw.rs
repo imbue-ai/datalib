@@ -4,8 +4,13 @@
 //! sync, and stamping thousands of unchanged rows each time would churn
 //! the store for nothing (the same call `airvisual` and `file_inventory` made).
 
+use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
+use datalib_etl_agent_sessions::{move_stored_images, ImageRung, RecordBlobRow};
 use datalib_etl_macros::WirePayloadRow;
+use datalib_sql::sql;
+
+use super::images;
 
 pub use datalib_etl_agent_sessions::DATA_TABLES;
 
@@ -57,22 +62,48 @@ pub struct RecordRow {
 }
 
 pub fn full_ddl() -> Vec<String> {
-    datalib_etl_agent_sessions::raw_ddl(
+    let mut ddl = datalib_etl_agent_sessions::raw_ddl(
         TranscriptRow::ddl(),
         RecordRow::ddl(),
         RecordRow::index_ddls(),
-    )
+    );
+    ddl.extend(RecordBlobRow::all_ddl());
+    ddl
 }
 
 /// The store's rungs (`datalib/backend/etl/README.md` § "The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "records are keyed by their transcript",
-    apply: |conn| {
-        Box::pin(async move { dr::run_statements(&mut *conn, &RECORDS_BY_TRANSCRIPT).await })
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "records are keyed by their transcript",
+        apply: |conn| {
+            Box::pin(async move { dr::run_statements(&mut *conn, &RECORDS_BY_TRANSCRIPT).await })
+        },
     },
-}];
+    Migration {
+        version: 2,
+        name: "a record's images move to the blob store",
+        apply: |conn| Box::pin(move_stored_images(conn, &IMAGE_RUNG)),
+    },
+];
+
+/// Where a record's images are, for rung 2. `"base64"` unescaped is a
+/// key or a value of the JSON itself: a message that says the word has
+/// it escaped in its text.
+static IMAGE_RUNG: ImageRung = ImageRung {
+    marker: "\"base64\"",
+    load_records: sql!(
+        "claude_code.rung_images.load_records_by_id",
+        "SELECT transcript_id, id, json(payload) FROM records INDEXED BY records_by_id
+          WHERE id IN (SELECT value FROM json_each(?))"
+    ),
+    rewrite_record: sql!(
+        "claude_code.rung_images.rewrite_record",
+        "UPDATE records INDEXED BY records_by_id SET payload = jsonb(?) WHERE id = ?"
+    ),
+    move_out: images::move_out,
+};
 
 /// The records go into a table keyed `(transcript_id, id)` as
 /// [`RecordRow`] declares it, then take the old one's name. The rows

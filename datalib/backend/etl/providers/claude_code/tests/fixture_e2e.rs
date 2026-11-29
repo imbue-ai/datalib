@@ -59,7 +59,45 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!((s.transcripts, s.subagents), (3, 1));
     assert_eq!(s.malformed_lines, 1, "the non-JSON line is stepped over");
     assert_eq!((s.not_transcripts, s.unreadable), (0, 0));
+    // The pasted screenshot is one image; the one Read returned is held
+    // twice, in the tool result and in `toolUseResult`, as one blob.
+    assert_eq!(s.images, 3, "every inline image moves to the blob store");
     let pool = db.pool();
+    let png = datalib_etl::blob_cas::blake3_hex(b"\x89PNG\r\n\x1a\n");
+    let gif = datalib_etl::blob_cas::blake3_hex(b"GIF89a");
+    let mut edges: Vec<(String, String)> = test_sql!(
+        "SELECT substr(ref_id, instr(ref_id, '/') + 1), blake3 FROM record_blobs ORDER BY ref_id"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    edges.sort();
+    let mut want = vec![
+        ("image0".to_string(), png.clone()),
+        ("image0".to_string(), gif.clone()),
+        ("image1".to_string(), gif.clone()),
+    ];
+    want.sort();
+    assert_eq!(edges, want);
+    for hash in [&png, &gif] {
+        assert!(
+            db.cas().get(hash).await.unwrap().is_some(),
+            "{hash} is stored"
+        );
+    }
+    assert_eq!(
+        count(
+            pool,
+            test_sql!(
+                "SELECT COUNT(*) FROM records WHERE instr(json(payload), 'iVBORw0KGgo') > 0 \
+                 OR instr(json(payload), 'R0lGODlh') > 0"
+            )
+        )
+        .await,
+        0,
+        "no record keeps the base64"
+    );
     assert_eq!(
         count(pool, test_sql!("SELECT COUNT(*) FROM transcripts")).await,
         3
@@ -218,7 +256,14 @@ async fn the_tng_fixture_ingests_and_renders() {
     let s2 = by_title("cold Earl Grey");
     let md = join(&s2.sections);
     assert!(md.contains("Tool result: Bash (error)"));
-    assert!(md.contains("1 image(s) not shown"));
+    for hash in [&png, &gif] {
+        assert!(
+            md.contains(&format!("/blob/{hash})")),
+            "the pasted screenshot and the one Read returned are drawn from the blob store: {md}"
+        );
+    }
+    assert!(md.contains("Tool result: Read"));
+    assert!(!md.contains("not shown"));
     assert!(md.contains("claude-sonnet-5"));
 }
 

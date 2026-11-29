@@ -62,8 +62,44 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!((s.transcripts, s.subagents), (4, 1));
     assert_eq!(s.malformed_lines, 1, "the non-JSON line is stepped over");
     assert_eq!((s.not_transcripts, s.unreadable), (0, 0));
-    assert_eq!(s.records, 35 - 1 + 11 + 14 + 29);
+    assert_eq!(s.records, 35 - 1 + 11 + 14 + 31);
+    // The screenshot attached to a prompt is held twice, in the message
+    // and in its `user_message` event; the picture `view_image` returned
+    // once, in the call's output.
+    assert_eq!(s.images, 3, "every inline image moves to the blob store");
     let pool = db.pool();
+    let png = datalib_etl::blob_cas::blake3_hex(b"\x89PNG\r\n\x1a\n");
+    let gif = datalib_etl::blob_cas::blake3_hex(b"GIF89a");
+    let edges: Vec<(String, String, String)> = test_sql!(
+        "SELECT transcript_id, substr(ref_id, instr(ref_id, '/') + 1), blake3 \
+         FROM record_blobs ORDER BY transcript_id, ref_id"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let mut want = vec![
+        (THREAD_2.to_string(), "image0".to_string(), png.clone()),
+        (THREAD_2.to_string(), "image0".to_string(), png.clone()),
+        (THREAD_3.to_string(), "image0".to_string(), gif.clone()),
+    ];
+    want.sort();
+    assert_eq!(edges, want);
+    for hash in [&png, &gif] {
+        assert!(
+            db.cas().get(hash).await.unwrap().is_some(),
+            "{hash} is stored"
+        );
+    }
+    assert_eq!(
+        count(
+            pool,
+            test_sql!("SELECT COUNT(*) FROM records WHERE instr(json(payload), ';base64,') > 0")
+        )
+        .await,
+        0,
+        "no line keeps a data URL"
+    );
     assert_eq!(
         count(pool, test_sql!("SELECT COUNT(*) FROM transcripts")).await,
         4
@@ -96,7 +132,7 @@ async fn the_tng_fixture_ingests_and_renders() {
             )
         )
         .await,
-        3
+        4
     );
     let (title, cwd, parent, rel): (Option<String>, Option<String>, Option<String>, String) =
         test_sql!("SELECT title, cwd, parent_thread_id, rel_path FROM transcripts WHERE id = ?")
@@ -272,6 +308,11 @@ async fn the_tng_fixture_ingests_and_renders() {
     // is its output.
     let t3 = by_title("Audit the warp core containment logs");
     let md = join(&t3.sections);
+    assert!(md.contains("Tool result: view_image"), "{md}");
+    assert!(
+        md.contains(&format!("/blob/{gif})")),
+        "the picture view_image returned is drawn from the blob store: {md}"
+    );
     assert!(md.contains("Tool call: exec"), "{md}");
     assert!(md.contains("tools.exec_command"));
     assert!(md.contains("Tool result: exec"));
@@ -308,7 +349,11 @@ async fn the_tng_fixture_ingests_and_renders() {
     let t2 = by_title("Why does the replicator return cold Earl Grey");
     let md = join(&t2.sections);
     assert!(md.contains("Tool result: shell (error)"));
-    assert!(md.contains("1 image(s) not shown"));
+    assert!(
+        md.contains(&format!("/blob/{png})")),
+        "the screenshot is drawn from the blob store: {md}"
+    );
+    assert!(!md.contains("not shown"), "{md}");
     assert!(md.contains("gpt-5.2-codex"));
     assert!(md.contains("context compacted"), "{md}");
 }
