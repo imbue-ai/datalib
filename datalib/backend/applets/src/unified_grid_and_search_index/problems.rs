@@ -1,6 +1,6 @@
 //! `GET /problems?q=…`: every step's `problems` rows, each read where its
-//! step keeps them and gathered into one table for the read
-//! (`DoltRepo::pinned_problems`), as a typed table the viewer draws —
+//! step keeps them and kept on the reader's connection, a source at a
+//! time (`DoltRepo::pinned_problems`), as a typed table the viewer draws —
 //! every error and warning a step recorded about a
 //! record, with the document it belongs to as a link. The Manage
 //! screen's errors/warnings cell opens this, filtered to one source. It
@@ -627,8 +627,8 @@ mod tests {
 
     use datalib_sql::{test_sql_id, Sql};
     /// Problems committed to the grid index's own `problems` table: the
-    /// `unified_grid_and_search_index` step's store, which the reader
-    /// gathers with every other step's (`datalib_step_problems::of_steps`).
+    /// `unified_grid_and_search_index` step's store, which the problems
+    /// grid reads with every other step's.
     async fn index_problems(root: &std::path::Path, problems: &[ProblemRow]) {
         use datalib_table::BulkUpsertable;
 
