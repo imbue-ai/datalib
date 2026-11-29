@@ -1581,7 +1581,6 @@ mod plan_tests {
             .unwrap();
         store
             .put_document(&RenderedMarkdown {
-                searchable: true,
                 content_hash: None,
                 markdown_uuid: uuid.to_string(),
                 source_id: "src".into(),
@@ -1876,7 +1875,6 @@ mod stale_tree_tests {
             .unwrap();
         store
             .put_document(&RenderedMarkdown {
-                searchable: true,
                 content_hash: None,
                 markdown_uuid: chat_uuid.to_string(),
                 source_id: "claude_web".into(),

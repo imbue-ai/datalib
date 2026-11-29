@@ -163,7 +163,6 @@ mod tests {
     render_unit_key VARCHAR(256),
     content_hash VARCHAR(64),
     front TEXT,
-    searchable INTEGER NOT NULL,
     PRIMARY KEY (markdown_uuid)
 )"#;
         let derived = super::markdowns::DDL[0].1;

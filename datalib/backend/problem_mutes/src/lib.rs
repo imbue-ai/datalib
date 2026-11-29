@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use datalib_etl_macros::PortableTable;
-use datalib_problems::{CountedBy, ProblemRow, Severity};
+use datalib_problems::{CountedBy, Severity};
 use datalib_sql::sql;
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::SqlitePool;
@@ -247,29 +247,20 @@ pub fn counter_of_step(step: &str) -> Option<Counter> {
     Some(counter_of(group, by))
 }
 
-/// The error and warning rows, counted by whose they are
+/// The error and warning rows of `tallies`, counted by whose they are
 /// ([`CountedBy::of`]) and whether a person muted them.
-pub fn count_rows<'a>(
-    rows: impl IntoIterator<Item = &'a ProblemRow>,
-    muted: &HashSet<String>,
-) -> HashMap<Counter, Counted> {
+pub fn count_tallies(tallies: &datalib_step_problems::Tallies) -> HashMap<Counter, Counted> {
     let mut out: HashMap<Counter, Counted> = HashMap::new();
-    for row in rows
-        .into_iter()
-        .filter(|r| matches!(r.severity, Severity::Error | Severity::Warning))
-    {
-        let own_key = if row.scope_key == datalib_problems::INDEX_OWN_SCOPE_KEY {
-            row.scope_key.as_str()
+    for (t, (rows, muted)) in tallies {
+        let own_key = if t.index_own {
+            datalib_problems::INDEX_OWN_SCOPE_KEY
         } else {
             ""
         };
-        let by = CountedBy::of(row.stage, row.scope_kind, own_key);
-        let entry = out.entry(counter_of(&row.source_id, by)).or_default();
-        if muted.contains(&row.problem_uuid) {
-            entry.muted.add(row.severity, 1);
-        } else {
-            entry.shown.add(row.severity, 1);
-        }
+        let by = CountedBy::of(t.stage, t.scope_kind, own_key);
+        let entry = out.entry(counter_of(&t.source_id, by)).or_default();
+        entry.muted.add(t.severity, *muted);
+        entry.shown.add(t.severity, rows - muted);
     }
     out
 }
@@ -280,24 +271,17 @@ pub fn count_rows<'a>(
 /// checkpoint), or `None` before its first report.
 pub type Writing = HashMap<String, Option<Tally>>;
 
-/// [`count_rows`] over every step's problems, where a step that is
-/// writing its stores counts what it reported of them rather than the
-/// rows the last read found: its number less the rows of it that read
-/// found muted. Before its first report, it counts those rows.
+/// [`count_tallies`] over every step's counts, where a step that is
+/// writing its stores counts what it reported of them rather than what
+/// the last count found: its number less the rows of it that count found
+/// muted. Before its first report, it counts what that count found.
 pub fn count_steps(
-    steps: &[datalib_step_problems::OfStep],
-    muted: &HashSet<String>,
+    steps: &[datalib_step_problems::CountOfStep],
     writing: &Writing,
 ) -> HashMap<Counter, Counted> {
-    let mut out = count_rows(steps.iter().flat_map(|s| &s.rows), muted);
-    for step in steps.iter().filter(|s| s.held_back) {
-        let mut held = count_rows(&step.as_last_read, muted);
-        let reported = writing.get(&step.step_id).copied().flatten();
-        if let (Some(reported), Some(own)) = (reported, counter_of_step(&step.step_id)) {
-            let entry = held.entry(own).or_default();
-            entry.shown = reported.less(entry.muted);
-        }
-        for (counter, counted) in held {
+    let mut out: HashMap<Counter, Counted> = HashMap::new();
+    let mut sum_into = |counts: HashMap<Counter, Counted>| {
+        for (counter, counted) in counts {
             let entry = out.entry(counter).or_default();
             for (sum, add) in [
                 (&mut entry.shown, counted.shown),
@@ -307,30 +291,36 @@ pub fn count_steps(
                 sum.warnings += add.warnings;
             }
         }
+    };
+    for step in steps {
+        sum_into(count_tallies(&step.tallies));
+        if !step.held_back {
+            continue;
+        }
+        let mut held = count_tallies(&step.as_last_counted);
+        let reported = writing.get(&step.step_id).copied().flatten();
+        if let (Some(reported), Some(own)) = (reported, counter_of_step(&step.step_id)) {
+            let entry = held.entry(own).or_default();
+            entry.shown = reported.less(entry.muted);
+        }
+        sum_into(held);
     }
     out
 }
 
-/// What [`counts`] reads off the disk: the muted ids and every step's
-/// problems.
-struct Read {
-    muted: HashSet<String>,
-    steps: Vec<datalib_step_problems::OfStep>,
-}
-
-/// The last [`Read`] of one data root, which a caller that was waiting
+/// The last count of one data root, which a caller that was waiting
 /// while it was made takes instead of making its own.
 struct LastRead {
     writing: std::collections::BTreeSet<String>,
     finished: std::time::Instant,
-    read: Arc<Read>,
+    steps: Arc<Vec<datalib_step_problems::CountOfStep>>,
 }
 
 type Slot = Arc<tokio::sync::Mutex<Option<LastRead>>>;
 
 /// One slot per data root. The Manage rows and every chip ask for the
-/// counts on each refresh, often at the same moment, and each read of
-/// the stores is the same read: the first caller makes it while the
+/// counts on each refresh, often at the same moment, and each count of
+/// the stores is the same count: the first caller makes it while the
 /// others wait, and they take it.
 static LAST_READ: std::sync::Mutex<BTreeMap<PathBuf, Slot>> =
     std::sync::Mutex::new(BTreeMap::new());
@@ -338,7 +328,7 @@ static LAST_READ: std::sync::Mutex<BTreeMap<PathBuf, Slot>> =
 async fn read_once(
     data_root: &Path,
     writing: std::collections::BTreeSet<String>,
-) -> Result<Arc<Read>> {
+) -> Result<Arc<Vec<datalib_step_problems::CountOfStep>>> {
     let arrived = std::time::Instant::now();
     let slot = LAST_READ
         .lock()
@@ -349,30 +339,31 @@ async fn read_once(
     let mut last = slot.lock().await;
     if let Some(l) = last.as_ref() {
         if l.finished > arrived && l.writing == writing {
-            return Ok(l.read.clone());
+            return Ok(l.steps.clone());
         }
     }
-    let muted = read_published(data_root).await?.into_keys().collect();
-    let steps = datalib_step_problems::of_steps_but_writing(data_root, &writing).await;
+    let muted: HashSet<String> = read_published(data_root).await?.into_keys().collect();
+    let steps =
+        datalib_step_problems::counts_of_steps_but_writing(data_root, &writing, &muted).await;
     datalib_step_problems::say_unread(&steps);
-    let read = Arc::new(Read { muted, steps });
+    let steps = Arc::new(steps);
     *last = Some(LastRead {
         writing,
         finished: std::time::Instant::now(),
-        read: read.clone(),
+        steps: steps.clone(),
     });
-    Ok(read)
+    Ok(steps)
 }
 
-/// [`count_steps`] over every step's problems, each read where its step
-/// keeps it (`datalib_step_problems::of_steps_but_writing`), less the
-/// muted. Callers that ask at once share one read.
+/// [`count_steps`] over every step's problems, each counted where its
+/// step keeps it (`datalib_step_problems::counts_of_steps_but_writing`),
+/// less the muted. Callers that ask at once share one count.
 pub async fn counts(
     data_root: &Path,
     writing: &Writing,
 ) -> Result<Option<HashMap<Counter, Counted>>> {
-    let read = read_once(data_root, writing.keys().cloned().collect()).await?;
-    Ok(Some(count_steps(&read.steps, &read.muted, writing)))
+    let steps = read_once(data_root, writing.keys().cloned().collect()).await?;
+    Ok(Some(count_steps(&steps, writing)))
 }
 
 /// What every query below ends in: a count leaves out info rows and
@@ -456,7 +447,9 @@ pub fn group_query(counters: &[Counter]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_problems::{Outcome, Problem, Reason, Scope, Stage, INDEX_OWN_SCOPE_KEY};
+    use datalib_problems::{
+        Outcome, Problem, ProblemRow, Reason, Scope, Stage, INDEX_OWN_SCOPE_KEY,
+    };
 
     use datalib_sql::{test_sql_id, Sql};
     /// strum writes the store, serde the wire: two spellings of one value
@@ -571,12 +564,39 @@ mod tests {
         pool.close().await;
     }
 
+    /// Rows written to a step's own file, through the writer every step
+    /// uses, and counted where they are kept.
+    async fn counted_in_step_file(
+        rows: Vec<ProblemRow>,
+        muted: &HashSet<String>,
+    ) -> HashMap<Counter, Counted> {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = datalib_time::split_stamp("2370-01-01T00:00:00+02:00");
+        let mut file =
+            datalib_step_problems::StepFile::open(dir.path(), "enterprise/render_markdown", stamp)
+                .await
+                .unwrap();
+        file.record(rows).await.unwrap();
+        file.finish(&[], datalib_step_problems::Ended::Succeeded)
+            .await
+            .unwrap();
+        let steps = datalib_step_problems::counts_of_steps_but_writing(
+            dir.path(),
+            &Default::default(),
+            muted,
+        )
+        .await;
+        count_steps(&steps, &Writing::new())
+    }
+
     /// Each row is counted against the step that found it, a muted one
     /// apart, an info row nowhere, and a mute of a row no step holds any
     /// more counts nothing.
-    #[test]
-    fn rows_are_counted_by_whose_they_are_and_whether_muted() {
-        assert!(count_rows(&Vec::new(), &HashSet::new()).is_empty());
+    #[tokio::test]
+    async fn rows_are_counted_by_whose_they_are_and_whether_muted() {
+        assert!(counted_in_step_file(Vec::new(), &HashSet::new())
+            .await
+            .is_empty());
         let row = |source: &str, stage, scope, severity, sample: &str| {
             ProblemRow::new(
                 source,
@@ -617,7 +637,7 @@ mod tests {
             "d",
         );
         let muted = HashSet::from([parse.problem_uuid.clone(), "fixed-since".to_string()]);
-        let counted = count_rows(&[fetch, parse, info, unreadable], &muted);
+        let counted = counted_in_step_file(vec![fetch, parse, info, unreadable], &muted).await;
         let t = |errors, warnings| Tally { errors, warnings };
         assert_eq!(
             counted[&counter_of("enterprise", CountedBy::Download)],
@@ -668,39 +688,58 @@ mod tests {
         )
     }
 
+    fn tallied(rows: &[(&ProblemRow, bool)]) -> datalib_step_problems::Tallies {
+        let mut out = datalib_step_problems::Tallies::new();
+        for (row, muted) in rows {
+            let e = out
+                .entry(datalib_step_problems::Tallied {
+                    source_id: row.source_id.clone(),
+                    stage: row.stage,
+                    scope_kind: row.scope_kind,
+                    index_own: false,
+                    severity: row.severity,
+                })
+                .or_default();
+            e.0 += 1;
+            e.1 += i64::from(*muted);
+        }
+        out
+    }
+
     fn of_step(
         step: &str,
-        rows: Vec<ProblemRow>,
-        last: Vec<ProblemRow>,
-    ) -> datalib_step_problems::OfStep {
-        datalib_step_problems::OfStep {
+        tallies: datalib_step_problems::Tallies,
+        last: datalib_step_problems::Tallies,
+    ) -> datalib_step_problems::CountOfStep {
+        datalib_step_problems::CountOfStep {
             step_id: step.into(),
-            rows,
-            items: Vec::new(),
-            unread: Vec::new(),
+            tallies,
             held_back: !last.is_empty(),
-            as_last_read: last,
-            other_shape: Vec::new(),
+            as_last_counted: last,
+            ..Default::default()
         }
     }
 
     /// A step writing its store counts what it reported this run, less
-    /// the rows the last read found muted; before it reports, the rows
-    /// that read found; and a step at rest counts its rows as before.
+    /// the rows the last count found muted; before it reports, the rows
+    /// that count found; and a step at rest counts its rows as before.
     #[test]
     fn a_writing_step_counts_its_report_less_what_was_muted() {
         let t = |errors, warnings| Tally { errors, warnings };
         let muted_one = warning("enterprise", Stage::Fetch, "logs:1");
         let other = warning("enterprise", Stage::Fetch, "logs:2");
         let render = warning("enterprise", Stage::Parse, "logs:3");
-        let muted = HashSet::from([muted_one.problem_uuid.clone()]);
         let steps = [
             of_step(
                 "enterprise/ingest",
-                Vec::new(),
-                vec![muted_one.clone(), other.clone()],
+                Default::default(),
+                tallied(&[(&muted_one, true), (&other, false)]),
             ),
-            of_step("enterprise/render_markdown", vec![render], Vec::new()),
+            of_step(
+                "enterprise/render_markdown",
+                tallied(&[(&render, false)]),
+                Default::default(),
+            ),
         ];
         let download = counter_of("enterprise", CountedBy::Download);
         let rendered = counter_of("enterprise", CountedBy::Render);
@@ -709,11 +748,8 @@ mod tests {
             muted: t(0, 0),
         };
 
-        let before_report = count_steps(
-            &steps,
-            &muted,
-            &Writing::from([("enterprise/ingest".into(), None)]),
-        );
+        let before_report =
+            count_steps(&steps, &Writing::from([("enterprise/ingest".into(), None)]));
         assert_eq!(
             before_report[&download],
             Counted {
@@ -725,7 +761,6 @@ mod tests {
 
         let reported = count_steps(
             &steps,
-            &muted,
             &Writing::from([("enterprise/ingest".into(), Some(t(2, 5)))]),
         );
         assert_eq!(

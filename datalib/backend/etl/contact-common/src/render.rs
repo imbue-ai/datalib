@@ -158,7 +158,6 @@ fn render_one(
     // `row` reaches the index through `on_doc_complete` below; the
     // renderer writes no projection of its own.
     on_doc_complete(RenderedMarkdown {
-        searchable: true,
         content_hash: None,
         markdown_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),

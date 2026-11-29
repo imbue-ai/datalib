@@ -1310,8 +1310,8 @@ fn assert_step_statuses_ok(summary: &Value) {
     );
 }
 
-/// Every searched source holds one document per searchable document in
-/// its render store, a source with an `embed` step
+/// Every searched source holds one document per document in its render
+/// store, a source with an `embed` step
 /// has nothing left to embed, and one without still has all of it left: the
 /// embed stayed in its own source.
 fn search_index_report(data_root: &Path, cfg_text: &str) -> Value {
@@ -1333,11 +1333,10 @@ fn search_index_report(data_root: &Path, cfg_text: &str) -> Value {
 
     let mut report = serde_json::Map::new();
     for h in held {
-        let rendered = searchable_documents(&data_root.join(&h.source).join("render_markdown"));
+        let rendered = rendered_documents(&data_root.join(&h.source).join("render_markdown"));
         assert_eq!(
             h.documents as u64, rendered,
-            "{}: the search index holds {} documents; its render store has {rendered} \
-             searchable ones",
+            "{}: the search index holds {} documents; its render store has {rendered}",
             h.source, h.documents
         );
         let embeds = embedded.contains(&h.source);
@@ -1406,9 +1405,8 @@ fn searched_groups(cfg_text: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// The documents the search covers in the render store under `dir`: every
-/// one its renderer did not keep for the grid alone.
-fn searchable_documents(dir: &Path) -> u64 {
+/// How many documents the render store under `dir` holds.
+fn rendered_documents(dir: &Path) -> u64 {
     let Some(store) =
         datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open_for_reading(dir, None)
             .expect("open a render store")
@@ -1417,7 +1415,7 @@ fn searchable_documents(dir: &Path) -> u64 {
     };
     let rows = store.markdown_rows().expect("read the documents");
     store.close();
-    rows.iter().filter(|r| r.searchable).count() as u64
+    rows.len() as u64
 }
 
 fn step_id_list(summary: &Value) -> String {
@@ -1580,7 +1578,6 @@ const KNOWN_STAMP_LEAKS: &[(&str, &str)] = &[];
 /// Every document `stanza`'s render store holds, as the store spells it
 /// (what the viewer shows and `datalib-step markdown` exports), at
 /// `<stanza>/render_markdown/<id>.md`, beside the store's own snapshot.
-/// Which documents search covers is that snapshot's `markdowns.searchable`.
 fn snapshot_documents(data_root: &Path, stanza: &str, manifest: &mut Vec<String>) {
     let dir = data_root.join(stanza).join("render_markdown");
     if !dir.is_dir() {
@@ -1608,7 +1605,7 @@ fn snapshot_documents(data_root: &Path, stanza: &str, manifest: &mut Vec<String>
     }
 }
 
-/// Every searchable document's text as the search index embeds it, chunk
+/// Every document's text as the search index embeds it, chunk
 /// by chunk, beside its rendered page: `<source>/index_text/<id>.txt`,
 /// for each source `unified_grid_and_search_index` searches.
 /// Drawn by `datalib-step index-text --chunks`, the call the keyword and

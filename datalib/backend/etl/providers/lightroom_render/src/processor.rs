@@ -108,7 +108,6 @@ impl SourceRender for LightroomRender {
                 ..r
             });
             ctx.emit_doc(RenderedMarkdown {
-                searchable: true,
                 content_hash: None,
                 markdown_uuid: built.photo.uuid.clone(),
                 source_id: ctx.name.to_string(),

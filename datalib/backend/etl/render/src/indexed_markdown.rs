@@ -361,6 +361,8 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
             // Every render pass asks it once per download problem.
             "CREATE INDEX IF NOT EXISTS grid_rows_by_upstream_key \
              ON grid_rows (upstream_entity_kind, upstream_id)",
+            // A document's banner asks which raw records its rows are.
+            "CREATE INDEX IF NOT EXISTS entity_items_by_item ON entity_items (item_uuid)",
         ])
 }
 
@@ -2095,7 +2097,6 @@ impl IndexedMarkdownStore {
                     render_version,
                     rows,
                     sections: Vec::new(),
-                    searchable: md.searchable,
                     content_hash: md.content_hash.clone(),
                     front: md
                         .front
@@ -2396,7 +2397,6 @@ mod tests {
 
     fn doc_with(markdown_uuid: &str, _label: &str, problems: Vec<ProblemRow>) -> RenderedMarkdown {
         RenderedMarkdown {
-            searchable: true,
             content_hash: None,
             markdown_uuid: markdown_uuid.to_string(),
             source_id: "src".into(),

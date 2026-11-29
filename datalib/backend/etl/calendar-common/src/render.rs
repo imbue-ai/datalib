@@ -107,7 +107,6 @@ fn render_one(
         &mut problems,
     );
     Ok(RenderedMarkdown {
-        searchable: true,
         content_hash: None,
         markdown_uuid: uuid.clone(),
         source_id: source_id.to_string(),

@@ -35,6 +35,14 @@ use datalib_schema::grid_rows::GridRowColumn;
 use datalib_schema::problems::{ProblemRow, ProblemRowColumn, ScopeKind};
 use datalib_sql::{sql, sql_id, Sql};
 
+/// The rows of one document, by the index the grid's document lookups
+/// use, with the source each is from.
+const DOCUMENT_ROWS_SQL: Sql = sql!(
+    "unified_grid_and_search_index.list_rows_of_document",
+    "SELECT uuid, source_id FROM grid_rows INDEXED BY grid_rows_by_markdown \
+     WHERE markdown_uuid = ?"
+);
+
 /// SQLite/doltlite-backed implementation of [`IndexRepo`].
 pub struct DoltRepo {
     /// The grid index: `grid_rows`, `markdowns`, `edges`. The
@@ -46,6 +54,9 @@ pub struct DoltRepo {
     pool: tokio::sync::Mutex<Option<Reader>>,
     db_path: PathBuf,
     root: Arc<PathBuf>,
+    /// What the reader's connection holds of every step's problems, for
+    /// the problems grid.
+    problems: tokio::sync::Mutex<ProblemsCache>,
 }
 
 /// The pool of one read-only connection and the grid index file it
@@ -55,7 +66,54 @@ pub struct DoltRepo {
 struct Reader {
     pool: SqlitePool,
     grid: u64,
+    /// Which reader this is, so that what was kept on an earlier one's
+    /// connection is not taken for this one's.
+    generation: u64,
 }
+
+static NEXT_READER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Every step's problems as the reader's connection holds them, in
+/// `temp.step_problems`, one source (group) at a time: the problems grid
+/// reads them there, joined with the index. A group's rows are replaced
+/// only when one of its stores has moved since they were read, so a
+/// request whose stores are as they were reads none of them. A
+/// temporary table belongs to one connection, and the reader has one.
+#[derive(Default)]
+struct ProblemsCache {
+    /// The [`Reader::generation`] whose connection holds the table.
+    generation: Option<u64>,
+    groups: std::collections::BTreeMap<String, GroupRead>,
+}
+
+/// What one group's stores looked like when its rows were read, and what
+/// of them could not be read.
+struct GroupRead {
+    fingerprint: Vec<(String, datalib_step_problems::Fingerprint)>,
+    unread: Vec<StepUnread>,
+}
+
+struct StepUnread {
+    step_id: String,
+    unread: Vec<String>,
+    other_shape: Vec<PathBuf>,
+}
+
+impl datalib_step_problems::Unread for StepUnread {
+    fn step_id(&self) -> &str {
+        &self.step_id
+    }
+    fn unread(&self) -> &[String] {
+        &self.unread
+    }
+    fn other_shape(&self) -> &[PathBuf] {
+        &self.other_shape
+    }
+}
+
+/// The column of `temp.step_problems` beside the problems table's own:
+/// the group whose stores the row was read from.
+const CACHED_GROUP: &str = "cached_group";
 
 /// One request's read of the index: a transaction on the read-only
 /// connection, so every query in it sees the same commit. Dropping it
@@ -560,60 +618,115 @@ impl DoltRepo {
             pool: tokio::sync::Mutex::new(None),
             db_path,
             root,
+            problems: Default::default(),
         })
     }
 
-    /// [`pinned`](Self::pinned), with `problems` every step's problems:
-    /// each read where its step keeps it (`datalib_step_problems::of_steps`),
-    /// gathered into a table of this read's own, since no store holds them
-    /// all. A store that could not be read is said in the log.
+    /// The steps the loop has running: their doltlite stores are being
+    /// written, so no read here opens them. A record that will not read
+    /// is said, and counts as none running.
+    async fn writing(&self) -> std::collections::BTreeSet<String> {
+        datalib_dag::supervisor::record::running(&self.root)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(
+                    "could not read which steps are running, so every store is read: {e:#}"
+                );
+                Default::default()
+            })
+    }
+
+    /// [`pinned`](Self::pinned), with `problems` every step's problems,
+    /// as [`ProblemsCache`] keeps them: a group whose stores moved since
+    /// they were read is read again and its rows replaced, before the read
+    /// begins. The doltlite stores of a running step are not opened;
+    /// its rows are what the last read found
+    /// (`datalib_step_problems::of_step_with`). A store that could not be
+    /// read is said in the log.
     async fn pinned_problems(&self) -> Result<Option<At>, RepoError> {
-        let internal = |what: &str, e: sqlx::Error| RepoError::Internal(format!("{what}: {e}"));
-        let Some(mut at) = self.pinned().await? else {
+        let writing = self.writing().await;
+        let mut cache = self.problems.lock().await;
+        let Some((mut conn, generation)) = self.acquire().await? else {
             return Ok(None);
         };
-        let ddl = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.create_temp_problems"),
-            datalib_schema::problems::DDL[0].1.replacen(
-                "CREATE TABLE IF NOT EXISTS problems",
-                "CREATE TEMP TABLE IF NOT EXISTS step_problems",
-                1,
-            ),
-        );
-        // Audited: the problems table's own DDL, its name swapped for a
-        // literal; nothing from data.
-        ddl.query()
-            .execute(&mut *at.tx)
-            .await
-            .map_err(|e| internal("make this read's problems table", e))?;
-        sql!(
-            "unified_grid_and_search_index.clear_temp_problems",
-            "DELETE FROM temp.step_problems"
-        )
-        .query()
-        .execute(&mut *at.tx)
-        .await
-        .map_err(|e| internal("empty this read's problems table", e))?;
-        let insert = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.insert_temp_problem"),
-            datalib_table::insert_sql::<ProblemRow>().replacen(
-                "INSERT INTO problems ",
-                "INSERT INTO temp.step_problems ",
-                1,
-            ),
-        );
-        let steps = datalib_step_problems::of_steps(&self.root).await;
-        datalib_step_problems::say_unread(&steps);
-        for step in steps {
-            for row in &step.rows {
-                // Audited: `insert` is built from `ProblemRow`'s associated
-                // consts, never from row data; every value is bound.
-                datalib_table::BulkUpsertable::bind_into(row, insert.query())
-                    .execute(&mut *at.tx)
-                    .await
-                    .map_err(|e| internal("gather a step's problems", e))?;
-            }
+        if cache.generation != Some(generation) {
+            *cache = ProblemsCache {
+                generation: Some(generation),
+                ..Default::default()
+            };
+            create_cached_problems(&mut conn).await?;
         }
+        let mut groups: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for step in datalib_step_problems::step_ids(&self.root) {
+            let group = step.split_once('/').map_or(step.as_str(), |(g, _)| g);
+            groups
+                .entry(group.to_string())
+                .or_default()
+                .push(step.clone());
+        }
+        let gone: Vec<String> = cache
+            .groups
+            .keys()
+            .filter(|g| !groups.contains_key(*g))
+            .cloned()
+            .collect();
+        for group in gone {
+            replace_cached_group(&mut conn, &group, &[]).await?;
+            cache.groups.remove(&group);
+        }
+        for (group, steps) in groups {
+            let fingerprint: Vec<(String, datalib_step_problems::Fingerprint)> = steps
+                .iter()
+                .map(|step| {
+                    let print = datalib_step_problems::fingerprint(
+                        &self.root,
+                        step,
+                        writing.contains(step),
+                    );
+                    (step.clone(), print)
+                })
+                .collect();
+            if cache
+                .groups
+                .get(&group)
+                .is_some_and(|read| read.fingerprint == fingerprint)
+            {
+                continue;
+            }
+            let mut read = Vec::with_capacity(steps.len());
+            for step in &steps {
+                let mut of =
+                    datalib_step_problems::of_step_with(&self.root, step, writing.contains(step))
+                        .await;
+                let last = std::mem::take(&mut of.as_last_read);
+                of.rows.extend(last);
+                read.push(of);
+            }
+            datalib_step_problems::link(&mut read);
+            let rows: Vec<&ProblemRow> = read.iter().flat_map(|s| &s.rows).collect();
+            replace_cached_group(&mut conn, &group, &rows).await?;
+            let unread = read
+                .into_iter()
+                .map(|s| StepUnread {
+                    step_id: s.step_id,
+                    unread: s.unread,
+                    other_shape: s.other_shape,
+                })
+                .collect();
+            cache.groups.insert(
+                group,
+                GroupRead {
+                    fingerprint,
+                    unread,
+                },
+            );
+        }
+        let unread: Vec<&StepUnread> = cache.groups.values().flat_map(|g| &g.unread).collect();
+        datalib_step_problems::say_unread(&unread);
+        drop(cache);
+        let Some(mut at) = self.begin(conn).await? else {
+            return Ok(None);
+        };
         at.problems = "temp.step_problems";
         Ok(Some(at))
     }
@@ -626,29 +739,51 @@ impl DoltRepo {
     /// whole source per transaction, so a request never sees a
     /// half-written batch.
     async fn pinned(&self) -> Result<Option<At>, RepoError> {
+        let Some((conn, _)) = self.acquire().await? else {
+            return Ok(None);
+        };
+        self.begin(conn).await
+    }
+
+    /// The reader's one connection, and which reader it is; `None` while
+    /// there is no index file.
+    async fn acquire(
+        &self,
+    ) -> Result<Option<(sqlx::pool::PoolConnection<sqlx::Sqlite>, u64)>, RepoError> {
         let internal = |what: &str, e: sqlx::Error| RepoError::Internal(format!("{what}: {e}"));
         use std::os::unix::fs::MetadataExt;
         let Ok(grid) = std::fs::metadata(&self.db_path).map(|m| m.ino()) else {
             return Ok(None);
         };
-        let conn = {
-            let mut slot = self.pool.lock().await;
-            if let Some(stale) = slot.take_if(|r| r.grid != grid) {
-                stale.pool.close().await;
-            }
-            if slot.is_none() {
-                let pool = open_reader(&self.db_path)
-                    .await
-                    .map_err(|e| internal("open the grid index read-only", e))?;
-                *slot = Some(Reader { pool, grid });
-            }
-            let reader = slot.as_ref().expect("opened above");
-            reader
-                .pool
-                .acquire()
+        let mut slot = self.pool.lock().await;
+        if let Some(stale) = slot.take_if(|r| r.grid != grid) {
+            stale.pool.close().await;
+        }
+        if slot.is_none() {
+            let pool = open_reader(&self.db_path)
                 .await
-                .map_err(|e| internal("acquire the grid index reader", e))?
-        };
+                .map_err(|e| internal("open the grid index read-only", e))?;
+            *slot = Some(Reader {
+                pool,
+                grid,
+                generation: NEXT_READER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            });
+        }
+        let reader = slot.as_ref().expect("opened above");
+        let conn = reader
+            .pool
+            .acquire()
+            .await
+            .map_err(|e| internal("acquire the grid index reader", e))?;
+        Ok(Some((conn, reader.generation)))
+    }
+
+    /// A read of the index on `conn`, at the generation it is at now.
+    async fn begin(
+        &self,
+        conn: sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    ) -> Result<Option<At>, RepoError> {
+        let internal = |what: &str, e: sqlx::Error| RepoError::Internal(format!("{what}: {e}"));
         let mut tx = sqlx::Transaction::begin(conn, None)
             .await
             .map_err(|e| internal("begin a read of the grid index", e))?;
@@ -673,6 +808,109 @@ impl DoltRepo {
             problems: "problems",
         }))
     }
+}
+
+/// `temp.step_problems` on the reader's connection: the problems table's
+/// own shape, the group each row was read from, and the index a group's
+/// rows are replaced by. Made outside any read, so it outlives the
+/// request that made it.
+async fn create_cached_problems(
+    conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+) -> Result<(), RepoError> {
+    let internal = |what: &str, e: sqlx::Error| RepoError::Internal(format!("{what}: {e}"));
+    let table = datalib_schema::problems::DDL[0].1.replacen(
+        "CREATE TABLE IF NOT EXISTS problems (",
+        &format!("CREATE TEMP TABLE IF NOT EXISTS step_problems ({CACHED_GROUP} TEXT NOT NULL, "),
+        1,
+    );
+    if !table.starts_with("CREATE TEMP TABLE") {
+        return Err(RepoError::Internal(format!(
+            "the problems table's DDL is not the shape this build renames: {}",
+            datalib_schema::problems::DDL[0].1
+        )));
+    }
+    // Audited: the problems table's own DDL, its name and one column of
+    // ours put in by literals; nothing from data.
+    for (what, ddl) in [
+        ("make the problems table", table),
+        (
+            "index it by group",
+            format!(
+                "CREATE INDEX IF NOT EXISTS temp.step_problems_by_group \
+                 ON step_problems ({CACHED_GROUP})"
+            ),
+        ),
+    ] {
+        Sql::dynamic(
+            sql_id!("unified_grid_and_search_index.create_cached_problems"),
+            ddl,
+        )
+        .query()
+        .execute(&mut **conn)
+        .await
+        .map_err(|e| internal(what, e))?;
+    }
+    Ok(())
+}
+
+/// Make `group`'s rows in `temp.step_problems` be `rows`, in one
+/// transaction of their own on the reader's connection.
+async fn replace_cached_group(
+    conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    group: &str,
+    rows: &[&ProblemRow],
+) -> Result<(), RepoError> {
+    use datalib_table::BulkUpsertable;
+    let internal = |what: &str, e: sqlx::Error| RepoError::Internal(format!("{what}: {e}"));
+    let mut tx = sqlx::Connection::begin(&mut **conn)
+        .await
+        .map_err(|e| internal("begin replacing a group's problems", e))?;
+    sql!(
+        "unified_grid_and_search_index.delete_cached_group_problems",
+        "DELETE FROM temp.step_problems INDEXED BY step_problems_by_group WHERE cached_group = ?"
+    )
+    .query()
+    .bind(group)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal("drop a group's problems", e))?;
+    // The problems table's own one-row INSERT, its table renamed and our
+    // column put first, its values repeated once a row.
+    let one_row = datalib_table::insert_sql::<ProblemRow>();
+    let Some((into, values)) = one_row
+        .strip_prefix("INSERT INTO problems (")
+        .and_then(|rest| rest.split_once(") VALUES ("))
+    else {
+        return Err(RepoError::Internal(format!(
+            "the problems table's INSERT is not the shape this build extends: {one_row}"
+        )));
+    };
+    let one = format!("(?, {values}");
+    // SQLite binds at most 32,766 values in one statement.
+    let per_statement = 32_000 / (2 + ProblemRow::TYPED_COLUMNS.len());
+    for chunk in rows.chunks(per_statement) {
+        let sql = Sql::dynamic(
+            sql_id!("unified_grid_and_search_index.insert_cached_problems"),
+            format!(
+                "INSERT INTO temp.step_problems ({CACHED_GROUP}, {into}) VALUES {}",
+                vec![one.as_str(); chunk.len()].join(", ")
+            ),
+        );
+        // Audited: the columns are `ProblemRow`'s associated consts and
+        // one literal, the placeholder run sized from the chunk, and
+        // every value bound.
+        let mut query = sql.query();
+        for row in chunk {
+            query = row.bind_into(query.bind(group));
+        }
+        query
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| internal("keep a group's problems", e))?;
+    }
+    tx.commit()
+        .await
+        .map_err(|e| internal("commit a group's problems", e))
 }
 
 /// The values the search terms of `kinds` hold, holding `held`
@@ -1521,24 +1759,36 @@ impl IndexRepo for DoltRepo {
     }
 
     async fn document_problems(&self, markdown_uuid: &str) -> Result<Vec<ProblemRow>, RepoError> {
-        let Some(mut at) = self.pinned_problems().await? else {
+        // The document's rows, and the source that rendered them, whose
+        // stores alone are opened.
+        let rows: Vec<(String, Option<String>)> = {
+            let Some(mut at) = self.pinned().await? else {
+                return Ok(Vec::new());
+            };
+            DOCUMENT_ROWS_SQL
+                .query_as()
+                .bind(markdown_uuid)
+                .fetch_all(&mut *at.tx)
+                .await
+                .map_err(|e| RepoError::Internal(format!("read the document's rows: {e}")))?
+        };
+        let Some(source) = rows.iter().find_map(|(_, s)| s.clone()) else {
             return Ok(Vec::new());
         };
-        // The document's own rows, and any entity-scoped row about one
-        // of its items — a parse failure knows the entity, not the
-        // document, and reaches it through the item it would have been.
-        let where_sql = format!(
-            " WHERE (scope_kind = ? AND scope_key = ?) \
-             OR (scope_kind = ? AND item_uuid IN (SELECT uuid FROM {} WHERE markdown_uuid = ?))",
-            at.grid_rows
-        );
-        let params = vec![
-            ScopeKind::Markdown.as_str().to_string(),
-            markdown_uuid.to_string(),
-            ScopeKind::Entity.as_str().to_string(),
-            markdown_uuid.to_string(),
-        ];
-        at.problem_rows(&where_sql, &params, 10_000).await
+        let items: Vec<String> = rows.into_iter().map(|(uuid, _)| uuid).collect();
+        let writing = self.writing().await;
+        let found = datalib_step_problems::of_document(
+            &self.root,
+            &source,
+            markdown_uuid,
+            &items,
+            &writing,
+        )
+        .await;
+        for why in &found.unread {
+            tracing::warn!(source = %source, error = %why, "could not read a document's problems");
+        }
+        Ok(found.rows)
     }
 
     async fn list_docs(&self, limit: usize) -> Result<Vec<DocRow>, RepoError> {

@@ -1,10 +1,12 @@
 # The Library tree holds everything: Manage, folders, links, pins
 
-*Proposal (2026-11-28). Of it, only §"What a node is" is built (#2119);
-§1 to §4 are not. What the screens do now was seen by using the TNG
-demo (`//datalib:dev_tng`) that day; what the code does was read from
-the tree the same day. Thad's answers the same day are written into the
-sections they settle; §"Questions" lists what is still open.*
+*Proposal (2026-11-28), revised 2026-11-29. Of it, §"What a node is"
+is built (#2119) and so is §1, status on every chip; §2 to §4 are
+not. What the screens do now was
+seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
+the code does was read from the tree on 2026-11-29, after #2112, #2113,
+#2120 and #2124 landed. Thad's answers are written into the sections
+they settle; §"Questions" lists what is still open.*
 
 ## The idea
 
@@ -121,10 +123,30 @@ Read in the code:
   (`EntityView` from `POST /api/entities`), status and problems
   included, and draws only a dot for the loud statuses (running,
   waiting, queued, failed, blocked, interrupted; `cards/entities.ts`).
-- **`POST /api/entities` rebuilds every Manage row for each batch**,
-  and every chip surface revalidates on each `manage.rows` frame, about
-  once a second during a sync. [`sources_from_memory.md`](sources_from_memory.md)
-  is the plan that makes that rebuild cheap.
+  Drawing more of what it receives costs no request.
+- **Chips colour a status their own way.** `statusTone` and
+  `cards/tones.css` decide a state's colour on the Sources card, the
+  Dashboard, the grid and the pass menu (#2113), but `chip.css` keeps
+  its own dot rules: waiting and queued are blue on a chip and yellow
+  everywhere else, blocked and interrupted red on a chip and amber
+  everywhere else.
+- **The Status column already has a mark per state**:
+  `config/glyphs.ts::STATUS_GLYPHS`, and a spinner for running
+  (`cellRenderers.ts::renderStatus`).
+- **A busy group's status label already counts its steps**: "Running:
+  Download · 1/3 complete" (`manage/group.rs::sync_progress`,
+  `busy_label`).
+- **`POST /api/entities` rebuilds every Manage row for each batch.**
+  Chips ask again at most every 5 s during a sync, and Manage rows and
+  chips asked at one moment share one read of the problems (#2120). So
+  a page costs one rebuild per 5 s however many chips it draws;
+  [`sources_from_memory.md`](sources_from_memory.md) is the plan that
+  makes the rebuild itself cheap. Until then a chip's status can trail
+  the Sources row by up to 5 s.
+- **A data node already has a name**: `datalib:node/<uuid>` names a
+  channel, a label, a folder or a page by its uuid in `nodes`, and
+  opens its node card at `/name/node/<uuid>`
+  (`datalib/backend/uri/README.md`).
 - **A `[[groups]]` entry takes `id`, `name`, `type` and `description`
   only**, and the loader refuses any other field.
 - **A place's uuid is minted from upstream ids** by the render
@@ -134,42 +156,54 @@ Read in the code:
 ## 1. Status on every source and step chip
 
 A chip gets one mark after its name and, when there are any, its
-problem counts:
+problem counts. **The mark is the Status column's**, at chip size: the
+glyph `STATUS_GLYPHS` gives the state, or the spinner for running. Its
+colour is the tone `statusTone` gives it, from `tones.css`, so a chip
+and every other screen agree:
 
-| mark | when |
-|---|---|
-| spinner | a step of it is running; hover says "3 of 4 steps done" |
-| red × | its last run failed, or it is blocked or interrupted |
-| clock | waiting or queued |
-| green ✓ | its last run succeeded |
-| hollow circle | never run |
-| grey dash | turned off |
+| state | mark | tone |
+|---|---|---|
+| running | spinner | blue (`run`) |
+| waiting, queued | pause, hourglass | yellow (`wait`) |
+| failed, not loaded | filled or outlined alert | red (`error`) |
+| stopped, interrupted, blocked, can't run | stop, warning, block | amber (`warn`) |
+| succeeded, up to date | check, double check | green (`ok`) |
+| never run, off | empty circle, switch | grey (`muted`) |
 
 Then the red and amber problem counts as the Sources card draws them
-now, less the muted ones. The hover keeps what it says today and adds
-when the status began.
+now, less the muted ones. The hover keeps what it says today, which for
+a busy group already includes "1/3 complete", and adds when the status
+began.
 
 What it takes:
 
-- The chip draws from the `EntityView` it already has; only
-  `entityLook` and `chip.css` change. `quiet` stays for places that
-  draw the status beside the chip (the Sources card's Status column).
-- "3 of 4" is new: the Manage row gets the count of the group's steps
-  the current sync request has finished and the count it will run,
-  from the same request rows `RequestStepPhase` reads.
+- The chip draws from the `EntityView` it already has; `entityLook`,
+  `drawChip` and `chip.css` change, and `chip.css` loses its own dot
+  rules. `quiet` stays for places that draw the status and the counts
+  beside the chip (the Sources card's Name and Status columns), and
+  drops both.
 - **The group's mark is decided by its worst step, not its last.** A
   group whose Import never ran or failed does not get a green check
   because its `embed` succeeded. The Sources card's Status column takes
   the same rule (decided 2026-11-28), so the chip and the row agree;
   `config_model.md` § "What the Manage screen and the wizard make of it"
-  changes with it.
+  changes with it. Worst means, in order: running, waiting, failed,
+  not loaded, interrupted, queued, stopped, blocked, can't run, never
+  run, then the last step's. Blocked comes after stopped because a step
+  blocked by a stopped or failed one before it says less than that
+  step. One case keeps the rule that
+  `b54f515f3` added: a step that has never run counts as never run
+  **only when a step after it, in pipeline order, has run**; otherwise
+  the sync has not reached it yet and it is passed over. So a demo
+  baked without its `embed` steps still reads Succeeded, while a source
+  whose Import never ran but whose render did reads Never run.
 - **Every source and step chip shows it**, a chip in a document's text
   included (decided 2026-11-28, to be tried and looked at). Other chips
   (people, dates, places) are unchanged.
-- Before this ships to every chip, `POST /api/entities` must stop
-  rebuilding all the rows per batch
-  ([`sources_from_memory.md`](sources_from_memory.md)), or each chip
-  surface adds a full rebuild a second during a sync.
+- It adds no request: the status is in the answer each chip already
+  asks for. A chip's mark can trail the Sources row by up to 5 s during
+  a sync until [`sources_from_memory.md`](sources_from_memory.md) makes
+  the answer cheap enough to drop #2120's throttle.
 
 The Library tree's source nodes are already chips, so they get the
 status with no change of their own.
@@ -263,8 +297,8 @@ A person's folder, like a source, has an id that is not its name
 (decided 2026-11-28):
 
 - its **id** is a uuid minted when it is made, never changed, and is
-  what its `datalib:folder/<uuid>` link, a pin and every link to it
-  name;
+  what its `datalib:node/<uuid>` name, a pin and every link to it
+  name (§"One name for a node");
 - its **name** is what the person typed: free text, editable at any
   time, and two folders may share one. Renaming a folder breaks no link
   and no pin.
@@ -301,6 +335,60 @@ original, which selects the target where it lives.
   opened, and anything that counts or walks the tree does not follow
   links.
 
+### One name for a node
+
+**A person's folder is named as every other node is:
+`datalib:node/<uuid>`** (decided 2026-11-29). There is no `folder`
+kind. A folder a source lists and a folder a person made are both data
+nodes, told apart by where their row is, not by their name:
+
+- `GET /applet/unified_grid_and_search_index/node/<uuid>`, which
+  `/name/node/<uuid>` already asks, looks in `nodes` and then in the
+  library store below; the applet that answers it is that store's one
+  writer. A person's folder's uuid is minted at random, so it can
+  never be one a render minted from upstream ids.
+- **A link is a node too**, as a symlink is a file: its entry has a
+  uuid, and opening `datalib:node/<link uuid>` opens what it points
+  at.
+- **The four areas** (*Sources*, *Applets*, *Home*, *Manage*) are
+  nodes with fixed uuids, minted once by the rule in
+  [`entity_ids.md`](../entity_ids.md) from their names, so a pin of
+  *Manage* names `datalib:node/<uuid>` like any other.
+- Sources, steps, contacts and documents keep the kinds they have
+  (`group/`, `step/`, `contact/`, `doc/`): each is already one name for
+  one thing, and opens its own card.
+
+**A kind word before the uuid** (decided 2026-11-29). A `doc` name may already carry the page's title as words
+before its uuid, which a reader skips (`datalib:doc/Ten-Forward-<uuid>`).
+A `node` name would take the same, led by the node's kind:
+
+```
+datalib:node/folder-Work-<uuid>
+datalib:node/slack-channel-bridge-<uuid>
+datalib:node/<uuid>                       (the same node as either, if the uuid is)
+```
+
+- A reader takes the uuid at the end and skips the words; nothing
+  checks them, so two spellings name one node and a wrong word opens
+  the right thing.
+- The copies that put a name on the clipboard write the words; a bare
+  uuid is always read.
+- The kind is the useful part: a node's kind never changes, so a kind
+  word never goes stale, while its name can be renamed under the link.
+- Not a path segment of its own (`node/folder/<uuid>`): that reads as
+  something a reader must check and could find disagreeing with the
+  store.
+- Not a query (`node/<uuid>?kind=folder`): a query part is what a
+  reader acts on, as `library=` picks the library; every reader takes
+  only `library=<uuid>` there today, the desktop app's handler of
+  links from other apps among them; and the words would trail the uuid,
+  where a narrow view cuts them off. A query is kept for something a
+  reader must act on before it can look the node up.
+- Today's readers take a `node` name only as a bare uuid
+  (`ui/src/uri.ts::parseNode`, `datalib_uri::Name::parse`), so they
+  learn to skip the words, as `doc`'s `after_title` does, before any
+  copy writes them.
+
 ### Where the arrangement is kept
 
 Recommended: **a store of its own under `datalib_curated/`**,
@@ -317,7 +405,7 @@ One table is enough:
 
 | column | |
 |---|---|
-| `uuid` | the entry's id; a folder is `datalib:folder/<uuid>` |
+| `uuid` | the entry's id: `datalib:node/<uuid>` |
 | `parent_uuid` | its folder; null directly under *Home* |
 | `kind` | `folder` or `link` |
 | `name` | a folder's name; null for a link |
@@ -340,7 +428,7 @@ node" for every kind (step 3 below). The alternatives, and why not:
 
 The sidebar already pins cards. A pinned node is a pinned tab showing
 the Library card **rooted at that node**:
-`libraryTreeView({ root: "datalib:folder/<uuid>" })`. The node's menu
+`libraryTreeView({ root: "datalib:node/<uuid>" })`. The node's menu
 gets Pin to sidebar; the tab's existing pin icon unpins it.
 
 - Pinning *Work* gives a sidebar entry that opens to the Work folder as
@@ -360,9 +448,9 @@ deliberate; pinning is the bridge between them.
 
 Each step is one PR and is useful alone.
 
-1. **Status on chips** (§1), after `sources_from_memory.md` makes the
-   entities answer cheap. Includes the step-count field and the
-   worst-step rule for a group.
+1. **Status on chips** (§1): the Status column's marks and tones on
+   every source and step chip, the problem counts, and the worst-step
+   rule for a group.
 2. **The full menu on every group chip** (the tree's menu equals the
    Sources row's). Small, and removes the mismatch seen above.
 3. **One route for a node's children**, for every kind (an applet, a
@@ -380,8 +468,9 @@ Each step is one PR and is useful alone.
    search (§"Questions").
 
 `docs/dev/plans/datalib_uris.md`, whose Claude Doc is the source of
-truth, gets the new names (`folder/`, and a name for each top-level area and
-for an applet's node) before step 5.
+truth, gets §"One name for a node" (a person's folder, a link and each
+area as a `node`, and an applet's node) before step 5, and
+`datalib/backend/uri/README.md` when step 5 lands.
 
 ## Questions
 
@@ -403,8 +492,18 @@ Settled on 2026-11-28:
 - applets a person opens are under a top-level *Applets*, *Contacts*
   among them.
 
+Settled on 2026-11-29:
+
+- a person's folder, a link and each area are named `datalib:node/<uuid>`,
+  as a data node is; there is no `folder` kind;
+- a chip's status mark is the Status column's, in `statusTone`'s
+  colour;
+- a `node` name carries its kind and name as words before the uuid,
+  which a reader skips (`datalib:node/folder-Work-<uuid>`); not a path
+  segment and not a query.
+
 Not now (decided 2026-11-28): a home for agents beside the person's;
 folders Datalib fills from a saved search, grouped by column values.
 Nothing here should rule either out.
 
-Still open: nothing. The plan is ready for step 1.
+Still open: nothing.

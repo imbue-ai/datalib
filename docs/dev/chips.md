@@ -145,15 +145,20 @@ What goes into the look is each kind's own rule, pure and unit-tested:
 - **A group or a step** — `entityLook` and `entityTitle` in
   `entities.ts`: the name the config gives it now (a step is named
   under its group: "Work Slack · Ingest"), or the producer's until the
-  answer lands; its type's mark or its phase's glyph; and a dot after
-  the name for a status worth noticing — running, waiting, queued,
-  failed, blocked or interrupted. The words are in the tooltip. Where
-  the context already names the group — a step's row under it in the
-  Sources table, its section of the group's dashboard — the chip keeps
-  the producer's short name ("Download") and the tooltip carries the
-  whole one (`keepShown`, the grid's `chips.keepLabels`). Where a
-  status is drawn right beside the chip, as in the Dashboard's rows, the
-  chip drops its dot (`quiet`).
+  answer lands; its type's mark or its phase's glyph; after the name
+  its status, as the Status column marks it (`STATUS_GLYPHS`, the
+  spinner for running) in the colour `statusTone` gives it
+  (`tones.css`), whatever the status; then its row's error and warning
+  counts, less the muted ones, as the Sources table's red and amber
+  pills. The words, when the status began and the counts are in the
+  tooltip. A group's status is its worst step's
+  (`config_model.md` § "What the Manage screen and the wizard make of
+  it"). Where the context already names the group — a step's row under
+  it in the Sources table, its section of the group's dashboard — the
+  chip keeps the producer's short name ("Download") and the tooltip
+  carries the whole one (`keepShown`, the grid's `chips.keepLabels`).
+  Where a status and counts are drawn right beside the chip, as in the
+  Dashboard's rows, the chip drops both (`quiet`).
 
 `chip.css` is the one look. The document frame, the search and
 problems grids, the log card, the Sources card, a source's card,
@@ -212,7 +217,7 @@ The two instances:
 | keyed by | handle (`email:…`) | entity URI (`datalib:group/…`) |
 | asks | the unified grid and search index's `POST /people` and the contacts app's `POST /resolve` | datalib-http's `POST /api/entities` (`manage::post_entities`, from the rows the Manage table reads) |
 | answer | each source's record of the person, and the contact a person made | label, icon token, detail, status, and its row of the Sources table (`row`), whose actions are its menu |
-| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`forget`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`), as on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer reads every step's problems — and on a resync |
+| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`forget`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`), as on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer counts every step's problems — and on a resync |
 
 Why the viewer joins this itself rather than the producer sending
 finished chips: a contact a person linked and a step's status are live
@@ -306,8 +311,8 @@ colour off a chip in a cell.
 
 In the Sources table a group's and a step's Name cell is its chip, a
 step under the row's short name (`sourcesCardModel.ts::decorate`), with
-no status dot (the Status column says it) and the row's problem counts
-beside it. A double-click on it opens what it names; a group is renamed
+no status mark and no counts of its own (`quiet`: the Status column
+says the one, and the row's problem counts are beside it). A double-click on it opens what it names; a group is renamed
 from the row's menu (Rename…), the one way a Name cell's editor opens
 (`canEditCell`).
 

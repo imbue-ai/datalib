@@ -584,7 +584,6 @@ pub fn render_notion(
             let sections = vec![Section::frame(front.draw()), Section::keyed(page_row, out)];
 
             on_doc_complete(RenderedMarkdown {
-                searchable: true,
                 content_hash: None,
                 markdown_uuid: markdown_uuid.clone(),
                 source_id: stanza.to_string(),
@@ -640,7 +639,6 @@ pub fn render_notion(
         let (front, sections) = thread_sections(stanza, page_title, members, anchor, &author_of);
         let rows = doc.rows.clone();
         on_doc_complete(RenderedMarkdown {
-            searchable: true,
             content_hash: None,
             markdown_uuid: markdown_uuid.clone(),
             source_id: stanza.to_string(),

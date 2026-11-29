@@ -280,7 +280,6 @@ pub fn render_all(
         let tree = tree::of(profile, cr, stanza);
         let rows = grid_rows::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
         on_doc_complete(RenderedMarkdown {
-            searchable: true,
             content_hash: None,
             markdown_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),

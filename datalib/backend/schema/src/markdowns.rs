@@ -90,8 +90,4 @@ pub struct MarkdownRow {
     /// older build wrote.
     #[col(sql = "TEXT")]
     pub front: Option<String>,
-    /// The search indexes this document: false for one filed for the grid
-    /// alone, which the keyword pass and the embeddings leave out.
-    #[col(sql = "INTEGER")]
-    pub searchable: bool,
 }

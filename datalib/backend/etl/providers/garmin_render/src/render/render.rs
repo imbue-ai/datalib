@@ -144,7 +144,6 @@ impl Out<'_> {
         let mut rows = build_rows(&mut problems);
         let data_nodes = place(self.source_id, m_uuid, &mut rows);
         (self.on_doc)(RenderedMarkdown {
-            searchable: true,
             content_hash: None,
             markdown_uuid: m_uuid.to_string(),
             source_id: self.source_id.to_string(),

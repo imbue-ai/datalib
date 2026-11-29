@@ -71,7 +71,6 @@ pub(crate) fn thread_in(ws: &str, channel: &str, t: &str, minute: u32) -> Render
     let mut own = row(t, &channel.uuid, t, &stamp(minute));
     own.place_uuid = in_channel.place_uuid.clone();
     RenderedMarkdown {
-        searchable: true,
         content_hash: None,
         markdown_uuid: t.to_string(),
         source_id: SOURCE.to_string(),

@@ -221,8 +221,8 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
     insert_rows(&writer, &[chat_row("c-1", "chats"), message]).await;
     test_sql!(
         "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title, searchable) \
-         VALUES ('c-1','test','claude','chat','test-v1','Test conv',1)"
+         renderer_version, title) \
+         VALUES ('c-1','test','claude','chat','test-v1','Test conv')"
     )
     .query()
     .execute(&writer)
@@ -1131,9 +1131,9 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
     }
 }
 
-/// The problems banner and table read the index's `problems` through the
-/// same read transaction as the grid: a problem the step committed is
-/// there, by query and by document.
+/// The problems banner and table read the problems a source's step
+/// keeps, located through the same read transaction as the grid: a
+/// problem the step recorded is there, by query and by document.
 #[tokio::test]
 async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     let db_path = unique_db_path();
@@ -1142,13 +1142,14 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     let writer = writer(&root).await;
     test_sql!(
         "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title, searchable) \
-         VALUES ('md-1','slack','slack','thread','test-v1','Away team',1)"
+         renderer_version, title) \
+         VALUES ('md-1','slack','slack','thread','test-v1','Away team')"
     )
     .query()
     .execute(&writer)
     .await
     .expect("insert markdown row");
+    insert_rows(&writer, &[chat_row("md-1", "slack")]).await;
     let row = ProblemRow::new(
         "slack",
         Stage::GridRow,
@@ -1158,8 +1159,10 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
         Problem::field("created_at", Reason::CoercionFailed, "yesterday"),
         Some(1),
     );
-    insert_problems(&writer, std::slice::from_ref(&row)).await;
-    commit(&writer, "problems").await;
+    commit(&writer, "rows").await;
+    let row = step_problems(&root, "slack/render_markdown", &[row])
+        .await
+        .remove(0);
 
     let listing = repo
         .problem_keys(&ProblemsQuery::parse(""), &Ids::Any, &[], &[])
@@ -1178,21 +1181,30 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     assert!(repo.document_problems("md-2").await.unwrap().is_empty());
 }
 
-async fn insert_problems(writer: &sqlx::SqlitePool, rows: &[ProblemRow]) {
-    let columns = std::iter::once(ProblemRow::ID_COLUMN)
-        .chain(ProblemRow::TYPED_COLUMNS.iter().copied())
-        .collect::<Vec<_>>();
-    let sql = format!(
-        "INSERT INTO problems ({}) VALUES ({})",
-        columns.join(", "),
-        vec!["?"; columns.len()].join(", ")
-    );
-    for row in rows {
-        row.bind_into(Sql::dynamic(test_sql_id!(), sql.clone()).query())
-            .execute(writer)
-            .await
-            .unwrap();
-    }
+/// `rows` in `step`'s own `problems.sqlite`, written as a step that
+/// sends `problem` lines has the runner write them; each as stored,
+/// stamped, in the order given.
+async fn step_problems(root: &Path, step: &str, rows: &[ProblemRow]) -> Vec<ProblemRow> {
+    let stamp = datalib_time::split_stamp("2370-01-01T00:00:00+02:00");
+    let mut file = datalib_step_problems::StepFile::open(root, step, stamp)
+        .await
+        .unwrap();
+    file.record(rows.to_vec()).await.unwrap();
+    file.finish(&[], datalib_step_problems::Ended::Succeeded)
+        .await
+        .unwrap();
+    let stored = datalib_step_problems::read(&datalib_step_problems::file_of(root, step))
+        .await
+        .unwrap();
+    rows.iter()
+        .map(|r| {
+            stored
+                .iter()
+                .find(|s| s.problem_uuid == r.problem_uuid)
+                .cloned()
+                .expect("stored")
+        })
+        .collect()
 }
 
 /// A download's problem knows only its raw entity; the one whose item is
@@ -1229,8 +1241,9 @@ async fn an_entity_problem_is_located_at_its_items_document() {
     };
     let located = fetch_failed("slack_attachments:T1#C1#1.1#F1", "msg-2");
     let lost = fetch_failed("slack_attachments:T1#C1#2.2#F2", "not-in-the-index");
-    insert_problems(&writer, &[located.clone(), lost.clone()]).await;
-    commit(&writer, "problems").await;
+    commit(&writer, "rows").await;
+    let stored = step_problems(&root, "slack/ingest", &[located, lost]).await;
+    let (located, lost) = (stored[0].clone(), stored[1].clone());
 
     let keys = [located.problem_uuid.clone(), lost.problem_uuid.clone()];
     let documents: Vec<Option<String>> = repo

@@ -57,6 +57,10 @@ test("a channel opened in the tree is listed beside it, a thread read in place",
   await expect(treeRow(page, "#bridge")).toBeVisible();
   // A thread is no place: the channel has nothing below it in the tree.
   await expect(treeRow(page, "Slack Thread")).toHaveCount(0);
+  // The DMs are under one place beside the channels, not among them.
+  await expect(treeRow(page, "Lt. Cmdr. Data")).toHaveCount(0);
+  await treeRow(page, "Slack DMs").click();
+  await expect(treeRow(page, "Lt. Cmdr. Data")).toBeVisible();
 
   await treeRow(page, "#bridge").click();
   await expect(page.locator(".lib-pane-title")).toHaveText("#bridge");

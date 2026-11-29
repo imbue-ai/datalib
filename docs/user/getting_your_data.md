@@ -3998,7 +3998,9 @@ replies; a message no one replied to is a thread of one. Its grid rows
 are one `Slack Thread` row per document, one `Slack Message` row per
 message and one `Slack Reaction` row per reaction; the workspace, and the
 channel or DM, are places the rows sit in (`Slack Workspace`,
-`Slack Channel`, `Slack DM`). No time series. The raw store is
+`Slack Channel`, `Slack DM`). Every DM and group DM of a workspace sits
+under one place of its own, `DMs` (`Slack DMs`), which has no record in
+Slack. No time series. The raw store is
 `<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`,
 conversations in `channels`, people in `users`, bots in `bots`.
 

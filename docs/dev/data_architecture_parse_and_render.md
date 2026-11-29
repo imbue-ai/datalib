@@ -77,8 +77,8 @@ database per source, at
 `<data_root>/<name>/render_markdown/indexed_markdown.doltlite_db`, holding
 
   - `markdowns` — one row per rendered document: its `markdown_uuid`,
-    its `renderer_version`, the `render_unit_key` it was rendered from, and
-    whether the search indexes it (`searchable`). Nothing on it
+    its `renderer_version` and the `render_unit_key` it was rendered
+    from. Nothing on it
     is stamped per run — a re-render of an unchanged document writes
     an identical row. Its `front` is the document's front
     matter as its renderer handed it: facts in order

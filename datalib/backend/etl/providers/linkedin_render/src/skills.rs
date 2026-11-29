@@ -193,7 +193,6 @@ pub fn build(
             render_version: RENDER_VERSION,
             rows: rows_out,
             sections,
-            searchable: true,
             content_hash: None,
             edges: Vec::new(),
             contacts: Vec::new(),

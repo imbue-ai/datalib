@@ -74,7 +74,6 @@ fn document(uuid: &str, contacts: Vec<NormalizedContact>) -> RenderedMarkdown {
         .build()
         .expect("a valid row");
     RenderedMarkdown {
-        searchable: true,
         content_hash: None,
         markdown_uuid: uuid.to_string(),
         source_id: "mail".into(),
