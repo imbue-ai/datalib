@@ -65,9 +65,13 @@ place, `datalib_problem_mutes`:
 
 1. `datalib-http` reads the ids the mutes store has published, read-only
    at `main`'s head (`read_published`).
-2. It counts every step's error and warning rows, each read where its
-   step keeps it (`datalib_step_problems::of_steps`), by whose it is and
-   whether its id is muted (`count_rows`, over `counts`). Whose it is, is `datalib_problems::CountedBy`: a
+2. It counts every step's error and warning rows where its step keeps
+   them, by whose each is and whether its id is muted: one
+   `COUNT … GROUP BY` over each store's `problems`, the muted ids bound
+   as one JSON array, so no row is read
+   (`datalib_step_problems::counts_of_steps_but_writing`, summed by
+   `count_tallies` over `counts`). A store is counted again only once
+   its file has moved or the mutes have changed. Whose a row is, is `datalib_problems::CountedBy`: a
    fetch-stage row is the source's `ingest` step's, a `time_series` row
    its `render_time_series` step's, an `occurrences` row its
    `render_occurrences` step's, the index's own row about a render
@@ -81,11 +85,11 @@ place, `datalib_problem_mutes`:
    it costs is the refresh's time. Its count is then the
    whole-store `problems{severity=…}` it last reported in this run (a
    download sends it at each seal, a render at each checkpoint) less
-   the rows of it that the last read found muted; before its first
-   report this run, the rows that last read found. A plain `.sqlite`
-   file is read as usual. Once the step has ended, its stores are read
-   again (`count_steps`; the loop's `steps.state` says which steps are
-   running).
+   the rows of it that the last count found muted; before its first
+   report this run, what that last count found. A plain `.sqlite`
+   file is counted as usual. Once the step has ended, its stores are
+   counted again (`count_steps`; the loop's `steps.state` says which
+   steps are running).
 3. The row's number is the unmuted rows; the muted ones are said on
    hover. With the number the row carries `problems_query`, the grid's
    query for exactly those rows (`query`, and `group_query` for a
@@ -96,9 +100,9 @@ place, `datalib_problem_mutes`:
    steps it lacks.
 
 A muted problem that was fixed is no longer in its step's store, so it
-counts nothing; and since the count and the list read the same rows
-(the grid gathers them into a table of its read's own), they cannot
-drift. `//datalib/backend/applets` checks it: for every
+counts nothing; and since the count and the list read the same stores
+(the grid keeps their rows on its connection, a source at a time), they
+cannot drift. `//datalib/backend/applets` checks it: for every
 counter over rows of every stage and severity, the number is the rows
 its query lists.
 
@@ -117,10 +121,9 @@ the same moment; a caller that asks while a read is being made waits
 for it and takes it, so one refresh is one read.
 
 While a step runs, its number and the list a double-click opens can
-differ in one way: a mute made during the run, of a row that run
-found, is taken off the number only once the step ends. Both move at
-a seal and stand still between seals, since the list reads each store
-at `main`, as its step last sealed it.
+differ: a mute made during the run is taken off the number only once
+the step ends, since its stores are not counted again until then, and
+the list shows that step's rows as the grid last read them.
 
 A mute is a commit to a store under `datalib_curated/`, which the app's
 watch reports as `curated`; that, and the index moving, make the Manage

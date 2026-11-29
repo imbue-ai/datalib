@@ -361,6 +361,8 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
             // Every render pass asks it once per download problem.
             "CREATE INDEX IF NOT EXISTS grid_rows_by_upstream_key \
              ON grid_rows (upstream_entity_kind, upstream_id)",
+            // A document's banner asks which raw records its rows are.
+            "CREATE INDEX IF NOT EXISTS entity_items_by_item ON entity_items (item_uuid)",
         ])
 }
 

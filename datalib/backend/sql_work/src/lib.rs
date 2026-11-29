@@ -13,6 +13,7 @@
 //! what one request's statements did; a test can [`record_under`] a folder
 //! to read each statement's work back.
 
+pub mod budget;
 mod census;
 pub mod judge;
 pub mod params;
@@ -29,6 +30,7 @@ use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Once;
 
+pub use budget::Budget;
 pub use judge::Work;
 pub use recording::{record_under, Ran, Recording};
 pub use rows_read::{

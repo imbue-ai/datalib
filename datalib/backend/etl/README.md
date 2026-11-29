@@ -131,21 +131,44 @@ on each run, so its rows replace the store's whole
 unchanged. `unified_grid_and_search_index` keeps only its own rows, about a render store
 it could not read, and drops a source's when it reads that store again.
 
-The Manage screen counts every step's error and warning rows, read
-where each step keeps them, less the ones a person muted. Which step a
-row counts toward, and why a count opens exactly the rows it counted,
-is [`problem_mutes/README.md`](../problem_mutes/README.md). A reader
-keeps each file's rows until the file changes, so a refresh reopens
-only what moved, and it never opens a `.doltlite_db` whose step is
-running: such a store changes at every seal, so each refresh would
-reopen it, and reopening a large store during a sync has taken seconds
-([`doltlite.md`](/docs/dev/doltlite.md#not-yet-measured)). A step
-reports
-whole-store counts of the rows it found itself as
-`problems{severity=…}` metrics — a download at each seal, a render at
-each checkpoint, every step at its end — and those are what a running
-step's count is, and what a step that writes no rows (a package's own
-program) is drawn from, in grey.
+Three readers read problems, and each reads what its answer needs:
+
+1. **A document's banner** (`datalib_step_problems::of_document`)
+   opens only the stores of the document's own source's steps. In each
+   it looks up by `problems_by_scope` the rows about the document, then
+   the download rows of the raw records its rows were rendered from,
+   whose keys come from the render store's `entity_items`, looked up by
+   `entity_items_by_item`. A step's own `problems.sqlite` has no index, and only it
+   can hold an entity row that names its item (a `problem` line may
+   carry one), so it is read in one statement over the file.
+2. **The Manage counts** (`datalib_step_problems::counts_of_steps_but_writing`)
+   count each store's error and warning rows with one `COUNT … GROUP BY`,
+   less the ones a person muted; no row is read. Which step a row
+   counts toward, and why a count opens exactly the rows it counted, is
+   [`problem_mutes/README.md`](../problem_mutes/README.md).
+3. **The problems grid** keeps every step's rows on the
+   `unified_grid_and_search_index` applet's connection, a source at a
+   time, and reads a source's stores again only when one of them has
+   moved (`DoltRepo::pinned_problems`).
+
+The counts and the grid keep what they read of each file until the file
+changes, so a refresh reopens only what moved. No reader opens a
+`.doltlite_db` whose step is running (`steps.state` in
+`system/supervisor.sqlite`): such a store changes at every seal, so each
+refresh would reopen it, and reopening a large store during a sync has
+taken seconds ([`doltlite.md`](/docs/dev/doltlite.md#not-yet-measured)).
+What stands in for it is what that process last read of it; a banner
+whose source's render is running shows the rows the grid last read, and
+none if the grid has not read them. A step reports whole-store counts of
+the rows it found itself as `problems{severity=…}` metrics — a download
+at each seal, a render at each checkpoint, every step at its end — and
+those are what a running step's count is, and what a step that writes
+no rows (a package's own program) is drawn from, in grey.
+
+A test of any of these reads seeds problems the request has no business
+with and checks the request's statements against a
+`datalib_sql_work::Budget`: the rows they walked and how often each ran
+(`unified_grid_and_search_index_tests/problems_work.rs`).
 
 ## Volatile fields: split them out, don't diff them
 
