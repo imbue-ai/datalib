@@ -8,11 +8,14 @@ mod paged;
 pub use paged::{render_paged, titles, PagedOutcome, ReadClock, SessionRender};
 
 use datalib_etl_chat_common::normalize::json_pretty_sorted;
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{AuthorKind, ItemKind, NormalizedChatItem, UpstreamRef};
 use datalib_etl_render::html::{escape_text, md_code_block};
+use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_id::Identity;
-use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
 
 /// The `render_unit_query` of an agent-session render's diff scan: the
 /// transcripts the diff since `?1` touched, by `transcripts.id`, over
@@ -121,10 +124,13 @@ pub fn project_node(source_id: &str, kind: &str, id: Identity) -> DataNodeRow {
         .named(Some(name))
         .upstream(id.entity_kind, id.natural_key, None)
         .place()
+        .owning_itself()
 }
 
 /// The session a sub-agent's transcript ran in, as that session's own
-/// document describes itself: read together, under the same project.
+/// document describes itself: read together, under the same project. It
+/// owns itself: the session is its own document, or, with no transcript
+/// of its own, emitted once ([`containers`]).
 pub fn parent_session_node(
     source_id: &str,
     kind: &str,
@@ -135,6 +141,53 @@ pub fn parent_session_node(
         .named(name.map(str::to_string))
         .upstream(id.entity_kind, id.natural_key, None)
         .read_together()
+        .owning_itself()
+}
+
+/// The render unit every project, and every parent session with no
+/// transcript of its own, is emitted under.
+pub const CONTAINERS_RENDER_UNIT: &str = "projects";
+pub const CONTAINERS_READ: &[&str] = &["transcripts"];
+
+/// `nodes`, emitted under [`CONTAINERS_RENDER_UNIT`] when it is stale.
+pub fn emit_containers(
+    ctx: &RenderCtx<'_>,
+    profile: &RenderProfile,
+    nodes: Vec<DataNodeRow>,
+) -> anyhow::Result<()> {
+    ctx.emit_containers(
+        &Containers {
+            render_unit_key: CONTAINERS_RENDER_UNIT,
+            reads: CONTAINERS_READ,
+            provider: profile.provider,
+            source_label: &profile.source_label,
+            render_version: profile.render_version,
+        },
+        || Ok(nodes),
+    )?;
+    Ok(())
+}
+
+/// Each container a transcript's chat names (`chains`, each top first: its
+/// project, then for a sub-agent its session), once, under the one above
+/// it; less a session that is a document of its own (`documents`, by
+/// uuid), which owns its node there.
+pub fn containers(
+    chains: impl IntoIterator<Item = Vec<DataNodeRow>>,
+    documents: &HashSet<String>,
+) -> Vec<DataNodeRow> {
+    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
+    for chain in chains {
+        let mut at = Lineage::top();
+        for node in chain {
+            let node = node.under(&at);
+            at = at.below(&node);
+            if !documents.contains(&node.uuid) {
+                out.entry(node.uuid.clone()).or_insert(node);
+            }
+        }
+    }
+    out.into_values().collect()
 }
 
 pub fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {

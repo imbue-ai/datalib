@@ -9,14 +9,16 @@ mod grid_rows;
 mod markdown;
 mod tree;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
+use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_handle::Handle;
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 
@@ -139,7 +141,14 @@ pub struct Parsed {
     pub render: Option<HashSet<String>>,
     /// The signed-in user, by the handle their own posts carry.
     pub account: Option<Handle>,
+    /// Every repository or project a stored change request is in, by
+    /// uuid, with its name: taken before [`Parsed::narrow`] drops the
+    /// change requests this pass does not render.
+    pub places: BTreeMap<String, (Container, String)>,
 }
+
+/// The render unit every repository or project is emitted under.
+pub const CONTAINERS_RENDER_UNIT: &str = "repositories";
 
 impl Parsed {
     /// Narrow to what changed since the cursor. A change request's row
@@ -164,6 +173,14 @@ impl Parsed {
             }
             out
         });
+        self.places = self
+            .change_requests
+            .iter()
+            .filter_map(|cr| {
+                let c = cr.container_node.as_ref()?;
+                Some((c.uuid.clone(), (c.clone(), cr.container.clone())))
+            })
+            .collect();
         self.render = range.narrow(forward.as_ref());
         if let Some(render) = self.render.as_ref() {
             self.change_requests
@@ -174,6 +191,37 @@ impl Parsed {
             self.comments.retain(|c| render.contains(&c.parent_row_id));
         }
     }
+}
+
+/// Each repository or project a stored change request is in, once, when
+/// their render unit is stale. It reads the change requests' table whole:
+/// a repository goes once no change request is in it.
+pub fn emit_containers(
+    ctx: &RenderCtx<'_>,
+    profile: &ForgeProfile,
+    parsed: &Parsed,
+    stanza: &str,
+) -> Result<()> {
+    ctx.emit_containers(
+        &Containers {
+            render_unit_key: CONTAINERS_RENDER_UNIT,
+            reads: &[profile.table],
+            provider: profile.provider,
+            source_label: profile.source_label,
+            render_version: profile.render_version,
+        },
+        || Ok(containers(parsed, stanza)),
+    )?;
+    Ok(())
+}
+
+/// Each repository or project in [`Parsed::places`], as a node.
+pub fn containers(parsed: &Parsed, stanza: &str) -> Vec<DataNodeRow> {
+    parsed
+        .places
+        .values()
+        .map(|(c, name)| tree::container(c, name, stanza))
+        .collect()
 }
 
 #[derive(Debug, Default, Clone)]
@@ -463,10 +511,8 @@ mod tests {
             .collect();
         assert_eq!(
             data_nodes,
-            vec![
-                ("repo", None, true, false),
-                ("pr", Some("repo"), false, true)
-            ]
+            vec![("pr", Some("repo"), false, true)],
+            "the change request carries its own node alone"
         );
         type At<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
         let at: Vec<At<'_>> = doc

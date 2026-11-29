@@ -29,7 +29,9 @@ pub use parse::parse_api_dir;
 /// v11: the description and each comment open with the one message
 ///      header every renderer writes, the review's state and `reply` as
 ///      tags in it.
-pub const RENDER_VERSION: u32 = 11;
+/// v12: the repository or project is emitted once, not copied into every
+///      change request.
+pub const RENDER_VERSION: u32 = 12;
 
 pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Gitlab,

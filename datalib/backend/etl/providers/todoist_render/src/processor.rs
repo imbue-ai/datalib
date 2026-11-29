@@ -7,12 +7,15 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_render::inputs::{Inputs, RenderUnit};
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+};
 use datalib_etl_todoist::ingest::{db_path_for, RawDb};
 use datalib_etl_todoist_config::TodoistRenderConfig;
+use datalib_schema::providers::Provider;
 
 use crate::ids;
-use crate::render::{build, RENDER_VERSION};
+use crate::render::{self, build, RENDER_VERSION};
 use crate::store::{self, flag};
 
 pub fn plan_render(
@@ -62,6 +65,16 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
     let projects = store.project_ids();
     ctx.progress.set_length(Some(projects.len() as u64));
 
+    ctx.emit_containers(
+        &Containers {
+            render_unit_key: render::CONTAINERS_RENDER_UNIT,
+            reads: render::CONTAINERS_READ,
+            provider: Provider::Todoist,
+            source_label: render::SOURCE_LABEL,
+            render_version: render::RENDER_VERSION,
+        },
+        || Ok(render::containers(&store, ctx.name)),
+    )?;
     let mut render_units: Vec<RenderUnit> = Vec::new();
     let mut excluded = 0;
     for project in projects.iter().filter(|p| store.renders(p)) {

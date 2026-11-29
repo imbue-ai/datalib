@@ -21,6 +21,7 @@ use datalib_etl_chat_common::types::NormalizedChat;
 use datalib_etl_chat_common::RenderTarget;
 use datalib_etl_render::inputs::{RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::pages::{batches, PageSize};
+use datalib_schema::data_nodes::DataNodeRow;
 use serde_json::Value;
 use sqlx::SqlitePool;
 
@@ -122,6 +123,15 @@ pub trait SessionRender {
         clock: &ReadClock,
     ) -> impl Future<Output = Result<Vec<Self::Record>>>;
 
+    /// The containers the chat of transcript `id` sits in, top first: its
+    /// project, then for a sub-agent its session. `titles` as below.
+    fn containers_of(
+        &self,
+        id: &str,
+        meta: &Value,
+        titles: &HashMap<String, String>,
+    ) -> Vec<DataNodeRow>;
+
     /// One chat per transcript in `page`, from `records`. `titles` is
     /// every transcript's, for a subagent named after its parent.
     fn build_chats(
@@ -140,6 +150,9 @@ pub struct PagedOutcome {
     /// Transcripts left alone: nothing they read changed.
     pub skipped: usize,
     pub new_head: Option<String>,
+    /// Every transcript's containers, each once ([`crate::containers`]),
+    /// for the processor to emit.
+    pub containers: Vec<DataNodeRow>,
 }
 
 /// Every transcript's title, by transcript id.
@@ -211,6 +224,16 @@ fn render_open<S: SessionRender>(
     })?;
 
     let titles = titles(&transcripts);
+    let documents: HashSet<String> = transcripts
+        .iter()
+        .map(|(id, _)| source.chat_uuid(id))
+        .collect();
+    let containers = crate::containers(
+        transcripts
+            .iter()
+            .map(|(id, meta)| source.containers_of(id, meta, &titles)),
+        &documents,
+    );
     // No early return on an empty store: a run that deleted every
     // transcript still has to declare their render units empty so the
     // documents are deleted.
@@ -290,6 +313,7 @@ fn render_open<S: SessionRender>(
         rendered: renderer.finish().docs_rendered,
         skipped: plan.skipped,
         new_head: scan.new_head,
+        containers,
     })
 }
 

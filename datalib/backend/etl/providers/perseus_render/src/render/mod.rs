@@ -53,4 +53,6 @@ mod tree;
 /// v17: an edition's title and text are escaped as markdown, so markup
 ///      in them shows as typed.
 /// v18: the front matter's values are JSON-quoted (`yaml_scalar`).
-pub const RENDER_VERSION: u32 = 18;
+/// v19: the work and each edition are emitted once, not copied into
+///      every document.
+pub const RENDER_VERSION: u32 = 19;

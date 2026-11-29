@@ -89,13 +89,21 @@ fn render_one(
 
     let front = front(profile, event, source_id, start.as_deref());
     let sections = render_markdown(profile, event, source_id, start.as_deref());
-    let data_nodes = tree(profile, event, source_id);
+    let in_calendar = Lineage::top().below(&calendar_node(
+        source_id,
+        &event.calendar_uuid,
+        &event.calendar_label,
+        event.calendar_entity_kind,
+        &event.calendar_upstream_id,
+        profile.account.clone(),
+    ));
+    let data_nodes = vec![own_node(profile, event, source_id).under(&in_calendar)];
     let row = build_grid_row(
         profile,
         event,
         source_id,
         start,
-        &Lineage::top().below(&data_nodes[0]),
+        &in_calendar,
         &mut problems,
     );
     Ok(RenderedMarkdown {
@@ -535,24 +543,33 @@ fn build_grid_row(
         )
 }
 
-/// The calendar, a place, and the event in it, read on its own. A
-/// changed occurrence sits in the calendar beside its series, which it
-/// links.
-fn tree(
+/// A calendar, a place keyed by upstream's id for it. It owns itself: a
+/// source emits each of its calendars once, and an event only says it
+/// sits there.
+pub fn calendar_node(
+    source_id: &str,
+    uuid: &str,
+    label: &str,
+    entity_kind: &'static str,
+    upstream_id: &str,
+    account: Option<String>,
+) -> DataNodeRow {
+    DataNodeRow::new("", uuid, source_id, "Calendar")
+        .named(Some(label.to_string()))
+        .upstream(entity_kind, upstream_id.to_string(), account)
+        .place()
+        .owning_itself()
+}
+
+/// The event, read on its own. A changed occurrence sits in the calendar
+/// beside its series, which it links.
+fn own_node(
     profile: &CalendarRenderProfile,
     event: &NormalizedEvent,
     source_id: &str,
-) -> Vec<DataNodeRow> {
+) -> DataNodeRow {
     let md = &event.event_uuid;
-    let calendar = DataNodeRow::new(md, &event.calendar_uuid, source_id, "Calendar")
-        .named(Some(event.calendar_label.clone()))
-        .upstream(
-            event.calendar_entity_kind,
-            event.calendar_upstream_id.clone(),
-            profile.account.clone(),
-        )
-        .place();
-    let own = DataNodeRow::new(md, md, source_id, kind_of(event))
+    DataNodeRow::new(md, md, source_id, kind_of(event))
         .named(Some(title_of(event).to_string()))
         .upstream(
             event.upstream_entity_kind,
@@ -560,8 +577,6 @@ fn tree(
             profile.account.clone(),
         )
         .read_together()
-        .under(&Lineage::top().below(&calendar));
-    vec![calendar, own]
 }
 
 /// A series points at each of its changed occurrences, and an occurrence
@@ -804,10 +819,8 @@ mod tests {
         let cal = "33333333-3333-8333-8333-333333333333";
         assert_eq!(
             data_nodes,
-            vec![
-                (cal, None, true, false, Some("bridge")),
-                (SERIES, Some(cal), false, true, Some("bridge#staff")),
-            ]
+            vec![(SERIES, Some(cal), false, true, Some("bridge#staff"))],
+            "the event carries its own node alone; its calendar is emitted once"
         );
         let row = &doc.rows[0];
         assert_eq!(row.parent_uuid.as_deref(), Some(cal));

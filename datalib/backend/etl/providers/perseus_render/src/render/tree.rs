@@ -58,6 +58,28 @@ pub(super) fn chapter(
     vec![work, ed, own]
 }
 
+/// The work and each edition in it, each once: the places every book and
+/// chapter sits in, which a document only points at.
+pub(super) fn containers(source_id: &str, editions: &[Edition]) -> Vec<DataNodeRow> {
+    let work = work("", source_id);
+    let in_work = Lineage::top().below(&work);
+    let mut out = vec![work];
+    for e in editions {
+        out.push(
+            identified("", ids::edition(source_id, &e.id), source_id, "Edition")
+                .named(Some(e.title.clone()))
+                .place()
+                .under(&in_work),
+        );
+    }
+    out
+}
+
+/// What a document carries of its chain: its own node, the last.
+pub(super) fn own(mut chain: Vec<DataNodeRow>) -> Vec<DataNodeRow> {
+    chain.split_off(chain.len().saturating_sub(1))
+}
+
 /// The document's own row where its container sits (the last of
 /// `data_nodes`), every other row inside it.
 pub(super) fn place(rows: &mut [GridRow], data_nodes: &[DataNodeRow]) {

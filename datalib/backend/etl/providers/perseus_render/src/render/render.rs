@@ -6,7 +6,7 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::{RenderedMarkdown, RenderedNode};
 use datalib_etl_render::html::{escape_md_block, escape_md_inline};
 use datalib_etl_render::section::Section as DocSection;
 use datalib_schema::edges::EdgeRow;
@@ -48,6 +48,25 @@ pub struct RenderSummary {
 /// what the store holds under it that a run did not emit is gone.
 pub fn render_unit_key(source_id: &str) -> String {
     source_id.to_string()
+}
+
+/// The work and its editions, emitted once under the same render unit as
+/// every document, since everything renders every run.
+pub fn emit_containers(
+    parsed: &ParsedPerseus,
+    source_id: &str,
+    emit: &mut dyn FnMut(RenderedNode) -> Result<()>,
+) -> Result<()> {
+    for node in tree::containers(source_id, &parsed.editions) {
+        emit(RenderedNode::new(
+            node,
+            Provider::Perseus,
+            "Perseus",
+            render_unit_key(source_id),
+            RENDER_VERSION,
+        ))?;
+    }
+    Ok(())
 }
 
 pub fn render_all(
@@ -126,8 +145,9 @@ fn render_book(
     let mut rows: Vec<GridRow> = book_grid_row(source_id, book, &m_uuid, &mut problems)
         .into_iter()
         .collect();
-    let data_nodes = tree::book(source_id, &book.n, &m_uuid, &book_title(&book.n));
-    tree::place(&mut rows, &data_nodes);
+    let chain = tree::book(source_id, &book.n, &m_uuid, &book_title(&book.n));
+    tree::place(&mut rows, &chain);
+    let data_nodes = tree::own(chain);
     let edges: Vec<EdgeRow> = Vec::new();
 
     summary.rows_emitted += rows.len();
@@ -198,13 +218,14 @@ fn render_chapter(
         ));
         idx += 1;
     }
-    let data_nodes = tree::chapter(
+    let chain = tree::chapter(
         source_id,
         edition,
         ids::chapter(source_id, &book.n, &chapter.n, &edition.id),
         &conversation_name(&book.n, &chapter.n, edition),
     );
-    tree::place(&mut rows, &data_nodes);
+    tree::place(&mut rows, &chain);
+    let data_nodes = tree::own(chain);
     let edges = chapter_edges(source_id, book, chapter, edition, &m_uuid, alignments);
 
     summary.rows_emitted += rows.len();
@@ -651,9 +672,40 @@ mod tests {
         let chapter = ids::chapter("perseus", "1", "1", "perseus-grc2").uuid;
         let section = ids::section("perseus", "1", "1", "1", "perseus-grc2").uuid;
         let book_doc = &docs[0];
-        assert_eq!(book_doc.data_nodes[0].uuid, work);
-        assert!(book_doc.data_nodes[0].is_place);
+        assert_eq!(
+            book_doc.data_nodes.len(),
+            1,
+            "a document carries its own node"
+        );
+        assert_eq!(
+            book_doc.data_nodes[0].parent_uuid.as_deref(),
+            Some(work.as_str())
+        );
         assert_eq!(book_doc.rows[0].parent_uuid.as_deref(), Some(work.as_str()));
+        let mut emitted = Vec::new();
+        emit_containers(&parsed, "perseus", &mut |n| {
+            emitted.push(n);
+            Ok(())
+        })
+        .unwrap();
+        let emitted: Vec<_> = emitted
+            .iter()
+            .map(|n| {
+                (
+                    n.node.uuid.as_str(),
+                    n.node.parent_uuid.as_deref(),
+                    n.node.is_place,
+                )
+            })
+            .collect();
+        assert_eq!(
+            emitted,
+            [
+                (work.as_str(), None, true),
+                (edition.as_str(), Some(work.as_str()), true)
+            ],
+            "the work and its edition, each once"
+        );
         let ch = &docs[1];
         let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = ch
             .data_nodes
@@ -669,11 +721,7 @@ mod tests {
             .collect();
         assert_eq!(
             data_nodes,
-            vec![
-                (work.as_str(), None, true, false),
-                (edition.as_str(), Some(work.as_str()), true, false),
-                (chapter.as_str(), Some(edition.as_str()), false, true),
-            ]
+            vec![(chapter.as_str(), Some(edition.as_str()), false, true)]
         );
         let row = |uuid: &str| ch.rows.iter().find(|r| r.uuid == uuid).unwrap();
         assert_eq!(row(&chapter).parent_uuid.as_deref(), Some(edition.as_str()));
