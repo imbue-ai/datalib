@@ -1,18 +1,15 @@
-//! `nodes`, one row per data node, written from what is said of each
-//! (`data_nodes`): by the node itself when a render emitted it on its own
-//! (`rendered_nodes`: a folder, a label), else by the documents that carry
-//! it. And a grid row for every data node that has none of its own: a
-//! channel, a label, a project, most places. A node that is also a
-//! document's row (a thread, a chat) already has one and is left to that
-//! document. The rest are written here, so every node of the tree can be
-//! found, linked and listed like any row. Such a row belongs to no
-//! document (`markdown_uuid` is null). A node, and a row written for one,
-//! are deleted when the last account of it is: its own, or its last
-//! carrier's.
+//! `nodes`, one row per data node, written from its one `data_nodes` row:
+//! the node's own when a render emitted it on its own (`rendered_nodes`: a
+//! folder, a label), else the document's that holds it. And a grid row
+//! for every data node that has none of its own: a channel, a label, a
+//! project, most places. A node that is also a document's row (a thread, a
+//! chat) already has one and is left to that document. The rest are
+//! written here, so every node of the tree can be found, linked and listed
+//! like any row. Such a row belongs to no document (`markdown_uuid` is
+//! null). A node, and a row written for one, are deleted with its owner.
 //!
 //! Only the nodes a pass touched are rewritten ([`super::WriteLock`] keeps
-//! them): a node whose accounts changed, or whose grid row moved between
-//! documents, which is what [`WRITE_FROM_BEST_ACCOUNT`] chooses by.
+//! them): a node whose owner wrote or removed it.
 
 use std::sync::LazyLock;
 
@@ -34,12 +31,9 @@ pub(super) const NODES_SHAPE: &str = "3";
 /// How many nodes one statement rewrites, its uuids bound as one array.
 const AT_ONCE: usize = 4_000;
 
-/// Writes each node of the JSON array `?` as one account of it tells it:
-/// the document that holds the node's own grid row, which knows it best;
-/// else its own, when a render emitted it on its own; else its newest, the
-/// one with the greatest `owner_uuid`, whose stamp-led ids make that the
-/// latest. A node already so is not written.
-pub(super) static WRITE_FROM_BEST_ACCOUNT: LazyLock<Sql> = LazyLock::new(|| {
+/// Writes each node of the JSON array `?` as its owner tells it. A node
+/// already so is not written.
+pub(super) static WRITE_FROM_OWNER: LazyLock<Sql> = LazyLock::new(|| {
     let columns: Vec<&str> = std::iter::once(NodeRow::ID_COLUMN)
         .chain(NodeRow::TYPED_COLUMNS.iter().copied())
         .collect();
@@ -58,14 +52,8 @@ pub(super) static WRITE_FROM_BEST_ACCOUNT: LazyLock<Sql> = LazyLock::new(|| {
         sql_id!("etl.render.grid.settle_nodes"),
         format!(
             "INSERT INTO nodes ({}) \
-         SELECT {} FROM json_each(?) CROSS JOIN data_nodes n \
-            ON n.uuid = json_each.value AND n.owner_uuid = COALESCE(\
-               (SELECT d.owner_uuid FROM grid_rows g CROSS JOIN data_nodes d \
-                   ON d.owner_uuid = g.markdown_uuid AND d.uuid = g.uuid \
-                WHERE g.uuid = json_each.value), \
-               (SELECT r.uuid FROM rendered_nodes r WHERE r.uuid = json_each.value), \
-               (SELECT max(d.owner_uuid) FROM data_nodes d INDEXED BY data_nodes_by_uuid \
-                WHERE d.uuid = json_each.value)) \
+         SELECT {} FROM json_each(?) CROSS JOIN data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 \
+            ON n.uuid = json_each.value \
          WHERE true \
          ON CONFLICT (uuid) DO UPDATE SET {} WHERE ({}) IS NOT ({})",
             each(""),
@@ -83,7 +71,7 @@ pub(super) const UNCARRIED: Sql = sql!(
     "\
     DELETE FROM nodes \
     WHERE uuid IN (SELECT value FROM json_each(?)) \
-      AND NOT EXISTS (SELECT 1 FROM data_nodes n INDEXED BY data_nodes_by_uuid \
+      AND NOT EXISTS (SELECT 1 FROM data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 \
                       WHERE n.uuid = nodes.uuid)"
 );
 
@@ -100,8 +88,7 @@ pub(super) const ORPHANED: Sql = sql!(
 
 /// The nodes of the JSON array `?` no document holds a row for, with what
 /// each says of its source: a node emitted on its own in its
-/// `rendered_nodes` row, any other in the document row of its newest
-/// account.
+/// `rendered_nodes` row, any other in its owner's document row.
 pub(super) const WITHOUT_A_ROW: Sql = sql!(
     "etl.render.grid.list_nodes_without_row",
     "\
@@ -111,15 +98,14 @@ pub(super) const WITHOUT_A_ROW: Sql = sql!(
     LEFT JOIN rendered_nodes r ON r.uuid = n.uuid \
     LEFT JOIN grid_rows d INDEXED BY grid_rows_by_markdown \
        ON d.is_document = 1 AND d.markdown_uuid = \
-          (SELECT max(a.owner_uuid) FROM data_nodes a INDEXED BY data_nodes_by_uuid \
+          (SELECT a.owner_uuid FROM data_nodes a INDEXED BY sqlite_autoindex_data_nodes_1 \
            WHERE a.uuid = n.uuid) \
     WHERE NOT EXISTS (SELECT 1 FROM grid_rows g \
                       WHERE g.uuid = n.uuid AND g.markdown_uuid IS NOT NULL)"
 );
 
-/// A node no document holds a row for. The source's facts are `None` while
-/// a carried node's newest account's document has lost its own row to
-/// another document and not been rendered again.
+/// A node no document holds a row for. The source's facts are `None` when
+/// its owner has no document row in the index.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub(super) struct Unrowed {
     #[sqlx(flatten)]
@@ -131,7 +117,7 @@ pub(super) struct Unrowed {
 /// The row a node is shown as. A node has no author and no time of its
 /// own, so those stay empty; its name is its title. `None` without the
 /// source's facts, or for a provider tag this build does not know, which
-/// its carrier's own rows could not have been written with either.
+/// its owner's own rows could not have been written with either.
 pub(super) fn node_row(unrowed: &Unrowed) -> Option<GridRow> {
     let node = &unrowed.node;
     let provider = Provider::parse(unrowed.provider.as_deref()?)?;
@@ -170,9 +156,9 @@ pub(super) struct Rewritten {
 }
 
 /// For the nodes the transaction touched: rewrite each `nodes` row from
-/// the documents' accounts ([`WRITE_FROM_BEST_ACCOUNT`]), delete the nodes no document
-/// carries and the grid rows written for them, and write a grid row for
-/// each node that has none.
+/// its owner's ([`WRITE_FROM_OWNER`]), delete the nodes no owner holds
+/// and the grid rows written for them, and write a grid row for each node
+/// that has none.
 pub(super) async fn rewrite_touched(
     conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
     write_lock: &WriteLock,
@@ -185,7 +171,7 @@ pub(super) async fn rewrite_touched(
     for some in touched.chunks(AT_ONCE) {
         let set = serde_json::to_string(some)?;
         // Audited: built from `NodeRow`'s associated consts alone.
-        for sql in [WRITE_FROM_BEST_ACCOUNT.clone(), UNCARRIED] {
+        for sql in [WRITE_FROM_OWNER.clone(), UNCARRIED] {
             rewritten.changed += sql
                 .query()
                 .bind(&set)
@@ -214,7 +200,7 @@ pub(super) async fn rewrite_touched(
                 tracing::warn!(
                     node = %node.node.uuid,
                     provider = node.provider.as_deref().unwrap_or("none"),
-                    "a node whose newest carrier has no document row, or names a provider \
+                    "a node whose owner has no document row, or names a provider \
                      this build does not know; its own row is left as it was"
                 );
                 continue;

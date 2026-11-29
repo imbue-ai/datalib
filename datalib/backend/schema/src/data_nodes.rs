@@ -1,21 +1,21 @@
-// What is said of each data node, filed under its owner: a document's own
+// What is said of each data node, under its one owner: a document's own
 // node under the document, a node a render emits on its own (a folder, a
-// label) under itself, and, for a source that does not emit its
-// containers yet, a copy of each container above a document under that
-// document. The index step combines them into one row per node, `nodes`,
-// which is what a reader reads.
+// label) under itself, and a node a document holds that is no document of
+// its own (a Google Doc's comment) under that document. A node has one
+// owner, so its uuid is the key: a store refuses a second owner of a node
+// whoever writes it, and the index step writes each node's row in `nodes`
+// from this one.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// A node's accounts by its uuid, the newest found with one seek however
-/// many documents name it. In the grid index alone, which combines them
-/// into `nodes`.
-pub const BY_UUID_INDEX: &str =
-    "CREATE INDEX IF NOT EXISTS data_nodes_by_uuid ON data_nodes (uuid, owner_uuid)";
+/// The nodes each owner holds, which a document's rewrite deletes and a
+/// render store reads back by.
+pub const BY_OWNER_INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_owner ON data_nodes (owner_uuid)";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "data_nodes", primary_key = "owner_uuid, uuid")]
+#[portable_table(table = "data_nodes", primary_key = "uuid")]
 pub struct DataNodeRow {
     /// The data node that owns this row: the document that carries it, or
     /// the node itself when it owns itself (`rendered_nodes`).

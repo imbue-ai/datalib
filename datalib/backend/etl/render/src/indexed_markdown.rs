@@ -358,6 +358,7 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
             // The render asks it at every checkpoint (`documents_for_render_units`).
             "CREATE INDEX IF NOT EXISTS markdowns_by_render_unit ON markdowns (render_unit_key)",
             datalib_schema::rendered_nodes::BY_RENDER_UNIT_INDEX,
+            datalib_schema::data_nodes::BY_OWNER_INDEX,
             // Every render pass asks it once per download problem.
             "CREATE INDEX IF NOT EXISTS grid_rows_by_upstream_key \
              ON grid_rows (upstream_entity_kind, upstream_id)",
@@ -1445,7 +1446,7 @@ impl IndexedMarkdownStore {
             .context("read rendered nodes")?;
             let mut nodes: HashMap<String, datalib_schema::data_nodes::DataNodeRow> = sql!(
                 "etl.render.store.read_back_nodes_of_rendered_nodes",
-                "SELECT * FROM data_nodes \
+                "SELECT * FROM data_nodes INDEXED BY data_nodes_by_owner \
                   WHERE owner_uuid IN (SELECT value FROM json_each(?1)) \
                     AND uuid = owner_uuid"
             )
@@ -2025,7 +2026,7 @@ impl IndexedMarkdownStore {
                 &self.pool,
                 sql!(
                     "etl.render.store.read_back_data_nodes",
-                    "SELECT * FROM data_nodes \
+                    "SELECT * FROM data_nodes INDEXED BY data_nodes_by_owner \
                   WHERE owner_uuid IN (SELECT value FROM json_each(?1)) \
                   ORDER BY owner_uuid, uuid"
                 ),
@@ -2484,6 +2485,145 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rows, 0);
+        st.close();
+    }
+
+    /// A store from a build that keyed `data_nodes` by owner and node, in
+    /// which every document told of the containers above it, opens: the
+    /// table is made again, empty, and the store's new shape re-renders the
+    /// source, which tells of each node once.
+    #[test]
+    fn a_store_keyed_by_owner_and_node_opens_with_its_nodes_made_again() {
+        use datalib_schema::data_nodes::DataNodeRow;
+        let td = tempfile::tempdir().unwrap();
+        let path = path_for(td.path());
+        let old: Vec<String> = store_tables()
+            .map(|(table, ddl)| match table {
+                "data_nodes" => ddl.replace("PRIMARY KEY (uuid)", "PRIMARY KEY (owner_uuid, uuid)"),
+                _ => ddl.to_string(),
+            })
+            .collect();
+        assert!(
+            old.iter()
+                .any(|d| d.contains("PRIMARY KEY (owner_uuid, uuid)")),
+            "the key is written as this test rewrites it"
+        );
+        let old: Vec<&str> = old.iter().map(String::as_str).collect();
+        blocking(async {
+            let pool = datalib_etl::doltlite_raw::open_derived_indexed(
+                &path,
+                &old,
+                &[],
+                datalib_etl::doltlite_raw::StoreKind::Render,
+            )
+            .await
+            .unwrap();
+            for owner in ["a", "b"] {
+                test_sql!(
+                    "INSERT INTO data_nodes (owner_uuid, uuid, source_id, kind, sort_key, \
+                     read_together, is_place) VALUES (?, 'chan', 'src', 'Channel', '', 0, 1)"
+                )
+                .query()
+                .bind(owner)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            datalib_etl::doltlite_raw::commit_run(&pool, "every thread tells of its channel")
+                .await
+                .unwrap();
+            pool.close().await;
+        });
+
+        let st = store(td.path());
+        let held = blocking(
+            test_sql!("SELECT count(*) FROM data_nodes")
+                .query_scalar::<i64>()
+                .fetch_one(&st.pool),
+        )
+        .unwrap();
+        assert_eq!(held, 0);
+        let mut a = doc("a", "fp");
+        a.data_nodes = vec![DataNodeRow::new(
+            "a",
+            "chan",
+            "src",
+            datalib_schema::kinds::Kind::new("Channel"),
+        )
+        .place()];
+        st.put_document(&a).unwrap();
+        st.close();
+    }
+
+    /// A node has one owner: a document that tells of a node another
+    /// document holds is refused by name, as is a node emitted on its own
+    /// that a document holds, and a document that tells of one node twice;
+    /// what the store held stays, and the store itself refuses a second row
+    /// of a node, however it is written.
+    #[test]
+    fn a_node_is_refused_a_second_owner() {
+        use crate::grid_index::RenderedNode;
+        use datalib_schema::data_nodes::DataNodeRow;
+        let td = tempfile::tempdir().unwrap();
+        let st = store(td.path());
+        let chan = |by: &str| {
+            DataNodeRow::new(
+                by,
+                "chan",
+                "src",
+                datalib_schema::kinds::Kind::new("Channel"),
+            )
+            .named(Some("bridge".to_string()))
+            .place()
+        };
+        let telling = |uuid: &str, nodes: Vec<DataNodeRow>| {
+            let mut d = doc(uuid, "fp");
+            d.data_nodes = nodes;
+            d
+        };
+        st.put_document(&telling("a", vec![chan("a")])).unwrap();
+
+        let err = st.put_document(&telling("b", vec![chan("b")])).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("node chan is told of by both a and b"),
+            "{err:#}"
+        );
+        let emitted = RenderedNode::new(chan("chan"), Provider::Slack, "Slack", "channels", 1);
+        let err = st.put_nodes(&[emitted]).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("node chan is told of by both a and chan"),
+            "{err:#}"
+        );
+        let err = st
+            .put_document(&telling("c", vec![chan("c"), chan("c")]))
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("c tells of node chan twice"),
+            "{err:#}"
+        );
+
+        let held = || {
+            blocking(
+                test_sql!("SELECT owner_uuid FROM data_nodes WHERE uuid = 'chan'")
+                    .query_scalar::<String>()
+                    .fetch_all(&st.pool),
+            )
+            .unwrap()
+        };
+        assert_eq!(held(), ["a"]);
+        let written_around = blocking(
+            test_sql!(
+                "INSERT INTO data_nodes (owner_uuid, uuid, source_id, kind, sort_key, \
+                 read_together, is_place) VALUES ('d', 'chan', 'src', 'Channel', '', 0, 1)"
+            )
+            .query()
+            .execute(&st.pool),
+        );
+        assert!(written_around
+            .unwrap_err()
+            .to_string()
+            .contains("UNIQUE constraint failed: data_nodes.uuid"),);
+        assert_eq!(held(), ["a"]);
         st.close();
     }
 
