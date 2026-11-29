@@ -800,7 +800,7 @@ contacts store (`ContactsReader::filing`, a detached read):
   the others carry (`GET /contact/{id}/labels`, `GET /labels`, `POST
   /label`). The list shows them as *Labels*, and its filter box finds
   them. The Library tree (`docs/dev/cards.md`, `libraryTreeView`) has
-  *Contacts* above the sources, each label a node under it, as an
+  *Contacts* under *Applets*, each label a node under it, as an
   address book's groups are under it; picking one lists who carries it
   beside the tree (`contactsView({ label })`), and a contact made there
   carries it. `real` is left out of all of these: it says whether a

@@ -429,10 +429,10 @@ fn an_answer_says_how_many_rows_it_took() {
 }
 
 /// The Library tree read through one route, every kind of node: the top
-/// is Contacts (once the library has a contacts store) and then the
-/// config's sources in its order, less a comparison and the index's own
-/// group; Contacts holds its labels; a source and a place hold what
-/// `/places` lists. A node in no shape is refused.
+/// is Datalib's areas; Sources holds the config's sources in its order,
+/// each its steps and then its places; Applets holds Contacts and its
+/// labels; Manage holds the comparisons, the indexes and every applet. A
+/// node in no shape is refused.
 #[test]
 fn the_library_tree_is_one_route_for_every_kind_of_node() {
     let root = tempfile::tempdir().unwrap();
@@ -455,6 +455,40 @@ type = "slack"
 [[groups]]
 id = "slack-diff"
 type = "diff"
+
+[[groups]]
+id = "applets_only"
+
+[[steps]]
+id = "slack/ingest"
+command = "datalib-step run ingest slack"
+
+[[steps]]
+id = "tng_email/ingest"
+command = "datalib-step run ingest email"
+
+[[steps]]
+id = "tng_email/render_markdown"
+command = "datalib-step run render_markdown email"
+inputs = ["tng_email/ingest"]
+
+[[steps]]
+id = "unified_grid_and_search_index"
+command = "datalib-step run unified_grid_and_search_index"
+
+[[steps]]
+id = "slack-diff/render_markdown"
+command = "datalib-step run render_markdown diff"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "unified_grid_and_search_index"
+command = "datalib-applet unified_grid_and_search_index"
+
+[[applets]]
+group = "applets_only"
+id = "datalib_contacts"
+command = "datalib-applet datalib_contacts"
 "#,
     )
     .unwrap();
@@ -482,16 +516,37 @@ type = "diff"
             .collect()
     };
 
-    let top = children("");
-    assert_eq!(
-        ids(&top),
-        ["source:tng_email", "source:slack"],
-        "no contacts store yet"
-    );
-    assert_eq!(top[0]["label"], "Starfleet mail");
-    assert_eq!(top[0]["mark"], "email");
-    assert_eq!(top[0]["has_children"], true);
+    assert_eq!(ids(&children("")), ["sources:", "applets:", "manage:"]);
+    let sources = children("sources:");
+    assert_eq!(ids(&sources), ["source:tng_email", "source:slack"]);
+    assert_eq!(sources[0]["label"], "Starfleet mail");
+    assert_eq!(sources[0]["mark"], "email");
+    assert_eq!(sources[0]["has_children"], true);
 
+    let manage = children("manage:");
+    assert_eq!(manage.len(), 6);
+    assert_eq!(ids(&children("manage:comparisons")), ["source:slack-diff"]);
+    assert_eq!(
+        ids(&children("manage:indexes")),
+        ["source:unified_grid_and_search_index"],
+        "a group that only files applets is no index"
+    );
+    assert_eq!(
+        ids(&children("source:unified_grid_and_search_index")),
+        ["step:unified_grid_and_search_index"]
+    );
+    assert_eq!(
+        ids(&children("manage:applets")),
+        [
+            "manage:applet:unified_grid_and_search_index",
+            "manage:applet:datalib_contacts"
+        ]
+    );
+    assert!(children("manage:config").is_empty());
+
+    let applets = children("applets:");
+    assert_eq!(ids(&applets), ["contacts:"], "the index serves no screen");
+    assert_eq!(applets[0]["has_children"], false, "no contacts store yet");
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let store = datalib_contacts::Store::open(&datalib_contacts::store_path(root.path()))
             .await
@@ -507,16 +562,22 @@ type = "diff"
             .unwrap();
         store.close().await;
     });
-    let top = children("");
-    assert_eq!(ids(&top), ["contacts:", "source:tng_email", "source:slack"]);
-    assert_eq!(top[0]["has_children"], true);
+    assert_eq!(children("applets:")[0]["has_children"], true);
     let labels = children("contacts:");
     assert_eq!(ids(&labels), ["contacts:label:Away team"]);
     assert_eq!(labels[0]["description"], "1");
     assert!(children("contacts:label:Away%20team").is_empty());
 
+    // A source's steps come first, then its top's places.
+    let email = children("source:tng_email");
+    assert_eq!(
+        ids(&email[..2]),
+        ["step:tng_email/ingest", "step:tng_email/render_markdown"]
+    );
+    assert!(children("step:tng_email/ingest").is_empty());
+
     // A source's top and a place hold what `/places` lists, by name.
-    let account = children("source:tng_email");
+    let account = &email[2..];
     assert_eq!(account.len(), 1);
     assert_eq!(account[0]["kind"], "Email Account");
     let account_id = account[0]["id"].as_str().unwrap();

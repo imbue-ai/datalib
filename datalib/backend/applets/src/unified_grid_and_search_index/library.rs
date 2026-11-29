@@ -5,11 +5,21 @@
 //! what Datalib lists there.
 //!
 //! The nodes it answers for, by the `node` it is given:
-//! - none: the top, your contacts and then every source in the config's
-//!   order;
+//! - none: the top, Datalib's areas: Sources, Applets, Manage;
+//! - `sources:`: every source, in the config's order;
+//! - `source:<group id>`: the group's steps in the config's order, then
+//!   the places at its top;
+//! - a place's uuid: the places in it;
+//! - `applets:`: the applets a person opens, Contacts among them;
 //! - `contacts:`: the labels your contacts carry;
-//! - `contacts:label:<label>`: nothing below a label;
-//! - `source:<group id>`, or a place's uuid: the places in it.
+//! - `manage:`: the Sources table, the comparisons, the indexes, every
+//!   applet, the packages and `config.toml`;
+//! - `manage:comparisons`, `manage:indexes`: those groups;
+//! - `manage:applets`: every applet the config runs.
+//!
+//! The rest hold nothing: a step, a label, an applet, and the Manage
+//! entries a pane shows (`manage:sources`, `manage:packages`,
+//! `manage:config`).
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -20,21 +30,88 @@ use axum::Json;
 use datalib_contacts::LabelCount;
 use datalib_unified_grid_and_search_index::places::{Key, Parent, Place};
 use serde::{Deserialize, Serialize};
+use strum::{EnumString, IntoStaticStr, VariantArray};
 
 use super::columns::Sources;
 use super::Index;
 
-pub const CONTACTS: &str = "contacts:";
 const LABEL: &str = "contacts:label:";
-const SOURCE: &str = "source:";
+const GROUP: &str = "source:";
+const STEP: &str = "step:";
+const APPLET: &str = "applet:";
+const MANAGED_APPLET: &str = "manage:applet:";
+const CONTACTS_APPLET: &str = "datalib_contacts";
+
+/// A node Datalib makes that stands for no row of the config or the
+/// index: an area of the top, an entry under Manage, and Contacts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString, IntoStaticStr, VariantArray)]
+pub enum Fixed {
+    #[strum(serialize = "sources:")]
+    Sources,
+    #[strum(serialize = "applets:")]
+    Applets,
+    #[strum(serialize = "manage:")]
+    Manage,
+    #[strum(serialize = "contacts:")]
+    Contacts,
+    #[strum(serialize = "manage:sources")]
+    SourcesTable,
+    #[strum(serialize = "manage:comparisons")]
+    Comparisons,
+    #[strum(serialize = "manage:indexes")]
+    Indexes,
+    #[strum(serialize = "manage:applets")]
+    AllApplets,
+    #[strum(serialize = "manage:packages")]
+    Packages,
+    #[strum(serialize = "manage:config")]
+    Config,
+}
+
+impl Fixed {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Fixed::Sources | Fixed::SourcesTable => "Sources",
+            Fixed::Applets | Fixed::AllApplets => "Applets",
+            Fixed::Manage => "Manage",
+            Fixed::Contacts => "Contacts",
+            Fixed::Comparisons => "Comparisons",
+            Fixed::Indexes => "Indexes",
+            Fixed::Packages => "Packages",
+            Fixed::Config => "config.toml",
+        }
+    }
+
+    fn child(self, has_children: bool) -> Child {
+        Child {
+            id: self.as_str().to_string(),
+            label: self.label().to_string(),
+            kind: None,
+            description: None,
+            has_children,
+            doc: None,
+            mark: None,
+        }
+    }
+}
 
 /// A node of the tree, as its `node` spells it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Node {
     Top,
-    Contacts,
+    Fixed(Fixed),
     Label(String),
-    SourceTop(String),
+    /// A `[[groups]]` entry: a source, a comparison or an index.
+    Group(String),
+    Step(String),
+    /// An applet a person opens, under *Applets*.
+    Applet(String),
+    /// An applet the config runs, under *Manage › Applets*.
+    ManagedApplet(String),
     Place(String),
 }
 
@@ -45,16 +122,21 @@ impl Node {
         let Some(s) = spelled.filter(|s| !s.is_empty()) else {
             return Some(Node::Top);
         };
-        if s == CONTACTS {
-            return Some(Node::Contacts);
+        if let Ok(fixed) = s.parse::<Fixed>() {
+            return Some(Node::Fixed(fixed));
         }
+        let named = |prefix: &str, node: fn(String) -> Node| {
+            s.strip_prefix(prefix)
+                .map(|id| (!id.is_empty()).then(|| node(id.to_string())))
+        };
         if let Some(label) = s.strip_prefix(LABEL) {
             return Some(Node::Label(label.to_string()));
         }
-        if let Some(id) = s.strip_prefix(SOURCE) {
-            return (!id.is_empty()).then(|| Node::SourceTop(id.to_string()));
-        }
-        datalib_uuid_text::is_dashed(s).then(|| Node::Place(s.to_string()))
+        named(MANAGED_APPLET, Node::ManagedApplet)
+            .or_else(|| named(GROUP, Node::Group))
+            .or_else(|| named(STEP, Node::Step))
+            .or_else(|| named(APPLET, Node::Applet))
+            .unwrap_or_else(|| datalib_uuid_text::is_dashed(s).then(|| Node::Place(s.to_string())))
     }
 }
 
@@ -73,48 +155,122 @@ pub struct Child {
     /// The document a place is, when it is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub doc: Option<String>,
-    /// A source's mark, by its icon name.
+    /// A group's mark, by its icon name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
 }
 
-/// A source at the top: its group id, the name the config gives it, and
-/// its mark.
+/// A group as a level lists it: its id, the name the config gives it,
+/// its mark, and whether it opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SourceEntry {
+pub struct GroupEntry {
     pub id: String,
     pub label: String,
     pub mark: Option<String>,
+    pub has_children: bool,
 }
 
-/// The top: your contacts first, when the library has a contacts store,
-/// then each source, which opens only when it holds places.
-pub fn top(
-    contacts: Option<usize>,
-    sources: &[SourceEntry],
-    holding: &HashSet<String>,
-) -> Vec<Child> {
-    let contacts = contacts.map(|labels| Child {
-        id: CONTACTS.to_string(),
-        label: "Contacts".to_string(),
-        kind: None,
-        description: None,
-        has_children: labels > 0,
-        doc: None,
-        mark: None,
-    });
-    contacts
-        .into_iter()
-        .chain(sources.iter().map(|s| Child {
-            id: format!("{SOURCE}{}", s.id),
-            label: s.label.clone(),
+/// The top: Datalib's areas, in the one order they always have. *Home*,
+/// the person's own, joins them with folders (§3 of the plan).
+pub fn top(sources: bool, applets: bool) -> Vec<Child> {
+    vec![
+        Fixed::Sources.child(sources),
+        Fixed::Applets.child(applets),
+        Fixed::Manage.child(true),
+    ]
+}
+
+/// What *Manage* holds: the Sources table, the groups that are not
+/// sources, every applet, the packages and the config, in that order.
+pub fn manage(comparisons: bool, indexes: bool, applets: bool) -> Vec<Child> {
+    vec![
+        Fixed::SourcesTable.child(false),
+        Fixed::Comparisons.child(comparisons),
+        Fixed::Indexes.child(indexes),
+        Fixed::AllApplets.child(applets),
+        Fixed::Packages.child(false),
+        Fixed::Config.child(false),
+    ]
+}
+
+/// A level of groups, in the order given: the config's.
+pub fn groups(entries: &[GroupEntry]) -> Vec<Child> {
+    entries
+        .iter()
+        .map(|g| Child {
+            id: format!("{GROUP}{}", g.id),
+            label: g.label.clone(),
             kind: None,
             description: None,
-            has_children: holding.contains(&s.id),
+            has_children: g.has_children,
             doc: None,
-            mark: s.mark.clone(),
-        }))
+            mark: g.mark.clone(),
+        })
         .collect()
+}
+
+/// A group's steps, each by its id and labelled by the function its id
+/// ends in; its chip says what the Sources table calls it once the
+/// server answers.
+pub fn steps<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<Child> {
+    ids.map(|id| Child {
+        id: format!("{STEP}{id}"),
+        label: id.rsplit('/').next().unwrap_or(id).to_string(),
+        kind: None,
+        description: None,
+        has_children: false,
+        doc: None,
+        mark: None,
+    })
+    .collect()
+}
+
+/// The applets a person opens, each with the node it is: the applet's id,
+/// its node, and its name. `appletBrowseSource` in
+/// `ui/src/cards/cardSources.ts` names the card each node shows. An
+/// applet that only serves other screens (the grid and search index) has
+/// none.
+const SCREENS: [(&str, Option<Fixed>, &str); 2] = [
+    (CONTACTS_APPLET, Some(Fixed::Contacts), "Contacts"),
+    ("unified_time_series_index", None, "Time series"),
+];
+
+/// *Applets*: those of `SCREENS` the config runs, in that order. Contacts
+/// holds its labels, `labels` of them.
+pub fn screens(running: &HashSet<&str>, labels: usize) -> Vec<Child> {
+    SCREENS
+        .iter()
+        .filter(|(id, _, _)| running.contains(id))
+        .map(|&(id, fixed, name)| {
+            let (node, has_children) = match fixed {
+                Some(fixed) => (fixed.as_str().to_string(), labels > 0),
+                None => (format!("{APPLET}{id}"), false),
+            };
+            Child {
+                id: node,
+                label: name.to_string(),
+                kind: None,
+                description: None,
+                has_children,
+                doc: None,
+                mark: None,
+            }
+        })
+        .collect()
+}
+
+/// *Manage › Applets*: every applet the config runs, by its id.
+pub fn all_applets<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<Child> {
+    ids.map(|id| Child {
+        id: format!("{MANAGED_APPLET}{id}"),
+        label: id.to_string(),
+        kind: None,
+        description: None,
+        has_children: false,
+        doc: None,
+        mark: None,
+    })
+    .collect()
 }
 
 /// The labels under Contacts, by name, each saying how many carry it.
@@ -177,20 +333,23 @@ fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
         .then_with(|| a.cmp(b))
 }
 
-/// The sources the config declares, with the name and mark the grid
-/// gives each.
-pub fn source_entries(sources: &Sources) -> Vec<SourceEntry> {
-    sources
-        .source_ids()
-        .map(|id| {
-            let identity = sources.identity(id);
-            SourceEntry {
-                id: id.to_string(),
-                label: identity.label,
-                mark: identity.icon,
-            }
-        })
-        .collect()
+/// The groups `ids` names, with the name and mark the grid gives each;
+/// one opens when it runs a step or holds a place.
+pub fn group_entries<'a>(
+    config: &Sources,
+    ids: impl Iterator<Item = &'a str>,
+    holding: &HashSet<String>,
+) -> Vec<GroupEntry> {
+    ids.map(|id| {
+        let identity = config.identity(id);
+        GroupEntry {
+            id: id.to_string(),
+            label: identity.label,
+            mark: identity.icon,
+            has_children: config.steps_of(id).next().is_some() || holding.contains(id),
+        }
+    })
+    .collect()
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -221,37 +380,92 @@ pub async fn handler(
         refuse(
             StatusCode::BAD_REQUEST,
             format!(
-                "{:?} names no node: ask for none (the top), \"contacts:\", \
-                 \"contacts:label:<label>\", \"source:<group id>\" or a place's uuid",
-                p.node.unwrap_or_default()
+                "{:?} names no node: ask for none (the top), one of {}, \
+                 \"contacts:label:<label>\", \"source:<group id>\", \"step:<step id>\", \
+                 \"applet:<applet id>\", \"manage:applet:<applet id>\" or a place's uuid",
+                p.node.unwrap_or_default(),
+                Fixed::VARIANTS
+                    .iter()
+                    .map(|f| format!("{:?}", f.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
             ),
         )
     })?;
     let failed = |e: anyhow::Error| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"));
+    let config = Sources::read(&s.root);
+    let running: HashSet<&str> = config.applet_ids().collect();
     let children = match node {
-        Node::Top => {
-            let sources = source_entries(&Sources::read(&s.root));
-            let holding: HashSet<String> = s
-                .repo
-                .sources_with_places()
-                .await
-                .map_err(|e| failed(anyhow::anyhow!("list the sources that hold places: {e}")))?
-                .into_iter()
-                .collect();
-            let contacts = label_counts(&s.root).await.map_err(failed)?;
-            top(contacts.map(|c| c.len()), &sources, &holding)
+        Node::Top => top(
+            config.source_ids().next().is_some(),
+            !screens(&running, 0).is_empty(),
+        ),
+        Node::Fixed(Fixed::Sources) => group_level(&s, &config, config.source_ids())
+            .await
+            .map_err(failed)?,
+        Node::Fixed(Fixed::Applets) => {
+            let labels = if running.contains(CONTACTS_APPLET) {
+                label_counts(&s.root)
+                    .await
+                    .map_err(failed)?
+                    .map_or(0, |c| c.len())
+            } else {
+                0
+            };
+            screens(&running, labels)
         }
-        Node::Contacts => labels(
+        Node::Fixed(Fixed::Contacts) => labels(
             &label_counts(&s.root)
                 .await
                 .map_err(failed)?
                 .unwrap_or_default(),
         ),
-        Node::Label(_) => Vec::new(),
-        Node::SourceTop(id) => places(level(&s, &Parent::SourceTop(id)).await.map_err(failed)?),
+        Node::Fixed(Fixed::Manage) => manage(
+            config.comparison_ids().next().is_some(),
+            config.index_ids().next().is_some(),
+            !running.is_empty(),
+        ),
+        Node::Fixed(Fixed::Comparisons) => group_level(&s, &config, config.comparison_ids())
+            .await
+            .map_err(failed)?,
+        Node::Fixed(Fixed::Indexes) => group_level(&s, &config, config.index_ids())
+            .await
+            .map_err(failed)?,
+        Node::Fixed(Fixed::AllApplets) => all_applets(config.applet_ids()),
+        Node::Fixed(Fixed::SourcesTable | Fixed::Packages | Fixed::Config)
+        | Node::Label(_)
+        | Node::Step(_)
+        | Node::Applet(_)
+        | Node::ManagedApplet(_) => Vec::new(),
+        Node::Group(id) => {
+            let mut out = steps(config.steps_of(&id));
+            out.extend(places(
+                level(&s, &Parent::SourceTop(id.clone()))
+                    .await
+                    .map_err(failed)?,
+            ));
+            out
+        }
         Node::Place(uuid) => places(level(&s, &Parent::Node(uuid)).await.map_err(failed)?),
     };
     Ok(Json(Response { children }))
+}
+
+/// A level of the groups `ids` names, each opening when it runs a step
+/// or holds a place.
+async fn group_level<'a>(
+    s: &Index,
+    config: &Sources,
+    ids: impl Iterator<Item = &'a str>,
+) -> anyhow::Result<Vec<Child>> {
+    let holding: HashSet<String> = s
+        .repo
+        .sources_with_places()
+        .await
+        .map_err(|e| anyhow::anyhow!("list the sources that hold places: {e}"))?
+        .into_iter()
+        .collect();
+    Ok(groups(&group_entries(config, ids, &holding)))
 }
 
 /// The labels your contacts carry, read from the contacts store without
@@ -293,44 +507,121 @@ mod tests {
     fn a_node_is_read_in_the_one_shape_each_kind_has() {
         assert_eq!(Node::parse(None), Some(Node::Top));
         assert_eq!(Node::parse(Some("")), Some(Node::Top));
-        assert_eq!(Node::parse(Some("contacts:")), Some(Node::Contacts));
+        for &fixed in Fixed::VARIANTS {
+            assert_eq!(Node::parse(Some(fixed.as_str())), Some(Node::Fixed(fixed)));
+        }
         assert_eq!(
             Node::parse(Some("contacts:label:senior-staff")),
             Some(Node::Label("senior-staff".into()))
         );
         assert_eq!(
             Node::parse(Some("source:slack")),
-            Some(Node::SourceTop("slack".into()))
+            Some(Node::Group("slack".into()))
+        );
+        assert_eq!(
+            Node::parse(Some("step:slack/ingest")),
+            Some(Node::Step("slack/ingest".into()))
+        );
+        assert_eq!(
+            Node::parse(Some("applet:unified_time_series_index")),
+            Some(Node::Applet("unified_time_series_index".into()))
+        );
+        assert_eq!(
+            Node::parse(Some("manage:applet:datalib_contacts")),
+            Some(Node::ManagedApplet("datalib_contacts".into()))
         );
         assert_eq!(Node::parse(Some(PLACE)), Some(Node::Place(PLACE.into())));
-        assert_eq!(Node::parse(Some("source:")), None);
-        assert_eq!(Node::parse(Some("../config.toml")), None);
-    }
-
-    fn source(id: &str) -> SourceEntry {
-        SourceEntry {
-            id: id.into(),
-            label: id.into(),
-            mark: Some(id.into()),
+        for nothing in [
+            "source:",
+            "step:",
+            "applet:",
+            "manage:applet:",
+            "manage:x",
+            "../config.toml",
+        ] {
+            assert_eq!(Node::parse(Some(nothing)), None, "{nothing}");
         }
     }
 
-    /// Contacts lead, then the sources in the config's order, each opening
-    /// only when it holds places; a library with no contacts store has no
-    /// Contacts.
+    fn ids(level: &[Child]) -> Vec<&str> {
+        level.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    /// The top is Datalib's three areas whatever the config holds, each
+    /// opening only on something; Manage always opens.
     #[test]
-    fn the_top_is_contacts_then_the_sources_in_config_order() {
-        let sources = [source("slack"), source("garmin")];
-        let holding: HashSet<String> = ["slack".to_string()].into();
-        let got = top(Some(2), &sources, &holding);
-        let ids: Vec<&str> = got.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["contacts:", "source:slack", "source:garmin"]);
+    fn the_top_is_datalibs_areas_in_one_order() {
+        let got = top(true, false);
+        assert_eq!(ids(&got), ["sources:", "applets:", "manage:"]);
+        let labels: Vec<&str> = got.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["Sources", "Applets", "Manage"]);
+        let opens: Vec<bool> = got.iter().map(|c| c.has_children).collect();
+        assert_eq!(opens, [true, false, true]);
+        assert_eq!(
+            ids(&manage(false, true, true)),
+            [
+                "manage:sources",
+                "manage:comparisons",
+                "manage:indexes",
+                "manage:applets",
+                "manage:packages",
+                "manage:config"
+            ]
+        );
+        let opens: Vec<bool> = manage(false, true, true)
+            .iter()
+            .map(|c| c.has_children)
+            .collect();
+        assert_eq!(opens, [false, false, true, true, false, false]);
+    }
+
+    /// A group lists its steps first, in the config's order, each named
+    /// for its function until its chip says more.
+    #[test]
+    fn a_groups_steps_are_listed_by_id_in_the_order_given() {
+        let got = steps(["slack/ingest", "slack/render_markdown"].into_iter());
+        assert_eq!(
+            ids(&got),
+            ["step:slack/ingest", "step:slack/render_markdown"]
+        );
+        assert_eq!(got[1].label, "render_markdown");
+        assert!(got.iter().all(|c| !c.has_children));
+    }
+
+    /// Applets lists only the applets a person opens that the config runs;
+    /// Manage › Applets lists every one it runs.
+    #[test]
+    fn applets_are_the_screens_the_config_runs() {
+        let running: HashSet<&str> = ["unified_grid_and_search_index", "datalib_contacts"].into();
+        let got = screens(&running, 2);
+        assert_eq!(ids(&got), ["contacts:"]);
         assert!(got[0].has_children);
-        assert!(got[1].has_children);
-        assert!(!got[2].has_children);
-        assert_eq!(got[1].mark.as_deref(), Some("slack"));
-        assert_eq!(top(None, &sources, &holding).len(), 2);
-        assert!(!top(Some(0), &[], &holding)[0].has_children);
+        assert!(!screens(&running, 0)[0].has_children);
+        let running: HashSet<&str> = ["unified_time_series_index", "datalib_contacts"].into();
+        let got = screens(&running, 0);
+        assert_eq!(ids(&got), ["contacts:", "applet:unified_time_series_index"]);
+        assert_eq!(got[1].label, "Time series");
+        assert!(screens(&HashSet::new(), 3).is_empty());
+        assert_eq!(
+            ids(&all_applets(["unified_grid_and_search_index"].into_iter())),
+            ["manage:applet:unified_grid_and_search_index"]
+        );
+    }
+
+    /// Groups keep the order given and carry their name and mark.
+    #[test]
+    fn groups_keep_the_config_order() {
+        let entry = |id: &str, has_children| GroupEntry {
+            id: id.into(),
+            label: id.to_uppercase(),
+            mark: Some(id.into()),
+            has_children,
+        };
+        let got = groups(&[entry("slack", true), entry("garmin", false)]);
+        assert_eq!(ids(&got), ["source:slack", "source:garmin"]);
+        assert_eq!(got[0].label, "SLACK");
+        assert_eq!(got[0].mark.as_deref(), Some("slack"));
+        assert!(!got[1].has_children);
     }
 
     #[test]

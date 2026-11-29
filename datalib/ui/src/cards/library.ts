@@ -4,8 +4,15 @@
 import type { LibraryChild } from "@/api";
 import { filterToken } from "@/grid/query";
 import { isUuid } from "@/uri";
-import { nodeSource, type NodeViewOpts } from "./cardSources";
+import {
+  appletBrowseSource,
+  contactsSource,
+  nodeSource,
+  sourceSource,
+  type NodeViewOpts,
+} from "./cardSources";
 import { uriFromEntity } from "./chipLinks";
+import { SOURCES_CARD } from "./sourcesAsk";
 
 /// A group id, as the config loader takes one: path segments of the
 /// portable filename characters, none of them `.` or `..`.
@@ -66,17 +73,32 @@ export function contactsNodeOf(id: string): { label: string | null } | null {
   return id.startsWith(LABEL_NODE) ? { label: id.slice(LABEL_NODE.length) } : null;
 }
 
-/// The chip a node of the tree is drawn as: a source as its group's
-/// (docs/dev/chips.md § "A group or a step"), any other node as its own
-/// (§ "A node"). Null for an id of neither shape, which draws as text.
+const GROUP_NODE = "source:";
+const STEP_NODE = "step:";
+const APPLET_NODE = "applet:";
+const MANAGED_APPLET_NODE = "manage:applet:";
+
+/// The cards the Manage entries show, by their node.
+const MANAGE_PANES: Record<string, string> = {
+  "manage:sources": SOURCES_CARD,
+  "manage:packages": "sourcesView({ packages: true })",
+  "manage:config": "configView()",
+};
+
+/// The chip a node of the tree is drawn as: a group as its own and a step
+/// as its own (docs/dev/chips.md § "A group or a step"), a place as its
+/// node's (§ "A node"). Null for the rest, which draw as text: an area,
+/// an entry under Manage, Contacts and its labels, an applet.
 export type TreeChip =
-  | { kind: "group"; uri: string; shown: string; mark: string | null }
+  | { kind: "group" | "step"; uri: string; shown: string; mark: string | null }
   | { kind: "node"; id: string; name: string; nodeKind: string; doc: string | null };
 
 export function treeChip(node: TreeNode): TreeChip | null {
-  if (!isNodeId(node.id)) return null;
-  if (node.id.startsWith("source:")) {
-    const group = node.id.slice("source:".length);
+  const named = (prefix: string) =>
+    node.id.startsWith(prefix) ? node.id.slice(prefix.length) : null;
+  const group = named(GROUP_NODE);
+  if (group !== null) {
+    if (!GROUP_ID.test(group)) return null;
     return {
       kind: "group",
       uri: uriFromEntity("group", group),
@@ -84,6 +106,12 @@ export function treeChip(node: TreeNode): TreeChip | null {
       mark: node.mark ?? null,
     };
   }
+  const step = named(STEP_NODE);
+  if (step !== null) {
+    if (!GROUP_ID.test(step)) return null;
+    return { kind: "step", uri: uriFromEntity("step", step), shown: node.label, mark: null };
+  }
+  if (!isUuid(node.id)) return null;
   return {
     kind: "node",
     id: node.id,
@@ -92,6 +120,32 @@ export function treeChip(node: TreeNode): TreeChip | null {
     doc: node.doc ?? null,
   };
 }
+
+/// The card a node shows beside the tree, and opens as a card of its own:
+/// a group its source card, a step that card's Sync tab at its section,
+/// an applet its screen, a Manage entry its table or file, a place its
+/// node card. Null for a node that only holds others: an area,
+/// Comparisons, Indexes, an applet with no screen.
+export function paneSource(opts: NodeViewOpts): string | null {
+  const id = opts.node;
+  const named = (prefix: string) => (id.startsWith(prefix) ? id.slice(prefix.length) : null);
+  const contacts = contactsNodeOf(id);
+  if (contacts) return contactsSource(contacts.label);
+  const group = named(GROUP_NODE);
+  if (group !== null) return sourceSource({ group });
+  const step = named(STEP_NODE);
+  if (step !== null) {
+    return sourceSource({ group: step.split("/")[0], step, tab: "sync" });
+  }
+  const applet = named(MANAGED_APPLET_NODE) ?? named(APPLET_NODE);
+  if (applet !== null) return appletBrowseSource(applet);
+  if (id in MANAGE_PANES) return MANAGE_PANES[id];
+  return isUuid(id) ? nodeSource(opts) : null;
+}
+
+/// What the tree opens onto the first time, before anything was opened in
+/// it: the sources.
+export const FIRST_OPEN = { expanded: ["sources:"] };
 
 /// What each way of picking a node in the tree does: `pane` shows it
 /// beside the tree, `card` opens its chip's card, as a chip's double-click
@@ -102,11 +156,6 @@ export const TREE_PICKS = {
   doubleClickOnChip: "card",
   doubleClickElsewhere: "pane",
 } as const satisfies Record<string, "pane" | "card">;
-
-/// The card a node of the tree opens.
-export function nodeCardSource(node: TreeNode): string {
-  return nodeSource(nodeOpts(node));
-}
 
 /// What a node's card holds its search to: what is directly in a place, or
 /// the whole of a source.

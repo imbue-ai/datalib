@@ -646,9 +646,11 @@ besides components:
   tables that answer `{columns, rows}` (plus `tree: true` when each row
   carries a `path`): `TYPED_TABLES` in `cards/tableUrls.ts`, refused
   otherwise, as for `gridView`. See "Typed tables" below.
-- `sourcesView(opts?: { add? })` — the Manage screen as a card
+- `sourcesView(opts?: { add?, packages? })` — the Manage screen as a card
   (`cards/SourcesCard.ce.vue`); `add: true` opens it on the add-source
-  form, which is what the Dashboard's "Add source" does. It shows the
+  form, which is what the Dashboard's "Add source" does, and
+  `packages: true` on the Packages dialog, which is what the Library's
+  *Manage › Packages* shows. It shows the
   tree of what `config.toml` declares over `GET /api/manage/rows`,
   drawn by `TableGrid`, with the row actions and the dialogs they open
   — the wizard, a removal's confirm — teleported to `<body>`. Its
@@ -785,24 +787,36 @@ besides components:
   answer of `GET /applet/unified_grid_and_search_index/library/children`
   (`docs/user/applets.md` § "The Library tree"), read when it is opened;
   what a level holds and its order are that route's, and the card only
-  draws them (`library.ts::treeNode`). The top level is *Contacts*,
-  where the library has a contacts store, then the configured sources
-  in the config's order (a comparison's `diff` group is none). Under
-  *Contacts* is each label your contacts carry, and picking it or a
-  label shows `contactsView` beside the tree, held to that label
-  (`library.ts::contactsNodeOf`). Each place below a source, an
-  account, a label, a workspace, a channel, a folder, a page, a chat, is
-  a level of places; a thread or a message is no place, so it is not in
-  the tree. A source that holds no places has no arrow, and "Loading…"
-  stands in for the tree until its top answers. Every row is a chip (`docs/dev/chips.md`): a source its
-  group's, any other node its node's, drawn into the tree's own shadow
-  root through its `renderLabel` and `extraCss`. Picking a node shows it
-  beside the tree as a `nodeView`, drawn in a shadow root of its own as
-  the Search card draws its preview, so it lands there whatever layout
-  holds the card; a double-click on its chip opens the chip's card and a
-  right-click its menu, as everywhere. What each way of picking does is
-  one table, `TREE_PICKS`. What the node card opens is a card of its
-  own, and ↗ opens the node shown as one. What is open in the tree and the node shown are the
+  draws them (`library.ts::treeNode`). The top level is Datalib's three
+  areas, *Sources*, *Applets* and *Manage*, and the tree opens on
+  *Sources* the first time (`library.ts::FIRST_OPEN`). *Sources* holds
+  the configured sources in the config's order; under each are its
+  steps, then its places: an account, a label, a workspace, a channel, a
+  folder, a page, a chat, each a level of places. A thread or a message
+  is no place, so it is not in the tree. *Applets* holds *Contacts*,
+  each label your contacts carry under it, and *Time series*, where the
+  config runs their applets. *Manage* holds *Sources* (the Sources
+  table), *Comparisons* (the `diff` groups), *Indexes* (the groups with
+  no type that run a step), *Applets* (every applet the config runs),
+  *Packages* and *config.toml*. A node that holds nothing has no arrow,
+  and "Loading…" stands in for the tree until its top answers. A group
+  and a step are their chips (`docs/dev/chips.md`), a step named as the
+  Sources table names it rather than as "<group> · <step>"; a place is
+  its node's chip; the rest are their words. Chips are drawn into the
+  tree's own shadow root through its `renderLabel` and `extraCss`.
+  Picking a node shows its card beside the tree (`library.ts::paneSource`),
+  drawn in a shadow root of its own as the Search card draws its
+  preview, so it lands there whatever layout holds the card: a place
+  its `nodeView`, a group its `sourceView`, a step that card's Sync tab
+  at its section, *Contacts* or a label `contactsView` held to it, an
+  applet its screen (`cardSources.ts::appletBrowseSource`), *Manage ›
+  Sources* `sourcesView()`, *Packages* `sourcesView({ packages: true })`,
+  *config.toml* `configView()`. A node that only holds others (an area,
+  *Comparisons*, *Indexes*) shows nothing. A double-click on a chip
+  opens the chip's card and a right-click its menu, as everywhere. What
+  each way of picking does is one table, `TREE_PICKS`, and ↗ opens the
+  card shown as one of its own. What is open in the tree and the node
+  shown are the
   card's state.
 - `nodeView({ node, name, doc })` — one node of that tree, as the Search
   card held to it (`libs/nodeView.ts`): `GridCard` with a `scope`, terms

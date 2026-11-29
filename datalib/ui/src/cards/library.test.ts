@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryChild } from "@/api";
 import { parseCardSource } from "./cardCall";
-import { contactsSource } from "./cardSources";
+import { contactsSource, sourceSource, timeSeriesSource } from "./cardSources";
+import { SOURCES_CARD } from "./sourcesAsk";
 import {
   CONTACTS_NODE,
   contactsNodeOf,
   isNodeId,
-  nodeCardSource,
   nodeCardProps,
   nodeOpts,
+  paneSource,
   treeChip,
   treeNode,
   scopeOf,
@@ -33,6 +34,24 @@ describe("treeChip", () => {
     });
     expect(treeChip({ id: "..", label: "x", hasChildren: false })).toBeNull();
     expect(treeChip({ id: "source:..", label: "x", hasChildren: false })).toBeNull();
+    expect(treeChip({ id: "step:a/../b", label: "x", hasChildren: false })).toBeNull();
+  });
+
+  /** A group is its group's chip and a step its step's, each named by its
+   *  `datalib:` link; an area or a Manage entry is only its words. */
+  it("draws a group and a step as their chips, and an area as text", () => {
+    expect(
+      treeChip({ id: "source:slack", label: "Slack", mark: "slack", hasChildren: true }),
+    ).toEqual({ kind: "group", uri: "datalib:group/slack", shown: "Slack", mark: "slack" });
+    expect(treeChip({ id: "step:slack/ingest", label: "ingest", hasChildren: false })).toEqual({
+      kind: "step",
+      uri: "datalib:step/slack/ingest",
+      shown: "ingest",
+      mark: null,
+    });
+    for (const id of ["sources:", "manage:", "manage:config", "applet:x", "manage:applet:x"]) {
+      expect(treeChip({ id, label: "x", hasChildren: false }), id).toBeNull();
+    }
   });
 });
 
@@ -81,13 +100,52 @@ describe("a place that is a document", () => {
 });
 
 describe("what a node opens", () => {
-  it("opens its card by its id and its name", () => {
-    expect(
-      parseCardSource(nodeCardSource({ id: "c", label: "#bridge", hasChildren: false })),
-    ).toEqual({ name: "nodeView", args: [{ node: "c", name: "#bridge" }] });
-    expect(nodeCardSource({ id: "source:slack", label: "Slack", hasChildren: true })).toBe(
-      'nodeView({"node":"source:slack","name":"Slack"})',
+  const opens = (node: string, name = "x") => paneSource({ node, name });
+
+  it("opens a place as its node card, by its id and its name", () => {
+    const node = "00000000-0000-8570-90c4-e54c531f3fff";
+    expect(parseCardSource(opens(node, "#bridge") ?? "")).toEqual({
+      name: "nodeView",
+      args: [{ node, name: "#bridge" }],
+    });
+  });
+
+  /** Picking a group shows its card, and a step that card's Sync tab at
+   *  its section (docs/dev/plans/library_tree.md §2). */
+  it("opens a group as its source card, and a step at its section of the Sync tab", () => {
+    expect(opens("source:slack")).toBe(sourceSource({ group: "slack" }));
+    expect(opens("source:slack-diff")).toBe(sourceSource({ group: "slack-diff" }));
+    expect(opens("step:work/slack/render_markdown")).toBe(
+      sourceSource({ group: "work", step: "work/slack/render_markdown", tab: "sync" }),
     );
+  });
+
+  it("opens Manage's entries as the Sources table, its packages and the config", () => {
+    expect(opens("manage:sources")).toBe(SOURCES_CARD);
+    expect(parseCardSource(opens("manage:packages") ?? "")).toEqual({
+      name: "sourcesView",
+      args: [{ packages: true }],
+    });
+    expect(opens("manage:config")).toBe("configView()");
+  });
+
+  /** An applet shows its screen, from Applets or from Manage; one that
+   *  serves only other screens, and a node that only holds others, show
+   *  nothing of their own. */
+  it("opens an applet as its screen, and an area as nothing", () => {
+    expect(opens("applet:unified_time_series_index")).toBe(timeSeriesSource());
+    expect(opens("manage:applet:datalib_contacts")).toBe(contactsSource());
+    expect(opens(CONTACTS_NODE)).toBe(contactsSource());
+    expect(opens("manage:applet:unified_grid_and_search_index")).toBeNull();
+    for (const node of [
+      "sources:",
+      "applets:",
+      "manage:",
+      "manage:comparisons",
+      "manage:indexes",
+    ]) {
+      expect(opens(node), node).toBeNull();
+    }
   });
 
   /** A place holds its card's search to what is directly in it; a source,
