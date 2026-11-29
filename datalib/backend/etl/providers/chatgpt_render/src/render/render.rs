@@ -61,13 +61,17 @@ use serde_json::Value;
 /// v16: an HTML tag in a message shows as typed.
 /// v17: a message is markdown as written again, HTML included.
 /// v18: a conversation sits in the project or custom GPT it was held in.
-pub const RENDER_VERSION: u32 = 18;
+/// v19: the project or custom GPT is emitted once, not copied into every
+///     conversation.
+pub const RENDER_VERSION: u32 = 19;
+
+pub const SOURCE_LABEL: &str = "ChatGPT";
 
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Chatgpt,
-        source_label: "ChatGPT".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
         chat_kind: "Chat".to_string(),
         // Per-message kind is always set via `kind_label`; this is only a
         // nominal fallback.
@@ -269,7 +273,7 @@ fn build_chat(
         containers: conv
             .gizmo_id
             .iter()
-            .map(|g| gizmo_node(source_id, g, conv.account_id.clone()))
+            .map(|g| gizmo_node(source_id, g))
             .collect(),
         filed_under: Vec::new(),
         chat_uuid: chat_uuid.clone(),
@@ -296,8 +300,10 @@ fn build_chat(
 
 /// The project or custom GPT a conversation was held in, a place. The
 /// store keeps only its id, so it has no name. A project's id starts
-/// `g-p-`, as its chatgpt.com address shows (`/g/g-p-…/project`).
-fn gizmo_node(source_id: &str, gizmo_id: &str, account: Option<String>) -> DataNodeRow {
+/// `g-p-`, as its chatgpt.com address shows (`/g/g-p-…/project`). It owns
+/// itself: each is emitted once ([`containers`]), and a conversation only
+/// says it sits there.
+fn gizmo_node(source_id: &str, gizmo_id: &str) -> DataNodeRow {
     let id = ids::gizmo(source_id, gizmo_id);
     let kind = if gizmo_id.starts_with("g-p-") {
         "ChatGPT Project"
@@ -305,8 +311,23 @@ fn gizmo_node(source_id: &str, gizmo_id: &str, account: Option<String>) -> DataN
         "Custom GPT"
     };
     DataNodeRow::new("", id.uuid, source_id, kind)
-        .upstream(id.entity_kind, id.natural_key, account)
+        .upstream(id.entity_kind, id.natural_key, None)
         .place()
+        .owning_itself()
+}
+
+/// The render unit every project and custom GPT is emitted under. Which
+/// there are is read off the conversations' payloads.
+pub const CONTAINERS_RENDER_UNIT: &str = "projects and custom GPTs";
+pub const CONTAINERS_READ: &[&str] = &["conversations"];
+
+/// Each project or custom GPT a stored conversation was held in, once.
+pub fn containers(parsed: &ParsedChatGPTApi, source_id: &str) -> Vec<DataNodeRow> {
+    parsed
+        .gizmos
+        .iter()
+        .map(|g| gizmo_node(source_id, g))
+        .collect()
 }
 
 /// Every message in reading order with the branches it sits in: the
@@ -618,7 +639,8 @@ mod tree_tests {
     }
 
     /// A conversation held in a project or a custom GPT sits in it, a
-    /// place keyed on its gizmo id; one held in neither is its own place.
+    /// place keyed on its gizmo id, emitted once; one held in neither is
+    /// its own place.
     #[test]
     fn a_conversation_sits_in_its_project_or_gpt() {
         let parsed = ParsedChatGPTApi {
@@ -669,31 +691,23 @@ mod tree_tests {
             )
         };
         let project = ids::gizmo("gpt", "g-p-0001").uuid;
-        assert_eq!(
-            tree("c1"),
-            [
-                (
-                    "ChatGPT Project".to_string(),
-                    None,
-                    true,
-                    false,
-                    Some("g-p-0001".to_string())
-                ),
-                chat(Some(project), "c1"),
-            ]
-        );
         let gpt = ids::gizmo("gpt", "g-0002").uuid;
+        assert_eq!(tree("c1"), [chat(Some(project.clone()), "c1")]);
+        assert_eq!(tree("c2"), [chat(Some(gpt.clone()), "c2")]);
+        // Each is emitted once instead, as the store lists them.
+        let parsed = ParsedChatGPTApi {
+            gizmos: vec!["g-0002".into(), "g-p-0001".into()],
+            ..parsed
+        };
+        let emitted: Vec<_> = containers(&parsed, "gpt")
+            .into_iter()
+            .map(|n| (n.uuid.clone(), n.kind.clone(), n.is_place, n.owns_itself()))
+            .collect();
         assert_eq!(
-            tree("c2"),
+            emitted,
             [
-                (
-                    "Custom GPT".to_string(),
-                    None,
-                    true,
-                    false,
-                    Some("g-0002".to_string())
-                ),
-                chat(Some(gpt), "c2"),
+                (gpt, "Custom GPT".to_string(), true, true),
+                (project, "ChatGPT Project".to_string(), true, true),
             ]
         );
         assert_eq!(tree("c3"), [chat(None, "c3")]);

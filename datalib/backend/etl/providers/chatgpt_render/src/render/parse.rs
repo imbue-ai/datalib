@@ -159,7 +159,25 @@ pub struct ParsedChatGPTApi {
     /// Where render reads the conversations' attachment bytes, a batch
     /// at a time. `None` for the legacy JSON tree, which has none.
     pub blobs_at: Option<BlobsAt>,
+    /// Every project or custom GPT a stored conversation was held in,
+    /// whichever conversations this pass renders.
+    pub gizmos: Vec<String>,
 }
+
+/// Each `gizmo_id` the conversations' payloads name, found by a seek past
+/// the one before it in `conversations_by_gizmo`, which reads no payload.
+const GIZMOS_SQL: datalib_sql::Sql = sql!(
+    "chatgpt_render.list_gizmos",
+    "WITH RECURSIVE g(id) AS (
+        SELECT min(json_extract(payload, '$.gizmo_id'))
+          FROM conversations INDEXED BY conversations_by_gizmo
+        UNION ALL
+        SELECT (SELECT min(json_extract(payload, '$.gizmo_id'))
+                  FROM conversations INDEXED BY conversations_by_gizmo
+                 WHERE json_extract(payload, '$.gizmo_id') > g.id)
+          FROM g WHERE g.id IS NOT NULL)
+     SELECT id FROM g WHERE id IS NOT NULL"
+);
 
 impl ParsedChatGPTApi {
     /// What the grid's Account column shows for one `me.id`: the email
@@ -588,6 +606,11 @@ async fn parse_open(
     };
 
     let mut parsed = parse_loaded(raw);
+    parsed.gizmos = GIZMOS_SQL
+        .query_scalar()
+        .fetch_all(&pool)
+        .await
+        .context("list the projects and custom GPTs")?;
     parsed.docs_skipped = docs_skipped;
     parsed.scan = scan;
     parsed.unparsed.append(&mut unparsed);
@@ -893,6 +916,13 @@ pub fn parse_api_json_dir(api_dir: &Path) -> Result<ParsedChatGPTApi> {
             inputs: Inputs::default(),
         });
     }
+    // The tree holds every conversation, so its projects are theirs.
+    let gizmos: std::collections::BTreeSet<String> = out
+        .conversations
+        .iter()
+        .filter_map(|c| c.conv.gizmo_id.clone())
+        .collect();
+    out.gizmos = gizmos.into_iter().collect();
 
     Ok(out)
 }

@@ -174,6 +174,21 @@ pub struct ScanResult {
     pub scan_elapsed: Option<Duration>,
 }
 
+/// Each project the conversations' payloads name, found by a seek past the
+/// one before it in `conversations_by_project`, which reads no payload.
+const CONVERSATION_PROJECTS_SQL: datalib_sql::Sql = datalib_sql::sql!(
+    "claude_render.list_conversation_projects",
+    "WITH RECURSIVE p(id) AS (
+        SELECT min(json_extract(payload, '$.project.uuid'))
+          FROM conversations INDEXED BY conversations_by_project
+        UNION ALL
+        SELECT (SELECT min(json_extract(payload, '$.project.uuid'))
+                  FROM conversations INDEXED BY conversations_by_project
+                 WHERE json_extract(payload, '$.project.uuid') > p.id)
+          FROM p WHERE p.id IS NOT NULL)
+     SELECT id FROM p WHERE id IS NOT NULL"
+);
+
 #[derive(Clone, Default)]
 pub struct ParsedExport {
     pub accounts: Vec<AccountRow>,
@@ -192,6 +207,9 @@ pub struct ParsedExport {
     /// Every stored project, each its own page, over every stored project
     /// as above.
     pub stored_projects: std::collections::HashSet<String>,
+    /// Every project a stored conversation is in, whichever conversations
+    /// this pass renders.
+    pub conversation_projects: Vec<String>,
     pub conversations: Vec<ClaudeConversation>,
     /// Conversations whose rows would not build, by raw id, and why.
     pub failed: Vec<(String, String)>,
@@ -349,6 +367,11 @@ async fn parse_open(
         .iter()
         .map(|p| p.project_uuid.clone())
         .collect();
+    parsed.conversation_projects = CONVERSATION_PROJECTS_SQL
+        .query_scalar()
+        .fetch_all(&pool)
+        .await
+        .context("list the projects conversations are in")?;
     parsed.projects = match &scan.render {
         None => all_projects,
         Some(changed) => {

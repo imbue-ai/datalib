@@ -100,7 +100,7 @@
     ]
   },
   "chatgpt": {
-    "schema_hash": "54d32089f2a68fa810d9a66501aaf4babdeac389add3b4bfee013f45dcfcfd9f",
+    "schema_hash": "5a38ac17bb6098453d364a9982480c669d2ae36c964b36019656534877e48b00",
     "schema_version": 1,
     "shared_schema_version": 1,
     "sql": [
@@ -110,6 +110,7 @@
       "CREATE INDEX chatgpt_attachments_by_file_id ON chatgpt_attachments(file_id, blake3)",
       "CREATE TABLE conversations( id TEXT PRIMARY KEY, payload TEXT NULL, title TEXT NULL, update_time TEXT NULL)",
       "CREATE TABLE conversations_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX conversations_by_gizmo ON conversations(json_extract(payload, '$.gizmo_id'))",
       "CREATE INDEX conversations_update ON conversations(update_time)",
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
       "CREATE TABLE me( id TEXT PRIMARY KEY, payload TEXT NULL, email TEXT NULL, name TEXT NULL)",
@@ -121,7 +122,7 @@
     ]
   },
   "claude": {
-    "schema_hash": "933e00cf13f098c91d1a87ac233492312d45423496bade949ad675d44b0f8c62",
+    "schema_hash": "d567d49cb64618be138ff83d158583d15591030a0ebe3f822f02bc7d348380cc",
     "schema_version": 2,
     "shared_schema_version": 1,
     "sql": [
@@ -131,6 +132,7 @@
       "CREATE INDEX claude_attachments_by_file_uuid ON claude_attachments(file_uuid, blake3)",
       "CREATE TABLE conversations( id TEXT PRIMARY KEY, payload TEXT NULL, org_uuid TEXT NULL, org_name TEXT NULL, name TEXT NULL, updated_at TEXT NULL)",
       "CREATE TABLE conversations_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX conversations_by_project ON conversations(json_extract(payload, '$.project.uuid'))",
       "CREATE INDEX conversations_org ON conversations(org_uuid)",
       "CREATE INDEX conversations_updated ON conversations(updated_at)",
       "CREATE TABLE cowork_events( id TEXT NOT NULL, payload TEXT NULL, session_id TEXT NOT NULL, sequence_num INTEGER NULL, PRIMARY KEY(session_id, id))",
