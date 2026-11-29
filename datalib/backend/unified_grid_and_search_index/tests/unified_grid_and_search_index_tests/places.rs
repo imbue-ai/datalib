@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::grid_index::{build_grid_index_for, close_index, RenderedMarkdown};
+use datalib_etl_render::grid_index::{
+    build_grid_index_for, close_index, RenderedMarkdown, RenderedNode,
+};
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
@@ -56,28 +58,46 @@ fn thread(t: &str, minute: u32) -> RenderedMarkdown {
     thread_in("ws", "bridge", t, minute)
 }
 
-/// Thread `t` at `minute`, carrying the channel it is in and the workspace
-/// above, as Slack's renderer does.
-pub(crate) fn thread_in(ws: &str, channel: &str, t: &str, minute: u32) -> RenderedMarkdown {
-    let workspace = DataNodeRow::new(
-        t,
+/// A container emitted on its own, as Slack's renderer emits a workspace
+/// and its channels, at `at`.
+pub(crate) fn container(
+    uuid: &str,
+    kind: &'static str,
+    name: Option<&str>,
+    at: &Lineage,
+) -> DataNodeRow {
+    DataNodeRow::new(uuid, uuid, SOURCE, datalib_schema::kinds::Kind::new(kind))
+        .named(name.map(String::from))
+        .place()
+        .under(at)
+}
+
+pub(crate) fn workspace(ws: &str) -> DataNodeRow {
+    container(
         ws,
-        SOURCE,
-        datalib_schema::kinds::Kind::new("Slack workspace"),
+        "Slack workspace",
+        Some(&format!("#{ws}")),
+        &Lineage::top(),
     )
-    .named(Some(format!("#{ws}")))
-    .place();
-    let in_workspace = Lineage::top().below(&workspace);
-    let channel = DataNodeRow::new(
-        t,
+}
+
+pub(crate) fn channel(ws: &str, channel: &str) -> DataNodeRow {
+    let in_workspace = Lineage::top().below(&workspace(ws));
+    container(
         channel,
-        SOURCE,
-        datalib_schema::kinds::Kind::new("Slack channel"),
+        "Slack channel",
+        Some(&format!("#{channel}")),
+        &in_workspace,
     )
-    .named(Some(format!("#{channel}")))
-    .place()
-    .under(&in_workspace);
-    let in_channel = in_workspace.below(&channel);
+}
+
+/// Thread `t` at `minute`, in `channel` of workspace `ws`, which are
+/// emitted on their own: the thread's document tells of its own node
+/// alone, as Slack's renderer does.
+pub(crate) fn thread_in(ws: &str, channel_uuid: &str, t: &str, minute: u32) -> RenderedMarkdown {
+    let in_channel = Lineage::top()
+        .below(&workspace(ws))
+        .below(&channel(ws, channel_uuid));
     let thread = DataNodeRow::new(
         t,
         t,
@@ -87,7 +107,7 @@ pub(crate) fn thread_in(ws: &str, channel: &str, t: &str, minute: u32) -> Render
     .named(Some(format!("#{t}")))
     .read_together()
     .under(&in_channel);
-    let mut own = row(t, &channel.uuid, t, &stamp(minute));
+    let mut own = row(t, channel_uuid, t, &stamp(minute));
     own.place_uuid = in_channel.place_uuid.clone();
     RenderedMarkdown {
         content_hash: None,
@@ -101,7 +121,7 @@ pub(crate) fn thread_in(ws: &str, channel: &str, t: &str, minute: u32) -> Render
         front: Default::default(),
         edges: Vec::new(),
         contacts: Vec::new(),
-        data_nodes: vec![workspace, channel, thread],
+        data_nodes: vec![thread],
         filings: Vec::new(),
         photos: Vec::new(),
         problems: Vec::new(),
@@ -109,46 +129,33 @@ pub(crate) fn thread_in(ws: &str, channel: &str, t: &str, minute: u32) -> Render
 }
 
 /// A workspace `ws` with two channels, `bridge` and `ops`, each a place no
-/// document holds a row for; `bridge` holds threads `t1`..`t3`, each a
-/// document, and every thread's document carries the channel and workspace
-/// again. `t1` holds messages `m1`..`m5` a minute apart from minute 10. A
-/// label `lbl`, in an account no document carries, has `t2` and `t3` filed
-/// under it; `t2` is filed under the workspace too.
+/// document holds a row for, emitted on their own; and a label `lbl`
+/// emitted in an account `acct` that nothing tells of.
+fn containers() -> Vec<DataNodeRow> {
+    let account = container("acct", "Account", None, &Lineage::top());
+    let label = container(
+        "lbl",
+        "Label",
+        Some("#lbl"),
+        &Lineage::top().below(&account),
+    );
+    vec![
+        workspace("ws"),
+        channel("ws", "bridge"),
+        channel("ws", "ops"),
+        label,
+    ]
+}
+
+/// Threads `t1`..`t3` in `bridge`, each a document. `t1` holds messages
+/// `m1`..`m5` a minute apart from minute 10. `t2` and `t3` are filed under
+/// the label `lbl`, and `t2` under the workspace too.
 fn documents() -> Vec<RenderedMarkdown> {
     let (mut t1, mut t2, mut t3) = (thread("t1", 1), thread("t2", 2), thread("t3", 3));
     for i in 1..=5 {
         let m = format!("m{i}");
         t1.rows.push(row(&m, "t1", "t1", &stamp(9 + i)));
     }
-    t1.data_nodes.push(
-        DataNodeRow::new(
-            "t1",
-            "ops",
-            SOURCE,
-            datalib_schema::kinds::Kind::new("Slack channel"),
-        )
-        .named(Some("#ops".to_string()))
-        .place()
-        .under(&Lineage::top().below(&t1.data_nodes[0])),
-    );
-    let account = DataNodeRow::new(
-        "t2",
-        "acct",
-        SOURCE,
-        datalib_schema::kinds::Kind::new("Account"),
-    )
-    .place();
-    t2.data_nodes.push(
-        DataNodeRow::new(
-            "t2",
-            "lbl",
-            SOURCE,
-            datalib_schema::kinds::Kind::new("Label"),
-        )
-        .named(Some("#lbl".to_string()))
-        .place()
-        .under(&Lineage::top().below(&account)),
-    );
     for under in ["lbl", "ws"] {
         t2.filings.push(FilingRow::new("t2", "t2", under));
     }
@@ -156,7 +163,8 @@ fn documents() -> Vec<RenderedMarkdown> {
     vec![t1, t2, t3]
 }
 
-/// A library holding `documents()`, rendered and indexed as a sync does.
+/// A library holding `containers()` and `documents()`, rendered and
+/// indexed as a sync does.
 struct Library {
     root: Arc<PathBuf>,
     repo: DoltRepo,
@@ -164,23 +172,34 @@ struct Library {
 
 async fn seeded() -> Library {
     let root = Arc::new(unique_db_path().parent().unwrap().to_path_buf());
-    sync(&root, documents(), vec![]).await;
+    sync(&root, containers(), documents(), vec![]).await;
     let repo = DoltRepo::open(root.clone()).await.expect("open the repo");
     Library { root, repo }
 }
 
 impl Library {
-    async fn sync(&self, docs: Vec<RenderedMarkdown>, gone: Vec<&str>) {
-        sync(&self.root, docs, gone).await;
+    async fn sync(&self, nodes: Vec<DataNodeRow>, docs: Vec<RenderedMarkdown>, gone: Vec<&str>) {
+        sync(&self.root, nodes, docs, gone).await;
     }
 }
 
-/// Render `docs`, drop the documents `gone`, and index what moved.
-pub(crate) async fn sync(root: &Path, docs: Vec<RenderedMarkdown>, gone: Vec<&str>) {
+/// Emit `nodes`, render `docs`, drop the documents `gone`, and index what
+/// moved.
+pub(crate) async fn sync(
+    root: &Path,
+    nodes: Vec<DataNodeRow>,
+    docs: Vec<RenderedMarkdown>,
+    gone: Vec<&str>,
+) {
     let rendered = datalib_etl::layout::render_markdown_root(root, SOURCE);
     let gone: Vec<String> = gone.into_iter().map(String::from).collect();
+    let nodes: Vec<RenderedNode> = nodes
+        .into_iter()
+        .map(|n| RenderedNode::new(n, Provider::Slack, "Slack", "workspaces and channels", 1))
+        .collect();
     tokio::task::spawn_blocking(move || {
         let store = IndexedMarkdownStore::open(&rendered).expect("open the render store");
+        store.put_nodes(&nodes).expect("emit the containers");
         for d in &docs {
             store.put_document(d).expect("render a document");
         }
@@ -242,6 +261,7 @@ async fn a_late_place_moves_no_page() {
 
     library
         .sync(
+            vec![channel("ws", "academy"), channel("ws", "medical")],
             vec![
                 thread_in("ws", "academy", "t6", 6),
                 thread_in("ws", "medical", "t7", 7),
@@ -258,57 +278,43 @@ async fn a_late_place_moves_no_page() {
     );
 }
 
-/// Documents that place a channel differently leave it one child, where
-/// its newest says, wherever it is listed from; when that document goes,
-/// where the next newest says. A listing of places once held it in both
-/// its places, and on two pages of one.
+/// A container emitted again at another key, or in another place, is
+/// listed once, where it now is, wherever it is listed from. A listing of
+/// places once held a container in two places, and on two pages of one.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_container_its_documents_place_differently_is_in_one_place() {
+async fn a_container_emitted_again_elsewhere_is_listed_once_where_it_is() {
     let library = seeded().await;
     let repo = &library.repo;
     assert_eq!(uuids(repo, "ws").await, ["bridge", "ops"]);
 
-    let mut t4 = thread("t4", 4);
-    t4.data_nodes[1] = DataNodeRow::new(
-        "t4",
-        "bridge",
-        SOURCE,
-        datalib_schema::kinds::Kind::new("Slack channel"),
-    )
-    .named(Some("#main-bridge".to_string()))
-    .place()
-    .sort_key("9".to_string())
-    .under(&Lineage::top().below(&t4.data_nodes[0]));
-    library.sync(vec![t4], vec![]).await;
+    let renamed = channel("ws", "bridge")
+        .named(Some("#main-bridge".to_string()))
+        .sort_key("9".to_string());
+    library.sync(vec![renamed], vec![], vec![]).await;
     assert_eq!(
         uuids(repo, "ws").await,
         ["ops", "bridge"],
-        "once, at its newest document's key"
+        "once, at its key"
     );
     let p = level(repo, "ws", 10).await;
     assert_eq!(p[1].name.as_deref(), Some("#main-bridge"));
 
-    let mut t5 = thread("t5", 5);
-    t5.data_nodes[1] = DataNodeRow::new(
-        "t5",
-        "bridge",
-        SOURCE,
-        datalib_schema::kinds::Kind::new("Slack channel"),
-    )
-    .place();
-    library.sync(vec![t5], vec![]).await;
+    let at_top = container("bridge", "Slack channel", None, &Lineage::top());
+    library.sync(vec![at_top], vec![], vec![]).await;
     assert_eq!(uuids(repo, "ws").await, ["ops"], "moved out of ws");
     assert_eq!(uuids(repo, "source:slack").await, ["bridge", "ws"]);
 
-    library.sync(vec![], vec!["t5", "t4"]).await;
+    library
+        .sync(vec![channel("ws", "bridge")], vec![], vec![])
+        .await;
     assert_eq!(uuids(repo, "ws").await, ["bridge", "ops"]);
     assert_eq!(uuids(repo, "source:slack").await, ["ws"]);
 }
 
-/// A level holds places alone, each once though every document carries it:
-/// not the threads and messages that live there, nor what is filed there.
+/// A level holds places alone, each once: not the threads and messages
+/// that live there, nor what is filed there.
 /// Each says what it is and whether places lie below it, and one that is a
-/// document names it. A label whose account no document carries is under
+/// document names it. A label whose account nothing tells of is under
 /// that account, not at its source's top, and another source's top holds
 /// none of these.
 #[tokio::test(flavor = "multi_thread")]
@@ -347,8 +353,8 @@ async fn a_level_holds_only_places() {
     );
 
     let mut wiki = thread("wiki", 8);
-    wiki.data_nodes[2].is_place = true;
-    library.sync(vec![wiki], vec![]).await;
+    wiki.data_nodes[0].is_place = true;
+    library.sync(vec![], vec![wiki], vec![]).await;
     let page = level(repo, "bridge", 10).await;
     assert_eq!(page.len(), 1, "{page:?}");
     assert_eq!(page[0].markdown_uuid.as_deref(), Some("wiki"));
