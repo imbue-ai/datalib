@@ -353,9 +353,11 @@ steps' `--prepare` still run. For `datalib-step`'s own steps, a store is read on
 build's shape (`datalib/backend/store_meta/README.md`). A store whose
 indexes alone moved is brought up to date in place: prepare opens it as
 its owner, which makes them. So is a grid index some of whose parts
-moved (`grid_index::Part`): prepare empties those parts' tables and
-reports `needs_rerun`, so the run that fills them follows, and the parts that did not move stay
-readable meanwhile. So is an inference cache in smaller pages
+moved (`grid_index::Part`): prepare empties those parts' tables, copies
+what is left to a compacted file that takes the old one's place, and
+reports `needs_rerun`, so the run that fills them follows, writing in
+order at the file's end, and the parts that did not move stay readable
+meanwhile. So is an inference cache in smaller pages
 than this build's, which `unified_grid_and_search_index`'s prepare
 rewrites, keeping every vector: minutes on a large library, once. Until
 a store in another shape is rebuilt, nothing reads it, and the refusal
