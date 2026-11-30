@@ -34,7 +34,7 @@ use datalib_etl_discord_config::{
 use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::http::{HttpRequest, LatchkeySettings};
 use datalib_etl_web::owed;
-use datalib_etl_web::owed_files::HeldFiles;
+use datalib_etl_web::owed_files::{HeldFiles, SizeLimit};
 use datalib_etl_web::run_ended::{self, RunEnded};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
@@ -64,7 +64,7 @@ pub struct FetchOptions {
     /// construction").
     pub db: RawDb,
     pub sync: DiscordSync,
-    pub blob_size_limit_bytes: Option<u64>,
+    pub size_limit: SizeLimit,
     /// The run's clock: what an offset in `since`, a refresh window and a
     /// sweep's age are counted back from.
     pub now: IsoOffsetTimestamp,
@@ -80,7 +80,7 @@ impl FetchOptions {
             now,
             latchkey: LatchkeySettings::default(),
             sync: DiscordSync::default(),
-            blob_size_limit_bytes: None,
+            size_limit: SizeLimit::default(),
             progress: datalib_etl::progress::Progress::noop(),
             control: datalib_etl::control::DownloadControl::default(),
             sealer: None,
@@ -561,7 +561,7 @@ impl Ctx<'_> {
         let fetcher = files::FileFetcher {
             db: &self.opts.db,
             latchkey: &self.opts.latchkey,
-            size_limit: self.opts.blob_size_limit_bytes,
+            size_limit: self.opts.size_limit.clone(),
             now_secs: self.opts.now.to_unix_millis() / 1000,
             owed: owed_files,
             held: &self.held_files,

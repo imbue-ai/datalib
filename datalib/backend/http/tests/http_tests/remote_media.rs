@@ -457,6 +457,48 @@ async fn allows_are_posted_listed_and_deleted() {
     assert_eq!(rows[0]["scope"], "source");
 }
 
+/// A `record` allow is what a source's ingest step reads as a file to
+/// fetch despite its size limit: posted here, it reaches that step's
+/// reader and no other source's. A key that names no source and file is
+/// refused.
+#[tokio::test]
+async fn a_record_allow_reaches_its_sources_ingest() {
+    let (root, app) = app().await;
+    let (status, _, body) = call(
+        &app,
+        post_json(
+            "/api/remote_media/allow",
+            r#"{"scope":"record","key":"slack-enterprise/F_DELTA_SHIELD"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    for bad in ["F_DELTA_SHIELD", "slack-enterprise/", "/F_DELTA_SHIELD"] {
+        let body = format!(r#"{{"scope":"record","key":"{bad}"}}"#);
+        let (status, _, _) = call(&app, post_json("/api/remote_media/allow", &body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    let asked = datalib_core::asked_for::files_asked_for(&root, "slack-enterprise")
+        .await
+        .unwrap();
+    assert_eq!(
+        asked,
+        std::collections::HashSet::from(["F_DELTA_SHIELD".to_string()])
+    );
+    assert!(
+        datalib_core::asked_for::files_asked_for(&root, "discord-holodeck")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
 fn get_req(path: &str) -> Request<Body> {
     Request::get(path).body(Body::empty()).unwrap()
 }

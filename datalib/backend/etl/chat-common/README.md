@@ -376,6 +376,16 @@ so markup that gets past the sanitizer still cannot run.
 straight into a document's frame. The UI's own code still reaches into
 the frame, so the `data-section-uuid` wrappers still work.
 
+An attachment the source does not hold is drawn as
+`<span class="file-missing">name — size, not downloaded</span>`. Where
+the source's download fetches one file a person asks for despite its
+size limit (`RenderProfile::fetch_on_request`: Slack and Discord), the
+span carries `data-ref="<file id>"`, and the document's right-click menu
+offers **Fetch this file** (`ui/src/cards/fetchFile.ts`). That writes a
+`record` allow row naming the source and the file, which the source's
+next ingest run reads (`datalib_core::asked_for`), and opens a sync from
+that ingest.
+
 No `<iframe>` survives the sanitizer, and the frame's policy frames
 nothing. Every attachment at its `/data/…` address, whatever type it
 names, is served under a policy that runs no script at all

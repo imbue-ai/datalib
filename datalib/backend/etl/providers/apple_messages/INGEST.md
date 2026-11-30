@@ -157,7 +157,7 @@ untouched runs is a finding, not a surprise. `recoverable_message_part`
 ## Attachments are named, not copied
 
 The rendered page lists each attachment by name, size and path and
-draws chat-common's "(not yet fetched)" placeholder; no bytes reach the
+draws chat-common's "not downloaded" placeholder; no bytes reach the
 CAS. The tree under `~/Library/Messages/Attachments/` is often tens of
 gigabytes of video, so nothing copies it yet. A registry like WhatsApp's
 `wa_media_files` is the shape if it is wanted; whether the folder the

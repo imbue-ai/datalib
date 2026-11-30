@@ -312,7 +312,33 @@ async fn a_file_over_the_limit_waits_for_a_higher_one() {
     for (limit, files, rows) in [(Some(5), 0, 1), (None, 1, 0)] {
         let db = RawDb::open(&db_path_for(&store)).await.unwrap();
         let opts = ingest::FetchOptions {
-            blob_size_limit_bytes: limit,
+            size_limit: datalib_etl_web::owed_files::SizeLimit::bytes(limit),
+            ..options(db.clone(), sync(), world::now())
+        };
+        let s = playback::scope(&tape, ingest::fetch(opts)).await.unwrap();
+        commit_run(db.pool(), "test").await.unwrap();
+        db.close().await;
+        assert_eq!(s.files, files, "{limit:?}");
+        assert_eq!(problems(&store).await.len(), rows, "{limit:?}");
+    }
+}
+
+/// A file over the limit is fetched once a person asks for it, the limit
+/// unchanged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_a_person_asked_for_is_fetched_over_the_limit() {
+    use datalib_etl_web::owed_files::SizeLimit;
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let tape = World::before().tape(d.path(), "before");
+    let asked = SizeLimit {
+        bytes: Some(5),
+        asked_for: std::sync::Arc::new(["6001".to_string()].into()),
+    };
+    for (limit, files, rows) in [(SizeLimit::bytes(Some(5)), 0, 1), (asked, 1, 0)] {
+        let db = RawDb::open(&db_path_for(&store)).await.unwrap();
+        let opts = ingest::FetchOptions {
+            size_limit: limit.clone(),
             ..options(db.clone(), sync(), world::now())
         };
         let s = playback::scope(&tape, ingest::fetch(opts)).await.unwrap();

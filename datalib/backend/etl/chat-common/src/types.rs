@@ -40,7 +40,7 @@ pub struct NormalizedAttachment {
     /// provider hands to its per-chat [`BlobBundle`] in `parse`. When
     /// chat-common's renderer resolves it in the render unit's bundle it sets
     /// `href` from there. Unknown ref_ids fall through to the
-    /// "(not yet fetched)" placeholder.
+    /// `span.file-missing` placeholder.
     pub ref_id: Option<String>,
 }
 

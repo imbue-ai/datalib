@@ -185,6 +185,10 @@ const ATTRS = [
   "data-section-uuid",
   "data-page-title-uuid",
   "data-time-series",
+  // A missing file's id, on the `span.file-missing` a render writes
+  // (`fetchFile.ts`). One a sender forges asks the source's own download
+  // for a file id; it fetches only a file it already owes.
+  "data-ref",
   // Kept only on a link this render signed (`keepOnlyRenderedChips`).
   CHIP_MARK,
   ...CHIP_ATTRS,

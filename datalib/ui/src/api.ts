@@ -329,7 +329,7 @@ export type DocEntry = {
 // served from there. Mirrors `app_schema::remote_media` and
 // `http/src/remote_media.rs`.
 
-export type AllowScope = "url" | "document" | "host" | "source";
+export type AllowScope = "url" | "document" | "host" | "source" | "record";
 
 export type RemoteAllow = {
   allow_uuid: string;

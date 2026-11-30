@@ -701,6 +701,16 @@ code.hljs {
   padding: 0.1rem 0.45rem;
   opacity: 0.8;
 }
+/* A file the source knows of but does not hold. One that can be
+   fetched on request (`data-ref`) offers it on a right-click. */
+.chat-body .file-missing {
+  color: var(--datalib-muted, #94a3b8);
+  font-style: italic;
+}
+.chat-body .file-missing[data-ref] {
+  border-bottom: 1px dashed var(--datalib-border, #d8d8d8);
+  cursor: context-menu;
+}
 /* Attachment images arrive at their original resolution; without a
    cap a phone photo renders thousands of pixels wide inside the pane.
    Fit the column width and keep tall images from swallowing the whole
@@ -2474,7 +2484,7 @@ Coil 2 is below threshold.
 <div id="m-0b75ba14-bb40-8501-9598-88138f280023" data-section-uuid="0b75ba14-bb40-8501-9598-88138f280023" class="msg msg--claude">
 <h2><a href="datalib:handle/me/self" title="Me" class="chip" data-handle="me:self">Me</a> <time class="msg-ts" datetime="2369-04-15T08:30:00Z" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
 <p>What's wrong with this medical-tricorder readout?</p>
-<p>🖼 <em>[tricorder-readout.png (not yet fetched)]</em></p>
+<p>🖼 <span class="file-missing">tricorder-readout.png — size unknown, not downloaded</span></p>
 </div>
 <div id="m-0b75ba15-6b08-8383-8951-f09944757e19" data-section-uuid="0b75ba15-6b08-8383-8951-f09944757e19" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-15T08:30:45Z" title="2369-04-15 08:30:45 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
@@ -4139,12 +4149,12 @@ Earl Grey,</p>
 <div id="m-018f33d8-d740-8ed1-8e31-2f810f5c8a20" data-section-uuid="018f33d8-d740-8ed1-8e31-2f810f5c8a20" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> <time class="msg-ts" datetime="2024-05-01T11:10:00Z" title="2024-05-01 11:10:00 UTC">Wed May 1st, 2024 at 11:10</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224633672007681701/1235186456985601702" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>The whole holodeck recording, for comparison.</p>
-<p>🎞 <em>[holodeck_program_9.mov (not yet fetched)]</em></p>
+<p>🎞 <span class="file-missing" data-ref="1235186456985601701">holodeck_program_9.mov — 45.8 MiB, not downloaded</span></p>
 </div>
 <div id="m-018f33da-ac00-8cd8-95e0-e67cf1265158" data-section-uuid="018f33da-ac00-8cd8-95e0-e67cf1265158" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000010" title="Broccoli (discord:170100000000000010)" class="chip" data-handle="discord:170100000000000010">Broccoli</a> <time class="msg-ts" datetime="2024-05-01T11:12:00Z" title="2024-05-01 11:12:00 UTC">Wed May 1st, 2024 at 11:12</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224633672007681701/1235186960302081702" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>I, uh, d-deleted the wrong file.</p>
-<p>🖼 <em>[diagnostic_scan.png (not yet fetched)]</em></p>
+<p>🖼 <span class="file-missing" data-ref="1235186960302081701">diagnostic_scan.png — 8.0 KiB, not downloaded</span></p>
 </div>
 <div id="m-018f33e1-ff00-858b-81b7-7c704b4900b2" data-section-uuid="018f33e1-ff00-858b-81b7-7c704b4900b2" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000006" title="Geordi La Forge (discord:170100000000000006)" class="chip" data-handle="discord:170100000000000006">Geordi La Forge</a> <time class="msg-ts" datetime="2024-05-01T11:20:00Z" title="2024-05-01 11:20:00 UTC">Wed May 1st, 2024 at 11:20</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224633672007681701/1235188973568001701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -6554,7 +6564,7 @@ Riker out.</p>
 <p>Aye, sir.</p>
 <p>📄 <a href="https://drive.google.com/open?id=1TNGdutyRoster">Duty roster</a></p>
 <p>📎 <a href="/data/google-takeout/ingest/blob/66c6a8af21279000d6f18e4566251a185b2e0cd6cd60acd91e3fd5e67d545e6d">course-laid-in.txt</a> — 58 B</p>
-<p>🖼 <em>[risa-shore-leave.png (not yet fetched)]</em></p>
+<p>🖼 <span class="file-missing">risa-shore-leave.png — size unknown, not downloaded</span></p>
 </div>
 </div>
 </div>
@@ -8296,7 +8306,7 @@ Ask for the green drink.</p>
 <blockquote>
 <p><a href="https://starfleet.example/specs/combadge-2369">https://starfleet.example/specs/combadge-2369</a></p>
 </blockquote>
-<p>🖼 <em>[Delta shield prototype (not yet fetched)]</em>
+<p>🖼 <span class="file-missing" data-ref="F_DELTA_SHIELD">Delta shield prototype — 177 B, not downloaded</span>
 <em>(source: <a href="https://files.slack.com/files-pri/T_NCC1701D-F_DELTA_SHIELD/delta_shield.png">https://files.slack.com/files-pri/T_NCC1701D-F_DELTA_SHIELD/delta_shield.png</a>)</em></p>
 </div>
 </div>
@@ -10059,7 +10069,7 @@ recommend a brief stop at Starbase 173 if the mission allows.</p>
 </div>
 <div id="m-0b50e817-2480-8dbf-8855-78fecef33dc9" data-section-uuid="0b50e817-2480-8dbf-8855-78fecef33dc9" class="msg msg--whatsapp msg--chat">
 <h2><a href="tel:+17015550101" title="William Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">William Riker</a> <time class="msg-ts" datetime="2364-04-11T00:12:00Z" title="2364-04-11 00:12:00 UTC">Sat Apr 11th, 2364 at 00:12</time></h2>
-<p>🖼 <em>[holodeck-poker-night.jpg (not yet fetched)]</em>
+<p>🖼 <span class="file-missing">holodeck-poker-night.jpg — 768 B, not downloaded</span>
 <em>(source: Media/WhatsApp Images/holodeck-poker-night.jpg)</em></p>
 </div>
 </div>
@@ -10655,7 +10665,7 @@ recommend a brief stop at Starbase 173 if the mission allows.</p>
 <div id="m-s2-data" data-section-uuid="s2-data" class="msg msg--claude unread first-unread">
 <h2><span class="msg-author">Data</span> <time class="msg-ts" datetime="2369-05-14T17:10:00Z" title="2369-05-14 17:10:00 UTC">Wed May 14th, 2369 at 17:10</time></h2>
 <p>The readout, as promised.</p>
-<p>🖼 <em>[tricorder-readout.png (not yet fetched)]</em>
+<p>🖼 <span class="file-missing">tricorder-readout.png — 180.0 KiB, not downloaded</span>
 <em>(source: <a href="https://example.invalid/blob/readout">https://example.invalid/blob/readout</a>)</em></p>
 </div>
 <div id="m-s2-system" data-section-uuid="s2-system" class="msg msg--claude unread">

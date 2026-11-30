@@ -40,6 +40,7 @@ pub fn sample_profile() -> RenderProfile {
         render_version: 1,
         text_format: TextFormat::Markdown,
         layout: crate::render::Layout::Conversation,
+        fetch_on_request: false,
     }
 }
 

@@ -1,8 +1,13 @@
 # Fetching one file on request, into the source's own blob store
 
-*Plan (2026-11-30). Nothing built yet. Written to remove at least as
-many mechanisms as it adds; the table in §"What goes and what comes"
-keeps that count.*
+*Plan (2026-11-30), partly built. Step 2 is built for Slack and
+Discord: the `record` scope, `datalib_core::asked_for`, `SizeLimit` in
+`etl/web/src/owed_files.rs`, chat-common's `span.file-missing` and
+**Fetch this file** in the document's right-click menu. Not built: the
+problems grid's item (a skip's problem row names its edge, not its
+file), Notion and Google contact photos, and steps 1, 3, 4 and 5.
+Written to remove at least as many mechanisms as it adds; the table in
+§"What goes and what comes" keeps that count.*
 
 ## The problem
 

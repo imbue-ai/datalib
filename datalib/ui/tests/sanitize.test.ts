@@ -154,6 +154,11 @@ describe("sanitizeRenderedHtml", () => {
     const chart = `<div class="time-series-chart" data-time-series="a-1 b-2"></div>`;
     expect(sanitizeRenderedHtml(chart)).toBe(chart);
   });
+
+  it("keeps a missing file's id for the document view to offer", () => {
+    const missing = `<span class="file-missing" data-ref="F_DELTA_SHIELD">delta_shield.png</span>`;
+    expect(sanitizeRenderedHtml(missing)).toBe(missing);
+  });
 });
 
 /// Every URL in the rendered body the browser would fetch on its own,

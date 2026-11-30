@@ -11,7 +11,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl_web::http::{latchkey_curl, HttpError, LatchkeySettings};
 use datalib_etl_web::owed::{BatchError, Fetched, Fetcher, Listed, Outcome};
-use datalib_etl_web::owed_files::{self, File, Got, HeldFiles};
+use datalib_etl_web::owed_files::{self, File, Got, HeldFiles, SizeLimit};
 use datalib_problems::Reason;
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
@@ -23,7 +23,7 @@ use super::schema_raw::DiscordAttachmentRow;
 pub struct FileFetcher<'a> {
     pub db: &'a RawDb,
     pub latchkey: &'a LatchkeySettings,
-    pub size_limit: Option<u64>,
+    pub size_limit: SizeLimit,
     /// The run's now, as Unix seconds: what a link's expiry is judged by.
     pub now_secs: i64,
     /// What each owed edge points at, read before the requests go out:
@@ -88,14 +88,15 @@ impl FileFetcher<'_> {
             return Ok(Outcome::Got(file(Got::Held(held))));
         }
         let size = owed.file.get("size").and_then(Value::as_u64);
-        if let Some(skipped) = owed_files::over_limit(size, self.size_limit) {
+        let limit = self.size_limit.of(attachment_id);
+        if let Some(skipped) = owed_files::over_limit(size, limit) {
             return Ok(skipped);
         }
         let url = match self.working_link(owed, attachment_id).await? {
             Ok(url) => url,
             Err(outcome) => return Ok(outcome),
         };
-        let Some(req) = api::file_request(&url, self.size_limit) else {
+        let Some(req) = api::file_request(&url, limit) else {
             return Ok(Outcome::Failed(
                 "its link is not to Discord's own file host, so it was not followed".to_string(),
             ));

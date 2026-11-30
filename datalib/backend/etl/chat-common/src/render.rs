@@ -63,7 +63,9 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// no title says which months it holds.
 /// v27: a chat is drawn in the chat layout: no box per message, one
 /// header over a run of one person's messages, reactions as pills.
-pub const LAYOUT_VERSION: u32 = 27;
+/// v28: an attachment the source does not hold is one `span.file-missing`,
+/// naming the file by `data-ref` where its source fetches one on request.
+pub const LAYOUT_VERSION: u32 = 28;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -157,6 +159,11 @@ pub struct RenderProfile {
     pub text_format: TextFormat,
     /// How its documents are laid out for reading.
     pub layout: Layout,
+    /// Whether the source's download fetches one file a person asks for,
+    /// despite its size limit (`datalib_core::asked_for`). Where it does,
+    /// an attachment it does not hold names its file by `data-ref`, which
+    /// the document view offers to fetch.
+    pub fetch_on_request: bool,
 }
 
 /// How a provider's documents are laid out for reading
@@ -726,7 +733,7 @@ fn render_item(
             attached.push_str("*[attachment metadata missing]*\n");
         }
         for att in &item.attachments {
-            render_attachment(&mut attached, att);
+            render_attachment(&mut attached, att, profile.fetch_on_request);
         }
     }
     let body = [without_blank_edges(&said), attached.trim()]
@@ -808,7 +815,11 @@ fn addressed(recipients: &[crate::types::Recipient]) -> Vec<Addressee> {
         .collect()
 }
 
-fn render_attachment(s: &mut String, att: &crate::types::NormalizedAttachment) {
+fn render_attachment(
+    s: &mut String,
+    att: &crate::types::NormalizedAttachment,
+    fetch_on_request: bool,
+) {
     let label = att
         .file_name
         .clone()
@@ -881,7 +892,13 @@ fn render_attachment(s: &mut String, att: &crate::types::NormalizedAttachment) {
             ));
         }
         None => {
-            s.push_str(&format!("{kind_marker} *[{label} (not yet fetched)]*\n",));
+            let named = match att.ref_id.as_deref().filter(|_| fetch_on_request) {
+                Some(ref_id) => format!(" data-ref=\"{}\"", escape_attr(ref_id)),
+                None => String::new(),
+            };
+            s.push_str(&format!(
+                "{kind_marker} <span class=\"file-missing\"{named}>{label} — {size}, not downloaded</span>\n"
+            ));
             if let Some(url) = &att.source_url {
                 s.push_str(&format!("*(source: {})*\n", escape_md_inline(url)));
             }
@@ -2235,6 +2252,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            fetch_on_request: false,
         };
         let chat = mk_chat();
         let md = join(&render_markdown(
@@ -2413,7 +2431,9 @@ mod tests {
             "the reactor: {md}"
         );
         assert!(
-            md.contains("*[&lt;script&gt;x&lt;/script&gt; &amp; co\\].png (not yet fetched)]*"),
+            md.contains(
+                "<span class=\"file-missing\">&lt;script&gt;x&lt;/script&gt; &amp; co\\].png — "
+            ),
             "the file name: {md}"
         );
         assert!(
@@ -2788,6 +2808,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            fetch_on_request: false,
         };
         let md = join(&render_markdown(
             &profile,
@@ -2795,12 +2816,54 @@ mod tests {
             &chat.render_units[0],
             "Test",
         ));
-        assert!(md.contains("not yet fetched"));
+        assert!(md.contains("not downloaded"));
         assert!(md.contains("https://example/vscapture"));
     }
 
+    /// Where the source fetches one file on request, an attachment it does
+    /// not hold names its file, for the document view to offer; elsewhere
+    /// it names nothing, since asking would fetch nothing.
+    #[test]
+    fn a_missing_attachment_names_its_file_only_where_it_can_be_fetched() {
+        let mut chat = mk_chat();
+        chat.render_units[0].items[0].kind = ItemKind::Attachment;
+        chat.render_units[0].items[0].attachments = vec![NormalizedAttachment {
+            href: None,
+            file_name: Some("warp-core-schematic.pdf".to_string()),
+            mime_type: Some("application/pdf".to_string()),
+            byte_len: Some(52 << 20),
+            source_url: None,
+            ref_id: Some("F\"07".to_string()),
+        }];
+        let draw = |fetch_on_request: bool| {
+            let profile = RenderProfile {
+                fetch_on_request,
+                ..test_profile()
+            };
+            join(&render_markdown(
+                &profile,
+                &chat,
+                &chat.render_units[0],
+                "Test",
+            ))
+        };
+        let fetchable = draw(true);
+        assert!(
+            fetchable.contains(
+                "📎 <span class=\"file-missing\" data-ref=\"F&quot;07\">warp-core-schematic.pdf — 52.0 MiB, not downloaded</span>"
+            ),
+            "{fetchable}"
+        );
+        let elsewhere = draw(false);
+        assert!(
+            elsewhere.contains("<span class=\"file-missing\">warp"),
+            "{elsewhere}"
+        );
+        assert!(!elsewhere.contains("data-ref"), "{elsewhere}");
+    }
+
     /// An attachment whose stored bytes the blob store has lost is a
-    /// problem on its message, not a silent "(not yet fetched)".
+    /// problem on its message, not a silent placeholder.
     #[test]
     fn an_attachment_the_blob_store_lost_is_reported() {
         let mut chat = mk_chat();
@@ -2949,6 +3012,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.source_url = Some("https://example.com/post/42".to_string());
@@ -2989,6 +3053,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         let mut next = chat.render_units[0].items[0].clone();
@@ -3034,6 +3099,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.render_units[0].items[0].source_url = Some("https://slack.example/p123".to_string());
@@ -3075,6 +3141,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.render_units[0].items[0].kind_label = Some(Kind::new("LLM Response"));
@@ -3097,6 +3164,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            fetch_on_request: false,
         }
     }
 
@@ -3235,6 +3303,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.org_uuid = Some("org-123".to_string());
