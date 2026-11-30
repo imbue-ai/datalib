@@ -755,6 +755,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `discord/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `discord/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `discord/ingest/blobs.sqlite#cas_objects` |  | 14 rows | `00000000` |
+| Table | ingest | `discord/ingest/blobs.sqlite#refs` |  | 15 rows | `00000000` |
 | Store | ingest | `discord/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `discord/ingest/entities.doltlite_db#account` |  | 1 row | `00000000` |
 | Table | ingest | `discord/ingest/entities.doltlite_db#channels` |  | 32 rows | `00000000` |

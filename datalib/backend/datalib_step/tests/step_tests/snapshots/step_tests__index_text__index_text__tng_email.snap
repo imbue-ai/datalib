@@ -51,6 +51,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `tng_email/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `tng_email/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `tng_email/ingest/blobs.sqlite#cas_objects` |  | 8 rows | `00000000` |
+| Table | ingest | `tng_email/ingest/blobs.sqlite#refs` |  | 8 rows | `00000000` |
 | Store | ingest | `tng_email/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `tng_email/ingest/entities.doltlite_db#accounts` |  | 1 row | `00000000` |
 | Table | ingest | `tng_email/ingest/entities.doltlite_db#email_blobs` |  | 8 rows | `00000000` |

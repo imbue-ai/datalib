@@ -1095,14 +1095,17 @@ pub struct Edge {
 
 /// Every CAS edge table of the raw store `raw`. Each is made by
 /// [`CasEdgeRow::all_ddl`], which gives it one shape: four columns, `id`,
-/// the owning record, the ref and `blake3`, and an index
-/// `<table>_by_<ref>` over the ref. That shape is what names one, so no
-/// source lists its own.
+/// the owning record, the ref and `blake3`, the check that `blake3` is a
+/// hash, and an index `<table>_by_<ref>` over the ref. The check is what
+/// only that DDL writes: Garmin's `garmin_activity_files` has the columns
+/// and the index, over a `file_kind` every activity shares, and is no
+/// edge. That shape is what names one, so no source lists its own.
 pub async fn edges_of(raw: &SqlitePool) -> Result<Vec<Edge>> {
     let found: Vec<(String, String)> = sql!(
         "etl.blob_cas.list_edge_tables",
         "SELECT m.name, c.name FROM sqlite_master m, pragma_table_info(m.name) c
           WHERE m.type = 'table' AND c.cid = 2
+            AND m.sql LIKE '%blake3 IS NULL OR length(blake3) = 64%'
             AND (SELECT count(*) FROM pragma_table_info(m.name)) = 4
             AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 0) = 'id'
             AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 3) = 'blake3'
@@ -2297,17 +2300,25 @@ mod tests {
             &dir.path().join("x.doltlite_db"),
             &[
                 "CREATE TABLE IF NOT EXISTS file_edges \
-               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL)",
+               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+               CHECK (blake3 IS NULL OR length(blake3) = 64))",
                 "CREATE INDEX IF NOT EXISTS file_edges_by_file_id ON file_edges(file_id, blake3)",
             ],
         )
         .await
         .unwrap();
-        test_sql!("CREATE TABLE not_an_edge (id TEXT PRIMARY KEY, a TEXT, b TEXT, blake3 TEXT)")
-            .query()
-            .execute(&raw)
-            .await
-            .unwrap();
+        for look_alike in [
+            "CREATE TABLE not_an_edge (id TEXT PRIMARY KEY, a TEXT, b TEXT, blake3 TEXT)",
+            // Garmin's activity files: the columns and the index, no check.
+            "CREATE TABLE kinds (id TEXT PRIMARY KEY, owner TEXT, kind TEXT, blake3 TEXT)",
+            "CREATE INDEX kinds_by_kind ON kinds(kind, blake3)",
+        ] {
+            Sql::dynamic(test_sql_id!(), look_alike)
+                .query()
+                .execute(&raw)
+                .await
+                .unwrap();
+        }
         let edges = edges_of(&raw).await.unwrap();
         assert_eq!(
             edges,
@@ -2315,7 +2326,7 @@ mod tests {
                 table: "file_edges".into(),
                 ref_column: "file_id".into()
             }],
-            "the edge table, by its shape and its ref index; not a look-alike without one"
+            "the edge table, by its shape, its check and its ref index; no look-alike"
         );
         let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
         let cas = BlobCas::open(&cas_path).await.unwrap();

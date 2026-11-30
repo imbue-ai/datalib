@@ -145,6 +145,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `garmin/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `garmin/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `garmin/ingest/blobs.sqlite#cas_objects` |  | 2 rows | `00000000` |
+| Table | ingest | `garmin/ingest/blobs.sqlite#refs` |  | 0 rows | `00000000` |
 | Store | ingest | `garmin/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `garmin/ingest/entities.doltlite_db#coverage` |  | 1 row | `00000000` |
 | Table | ingest | `garmin/ingest/entities.doltlite_db#garmin_account` |  | 2 rows | `00000000` |

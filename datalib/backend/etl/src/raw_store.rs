@@ -48,6 +48,10 @@ struct SealState {
     cas_pool: Option<SqlitePool>,
     /// The edge tables whose keys each seal fills in `cas_pool`'s `refs`.
     edges: Vec<crate::blob_cas::Edge>,
+    /// The store's head when the session opened: the run's last seal fills
+    /// the keys of everything since, whoever committed it. A download that
+    /// commits its store itself never calls a seal.
+    opened_at: Option<String>,
     checkpointer: std::sync::Mutex<crate::checkpointer::Checkpointer>,
     /// Where a seal's commit is reported. `Progress` is the channel that
     /// already crosses from `etl` out to whatever is driving the step, so
@@ -237,16 +241,25 @@ impl RawStoreSession {
         cas_pool: Option<SqlitePool>,
         ctx: &RunCtx<'_>,
     ) -> Result<Self> {
-        let edges = match &cas_pool {
-            Some(cas) => match crate::blob_cas::edges_of(&pool).await {
-                Ok(edges) => edges,
-                Err(e) => {
-                    pool.close().await;
+        let found = async {
+            match &cas_pool {
+                Some(_) => Ok((
+                    crate::blob_cas::edges_of(&pool).await?,
+                    crate::doltlite_raw::head_commit(&pool).await?,
+                )),
+                None => anyhow::Ok((Vec::new(), None)),
+            }
+        }
+        .await;
+        let (edges, opened_at) = match found {
+            Ok(found) => found,
+            Err(e) => {
+                pool.close().await;
+                if let Some(cas) = &cas_pool {
                     cas.close().await;
-                    return Err(e);
                 }
-            },
-            None => Vec::new(),
+                return Err(e);
+            }
         };
         Ok(Self {
             state: Arc::new(SealState {
@@ -254,6 +267,7 @@ impl RawStoreSession {
                 source_id: ctx.name.to_string(),
                 cas_pool,
                 edges,
+                opened_at,
                 checkpointer: std::sync::Mutex::new(crate::checkpointer::Checkpointer::new(
                     ctx.checkpoint_cadence(),
                 )),
@@ -327,12 +341,12 @@ impl RawStoreSession {
 impl SealState {
     async fn commit_final(&self, summary: String) -> Result<String> {
         let msg = format!("download {}: {summary}", self.source_id);
-        let from = crate::doltlite_raw::head_commit(&self.pool).await?;
         let hash = crate::doltlite_raw::commit_run(&self.pool, &msg)
             .await
             .with_context(|| format!("commit {}'s entity store", self.source_id))?;
-        if let Some(to) = &hash {
-            self.sync_refs(from.as_deref(), to).await?;
+        let head = crate::doltlite_raw::head_commit(&self.pool).await?;
+        if let Some(to) = head.filter(|h| Some(h) != self.opened_at.as_ref()) {
+            self.sync_refs(self.opened_at.as_deref(), &to).await?;
         }
         Ok(match hash {
             Some(h) => format!("{summary} commit={h}"),
@@ -498,6 +512,7 @@ mod tests {
             source_id: "t".into(),
             cas_pool: cas,
             edges: Vec::new(),
+            opened_at: None,
             checkpointer: std::sync::Mutex::new(crate::checkpointer::Checkpointer::new(cadence)),
             progress: p,
             stop: crate::stop::StopFlag::default(),
@@ -716,7 +731,8 @@ mod tests {
             &dir.path().join("entities.doltlite_db"),
             &[
                 "CREATE TABLE IF NOT EXISTS file_edges \
-               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL)",
+               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+               CHECK (blake3 IS NULL OR length(blake3) = 64))",
                 "CREATE INDEX IF NOT EXISTS file_edges_by_file_id ON file_edges(file_id, blake3)",
             ],
         )
@@ -745,6 +761,51 @@ mod tests {
             read().await.unwrap().map(|s| s.bytes),
             Some(b"tea".to_vec())
         );
+    }
+
+    /// A download that commits its store itself, and never seals (Signal),
+    /// still has its keys filled: the run's last commit fills everything
+    /// since the session opened, whoever committed it.
+    #[tokio::test]
+    async fn the_last_commit_fills_the_keys_of_what_the_download_committed_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let entities = crate::doltlite_raw::open(
+            &dir.path().join("entities.doltlite_db"),
+            &[
+                "CREATE TABLE IF NOT EXISTS file_edges \
+               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+               CHECK (blake3 IS NULL OR length(blake3) = 64))",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_file_id ON file_edges(file_id, blake3)",
+            ],
+        )
+        .await
+        .unwrap();
+        let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
+        let cas = crate::blob_cas::BlobCas::open(&cas_path).await.unwrap();
+        let mut session = state(
+            entities.clone(),
+            Some(cas.pool().clone()),
+            crate::progress::Progress::noop(),
+        );
+        session.edges = crate::blob_cas::edges_of(&entities).await.unwrap();
+        session.opened_at = crate::doltlite_raw::head_commit(&entities).await.unwrap();
+
+        let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
+        test_sql!("INSERT INTO file_edges VALUES ('m1#F1', 'm1', 'F1', ?)")
+            .query()
+            .bind(&tea)
+            .execute(&entities)
+            .await
+            .unwrap();
+        crate::doltlite_raw::commit_run(&entities, "the download's own commit")
+            .await
+            .unwrap();
+        session.commit_final("done".into()).await.unwrap();
+
+        let held = datalib_blob_store::read_ref(&cas_path, "file_edges", "F1", None)
+            .await
+            .unwrap();
+        assert_eq!(held.map(|s| s.bytes), Some(b"tea".to_vec()));
     }
 
     /// A consumer reading a checkpoint has to see what the download could

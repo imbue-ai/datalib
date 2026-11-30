@@ -114,6 +114,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `tng_contacts/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `tng_contacts/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `tng_contacts/ingest/blobs.sqlite#cas_objects` |  | 6 rows | `00000000` |
+| Table | ingest | `tng_contacts/ingest/blobs.sqlite#refs` |  | 0 rows | `00000000` |
 | Store | ingest | `tng_contacts/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `tng_contacts/ingest/entities.doltlite_db#accounts` |  | 1 row | `00000000` |
 | Table | ingest | `tng_contacts/ingest/entities.doltlite_db#addressbooks` |  | 3 rows | `00000000` |

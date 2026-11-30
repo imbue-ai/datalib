@@ -436,6 +436,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `claude-api/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `claude-api/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `claude-api/ingest/blobs.sqlite#cas_objects` |  | 4 rows | `00000000` |
+| Table | ingest | `claude-api/ingest/blobs.sqlite#refs` |  | 5 rows | `00000000` |
 | Store | ingest | `claude-api/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `claude-api/ingest/entities.doltlite_db#claude_attachments` |  | 6 rows | `00000000` |
 | Table | ingest | `claude-api/ingest/entities.doltlite_db#conversations` |  | 6 rows | `00000000` |
