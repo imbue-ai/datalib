@@ -451,7 +451,7 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                 Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Doc { page: id, .. }) => {
                     datalib_sql::test_sql!(
                         "SELECT source_id || ' ' || kind || ' ' || coalesce(name, '') \
-                     FROM nodes WHERE uuid = ?"
+                     FROM data_nodes WHERE uuid = ?"
                     )
                     .query_scalar::<String>()
                     .bind(&id)

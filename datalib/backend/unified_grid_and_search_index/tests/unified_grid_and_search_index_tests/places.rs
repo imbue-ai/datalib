@@ -9,10 +9,10 @@ use datalib_etl_render::grid_index::{
     build_grid_index_for, close_index, RenderedMarkdown, RenderedNode,
 };
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
+use datalib_schema::data_nodes::TREE_INDEXES;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
 use datalib_schema::grid_rows::GridRow;
-use datalib_schema::nodes::TREE_INDEXES;
 use datalib_schema::providers::Provider;
 use datalib_unified_grid_and_search_index::at_node::FACTS_SQL;
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
@@ -385,7 +385,7 @@ pub(crate) async fn plan(w: &sqlx::SqlitePool, sql: &str, binds: usize) -> Vec<S
         .collect()
 }
 
-/// A level, of a place or at a source's top, is one range of `nodes_places`
+/// A level, of a place or at a source's top, is one range of `data_nodes_places`
 /// read in order with no sort, and so is each place's question of whether
 /// more lie below it; nothing reads a table whole. And every index made
 /// for the tree is one some read of it plans with.
@@ -437,9 +437,9 @@ async fn a_nodes_ancestors_are_read_up_to_its_source() {
 async fn every_read_of_the_tree_is_served_by_its_index() {
     let library = seeded().await;
     let w = writer(&library.root).await;
-    let level = "SEARCH n USING INDEX nodes_places (parent_uuid=";
-    let below = "SEARCH b USING COVERING INDEX nodes_places (parent_uuid=";
-    let top = "SEARCH nodes USING COVERING INDEX nodes_places (parent_uuid=";
+    let level = "SEARCH n USING INDEX data_nodes_places (parent_uuid=";
+    let below = "SEARCH b USING COVERING INDEX data_nodes_places (parent_uuid=";
+    let top = "SEARCH data_nodes USING COVERING INDEX data_nodes_places (parent_uuid=";
     let mut used = std::collections::BTreeSet::new();
     let mut unserved = Vec::new();
     for (sql, binds, wanted) in [
@@ -449,7 +449,7 @@ async fn every_read_of_the_tree_is_served_by_its_index() {
         (
             NODE_SQL.to_string(),
             1,
-            vec!["SEARCH n USING INDEX sqlite_autoindex_nodes_1 (uuid=?)"],
+            vec!["SEARCH n USING INDEX sqlite_autoindex_data_nodes_1 (uuid=?)"],
         ),
         (FACTS_SQL.to_string(), 1, vec![]),
     ] {

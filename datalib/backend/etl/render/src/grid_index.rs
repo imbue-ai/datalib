@@ -27,13 +27,13 @@ use datalib_etl::doltlite_raw::StoreKind;
 use datalib_etl::stop::StopFlag;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::data_nodes::{
-    DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL,
+    DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL, PLACE_INDEX,
+    TREE_INDEXES,
 };
 use datalib_schema::edges::{EdgeRow, DDL as EDGES_DDL};
 use datalib_schema::filings::{FilingRow, DDL as FILINGS_DDL};
 use datalib_schema::grid_rows::{GridRow, DDL as GRID_ROWS_DDL, INDEXES as GRID_ROWS_INDEXES};
 use datalib_schema::markdowns::DDL as MARKDOWNS_TABLE_DDL;
-use datalib_schema::nodes::{DDL as NODES_DDL, PLACE_INDEX, TREE_INDEXES};
 use datalib_schema::problems::{ProblemRow, Severity, DDL as PROBLEMS_DDL};
 use datalib_schema::providers::Provider;
 use datalib_schema::rendered_nodes::{RenderedNodeRow, DDL as RENDERED_NODES_DDL};
@@ -710,7 +710,6 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
         .chain(std::iter::once(MARKDOWNS_DDL))
         .chain(EDGES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(DATA_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
-        .chain(NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(FILINGS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(RENDERED_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_PHOTOS_DDL.iter().map(|(_table, ddl)| *ddl))
@@ -2118,14 +2117,13 @@ async fn apply_source(
         if !to_read.is_empty() || !removed.is_empty() {
             let rewritten = nodes::rewrite_touched(conn, write_lock)
                 .await
-                .with_context(|| format!("rewrite the nodes rows {stanza} touched"))?;
+                .with_context(|| format!("rewrite the rows of the nodes {stanza} touched"))?;
             tracing::debug!(
                 source = %stanza,
                 touched = rewritten.touched,
-                changed = rewritten.changed,
                 rows_kept = rewritten.rows_kept,
                 rows_dropped = rewritten.rows_dropped,
-                "nodes rewritten"
+                "node rows rewritten"
             );
         }
         took.nodes_ms = laps.lap();
@@ -2821,16 +2819,7 @@ mod open_index_tests {
             .await
             .expect("drop the read indexes");
         drop(conn);
-        assert_searched_by_index(
-            &pool,
-            &[
-                nodes::WRITE_FROM_OWNER.clone(),
-                nodes::UNCARRIED,
-                nodes::ORPHANED,
-                nodes::WITHOUT_A_ROW,
-            ],
-        )
-        .await;
+        assert_searched_by_index(&pool, &[nodes::ORPHANED, nodes::WITHOUT_A_ROW]).await;
         pool.close().await;
     }
 
@@ -4628,8 +4617,8 @@ mod source_cursor_tests {
 
     /// What an index says of every node and of the rows written for them.
     async fn nodes_and_their_rows(pool: &SqlitePool) -> Vec<String> {
-        let nodes: Vec<datalib_schema::nodes::NodeRow> =
-            test_sql!("SELECT * FROM nodes ORDER BY uuid")
+        let nodes: Vec<datalib_schema::data_nodes::DataNodeRow> =
+            test_sql!("SELECT * FROM data_nodes ORDER BY uuid")
                 .query_as()
                 .fetch_all(pool)
                 .await
@@ -4721,7 +4710,7 @@ mod source_cursor_tests {
         let name_of = |uuid: &'static str| {
             let pool = pool.clone();
             async move {
-                test_sql!("SELECT name FROM nodes WHERE uuid = ?")
+                test_sql!("SELECT name FROM data_nodes WHERE uuid = ?")
                     .query_scalar::<String>()
                     .bind(uuid)
                     .fetch_optional(&pool)
@@ -5898,7 +5887,7 @@ mod work_tests {
         assert!(
             alone
                 .keys()
-                .any(|(sql, _)| sql == super::nodes::WRITE_FROM_OWNER.as_str()),
+                .any(|(sql, _)| sql == super::nodes::WITHOUT_A_ROW.as_str()),
             "the pass settles no nodes; this test checks nothing: {:#?}",
             alone.keys()
         );

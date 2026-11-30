@@ -38,7 +38,7 @@ the `unified_grid_and_search_index` step alone:
 - `search_fts`, `search_sections`, `search_documents`: the keyword index.
   One row per *piece* of a document, a message or a stretch of a page; the
   postings and where each piece falls, never the text.
-- `markdowns`, `nodes`, `filings`, `source_contacts` and the rest of what
+- `markdowns`, `data_nodes`, `filings`, `source_contacts` and the rest of what
   the grid shows.
 
 **The inference cache**, `search_index/inference_cache.sqlite`, written by

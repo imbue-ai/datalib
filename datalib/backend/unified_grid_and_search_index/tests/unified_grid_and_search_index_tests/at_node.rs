@@ -4,9 +4,9 @@
 //! made for it.
 
 use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_schema::data_nodes::PLACE_INDEX;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
-use datalib_schema::nodes::PLACE_INDEX;
 use datalib_unified_grid_and_search_index::at_node::{Arms, FACTS_SQL};
 use datalib_unified_grid_and_search_index::dolt_repo::{listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::query::parse_query;

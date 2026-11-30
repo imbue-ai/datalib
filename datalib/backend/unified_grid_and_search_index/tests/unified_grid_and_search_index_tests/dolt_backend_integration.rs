@@ -1,8 +1,8 @@
 //! End-to-end integration test for the grid index's reader, `DoltRepo`.
 
 use datalib_query::table::SearchTable;
+use datalib_schema::data_nodes::PLACE_INDEX;
 use datalib_schema::grid_rows::{GridRow, GridRowColumn, INDEXES as GRID_INDEXES};
-use datalib_schema::nodes::PLACE_INDEX;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql, test_sql_id, Sql};

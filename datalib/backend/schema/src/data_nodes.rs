@@ -1,10 +1,10 @@
-// What is said of each data node, under its one owner: a document's own
+// Every data node, one row each, under its one owner: a document's own
 // node under the document, a node a render emits on its own (a folder, a
 // label) under itself, and a node a document holds that is no document of
 // its own (a Google Doc's comment) under that document. A node has one
 // owner, so its uuid is the key: a store refuses a second owner of a node
-// whoever writes it, and the index step writes each node's row in `nodes`
-// from this one.
+// whoever writes it. A render store holds its source's; the grid index
+// holds every source's, and every reader of the tree reads it there.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,22 @@ use serde::{Deserialize, Serialize};
 /// render store reads back by.
 pub const BY_OWNER_INDEX: &str =
     "CREATE INDEX IF NOT EXISTS data_nodes_by_owner ON data_nodes (owner_uuid)";
+
+/// What the tree is read by, made in the grid index alone: nothing asks a
+/// render store for a place. A page of a level of places is one range of
+/// `data_nodes_places`, read in order.
+pub const TREE_INDEXES: &[&str] = &[
+    // `source_id` last, so a source's top is read off the index too.
+    "CREATE INDEX IF NOT EXISTS data_nodes_places \
+     ON data_nodes (parent_uuid, sort_key, uuid, source_id) WHERE is_place = 1",
+    "CREATE INDEX IF NOT EXISTS filings_by_under ON filings (under_uuid, node_uuid)",
+];
+
+/// What `at:<node>` reads a place's rows off, newest first and from the
+/// index alone, as the indexes of the search's own keys are. In the grid
+/// index alone.
+pub const PLACE_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_place \
+     ON grid_rows (place_uuid, touched_at_utc, is_document, uuid, source_id)";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "data_nodes", primary_key = "uuid")]
