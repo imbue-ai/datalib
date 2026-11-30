@@ -12,9 +12,15 @@ A's first half is built: `refs` in every blob store, filled from the
 CAS edge tables, which shared code finds by their shape, at each seal
 (the edges that seal changed) and in the `--prepare` pass a new build
 runs (all of them, a page at a time), and `GET …/ref/<edge
-table>/<ref>`. No source has code of its own for it. No render writes a
-key yet. Beeper, Garmin, WhatsApp and contacts keep their bytes outside
-a `CasEdgeRow` table, so they have no keys yet; they come with phase B.*
+table>/<ref>`. No source has code of its own for it. Phase A's second
+half is built too (#2178): chat-common writes an attachment's key
+address, the page asks `POST /api/data/held` and draws a key not held,
+with **Fetch this file**, and `fetch_on_request` and `data-ref` are
+gone. Beeper, Garmin, WhatsApp and contacts keep their bytes outside a
+`CasEdgeRow` table, and Takeout's Chat and Gemini edges key a file by a
+name that repeats across chat groups, so those have no keys yet; they
+come with phase B. A chat render still loads its bundle, for sizes and
+for the "blob store lost it" problem.*
 
 ## The problem
 

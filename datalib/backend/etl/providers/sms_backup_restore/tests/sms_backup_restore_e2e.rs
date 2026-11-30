@@ -200,10 +200,10 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
             "gif MMS caption"
         );
 
-        // Attachments linked in the blob store (image, audio, gif).
+        // Attachments linked by their keys (image, audio, gif).
         assert!(
-            all_md.contains("/blob/"),
-            "attachments linked at their blob-store addresses"
+            all_md.contains("/ref/sms_attachments/"),
+            "attachments linked by their keys in the blob store"
         );
         assert!(!all_md.contains("blobs/"), "nothing copied beside a page");
         assert!(

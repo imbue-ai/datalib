@@ -62,6 +62,7 @@ rust_test(
     edition = "2021",
     deps = [
         ":datalib_etl_signal",
+        "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/etl/providers/signal_render:datalib_etl_signal_render",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/files:datalib_etl_files",

@@ -104,8 +104,8 @@ async fn a_cowork_task_renders_as_a_conversation() {
         "what the app attached to a prompt stays out of the page"
     );
     assert!(
-        md.contains("![viewscreen.png](/data/claude/ingest/blob/"),
-        "the picture the person attached is drawn from its bytes"
+        md.contains("![viewscreen.png](/data/claude/ingest/ref/claude_attachments/"),
+        "the picture the person attached is drawn by its key"
     );
     // What Claude said before a tool call reads before it, not folded
     // into the answer after every call.
