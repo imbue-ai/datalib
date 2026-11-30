@@ -41,24 +41,28 @@ import {
   HOME_NODE,
   TREE_PICKS,
   dropOn,
-  homeActionOf,
-  homeMenu,
+  treeActionOf,
+  treeMenu,
   isHomeFolder,
   linkTargetOf,
   nameOf,
   nodeOpts,
   paneSource,
+  pinOf,
+  rootNodeOf,
   routeOf,
   treeChip,
   treeNode,
   type Drop,
-  type HomeAction,
+  type TreeAction,
   type Shown,
   type TreeChip,
   type TreeNode,
 } from "./library";
 
-const props = defineProps<{ ctx: CardCtx }>();
+// `root`: the `datalib:` name the tree is rooted at, for a pinned node;
+// null for the whole library (`library.ts::libraryCardProps`).
+const props = defineProps<{ ctx: CardCtx; root: string | null; name: string | null }>();
 const api = useApi();
 
 type State = { tree?: VsTreeViewState; node?: Shown | null };
@@ -94,11 +98,15 @@ async function levelUnder(parent: TreeNode | null): Promise<TreeNode[]> {
   return level;
 }
 
+// The node the tree is rooted at, as the route says it is; null for the
+// whole library.
+let rootNode: TreeNode | null = null;
+
 const dataSource = {
   async getChildren(node: VsTreeNode | null): Promise<VsTreeNode[]> {
     if (node !== null) return levelUnder(node as TreeNode);
     try {
-      return await levelUnder(null);
+      return await levelUnder(rootNode);
     } catch (e) {
       failed.value = `The library could not be read: ${(e as Error).message}`;
       return [];
@@ -209,7 +217,7 @@ const menuAt = ref<MenuAt | null>(null);
 /// A chip's own menu, then what Home adds for the row's node.
 function openMenu(el: HTMLElement | null, x: number, y: number, node: TreeNode | null = null) {
   const chip = el ? chipOf(el) : null;
-  const home = node ? homeMenu(node) : [];
+  const home = node ? treeMenu(node) : [];
   if (!chip && home[0]) home[0] = { ...home[0], separator: false };
   const entries = [...(chip ? chipMenuOf(chip) : []), ...home];
   if (entries.length) menuAt.value = { chip, node, entries, x, y };
@@ -219,8 +227,8 @@ async function onMenuPick(id: string) {
   const menu = menuAt.value;
   menuAt.value = null;
   if (!menu) return;
-  const action = homeActionOf(id);
-  if (action && menu.node) return runHome(action, menu.node);
+  const action = treeActionOf(id);
+  if (action && menu.node) return runAction(action, menu.node);
   if (menu.chip) await runChipAction(id as ChipEntryId, menu.chip, chipHost);
 }
 
@@ -256,7 +264,7 @@ async function changeHome(what: string, run: () => Promise<unknown>, folder: Tre
 
 const folderOf = (folder: TreeNode) => (folder.id === HOME_NODE ? null : folder.id);
 
-async function runHome(action: HomeAction, node: TreeNode) {
+async function runAction(action: TreeAction, node: TreeNode) {
   switch (action) {
     case "new-folder": {
       const name = await askName("New folder", "");
@@ -278,6 +286,11 @@ async function runHome(action: HomeAction, node: TreeNode) {
       if (holds && !(await confirmAction(asked))) return;
       if (shown.value?.node === node.id) void show(null);
       await changeHome("remove it", () => api.removeHomeEntry(node.id), null);
+      return;
+    }
+    case "pin": {
+      const pin = pinOf(node);
+      if (pin) props.ctx.host.pin(pin.source, pin.name);
       return;
     }
     case "add-to-home": {
@@ -437,8 +450,22 @@ function holdLink(ev: Event) {
   if (chipElAt(ev.composedPath()[0])) ev.preventDefault();
 }
 
+/// The node `root` names, as the route says it is; null, having said why,
+/// when the library has none.
+async function readRoot(root: string): Promise<TreeNode | null> {
+  const spelled = rootNodeOf(root);
+  try {
+    if (spelled === null) throw new Error(`${root} is no source or node`);
+    return treeNode(await api.fetchLibraryNode(spelled));
+  } catch (e) {
+    failed.value = `${props.name ?? root} is not in this library: ${(e as Error).message}`;
+    loading.value = false;
+    return null;
+  }
+}
+
 onMounted(async () => {
-  props.ctx.setTitle("Library");
+  props.ctx.setTitle(props.name ?? "Library");
   props.ctx.setHelp(
     "<p>Your library as a tree. <b>Sources</b> holds each source: its steps, " +
       "then the places in it — accounts, labels, workspaces, channels, " +
@@ -455,8 +482,15 @@ onMounted(async () => {
       "source shows its card, and a step its part of the card's Sync tab. " +
       "A double-click on a name opens its card, and a right-click shows what " +
       "else you can do with it. ↗ opens what is shown as a card of its own.</p>" +
+      "<p><b>Pin to sidebar</b>, on the right-click menu, keeps any of it one " +
+      "click away: the tree under it, with what you pick beside it.</p>" +
       "<p>The tree keeps what you opened, and what you showed, when you come back.</p>",
   );
+  if (props.root !== null) {
+    rootNode = await readRoot(props.root);
+    if (!rootNode) return;
+    if (!props.name) props.ctx.setTitle(rootNode.label);
+  }
   try {
     await import("vs-tree");
   } catch (e) {
@@ -466,7 +500,7 @@ onMounted(async () => {
   }
   const el = document.createElement("vs-tree") as VsTree;
   el.setAttribute("aria-label", "Library");
-  el.viewState = state.tree ?? FIRST_OPEN;
+  el.viewState = state.tree ?? (rootNode ? {} : FIRST_OPEN);
   el.addEventListener("viewstatechange", save);
   el.extraCss = chipCss + TREE_CHIP_CSS;
   el.renderLabel = (node, label) => label.append(...rowLabel(node as TreeNode));
@@ -494,7 +528,10 @@ onMounted(async () => {
   el.dataSource = dataSource;
   treeHost.value?.appendChild(el);
   tree = el;
-  if (state.node) void show(state.node);
+  // A rooted tree opens on its root's own card, as a pin of Manage on
+  // the Sources table.
+  const first = state.node ?? (rootNode ? nodeOpts(rootNode) : null);
+  if (first) void show(first);
 });
 
 // Another window's change to Home, or an agent's, reads it again here.

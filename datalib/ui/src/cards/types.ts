@@ -49,6 +49,9 @@ export type HostCommands = {
   // container of cards kept under a name, such as the Dashboard
   // (views/composites.ts). The new-card gallery's composite entries.
   becomeComposite(name: string): void;
+  // Pin a card of `source`, called `name`, to the sidebar: the tab
+  // already showing it, pinned, or a new pinned tab. Shows it.
+  pin(source: string, name: string): void;
   // Close this card.
   close(): void;
   // Replace this card's persisted state string. The string is opaque
@@ -233,7 +236,7 @@ export type ViewLibs = {
   timeSeriesView: () => CardRender;
   // The library as a tree, its sources and their places; the node
   // opened in it shown beside. See cards/LibraryCard.ce.vue.
-  libraryTreeView: () => CardRender;
+  libraryTreeView: (opts?: import("./cardSources").LibraryOpts) => CardRender;
   // One node of that tree: the search held to it. See libs/nodeView.ts.
   nodeView: (opts?: { node?: string; name?: string | null; doc?: string | null }) => CardRender;
 };

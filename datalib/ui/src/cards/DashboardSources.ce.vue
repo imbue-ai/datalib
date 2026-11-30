@@ -2,6 +2,7 @@
 // Each source's state: when it last synced, how many items it holds and
 // how much space. A library with none says so, with a way to add one.
 import { formatBytes } from "@/config/bytes";
+import { MANAGE_CARD } from "./library";
 import { uriFromEntity } from "./chipLinks";
 import EntityChip from "./EntityChip.ce.vue";
 import type { Dashboard } from "./useDashboard";
@@ -14,7 +15,7 @@ defineProps<{ d: Dashboard }>();
   <section class="panel" :class="{ 'panel-next': d.stage === 'empty' }" aria-label="Sources">
     <h2 class="panel-head">
       <span class="section-title">Sources</span>
-      <button class="link" @click="d.open('sourcesView()')">Open Sources</button>
+      <button class="link" @click="d.open(MANAGE_CARD)">Open Sources</button>
     </h2>
     <div v-if="d.sources.length" class="grid grid-head">
       <span>Name</span><span>Status</span><span>Updated</span><span class="num">Items</span

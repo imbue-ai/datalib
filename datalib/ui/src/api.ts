@@ -498,6 +498,8 @@ export type LibraryChild = {
   target?: string;
   /// A link whose target the library no longer has.
   gone?: boolean;
+  /// The `datalib:` name it is called by, where it has one.
+  name?: string;
 };
 
 /// What lies directly under one node of the Library tree, whatever kind
@@ -509,6 +511,13 @@ export async function fetchLibraryChildren(
   const query = node === null ? "" : `?node=${encodeURIComponent(node)}`;
   const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/children${query}`;
   return (await getJson<{ children: LibraryChild[] }>(path, signal)).children;
+}
+
+/// One node of the Library tree itself, as the level holding it lists it;
+/// an `ApiError` with status 404 when the library has none.
+export async function fetchLibraryNode(node: string, signal?: AbortSignal): Promise<LibraryChild> {
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/node?node=${encodeURIComponent(node)}`;
+  return (await getJson<{ node: LibraryChild }>(path, signal, { toast: false })).node;
 }
 
 /// One change to Home (`applets/src/unified_grid_and_search_index/home.rs`):
