@@ -46,11 +46,12 @@ fn line(row: &sqlx::sqlite::SqliteRow) -> String {
 async fn answers(index: &Path, prefix: &str) {
     let root = library(index);
     let pool = open_readonly(&datalib_core::layout::grid_index_db(&root)).await;
-    let sources: Vec<String> = test_sql!("SELECT DISTINCT source_id FROM nodes ORDER BY source_id")
-        .query_scalar()
-        .fetch_all(&pool)
-        .await
-        .expect("list the sources with nodes");
+    let sources: Vec<String> =
+        test_sql!("SELECT DISTINCT source_id FROM data_nodes ORDER BY source_id")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .expect("list the sources with nodes");
     assert!(!sources.is_empty(), "the index holds nodes");
     let repo = DoltRepo::open(root.clone()).await.expect("open the repo");
     for source in sources {
@@ -62,7 +63,7 @@ async fn answers(index: &Path, prefix: &str) {
                     g.source_label AS row_source_label, g.conversation_name AS row_name, \
                     g.parent_uuid AS row_parent_uuid, g.place_uuid AS row_place_uuid, \
                     g.read_uuid AS row_read_uuid \
-               FROM nodes n LEFT JOIN grid_rows g ON g.uuid = n.uuid \
+               FROM data_nodes n LEFT JOIN grid_rows g ON g.uuid = n.uuid \
               WHERE n.source_id = ? ORDER BY n.uuid"
         )
         .query()

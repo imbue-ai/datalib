@@ -1056,7 +1056,7 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
                 .await
                 .unwrap();
             let rows = datalib_sql::test_sql!(
-                "SELECT n.uuid, n.kind, g.preview FROM nodes n JOIN grid_rows g ON g.uuid = n.uuid \
+                "SELECT n.uuid, n.kind, g.preview FROM data_nodes n JOIN grid_rows g ON g.uuid = n.uuid \
                  WHERE n.source_id = 'notion' AND n.name IS NULL AND g.preview != ''"
             )
             .query_as()
@@ -1222,7 +1222,7 @@ fn a_drive_opens_onto_its_folders() {
         assert_eq!(status, 200, "{body}");
         body["rows"].as_array().unwrap().clone()
     };
-    let tops: Vec<(String, String)> = sql("SELECT kind, name FROM nodes \
+    let tops: Vec<(String, String)> = sql("SELECT kind, name FROM data_nodes \
          WHERE source_id = 'google-drive' AND is_place AND parent_uuid IS NULL ORDER BY name")
     .iter()
     .map(|r| (r[0].as_str().unwrap().into(), r[1].as_str().unwrap().into()))
@@ -1238,7 +1238,7 @@ fn a_drive_opens_onto_its_folders() {
     );
     let place = |kind: &str, name: &str| {
         sql(&format!(
-            "SELECT uuid FROM nodes WHERE source_id = 'google-drive' \
+            "SELECT uuid FROM data_nodes WHERE source_id = 'google-drive' \
              AND kind = '{kind}' AND name = '{}'",
             name.replace('\'', "''")
         ))[0][0]

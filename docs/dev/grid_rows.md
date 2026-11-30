@@ -299,11 +299,11 @@ workspace and its channel) is its tree, below.
 ### `parent_uuid`, `sort_key`, `read_uuid`, `place_uuid`: where a row sits
 
 Every row sits in a tree of **containers**: the chat, thread, channel,
-page, calendar, folder or label it lives in, each one row of the grid
-index's `nodes` table, by its uuid. A container is a **data node**, and
-a document is one kind of data node: one that has markdown. What is
-said of each node is a `data_nodes` row, filed under its **owner** in
-that row's `owner_uuid`:
+page, calendar, folder or label it lives in, each one row of the
+`data_nodes` table, by its uuid. A container is a **data node**, and a
+document is one kind of data node: one that has markdown. A render store
+holds its source's nodes, and the grid index every source's, each filed
+under its **owner** in `owner_uuid`:
 
 1. **A document owns its own node**: a thread, a chat, a page, a PDF, a
    photo, under its own uuid.
@@ -335,9 +335,6 @@ that row's `owner_uuid`:
    document of its uuid, so a container that turns from one into the
    other is never held twice.
 
-A node's `nodes` row is taken from its one `data_nodes` row
-(`grid_index/nodes.rs`). Every reader reads `nodes`.
-
 What a source emits is its own to say, and the choice follows what a
 person sees upstream. Email lists every account and mailbox, an empty
 one too, as a mail client does, and Lightroom every folder, keyword,
@@ -358,8 +355,8 @@ past a `(sort_key, uuid)` pair and a null in that comparison would put
 the place on no page. A container that is also a row of its document (a
 thread, a chat) takes that row's sort key unless its renderer gave it
 one. The Library tree's route lists the places in a place in that
-order ([the route](../user/applets.md#places)), off `nodes_places`,
-which only the grid index has (`nodes::TREE_INDEXES`). No index finds the
+order ([the route](../user/applets.md#places)), off `data_nodes_places`,
+which only the grid index has (`data_nodes::TREE_INDEXES`). No index finds the
 rows whose parent a container is: a search finds them by their place or
 their conversation. A container is **read together** (what a
 search groups by and the viewer opens: a thread, a chat, a page) or a
@@ -379,7 +376,7 @@ filed under it, and its own document when it is one, off
 thread or a chat is the document that holds its messages, under the
 same uuid. The rest (a Slack channel or workspace, an email label or
 account, a folder, a project, a calendar, an address book) are written
-by the `unified_grid_and_search_index` step from `nodes`, one row per
+by the `unified_grid_and_search_index` step from `data_nodes`, one row per
 container: its `kind`, its name as `conversation_name`, its place in the
 tree and its upstream id, and no author, time or text
 (`etl/render/src/grid_index/nodes.rs`). Its `provider` and
