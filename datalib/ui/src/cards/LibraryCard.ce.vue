@@ -16,7 +16,7 @@ import type { VsTree, VsTreeNode, VsTreeViewState } from "vs-tree";
 import type { LibraryPath } from "@/api";
 import { useApi } from "@/cards/cardApi";
 import { confirmAction } from "@/desktop";
-import { changed, subscribeLive } from "@/live";
+import { changed, oneAtATime, subscribeLive } from "@/live";
 import { pushToast } from "@/toasts";
 import { parseContact, parseDoc, parseHandle, parseNode } from "@/uri";
 import { TOPIC_CARD_REOPENED, type CardCtx, type CardRender, type Teardown } from "./types";
@@ -117,7 +117,9 @@ const dataSource = {
   async getChildren(node: VsTreeNode | null): Promise<VsTreeNode[]> {
     if (node !== null) return levelUnder(node as TreeNode);
     try {
-      return await levelUnder(rootNode);
+      const level = await levelUnder(rootNode);
+      failed.value = null;
+      return level;
     } catch (e) {
       failed.value = `The library could not be read: ${(e as Error).message}`;
       return [];
@@ -628,18 +630,35 @@ onMounted(async () => {
   if (first) void show(first);
 });
 
+/// Reads every open level again. A source's places are rows of the grid
+/// index, which fills while the tree is open, and its steps come from the
+/// config.
+function refreshOpen(): Promise<void> {
+  reading = reading.then(() => tree?.refresh());
+  return reading.catch((e) => console.warn("could not read the tree again", e));
+}
+const refreshOnFrame = oneAtATime(refreshOpen);
+
 // Another window's change to Home, or an agent's, reads it again here.
-const stopLive = subscribeLive({
-  root: (e) => {
-    if (changed(e, "curated")) void refreshHome();
-  },
+let stopLive: (() => void) | null = null;
+onMounted(() => {
+  stopLive = subscribeLive(
+    {
+      root: (e) => {
+        if (e.kind === "index_changed" || e.kind === "config_changed") refreshOnFrame();
+        else if (changed(e, "curated")) void refreshHome();
+      },
+      resync: refreshOnFrame,
+    },
+    { onScreen: treeHost.value ?? undefined },
+  );
 });
 
 onBeforeUnmount(() => {
   teardown?.();
   stopReopened();
   stopEntities();
-  stopLive();
+  stopLive?.();
   asking.value?.resolve(null);
 });
 
