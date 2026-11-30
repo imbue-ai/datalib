@@ -8,7 +8,8 @@ say that plainly, it is listed here. The read was made at `d20b86be2`.
 **Re-checked at `4c028aa98`, after #2135, and again at `3ffc91f81`, after
 #2134, #2137 and #2138: two findings fixed, below, one new one in §2, and
 the rest still open.** Read the tables and the code before repeating one
-as current.
+as current. **A third read, at `a3383b444`, is
+[`2026-11-30_tng_tables_third_read.md`](2026-11-30_tng_tables_third_read.md).**
 
 **What was read.**
 
