@@ -21,6 +21,7 @@ use datalib_etl_chat_common::unread::{is_unread, Marks};
 use datalib_etl_chat_common::TextFormat;
 use datalib_etl_email::ingest::db::{LoadedAttachment, LoadedEmail};
 use datalib_etl_email::ingest::labels;
+use datalib_etl_email::ingest::remote_refs;
 use datalib_etl_email::mailbox_labels::MailboxNode;
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::html::{
@@ -471,6 +472,12 @@ fn build_chat(
 
     // The parts each page links, inside the `.eml` that holds them.
     let mut render_bundle = BlobBundle::new();
+    // The remote images the store holds a copy of, URL to address.
+    let remote: HashMap<String, String> = render_unit
+        .remote
+        .iter()
+        .filter_map(|(url, _)| Some((url.to_string(), render_unit.remote.href_for(url)?)))
+        .collect();
     let mut items: Vec<NormalizedChatItem> = Vec::with_capacity(render_unit.emails.len());
 
     for em in &render_unit.emails {
@@ -558,7 +565,7 @@ fn build_chat(
 
         // Body markdown (HTML → md, cid → the part's address), then fold
         // the quoted reply history.
-        let body = email_body_markdown(&parsed_eml, atts, &linked, &inline_cid_to_href)
+        let body = email_body_markdown(&parsed_eml, atts, &linked, &inline_cid_to_href, &remote)
             .unwrap_or_default();
         let (fresh, quoted) = split_quoted(&body);
         // Only the fresh part: a quoted reply repeats the mentions of the
@@ -1202,6 +1209,7 @@ fn email_body_markdown(
     attachments: &[LoadedAttachment],
     linked: &HashMap<String, String>,
     inline_cid_to_href: &HashMap<String, String>,
+    remote: &HashMap<String, String>,
 ) -> Option<String> {
     let mut cid_to_blob = inline_cid_to_href.clone();
     for a in attachments {
@@ -1216,23 +1224,30 @@ fn email_body_markdown(
         .iter()
         .any(|p| matches!(p, BodyPart::Html(_)));
     if has_html {
-        let md = body_list_markdown(&parsed.html_body, &cid_to_blob);
+        let md = body_list_markdown(&parsed.html_body, &cid_to_blob, remote);
         if !md.trim().is_empty() {
             return Some(md);
         }
     }
-    let md = body_list_markdown(&parsed.text_body, &cid_to_blob);
+    let md = body_list_markdown(&parsed.text_body, &cid_to_blob, remote);
     (!md.trim().is_empty()).then_some(md)
 }
 
 /// Each part as markdown by its own kind: HTML through htmd after its
-/// `cid:` srcs point at the parts' addresses, plain text escaped; either
-/// without its preheader padding.
-fn body_list_markdown(parts: &[BodyPart], cid_to_blob: &HashMap<String, String>) -> String {
+/// `cid:` srcs point at the parts' addresses and its held remote images at
+/// their copies, plain text escaped; either without its preheader padding.
+fn body_list_markdown(
+    parts: &[BodyPart],
+    cid_to_blob: &HashMap<String, String>,
+    remote: &HashMap<String, String>,
+) -> String {
     parts
         .iter()
         .map(|part| match part {
-            BodyPart::Html(html) => html_markdown(&rewrite_cid_srcs(html, cid_to_blob)),
+            BodyPart::Html(html) => html_markdown(&remote_refs::rewrite(
+                &rewrite_cid_srcs(html, cid_to_blob),
+                remote,
+            )),
             BodyPart::Plain(text) => plain_body_markdown(text),
         })
         .map(|md| super::padding::without_padding(&md))

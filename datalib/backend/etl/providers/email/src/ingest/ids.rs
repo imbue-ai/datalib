@@ -1,6 +1,8 @@
 //! Email entity ids. Every method — JMAP, the Gmail API, an mbox —
 //! carries an account id on every row, and a thread or email id is
-//! unique within that account, so the scope is the account.
+//! unique within that account, so the scope is the account. Here, on the
+//! download side, because the download judges a `document` allow row by
+//! its thread's uuid; the render names them through this crate.
 
 use datalib_id::{IdNamespace, Identity, Minter};
 use datalib_time::RecordStampPrecision;

@@ -612,6 +612,29 @@ Where each email's `.eml` is in `blobs.sqlite`.
 | `blob_id` | the `emails.blob_id` |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when the message was over the size limit |
 
+### `email_remote_media`
+
+Each image, video or background an email's HTML loads from another
+host, and its copy in `blobs.sqlite` once a person let it load. An
+image nobody let load stays here without bytes and is never fetched.
+
+| column | what it holds |
+|---|---|
+| `id` | `<email id>#<url>` |
+| `email_id` | the `emails.id` |
+| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
+
+### `email_remote_scans`
+
+Which `.eml` each email was read from for its remote images. An email
+whose stored `.eml` is not the one named here is read again.
+
+| column | what it holds |
+|---|---|
+| `email_id` | the `emails.id` |
+| `eml_blake3` | the `email_blobs.blake3` it was read from |
+
 ### `listed_messages`
 
 Every message the service has named to the download (JMAP and Gmail

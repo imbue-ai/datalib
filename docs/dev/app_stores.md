@@ -224,9 +224,16 @@ window is full.
 hosts are not loaded by the UI until a person lets them load, because
 loading one tells its host who opened the document and when. A
 decision is a row in `remote_media_allow` — its `scope` is `url`,
-`document`, `host` or `source` and its `key` the thing named. The
-server is the one judge of what a row covers
-(`http/src/remote_media.rs`): the document view asks it which of a
+`document`, `host` or `source` and its `key` the thing named, or
+`record` and `<source id>/<file id>` for one file a source skipped for
+its size. One function judges what a row covers,
+`app_schema::remote_media::covering`, and two readers ask it. Every
+ingest run reads the rows read-only (`datalib_core::asked_for`): a
+source fetches a `record` file despite its limit, and email fetches the
+remote images its rows cover into its own blob store, where its
+documents then link them (`etl/providers/email/INGEST.md`). The server
+asks it for every other source's remote media: the document view asks
+which of a
 document's references may load (`POST /api/remote_media/check`, with
 the document's `markdown_uuid` and source id, since a `document` or
 `source` row covers only what is loaded for it) and renders under the

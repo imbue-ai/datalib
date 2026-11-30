@@ -5,12 +5,19 @@ Discord: the `record` scope, `datalib_core::asked_for`, `SizeLimit` in
 `etl/web/src/owed_files.rs`, chat-common's `span.file-missing` and
 **Fetch this file** in the document's right-click menu. Not built: the
 problems grid's item (a skip's problem row names its edge, not its
-file), Notion and Google contact photos, and steps 3, 4 and 5. Step 1
+file), Notion and Google contact photos, and steps 4 and 5. Step 1
 was measured (§"Measured"), and it holds step 4 back. Notion's uploads
 not yet downloaded are drawn as the same placeholder, not as their
 unsigned slot: the first of the ports §"Measured" calls for.
 Written to remove at least as many mechanisms as it adds; the table in
 §"What goes and what comes" keeps that count.*
+
+*Step 3 is built for email: the guarded fetch moved into
+`datalib_remote_fetch`, the one judge into
+`app_schema::remote_media::covering`, and email's download lists and
+fetches the remote images a row covers (`etl/providers/email/INGEST.md`).
+The import of the old CAS waits for step 4, since the proxy and its CAS
+stay until then.*
 
 ## The problem
 

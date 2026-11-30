@@ -64,9 +64,11 @@ async fn run_unboxed(
         control.stop.clone(),
     );
 
-    let asked_for = datalib_core::asked_for::files_asked_for(data_root, &planned.name)
-        .await
-        .context("read the files a person asked this source to fetch")?;
+    let allows = std::sync::Arc::new(
+        datalib_core::asked_for::allow_rows(data_root)
+            .await
+            .context("read what a person let this source load or fetch")?,
+    );
     let body = async {
         for proc in processors {
             let ctx = RunCtx::new(
@@ -77,7 +79,7 @@ async fn run_unboxed(
                 control,
                 metrics.clone(),
             )
-            .with_files_asked_for(asked_for.clone());
+            .with_allows(allows.clone());
             let summary = proc
                 .run(&ctx)
                 .await

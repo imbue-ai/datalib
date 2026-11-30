@@ -56,6 +56,8 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Table | ingest | `tng_email/ingest/entities.doltlite_db#email_blobs` |  | 8 rows | `00000000` |
 | Table | ingest | `tng_email/ingest/entities.doltlite_db#email_keywords` |  | 3 rows | `00000000` |
 | Table | ingest | `tng_email/ingest/entities.doltlite_db#email_mailboxes` |  | 13 rows | `00000000` |
+| Table | ingest | `tng_email/ingest/entities.doltlite_db#email_remote_media` |  | 2 rows | `00000000` |
+| Table | ingest | `tng_email/ingest/entities.doltlite_db#email_remote_scans` |  | 8 rows | `00000000` |
 | Table | ingest | `tng_email/ingest/entities.doltlite_db#emails` |  | 8 rows | `00000000` |
 | Table | ingest | `tng_email/ingest/entities.doltlite_db#ingested_files` |  | 2 rows | `00000000` |
 | Table | ingest | `tng_email/ingest/entities.doltlite_db#listed_messages` |  | 0 rows | `00000000` |
