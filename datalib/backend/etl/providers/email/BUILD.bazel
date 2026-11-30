@@ -51,7 +51,6 @@ rust_library(
         "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/app_schema:app_schema",
         "@datalib_crates//:regex",
-        "@datalib_crates//:url",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/files:datalib_etl_files",
         "//datalib/backend/etl/sqlite_mirror:datalib_etl_sqlite_mirror",
