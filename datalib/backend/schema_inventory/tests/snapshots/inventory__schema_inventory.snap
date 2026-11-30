@@ -41,6 +41,7 @@ sync_runs
     summary
 sync_scope_state
     scope
+    token
     last_seen_at_utc
     tz_offset
 
