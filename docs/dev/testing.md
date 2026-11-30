@@ -626,9 +626,7 @@ The test makes three pipeline runs, each asserting something different:
    (each group's `ingest/`, `render_markdown/` and, for a time-series
    source, `render_time_series/`, plus the time-series index), one per
    document a render store holds, as the store spells it, at
-   `<group>/render_markdown/<id>.md`, a manifest, the Library tree with
-   every level opened and each place's items counted by kind
-   (`library_tree.snap`; the TNG golden of the same tree names them), and
+   `<group>/render_markdown/<id>.md`, a manifest, and
    the layout invariants. A snapshot of a file the bake no
    longer writes is deleted, and so is the folder of a group that is no
    longer in the root, which is what renaming a group leaves. Then it
@@ -637,9 +635,14 @@ The test makes three pipeline runs, each asserting something different:
    problems you muted), as their applets would, and checks they fit the
    data: every contact and linked handle finds rows, a merged contact
    finds what its survivor does, `from:me` covers the "me" contact's
-   handles, and every mute names a problem the root has
+   handles, every mute names a problem the root has, and every link
+   under *Home* finds what it names
    ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)).
-   It snapshots each store and what each reaches (`overlay.snap`).
+   It snapshots each store and what each reaches (`overlay.snap`), and
+   the Library tree with every level opened as the app opens it, *Home*
+   and the contact labels included, each place's items counted by kind
+   (`library_tree.snap`, from `datalib-applet tree --counted`; the TNG
+   golden of the same tree names them).
 2. **Incremental** — re-runs against the now-populated `data_root` and
    snapshots each source's `sync_runs.summary`, whose `deltas` prove the run
    didn't re-fetch the world. A broken-incrementality regression shows up as

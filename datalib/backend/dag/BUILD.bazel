@@ -225,7 +225,6 @@ rust_test(
         "//datalib/backend/search_index:datalib_search_index",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/store_dump:datalib_store_dump",
-        "//datalib/backend/unified_grid_and_search_index:datalib_unified_grid_and_search_index",
         "@datalib_crates//:chrono",
         "@datalib_crates//:insta",
         "@datalib_crates//:runfiles",

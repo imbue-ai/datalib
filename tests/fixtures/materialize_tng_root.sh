@@ -24,11 +24,13 @@
 #   unified_time_series_index/time_series_index/...  the index over them
 #                                      (from time_series.tar).
 #   config.toml                        { data_root }, every source, the
-#                                      fan-ins, the embeds, and the two
+#                                      fan-ins, the embeds, and the three
 #                                      applets: `unified_grid_and_search_index`,
-#                                      which serves the grid, and
+#                                      which serves the grid,
 #                                      `unified_time_series_index`, which
-#                                      serves the Time series card.
+#                                      serves the Time series card, and
+#                                      `datalib_contacts`, the contacts app,
+#                                      as the starter config has it.
 #
 # The root has no `system/`, so the loop has no record of having run
 # anything: the first sync runs every step, and each finds what it
@@ -124,6 +126,11 @@ command = "'$APPLET_BIN' unified_grid_and_search_index"
 group = "unified_time_series_index"
 id = "unified_time_series_index"
 command = "'$APPLET_BIN' unified_time_series_index"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_contacts"
+command = "'$APPLET_BIN' datalib_contacts"
 EOF
 } > "$OUT_ROOT/config.toml"
 

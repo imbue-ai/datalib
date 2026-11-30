@@ -177,6 +177,27 @@ pub fn dumps(data_root: &Path) -> BTreeMap<String, Value> {
         .collect()
 }
 
+/// The Library tree with every level opened, as the app opens it, by the
+/// shipped binary: the sources' places with what each holds (each item
+/// named, or `counted` by kind), and the folders, links and labels these
+/// stores lay over them.
+pub fn library_tree(applet: &Path, data_root: &Path, counted: bool) -> String {
+    let mut cmd = Command::new(applet);
+    cmd.arg("tree").arg(data_root);
+    if counted {
+        cmd.arg("--counted");
+    }
+    let out = cmd.output().expect("run datalib-applet tree");
+    assert!(
+        out.status.success(),
+        "datalib-applet tree failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let tree = String::from_utf8(out.stdout).expect("the tree is UTF-8");
+    assert!(!tree.contains("(no row)"), "an item with no row:\n{tree}");
+    tree
+}
+
 /// One search, as the app's search box answers it, by the shipped binary.
 fn search(applet: &Path, data_root: &Path, q: &str) -> Vec<(String, String)> {
     let out = Command::new(applet)
@@ -407,8 +428,9 @@ fn mutes_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<Strin
 }
 
 /// Each link under *Home* names what this root has: a node (a place, a
-/// document) or a photo the index holds by its uuid, or a source (or a
-/// step of one) it holds rows of.
+/// document) or a photo the index holds by its uuid, a source (or a step
+/// of one) it holds rows of, an applet its config runs, or a label the
+/// contacts store places.
 /// A place's uuid is minted from upstream ids, so a link made on one
 /// render finds the place on every later one. Answers each link by its
 /// name, with what it names.
@@ -416,8 +438,10 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
     let store = raw_dump(&datalib_home::store_path(data_root));
     let db =
         data_root.join("unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite");
+    let applets = config_applets(data_root);
     let mut out = BTreeMap::new();
     runtime().block_on(async {
+        let labels = contact_labels(data_root).await;
         let pool = datalib_store_dump::open_readonly(&db).await;
         for e in rows(&store, "entries") {
             let (Some(name), Some(target)) = (e["name"].as_str(), e["target"].as_str()) else {
@@ -434,7 +458,10 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                 .expect("read the index's rows")
             };
             let found = match datalib_uri::Name::parse(target) {
-                None | Some(datalib_uri::Name::Applet { .. }) => None,
+                None => None,
+                Some(datalib_uri::Name::Applet { id }) => applets
+                    .contains(&id)
+                    .then(|| format!("the applet {id}")),
                 Some(datalib_uri::Name::Group { id }) => source(id).await,
                 Some(datalib_uri::Name::Step { id }) => {
                     let group = id.split('/').next().unwrap_or_default().to_string();
@@ -448,6 +475,9 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                 .fetch_optional(&pool)
                 .await
                 .expect("read the index's rows"),
+                Some(datalib_uri::Name::Node { id }) if labels.contains_key(&id) => {
+                    Some(format!("the contact label {}", labels[&id]))
+                }
                 Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Doc { page: id, .. }) => {
                     datalib_sql::test_sql!(
                         "SELECT source_id || ' ' || kind || ' ' || coalesce(name, '') \
@@ -473,6 +503,36 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
         pool.close().await;
     });
     out
+}
+
+/// The ids of the applets `data_root`'s config runs.
+fn config_applets(data_root: &Path) -> BTreeSet<String> {
+    let text = std::fs::read_to_string(data_root.join("config.toml")).expect("read the config");
+    let config: toml::Value = toml::from_str(&text).expect("the config is TOML");
+    config
+        .get("applets")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a.get("id").and_then(toml::Value::as_str))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Each label the contacts store places in the tree, by its node's uuid.
+async fn contact_labels(data_root: &Path) -> BTreeMap<String, String> {
+    let Some(reader) = datalib_contacts::read::ContactsReader::open(data_root)
+        .await
+        .expect("open the contacts store to read")
+    else {
+        return BTreeMap::new();
+    };
+    let counts = reader.label_counts().await.expect("read the contact labels");
+    reader.close().await;
+    counts
+        .into_iter()
+        .map(|c| (datalib_contacts::label_node_uuid(&c.label), c.label))
+        .collect()
 }
 
 /// Each store this build changed (a migration run, a table added), with

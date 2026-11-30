@@ -65,6 +65,10 @@ fn the_tng_curated_stores_fit_the_tng_root() {
         });
     }
     insta::assert_json_snapshot!("overlay", overlay);
+    // The TNG library's tree, every item named: the live bake writes the
+    // same tree for a real library, counted.
+    let tree = datalib_curated_overlay::library_tree(&env_runfile("APPLET_RLOC"), &root, false);
+    insta::assert_snapshot!("library_tree", tree);
 
     let changed = datalib_curated_overlay::changed_by_this_build(&root, &src);
     if updating() {

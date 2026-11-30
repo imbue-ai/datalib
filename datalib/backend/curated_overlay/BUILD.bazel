@@ -26,6 +26,7 @@ rust_library(
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
+        "@datalib_crates//:toml",
         "@datalib_crates//:walkdir",
     ],
 )

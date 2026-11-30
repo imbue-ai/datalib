@@ -428,6 +428,47 @@ fn an_answer_says_how_many_rows_it_took() {
     child.kill().ok();
 }
 
+/// Golden of the Lightroom fixture's Library tree, every level opened, as
+/// `datalib-applet tree` prints it: the source's steps, then its catalog
+/// and the sections, folders, collections, people and keywords in it,
+/// each photo under every place it is filed. The TNG library's tree is
+/// golden in `curated_overlay`'s TNG test, with its *Home* and labels.
+#[test]
+fn the_lightroom_library_tree_is_as_recorded() {
+    let root = tempfile::tempdir().unwrap();
+    datalib_search_fixture::materialize_index_root("LIGHTROOM_INDEX_RLOC", root.path());
+    std::fs::write(
+        root.path().join("config.toml"),
+        r#"
+[[groups]]
+id = "tng_lightroom"
+type = "lightroom"
+
+[[steps]]
+id = "tng_lightroom/ingest"
+command = "datalib-step run ingest lightroom"
+
+[[steps]]
+id = "tng_lightroom/render_markdown"
+command = "datalib-step run render_markdown lightroom"
+"#,
+    )
+    .unwrap();
+    let out = applet_bin()
+        .arg("tree")
+        .arg(root.path())
+        .output()
+        .expect("run datalib-applet tree");
+    assert!(
+        out.status.success(),
+        "datalib-applet tree failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let tree = String::from_utf8(out.stdout).expect("the tree is UTF-8");
+    assert!(!tree.contains("(no row)"), "an item with no row:\n{tree}");
+    insta::assert_snapshot!("lightroom_library_tree", tree);
+}
+
 /// The Library tree read through its routes, every kind of node asked for
 /// and answered by its `datalib:` name: the top is the areas; Sources
 /// holds the config's sources in its order, each its steps and then its

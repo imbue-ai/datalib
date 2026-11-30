@@ -80,6 +80,12 @@ expression: dump
       "uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8"
     },
     {
+      "name": "Senior staff (Datalib)",
+      "parent_uuid": null,
+      "target": "datalib:node/00000000-0000-823f-aca2-41b422502b24",
+      "uuid": "d9ba7fcc-15b1-4718-a37e-893eb9a1b7ed"
+    },
+    {
       "name": "#ten-forward",
       "parent_uuid": null,
       "target": "datalib:node/00000000-0000-81e6-aaab-37bb9584a20e",
@@ -90,6 +96,12 @@ expression: dump
       "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
       "target": "datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a",
       "uuid": "f4335d7d-0eaa-489e-b5f5-76f357ea27e6"
+    },
+    {
+      "name": "Contacts",
+      "parent_uuid": null,
+      "target": "datalib:applet/datalib_contacts",
+      "uuid": "ff6b988e-ff4f-493f-97af-7aba346378fd"
     }
   ]
 }
