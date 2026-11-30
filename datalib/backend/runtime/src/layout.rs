@@ -64,7 +64,7 @@ pub const BLOBS_DB: &str = "blobs.sqlite";
 /// `sqlite3` reads it.
 pub const DISK_STATS_DB: &str = "disk_stats.sqlite";
 pub const REMOTE_MEDIA_DB: &str = "remote_media.doltlite_db";
-/// The download CAS: one file per fetched URL, named by its sha256.
+/// The download CAS: one file per fetched content, named by its blake3.
 pub const REMOTE_MEDIA_DIR: &str = "remote_media";
 /// The run store's own directory, relative to `system/`: the store and
 /// the WAL SQLite keeps beside it are then one tree to whatever

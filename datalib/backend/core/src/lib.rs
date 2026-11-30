@@ -3,6 +3,7 @@
 
 pub mod app_store;
 pub mod disk;
+pub mod remote_media_cas;
 pub mod repo;
 pub mod store;
 

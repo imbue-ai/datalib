@@ -2,6 +2,7 @@
 //! allow-list and the download CAS's index), doltlite, and the disk
 //! timeseries, plain SQLite.
 
+use crate::remote_media_cas;
 use crate::repo::{AppRepo, RepoError};
 use crate::store::{open_plain_pool, open_pool};
 use app_schema::disk_free::DiskFreeRow;
@@ -38,33 +39,61 @@ pub struct AppStore {
 impl AppStore {
     /// Open (or create) the stores for a data root and ensure their
     /// tables exist. DDL is `CREATE TABLE IF NOT EXISTS`, so a populated
-    /// file is untouched. Neither store has a migration yet: one a later
-    /// build migrated is refused, as is one a newer line of Datalib wrote.
+    /// file is untouched. Remote media climbs its ladder first
+    /// (`remote_media_cas::TOP`); disk stats has none. A store a later
+    /// build migrated past this one's ladder is refused, as is one a newer
+    /// line of Datalib wrote.
     pub async fn open(root: &std::path::Path) -> Result<Self, sqlx::Error> {
         let disk_stats_pool = open_plain_pool(&crate::layout::disk_stats_db(root)).await?;
         let remote_media_pool = open_pool(&crate::layout::remote_media_db(root)).await?;
         let has_dolt = probe_dolt_extensions(&remote_media_pool).await;
         let internal = |e: anyhow::Error| sqlx::Error::Protocol(format!("{e:#}"));
-        for (pool, path) in [
-            (&disk_stats_pool, crate::layout::disk_stats_db(root)),
-            (&remote_media_pool, crate::layout::remote_media_db(root)),
+        let mut remote_media_version = None;
+        for (pool, path, top) in [
+            (&disk_stats_pool, crate::layout::disk_stats_db(root), 0),
+            (
+                &remote_media_pool,
+                crate::layout::remote_media_db(root),
+                remote_media_cas::TOP,
+            ),
         ] {
             let written_by = datalib_store_meta::read(pool).await.map_err(internal)?;
             let refused: Option<Box<dyn std::error::Error + Send + Sync>> =
                 match datalib_store_meta::refuse_if_newer(&path, written_by.as_ref()) {
                     Err(newer) => Some(Box::new(newer)),
-                    Ok(()) => written_by.filter(|m| m.schema_version > 0).map(|m| {
-                        Box::new(datalib_store_meta::ladder::AheadOfLadder {
-                            stored: m.schema_version,
-                            top: 0,
-                        }) as _
-                    }),
+                    Ok(()) => written_by
+                        .as_ref()
+                        .filter(|m| m.schema_version > top)
+                        .map(|m| {
+                            Box::new(datalib_store_meta::ladder::AheadOfLadder {
+                                stored: m.schema_version,
+                                top,
+                            }) as _
+                        }),
                 };
             if let Some(refused) = refused {
                 for p in [&disk_stats_pool, &remote_media_pool] {
                     p.close().await;
                 }
                 return Err(sqlx::Error::Configuration(refused));
+            }
+            if top > 0 {
+                remote_media_version = written_by.map(|m| m.schema_version);
+            }
+        }
+        // A store with no meta is new, and the DDL makes it in this
+        // build's shape.
+        if remote_media_version.is_some_and(|v| v < remote_media_cas::TOP) {
+            if let Err(e) =
+                remote_media_cas::rekey_by_blake3(root, &remote_media_pool, has_dolt).await
+            {
+                for p in [&disk_stats_pool, &remote_media_pool] {
+                    p.close().await;
+                }
+                return Err(internal(e.context(format!(
+                    "migrate {}",
+                    crate::layout::remote_media_db(root).display()
+                ))));
             }
         }
         let store = Self {
@@ -78,26 +107,32 @@ impl AppStore {
         // is committed per row with `-Am`, so a changed meta row is
         // committed here rather than left to go out with the next row's
         // commit; disk stats is plain SQLite and has no commits.
-        for (pool, kind, ddl, indexes) in [
+        for (pool, kind, ddl, indexes, top) in [
             (
                 &store.disk_stats_pool,
                 StoreKind::DiskStats,
                 DISK_STATS_DDL,
                 DISK_STATS_INDEXES,
+                0,
             ),
             (
                 &store.remote_media_pool,
                 StoreKind::RemoteMedia,
                 REMOTE_MEDIA_DDL,
                 &[],
+                remote_media_cas::TOP,
             ),
         ] {
             let hash = |ddl: &[(&'static str, &'static str)]| {
                 datalib_store_meta::schema_hash(ddl.iter().map(|(_t, d)| *d))
             };
             let shape = datalib_store_meta::Shape {
+                tables: hash(ddl),
                 indexes: (!indexes.is_empty()).then(|| hash(indexes)),
-                ..datalib_store_meta::Shape::of_tables(hash(ddl))
+                versions: datalib_store_meta::Versions {
+                    schema: top,
+                    shared: 0,
+                },
             };
             let changed = datalib_store_meta::write(pool, kind, &shape)
                 .await
@@ -412,7 +447,7 @@ impl AppRepo for AppStore {
     async fn get_remote_media(&self, url: &str) -> Result<Option<RemoteMediaRow>, RepoError> {
         let row = sql!(
             "core.read_remote_media",
-            "SELECT url, sha256, content_type, byte_size, fetched_at_utc, tz_offset \
+            "SELECT url, blake3, content_type, byte_size, fetched_at_utc, tz_offset \
              FROM remote_media WHERE url = ?"
         )
         .query()
@@ -429,7 +464,7 @@ impl AppRepo for AppStore {
     async fn list_remote_media(&self) -> Result<Vec<RemoteMediaRow>, RepoError> {
         let rows = sql!(
             "core.list_remote_media",
-            "SELECT url, sha256, content_type, byte_size, fetched_at_utc, tz_offset \
+            "SELECT url, blake3, content_type, byte_size, fetched_at_utc, tz_offset \
              FROM remote_media ORDER BY fetched_at_utc DESC"
         )
         .query()
@@ -451,12 +486,12 @@ impl AppRepo for AppStore {
         sql!(
             "core.upsert_remote_media",
             "INSERT OR REPLACE INTO remote_media \
-             (url, sha256, content_type, byte_size, fetched_at_utc, tz_offset) \
+             (url, blake3, content_type, byte_size, fetched_at_utc, tz_offset) \
              VALUES (?, ?, ?, ?, ?, ?)"
         )
         .query()
         .bind(&row.url)
-        .bind(&row.sha256)
+        .bind(&row.blake3)
         .bind(&row.content_type)
         .bind(row.byte_size)
         .bind(&row.fetched_at_utc)
@@ -505,7 +540,7 @@ fn allow_row(r: &sqlx::sqlite::SqliteRow) -> Result<RemoteMediaAllowRow, sqlx::E
 fn media_row(r: &sqlx::sqlite::SqliteRow) -> Result<RemoteMediaRow, sqlx::Error> {
     Ok(RemoteMediaRow {
         url: r.try_get("url")?,
-        sha256: r.try_get("sha256")?,
+        blake3: r.try_get("blake3")?,
         content_type: r.try_get("content_type")?,
         byte_size: r.try_get("byte_size")?,
         fetched_at_utc: r.try_get("fetched_at_utc")?,
@@ -573,9 +608,9 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].allow_uuid, other.allow_uuid);
 
-        let fetched = |sha: &str| RemoteMediaRow {
+        let fetched = |key: &str| RemoteMediaRow {
             url: "https://cdn.example/a.png".into(),
-            sha256: sha.into(),
+            blake3: key.into(),
             content_type: "image/png".into(),
             byte_size: 3,
             fetched_at_utc: "2026-09-22T00:00:00.000000Z".into(),
@@ -593,7 +628,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(got.sha256, "bbb");
+        assert_eq!(got.blake3, "bbb");
         assert_eq!(store.list_remote_media().await.unwrap().len(), 1);
     }
 

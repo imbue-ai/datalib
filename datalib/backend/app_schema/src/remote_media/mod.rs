@@ -75,6 +75,6 @@ mod tests {
         let (_, cols) = allow::COLUMNS[0];
         assert!(cols.contains(&"scope") && cols.contains(&"key"));
         let (_, cols) = media::COLUMNS[0];
-        assert!(cols.contains(&"sha256"));
+        assert!(cols.contains(&"blake3"));
     }
 }
