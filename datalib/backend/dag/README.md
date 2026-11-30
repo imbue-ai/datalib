@@ -386,7 +386,10 @@ spelled with capitals.
 [`config_model.md`](../../../docs/dev/config_model.md#the-retired-shapes)
 has each rewrite and its move. In the repo,
 `datalib/backend/datalib_step/raw_shapes/` holds the raw shape every
-release left, and a test migrates each one to this build.
+release left, and a test migrates each one to this build. How long an
+upgrade takes on a real library, phase by phase, is measured on a clone
+of it by `scripts/upgrade_timing.py`
+([`upgrade_timing.md`](../../../docs/dev/upgrade_timing.md)).
 
 ## What keeps steps apart: locks
 
