@@ -61,7 +61,13 @@ async function cardOfName(named: Named): Promise<string | null> {
       return documentSource(named.page, named.section);
     case "node": {
       const node = await fetchNode(named.id).catch(() => null);
-      if (node) return nodeSource({ node: node.uuid, name: node.name, doc: node.markdown_uuid });
+      if (node) {
+        return nodeSource({
+          node: writeNode(node.uuid),
+          name: node.name,
+          doc: node.markdown_uuid,
+        });
+      }
       // A node the index does not hold may be one of the Library's own: a
       // folder or link of Home, or a node Datalib makes, which open as
       // the tree under them.

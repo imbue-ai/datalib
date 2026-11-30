@@ -574,7 +574,13 @@ Each step is one PR and is useful alone.
    owner for its children, or `datalib-http` asks the applets for the
    tree. The tree's rows are ided by
    the names from its top down to them, as a file's path is. A node
-   with no name is labelled by one function wherever it is shown.
+   with no name is labelled by one function wherever it is shown. A second
+   review's leftovers: `GET /places` and `/sources_with_places` are
+   retired for the tree route; a node card takes its node by name, and
+   reads the bare uuid or `source:<id>` a layout saved by 0.56–0.58
+   holds; a label is its exact text (`contacts.md`); the order a
+   `datalib:node/` uuid is looked up in, and its cost, is written at
+   `library.rs::kept`.
 
 `docs/dev/plans/datalib_uris.md`, whose Claude Doc is the source of
 truth, gets §"One name for a node" (a person's folder, a link and each

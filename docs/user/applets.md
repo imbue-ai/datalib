@@ -89,8 +89,6 @@ has the parameters.
 | `GET /search/keys`, `GET /search/values?key=&typed=&q=` | every key the search takes, and the values one takes |
 | `GET /docs` | the documents |
 | `GET /chat/{markdown_uuid}` | one document: its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
-| `GET /places/{parent}?after=&limit=` | the places directly in a place, a page at a time; `source:<id>` for those at a source's top ([below](#places)) |
-| `GET /sources_with_places` | the sources that hold places, by id |
 | `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
 | `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
 | `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "doc"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
@@ -161,7 +159,7 @@ No `node` asks for the top. What each level holds:
   that order;
 - *Sources*: each source the config declares, in its order;
 - a source: its steps, in the config's order, then the places at its
-  top, as `/places` lists them ([below](#places)), in the source's order
+  top ([below](#places)), in the source's order
   and then by name; a place: the places in it, the same way;
 - *Applets*: the applets you open that the config runs, *Contacts* and
   *Time series*; *Contacts* holds the labels you gave contacts, by name,
@@ -234,24 +232,18 @@ and no reset or re-download touches it.
 A **place** is what you browse or filter by: an account, a label, a
 channel, a folder, a page with pages in it, never a thread or a message.
 Places sit in places: a channel in its workspace, a label in its account.
-`GET /places/{parent}` lists the places directly in one, by its uuid;
-`GET /places/source:<id>` those at a source's top, which are in no other.
-That is a library's tree, a level at a time. What else is directly in a
-place, its threads and its documents, is a search: `at:<uuid>` in
-[the query language](searching.md#keys), with `is:document` for a row a
-document.
+`GET /library/children?node=datalib:node/<uuid>` lists the places
+directly in one, and `node=datalib:group/<id>` those at a source's top
+(after its steps), which are in no other: a library's tree, a level at a
+time ([above](#the-library-tree)). What else is directly in a place, its
+threads and its documents, is a search: `at:<uuid>` in [the query
+language](searching.md#keys), with `is:document` for a row a document.
+A level is read whole, in the source's order and then by name; a place
+that is a document, such as a Notion page, carries its `doc`.
 
-- The answer is `{"places": […], "after": …, "at": …}`. `after` is a
-  cursor, null at the end of the level; send it back as
-  `?after=<cursor>` for the next page. `at` is the commit the page was
-  read at.
-- Each place has its `uuid`, its `kind` and `name`, its `sort_key` (its
-  level is in that order, then by uuid), and `places_below`: whether more
-  places lie under it. One that is a document, such as a Notion page, has
-  its `markdown_uuid`, the `link` that opens it and its `preview`, the
-  start of its text; the first two are null for any other.
-- `limit=` is 1 to 1000, 50 by default. A malformed request is a 400,
-  and every error is `{"error": "…"}`.
+An earlier build listed places at `GET /places/{parent}`, a page at a
+time, and the sources that hold any at `GET /sources_with_places`. Both
+are gone, and answer 404; the Library route answers the same.
 
 ### Reading any store with SQL
 

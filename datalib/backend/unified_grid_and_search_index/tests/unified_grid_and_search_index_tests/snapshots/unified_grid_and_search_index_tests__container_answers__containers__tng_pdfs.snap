@@ -14,7 +14,7 @@ uuid="00000000-0000-8f52-b89b-de803b47abaf" source_id="tng_pdfs" kind="Folder" n
 uuid="0b50f5ba-0c60-856f-8ff1-ea60e22c037d" source_id="tng_pdfs" kind="PDF Document" name="Captain's Log" parent_uuid="00000000-0000-84fc-b3dd-f6370166624a" sort_key="2364-04-13T15:45:00.000000Z" read_together=1 is_place=0 place_uuid="00000000-0000-84fc-b3dd-f6370166624a" upstream_entity_kind="document" upstream_id="1f2acb7a29ff7b723d8221daf6cd54ea03df3f07970c5873ac8b9d4ed62465e4" row_markdown_uuid="0b50f5ba-0c60-856f-8ff1-ea60e22c037d" row_is_document=1 row_kind="PDF Document" row_provider="pdf" row_source_label="PDF" row_name="Captain's Log" row_parent_uuid="00000000-0000-84fc-b3dd-f6370166624a" row_place_uuid="00000000-0000-84fc-b3dd-f6370166624a"
 uuid="0b50f5ba-0c60-8e25-aebf-920f19049521" source_id="tng_pdfs" kind="PDF Document" name="Captain's Log" sort_key="2364-04-13T15:45:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="document" upstream_id="ccb1d8c4482e582cd804d83709b854538c7e6be89a3cb19d4859a277735de545" row_markdown_uuid="0b50f5ba-0c60-8e25-aebf-920f19049521" row_is_document=1 row_kind="PDF Document" row_provider="pdf" row_source_label="PDF" row_name="Captain's Log"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:tng_pdfs
   00000000-0000-81cd-9a3c-f96f5d70722f Some("holodeck") Folder sort_key="" markdown_uuid=None places_below=false
   00000000-0000-88f8-b1ff-c893230dad95 Some("archive") Folder sort_key="" markdown_uuid=None places_below=true

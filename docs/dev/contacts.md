@@ -805,7 +805,13 @@ contacts store (`ContactsReader::filing`, a detached read):
   `datalib_contacts::label_node_uuid`), as an address book's groups are
   under it; picking one lists who carries it
   beside the tree (`contactsView({ label })`), and a contact made there
-  carries it. `real` is left out of all of these: it says whether a
+  carries it. A label is its text: the store keeps no id for one, and
+  its node in the tree is minted from the exact text
+  (`label_node_uuid`). There is no rename; a label taken off and put
+  back under another spelling is another label, so a link in *Home* to
+  the old one shows as gone. Two casings of one label rarely coexist
+  (`review.rs` reuses a label already there whatever its case), but
+  where they do they are two labels, counted apart. `real` is left out of all of these: it says whether a
   sender is spam, and *Unfiled*'s *Hide this sender* sets it.
 - **Suggestions.** While an agent's suggestions wait, a banner above
   the list says whose and how many ("tng-curator suggests one change to

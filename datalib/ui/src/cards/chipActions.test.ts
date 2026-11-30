@@ -167,8 +167,8 @@ describe("runChipAction", () => {
     await runChipAction("open", BRIDGE, node);
     await runChipAction("open", ROSTER, node);
     expect(node.openCard.mock.calls).toEqual([
-      [nodeSource({ node: BRIDGE_ID, name: "#bridge" })],
-      [nodeSource({ node: BRIDGE_ID, name: "Shift Roster", doc: BRIDGE_ID })],
+      [nodeSource({ node: `datalib:node/${BRIDGE_ID}`, name: "#bridge" })],
+      [nodeSource({ node: `datalib:node/${BRIDGE_ID}`, name: "Shift Roster", doc: BRIDGE_ID })],
     ]);
   });
 

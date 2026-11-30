@@ -15,9 +15,9 @@ describe("a node chip", () => {
 
   /** A node that is a document (a Notion page) opens on it. */
   it("opens the node's card, on the document it is when it is one", () => {
-    expect(nodeCardSource(URI, "#bridge", null)).toBe(nodeSource({ node: ID, name: "#bridge" }));
+    expect(nodeCardSource(URI, "#bridge", null)).toBe(nodeSource({ node: URI, name: "#bridge" }));
     expect(nodeCardSource(URI, "Shift Roster", ID)).toBe(
-      nodeSource({ node: ID, name: "Shift Roster", doc: ID }),
+      nodeSource({ node: URI, name: "Shift Roster", doc: ID }),
     );
     expect(nodeCardSource("datalib:doc/" + ID, "x", null)).toBeNull();
   });

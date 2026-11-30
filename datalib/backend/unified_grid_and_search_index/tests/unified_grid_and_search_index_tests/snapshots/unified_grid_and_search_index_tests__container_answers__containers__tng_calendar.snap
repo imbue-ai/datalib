@@ -16,7 +16,7 @@ uuid="00000000-0000-891c-9fb1-f32c436d1ae4" source_id="tng_calendar" kind="Sourc
 uuid="00000000-0000-8e27-90d0-0cd7d7bffcfe" source_id="tng_calendar" kind="Calendar" name="Bridge" sort_key="" read_together=0 is_place=1 upstream_entity_kind="calendar" upstream_id="Bridge" row_is_document=0 row_kind="Calendar" row_provider="calendar" row_source_label="Calendar" row_name="Bridge"
 uuid="00000000-0000-8eca-8033-c38531904ecf" source_id="tng_calendar" kind="Recurring Event" name="Data's activation day" parent_uuid="00000000-0000-816c-a310-21acba28c500" sort_key="2026-02-02T00:00:00.000000Z" read_together=1 is_place=0 place_uuid="00000000-0000-816c-a310-21acba28c500" upstream_entity_kind="event" upstream_id="Engineering#5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e@google.com" row_markdown_uuid="00000000-0000-8eca-8033-c38531904ecf" row_is_document=1 row_kind="Recurring Event" row_provider="calendar" row_source_label="Calendar" row_name="Data's activation day" row_parent_uuid="00000000-0000-816c-a310-21acba28c500" row_place_uuid="00000000-0000-816c-a310-21acba28c500"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:tng_calendar
   00000000-0000-816c-a310-21acba28c500 Some("Engineering") Calendar sort_key="" markdown_uuid=None places_below=false
   00000000-0000-8e27-90d0-0cd7d7bffcfe Some("Bridge") Calendar sort_key="" markdown_uuid=None places_below=false

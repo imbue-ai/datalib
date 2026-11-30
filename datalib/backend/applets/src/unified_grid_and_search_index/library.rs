@@ -39,9 +39,6 @@ use super::Index;
 
 const CONTACTS_APPLET: &str = "datalib_contacts";
 
-/// The kind a contact label shows, which is what the UI tells it by.
-pub const CONTACT_LABEL_KIND: &str = "Contact label";
-
 /// What an area is called.
 fn area_label(area: Area) -> &'static str {
     match area {
@@ -293,7 +290,7 @@ pub fn labels(counts: &[LabelCount]) -> Vec<Child> {
         .map(|c| Child {
             name: node_name(&datalib_contacts::label_node_uuid(&c.label)),
             label: c.label.clone(),
-            kind: Some(CONTACT_LABEL_KIND.to_string()),
+            kind: Some(datalib_contacts::LABEL_NODE_KIND.to_string()),
             description: Some(c.contacts.to_string()),
             ..Default::default()
         })
@@ -515,8 +512,14 @@ enum Kept {
     Label(LabelCount),
 }
 
-/// What `uuid` is: a folder or link of *Home*, a node of the index, or a
-/// contact label; `None` for none of them.
+/// What `uuid` is, asked of each place one is kept, in this order: a
+/// folder or link of *Home* (one row of a small store), a node of the
+/// index (one key), then a contact label, which reads every label and
+/// mints each one's uuid. The areas are told apart before (`Node::parse`).
+/// Their minting rules keep the kinds' uuids apart. A miss of the first
+/// two (a link whose target is gone among them) pays for the last; fine
+/// at any number of labels a person keeps, and worth a second look
+/// before another kind joins the chain.
 async fn kept(s: &Index, uuid: &str) -> anyhow::Result<Option<Kept>> {
     if let Some(e) = s.home.entry(uuid).await? {
         return Ok(Some(Kept::Home(e)));
@@ -994,7 +997,10 @@ mod tests {
             )
         );
         assert_ne!(got[0].name, got[1].name);
-        assert_eq!(got[0].kind.as_deref(), Some(CONTACT_LABEL_KIND));
+        assert_eq!(
+            got[0].kind.as_deref(),
+            Some(datalib_contacts::LABEL_NODE_KIND)
+        );
         assert_eq!(got[1].description.as_deref(), Some("4"));
         assert!(got.iter().all(|c| !c.has_children));
     }

@@ -453,10 +453,15 @@ impl DecidedHow {
 /// receipt, a notification). What the review shows a toggle for.
 pub const REAL: &str = "real";
 
+/// The kind the Library tree shows a contact label's node as.
+pub const LABEL_NODE_KIND: &str = "Contact label";
+
 /// The uuid of the Library tree's node for a label a person gave
-/// contacts, minted from the label by the one rule
+/// contacts, minted from the label's exact text by the one rule
 /// (`docs/dev/entity_ids.md`): the contacts applet places it under its own
-/// node, named `datalib:node/<uuid>` like any other.
+/// node, named `datalib:node/<uuid>` like any other. A label is its text
+/// (`docs/dev/contacts.md` § "Labels"), so a label put back under another
+/// spelling is another node.
 pub fn label_node_uuid(label: &str) -> String {
     datalib_id::Identity::mint(
         datalib_id::IdNamespace::Contacts,
@@ -1751,6 +1756,16 @@ pub struct LabelCount {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A label's node is minted from its exact text: the same text is the
+    /// same node every time, and another spelling, even another casing, is
+    /// another node, so two casings that did coexist are two rows.
+    #[test]
+    fn a_labels_node_is_its_exact_text() {
+        assert_eq!(label_node_uuid("Away team"), label_node_uuid("Away team"));
+        assert_ne!(label_node_uuid("Away team"), label_node_uuid("away team"));
+        assert_ne!(label_node_uuid("Away team"), label_node_uuid("Away crew"));
+    }
 
     use datalib_sql::{test_sql, test_sql_id};
     fn email(s: &str) -> Handle {

@@ -26,9 +26,8 @@ export function nodeLook(uri: string, name: string, kind: string): ChipLook {
 /** What double-clicking it opens: the node's card, the search held to it,
  *  led by its document when it is one. */
 export function nodeCardSource(uri: string, name: string, doc: string | null): string | null {
-  const node = parseNode(uri);
-  if (!node) return null;
-  return nodeSource({ node, name, ...(doc ? { doc } : {}) });
+  if (!parseNode(uri)) return null;
+  return nodeSource({ node: uri, name, ...(doc ? { doc } : {}) });
 }
 
 export type NodeChipMenuId = "open" | "copy-id" | "copy-name" | "copy-both";

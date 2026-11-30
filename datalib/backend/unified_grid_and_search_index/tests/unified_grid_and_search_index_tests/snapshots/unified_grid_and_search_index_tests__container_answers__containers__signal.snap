@@ -7,7 +7,7 @@ uuid="00000000-0000-8039-8a5b-241873b9eef9" source_id="signal" kind="Signal Chat
 uuid="00000000-0000-8364-9834-5ee3a255888f" source_id="signal" kind="Source Size" name="signal storage" sort_key="2369-04-15T00:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="tree" upstream_id="signal/ingest" row_markdown_uuid="00000000-0000-8364-9834-5ee3a255888f" row_is_document=1 row_kind="Source Size" row_provider="datalib" row_source_label="Storage" row_name="signal storage"
 uuid="00000000-0000-8dcb-b58e-bf4dc9fb57a8" source_id="signal" kind="Signal Chat" name="Bridge Crew" sort_key="2364-04-11T00:02:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="chat" upstream_id="group:e5703896d7fa1a842b27e722a257a2d4" row_markdown_uuid="00000000-0000-8dcb-b58e-bf4dc9fb57a8" row_is_document=1 row_kind="Signal Chat" row_provider="signal" row_source_label="Signal" row_name="Bridge Crew"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:signal
   00000000-0000-8039-8a5b-241873b9eef9 Some("Will Riker") Signal Chat sort_key="2364-04-11T00:00:00.000000Z" markdown_uuid=Some("00000000-0000-8039-8a5b-241873b9eef9") places_below=false
   00000000-0000-8dcb-b58e-bf4dc9fb57a8 Some("Bridge Crew") Signal Chat sort_key="2364-04-11T00:02:00.000000Z" markdown_uuid=Some("00000000-0000-8dcb-b58e-bf4dc9fb57a8") places_below=false

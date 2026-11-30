@@ -20,7 +20,7 @@ uuid="00000000-0000-8d78-9232-e6b0deeebfb7" source_id="tng_contacts" kind="Conta
 uuid="00000000-0000-8ef3-9b71-8e5cad3e9dff" source_id="tng_contacts" kind="Address book" name="Bridge" sort_key="" read_together=0 is_place=1 upstream_entity_kind="addressbook" upstream_id="local!Bridge.vcf" row_is_document=0 row_kind="Address book" row_provider="contacts" row_source_label="Tng Contacts" row_name="Bridge"
 uuid="00000000-0000-8f5b-ab9b-f6b9fbf217b5" source_id="tng_contacts" kind="Contact" name="Locutus of Borg" parent_uuid="00000000-0000-8011-8429-37952155b9dc" sort_key="" read_together=1 is_place=0 place_uuid="00000000-0000-8011-8429-37952155b9dc" upstream_entity_kind="contact" upstream_id="Borg#5b78774d-0ffc-5a98-ab83-6eab2d2f6461" row_markdown_uuid="00000000-0000-8f5b-ab9b-f6b9fbf217b5" row_is_document=1 row_kind="Contact" row_provider="contacts" row_source_label="Tng Contacts" row_name="Locutus of Borg" row_parent_uuid="00000000-0000-8011-8429-37952155b9dc" row_place_uuid="00000000-0000-8011-8429-37952155b9dc"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:tng_contacts
   00000000-0000-8011-8429-37952155b9dc Some("Borg") Address book sort_key="" markdown_uuid=None places_below=false
   00000000-0000-831c-bea4-edecb1e09549 Some("Engineering") Address book sort_key="" markdown_uuid=None places_below=false
