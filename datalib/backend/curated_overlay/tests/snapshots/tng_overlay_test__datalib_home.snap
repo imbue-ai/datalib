@@ -56,7 +56,7 @@ expression: dump
       "uuid": "4400edde-50bb-4c45-966a-499e074b1e73"
     },
     {
-      "name": "Senior staff",
+      "name": "Senior staff folder",
       "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
       "target": null,
       "uuid": "5036cc6d-b28b-4aa8-a364-a3c1fdf2cd19"

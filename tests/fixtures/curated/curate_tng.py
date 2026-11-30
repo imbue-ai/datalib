@@ -219,12 +219,18 @@ a.contacts("POST", "/review/reject", {"subjects": ["tel:+12025550153"]})
 
 senior = [f"contact:{c}" for c in (picard, riker, data, troi, worf, geordi, beverly)]
 a.contacts(
-    "POST", "/label", {"subjects": senior, "label": "Senior staff", "applies": True}
+    "POST",
+    "/label",
+    {"subjects": senior, "label": "Senior staff (Datalib)", "applies": True},
 )
 a.contacts(
     "POST",
     "/label",
-    {"subjects": ["tel:+12025550142"], "label": "Senior staff", "applies": False},
+    {
+        "subjects": ["tel:+12025550142"],
+        "label": "Senior staff (Datalib)",
+        "applies": False,
+    },
 )
 
 # Minor problems, muted: two by Picard, one by an agent, and an info row.
@@ -243,13 +249,13 @@ print(
 # Home: a folder of links to places across sources, a folder in it with
 # nothing in it yet, and a link straight under Home.
 away = a.folder("Away missions")
-a.folder("Senior staff", parent=away)
+a.folder("Senior staff folder", parent=away)
 for path, name in [
     (("Sources", "tng_email", "picard@enterprise.starfleet", "Missions"), "Missions"),
     (("Sources", "slack", "USS Enterprise NCC-1701-D", "#bridge"), "#bridge"),
     (("Sources", "notion", "Bridge Operations Handbook"), "Bridge Operations Handbook"),
 ]:
-    a.link(f"datalib:node/{a.place(*path)}", name, parent=away)
+    a.link(a.place(*path), name, parent=away)
 a.link("datalib:group/tng_email", "tng_email", parent=away)
 ten_forward = a.place("Sources", "slack", "USS Enterprise NCC-1701-D", "#ten-forward")
-a.link(f"datalib:node/{ten_forward}", "#ten-forward")
+a.link(ten_forward, "#ten-forward")

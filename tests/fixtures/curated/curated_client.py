@@ -6,6 +6,7 @@ curation scripts beside this file and in the live bake's data repo use it."""
 import json
 import struct
 import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 
@@ -80,14 +81,18 @@ class Applets:
         )
 
     def place(self, *labels):
-        """The Library tree's node at `labels`, read down from the top as a
-        person opens it: ("Sources", "slack", "#bridge")."""
+        """The `datalib:` name of the Library tree's node at `labels`, read
+        down from the top as a person opens it: ("Sources", "slack",
+        "#bridge")."""
         node = ""
         for label in labels:
-            q = f"?node={node}" if node else ""
+            q = f"?node={urllib.parse.quote(node, safe='')}" if node else ""
             level = self.library("GET", f"/children{q}")["children"]
-            node = next(c["id"] for c in level if c["label"] == label)
+            node = next(c["name"] for c in level if c["label"] == label)
         return node
+
+    def rename(self, uuid, name):
+        return self.library("POST", "/rename", {"uuid": uuid, "name": name})
 
     def folder(self, name, parent=None):
         return self.library("POST", "/folder", {"parent": parent, "name": name})["uuid"]
