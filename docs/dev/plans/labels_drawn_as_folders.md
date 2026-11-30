@@ -1,4 +1,4 @@
-# Labels are folders: one way to put a label on anything
+# Labels drawn as folders: one way to put a label on anything
 
 *Proposal (2026-11-30). Nothing here is built. It follows the Library
 tree plan ([`library_tree.md`](library_tree.md)), whose folders and

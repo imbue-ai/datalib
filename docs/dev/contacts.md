@@ -811,7 +811,7 @@ contacts store (`ContactsReader::filing`, a detached read):
   another spelling makes another one. That is where labels are now, not
   where they are going: a label should have an id that is not its name
   and apply to anything, not only contacts
-  ([`labels_as_folders.md`](plans/labels_as_folders.md)). `real` is left out of all of these: it says whether a
+  ([`labels_drawn_as_folders.md`](plans/labels_drawn_as_folders.md)). `real` is left out of all of these: it says whether a
   sender is spam, and *Unfiled*'s *Hide this sender* sets it.
 - **A contact's name and place.** A contact is named
   `datalib:contact/<uuid>` (`datalib_uri::Name::Contact`), and lives in
