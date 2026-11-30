@@ -80,6 +80,7 @@ async fn a_cowork_task_renders_as_a_conversation() {
     render_all(
         &parsed,
         "claude",
+        "claude/ingest",
         Default::default(),
         &datalib_etl::progress::Progress::noop(),
         &mut |doc| {

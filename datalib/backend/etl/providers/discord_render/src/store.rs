@@ -97,6 +97,8 @@ impl Conversation {
 pub struct Store {
     reader: Reader,
     cas: Option<blob_cas::BlobCas>,
+    /// The step whose tree this store is in, which holds its files.
+    pub blob_step: String,
     pub shared: Shared,
     /// The conversations to render, or `None` for every one.
     pub render: Option<HashSet<String>>,
@@ -180,6 +182,7 @@ async fn open_async(db_path: &Path, source_id: &str, range: RawRange<'_>) -> Res
     Ok(Some(Store {
         reader,
         cas,
+        blob_step: blob_cas::step_of_store(db_path),
         shared,
         render: narrowed.render,
         new_head: scan.new_head,

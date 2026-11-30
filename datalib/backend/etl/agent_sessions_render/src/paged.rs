@@ -281,6 +281,7 @@ fn render_open<S: SessionRender>(
     let mut renderer = ChatRenderer::new(
         &profile,
         target.source_id,
+        target.blob_step,
         plan.render.len(),
         target.progress,
         &mut timed_doc,

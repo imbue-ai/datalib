@@ -68,13 +68,13 @@ pub fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: false,
     }
 }
 
 pub fn render_all(
     parsed: &ParsedSignal,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
     blob_bytes: u64,
@@ -103,8 +103,14 @@ pub fn render_all(
 
     let (chats, unrendered) = to_chats(parsed, source_id);
     let profile = profile();
-    let mut renderer =
-        ChatRenderer::new(&profile, source_id, chats.len(), progress, on_doc_complete);
+    let mut renderer = ChatRenderer::new(
+        &profile,
+        source_id,
+        blob_step,
+        chats.len(),
+        progress,
+        on_doc_complete,
+    );
     match &parsed.blobs_at {
         Some(at) => render_batched_at(
             at,

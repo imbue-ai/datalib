@@ -78,7 +78,6 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: false,
     }
 }
 
@@ -94,7 +93,6 @@ fn voice_profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: false,
     }
 }
 
@@ -164,16 +162,27 @@ pub fn render(
     let Some(db) = block_on(RawDb::open_reader(&db_path, range.pin))? else {
         return Ok(RenderOutcome::default());
     };
-    let rendered = render_open(&db, source_id, progress, on_doc_complete, range, blob_bytes);
+    let blob_step = datalib_etl::blob_cas::step_of_store(&db_path);
+    let rendered = render_open(
+        &db,
+        source_id,
+        &blob_step,
+        progress,
+        on_doc_complete,
+        range,
+        blob_bytes,
+    );
     // Closed, not dropped: the next open of this store is a second
     // connection until this one is actually gone.
     block_on(db.close());
     rendered
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_open(
     db: &RawDb,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
     range: RawRange<'_>,
@@ -215,6 +224,7 @@ fn render_open(
         let mut renderer = ChatRenderer::new(
             profile,
             source_id,
+            blob_step,
             chats.iter().map(|c| c.render_units.len()).sum(),
             progress,
             &mut *on_doc_complete,
@@ -553,6 +563,9 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
             href: None,
             byte_len: None,
             source_url: None,
+            key: Some(datalib_etl_chat_common::FileKey::of::<VoiceAttachmentRow>(
+                &ref_name,
+            )),
             ref_id: Some(ref_name),
         })
         .collect();

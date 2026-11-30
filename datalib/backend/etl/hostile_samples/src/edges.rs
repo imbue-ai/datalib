@@ -223,7 +223,6 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         render_version: 1,
         text_format: format,
         layout: datalib_etl_chat_common::Layout::Conversation,
-        fetch_on_request: false,
     };
     let item = |uuid: &str, author: &str, text: String| NormalizedChatItem {
         reply_to: None,
@@ -283,6 +282,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         &profile,
         &[chat],
         "text-edges",
+        "text-edges/ingest",
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {

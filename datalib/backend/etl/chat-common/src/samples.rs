@@ -40,7 +40,6 @@ pub fn sample_profile() -> RenderProfile {
         render_version: 1,
         text_format: TextFormat::Markdown,
         layout: crate::render::Layout::Conversation,
-        fetch_on_request: false,
     }
 }
 
@@ -62,6 +61,7 @@ pub fn write_samples(out_dir: &Path) -> Result<Vec<String>> {
         &sample_profile(),
         &sample_chats(),
         "samples",
+        "samples/ingest",
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {
@@ -253,6 +253,7 @@ fn group_chat() -> NormalizedChat {
             byte_len: Some(184_320),
             source_url: Some("https://example.invalid/blob/readout".to_string()),
             ref_id: None,
+            key: None,
         }],
         ..text("s2-data", "Data", T0 + 3_600_000, "")
     };

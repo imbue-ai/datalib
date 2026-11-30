@@ -39,11 +39,14 @@
 // that still does.
 //
 // A reference to our own origin is a request too, sent with the
-// person's cookie, so it loads only if it is an attachment's blob-store
-// address (`blobAddress`). Anything else on this origin, a relative
-// reference included, is dropped.
+// person's cookie, so it loads only if it is a file's address in a
+// source's blob store (`blobAddress`). Anything else on this origin, a
+// relative reference included, is dropped. A file's key is named whether
+// or not the file is held; one the caller's `held` says is not is drawn
+// as its name, not downloaded, for the document view to offer to fetch
+// (`fetchFile.ts`).
 import DOMPurify from "dompurify";
-import { blobAddress } from "./blob_address";
+import { blobAddress, keyAt } from "./blob_address";
 import {
   blockAttribute,
   hostOf,
@@ -68,6 +71,9 @@ export type SanitizeOptions = {
   /** What the body is, sent along with each load so the server can
    *  judge a `document` or `source` row. */
   context?: RemoteContext;
+  /** Which file keys hold bytes — the server's answer, asked
+   *  beforehand. Absent: every key is drawn as written. */
+  held?: (address: string) => boolean;
 };
 
 export type Sanitized = {
@@ -76,6 +82,8 @@ export type Sanitized = {
    *  through: in document order, but for a body rendered in sections,
    *  whose frame's come first. */
   remote: RemoteRef[];
+  /** Every file key the body names, as written, in document order. */
+  keys: string[];
 };
 
 // DOMPurify's hooks are global and synchronous, so the options and the
@@ -83,6 +91,7 @@ export type Sanitized = {
 let accept: (url: string) => boolean = () => false;
 let context: RemoteContext = NO_CONTEXT;
 let found: RemoteRef[] = [];
+let foundKeys: string[] = [];
 let chipMark: string | null = null;
 
 const CHIP_MARK = "data-chip-mark";
@@ -185,10 +194,6 @@ const ATTRS = [
   "data-section-uuid",
   "data-page-title-uuid",
   "data-time-series",
-  // A missing file's id, on the `span.file-missing` a render writes
-  // (`fetchFile.ts`). One a sender forges asks the source's own download
-  // for a file id; it fetches only a file it already owes.
-  "data-ref",
   // Kept only on a link this render signed (`keepOnlyRenderedChips`).
   CHIP_MARK,
   ...CHIP_ATTRS,
@@ -239,11 +244,16 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   }
   keepOnlyRenderedChips(el);
   keepStyleProperties(el);
+  // A link loads nothing, so it is not among the loading attributes; a
+  // link to a file key is still a key the body names.
+  const href = el.getAttribute("href");
+  if (href !== null && blobAddress(href) === href && keyAt(href)) foundKeys.push(href);
   for (const attr of LOADING_ATTRIBUTES) {
     const raw = el.getAttribute(attr);
     if (raw === null) continue;
     const value = ownPass(el, attr, raw);
     if (value === null) continue;
+    if (keyAt(value)) foundKeys.push(value);
     if (attr === "srcset") {
       // All or nothing: a srcset half held would still name a host.
       const { remote } = rewriteSrcset(value, (u) => u);
@@ -332,7 +342,34 @@ export function sanitizeRenderedHtml(html: string, options: SanitizeOptions = {}
     ALLOW_ARIA_ATTR: false,
   });
   const remote = found;
+  const keys = foundKeys;
   found = [];
+  foundKeys = [];
   chipMark = null;
-  return { html: clean, remote };
+  const held = options.held;
+  const unheld = held ? keys.filter((k) => !held(k)) : [];
+  return { html: unheld.length ? drawnUnheld(clean, new Set(unheld)) : clean, remote, keys };
+}
+
+/// `html` with each element naming a key in `unheld` drawn as the file's
+/// name, not downloaded: an image by its alt text, a link by its text. A
+/// player goes, since the link the render writes below it names the file.
+function drawnUnheld(html: string, unheld: Set<string>): string {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  for (const el of Array.from(t.content.querySelectorAll("img, a, audio, video"))) {
+    const address = el.getAttribute(el.localName === "a" ? "href" : "src");
+    if (address === null || !unheld.has(address)) continue;
+    if (el.localName === "audio" || el.localName === "video") {
+      el.remove();
+      continue;
+    }
+    const name = (el.localName === "img" ? el.getAttribute("alt") : el.textContent) || "file";
+    const missing = document.createElement("span");
+    missing.className = "file-missing";
+    missing.dataset.key = address;
+    missing.textContent = `${name} — not downloaded`;
+    el.replaceWith(missing);
+  }
+  return t.innerHTML;
 }

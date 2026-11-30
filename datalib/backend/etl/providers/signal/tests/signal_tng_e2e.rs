@@ -182,6 +182,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
         let render_summary = render_all(
             &parsed,
             "signal-tng",
+            "signal-tng/ingest",
             &progress,
             &mut on_doc_complete,
             // One render unit's attachments a batch.
@@ -308,6 +309,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     let render_summary_2 = render_all(
         &parsed2,
         "signal-tng",
+        "signal-tng/ingest",
         &progress,
         &mut |doc: RenderedMarkdown| -> Result<()> {
             rendered_docs_second_pass.push(doc);
@@ -761,6 +763,7 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
     render_all(
         &parsed,
         "signal-tng",
+        "signal-tng/ingest",
         &Progress::noop(),
         &mut |doc| {
             mds.push(join(&doc.sections));
@@ -1457,6 +1460,7 @@ async fn render_signal(
         render_all(
             &parsed,
             "signal-tng",
+            "signal-tng/ingest",
             &Progress::noop(),
             &mut |d: RenderedMarkdown| {
                 docs.push(d);

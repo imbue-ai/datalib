@@ -168,6 +168,8 @@ pub struct ParsedSlack {
 pub struct SlackStore {
     reader: Reader,
     cas: Option<blob_cas::BlobCas>,
+    /// The step whose tree this store is in, which holds its files.
+    pub blob_step: String,
     pub shared: Shared,
     pub scan: ScanResult,
     /// Threads this run will look at: every one on a full walk, the
@@ -357,6 +359,7 @@ async fn open_async(
     Ok(Some(SlackStore {
         reader,
         cas,
+        blob_step: blob_cas::step_of_store(db_path),
         shared: Shared {
             workspace,
             users,

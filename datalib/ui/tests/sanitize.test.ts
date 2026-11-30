@@ -155,9 +155,27 @@ describe("sanitizeRenderedHtml", () => {
     expect(sanitizeRenderedHtml(chart)).toBe(chart);
   });
 
-  it("keeps a missing file's id for the document view to offer", () => {
-    const missing = `<span class="file-missing" data-ref="F_DELTA_SHIELD">delta_shield.png</span>`;
-    expect(sanitizeRenderedHtml(missing)).toBe(missing);
+  it("draws a file key not held as its name, and drops its player", () => {
+    const key = "/data/mail/ingest/ref/email_remote_media/https%3A%2F%2Fcdn.example%2Fa.png";
+    const html =
+      `<p><img src="${key}" alt="shield"></p>` +
+      `<audio controls src="${key}"></audio><p><a href="${key}">shield.png</a> — 2 KiB</p>`;
+    const drawn = sanitize(html, { held: () => false });
+    expect(drawn.keys).toEqual([key, key, key]);
+    const root = document.createElement("div");
+    root.innerHTML = drawn.html;
+    expect(root.querySelector("img, audio, a")).toBeNull();
+    expect(Array.from(root.querySelectorAll("span.file-missing"), (s) => s.textContent)).toEqual([
+      "shield — not downloaded",
+      "shield.png — not downloaded",
+    ]);
+    const held = sanitize(html, { held: () => true });
+    expect(held.html).toContain(`<img src="${key}" alt="shield">`);
+  });
+
+  it("drops a missing file's id a body writes itself", () => {
+    const missing = `<span class="file-missing" data-ref="F_DELTA_SHIELD" data-key="/data/a/ingest/ref/b/c">delta_shield.png</span>`;
+    expect(sanitize(missing).html).toBe(`<span class="file-missing">delta_shield.png</span>`);
   });
 });
 

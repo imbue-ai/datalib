@@ -165,7 +165,6 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Conversation,
-        fetch_on_request: false,
     }
 }
 
@@ -336,6 +335,7 @@ pub fn render_store(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        &store.blob_step,
         store.threads,
         progress,
         on_doc_complete,
@@ -370,14 +370,21 @@ pub fn render_all(
     shared: &Shared,
     docs: &[EmailThreadRenderUnit],
     source_id: &str,
+    blob_step: &str,
     outlink: Option<OutlinkFormat>,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
 ) -> Result<Rendered> {
     let lookups = Lookups::new(shared);
     let profile = profile();
-    let mut renderer =
-        ChatRenderer::new(&profile, source_id, docs.len(), progress, on_doc_complete);
+    let mut renderer = ChatRenderer::new(
+        &profile,
+        source_id,
+        blob_step,
+        docs.len(),
+        progress,
+        on_doc_complete,
+    );
     render_page(
         &lookups,
         docs,
@@ -1887,6 +1894,7 @@ mod tree_tests {
             &shared,
             &[render_unit],
             "mail",
+            "mail/ingest",
             None,
             &Progress::noop(),
             &mut |d| {

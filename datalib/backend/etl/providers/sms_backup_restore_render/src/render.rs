@@ -16,7 +16,7 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, Recipient, RecipientRole, UpstreamRef,
 };
 use datalib_etl_chat_common::unread::{is_unread, Marks, ReadMark};
-use datalib_etl_chat_common::{render_changed_batched, ChatBlobs, RenderTarget};
+use datalib_etl_chat_common::{render_changed_batched, ChatBlobs, FileKey, RenderTarget};
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use serde_json::Value;
@@ -70,7 +70,6 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: false,
     }
 }
 
@@ -103,6 +102,7 @@ pub fn render(
         blob_bytes,
         RenderTarget {
             source_id,
+            blob_step: &datalib_etl::blob_cas::step_of_store(&db_path),
             progress,
             on_doc_complete,
         },
@@ -439,6 +439,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                         href: None,
                         byte_len: None,
                         source_url: None,
+                        key: Some(FileKey::of::<SmsAttachmentRow>(&ref_name)),
                         ref_id: Some(ref_name),
                     }
                 })
