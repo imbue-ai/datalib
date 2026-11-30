@@ -1524,7 +1524,7 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     e.sync().await;
     assert_eq!(
         e.schema_version().await,
-        "4",
+        "5",
         "a new store starts at the top"
     );
     assert_eq!(e.sync().await.gemini_activity, 0, "nothing changed");
@@ -1534,7 +1534,7 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "4");
+    assert_eq!(e.schema_version().await, "5");
     assert_eq!(
         (
             s.maps_photos,
@@ -1563,7 +1563,7 @@ async fn rung_2_reads_the_feeds_with_zoned_timestamps_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "4");
+    assert_eq!(e.schema_version().await, "5");
     assert_eq!(
         (s.youtube_watch_history, s.gemini_activity, s.chat_messages),
         (3, 3, 2 + SPACE_MESSAGES as usize),
@@ -1593,7 +1593,7 @@ async fn rung_3_reads_the_chat_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "4");
+    assert_eq!(e.schema_version().await, "5");
     assert_eq!(s.chat_messages, 2 + SPACE_MESSAGES as usize, "{s:?}");
     assert_eq!(
         (s.youtube_watch_history, s.gemini_activity, s.maps_photos),
@@ -1613,13 +1613,53 @@ async fn rung_4_reads_the_voice_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "4");
+    assert_eq!(e.schema_version().await, "5");
     assert!(s.voice_messages > 0, "{s:?}");
     assert_eq!(
         (s.chat_messages, s.gemini_activity, s.maps_photos),
         (0, 0, 0),
         "a feed whose reader did not change is not read again: {s:?}"
     );
+}
+
+/// Rung 5 deletes the stamps of the Voice files, whose message, bill and
+/// group ids now hash their text with blake3. Reading them again writes
+/// each record under its new id and deletes it under the old.
+#[tokio::test(flavor = "multi_thread")]
+async fn rung_5_rekeys_the_voice_records_by_reading_their_files_again() {
+    let e = Export::new();
+    e.sync().await;
+    let ids = || async {
+        let db = RawDb::open(&e.db_path).await.unwrap();
+        let ids: Vec<String> = test_sql!(
+            "SELECT id FROM voice_messages UNION ALL SELECT id FROM voice_bills ORDER BY 1"
+        )
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        db.close().await;
+        ids
+    };
+    let fresh = ids().await;
+    assert!(!fresh.is_empty());
+    e.exec(test_sql!("UPDATE voice_messages SET id = 'old-' || id"))
+        .await;
+    e.exec(test_sql!("UPDATE voice_bills SET id = 'old-' || id"))
+        .await;
+    e.exec(test_sql!(
+        "UPDATE _datalib_meta SET value = '4' WHERE key = 'schema_version'"
+    ))
+    .await;
+    let s = e.sync().await;
+    assert_eq!(e.schema_version().await, "5");
+    assert!(s.voice_messages > 0, "{s:?}");
+    assert_eq!(
+        (s.chat_messages, s.gemini_activity, s.maps_photos),
+        (0, 0, 0),
+        "a feed whose reader did not change is not read again: {s:?}"
+    );
+    assert_eq!(ids().await, fresh, "every record under this build's id");
 }
 
 /// Google names some calls `<who> - <stamp>.html`, with no type, and cuts

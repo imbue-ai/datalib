@@ -1187,6 +1187,67 @@ fn a_read_alone_moves_the_version_and_redraws_its_conversation() -> Result<()> {
     Ok(())
 }
 
+/// A store an older build wrote keyed each message by a recipe that
+/// hashed its text with sha256. Rung 2 forgets the file stamps, so the
+/// next sync reads every backup, writes each message under this build's
+/// id with its attachments and read mark, and deletes it under the old.
+#[test]
+fn rung_2_rekeys_every_message_by_reading_every_backup_again() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (input, raw_dir) = (tmp.path().join("in"), tmp.path().join("raw"));
+    let cache = tmp.path().join("fp.sqlite");
+    write_backup(&input, "2369041512000", &backup_xml("0")?)?;
+    let rt = tokio::runtime::Runtime::new()?;
+    rt.block_on(async {
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        fetch_dir(&db, &input, &cache).await?;
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "test").await?;
+        let ids = |db: RawDb| async move {
+            let ids: Vec<String> = test_sql!("SELECT id FROM sms_messages ORDER BY id")
+                .query_scalar()
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+            ids
+        };
+        let fresh = ids(db.clone()).await;
+        let held = marks(&db).await?;
+        assert!(!fresh.is_empty());
+
+        // An older build's ids: the same rows under other keys.
+        for sql in [
+            test_sql!("UPDATE sms_messages SET id = 'old-' || id"),
+            test_sql!("UPDATE read_marks SET id = 'old-' || id"),
+            test_sql!("UPDATE sms_attachments SET message_id = 'old-' || message_id"),
+            test_sql!("UPDATE _datalib_meta SET value = '1' WHERE key = 'schema_version'"),
+        ] {
+            sql.query().execute(db.pool()).await?;
+        }
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "an older build's ids").await?;
+        db.close().await;
+
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        fetch_dir(&db, &input, &cache).await?;
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "test").await?;
+        assert_eq!(
+            ids(db.clone()).await,
+            fresh,
+            "every message under this build's id"
+        );
+        assert_eq!(marks(&db).await?, held);
+        let stale: i64 = test_sql!(
+            "SELECT (SELECT count(*) FROM read_marks WHERE id LIKE 'old-%') \
+                  + (SELECT count(*) FROM sms_attachments WHERE message_id LIKE 'old-%')"
+        )
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await?;
+        assert_eq!(stale, 0, "nothing is left under an old id");
+        db.close().await;
+        anyhow::Ok(())
+    })
+}
+
 /// A store from before `read_marks` kept each message's flag in its
 /// payload, `null` where the backup said nothing. Opening it moves every
 /// flag to a mark, leaves each payload byte for byte as this build's
@@ -1251,7 +1312,11 @@ fn a_store_from_before_read_marks_moves_its_flags_on_open() -> Result<()> {
             .query_scalar()
             .fetch_one(db.pool())
             .await?;
-        assert_eq!(files_now, files, "the file cursors are kept");
+        assert!(files > 0);
+        assert_eq!(
+            files_now, 0,
+            "rung 2, which runs after this one, forgets every file stamp"
+        );
         let changed: Vec<String> = test_sql!(
             "SELECT DISTINCT coalesce(nullif(to_table_name, ''), from_table_name) \
                FROM dolt_diff_summary WHERE from_ref = ? AND to_ref = 'HEAD' \
@@ -1261,7 +1326,7 @@ fn a_store_from_before_read_marks_moves_its_flags_on_open() -> Result<()> {
         .bind(&old)
         .fetch_all(db.pool())
         .await?;
-        assert_eq!(changed, ["read_marks", "sms_messages"]);
+        assert_eq!(changed, ["ingested_files", "read_marks", "sms_messages"]);
         let log: Vec<String> = test_sql!("SELECT message FROM dolt_log()")
             .query_scalar()
             .fetch_all(db.pool())

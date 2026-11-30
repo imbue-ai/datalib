@@ -1092,16 +1092,17 @@ clock each source's messages are on:
 ## Hashes: BLAKE3, unless someone else chose
 
 **A hash Datalib picks for itself is BLAKE3**, written as lowercase hex:
-a content address, a file name, a cookie name, a cache key. SHA-256
-stays only where a format or an upstream fixes it: a backup format's
-crypto (Signal, WhatsApp), and a checksum someone else publishes for
-what we fetch (a model pin, a release asset, a package pin, a Docker
-digest, Bazel's and pip's hashes). Two keys still hash with SHA-256 because
-a uuid is minted from them: an mbox label's `mailbox_id`, and the
-`sha8` in the SMS Backup & Restore and Google Voice message ids.
-Changing either moves every id minted from it. The remote media CAS
-(`system/remote_media/<sha256>`) is SHA-256 too; it is due to be
-replaced by the email source's own blob store rather than migrated.
+a content address, a file name, an id recipe, a cookie name, a cache key.
+SHA-256 stays only where a format or an upstream fixes it: a backup
+format's crypto (Signal, WhatsApp), and a checksum someone else publishes
+for what we fetch (a model pin, a release asset, a package pin, a Docker
+digest, Bazel's and pip's hashes). The remote media CAS
+(`system/remote_media/<sha256>`) is SHA-256 too; it is due to be replaced
+by the email source's own blob store rather than migrated.
+
+`clippy.toml` refuses `sha2::Sha256`; each place above allows it with
+`#[allow(clippy::disallowed_types)]` and a line saying which. A new one
+needs the same reason.
 
 ## Auth (web API)
 

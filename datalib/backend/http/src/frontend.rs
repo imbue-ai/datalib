@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 pub fn frontend_dir(data_root: &Path) -> PathBuf {
     datalib_core::layout::system_dir(data_root).join("frontend")
@@ -351,8 +350,10 @@ pub fn rekey_by_blake3(data_root: &Path) {
     }
 }
 
+#[allow(clippy::disallowed_types)] // reads the names a build before blake3 wrote
 fn rekey_namespace(dir: &Path) -> anyhow::Result<()> {
     use anyhow::Context;
+    use sha2::{Digest, Sha256};
     let mut js: Vec<FoundComponent> = Vec::new();
     let mut metas: Vec<(String, Option<String>)> = Vec::new();
     for ent in std::fs::read_dir(dir).with_context(|| format!("list {}", dir.display()))? {
@@ -593,7 +594,9 @@ mod tests {
         }
     }
 
+    #[allow(clippy::disallowed_types)] // writes a name a build before blake3 wrote
     fn sha256_of(body: &str) -> String {
+        use sha2::{Digest, Sha256};
         Sha256::digest(body.as_bytes())
             .iter()
             .map(|b| format!("{b:02x}"))
