@@ -492,6 +492,12 @@ export type LibraryChild = {
   doc?: string;
   /// A source's mark, by its icon name.
   mark?: string;
+  /// A folder or a link a person keeps under Home.
+  home?: boolean;
+  /// What a link names, a `datalib:` name.
+  target?: string;
+  /// A link whose target the library no longer has.
+  gone?: boolean;
 };
 
 /// What lies directly under one node of the Library tree, whatever kind
@@ -503,6 +509,58 @@ export async function fetchLibraryChildren(
   const query = node === null ? "" : `?node=${encodeURIComponent(node)}`;
   const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/children${query}`;
   return (await getJson<{ children: LibraryChild[] }>(path, signal)).children;
+}
+
+/// One change to Home (`applets/src/unified_grid_and_search_index/home.rs`):
+/// `POST …/library/<what>`, answered with what it made or did, or refused
+/// with why (`{"error": …}`).
+async function changeHome<T>(what: string, body: unknown): Promise<T> {
+  const url = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/${what}`;
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await r.text();
+  if (!r.ok) {
+    let why = text.trim();
+    try {
+      why = (JSON.parse(text) as { error?: string }).error ?? why;
+    } catch {
+      // Not the applet's own JSON: say what came.
+    }
+    throw new Error(why || `POST ${url} → ${r.status}`);
+  }
+  return JSON.parse(text) as T;
+}
+
+/// Makes a folder in `parent` (null: Home itself); answers its uuid.
+export async function makeHomeFolder(parent: string | null, name: string): Promise<string> {
+  return (await changeHome<{ uuid: string }>("folder", { parent, name })).uuid;
+}
+
+/// Puts a link to `target` in `parent`, called `name` until the target is
+/// gone; answers its uuid.
+export async function makeHomeLink(
+  parent: string | null,
+  target: string,
+  name: string,
+): Promise<string> {
+  return (await changeHome<{ uuid: string }>("link", { parent, target, name })).uuid;
+}
+
+export async function renameHomeEntry(uuid: string, name: string): Promise<void> {
+  await changeHome("rename", { uuid, name });
+}
+
+export async function moveHomeEntry(uuid: string, parent: string | null): Promise<void> {
+  await changeHome("move", { uuid, parent });
+}
+
+/// Removes a folder or a link, and everything in a folder; answers how
+/// many entries went.
+export async function removeHomeEntry(uuid: string): Promise<number> {
+  return (await changeHome<{ removed: number }>("remove", { uuid })).removed;
 }
 
 // --- The embedding map ------------------------------------------------------

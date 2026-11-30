@@ -316,6 +316,13 @@ expression: overlay
       ]
     }
   },
+  "home": {
+    "#bridge": "slack Slack Channel #bridge",
+    "#ten-forward": "slack Slack Channel #ten-forward",
+    "Bridge Operations Handbook": "notion Notion Page Bridge Operations Handbook",
+    "Missions": "tng_email Email Label Missions",
+    "tng_email": "the source tng_email"
+  },
   "me": {
     "from:discord:170100000000000001": [
       "discord"

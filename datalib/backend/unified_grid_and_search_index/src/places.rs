@@ -114,12 +114,16 @@ pub struct Node {
     pub name: Option<String>,
     /// The document it is; `None` for a node that is none.
     pub markdown_uuid: Option<String>,
+    /// Whether places lie below it.
+    pub places_below: bool,
 }
 
 /// The node `?1` names.
 pub const NODE_SQL: Sql = sql!(
     "unified_grid_and_search_index.read_node",
-    "SELECT n.uuid, n.source_id, n.kind, n.name, g.markdown_uuid \
+    "SELECT n.uuid, n.source_id, n.kind, n.name, g.markdown_uuid, \
+         EXISTS (SELECT 1 FROM nodes b INDEXED BY nodes_places \
+                 WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
      FROM nodes n INDEXED BY sqlite_autoindex_nodes_1 \
      LEFT JOIN grid_rows g ON g.uuid = n.uuid \
      WHERE n.uuid = ?1"

@@ -5,7 +5,8 @@
 // says what is open by id, so a page can save and restore it. It fires
 // `select` as the selection moves, `open` on a double-click or Enter and
 // `menu` on a right-click. A page may draw a row's label itself
-// (`renderLabel`) and bring its own styles in (`extraCss`).
+// (`renderLabel`), bring its own styles in (`extraCss`), and say what may
+// be dragged and dropped where (`dragAndDrop`).
 // What it relies on upstream is in README.md §"Facts", each a test.
 
 import { AsyncDataTree } from 'vscode/src/vs/base/browser/ui/tree/asyncDataTree.js';
@@ -115,6 +116,14 @@ export class VsTree extends HTMLElement {
   #extra;
   // `(node, el) => void`: fills a row's label element in place of its text.
   renderLabel = null;
+  // `{ uri(node), over(target, nodes, event), drop(target, nodes, event) }`.
+  // `uri` is what a row carries when dragged, as text; a row it gives
+  // none for cannot be dragged. `over` says what a drop on `target` would
+  // do, `'move'`, `'copy'` or null for none; `drop` does it. `nodes` are
+  // the rows dragged from this tree, or null for a drag from elsewhere,
+  // whose `event.dataTransfer` holds what it carries. `target` is null
+  // below the last row.
+  dragAndDrop = null;
 
   constructor() {
     super();
@@ -172,6 +181,11 @@ export class VsTree extends HTMLElement {
     await this.#tree?.updateChildren(node ?? ROOT, true);
   }
 
+  // Opens `node`, a node the tree holds, loading its children if need be.
+  async expand(node) {
+    await this.#tree?.expand(node);
+  }
+
   connectedCallback() {
     this.#resize = new ResizeObserver(() => this.#tree?.layout(this.clientHeight, this.clientWidth));
     this.#resize.observe(this);
@@ -204,6 +218,7 @@ export class VsTree extends HTMLElement {
           getAriaLabel: (n) => n.label,
           getWidgetAriaLabel: () => this.getAttribute('aria-label') ?? 'Tree',
         },
+        dnd: this.#dnd(),
         renderIndentGuides: 'always',
         enableStickyScroll: true,
         stickyScrollMaxItemCount: 4,
@@ -239,6 +254,28 @@ export class VsTree extends HTMLElement {
       this.#reopenUnder(tree, ROOT);
       this.#emit('ready');
     });
+  }
+
+  // Upstream's drag and drop, asking the page's `dragAndDrop` at each
+  // step, so a page may set it before or after the tree is built.
+  #dnd() {
+    const nodesOf = (data) => (Array.isArray(data?.elements) ? data.elements : null);
+    return {
+      getDragURI: (node) => this.dragAndDrop?.uri(node) ?? null,
+      getDragLabel: (nodes) => nodes.map((n) => n.label).join(', '),
+      onDragOver: (data, target, _index, _sector, event) => {
+        const effect = this.dragAndDrop?.over(target ?? null, nodesOf(data), event) ?? null;
+        if (!effect) return { accept: false };
+        // VS Code's own numbers: ListDragOverEffectType.Copy is 0, Move 1;
+        // TreeDragOverBubble.Down is 0, which lights the target's rows.
+        const type = effect === 'copy' ? 0 : 1;
+        return { accept: true, bubble: 0, autoExpand: true, effect: { type, position: 'drop-target' } };
+      },
+      drop: (data, target, _index, _sector, event) => {
+        this.dragAndDrop?.drop(target ?? null, nodesOf(data), event);
+      },
+      dispose() {},
+    };
   }
 
   #drawLabel(node, el) {

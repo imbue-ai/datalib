@@ -15,6 +15,7 @@ fn stores(data_root: &Path) -> Vec<PathBuf> {
     vec![
         datalib_contacts::store_path(data_root),
         datalib_problem_mutes::store_path(data_root),
+        datalib_home::store_path(data_root),
     ]
 }
 
@@ -82,8 +83,9 @@ pub fn copy_in(src: &Path, data_root: &Path) {
 
 /// Each store opened as its one writer opens it at launch, which runs
 /// its migrations up to this build's shape: the contacts applet's
-/// `Store::open`, and the index applet's open of the mutes
-/// (`applets/src/unified_grid_and_search_index/mutes.rs`).
+/// `Store::open`, and the index applet's opens of the mutes
+/// (`applets/src/unified_grid_and_search_index/mutes.rs`) and of Home
+/// (`home.rs` there).
 pub fn open_as_owners(data_root: &Path) {
     runtime().block_on(async {
         let contacts = datalib_contacts::Store::open(&datalib_contacts::store_path(data_root))
@@ -99,6 +101,10 @@ pub fn open_as_owners(data_root: &Path) {
         .await
         .expect("the index applet's open of the checked-in mutes store");
         mutes.close().await;
+        let home = datalib_home::Store::open(&datalib_home::store_path(data_root))
+            .await
+            .expect("the index applet's open of the checked-in Home store");
+        home.close().await;
     });
 }
 
@@ -220,12 +226,14 @@ fn sources(found: &[(String, String)]) -> Value {
 /// What the curated stores come to over this root's data, as the app's
 /// search answers: for each contact, the sources each of its handles and
 /// the contact itself reach; for `from:me`, the same per handle of the
-/// contact marked as you; for each mute, the problem it mutes.
+/// contact marked as you; for each mute, the problem it mutes; for each
+/// link under *Home*, what it names.
 ///
 /// Fails on a handle no document has, a merged-away contact that finds
 /// other rows than its survivor, a group that misses a member's rows, a
 /// `from:me` that misses a row from a handle of the contact marked as
-/// you, and a mute that names no problem or that the counts still count.
+/// you, a mute that names no problem or that the counts still count, and
+/// a link to a node or a source this root does not have.
 pub fn overlay(applet: &Path, data_root: &Path) -> Value {
     let store = raw_dump(&datalib_contacts::store_path(data_root));
     let s = |row: &Value, k: &str| row[k].as_str().map(str::to_string);
@@ -313,12 +321,13 @@ pub fn overlay(applet: &Path, data_root: &Path) -> Value {
     from_me.insert("from:me".to_string(), sources(&me));
 
     let mutes = mutes_overlay(data_root, &mut failures);
+    let home = home_overlay(data_root, &mut failures);
     assert!(
         failures.is_empty(),
         "the curated stores do not fit this root's data:\n  {}",
         failures.join("\n  ")
     );
-    json!({ "contacts": contacts, "me": from_me, "mutes": mutes })
+    json!({ "contacts": contacts, "me": from_me, "mutes": mutes, "home": home })
 }
 
 /// The sources whose records of a person, in the grid index, hold `handle`.
@@ -394,6 +403,77 @@ fn mutes_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<Strin
             "the Manage counts set aside {muted_in_counts} muted rows, not the {counted} muted"
         ));
     }
+    out
+}
+
+/// Each link under *Home* names what this root has: a node (a place, a
+/// document) or a photo the index holds by its uuid, or a source (or a
+/// step of one) it holds rows of.
+/// A place's uuid is minted from upstream ids, so a link made on one
+/// render finds the place on every later one. Answers each link by its
+/// name, with what it names.
+fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String, String> {
+    let store = raw_dump(&datalib_home::store_path(data_root));
+    let db =
+        data_root.join("unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite");
+    let mut out = BTreeMap::new();
+    runtime().block_on(async {
+        let pool = datalib_store_dump::open_readonly(&db).await;
+        for e in rows(&store, "entries") {
+            let (Some(name), Some(target)) = (e["name"].as_str(), e["target"].as_str()) else {
+                continue;
+            };
+            let source = |id: String| async {
+                datalib_sql::test_sql!(
+                    "SELECT 'the source ' || source_id FROM grid_rows WHERE source_id = ? LIMIT 1"
+                )
+                .query_scalar::<String>()
+                .bind(id)
+                .fetch_optional(&pool)
+                .await
+                .expect("read the index's rows")
+            };
+            let found = match datalib_home::Target::parse(target) {
+                None => None,
+                Some(datalib_home::Target::Group(id)) => source(id).await,
+                Some(datalib_home::Target::Step(id)) => {
+                    let group = id.split('/').next().unwrap_or_default().to_string();
+                    source(group).await.map(|s| format!("{s}'s step {id}"))
+                }
+                Some(datalib_home::Target::Name(datalib_uri::Name::Photo { id })) => {
+                    datalib_sql::test_sql!(
+                        "SELECT source_id || ' ' || kind FROM grid_rows WHERE uuid = ?"
+                    )
+                    .query_scalar::<String>()
+                    .bind(&id)
+                    .fetch_optional(&pool)
+                    .await
+                    .expect("read the index's rows")
+                }
+                Some(datalib_home::Target::Name(
+                    datalib_uri::Name::Node { id } | datalib_uri::Name::Doc { page: id, .. },
+                )) => datalib_sql::test_sql!(
+                    "SELECT source_id || ' ' || kind || ' ' || coalesce(name, '') \
+                     FROM nodes WHERE uuid = ?"
+                )
+                .query_scalar::<String>()
+                .bind(&id)
+                .fetch_optional(&pool)
+                .await
+                .expect("read the index's nodes"),
+            };
+            match found {
+                Some(what) => {
+                    out.insert(name.to_string(), what);
+                }
+                None => failures.push(format!(
+                    "the link {name:?} names {target}, which this root does not have: \
+                     the data changed, or the uuid it was minted from moved"
+                )),
+            }
+        }
+        pool.close().await;
+    });
     out
 }
 

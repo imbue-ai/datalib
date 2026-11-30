@@ -395,6 +395,10 @@ datalib/
                    `datalib_curated/`; the
                    `unified_grid_and_search_index` applet is its one
                    writer, `datalib-http` reads it.
+    home/          *Home* in the Library tree: the folders a person made
+                   and the links in them, under `datalib_curated/`; the
+                   `unified_grid_and_search_index` applet is its one
+                   writer and reader.
     unified_grid_and_search_index/ the grid index, the search index's
                    query side, the query language over them. Linked by
                    datalib-step and datalib-applet — never by

@@ -787,9 +787,9 @@ besides components:
   answer of `GET /applet/unified_grid_and_search_index/library/children`
   (`docs/user/applets.md` § "The Library tree"), read when it is opened;
   what a level holds and its order are that route's, and the card only
-  draws them (`library.ts::treeNode`). The top level is Datalib's three
-  areas, *Sources*, *Applets* and *Manage*, and the tree opens on
-  *Sources* the first time (`library.ts::FIRST_OPEN`). *Sources* holds
+  draws them (`library.ts::treeNode`). The top level is *Sources*,
+  *Applets*, *Home* and *Manage*, and the tree opens on *Sources* the
+  first time (`library.ts::FIRST_OPEN`). *Sources* holds
   the configured sources in the config's order; under each are its
   steps, then its places: an account, a label, a workspace, a channel, a
   folder, a page, a chat, each a level of places. A thread or a message
@@ -798,7 +798,20 @@ besides components:
   config runs their applets. *Manage* holds *Sources* (the Sources
   table), *Comparisons* (the `diff` groups), *Indexes* (the groups with
   no type that run a step), *Applets* (every applet the config runs),
-  *Packages* and *config.toml*. A node that holds nothing has no arrow,
+  *Packages* and *config.toml*. *Home* holds the person's folders and
+  the links in them (`docs/user/applets.md` § "Home"): a link draws as
+  the chip of what it names with ↪ after it, opens onto what lies under
+  that, and once its target is gone draws greyed as the name it had.
+  What the tree shows under a link is there twice, so its ids are led by
+  the link's (`library.ts::treeNode`) and the route is asked for its own
+  (`routeOf`). The tree's menu adds New folder…, Rename… and Remove for
+  Home's own, and *Add a link to Home* for anything with a name
+  (`library.ts::homeMenu`); dragging a row or a chip from elsewhere (a
+  `text/uri-list` naming a group, a step, a node or a document) onto
+  *Home* or a folder in it moves Home's own folders and links there and
+  links anything else (`library.ts::dropOn`, through `<vs-tree>`'s
+  `dragAndDrop`). After a change, and on a `curated` live frame, the card
+  reads *Home* again. A node that holds nothing has no arrow,
   and "Loading…" stands in for the tree until its top answers. A group
   and a step are their chips (`docs/dev/chips.md`), a step named as the
   Sources table names it rather than as "<group> · <step>"; a place is
@@ -811,8 +824,9 @@ besides components:
   at its section, *Contacts* or a label `contactsView` held to it, an
   applet its screen (`cardSources.ts::appletBrowseSource`), *Manage ›
   Sources* `sourcesView()`, *Packages* `sourcesView({ packages: true })`,
-  *config.toml* `configView()`. A node that only holds others (an area,
-  *Comparisons*, *Indexes*) shows nothing. A double-click on a chip
+  *config.toml* `configView()`, a link what it names. A node that only
+  holds others (an area, *Comparisons*, *Indexes*, a folder of *Home*)
+  shows nothing. A double-click on a chip
   opens the chip's card and a right-click its menu, as everywhere. What
   each way of picking does is one table, `TREE_PICKS`, and ↗ opens the
   card shown as one of its own. What is open in the tree and the node

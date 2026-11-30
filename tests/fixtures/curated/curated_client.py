@@ -1,5 +1,6 @@
 """Calls the applets `serve_applets.sh` serves, as the app's buttons and an
-agent call them: the contacts app's routes and the index's mute. The
+agent call them: the contacts app's routes, and the index's mute and
+Library tree. The
 curation scripts beside this file and in the live bake's data repo use it."""
 
 import json
@@ -72,6 +73,28 @@ class Applets:
         return self.call(
             "unified_grid_and_search_index", "POST", "/problems/mute", body
         )
+
+    def library(self, method, path, body=None):
+        return self.call(
+            "unified_grid_and_search_index", method, f"/library{path}", body
+        )
+
+    def place(self, *labels):
+        """The Library tree's node at `labels`, read down from the top as a
+        person opens it: ("Sources", "slack", "#bridge")."""
+        node = ""
+        for label in labels:
+            q = f"?node={node}" if node else ""
+            level = self.library("GET", f"/children{q}")["children"]
+            node = next(c["id"] for c in level if c["label"] == label)
+        return node
+
+    def folder(self, name, parent=None):
+        return self.library("POST", "/folder", {"parent": parent, "name": name})["uuid"]
+
+    def link(self, target, name, parent=None):
+        body = {"parent": parent, "target": target, "name": name}
+        return self.library("POST", "/link", body)["uuid"]
 
 
 def png(w=8, h=8, rgb=(40, 90, 160)):

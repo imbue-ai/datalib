@@ -5,7 +5,13 @@ import { contactsSource, sourceSource, timeSeriesSource } from "./cardSources";
 import { SOURCES_CARD } from "./sourcesAsk";
 import {
   CONTACTS_NODE,
+  HOME_NODE,
   contactsNodeOf,
+  dropOn,
+  homeActionOf,
+  homeMenu,
+  linkTargetOf,
+  nameOf,
   isNodeId,
   nodeCardProps,
   nodeOpts,
@@ -185,5 +191,92 @@ describe("the contacts' nodes", () => {
       name: "contactsView",
       args: [{ label: "senior-staff" }],
     });
+  });
+});
+
+describe("Home", () => {
+  const PLACE = "0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10";
+  const FOLDER = "5036cc6d-b28b-4aa8-a364-a3c1fdf2cd19";
+  const LINK = "4400edde-50bb-4c45-966a-499e074b1e73";
+  const home = treeNode(child({ id: HOME_NODE, label: "Home", has_children: true }));
+  const folder = treeNode(child({ id: FOLDER, label: "Away missions", home: true }));
+  const link = treeNode(
+    child({ id: LINK, label: "#bridge", home: true, target: `datalib:node/${PLACE}` }),
+  );
+  const source = treeNode(child({ id: "source:slack", label: "Slack", has_children: true }));
+  const step = treeNode(child({ id: "step:slack/ingest", label: "ingest" }));
+
+  /** What a link names is in the tree where it lives too, so a node seen
+   *  through a link takes an id of its own, led by the link's, and is
+   *  still asked for by its own. */
+  it("gives what is under a link an id no other node has", () => {
+    const under = treeNode(child({ id: PLACE, label: "#bridge" }), link);
+    expect(under).toMatchObject({ id: `${LINK}>${PLACE}`, node: PLACE });
+    const deeper = treeNode(child({ id: "c", label: "c" }), under);
+    expect(deeper).toMatchObject({ id: `${LINK}>${PLACE}>c`, node: "c" });
+    expect(treeNode(child({ id: FOLDER, label: "x" }), home).id).toBe(FOLDER);
+    expect(treeChip(under)).toMatchObject({ kind: "node", id: PLACE });
+  });
+
+  /** A link draws the chip of what it names, a folder and a gone link
+   *  draw as text, and a link shows beside the tree what it names. */
+  it("draws and shows a link as what it names", () => {
+    expect(treeChip(link)).toMatchObject({ kind: "node", id: PLACE, name: "#bridge" });
+    const toSource = { ...link, target: "datalib:group/slack" };
+    expect(treeChip(toSource)).toEqual({
+      kind: "group",
+      uri: "datalib:group/slack",
+      shown: "#bridge",
+      mark: null,
+    });
+    expect(treeChip(folder)).toBeNull();
+    expect(treeChip({ ...link, gone: true })).toBeNull();
+    expect(nodeOpts(link)).toEqual({ node: PLACE, name: "#bridge" });
+    expect(nodeOpts(toSource)).toEqual({ node: "source:slack", name: "#bridge" });
+    expect(nodeOpts(folder)).toEqual({ node: FOLDER, name: "Away missions", folder: true });
+    expect(paneSource(nodeOpts(folder))).toBeNull();
+  });
+
+  /** A drop on Home or a folder of it moves Home's own entries in and
+   *  links anything else with a name; nothing else takes a drop. */
+  it("moves Home's own and links the rest", () => {
+    expect(dropOn(home, [folder, link])).toEqual([
+      { op: "move", uuid: FOLDER, parent: null },
+      { op: "move", uuid: LINK, parent: null },
+    ]);
+    expect(dropOn(folder, [source, step])).toEqual([
+      { op: "link", target: "datalib:group/slack", name: "Slack", parent: FOLDER },
+      { op: "link", target: "datalib:step/slack/ingest", name: "ingest", parent: FOLDER },
+    ]);
+    expect(dropOn(folder, [folder])).toBeNull();
+    expect(dropOn(link, [source])).toBeNull();
+    expect(dropOn(source, [folder])).toBeNull();
+    const area = treeNode(child({ id: "manage:", label: "Manage" }));
+    expect(dropOn(home, [area])).toBeNull();
+    const seen = treeNode(child({ id: FOLDER, label: "x", home: true }), link);
+    expect(dropOn(seen, [source]), "a folder seen through a link").toBeNull();
+  });
+
+  it("names what a link may point at, and reads one a drag carried", () => {
+    expect(nameOf(source)).toBe("datalib:group/slack");
+    expect(nameOf(step)).toBe("datalib:step/slack/ingest");
+    expect(nameOf(treeNode(child({ id: PLACE, label: "#bridge" })))).toBe(`datalib:node/${PLACE}`);
+    expect(nameOf(link)).toBe(`datalib:node/${PLACE}`);
+    expect(nameOf(treeNode(child({ id: "applets:", label: "Applets" })))).toBeNull();
+    expect(linkTargetOf(`# a comment\r\ndatalib:node/${PLACE}\r\n`)).toBe(`datalib:node/${PLACE}`);
+    expect(linkTargetOf("datalib:group/slack")).toBe("datalib:group/slack");
+    expect(linkTargetOf("datalib:group/../x")).toBeNull();
+    expect(linkTargetOf("https://example.com")).toBeNull();
+    expect(linkTargetOf("datalib:contact/riker")).toBeNull();
+  });
+
+  it("adds Home's entries to a row's menu", () => {
+    const ids = (n: typeof home) => homeMenu(n).map((e) => homeActionOf(e.id));
+    expect(ids(home)).toEqual(["new-folder"]);
+    expect(ids(folder)).toEqual(["new-folder", "rename", "remove"]);
+    expect(ids(link)).toEqual(["rename", "remove"]);
+    expect(ids(source)).toEqual(["add-to-home"]);
+    expect(ids(treeNode(child({ id: "manage:", label: "Manage" })))).toEqual([]);
+    expect(homeActionOf("open")).toBeNull();
   });
 });

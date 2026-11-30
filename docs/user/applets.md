@@ -92,6 +92,7 @@ has the parameters.
 | `GET /places/{parent}?after=&limit=` | the places directly in a place, a page at a time; `source:<id>` for those at a source's top ([below](#places)) |
 | `GET /sources_with_places` | the sources that hold places, by id |
 | `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
+| `POST /library/folder`, `/link`, `/rename`, `/move`, `/remove` | change *Home*, your folders and the links in them ([below](#home)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
 | `GET /people/unfiled` | everyone who wrote and is on no contact, most first, as a typed table; `?not_real=true` adds the senders marked not real |
@@ -133,8 +134,9 @@ no](searching.md#when-the-search-says-no)).
 `GET /library/children` answers each level of the Library tree, every
 kind of node through the one route. `node` says which:
 
-- none: the top, Datalib's areas, always in this order: `sources:`
-  (*Sources*), `applets:` (*Applets*) and `manage:` (*Manage*);
+- none: the top, always in this order: `sources:` (*Sources*),
+  `applets:` (*Applets*), `home:` (*Home*, yours) and `manage:`
+  (*Manage*);
 - `sources:`: each source the config declares, in its order, as
   `source:<group id>`;
 - `source:<group id>`: the group's steps, in the config's order, as
@@ -153,7 +155,12 @@ kind of node through the one route. `node` says which:
 - `manage:indexes`: each group with no type that runs a step, such as
   the grid and search index, as `source:<group id>`;
 - `manage:applets`: every applet the config runs, by its id, as
-  `manage:applet:<applet id>`.
+  `manage:applet:<applet id>`;
+- `home:`: the folders and links directly under *Home*, folders first,
+  then links, each by name; a folder's uuid: what is in it, the same way;
+- a link's uuid: what lies under what it names, as if it were there: a
+  source's steps and places, a place's places. A link to a link holds
+  nothing.
 
 Every other node holds nothing: a step, a label, an applet, and
 `manage:sources`, `manage:packages` and `manage:config`. A label's
@@ -162,10 +169,34 @@ contacts are the contacts app's to list.
 The answer is `{"children": [ … ]}`, the whole level. Each child has the
 `id` to ask for to open it, its `label` and `has_children`; a place also
 its `kind` and, when it is a document, its `doc`; a label its
-`description`, how many contacts carry it; a group its `mark`. A step's
+`description`, how many contacts carry it; a group its `mark`; a folder
+or a link of *Home* `"home": true`, and a link its `target`, and
+`"gone": true` once the library no longer has what it names. A step's
 `label` is the function its id ends in (`render_markdown`); the app
 draws it as its chip, named as the Sources table names it. A `node` in
 any other shape is refused with a 400.
+
+### Home
+
+*Home* is the part of the tree that is yours: folders you make, and
+links in them to anything with a `datalib:` name. Nothing else is in it,
+and nothing in it appears or goes on its own. A link to a source that
+was removed from the config stays, marked `gone`, with the name it had,
+until you remove it. Each route takes a JSON body and makes one change;
+a change that cannot be made is a 400 saying why.
+
+| Route | Body | |
+| --- | --- | --- |
+| `POST /library/folder` | `{"parent": <folder uuid or null>, "name": "Away missions"}` | makes a folder; null is *Home* itself. Answers `{"uuid"}` |
+| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "#bridge"}` | puts a link in a folder. `target` is `datalib:group/<id>`, `datalib:step/<id>`, or a `doc`, `node` or `photo` name; `name` is what it shows once its target is gone. Answers `{"uuid"}` |
+| `POST /library/rename` | `{"uuid", "name"}` | renames a folder or a link |
+| `POST /library/move` | `{"uuid", "parent": …}` | moves a folder or a link into another folder, or to *Home*; never a folder into itself |
+| `POST /library/remove` | `{"uuid"}` | removes a link, or a folder and everything in it, never what a link names. Answers `{"removed": n}` |
+
+A folder or a link is named `datalib:node/<uuid>`, as a place is, by the
+uuid the route answered. *Home* is kept in
+`datalib_curated/datalib_home/home.doltlite_db`, each change one commit,
+and no reset or re-download touches it.
 
 ### Places
 

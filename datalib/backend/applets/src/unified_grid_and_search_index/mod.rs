@@ -17,6 +17,7 @@ use axum::{
 mod body_pieces;
 pub(crate) mod columns;
 mod grouping;
+mod home;
 mod library;
 mod local_embedder;
 mod map;
@@ -81,6 +82,9 @@ struct Index {
     /// The problem rows a person muted: this applet is the store's one
     /// writer (`problem_mutes/README.md`).
     mutes: mutes::Mutes,
+    /// The folders and links a person keeps under *Home*: this applet is
+    /// the store's one writer (`home/README.md`).
+    home: home::Home,
 }
 
 type GridSources = (Option<String>, Arc<Vec<String>>);
@@ -105,6 +109,7 @@ impl Index {
             grid_sources: Arc::default(),
             sql_slots: Arc::new(tokio::sync::Semaphore::new(sql::AT_ONCE)),
             mutes: mutes::Mutes::new(&root),
+            home: home::Home::new(&root),
             repo: Arc::new(repo),
             root,
         })
@@ -223,6 +228,11 @@ pub fn serve(port: u16) -> Result<()> {
             .route("/node/{uuid}", get(places::node_handler))
             .route("/sources_with_places", get(places::sources_handler))
             .route("/library/children", get(library::handler))
+            .route("/library/folder", post(home::folder))
+            .route("/library/link", post(home::link))
+            .route("/library/rename", post(home::rename))
+            .route("/library/move", post(home::move_to))
+            .route("/library/remove", post(home::remove))
             .route("/sql", post(sql::handler))
             .route("/sql/stores", get(sql::stores_handler))
             .route(

@@ -378,6 +378,19 @@ describe('vs-tree', () => {
     await page.close();
   });
 
+  test('a_row_drags_onto_a_folder', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountElement(undefined, undefined, true));
+    await openRow(page, 'Starfleet', 'Slack');
+    await row(page, 'Slack').dragTo(row(page, 'Personal'));
+    await waitFor(page, 'a drop on Personal', () => window.harness.drops.length > 0);
+    // A row the page refuses as a target takes nothing.
+    await row(page, 'Personal').dragTo(row(page, 'Slack'));
+    const drops = await page.evaluate(() => window.harness.drops);
+    assert.deepEqual(drops, [{ target: 'folder/personal', nodes: ['src/slack'], text: 'tng:src/slack' }]);
+    await page.close();
+  });
+
   test('view_state_round_trips', async () => {
     const { page } = await openHarness();
     await page.evaluate(() => window.harness.mountElement());

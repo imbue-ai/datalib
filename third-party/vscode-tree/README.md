@@ -68,6 +68,19 @@ carry the browser's `event` too (none for Enter), so a page can tell
 which part of a row was clicked. The element sizes itself to its box,
 so give it one.
 
+`refresh(node)` reads `node`'s children again, and every open level
+under it (no node: the whole tree); `expand(node)` opens one. Each takes
+the node object the tree was handed, not one like it.
+
+A page says what may be dragged and where it may land by setting
+`dragAndDrop` to `{ uri(node), over(target, nodes, event), drop(target,
+nodes, event) }`. `uri` is the text a dragged row carries, and a row it
+gives none for cannot be dragged; `over` answers `'move'`, `'copy'` or
+null for a drop on `target` (null below the last row), and `drop` does
+it. `nodes` are the rows dragged from this tree, or null for a drag from
+elsewhere, whose `event.dataTransfer` holds what it carries. Hovering
+over a closed row that takes the drop opens it.
+
 A page draws a row's label itself by setting `renderLabel`, a function
 `(node, el)` that fills `el`; the element empties `el` first. CSS for
 what it draws goes in `extraCss`, since a page's styles do not reach
@@ -167,6 +180,9 @@ test, then whatever in `src/vs-tree.js` leaned on it.
   row again.
 - `a_right_click_names_its_node` — a right-click fires `menu` with the
   node, at the pointer.
+- `a_row_drags_onto_a_folder` — a row dragged onto a row the page takes
+  drops on calls `drop` with both nodes and the text the row carries; a
+  row the page refuses takes nothing.
 - `view_state_round_trips` — the open nodes, the selection and the
   scroll position read from one mount come back on the next, which asks
   once for the top level and once for each open node.

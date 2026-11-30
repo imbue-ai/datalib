@@ -1,11 +1,12 @@
 //! `GET /library/children?node=…`: what lies directly under one node of
 //! the Library tree, whatever kind of node it is. The tree reads every
-//! level through this one route, so a folder a person makes
-//! (docs/dev/plans/library_tree.md §3) can later sit in any level beside
-//! what Datalib lists there.
+//! level through this one route.
 //!
 //! The nodes it answers for, by the `node` it is given:
-//! - none: the top, Datalib's areas: Sources, Applets, Manage;
+//! - none: the top, Datalib's areas: Sources, Applets, Home, Manage;
+//! - `home:`: the folders and links a person keeps directly under *Home*
+//!   (`home.rs`), and a folder's uuid, what is in it;
+//! - a link's uuid: what lies under what it names, as if it were there;
 //! - `sources:`: every source, in the config's order;
 //! - `source:<group id>`: the group's steps in the config's order, then
 //!   the places at its top;
@@ -21,13 +22,14 @@
 //! entries a pane shows (`manage:sources`, `manage:packages`,
 //! `manage:config`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use datalib_contacts::LabelCount;
+use datalib_home::{Entry, Target};
 use datalib_unified_grid_and_search_index::places::{Key, Parent, Place};
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};
@@ -50,6 +52,8 @@ pub enum Fixed {
     Sources,
     #[strum(serialize = "applets:")]
     Applets,
+    #[strum(serialize = "home:")]
+    Home,
     #[strum(serialize = "manage:")]
     Manage,
     #[strum(serialize = "contacts:")]
@@ -77,6 +81,7 @@ impl Fixed {
         match self {
             Fixed::Sources | Fixed::SourcesTable => "Sources",
             Fixed::Applets | Fixed::AllApplets => "Applets",
+            Fixed::Home => "Home",
             Fixed::Manage => "Manage",
             Fixed::Contacts => "Contacts",
             Fixed::Comparisons => "Comparisons",
@@ -95,6 +100,7 @@ impl Fixed {
             has_children,
             doc: None,
             mark: None,
+            ..Default::default()
         }
     }
 }
@@ -141,7 +147,7 @@ impl Node {
 }
 
 /// One child, as the tree draws it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Child {
     /// What to ask this route for to open it.
     pub id: String,
@@ -158,6 +164,15 @@ pub struct Child {
     /// A group's mark, by its icon name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
+    /// A folder or a link a person keeps under *Home*.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub home: bool,
+    /// What a link names; absent for everything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// A link whose target the library no longer has.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 /// A group as a level lists it: its id, the name the config gives it,
@@ -170,14 +185,58 @@ pub struct GroupEntry {
     pub has_children: bool,
 }
 
-/// The top: Datalib's areas, in the one order they always have. *Home*,
-/// the person's own, joins them with folders (§3 of the plan).
-pub fn top(sources: bool, applets: bool) -> Vec<Child> {
+/// The top: Datalib's areas, in the one order they always have. *Home*
+/// is the person's own; everything else is Datalib's.
+pub fn top(sources: bool, applets: bool, home: bool) -> Vec<Child> {
     vec![
         Fixed::Sources.child(sources),
         Fixed::Applets.child(applets),
+        Fixed::Home.child(home),
         Fixed::Manage.child(true),
     ]
+}
+
+/// What the library has of a link's target now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    /// There, and holding what the tree would list under it.
+    Opens,
+    /// There, holding nothing the tree lists: a step, a document, a
+    /// channel with no places in it.
+    Leaf,
+    Gone,
+}
+
+/// A level of *Home*, in the store's order (folders first, then links,
+/// each by name). A folder opens when it holds anything, a link when what
+/// it names does; `found` says that of each link's target.
+pub fn home_level(entries: &[Entry], found: impl Fn(&str) -> Found) -> Vec<Child> {
+    entries
+        .iter()
+        .map(|e| {
+            let found = e.target.as_deref().map(&found);
+            Child {
+                id: e.uuid.clone(),
+                label: e.name.clone(),
+                has_children: found.map_or(e.holds, |f| f == Found::Opens),
+                home: true,
+                target: e.target.clone(),
+                gone: found == Some(Found::Gone),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+/// The node of the tree a link's target is, for listing what is under
+/// it; `None` for a target that holds nothing here (a step, a document,
+/// a photo).
+pub fn target_node(t: &Target) -> Option<Node> {
+    match t {
+        Target::Group(id) => Some(Node::Group(id.clone())),
+        Target::Name(datalib_uri::Name::Node { id }) => Some(Node::Place(id.clone())),
+        Target::Step(_) | Target::Name(_) => None,
+    }
 }
 
 /// What *Manage* holds: the Sources table, the groups that are not
@@ -205,6 +264,7 @@ pub fn groups(entries: &[GroupEntry]) -> Vec<Child> {
             has_children: g.has_children,
             doc: None,
             mark: g.mark.clone(),
+            ..Default::default()
         })
         .collect()
 }
@@ -221,6 +281,7 @@ pub fn steps<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<Child> {
         has_children: false,
         doc: None,
         mark: None,
+        ..Default::default()
     })
     .collect()
 }
@@ -254,6 +315,7 @@ pub fn screens(running: &HashSet<&str>, labels: usize) -> Vec<Child> {
                 has_children,
                 doc: None,
                 mark: None,
+                ..Default::default()
             }
         })
         .collect()
@@ -269,6 +331,7 @@ pub fn all_applets<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<Child> {
         has_children: false,
         doc: None,
         mark: None,
+        ..Default::default()
     })
     .collect()
 }
@@ -285,6 +348,7 @@ pub fn labels(counts: &[LabelCount]) -> Vec<Child> {
             has_children: false,
             doc: None,
             mark: None,
+            ..Default::default()
         })
         .collect();
     out.sort_by(|a, b| by_name(&a.label, &b.label));
@@ -305,6 +369,7 @@ pub fn places(level: Vec<Place>) -> Vec<Child> {
                 has_children: p.places_below,
                 doc: p.markdown_uuid,
                 mark: None,
+                ..Default::default()
             };
             (p.sort_key, child)
         })
@@ -382,7 +447,8 @@ pub async fn handler(
             format!(
                 "{:?} names no node: ask for none (the top), one of {}, \
                  \"contacts:label:<label>\", \"source:<group id>\", \"step:<step id>\", \
-                 \"applet:<applet id>\", \"manage:applet:<applet id>\" or a place's uuid",
+                 \"applet:<applet id>\", \"manage:applet:<applet id>\", or the uuid of a \
+                 place or of a folder or link under Home",
                 p.node.unwrap_or_default(),
                 Fixed::VARIANTS
                     .iter()
@@ -392,45 +458,46 @@ pub async fn handler(
             ),
         )
     })?;
-    let failed = |e: anyhow::Error| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"));
     let config = Sources::read(&s.root);
+    let children = level_of(&s, &config, node, true)
+        .await
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
+    Ok(Json(Response { children }))
+}
+
+/// What lies directly under `node`. A link is followed to what it names
+/// when `follow`, and only then: a link to a link opens onto nothing.
+async fn level_of(
+    s: &Index,
+    config: &Sources,
+    node: Node,
+    follow: bool,
+) -> anyhow::Result<Vec<Child>> {
     let running: HashSet<&str> = config.applet_ids().collect();
-    let children = match node {
+    Ok(match node {
         Node::Top => top(
             config.source_ids().next().is_some(),
             !screens(&running, 0).is_empty(),
+            !s.home.children(None).await?.is_empty(),
         ),
-        Node::Fixed(Fixed::Sources) => group_level(&s, &config, config.source_ids())
-            .await
-            .map_err(failed)?,
+        Node::Fixed(Fixed::Sources) => group_level(s, config, config.source_ids()).await?,
         Node::Fixed(Fixed::Applets) => {
             let labels = if running.contains(CONTACTS_APPLET) {
-                label_counts(&s.root)
-                    .await
-                    .map_err(failed)?
-                    .map_or(0, |c| c.len())
+                label_counts(&s.root).await?.map_or(0, |c| c.len())
             } else {
                 0
             };
             screens(&running, labels)
         }
-        Node::Fixed(Fixed::Contacts) => labels(
-            &label_counts(&s.root)
-                .await
-                .map_err(failed)?
-                .unwrap_or_default(),
-        ),
+        Node::Fixed(Fixed::Home) => home_children(s, config, None).await?,
+        Node::Fixed(Fixed::Contacts) => labels(&label_counts(&s.root).await?.unwrap_or_default()),
         Node::Fixed(Fixed::Manage) => manage(
             config.comparison_ids().next().is_some(),
             config.index_ids().next().is_some(),
             !running.is_empty(),
         ),
-        Node::Fixed(Fixed::Comparisons) => group_level(&s, &config, config.comparison_ids())
-            .await
-            .map_err(failed)?,
-        Node::Fixed(Fixed::Indexes) => group_level(&s, &config, config.index_ids())
-            .await
-            .map_err(failed)?,
+        Node::Fixed(Fixed::Comparisons) => group_level(s, config, config.comparison_ids()).await?,
+        Node::Fixed(Fixed::Indexes) => group_level(s, config, config.index_ids()).await?,
         Node::Fixed(Fixed::AllApplets) => all_applets(config.applet_ids()),
         Node::Fixed(Fixed::SourcesTable | Fixed::Packages | Fixed::Config)
         | Node::Label(_)
@@ -439,16 +506,67 @@ pub async fn handler(
         | Node::ManagedApplet(_) => Vec::new(),
         Node::Group(id) => {
             let mut out = steps(config.steps_of(&id));
-            out.extend(places(
-                level(&s, &Parent::SourceTop(id.clone()))
-                    .await
-                    .map_err(failed)?,
-            ));
+            out.extend(places(level(s, &Parent::SourceTop(id.clone())).await?));
             out
         }
-        Node::Place(uuid) => places(level(&s, &Parent::Node(uuid)).await.map_err(failed)?),
+        Node::Place(uuid) => match s.home.entry(&uuid).await? {
+            Some(e) if e.is_folder() => home_children(s, config, Some(&uuid)).await?,
+            Some(link) => {
+                let named = link.target.as_deref().and_then(Target::parse);
+                match named.as_ref().and_then(target_node) {
+                    Some(node) if follow => Box::pin(level_of(s, config, node, false)).await?,
+                    _ => Vec::new(),
+                }
+            }
+            None => places(level(s, &Parent::Node(uuid)).await?),
+        },
+    })
+}
+
+/// What lies directly in a folder of *Home* (`None`: *Home* itself),
+/// each link saying whether what it names is gone.
+async fn home_children(
+    s: &Index,
+    config: &Sources,
+    parent: Option<&str>,
+) -> anyhow::Result<Vec<Child>> {
+    let entries = s.home.children(parent).await?;
+    let mut found = HashMap::new();
+    for target in entries.iter().filter_map(|e| e.target.as_deref()) {
+        found.insert(target, find(s, config, target).await?);
+    }
+    Ok(home_level(&entries, |t| found[t]))
+}
+
+/// What the library has of `target`: a group or a step while the config
+/// names it, a node the index holds or a folder or link of *Home*, a
+/// document whose node the index holds. A photo is never called gone.
+async fn find(s: &Index, config: &Sources, target: &str) -> anyhow::Result<Found> {
+    let there = |yes: bool, opens: bool| match (yes, opens) {
+        (false, _) => Found::Gone,
+        (true, true) => Found::Opens,
+        (true, false) => Found::Leaf,
     };
-    Ok(Json(Response { children }))
+    let (node, is_doc) = match Target::parse(target) {
+        None => return Ok(Found::Gone),
+        Some(Target::Group(id)) => return Ok(there(config.has_group(&id), true)),
+        Some(Target::Step(id)) => return Ok(there(config.has_step(&id), false)),
+        Some(Target::Name(datalib_uri::Name::Photo { .. })) => return Ok(Found::Leaf),
+        Some(Target::Name(datalib_uri::Name::Node { id })) => (id, false),
+        Some(Target::Name(datalib_uri::Name::Doc { page, .. })) => (page, true),
+    };
+    if let Some(e) = s.home.entry(&node).await? {
+        return Ok(there(true, !is_doc && e.is_folder() && e.holds));
+    }
+    let indexed = s
+        .repo
+        .node(&node)
+        .await
+        .map_err(|e| anyhow::anyhow!("look up the node {node}: {e}"))?;
+    Ok(match indexed {
+        None => Found::Gone,
+        Some(n) => there(true, !is_doc && n.places_below),
+    })
 }
 
 /// A level of the groups `ids` names, each opening when it runs a step
@@ -547,16 +665,16 @@ mod tests {
         level.iter().map(|c| c.id.as_str()).collect()
     }
 
-    /// The top is Datalib's three areas whatever the config holds, each
-    /// opening only on something; Manage always opens.
+    /// The top is Datalib's areas and *Home* whatever the config holds,
+    /// each opening only on something; Manage always opens.
     #[test]
     fn the_top_is_datalibs_areas_in_one_order() {
-        let got = top(true, false);
-        assert_eq!(ids(&got), ["sources:", "applets:", "manage:"]);
+        let got = top(true, false, false);
+        assert_eq!(ids(&got), ["sources:", "applets:", "home:", "manage:"]);
         let labels: Vec<&str> = got.iter().map(|c| c.label.as_str()).collect();
-        assert_eq!(labels, ["Sources", "Applets", "Manage"]);
+        assert_eq!(labels, ["Sources", "Applets", "Home", "Manage"]);
         let opens: Vec<bool> = got.iter().map(|c| c.has_children).collect();
-        assert_eq!(opens, [true, false, true]);
+        assert_eq!(opens, [true, false, false, true]);
         assert_eq!(
             ids(&manage(false, true, true)),
             [
@@ -678,5 +796,41 @@ mod tests {
                 "Away keyed"
             ]
         );
+    }
+
+    /// A folder of *Home* opens when it holds anything; a link opens when
+    /// what it names can hold anything and is still there; a gone link is
+    /// marked and keeps its name.
+    #[test]
+    fn home_lists_folders_and_links_as_the_store_orders_them() {
+        let entry = |uuid: &str, name: &str, target: Option<&str>, holds: bool| Entry {
+            uuid: uuid.into(),
+            parent_uuid: None,
+            name: name.into(),
+            target: target.map(str::to_string),
+            holds,
+        };
+        let node = format!("datalib:node/{PLACE}");
+        let entries = [
+            entry("f", "Work", None, true),
+            entry("e", "Empty", None, false),
+            entry("s", "Slack", Some("datalib:group/slack"), false),
+            entry("b", "#bridge", Some(&node), false),
+            entry("d", "Mail", Some("datalib:group/tng_email"), false),
+            entry("x", "Download", Some("datalib:step/slack/ingest"), false),
+        ];
+        let got = home_level(&entries, |t| match t {
+            "datalib:group/tng_email" => Found::Gone,
+            "datalib:step/slack/ingest" => Found::Leaf,
+            _ => Found::Opens,
+        });
+        assert_eq!(ids(&got), ["f", "e", "s", "b", "d", "x"]);
+        let opens: Vec<bool> = got.iter().map(|c| c.has_children).collect();
+        assert_eq!(opens, [true, false, true, true, false, false]);
+        let gone: Vec<bool> = got.iter().map(|c| c.gone).collect();
+        assert_eq!(gone, [false, false, false, false, true, false]);
+        assert!(got.iter().all(|c| c.home));
+        assert_eq!(got[3].target.as_deref(), Some(node.as_str()));
+        assert_eq!(got[4].label, "Mail");
     }
 }
