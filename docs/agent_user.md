@@ -297,7 +297,8 @@ sqlite3 <data_root>/system/supervisor.sqlite \
 ```
 
 `state` is `running`, `waiting` (for what kind of thing: `waiting_for`,
-one of `upstream`, `reader`, `lock`, `disk_space`, `config`; for which:
+one of `upstream`, `reader`, `lock`, `disk_space`, `config`,
+`prepare`, `upgrade`; for which:
 `state_detail`), `off`,
 `blocked`, `failed`, or at rest (`idle`, `stale`, `fresh`); `requests` is
 the open requests it is being run for, a JSON list of their ids. Each request and each step turned
