@@ -1075,7 +1075,7 @@ expression: store_as_jsonl(&snapshot)
 {"kind": "Table", "members_sha": "blake3:3b9da6684602831e", "report": "tng_contacts storage", "rows": 12}
 {"kind": "Source Size", "members_sha": "blake3:19da8b5b1a930600", "report": "tng_email storage", "rows": 1}
 {"kind": "Store", "members_sha": "blake3:6502a3e1ac727400", "report": "tng_email storage", "rows": 2}
-{"kind": "Table", "members_sha": "blake3:a44d4cd9ac8d6ca9", "report": "tng_email storage", "rows": 13}
+{"kind": "Table", "members_sha": "blake3:753562815e34837b", "report": "tng_email storage", "rows": 15}
 {"kind": "Source Size", "members_sha": "blake3:6b67ac63653a2fca", "report": "tng_pdfs storage", "rows": 1}
 {"kind": "Store", "members_sha": "blake3:4b43443f02ae64e9", "report": "tng_pdfs storage", "rows": 1}
 {"kind": "Table", "members_sha": "blake3:d957b66bb5b2f9fd", "report": "tng_pdfs storage", "rows": 3}
