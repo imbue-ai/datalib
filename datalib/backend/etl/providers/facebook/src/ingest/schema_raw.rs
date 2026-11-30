@@ -5,6 +5,7 @@
 //! except Messenger's, whose conversations all land in two tables
 //! (`messenger.rs`).
 
+use datalib_etl::blob_cas::Edge;
 use datalib_etl_macros::CasEdgeRow;
 use datalib_store_meta::Migration;
 use uuid::Uuid;
@@ -83,6 +84,10 @@ pub fn ns_id(recipe: &str) -> String {
         .as_hyphenated()
         .to_string()
 }
+
+/// The CAS edge tables whose keys this download's blob store resolves
+/// (`datalib_etl::blob_cas::sync_refs`).
+pub const EDGES: &[Edge] = &[Edge::of::<MediaBlobRow>()];
 
 #[cfg(test)]
 mod tests {

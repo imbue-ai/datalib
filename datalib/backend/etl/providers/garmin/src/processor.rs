@@ -67,19 +67,26 @@ impl DataProcessor for GarminIngest {
         api.until = until.map(ymd);
         let db = ingest::RawDb::open(&ingest::db_path_for(&self.raw_path)).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
-        ctx.run_store(pool, Some(cas_pool), |sealer| async {
-            let s = ingest::fetch(ingest::FetchOptions {
-                db,
-                latchkey: self.latchkey.clone(),
-                api,
-                today,
-                progress: ctx.progress.clone(),
-                control: ctx.control.clone(),
-                sealer: Some(sealer),
-            })
-            .await?;
-            Ok(s.line())
-        })
+        ctx.run_store(
+            pool,
+            Some(datalib_etl::blob_cas::CasPool {
+                pool: cas_pool,
+                edges: &[],
+            }),
+            |sealer| async {
+                let s = ingest::fetch(ingest::FetchOptions {
+                    db,
+                    latchkey: self.latchkey.clone(),
+                    api,
+                    today,
+                    progress: ctx.progress.clone(),
+                    control: ctx.control.clone(),
+                    sealer: Some(sealer),
+                })
+                .await?;
+                Ok(s.line())
+            },
+        )
         .await
     }
 }

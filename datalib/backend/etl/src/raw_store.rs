@@ -46,6 +46,8 @@ struct SealState {
     /// closes it: it is plain SQLite, and each `put_many` commits itself
     /// before the edge rows naming its blobs are written.
     cas_pool: Option<SqlitePool>,
+    /// The edge tables whose keys each seal fills in `cas_pool`'s `refs`.
+    edges: &'static [crate::blob_cas::Edge],
     checkpointer: std::sync::Mutex<crate::checkpointer::Checkpointer>,
     /// Where a seal's commit is reported. `Progress` is the channel that
     /// already crosses from `etl` out to whatever is driving the step, so
@@ -227,18 +229,23 @@ impl<'a> Batch<'a> {
 }
 
 impl RawStoreSession {
-    /// `cas_pool` is the source's sibling blob CAS, when it keeps one,
-    /// which the session closes with the entities.
+    /// `cas` is the source's sibling blob CAS, when it keeps one, which the
+    /// session closes with the entities.
     pub(crate) async fn open(
         pool: SqlitePool,
-        cas_pool: Option<SqlitePool>,
+        cas: Option<crate::blob_cas::CasPool>,
         ctx: &RunCtx<'_>,
     ) -> Self {
+        let (cas_pool, edges) = match cas {
+            Some(c) => (Some(c.pool), c.edges),
+            None => (None, &[][..]),
+        };
         Self {
             state: Arc::new(SealState {
                 pool,
                 source_id: ctx.name.to_string(),
                 cas_pool,
+                edges,
                 checkpointer: std::sync::Mutex::new(crate::checkpointer::Checkpointer::new(
                     ctx.checkpoint_cadence(),
                 )),
@@ -312,9 +319,13 @@ impl RawStoreSession {
 impl SealState {
     async fn commit_final(&self, summary: String) -> Result<String> {
         let msg = format!("download {}: {summary}", self.source_id);
+        let from = crate::doltlite_raw::head_commit(&self.pool).await?;
         let hash = crate::doltlite_raw::commit_run(&self.pool, &msg)
             .await
             .with_context(|| format!("commit {}'s entity store", self.source_id))?;
+        if let Some(to) = &hash {
+            self.sync_refs(from.as_deref(), to).await?;
+        }
         Ok(match hash {
             Some(h) => format!("{summary} commit={h}"),
             None => summary,
@@ -367,11 +378,13 @@ impl SealState {
         }
         let msg = format!("checkpoint {}: entities", self.source_id);
         let before = crate::doltlite_raw::content_commit(&self.pool).await?;
+        let from = crate::doltlite_raw::head_commit(&self.pool).await?;
         let sealed = crate::doltlite_raw::commit_run(&self.pool, &msg).await?;
         // `None` means there was nothing dirty after all.
-        if sealed.is_none() {
+        let Some(to) = sealed else {
             return Ok(());
-        }
+        };
+        self.sync_refs(from.as_deref(), &to).await?;
         self.publish_problem_counts().await;
         record_seal();
         // A seal of the sync's own bookkeeping moves no version, so no
@@ -380,6 +393,25 @@ impl SealState {
         if let Some(version) = version.filter(|v| Some(v) != before.as_ref()) {
             self.progress.checkpoint_rows(&version, rows);
         }
+        Ok(())
+    }
+
+    /// The keys of the edges a commit from `from` to `to` changed, so a
+    /// document naming one finds its bytes as soon as a reader sees the
+    /// edge. A store's first commit has nothing to diff from. A seal whose
+    /// keys did not land is healed by the next `--prepare`, which reads
+    /// every edge.
+    async fn sync_refs(&self, from: Option<&str>, to: &str) -> Result<()> {
+        let Some(cas) = &self.cas_pool else {
+            return Ok(());
+        };
+        let since = match from {
+            Some(from) => crate::blob_cas::Since::Between { from, to },
+            None => crate::blob_cas::Since::Everything,
+        };
+        crate::blob_cas::sync_refs(&self.pool, cas, self.edges, since)
+            .await
+            .with_context(|| format!("fill {}'s keys", self.source_id))?;
         Ok(())
     }
 
@@ -457,6 +489,7 @@ mod tests {
             pool,
             source_id: "t".into(),
             cas_pool: cas,
+            edges: &[],
             checkpointer: std::sync::Mutex::new(crate::checkpointer::Checkpointer::new(cadence)),
             progress: p,
             stop: crate::stop::StopFlag::default(),
@@ -663,6 +696,50 @@ mod tests {
             announced,
             vec![head.commit().to_string()],
             "the announced version must be the new HEAD"
+        );
+    }
+
+    /// A document names a key before its bytes land; the seal that
+    /// publishes the edge holding them is what makes the key answer.
+    #[tokio::test]
+    async fn a_seal_fills_the_keys_of_what_it_publishes() {
+        const EDGES: &[crate::blob_cas::Edge] = &[crate::blob_cas::Edge {
+            table: "file_edges",
+            ref_column: "file_id",
+        }];
+        let dir = tempfile::tempdir().unwrap();
+        let entities = crate::doltlite_raw::open(
+            &dir.path().join("entities.doltlite_db"),
+            &[
+                "CREATE TABLE IF NOT EXISTS file_edges \
+               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL)",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_file_id ON file_edges(file_id, blake3)",
+            ],
+        )
+        .await
+        .unwrap();
+        let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
+        let cas = crate::blob_cas::BlobCas::open(&cas_path).await.unwrap();
+        let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
+        test_sql!("INSERT INTO file_edges VALUES ('m1#F1', 'm1', 'F1', ?)")
+            .query()
+            .bind(&tea)
+            .execute(&entities)
+            .await
+            .unwrap();
+        let read = || datalib_blob_store::read_ref(&cas_path, "file_edges", "F1", None);
+        assert_eq!(read().await.unwrap(), None, "not before the seal");
+
+        let mut sealing = state(
+            entities.clone(),
+            Some(cas.pool().clone()),
+            crate::progress::Progress::noop(),
+        );
+        sealing.edges = EDGES;
+        sealing.seal().await.unwrap();
+        assert_eq!(
+            read().await.unwrap().map(|s| s.bytes),
+            Some(b"tea".to_vec())
         );
     }
 

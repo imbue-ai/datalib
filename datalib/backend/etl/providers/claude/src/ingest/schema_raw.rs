@@ -7,7 +7,7 @@
 //! the version its conversation is held at. No table carries a stamp of
 //! its own.
 
-use datalib_etl::blob_cas::CasEdgeRow as _;
+use datalib_etl::blob_cas::{CasEdgeRow as _, Edge};
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_sql::{sql, sql_id, Sql};
@@ -330,3 +330,7 @@ pub fn full_ddl() -> Vec<String> {
     }
     out
 }
+
+/// The CAS edge tables whose keys this download's blob store resolves
+/// (`datalib_etl::blob_cas::sync_refs`).
+pub const EDGES: &[Edge] = &[Edge::of::<ConversationAttachmentRow>()];

@@ -74,19 +74,27 @@ impl DataProcessor for WhatsappIngest {
         let db_path = datalib_etl::doltlite_raw::db_path_for(&self.raw_path);
         let db = ingest::RawDb::open(&db_path).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
-        ctx.run_store(pool, Some(cas_pool), |_| async {
-            let cache = FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?;
-            let summary = ingest::fetch(
-                &self.sync.path(),
-                &root_key,
-                &db,
-                &cache,
-                &self.knobs,
-                ctx.progress,
-            )
-            .await?;
-            Ok(summary.summary())
-        })
+        ctx.run_store(
+            pool,
+            Some(datalib_etl::blob_cas::CasPool {
+                pool: cas_pool,
+                edges: &[],
+            }),
+            |_| async {
+                let cache =
+                    FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?;
+                let summary = ingest::fetch(
+                    &self.sync.path(),
+                    &root_key,
+                    &db,
+                    &cache,
+                    &self.knobs,
+                    ctx.progress,
+                )
+                .await?;
+                Ok(summary.summary())
+            },
+        )
         .await
     }
 }

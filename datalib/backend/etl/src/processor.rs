@@ -124,20 +124,20 @@ impl<'a> RunCtx<'a> {
 
     /// Run a download against its doltlite store: `body` gets the
     /// [`Sealer`](crate::raw_store::Sealer) for its own batch boundaries
-    /// and returns the run's summary. The store, and `cas_pool` when the
+    /// and returns the run's summary. The store, and the blob CAS when the
     /// source keeps a blob CAS, are committed and closed on `Ok` and
     /// closed uncommitted on `Err`; see
     /// [`RawStoreSession::run`](crate::raw_store::RawStoreSession::run).
     pub async fn run_store<Fut>(
         &self,
         pool: sqlx::sqlite::SqlitePool,
-        cas_pool: Option<sqlx::sqlite::SqlitePool>,
+        cas: Option<crate::blob_cas::CasPool>,
         body: impl FnOnce(crate::raw_store::Sealer) -> Fut,
     ) -> Result<String>
     where
         Fut: std::future::Future<Output = Result<String>>,
     {
-        crate::raw_store::RawStoreSession::open(pool, cas_pool, self)
+        crate::raw_store::RawStoreSession::open(pool, cas, self)
             .await
             .run(body)
             .await

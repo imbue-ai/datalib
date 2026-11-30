@@ -7,8 +7,13 @@ the `record` scope and **Fetch this file** for Slack and Discord
 and email's remote images fetched into its own blob store (#2159).
 Open under the first design: Notion's remote images (#2162). §"The
 design" is the revision; §"What the first design built, and what
-becomes of it" says what of #2150, #2159 and #2162 it replaces. Nothing
-of the revision is built yet.*
+becomes of it" says what of #2150, #2159 and #2162 it replaces. Phase
+A's first half is built: `refs` in every blob store, filled from the
+CAS edges at each seal (the edges that seal changed) and at
+`--prepare` (all of them, a page at a time), and `GET …/ref/<edge
+table>/<ref>`. No render writes a key yet. Beeper, Garmin, WhatsApp and
+contacts keep their bytes outside a `CasEdgeRow` table and name no
+edges yet; they come with phase B.*
 
 ## The problem
 

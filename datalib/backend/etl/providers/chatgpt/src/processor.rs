@@ -15,7 +15,17 @@ use crate::ingest;
 
 pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
     let db = ingest::RawDb::open(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
+    // The keys of what an older build stored, so a document naming one
+    // finds its bytes.
+    let synced = datalib_etl::blob_cas::sync_refs(
+        db.pool(),
+        db.cas().pool(),
+        ingest::schema_raw::EDGES,
+        datalib_etl::blob_cas::Since::Everything,
+    )
+    .await;
     db.close().await;
+    synced?;
     Ok(())
 }
 
@@ -94,41 +104,51 @@ impl DataProcessor for ChatgptIngest {
             )?),
             None => None,
         };
-        ctx.run_store(pool, Some(cas_pool), |sealer| async {
-            let s = ingest::fetch(ingest::FetchOptions {
-                db,
-                latchkey: self.latchkey.clone(),
-                max_listing_pages: self.sync.max_listing_pages.map(|v| v as usize),
-                max_conversations_per_run: self.sync.max_conversations_per_run.map(|v| v as usize),
-                refetch_newest_conversations: self
-                    .sync
-                    .refetch_newest_conversations
-                    .map(|v| v as usize),
-                wait_between_requests: self.sync.wait_between_requests(),
-                since,
-                conv_uuids: self.sync.conv_uuids.clone(),
-                now: Some(ctx.now.to_string()),
-                export: self.export.clone(),
-                when_deleted_upstream: self.when_deleted_upstream,
-                progress: ctx.progress.clone(),
-                control: ctx.control.clone(),
-                sealer: Some(sealer),
-            })
-            .await?;
-            Ok(format!(
-                "fetched={} skipped={} out_of_scope={} errors={} listing={} pruned={} \
+        ctx.run_store(
+            pool,
+            Some(datalib_etl::blob_cas::CasPool {
+                pool: cas_pool,
+                edges: crate::ingest::schema_raw::EDGES,
+            }),
+            |sealer| async {
+                let s = ingest::fetch(ingest::FetchOptions {
+                    db,
+                    latchkey: self.latchkey.clone(),
+                    max_listing_pages: self.sync.max_listing_pages.map(|v| v as usize),
+                    max_conversations_per_run: self
+                        .sync
+                        .max_conversations_per_run
+                        .map(|v| v as usize),
+                    refetch_newest_conversations: self
+                        .sync
+                        .refetch_newest_conversations
+                        .map(|v| v as usize),
+                    wait_between_requests: self.sync.wait_between_requests(),
+                    since,
+                    conv_uuids: self.sync.conv_uuids.clone(),
+                    now: Some(ctx.now.to_string()),
+                    export: self.export.clone(),
+                    when_deleted_upstream: self.when_deleted_upstream,
+                    progress: ctx.progress.clone(),
+                    control: ctx.control.clone(),
+                    sealer: Some(sealer),
+                })
+                .await?;
+                Ok(format!(
+                    "fetched={} skipped={} out_of_scope={} errors={} listing={} pruned={} \
                  kept_deleted_upstream={} blobs_from_export={} requests={}",
-                s.fetched,
-                s.skipped,
-                s.out_of_scope,
-                s.errors,
-                s.listing,
-                s.pruned,
-                s.kept_deleted_upstream,
-                s.blobs_from_export,
-                s.requests,
-            ))
-        })
+                    s.fetched,
+                    s.skipped,
+                    s.out_of_scope,
+                    s.errors,
+                    s.listing,
+                    s.pruned,
+                    s.kept_deleted_upstream,
+                    s.blobs_from_export,
+                    s.requests,
+                ))
+            },
+        )
         .await
     }
 }
@@ -160,22 +180,29 @@ impl DataProcessor for ChatgptExportIngest {
         let entity_db = ingest::db_path_for(&self.raw_path);
         let db = ingest::RawDb::open(&entity_db).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
-        ctx.run_store(pool, Some(cas_pool), |_| async {
-            let s = ingest::export::ingest(ingest::export::IngestOptions {
-                db,
-                input_path: self.input_path.clone(),
-                reading: self.reading,
-                when_deleted_upstream: self.when_deleted_upstream,
-                cache: FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?,
-                now: ctx.now.to_string(),
-                progress: ctx.progress.clone(),
-                control: ctx.control.clone(),
-            })
-            .await?;
-            if s.export_unchanged {
-                return Ok("export unchanged since it was last read".to_string());
-            }
-            Ok(format!(
+        ctx.run_store(
+            pool,
+            Some(datalib_etl::blob_cas::CasPool {
+                pool: cas_pool,
+                edges: crate::ingest::schema_raw::EDGES,
+            }),
+            |_| async {
+                let s = ingest::export::ingest(ingest::export::IngestOptions {
+                    db,
+                    input_path: self.input_path.clone(),
+                    reading: self.reading,
+                    when_deleted_upstream: self.when_deleted_upstream,
+                    cache: FingerprintCache::open(&fingerprint_cache::default_cache_path()?)
+                        .await?,
+                    now: ctx.now.to_string(),
+                    progress: ctx.progress.clone(),
+                    control: ctx.control.clone(),
+                })
+                .await?;
+                if s.export_unchanged {
+                    return Ok("export unchanged since it was last read".to_string());
+                }
+                Ok(format!(
                 "conversations={} unchanged={} pruned={} kept_deleted_upstream={} new_blobs={} \
                  skipped_blobs={} not_in_export={}",
                 s.conversations,
@@ -186,7 +213,8 @@ impl DataProcessor for ChatgptExportIngest {
                 s.skipped_blobs,
                 s.not_in_export,
             ))
-        })
+            },
+        )
         .await
     }
 }

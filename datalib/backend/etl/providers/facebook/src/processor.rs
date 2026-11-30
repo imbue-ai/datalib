@@ -13,7 +13,22 @@ use crate::ingest;
 
 pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
     let db = ingest::RawDb::open(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
+    // The keys of what an older build stored, so a document naming one
+    // finds its bytes.
+    let synced = match db.cas() {
+        Some(cas) => {
+            datalib_etl::blob_cas::sync_refs(
+                db.pool(),
+                cas.pool(),
+                ingest::schema_raw::EDGES,
+                datalib_etl::blob_cas::Since::Everything,
+            )
+            .await
+        }
+        None => Ok(0),
+    };
     db.close().await;
+    synced?;
     Ok(())
 }
 
@@ -51,27 +66,34 @@ impl DataProcessor for FacebookIngest {
         let entity_db = ingest::db_path_for(&self.raw_path);
         let db = ingest::RawDb::open(&entity_db).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().map(|cas| cas.pool().clone()));
-        ctx.run_store(pool, cas_pool, |_| async {
-            let s = ingest::fetch(ingest::FetchOptions {
-                db,
-                input_path: self.input_path.clone(),
-                progress: ctx.progress.clone(),
-                control: ctx.control.clone(),
-            })
-            .await?;
-            Ok(format!(
-                "files={} rows={} removed={} parse_errors={} media_stored={} media_known={} \
+        ctx.run_store(
+            pool,
+            cas_pool.map(|pool| datalib_etl::blob_cas::CasPool {
+                pool,
+                edges: crate::ingest::schema_raw::EDGES,
+            }),
+            |_| async {
+                let s = ingest::fetch(ingest::FetchOptions {
+                    db,
+                    input_path: self.input_path.clone(),
+                    progress: ctx.progress.clone(),
+                    control: ctx.control.clone(),
+                })
+                .await?;
+                Ok(format!(
+                    "files={} rows={} removed={} parse_errors={} media_stored={} media_known={} \
                  media_missing={} media_edges_removed={}",
-                s.files,
-                s.rows,
-                s.removed,
-                s.parse_errors,
-                s.media_stored,
-                s.media_known,
-                s.media_missing,
-                s.media_edges_removed,
-            ))
-        })
+                    s.files,
+                    s.rows,
+                    s.removed,
+                    s.parse_errors,
+                    s.media_stored,
+                    s.media_known,
+                    s.media_missing,
+                    s.media_edges_removed,
+                ))
+            },
+        )
         .await
     }
 }
