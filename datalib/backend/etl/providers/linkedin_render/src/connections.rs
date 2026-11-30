@@ -155,7 +155,7 @@ fn to_contact(source_id: &str, p: &Value) -> ContactDoc {
 /// LinkedIn's `Connected On` is a bare `DD Mon YYYY` date (e.g.
 /// `16 Jun 2026`) — no time, no zone. The grid's `created_at` must be RFC
 /// 3339 with an explicit offset (the load step derives the sortable
-/// `created_at_utc` column from it via `split_record_stamp`), so we fabricate
+/// `created_at_utc` column from it via `record_stamp_utc`), so we fabricate
 /// midnight UTC for that day. The fabrication is deliberate and mirrors
 /// `datalib_time::parse_yyyy_mm_dd_assumed_utc`'s policy for
 /// date-only inputs: the day stays correct for sorting and the invented
@@ -289,14 +289,13 @@ mod tests {
     fn connected_on_normalizes_to_offset_bearing_midnight_utc() {
         // A bare `DD Mon YYYY` date must become a valid
         // offset-bearing created_at, and the result must round-trip through
-        // the same `split_record_stamp` the load step uses to build the
+        // the same `record_stamp_utc` the load step uses to build the
         // sortable `created_at_utc` column.
         let ts = connected_on_to_stamp("26 Oct 2020").unwrap();
         assert_eq!(ts, "2020-10-26T00:00:00+00:00");
-        let (utc, offset) = datalib_time::split_record_stamp(&ts)
+        let utc = datalib_time::record_stamp_utc(&ts)
             .expect("normalized created_at is parseable by the load step");
         assert_eq!(utc, "2020-10-26T00:00:00.000000Z");
-        assert_eq!(offset, "+00:00");
 
         // Empty / unparseable → no fabricated day.
         assert_eq!(connected_on_to_stamp(""), None);

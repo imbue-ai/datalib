@@ -580,9 +580,9 @@ pub fn coerce_record_stamp(s: &str) -> Option<String> {
 /// The instant a stored record stamp (`grid_rows.created_at`, as the
 /// source wrote it) reads back as from `created_at_utc`, in epoch
 /// millis: the value an entity id's stamp must carry to equal the
-/// row's. `None` for anything [`split_record_stamp`] would not split.
+/// row's. `None` for anything [`record_stamp_utc`] would not read.
 pub fn record_stamp_ms(s: &str) -> Option<i64> {
-    let (utc, _) = split_record_stamp(s)?;
+    let utc = record_stamp_utc(s)?;
     parse_strict(&utc).ok().map(|t| t.to_unix_millis())
 }
 
@@ -595,9 +595,11 @@ pub fn written_offset_secs(s: &str) -> Option<i32> {
     parse_strict(s.trim()).ok()?.known_offset_secs()
 }
 
-pub fn split_record_stamp(s: &str) -> Option<(String, String)> {
-    let t = parse_strict(s).ok()?;
-    Some((utc_micros(&t), rfc3339::offset_text(t.clock.offset())))
+/// A record stamp's instant as `created_at_utc` spells it (see
+/// [`utc_micros`]). The clock the source wrote it on is not split out: it
+/// stays in the stamp, where a `Z` says the clock is unknown.
+pub fn record_stamp_utc(s: &str) -> Option<String> {
+    parse_strict(s).ok().map(|t| utc_micros(&t))
 }
 
 /// Render an offsetted instant in the canonical `created_at_utc` form:
@@ -605,8 +607,7 @@ pub fn split_record_stamp(s: &str) -> Option<(String, String)> {
 /// `+00:00`) states the intent — *this column is UTC* — instead of a
 /// local zone that merely happens to sit at zero offset. The single
 /// spelling is also what keeps the column lexically sortable; the
-/// original local offset is preserved separately in `created_offset` (see
-/// [`split_record_stamp`]).
+/// original local offset stays in the stamp the column is derived from.
 fn utc_micros(t: &IsoOffsetTimestamp) -> String {
     rfc3339::write(t.at, Offset::UTC, Precision::Micros, rfc3339::Utc::Zulu)
 }
@@ -924,7 +925,7 @@ mod tests {
         let past = DateTime::parse_from_rfc3339("9999-12-31T23:59:59Z").unwrap();
         assert!(IsoOffsetTimestamp::try_from(past).is_err());
         assert!(parse_strict("9999-12-31T23:59:59Z").is_err());
-        assert_eq!(split_record_stamp("9999-12-31T23:59:59Z"), None);
+        assert_eq!(record_stamp_utc("9999-12-31T23:59:59Z"), None);
     }
 
     /// A Unix stamp names no clock, and `+00:00` claimed UTC was its
@@ -1081,42 +1082,31 @@ mod tests {
     }
 
     #[test]
-    fn split_record_stamp_normalizes_utc_and_keeps_offset() {
-        // Local-offset input: UTC column shifts by the offset and is
-        // spelled with `Z`; the offset column preserves the original zone.
-        let (utc, off) = split_record_stamp("2026-06-10T14:23:00-07:00").unwrap();
-        assert_eq!(utc, "2026-06-10T21:23:00.000000Z");
-        assert_eq!(off, "-07:00");
-
-        // Already-UTC input (explicit +00:00): UTC column uses `Z`, but
-        // the offset column keeps the input's literal `+00:00`.
-        let (utc, off) = split_record_stamp("2026-06-10T21:23:00+00:00").unwrap();
-        assert_eq!(utc, "2026-06-10T21:23:00.000000Z");
-        assert_eq!(off, "+00:00");
-
-        // Bare `Z` input is tolerated; offset column reports `+00:00`.
-        let (utc, off) = split_record_stamp("2026-06-10T21:23:00Z").unwrap();
-        assert_eq!(utc, "2026-06-10T21:23:00.000000Z");
-        assert_eq!(off, "+00:00");
-
-        // Half-hour offset round-trips.
-        let (_utc, off) = split_record_stamp("2026-06-10T21:23:00+05:30").unwrap();
-        assert_eq!(off, "+05:30");
-
-        // Far-future (24th-century TNG-era) dates parse and render fine —
-        // chrono supports 4-digit years through 9999, so the fixture
-        // corpus's stardate-era timestamps are well within range.
-        let (utc, off) = split_record_stamp("2369-04-15T14:00:00-07:00").unwrap();
-        assert_eq!(utc, "2369-04-15T21:00:00.000000Z");
-        assert_eq!(off, "-07:00");
-
-        // Empty / unparseable → None, so the caller leaves columns NULL.
-        assert!(split_record_stamp("").is_none());
-        assert!(split_record_stamp("2026-06-10T21:23:00").is_none());
+    fn a_record_stamp_reads_as_its_instant_in_utc() {
+        assert_eq!(
+            record_stamp_utc("2026-06-10T14:23:00-07:00").as_deref(),
+            Some("2026-06-10T21:23:00.000000Z")
+        );
+        assert_eq!(
+            record_stamp_utc("2026-06-10T21:23:00+00:00").as_deref(),
+            Some("2026-06-10T21:23:00.000000Z")
+        );
+        assert_eq!(
+            record_stamp_utc("2026-06-10T21:23:00Z").as_deref(),
+            Some("2026-06-10T21:23:00.000000Z")
+        );
+        // Far-future (24th-century TNG-era) dates read fine.
+        assert_eq!(
+            record_stamp_utc("2369-04-15T14:00:00-07:00").as_deref(),
+            Some("2369-04-15T21:00:00.000000Z")
+        );
+        // Empty / unparseable → None, so the caller leaves the column NULL.
+        assert!(record_stamp_utc("").is_none());
+        assert!(record_stamp_utc("2026-06-10T21:23:00").is_none());
     }
 
     #[test]
-    fn split_record_stamp_utc_column_sorts_chronologically() {
+    fn a_record_stamps_utc_sorts_chronologically() {
         // Two instants whose raw `created_at` strings sort the *opposite* way
         // from true chronological order, because the offsets differ:
         //   a = 2026-01-01T23:00:00+00:00  → 23:00 UTC (the later instant)
@@ -1125,8 +1115,8 @@ mod tests {
         // four hours before a. The UTC column must put b first.
         let a = "2026-01-01T23:00:00+00:00";
         let b = "2026-01-02T00:00:00+05:00";
-        let (a_utc, _) = split_record_stamp(a).unwrap();
-        let (b_utc, _) = split_record_stamp(b).unwrap();
+        let a_utc = record_stamp_utc(a).unwrap();
+        let b_utc = record_stamp_utc(b).unwrap();
         assert!(
             a < b,
             "raw strings mis-sort: text order puts the later instant first"
