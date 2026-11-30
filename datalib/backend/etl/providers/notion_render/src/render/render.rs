@@ -59,7 +59,9 @@ use datalib_etl_render::pages::batches;
 ///      and a page or a thread carries its own node alone.
 /// v19: a page's node and its row are of one kind, `Notion Page`, and a
 ///      discussion's `Notion Comment Thread`.
-pub const RENDER_VERSION: u32 = 19;
+/// v20: an upload the blob store does not hold is a `span.file-missing`,
+///      not its unsigned slot.
+pub const RENDER_VERSION: u32 = 20;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -92,8 +94,7 @@ pub fn notion_thread_url(
 /// The stored markdown references each attachment by slot — the
 /// unsigned upstream URL — because that is the only identifier that
 /// survives Notion re-signing the link on every fetch. A slot with no
-/// bytes in the CAS is left as-is: an upstream link still beats a
-/// broken one.
+/// bytes in the CAS is left for `enhanced` to draw as not downloaded.
 fn localize_attachments(markdown: &str, bundle: &BlobBundle) -> String {
     let mut out = markdown.to_string();
     let slots: Vec<String> = bundle

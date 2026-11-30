@@ -377,7 +377,9 @@ straight into a document's frame. The UI's own code still reaches into
 the frame, so the `data-section-uuid` wrappers still work.
 
 An attachment the source does not hold is drawn as
-`<span class="file-missing">name — size, not downloaded</span>`. Where
+`<span class="file-missing">name — size, not downloaded</span>`, by
+`datalib_etl_render::html::missing_file`, which Notion's render uses for
+an upload it does not hold. Where
 the source's download fetches one file a person asks for despite its
 size limit (`RenderProfile::fetch_on_request`: Slack and Discord), the
 span carries `data-ref="<file id>"`, and the document's right-click menu
