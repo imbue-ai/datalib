@@ -4,6 +4,9 @@
 //! render path, and assert on both the doltlite row counts and the
 //! rendered markdown.
 
+// Signal's backup format is SHA-256 (AGENTS.md §"Hashes").
+#![allow(clippy::disallowed_types)]
+
 use std::path::Path;
 
 use anyhow::Result;

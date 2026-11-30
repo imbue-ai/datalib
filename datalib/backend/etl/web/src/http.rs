@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use datalib_etl::upstream::Upstream;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 /// Re-exported so providers can name the settings they forward without
@@ -1375,12 +1374,12 @@ mod live {
 
 /// Stable filename a request maps to in the playback root. Used both by
 /// `latchkey_curl` (to look up fixtures) and by per-provider synthesizers
-/// (to write them). Format: `<METHOD>-<sha256-prefix>.json`. The sha256
+/// (to write them). Format: `<METHOD>-<blake3-prefix>.json`. The blake3
 /// digest folds in the canonicalized URL, the headers (other than ones
 /// latchkey injects), and the body — so two POSTs to the same endpoint
 /// with different payloads land in different files.
 pub fn fixture_key(req: &HttpRequest) -> String {
-    let mut h = Sha256::new();
+    let mut h = blake3::Hasher::new();
     h.update(req.method.as_str().as_bytes());
     h.update(b"\n");
     h.update(canonical_url(&req.url).as_bytes());
@@ -1398,7 +1397,12 @@ pub fn fixture_key(req: &HttpRequest) -> String {
     let digest = h.finalize();
     // 32 hex chars (128 bits) — plenty to avoid collisions in any
     // realistic fixture set, short enough to read in a directory listing.
-    let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
+    let hex: String = digest
+        .as_bytes()
+        .iter()
+        .take(16)
+        .map(|b| format!("{b:02x}"))
+        .collect();
     format!("{}-{hex}.json", req.method.as_str())
 }
 

@@ -204,6 +204,14 @@ tng_email
     - You've won a holosuite upgrade!  (Email Thread)
     - Your bar tab  (Email Thread)
     - Your shore leave awaits!  (Email Thread)
+    Missions  [Email Label]
+      Sector 001  [Email Label]
+        - Mission Briefing — Sector 001  (Email Thread)
+        Bridge  [Email Label]
+          - Bridge status display  (Email Thread)
+    Sent  [Email Label]
+      - Captain's Log — Stardate 80124.1  (Email Thread)
+      - Mission Briefing — Sector 001  (Email Thread)
     Inbox  [Email Label]
       - Bridge status display  (Email Thread)
       - Mission Briefing — Sector 001  (Email Thread)
@@ -213,14 +221,6 @@ tng_email
     Category Promotions  [Email Label]
       - You've won a holosuite upgrade!  (Email Thread)
       - Your shore leave awaits!  (Email Thread)
-    Missions  [Email Label]
-      Sector 001  [Email Label]
-        - Mission Briefing — Sector 001  (Email Thread)
-        Bridge  [Email Label]
-          - Bridge status display  (Email Thread)
-    Sent  [Email Label]
-      - Captain's Log — Stardate 80124.1  (Email Thread)
-      - Mission Briefing — Sector 001  (Email Thread)
 tng_pdfs
   holodeck  [Folder]
   archive  [Folder]

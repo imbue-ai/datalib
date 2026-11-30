@@ -24,7 +24,7 @@ use sqlx::{Sqlite, Transaction};
 
 use self::parse::{parse_bills, parse_chat_log, parse_haudio, record_of, CallKind, Party, Record};
 use self::schema_raw::{
-    ns_id, sha8, VoiceAttachmentRow, VoiceBillRow, VoiceGreetingRow, VoiceMessageRow,
+    hash8, ns_id, VoiceAttachmentRow, VoiceBillRow, VoiceGreetingRow, VoiceMessageRow,
 };
 use super::db::RawDb;
 
@@ -157,7 +157,7 @@ pub async fn ingest(
             }
             Ok((headers, rows)) => {
                 for cells in rows {
-                    let key = sha8(&cells.join("\u{1f}"));
+                    let key = hash8(&cells.join("\u{1f}"));
                     let payload = json!({
                         "kind": "bill",
                         "headers": headers,
@@ -508,7 +508,7 @@ fn ingest_text_thread(
         let id = ns_id(&format!(
             "voice:msg:{folder}:{conversation_key}:{}:{sender_id}:{}",
             when.as_deref().unwrap_or(&m.dt),
-            sha8(&m.body),
+            hash8(&m.body),
         ));
         // Attachments: resolve each img src to a sibling blob.
         let mut attachment_refs: Vec<String> = Vec::new();
@@ -754,7 +754,7 @@ fn derive_channel(label: &str, tels: &[String]) -> (String, String) {
             (key, display)
         }
         n => {
-            let key = format!("group:{}", sha8(&distinct.join(",")));
+            let key = format!("group:{}", hash8(&distinct.join(",")));
             let display = if label.is_empty() {
                 format!("Group ({n} people)")
             } else {

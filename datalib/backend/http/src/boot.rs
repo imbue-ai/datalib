@@ -126,6 +126,7 @@ pub async fn build_state(
     let data_root = (*root).clone();
     let bin_override = binary_dir.clone();
     tokio::task::spawn_blocking(move || {
+        crate::frontend::rekey_by_blake3(&data_root);
         crate::config_upgrade::upgrade(&data_root);
         if let Ok(checked) = supervisor::load_config(&data_root) {
             crate::library_bin::bring_forward(&data_root, &checked, bin_override.as_deref());

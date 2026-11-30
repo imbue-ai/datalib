@@ -13,7 +13,6 @@ use std::path::PathBuf;
 
 use datalib_store_dump::{dump, store_as_jsonl, Keep};
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 
 pub(crate) fn fixture_db_path() -> PathBuf {
     if let Ok(r) = runfiles::Runfiles::create() {
@@ -36,25 +35,12 @@ pub(crate) fn fixture_db_path() -> PathBuf {
     bazel_bin
 }
 
-/// SHA-256 of a long string, truncated to 16 hex chars, for the few long
+/// The blake3 of a long string, cut to 16 hex chars, for the few long
 /// fields a `.snap` would otherwise carry whole. A row's body is already
 /// digested for us: `content_hash`, which this snapshot cuts to the same
 /// width.
 fn digest(s: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(s.as_bytes());
-    let d = h.finalize();
-    format!("sha256:{:.16x}", BytesAsHex(&d[..]))
-}
-
-struct BytesAsHex<'a>(&'a [u8]);
-impl<'a> std::fmt::LowerHex for BytesAsHex<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for b in self.0 {
-            write!(f, "{b:02x}")?;
-        }
-        Ok(())
-    }
+    format!("blake3:{}", &blake3::hash(s.as_bytes()).to_hex()[..16])
 }
 
 /// A local file's own path is the build sandbox's.
