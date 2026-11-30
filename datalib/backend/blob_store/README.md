@@ -42,9 +42,12 @@ that shape is written down. The download side writes through it
   `/data/<group>/<function>/ref/<edge>/<ref>`, the ref percent-encoded
   into one segment ([`ref_address`](src/lib.rs)), and `…/part/<part
   blake3>` after it names a part of the message it holds. Datalib's own
-  downloads fill the table from their CAS edges, after every seal and at
-  every `--prepare` (`datalib_etl::blob_cas::sync_refs`). A key whose
-  bytes are replaced under the same ref takes the new hash.
+  downloads fill the table from their CAS edge tables, which shared code
+  finds by the one shape `CasEdgeRow` gives them
+  (`datalib_etl::blob_cas::edges_of`): after every seal, from the edges
+  that seal changed, and in the `--prepare` pass that brings a store to a
+  new build, from all of them (`sync_refs`). No source lists its own. A
+  key whose bytes are replaced under the same ref takes the new hash.
 
 A step written by anyone, in any language, that keeps a file of this
 shape in its tree has its attachments served with no change to

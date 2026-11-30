@@ -64,22 +64,14 @@ impl DataProcessor for BeeperIngest {
         let db = RawDb::open(&datalib_etl::doltlite_raw::db_path_for(&self.raw_path)).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
         let db = &db;
-        ctx.run_store(
-            pool.clone(),
-            Some(datalib_etl::blob_cas::CasPool {
-                pool: cas_pool,
-                edges: &[],
-            }),
-            |_| async move {
-                run_problems::collecting(&pool, &ctx.control.stop, |found| async move {
-                    let summary =
-                        ingest::fetch(&beeper_dir, db, self.sync.media, ctx.progress, &found)
-                            .await?;
-                    Ok(summary.summary())
-                })
-                .await
-            },
-        )
+        ctx.run_store(pool.clone(), Some(cas_pool), |_| async move {
+            run_problems::collecting(&pool, &ctx.control.stop, |found| async move {
+                let summary =
+                    ingest::fetch(&beeper_dir, db, self.sync.media, ctx.progress, &found).await?;
+                Ok(summary.summary())
+            })
+            .await
+        })
         .await
     }
 }

@@ -3,7 +3,7 @@
 //! keeps. Ids are Discord's own, unique across the service, so a table's
 //! key is the object's id; a message's is its channel's and its own.
 
-use datalib_etl::blob_cas::{CasEdgeRow as _, Edge};
+use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use serde_json::{Map, Value};
@@ -404,10 +404,6 @@ pub fn full_ddl() -> Vec<String> {
     out.extend(DATA_TABLES.iter().map(|t| dr::bookkeeping_ddl_for(t)));
     out
 }
-
-/// The CAS edge tables whose keys this download's blob store resolves
-/// (`datalib_etl::blob_cas::sync_refs`).
-pub const EDGES: &[Edge] = &[Edge::of::<DiscordAttachmentRow>()];
 
 #[cfg(test)]
 mod tests {

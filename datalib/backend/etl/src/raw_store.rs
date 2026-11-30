@@ -47,7 +47,7 @@ struct SealState {
     /// before the edge rows naming its blobs are written.
     cas_pool: Option<SqlitePool>,
     /// The edge tables whose keys each seal fills in `cas_pool`'s `refs`.
-    edges: &'static [crate::blob_cas::Edge],
+    edges: Vec<crate::blob_cas::Edge>,
     checkpointer: std::sync::Mutex<crate::checkpointer::Checkpointer>,
     /// Where a seal's commit is reported. `Progress` is the channel that
     /// already crosses from `etl` out to whatever is driving the step, so
@@ -229,18 +229,26 @@ impl<'a> Batch<'a> {
 }
 
 impl RawStoreSession {
-    /// `cas` is the source's sibling blob CAS, when it keeps one, which the
-    /// session closes with the entities.
+    /// `cas_pool` is the source's sibling blob CAS, when it keeps one,
+    /// which the session closes with the entities, and whose keys each seal
+    /// fills from the store's edge tables.
     pub(crate) async fn open(
         pool: SqlitePool,
-        cas: Option<crate::blob_cas::CasPool>,
+        cas_pool: Option<SqlitePool>,
         ctx: &RunCtx<'_>,
-    ) -> Self {
-        let (cas_pool, edges) = match cas {
-            Some(c) => (Some(c.pool), c.edges),
-            None => (None, &[][..]),
+    ) -> Result<Self> {
+        let edges = match &cas_pool {
+            Some(cas) => match crate::blob_cas::edges_of(&pool).await {
+                Ok(edges) => edges,
+                Err(e) => {
+                    pool.close().await;
+                    cas.close().await;
+                    return Err(e);
+                }
+            },
+            None => Vec::new(),
         };
-        Self {
+        Ok(Self {
             state: Arc::new(SealState {
                 pool,
                 source_id: ctx.name.to_string(),
@@ -253,7 +261,7 @@ impl RawStoreSession {
                 stop: ctx.control.stop.clone(),
                 problems: std::sync::Mutex::new(None),
             }),
-        }
+        })
     }
 
     fn sealer(&self) -> Sealer {
@@ -409,7 +417,7 @@ impl SealState {
             Some(from) => crate::blob_cas::Since::Between { from, to },
             None => crate::blob_cas::Since::Everything,
         };
-        crate::blob_cas::sync_refs(&self.pool, cas, self.edges, since)
+        crate::blob_cas::sync_refs(&self.pool, cas, &self.edges, since)
             .await
             .with_context(|| format!("fill {}'s keys", self.source_id))?;
         Ok(())
@@ -489,7 +497,7 @@ mod tests {
             pool,
             source_id: "t".into(),
             cas_pool: cas,
-            edges: &[],
+            edges: Vec::new(),
             checkpointer: std::sync::Mutex::new(crate::checkpointer::Checkpointer::new(cadence)),
             progress: p,
             stop: crate::stop::StopFlag::default(),
@@ -703,10 +711,6 @@ mod tests {
     /// publishes the edge holding them is what makes the key answer.
     #[tokio::test]
     async fn a_seal_fills_the_keys_of_what_it_publishes() {
-        const EDGES: &[crate::blob_cas::Edge] = &[crate::blob_cas::Edge {
-            table: "file_edges",
-            ref_column: "file_id",
-        }];
         let dir = tempfile::tempdir().unwrap();
         let entities = crate::doltlite_raw::open(
             &dir.path().join("entities.doltlite_db"),
@@ -735,7 +739,7 @@ mod tests {
             Some(cas.pool().clone()),
             crate::progress::Progress::noop(),
         );
-        sealing.edges = EDGES;
+        sealing.edges = crate::blob_cas::edges_of(&entities).await.unwrap();
         sealing.seal().await.unwrap();
         assert_eq!(
             read().await.unwrap().map(|s| s.bytes),

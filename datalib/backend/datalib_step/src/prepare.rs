@@ -523,10 +523,47 @@ pub(crate) async fn require_raw_shape(raw_db: &Path, source_type: &str) -> Resul
     datalib_store_meta::require(raw_db, step.as_deref(), meta.as_ref(), &want)
 }
 
-/// The source's own migration, then its older problems named.
+/// The source's own migration, then its older problems named, then the
+/// keys of what it holds.
 async fn bring_raw_store_up_to_date(source_type: &str, group: &str, tree: &Path) -> Result<()> {
     crate::dispatch::migrate(source_type, tree).await?;
-    adopt_sourceless_problems(group, tree).await
+    adopt_sourceless_problems(group, tree).await?;
+    fill_keys(tree).await
+}
+
+/// Fills the blob store's `refs` from every edge of the raw store that
+/// holds its bytes, a page at a time, so a document naming one of what an
+/// older build stored finds it, and a seal whose keys did not land is
+/// made whole. A source with no blob store has no keys.
+async fn fill_keys(tree: &Path) -> Result<()> {
+    let cas_path = datalib_etl::blob_cas::cas_path_for(&entities_db(tree));
+    if !cas_path.is_file() {
+        return Ok(());
+    }
+    let raw = datalib_etl::doltlite_raw::open_bare(&entities_db(tree)).await?;
+    let cas = match datalib_etl::blob_cas::BlobCas::open(&cas_path).await {
+        Ok(cas) => cas,
+        Err(e) => {
+            raw.close().await;
+            return Err(e);
+        }
+    };
+    let filled = async {
+        let edges = datalib_etl::blob_cas::edges_of(&raw).await?;
+        datalib_etl::blob_cas::sync_refs(
+            &raw,
+            cas.pool(),
+            &edges,
+            datalib_etl::blob_cas::Since::Everything,
+        )
+        .await
+    }
+    .await;
+    cas.close().await;
+    raw.close().await;
+    let n = filled.with_context(|| format!("fill the keys of {}", cas_path.display()))?;
+    tracing::debug!(keys = n, "prepare: filled the blob store's keys");
+    Ok(())
 }
 
 /// Name the source on the problems an older build wrote naming none, so
@@ -1088,6 +1125,54 @@ mod tests {
             .await
             .unwrap();
         pool.close().await;
+    }
+
+    /// What an older build stored has no keys; the prepare pass that brings
+    /// its store to this build fills them from the edges that hold their
+    /// bytes, so a document naming one finds it before the next download.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn prepare_fills_the_keys_of_what_an_older_build_stored() {
+        let root = tempfile::tempdir().unwrap();
+        let tree = root.path().join("mail/ingest");
+        crate::dispatch::migrate("email", &tree).await.unwrap();
+        let cas_path = datalib_etl::blob_cas::cas_path_for(&entities_db(&tree));
+        // Written as a download writes, but with no keys: an older build's.
+        let db = datalib_etl_email::ingest::RawDb::open(&entities_db(&tree))
+            .await
+            .unwrap();
+        let eml = db
+            .cas()
+            .put(
+                b"Subject: Away team\r\n\r\nMake it so.",
+                Some("message/rfc822"),
+            )
+            .await
+            .unwrap();
+        let mut edge = datalib_etl_email::ingest::schema_raw::EmlBlobRow::new("e1", "b1");
+        edge.blake3 = Some(eml);
+        let mut tx = db.pool().begin().await.unwrap();
+        datalib_etl_email::ingest::db::write_eml_edges_in_tx(&mut tx, &[edge])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "an older build stored an email")
+            .await
+            .unwrap();
+        db.close().await;
+        let read = || datalib_blob_store::read_ref(&cas_path, "email_blobs", "b1", None);
+        assert_eq!(
+            read().await.unwrap(),
+            None,
+            "no key before the prepare pass"
+        );
+
+        super::bring_raw_store_up_to_date("email", "mail", &tree)
+            .await
+            .unwrap();
+        assert_eq!(
+            read().await.unwrap().map(|s| s.content_type),
+            Some(Some("message/rfc822".to_string()))
+        );
     }
 
     /// A render reads a raw store only in this build's shape: one this

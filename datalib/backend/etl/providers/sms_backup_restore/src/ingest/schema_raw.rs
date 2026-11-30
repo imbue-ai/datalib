@@ -1,6 +1,5 @@
 //! Raw-store schema for the "SMS Backup & Restore" provider.
 
-use datalib_etl::blob_cas::Edge;
 use datalib_etl::doltlite_raw::{Migration, WirePayload, WirePayloadRow};
 use datalib_etl::read_marks::ReadMarkRow;
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
@@ -181,10 +180,6 @@ pub fn full_ddl() -> Vec<String> {
     }
     out
 }
-
-/// The CAS edge tables whose keys this download's blob store resolves
-/// (`datalib_etl::blob_cas::sync_refs`).
-pub const EDGES: &[Edge] = &[Edge::of::<SmsAttachmentRow>()];
 
 #[cfg(test)]
 mod tests {

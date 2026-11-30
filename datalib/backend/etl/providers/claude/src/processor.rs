@@ -14,17 +14,7 @@ use crate::ingest;
 
 pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
     let db = ingest::RawDb::open(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
-    // The keys of what an older build stored, so a document naming one
-    // finds its bytes.
-    let synced = datalib_etl::blob_cas::sync_refs(
-        db.pool(),
-        db.cas().pool(),
-        ingest::schema_raw::EDGES,
-        datalib_etl::blob_cas::Since::Everything,
-    )
-    .await;
     db.close().await;
-    synced?;
     Ok(())
 }
 
@@ -93,7 +83,7 @@ impl DataProcessor for ClaudeIngest {
             )?),
             None => None,
         };
-        ctx.run_store(pool, Some(datalib_etl::blob_cas::CasPool { pool: cas_pool, edges: crate::ingest::schema_raw::EDGES }), |sealer| async {
+        ctx.run_store(pool, Some(cas_pool), |sealer| async {
             let s = ingest::fetch(ingest::FetchOptions {
                 db,
                 latchkey: self.latchkey.clone(),
@@ -169,36 +159,29 @@ impl DataProcessor for ClaudeExportIngest {
         let entity_db = ingest::db_path_for(&self.raw_path);
         let db = ingest::RawDb::open(&entity_db).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
-        ctx.run_store(
-            pool,
-            Some(datalib_etl::blob_cas::CasPool {
-                pool: cas_pool,
-                edges: crate::ingest::schema_raw::EDGES,
-            }),
-            |_| async {
-                let s = ingest::export::ingest(ingest::export::IngestOptions {
-                    db,
-                    input_path: self.input_path.clone(),
-                    // The run-pinned `now`, so every bookkeeping stamp this
-                    // ingest writes agrees with the rest of the run.
-                    now: ctx.now.to_string(),
-                    when_deleted_upstream: self.when_deleted_upstream,
-                    progress: ctx.progress.clone(),
-                    control: ctx.control.clone(),
-                })
-                .await?;
-                Ok(format!(
-                    "users={} conversations={} projects={} project_docs={} pruned={} \
+        ctx.run_store(pool, Some(cas_pool), |_| async {
+            let s = ingest::export::ingest(ingest::export::IngestOptions {
+                db,
+                input_path: self.input_path.clone(),
+                // The run-pinned `now`, so every bookkeeping stamp this
+                // ingest writes agrees with the rest of the run.
+                now: ctx.now.to_string(),
+                when_deleted_upstream: self.when_deleted_upstream,
+                progress: ctx.progress.clone(),
+                control: ctx.control.clone(),
+            })
+            .await?;
+            Ok(format!(
+                "users={} conversations={} projects={} project_docs={} pruned={} \
                  kept_deleted_upstream={}",
-                    s.users,
-                    s.conversations,
-                    s.projects,
-                    s.project_docs,
-                    s.pruned,
-                    s.kept_deleted_upstream,
-                ))
-            },
-        )
+                s.users,
+                s.conversations,
+                s.projects,
+                s.project_docs,
+                s.pruned,
+                s.kept_deleted_upstream,
+            ))
+        })
         .await
     }
 }

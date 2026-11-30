@@ -10,7 +10,7 @@
 //! one-cell edit to a 6 MB Sheet would cost 6 MB in this file and costs
 //! about 44 KB in the CAS (docs/dev/plans/google_drive.md).
 
-use datalib_etl::blob_cas::{CasEdgeRow as _, Edge};
+use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl_macros::{CasEdgeRow, RawTable, WirePayloadRow};
 
@@ -217,10 +217,3 @@ pub fn full_ddl() -> Vec<String> {
     }
     out
 }
-
-/// The CAS edge tables whose keys this download's blob store resolves
-/// (`datalib_etl::blob_cas::sync_refs`).
-pub const EDGES: &[Edge] = &[
-    Edge::of::<CapturePartRow>(),
-    Edge::of::<RevisionExportRow>(),
-];

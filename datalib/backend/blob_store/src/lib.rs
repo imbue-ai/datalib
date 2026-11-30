@@ -309,6 +309,8 @@ mod tests {
         store_with(&path, &[(&hash, Some("text/plain"), b"tea")]).await;
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
             .connect_with(SqliteConnectOptions::new().filename(&path))
             .await
             .unwrap();

@@ -15,17 +15,7 @@ use crate::ingest;
 
 pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
     let db = ingest::RawDb::open(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
-    // The keys of what an older build stored, so a document naming one
-    // finds its bytes.
-    let synced = datalib_etl::blob_cas::sync_refs(
-        db.pool(),
-        db.cas().pool(),
-        ingest::schema_raw::EDGES,
-        datalib_etl::blob_cas::Since::Everything,
-    )
-    .await;
     db.close().await;
-    synced?;
     Ok(())
 }
 
@@ -97,66 +87,59 @@ impl DataProcessor for SlackIngest {
             );
             db.attach_event_tape(tape);
         }
-        ctx.run_store(
-            pool,
-            Some(datalib_etl::blob_cas::CasPool {
-                pool: cas_pool,
-                edges: crate::ingest::schema_raw::EDGES,
-            }),
-            |sealer| async {
-                let s = ingest::fetch(ingest::FetchOptions {
-                    sealer: Some(sealer),
-                    db,
-                    channels: self.sync.channels.clone(),
-                    since,
-                    refresh_window_days: self
-                        .sync
-                        .refresh_window_days
-                        .unwrap_or(ingest::DEFAULT_REFRESH_WINDOW_DAYS),
-                    refresh_every_minutes: self
-                        .sync
-                        .refresh_every_minutes
-                        .unwrap_or(ingest::DEFAULT_REFRESH_EVERY_MINUTES),
-                    list_every_hours: self
-                        .sync
-                        .list_every_hours
-                        .unwrap_or(ingest::DEFAULT_LIST_EVERY_HOURS),
-                    members_only: !self.sync.all_channels && self.sync.channels.is_none(),
-                    archived: self.sync.archived,
-                    media: self.sync.media,
-                    dms: self.sync.dms,
-                    dm_conversations: self.sync.dm_conversations.clone(),
-                    size_limit: SizeLimit {
-                        bytes: self.blob_size_limit_bytes,
-                        asked_for: ctx.files_asked_for(),
-                    },
-                    search_replies: true,
-                    involves_me: match self.sync.scope {
-                        Scope::EveryConversation => None,
-                        Scope::InvolvesMe => Some(ingest::InvolvesMeOptions {
-                            kinds: self.sync.involves_me_kinds(),
-                            before: self.sync.context_before()?,
-                            after: self.sync.context_after()?,
-                        }),
-                    },
-                    latchkey: self.latchkey.clone(),
-                    now,
-                    progress: ctx.progress.clone(),
-                    control: ctx.control.clone(),
-                })
-                .await?;
-                let media = s
-                    .media
-                    .iter()
-                    .map(|(k, v)| format!("{k}={v}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                Ok(format!(
-                    "msgs={} replies={} pruned={} media[{}]",
-                    s.messages, s.replies, s.pruned, media
-                ))
-            },
-        )
+        ctx.run_store(pool, Some(cas_pool), |sealer| async {
+            let s = ingest::fetch(ingest::FetchOptions {
+                sealer: Some(sealer),
+                db,
+                channels: self.sync.channels.clone(),
+                since,
+                refresh_window_days: self
+                    .sync
+                    .refresh_window_days
+                    .unwrap_or(ingest::DEFAULT_REFRESH_WINDOW_DAYS),
+                refresh_every_minutes: self
+                    .sync
+                    .refresh_every_minutes
+                    .unwrap_or(ingest::DEFAULT_REFRESH_EVERY_MINUTES),
+                list_every_hours: self
+                    .sync
+                    .list_every_hours
+                    .unwrap_or(ingest::DEFAULT_LIST_EVERY_HOURS),
+                members_only: !self.sync.all_channels && self.sync.channels.is_none(),
+                archived: self.sync.archived,
+                media: self.sync.media,
+                dms: self.sync.dms,
+                dm_conversations: self.sync.dm_conversations.clone(),
+                size_limit: SizeLimit {
+                    bytes: self.blob_size_limit_bytes,
+                    asked_for: ctx.files_asked_for(),
+                },
+                search_replies: true,
+                involves_me: match self.sync.scope {
+                    Scope::EveryConversation => None,
+                    Scope::InvolvesMe => Some(ingest::InvolvesMeOptions {
+                        kinds: self.sync.involves_me_kinds(),
+                        before: self.sync.context_before()?,
+                        after: self.sync.context_after()?,
+                    }),
+                },
+                latchkey: self.latchkey.clone(),
+                now,
+                progress: ctx.progress.clone(),
+                control: ctx.control.clone(),
+            })
+            .await?;
+            let media = s
+                .media
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            Ok(format!(
+                "msgs={} replies={} pruned={} media[{}]",
+                s.messages, s.replies, s.pruned, media
+            ))
+        })
         .await
     }
 }

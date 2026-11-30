@@ -108,14 +108,9 @@ impl Mirror {
             DownloadMetrics::new(),
         );
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
-        let run = ctx.run_store(
-            pool,
-            Some(datalib_etl::blob_cas::CasPool {
-                pool: cas_pool,
-                edges: datalib_etl_email::ingest::schema_raw::EDGES,
-            }),
-            |sealer| async move { download(db, sealer).await.map(|_| String::new()) },
-        );
+        let run = ctx.run_store(pool, Some(cas_pool), |sealer| async move {
+            download(db, sealer).await.map(|_| String::new())
+        });
         let out = playback::scope(&self.playback, run).await;
         out.map(|_| ())
     }

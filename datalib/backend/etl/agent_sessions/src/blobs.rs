@@ -12,7 +12,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
-use datalib_etl::blob_cas::{self, BlobCas, CasEdgeRow as _, CasInsert, Edge};
+use datalib_etl::blob_cas::{self, BlobCas, CasEdgeRow as _, CasInsert};
 use datalib_etl_macros::CasEdgeRow;
 use datalib_sql::{sql, Sql};
 use serde_json::Value;
@@ -238,7 +238,3 @@ async fn move_images_of(
     }
     Ok(())
 }
-
-/// The CAS edge tables whose keys this download's blob store resolves
-/// (`datalib_etl::blob_cas::sync_refs`).
-pub const EDGES: &[Edge] = &[Edge::of::<RecordBlobRow>()];

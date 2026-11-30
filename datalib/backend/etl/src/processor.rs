@@ -131,14 +131,14 @@ impl<'a> RunCtx<'a> {
     pub async fn run_store<Fut>(
         &self,
         pool: sqlx::sqlite::SqlitePool,
-        cas: Option<crate::blob_cas::CasPool>,
+        cas_pool: Option<sqlx::sqlite::SqlitePool>,
         body: impl FnOnce(crate::raw_store::Sealer) -> Fut,
     ) -> Result<String>
     where
         Fut: std::future::Future<Output = Result<String>>,
     {
-        crate::raw_store::RawStoreSession::open(pool, cas, self)
-            .await
+        crate::raw_store::RawStoreSession::open(pool, cas_pool, self)
+            .await?
             .run(body)
             .await
     }

@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow, SqliteSynchronous};
 use sqlx::{Row, SqlitePool};
 
-use crate::doltlite_raw::NotFetched;
+use crate::doltlite_raw::{quote_ident, NotFetched};
 use datalib_sql::{sql, sql_id, Sql};
 
 // Schema
@@ -1085,27 +1085,39 @@ impl BlobCas {
 /// The shape every per-provider CAS edge table follows. One row per
 /// `(owning_id, ref_id)` pair, recording the CAS `blake3` for the
 /// bytes that the upstream's `ref_id` resolved to.
-/// One CAS edge table, by the names [`CasEdgeRow`] gives it: the edge and
-/// the ref of a key in the blob store's `refs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One CAS edge table: the edge and the ref column of a key in the blob
+/// store's `refs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edge {
-    pub table: &'static str,
-    pub ref_column: &'static str,
+    pub table: String,
+    pub ref_column: String,
 }
 
-impl Edge {
-    pub const fn of<E: CasEdgeRow>() -> Self {
-        Self {
-            table: E::TABLE,
-            ref_column: E::REF_COLUMN,
-        }
-    }
-}
-
-/// A download's blob store, and the edge tables whose keys it fills.
-pub struct CasPool {
-    pub pool: SqlitePool,
-    pub edges: &'static [Edge],
+/// Every CAS edge table of the raw store `raw`. Each is made by
+/// [`CasEdgeRow::all_ddl`], which gives it one shape: four columns, `id`,
+/// the owning record, the ref and `blake3`, and an index
+/// `<table>_by_<ref>` over the ref. That shape is what names one, so no
+/// source lists its own.
+pub async fn edges_of(raw: &SqlitePool) -> Result<Vec<Edge>> {
+    let found: Vec<(String, String)> = sql!(
+        "etl.blob_cas.list_edge_tables",
+        "SELECT m.name, c.name FROM sqlite_master m, pragma_table_info(m.name) c
+          WHERE m.type = 'table' AND c.cid = 2
+            AND (SELECT count(*) FROM pragma_table_info(m.name)) = 4
+            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 0) = 'id'
+            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 3) = 'blake3'
+            AND EXISTS (SELECT 1 FROM sqlite_master i
+                         WHERE i.type = 'index' AND i.name = m.name || '_by_' || c.name)
+          ORDER BY m.name"
+    )
+    .query_as()
+    .fetch_all(raw)
+    .await
+    .context("find the store's CAS edge tables")?;
+    Ok(found
+        .into_iter()
+        .map(|(table, ref_column)| Edge { table, ref_column })
+        .collect())
 }
 
 /// Pairs per statement, and per page of a full read: one bound JSON
@@ -1150,14 +1162,15 @@ pub async fn sync_refs(
                 }
             }
             Since::Between { from, to } => {
-                // Audited: the table and column are `CasEdgeRow` constants.
+                // Audited: the names are the store's own, read from its schema
+                // by `edges_of`, and quoted.
                 let changed: Vec<(String, String)> = Sql::dynamic(
                     sql_id!("etl.blob_cas.list_changed_held_refs"),
                     format!(
-                        "SELECT to_{r}, to_blake3 FROM dolt_diff_{t}
+                        "SELECT {r}, to_blake3 FROM {t}
                           WHERE from_ref = ? AND to_ref = ? AND to_blake3 IS NOT NULL",
-                        r = edge.ref_column,
-                        t = edge.table
+                        r = quote_ident(&format!("to_{}", edge.ref_column)),
+                        t = quote_ident(&format!("dolt_diff_{}", edge.table))
                     ),
                 )
                 .query_as()
@@ -1182,14 +1195,16 @@ async fn held_refs_after(
     edge: &Edge,
     after: &str,
 ) -> Result<Vec<(String, String)>> {
-    // Audited: the table and column are `CasEdgeRow` constants.
+    // Audited: the names are the store's own, read from its schema by
+    // `edges_of`, and quoted.
     Sql::dynamic(
         sql_id!("etl.blob_cas.list_held_refs_page"),
         format!(
-            "SELECT {r}, blake3 FROM {t} INDEXED BY {t}_by_{r}
+            "SELECT {r}, blake3 FROM {t} INDEXED BY {i}
               WHERE {r} > ? AND blake3 IS NOT NULL ORDER BY {r} LIMIT ?",
-            r = edge.ref_column,
-            t = edge.table
+            r = quote_ident(&edge.ref_column),
+            t = quote_ident(&edge.table),
+            i = quote_ident(&format!("{}_by_{}", edge.table, edge.ref_column)),
         ),
     )
     .query_as()
@@ -1209,7 +1224,7 @@ async fn upsert_refs(cas: &SqlitePool, edge: &Edge, pairs: &[(String, String)]) 
          WHERE refs.blake3 != excluded.blake3"
     )
     .query()
-    .bind(edge.table)
+    .bind(&edge.table)
     .bind(serde_json::to_string(pairs)?)
     .execute(cas)
     .await
@@ -2270,16 +2285,13 @@ mod tests {
         .unwrap()
     }
 
-    /// What a seal publishes is a key: an edge that holds its bytes makes
-    /// `(edge, ref)` answer them through the blob store's own reader; one
+    /// What a seal publishes is a key: a store's edge tables are found by
+    /// their shape, and an edge that holds its bytes makes `(edge, ref)`
+    /// answer them through the blob store's own reader; one
     /// without bytes answers nothing; a second sync moves nothing, and
     /// bytes replaced under the same ref move the key.
     #[tokio::test]
     async fn a_held_edge_becomes_a_key_the_store_answers() {
-        const EDGE: Edge = Edge {
-            table: "file_edges",
-            ref_column: "file_id",
-        };
         let dir = tempdir().unwrap();
         let raw = crate::doltlite_raw::open(
             &dir.path().join("x.doltlite_db"),
@@ -2291,6 +2303,20 @@ mod tests {
         )
         .await
         .unwrap();
+        test_sql!("CREATE TABLE not_an_edge (id TEXT PRIMARY KEY, a TEXT, b TEXT, blake3 TEXT)")
+            .query()
+            .execute(&raw)
+            .await
+            .unwrap();
+        let edges = edges_of(&raw).await.unwrap();
+        assert_eq!(
+            edges,
+            [Edge {
+                table: "file_edges".into(),
+                ref_column: "file_id".into()
+            }],
+            "the edge table, by its shape and its ref index; not a look-alike without one"
+        );
         let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
         let cas = BlobCas::open(&cas_path).await.unwrap();
         let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
@@ -2305,13 +2331,13 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(
-            sync_refs(&raw, cas.pool(), &[EDGE], Since::Everything)
+            sync_refs(&raw, cas.pool(), &edges, Since::Everything)
                 .await
                 .unwrap(),
             1
         );
         assert_eq!(
-            sync_refs(&raw, cas.pool(), &[EDGE], Since::Everything)
+            sync_refs(&raw, cas.pool(), &edges, Since::Everything)
                 .await
                 .unwrap(),
             0
@@ -2331,7 +2357,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            sync_refs(&raw, cas.pool(), &[EDGE], Since::Everything)
+            sync_refs(&raw, cas.pool(), &edges, Since::Everything)
                 .await
                 .unwrap(),
             1

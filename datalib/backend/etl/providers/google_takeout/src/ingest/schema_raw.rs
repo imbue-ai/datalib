@@ -1,6 +1,5 @@
 //! Raw-store schema for the Google Takeout provider.
 
-use datalib_etl::blob_cas::Edge;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_sql::sql;
@@ -347,14 +346,6 @@ async fn read_again(conn: &mut sqlx::SqliteConnection, scopes: &[&str]) -> anyho
     }
     Ok(())
 }
-
-/// The CAS edge tables whose keys this download's blob store resolves
-/// (`datalib_etl::blob_cas::sync_refs`).
-pub const EDGES: &[Edge] = &[
-    Edge::of::<ChatAttachmentRow>(),
-    Edge::of::<GeminiAttachmentRow>(),
-    Edge::of::<super::google_voice::schema_raw::VoiceAttachmentRow>(),
-];
 
 #[cfg(test)]
 mod tests {

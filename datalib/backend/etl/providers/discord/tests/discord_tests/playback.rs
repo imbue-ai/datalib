@@ -453,21 +453,14 @@ async fn first_sync_missing_a_channel(seal_as_it_goes: bool) -> (i64, Value) {
         );
         let db = RawDb::open(&db_path_for(&store)).await.unwrap();
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
-        let sealing = ctx.run_store(
-            pool,
-            Some(datalib_etl::blob_cas::CasPool {
-                pool: cas_pool,
-                edges: datalib_etl_discord::ingest::schema_raw::EDGES,
-            }),
-            |sealer| async {
-                let opts = ingest::FetchOptions {
-                    control: control.clone(),
-                    sealer: Some(sealer),
-                    ..options(db.clone(), sync, world::now())
-                };
-                ingest::fetch(opts).await.map(|s| s.line())
-            },
-        );
+        let sealing = ctx.run_store(pool, Some(cas_pool), |sealer| async {
+            let opts = ingest::FetchOptions {
+                control: control.clone(),
+                sealer: Some(sealer),
+                ..options(db.clone(), sync, world::now())
+            };
+            ingest::fetch(opts).await.map(|s| s.line())
+        });
         playback::scope(&tape, sealing).await.unwrap();
     } else {
         run_at(&store, &tape, sync, world::now()).await.unwrap();

@@ -9,7 +9,7 @@
 
 use std::borrow::Cow;
 
-use datalib_etl::blob_cas::{CasEdgeRow as _, Edge};
+use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload};
 use datalib_etl::read_marks::ReadMarkRow;
 use datalib_etl_macros::{CasEdgeRow, RawTable};
@@ -782,10 +782,6 @@ pub fn full_ddl() -> Vec<String> {
     }
     out
 }
-
-/// The CAS edge tables whose keys this download's blob store resolves
-/// (`datalib_etl::blob_cas::sync_refs`).
-pub const EDGES: &[Edge] = &[Edge::of::<EmlBlobRow>(), Edge::of::<RemoteMediaRow>()];
 
 #[cfg(test)]
 mod tests {

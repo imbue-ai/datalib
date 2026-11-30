@@ -388,6 +388,8 @@ async fn a_key_answers_its_bytes_once_they_land() {
     let address = datalib_blob_store::ref_address("pdfs/ingest", "notion_attachments", slot);
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
         .connect_with(SqliteConnectOptions::new().filename(tree.join(datalib_blob_store::BLOBS_DB)))
         .await
         .unwrap();

@@ -9,11 +9,12 @@ Open under the first design: Notion's remote images (#2162). §"The
 design" is the revision; §"What the first design built, and what
 becomes of it" says what of #2150, #2159 and #2162 it replaces. Phase
 A's first half is built: `refs` in every blob store, filled from the
-CAS edges at each seal (the edges that seal changed) and at
-`--prepare` (all of them, a page at a time), and `GET …/ref/<edge
-table>/<ref>`. No render writes a key yet. Beeper, Garmin, WhatsApp and
-contacts keep their bytes outside a `CasEdgeRow` table and name no
-edges yet; they come with phase B.*
+CAS edge tables, which shared code finds by their shape, at each seal
+(the edges that seal changed) and in the `--prepare` pass a new build
+runs (all of them, a page at a time), and `GET …/ref/<edge
+table>/<ref>`. No source has code of its own for it. No render writes a
+key yet. Beeper, Garmin, WhatsApp and contacts keep their bytes outside
+a `CasEdgeRow` table, so they have no keys yet; they come with phase B.*
 
 ## The problem
 
@@ -69,12 +70,11 @@ indirection, so **the rendered bytes do not change when a fetch lands.**
    link without the signature), an email image's URL as the sender wrote
    it. A signed, expiring link is never a ref.
 2. **The blob store maps keys to bytes.** `blobs.sqlite` gains one
-   table beside `cas_objects`: `refs (edge, ref, blake3)`. It is written
-   wherever an edge gains its bytes, by the same code
-   (`owed_files::store`, `blob_cas::flush_cas_edges`, and the
-   sources that set an edge's `blake3` themselves, each moved to one
-   function), and once per edge table at `--prepare`, which fills it
-   from the edges already held. It joins the blob store's contract
+   table beside `cas_objects`: `refs (edge, ref, blake3)`. Shared code
+   fills it from the store's CAS edge tables, which it finds by the one
+   shape `CasEdgeRow` gives them: after every seal, from the edges that
+   seal changed, and in the `--prepare` pass a new build runs, from all
+   of them. It joins the blob store's contract
    (`datalib/backend/blob_store/README.md`).
 3. **The server resolves a key and never fetches.** `GET …/ref/<edge
    table>/<ref>` looks the key up in that step's `blobs.sqlite` and
