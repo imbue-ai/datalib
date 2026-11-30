@@ -5,7 +5,8 @@ Discord: the `record` scope, `datalib_core::asked_for`, `SizeLimit` in
 `etl/web/src/owed_files.rs`, chat-common's `span.file-missing` and
 **Fetch this file** in the document's right-click menu. Not built: the
 problems grid's item (a skip's problem row names its edge, not its
-file), Notion and Google contact photos, and steps 1, 3, 4 and 5.
+file), Notion and Google contact photos, and steps 3, 4 and 5. Step 1
+was measured (§"Measured"), and it holds step 4 back.
 Written to remove at least as many mechanisms as it adds; the table in
 §"What goes and what comes" keeps that count.*
 
@@ -120,6 +121,32 @@ That is five gone and three added.
    them. Step 1 measures which sources' documents hold any. The proxy
    goes only when that count is zero outside email, or those sources
    owe theirs too.
+
+## Measured (step 1)
+
+On one real library, 2026-11-30: rendered documents per source type
+whose sections reference a remote image, media element or CSS URL,
+counted with `LIKE` over `sections.text` on `cp -c` clones of the
+render stores. The counts are upper bounds, since a reference quoted
+inside code counts too.
+
+| source type | documents | image | media | style |
+|---|---:|---:|---:|---:|
+| email (Gmail) | 21,249 | 19,201 | 0 | 0 |
+| email (Fastmail) | 25 | 18 | 0 | 0 |
+| Notion (two sources) | 62,047 | 846 | 181 | 0 |
+| Claude Code | 1,321 | 166 | 8 | 67 |
+| Google Drive | 311 | 28 | 0 | 0 |
+| Slack (two sources) | 151,006 | 27 | 0 | 0 |
+| GitHub | 1,613 | 25 | 0 | 0 |
+| Claude, ChatGPT, Codex | 719 | 7 | 0 | 1 |
+| Discord, calendars, Garmin, AirVisual, YoLink, Baby Connect, Linear, Takeout, contacts | — | 0 | 0 | 0 |
+
+So decision 3 is settled: **the proxy cannot go after email alone.**
+Notion, Claude Code, Google Drive, Slack and GitHub write remote
+references too. Step 4 waits until each of them owes its references
+the way step 3 makes email owe its own, or until each such reference
+is drawn as a placeholder with nothing to load.
 
 ## Steps
 
