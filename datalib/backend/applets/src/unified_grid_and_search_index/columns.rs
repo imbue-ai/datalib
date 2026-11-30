@@ -421,13 +421,19 @@ pub fn document_identity(markdown_uuid: &str, title: Option<&str>, source: &Iden
     }
 }
 
+/// The type of a group that compares two of a source's commits.
+const DIFF: &str = "diff";
+
 /// What the config says about each group: its name, its type, and its
-/// ingest step's params (which narrow the type to a variant).
+/// ingest step's params (which narrow the type to a variant); and the
+/// ids of its steps and its applets, each in the config's order.
 #[derive(Default)]
 pub struct Sources {
     groups: HashMap<String, Group>,
     /// The groups' ids, in the config's order.
     order: Vec<String>,
+    steps: Vec<String>,
+    applets: Vec<String>,
 }
 
 struct Group {
@@ -473,6 +479,14 @@ impl Sources {
                 ))
             })
             .collect();
+        let steps: Vec<String> = tables("steps")
+            .into_iter()
+            .filter_map(|v| s(v, "id"))
+            .collect();
+        let applets: Vec<String> = tables("applets")
+            .into_iter()
+            .filter_map(|v| s(v, "id"))
+            .collect();
         for v in tables("steps") {
             // A step's id is `<group>/<function>`.
             let Some((group, "ingest")) = s(v, "id")
@@ -490,18 +504,57 @@ impl Sources {
                 .and_then(|p| serde_json::to_value(p).ok())
                 .unwrap_or(serde_json::Value::Null);
         }
-        Sources { groups, order }
+        Sources {
+            groups,
+            order,
+            steps,
+            applets,
+        }
+    }
+
+    fn type_of(&self, id: &str) -> Option<&str> {
+        self.groups.get(id).and_then(|g| g.r#type.as_deref())
     }
 
     /// The groups that are sources, in the config's order: those with a
     /// type, less a comparison of two of a source's commits (`diff`).
     pub fn source_ids(&self) -> impl Iterator<Item = &str> {
-        self.order.iter().map(String::as_str).filter(|id| {
-            self.groups
-                .get(*id)
-                .and_then(|g| g.r#type.as_deref())
-                .is_some_and(|t| t != "diff")
-        })
+        self.order
+            .iter()
+            .map(String::as_str)
+            .filter(|id| self.type_of(id).is_some_and(|t| t != DIFF))
+    }
+
+    /// The comparisons of two of a source's commits, in the config's order.
+    pub fn comparison_ids(&self) -> impl Iterator<Item = &str> {
+        self.order
+            .iter()
+            .map(String::as_str)
+            .filter(|id| self.type_of(id) == Some(DIFF))
+    }
+
+    /// The groups with no type that run a step: the indexes over every
+    /// source, in the config's order. A group that only files applets
+    /// runs none.
+    pub fn index_ids(&self) -> impl Iterator<Item = &str> {
+        self.order
+            .iter()
+            .map(String::as_str)
+            .filter(|id| self.type_of(id).is_none() && self.steps_of(id).next().is_some())
+    }
+
+    /// The steps of `group`, in the config's order: those whose id's first
+    /// part is the group's.
+    pub fn steps_of<'a>(&'a self, group: &'a str) -> impl Iterator<Item = &'a str> {
+        self.steps
+            .iter()
+            .map(String::as_str)
+            .filter(move |id| id.split('/').next() == Some(group))
+    }
+
+    /// Every applet the config runs, in its order.
+    pub fn applet_ids(&self) -> impl Iterator<Item = &str> {
+        self.applets.iter().map(String::as_str)
     }
 
     pub fn resolve(&self, row: &mut SearchRow) {

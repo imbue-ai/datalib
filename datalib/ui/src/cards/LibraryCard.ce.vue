@@ -1,19 +1,21 @@
 <script setup lang="ts">
 // `libraryTreeView()`: the library as VS Code's tree (`<vs-tree>`,
-// third-party/vscode-tree) — your contacts, its sources, then their
-// places, a level at a time, each level one answer of the tree route
-// (`…/library/children`) and each node drawn as its chip — and, beside it, the node picked there as
-// a node card (`nodeView`: the search list held to it), drawn in a shadow
-// root of its own the way the Search card draws its preview. A chip's double-click and right-click are a chip's everywhere
-// (docs/dev/chips.md § Clicks). What is open in the tree, and the node
-// shown, are the card's state. The rules are cards/library.ts.
+// third-party/vscode-tree) — Datalib's areas (Sources, Applets, Manage),
+// each source's steps and then its places, a level at a time, each level
+// one answer of the tree route (`…/library/children`) and each node drawn
+// as its chip — and, beside it, the card of the node picked there
+// (`paneSource`: a place's node card, a source's card, the Sources
+// table), drawn in a shadow root of its own the way the Search card draws
+// its preview. A chip's double-click and right-click are a chip's
+// everywhere (docs/dev/chips.md § Clicks). What is open in the tree, and
+// the node shown, are the card's state. The rules are cards/library.ts.
 import { onBeforeUnmount, onMounted, ref, useTemplateRef, watchEffect } from "vue";
 import type { VsTree, VsTreeNode, VsTreeViewState } from "vs-tree";
 import { useApi } from "@/cards/cardApi";
-import type { CardCtx, Teardown } from "./types";
-import { contactsSource, nodeSource, type NodeViewOpts } from "./cardSources";
-import { contactsView } from "./libs/contactsView";
-import { nodeView } from "./libs/nodeView";
+import type { CardCtx, CardRender, Teardown } from "./types";
+import type { NodeViewOpts } from "./cardSources";
+import { compileCardSource } from "./cardSource";
+import { cardType } from "./cardId";
 import ChipMenu from "./ChipMenu.ce.vue";
 import chipCss from "./chip.css?inline";
 import {
@@ -29,9 +31,10 @@ import {
 import { entities, entityCell } from "./entities";
 import { nodeCell } from "./nodeChip";
 import {
+  FIRST_OPEN,
   TREE_PICKS,
-  contactsNodeOf,
   nodeOpts,
+  paneSource,
   treeChip,
   treeNode,
   type TreeChip,
@@ -89,29 +92,40 @@ function save() {
 // ---- the node beside the tree ----
 let paneRoot: ShadowRoot | null = null;
 let teardown: Teardown | null = null;
+// The card the shown node is drawn as; null for one that only holds others.
+const shownSource = ref<string | null>(null);
+// Compiling a card is async: a later pick wins over an earlier one.
+let showing = 0;
 
 // A pick in the tree waiting for the selection to settle. Whatever the pane
 // shows meanwhile, from the pane itself, cancels it.
 let selecting: ReturnType<typeof setTimeout> | undefined;
 
-function show(opts: NodeViewOpts | null) {
+async function show(opts: NodeViewOpts | null) {
   clearTimeout(selecting);
+  const run = ++showing;
   teardown?.();
   teardown = null;
   shown.value = opts;
   paneTitle.value = opts?.name ?? "";
   save();
+  const source = opts ? paneSource(opts) : null;
+  shownSource.value = source;
   if (!paneEl.value) return;
   paneRoot ??= paneEl.value.attachShadow({ mode: "open" });
   paneRoot.replaceChildren();
-  if (!opts) return;
-  const contacts = contactsNodeOf(opts.node);
-  const render = contacts
-    ? contactsView(contacts.label === null ? {} : { label: contacts.label })
-    : nodeView(opts);
+  if (!source) return;
+  let render: CardRender;
+  try {
+    render = (await compileCardSource(source)).render;
+  } catch (e) {
+    if (run === showing) paneFailed(`This could not be shown: ${(e as Error).message}`);
+    return;
+  }
+  if (run !== showing || !paneRoot) return;
   teardown = render(paneRoot, {
     cardId: `${props.ctx.cardId}:node`,
-    cardType: contacts ? "contactsView" : "nodeView",
+    cardType: cardType(source),
     initialState: "",
     setTitle: (t) => {
       if (t) paneTitle.value = t;
@@ -122,26 +136,34 @@ function show(opts: NodeViewOpts | null) {
       ...props.ctx.host,
       setState: () => {},
       setSource: () => {},
-      close: () => show(null),
+      close: () => void show(null),
     },
   });
 }
 
+function paneFailed(why: string) {
+  const p = document.createElement("p");
+  p.textContent = why;
+  p.style.cssText = "margin: 0; padding: 10px; color: var(--datalib-error-fg);";
+  paneRoot?.replaceChildren(p);
+}
+
 function openShownAsCard() {
-  const opts = shown.value;
-  if (!opts) return;
-  const contacts = contactsNodeOf(opts.node);
-  props.ctx.host.openCards(contacts ? contactsSource(contacts.label) : nodeSource(opts));
+  if (shownSource.value) props.ctx.host.openCards(shownSource.value);
 }
 
 // ---- chips ----
 
-/// A node's chip, drawn from what is known now: a source's from what
-/// `entities` says of its group, a place's from its own row.
+/// A node's chip, drawn from what is known now: a group's or a step's from
+/// what `entities` says of it, a place's from its own row.
 function chipEl(c: TreeChip | null): HTMLElement | null {
   if (!c) return null;
-  if (c.kind === "group") return entityCell(c.uri, c.shown, entities.lookup(c.uri), c.mark);
-  return nodeCell(c.id, c.name, c.nodeKind, c.doc);
+  if (c.kind === "node") return nodeCell(c.id, c.name, c.nodeKind, c.doc);
+  const view = entities.lookup(c.uri);
+  if (c.kind === "group") return entityCell(c.uri, c.shown, view, c.mark);
+  // Under its group, a step is called what the Sources table calls it,
+  // not "<group> · <step>" as a chip on its own is.
+  return entityCell(c.uri, view?.row?.name.label ?? c.shown, view, null, { keepShown: true });
 }
 
 const chipHost = { openCard: (source: string) => void props.ctx.host.openCards(source) };
@@ -173,7 +195,7 @@ function chipAt(ev: Event | undefined): HTMLElement | null {
 function pick(how: keyof typeof TREE_PICKS, node: TreeNode, chip: HTMLElement | null) {
   const c = chip ? chipOf(chip) : null;
   if (TREE_PICKS[how] === "card" && c) void runChipAction("open", c, chipHost);
-  else show(nodeOpts(node));
+  else void show(nodeOpts(node));
 }
 
 // The shown node's chip, in the pane's bar.
@@ -219,14 +241,17 @@ function holdLink(ev: Event) {
 onMounted(async () => {
   props.ctx.setTitle("Library");
   props.ctx.setHelp(
-    "<p>Your library as a tree: your contacts and the labels you gave them, " +
-      "then each source and the places in it — accounts, " +
-      "labels, workspaces, channels, folders, chats — a level at a time.</p>" +
-      "<p>Pick a place to list what is directly in it beside the tree, newest " +
-      "first, the picked one to read; the box above searches within it. " +
-      "A double-click on a name opens its " +
-      "card, and a right-click shows what else you can do with it. ↗ opens " +
-      "what is shown as a card of its own.</p>" +
+    "<p>Your library as a tree. <b>Sources</b> holds each source: its steps, " +
+      "then the places in it — accounts, labels, workspaces, channels, " +
+      "folders, chats — a level at a time. <b>Applets</b> holds your contacts " +
+      "and the labels you gave them, and the other applets you open. " +
+      "<b>Manage</b> holds the Sources table, the comparisons, the indexes, " +
+      "the applets, the packages and config.toml.</p>" +
+      "<p>Pick something to see it beside the tree: a place lists what is " +
+      "directly in it, newest first, and the box above searches within it; a " +
+      "source shows its card, and a step its part of the card's Sync tab. " +
+      "A double-click on a name opens its card, and a right-click shows what " +
+      "else you can do with it. ↗ opens what is shown as a card of its own.</p>" +
       "<p>The tree keeps what you opened, and what you showed, when you come back.</p>",
   );
   try {
@@ -238,7 +263,7 @@ onMounted(async () => {
   }
   const el = document.createElement("vs-tree") as VsTree;
   el.setAttribute("aria-label", "Library");
-  if (state.tree) el.viewState = state.tree;
+  el.viewState = state.tree ?? FIRST_OPEN;
   el.addEventListener("viewstatechange", save);
   el.extraCss = chipCss + TREE_CHIP_CSS;
   el.renderLabel = (node, label) => {
@@ -266,7 +291,7 @@ onMounted(async () => {
   el.dataSource = dataSource;
   treeHost.value?.appendChild(el);
   tree = el;
-  if (state.node) show(state.node);
+  if (state.node) void show(state.node);
 });
 
 onBeforeUnmount(() => {
@@ -294,11 +319,17 @@ const TREE_CHIP_CSS = `.label { display: flex; min-width: 0; } .label > .chip { 
           @dblclick="onTitleDblClick"
           @contextmenu="onTitleMenu"
         />
-        <button class="lib-pane-open" title="Open as a card of its own" @click="openShownAsCard">
+        <button
+          v-if="shownSource"
+          class="lib-pane-open"
+          title="Open as a card of its own"
+          @click="openShownAsCard"
+        >
           ↗
         </button>
       </header>
-      <p v-else class="lib-note">Pick a place in the tree to see what it holds.</p>
+      <p v-else class="lib-note">Pick something in the tree to see it here.</p>
+      <p v-if="shown && !shownSource" class="lib-note">What it holds is under it in the tree.</p>
       <div ref="paneEl" class="lib-pane-body" data-testid="library-node" />
     </section>
     <ChipMenu

@@ -133,20 +133,39 @@ no](searching.md#when-the-search-says-no)).
 `GET /library/children` answers each level of the Library tree, every
 kind of node through the one route. `node` says which:
 
-- none: the top. *Contacts*, when the library has a contacts store,
-  then each source the config declares, in its order;
-- `contacts:`: the labels your contacts carry, by name;
-- `contacts:label:<label>`: nothing; a label's contacts are the contacts
-  app's to list;
-- `source:<group id>`, or a place's uuid: the places in it, as
-  `/places` lists them ([below](#places)), in the source's order and
-  then by name.
+- none: the top, Datalib's areas, always in this order: `sources:`
+  (*Sources*), `applets:` (*Applets*) and `manage:` (*Manage*);
+- `sources:`: each source the config declares, in its order, as
+  `source:<group id>`;
+- `source:<group id>`: the group's steps, in the config's order, as
+  `step:<step id>`, then the places at its top, as `/places` lists them
+  ([below](#places)), in the source's order and then by name;
+- a place's uuid: the places in it, the same way;
+- `applets:`: the applets you open that the config runs: *Contacts*
+  (`contacts:`) and *Time series* (`applet:unified_time_series_index`);
+- `contacts:`: the labels your contacts carry, by name, as
+  `contacts:label:<label>`;
+- `manage:`: `manage:sources` (the Sources table), `manage:comparisons`,
+  `manage:indexes`, `manage:applets`, `manage:packages` and
+  `manage:config` (`config.toml`);
+- `manage:comparisons`: each comparison of two of a source's commits (a
+  `diff` group), as `source:<group id>`;
+- `manage:indexes`: each group with no type that runs a step, such as
+  the grid and search index, as `source:<group id>`;
+- `manage:applets`: every applet the config runs, by its id, as
+  `manage:applet:<applet id>`.
+
+Every other node holds nothing: a step, a label, an applet, and
+`manage:sources`, `manage:packages` and `manage:config`. A label's
+contacts are the contacts app's to list.
 
 The answer is `{"children": [ … ]}`, the whole level. Each child has the
 `id` to ask for to open it, its `label` and `has_children`; a place also
 its `kind` and, when it is a document, its `doc`; a label its
-`description`, how many contacts carry it; a source its `mark`. A
-`node` in any other shape is refused with a 400.
+`description`, how many contacts carry it; a group its `mark`. A step's
+`label` is the function its id ends in (`render_markdown`); the app
+draws it as its chip, named as the Sources table names it. A `node` in
+any other shape is refused with a 400.
 
 ### Places
 

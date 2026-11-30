@@ -2,9 +2,10 @@
 
 *Proposal (2026-11-28), revised 2026-11-29. Of it, §"What a node is"
 is built (#2119), and so are order-of-work steps 1 (§1, status on
-every chip), 2 (every group chip's menu is its Sources row's) and 3
-(one route answers every level of the tree, for the kinds of node the
-tree has now); the rest of §2 to §4 is not. What the screens do now was
+every chip), 2 (every group chip's menu is its Sources row's), 3 (one
+route answers every level of the tree) and 4 (§2's areas, a source's
+steps and the Manage area, but for the Sources pin); §3, §4 and *Home*
+are not. What the screens do now was
 seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections
@@ -466,7 +467,29 @@ Each step is one PR and is useful alone.
    it did before. A source's steps, the areas and Manage are added to it
    in step 4; a chip's status is still the chip's own to ask for.
 4. **The Manage area** (§2), its pane the Sources table; the Sources
-   pin moves to it.
+   pin moves to it. Built, but for the pin: the top is *Sources*,
+   *Applets* and *Manage*, and the tree opens on *Sources* the first
+   time; a source's steps lead its places, each its step chip named as
+   the Sources table names it; *Applets* holds *Contacts* and *Time
+   series* where the config runs their applets; *Manage* holds the
+   Sources table, the comparisons, the indexes, every applet, the
+   Packages dialog and `config.toml`. Picking a node shows its card:
+   a source its source card, a step that card's Sync tab at its
+   section (`library.ts::paneSource`). Left for later:
+   - **The Sources pin** moves with step 6, since a pin of *Manage* is
+     `libraryTreeView({ root })`, which step 6 adds.
+   - ***Home*** comes with step 5's folders; empty, it would only be a
+     node that never opens.
+   - **An applet under *Manage › Applets*** is its id as plain text:
+     `datalib:step/` names no applet, so it has no chip, no status and
+     no menu, and its pane is its screen where it has one. The Sources
+     table still shows an applet's state. A `datalib:applet/` name, or
+     the step name taking applets, would give it all three.
+   - **A package's applets** are under *Manage › Applets* but not
+     under *Applets*: which applets have a screen is a table in
+     `library.rs` (`SCREENS`), kept with
+     `cardSources.ts::appletBrowseSource`, and nothing yet tells the
+     route which card a package's applet opens.
 5. **Folders and links** (§3): the store, its routes, *Home*, the
    menu items, drag and drop (check what `vs-tree`'s vendored drag support gives
    first), and a test that a link to a place survives a re-render.

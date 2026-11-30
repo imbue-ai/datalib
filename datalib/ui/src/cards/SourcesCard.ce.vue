@@ -21,7 +21,7 @@ import { entities } from "./entities";
 import type { TableGridApi } from "./tableGridApi";
 
 // `add`: open on the add-source form, as the Dashboard's "Add source" does.
-const props = defineProps<{ ctx: CardCtx; add?: boolean }>();
+const props = defineProps<{ ctx: CardCtx; add?: boolean; packages?: boolean }>();
 
 props.ctx.setTitle("Sources");
 props.ctx.setHelp(SOURCES_HELP);
@@ -147,6 +147,7 @@ const columnOverrides: Record<string, Partial<Column<Row>>> = {
 
 onMounted(() => {
   if (props.add) openAdd();
+  if (props.packages) packagesOpen.value = true;
 });
 
 // A group's or step's Name is its chip (sourcesCardModel's `decorate`),

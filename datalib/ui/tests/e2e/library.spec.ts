@@ -1,10 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 
-// The Library card on the TNG root (cards/LibraryCard.ce.vue): the sources
-// as a tree, their places a level at a time from `/places`,
-// each drawn as its chip, and the place picked there shown beside it as a
-// node card: the search list held to it, with its preview. What is open
-// survives a reload.
+// The Library card on the TNG root (cards/LibraryCard.ce.vue): Datalib's
+// areas as a tree, each source's steps and places a level at a time, each
+// drawn as its chip, and the node picked there shown beside it: a place as
+// a node card (the search list held to it, with its preview), a source as
+// its card, a Manage entry as its table or file. What is open survives a
+// reload.
 
 const treeRow = (page: Page, text: string) =>
   page.locator("vs-tree .monaco-list-row", { hasText: text }).first();
@@ -13,6 +14,9 @@ const pane = (page: Page) => page.locator("[data-testid=library-node]");
 const nodeRows = (page: Page) => pane(page).locator(".sc-result");
 const previewTitle = (page: Page) => pane(page).locator(".sc-preview-body .doc-bar-title");
 const chipMenu = (page: Page) => page.locator(".chip-menu");
+/// A row by its level and its whole name, for a name two levels share.
+const rowAt = (page: Page, level: number, name: string) =>
+  page.locator(`vs-tree .monaco-list-row[aria-level="${level}"][aria-label="${name}"]`);
 
 async function openLibrary(page: Page) {
   await page.goto("/" + encodeURIComponent("libraryTreeView()"));
@@ -223,4 +227,42 @@ test("a place's chip opens its own card", async ({ page }) => {
   await engineering.dblclick();
   await expect(page.locator('.ct-card[data-card-source^="nodeView("]')).toHaveCount(1);
   await expect(page.locator(".ct-card-title").filter({ hasText: /^#engineering$/ })).toHaveCount(1);
+});
+
+/// The top is Datalib's three areas, Sources open the first time; a
+/// source's steps lead its places; Manage holds the Sources table and
+/// config.toml, each shown beside the tree when picked
+/// (docs/dev/plans/library_tree.md §2).
+test("the top is Sources, Applets and Manage, and Manage shows the Sources table", async ({
+  page,
+}) => {
+  await openLibrary(page);
+  const top = page.locator('vs-tree .monaco-list-row[aria-level="1"]');
+  await expect(top).toHaveText(["Sources", "Applets", "Manage"]);
+
+  // A step is its chip, named as the Sources table names it, and shows
+  // its group's card on the Sync tab.
+  await treeRow(page, "slack").click();
+  const step = treeRow(page, "Render markdown").locator(
+    "a.chip[data-entity='datalib:step/slack/render_markdown']",
+  );
+  await expect(step).toBeVisible();
+  await expect(treeRow(page, "Slack Workspace")).toBeVisible();
+  await step.click();
+  await expect(pane(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
+
+  // A click on an open node closes it, which brings Manage into view.
+  await rowAt(page, 1, "Sources").click();
+  await rowAt(page, 1, "Manage").click();
+  await rowAt(page, 2, "Sources").click();
+  await expect(page.locator(".lib-pane-title")).toHaveText("Sources");
+  await expect(pane(page).getByRole("button", { name: "Add source" })).toBeVisible();
+  await rowAt(page, 2, "config.toml").click();
+  await expect(page.locator(".lib-pane-title")).toHaveText("config.toml");
+  await expect(pane(page).getByRole("button", { name: "Save", exact: true })).toBeVisible();
+
+  // An area holds what is under it, and shows nothing of its own.
+  await rowAt(page, 1, "Applets").click();
+  await expect(page.locator(".lib-pane-title")).toHaveText("Applets");
+  await expect(page.locator(".lib-pane")).toContainText("What it holds is under it in the tree.");
 });

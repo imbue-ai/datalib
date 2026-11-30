@@ -351,8 +351,10 @@ and imports `chip.css`.
 
 **The Library card** (`LibraryCard.ce.vue`) draws its own: its tree's
 rows, inside `<vs-tree>`'s shadow root through the tree's `renderLabel`
-and `extraCss`, a source as its group's chip and every other node as its
-node's; and its pane's title as the shown node's. The tree's `menu`
+and `extraCss`: a group as its group's chip, a step as its step's, named
+as the Sources table names it under its group, and a place as its
+node's; and its pane's title as the shown node's. An area, an entry
+under *Manage*, *Contacts*, a label and an applet are their words. The tree's `menu`
 event and the title's `contextmenu` show `ChipMenu`, and a double-click
 on a chip opens its card. `ChipMenu` listens for Escape on the window
 in the capture phase, since the tree takes the key for itself.

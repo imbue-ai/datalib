@@ -444,7 +444,8 @@ test("a label given on a contact's page is a node of the Library tree listing wh
   await page.goto("/" + encodeURIComponent("libraryTreeView()"));
   const row = (text: string | RegExp) =>
     page.locator("vs-tree .monaco-list-row", { hasText: text }).first();
-  await row(/^Contacts$/).click({ timeout: 15_000 });
+  await row(/^Applets$/).click({ timeout: 15_000 });
+  await row(/^Contacts$/).click();
   await row(label).click();
   const pane = page.locator("[data-testid=library-node]");
   await expect(pane.locator(`.slick-row[data-key="${id}"]`)).toContainText(name);
