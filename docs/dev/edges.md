@@ -25,7 +25,9 @@ old set is replaced.
 
 `kind` says what the edge means, an `EdgeKind` stored as its number:
 `Link` (0), a link the page draws, or `ReplyTo` (1), an
-item that answers another. A number is never reused.
+item that answers another. A number is never reused. The grid index
+also holds `edge_kinds` (`kind`, `name`), the word for each number,
+written from the enum every time the index opens.
 
 ## Producers
 

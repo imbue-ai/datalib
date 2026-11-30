@@ -30,7 +30,7 @@ use datalib_schema::data_nodes::{
     DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL, PLACE_INDEX,
     TREE_INDEXES,
 };
-use datalib_schema::edges::{EdgeRow, DDL as EDGES_DDL};
+use datalib_schema::edges::{EdgeKind, EdgeRow, DDL as EDGES_DDL, EDGE_KINDS_DDL};
 use datalib_schema::filings::{FilingRow, DDL as FILINGS_DDL};
 use datalib_schema::grid_rows::{GridRow, DDL as GRID_ROWS_DDL, INDEXES as GRID_ROWS_INDEXES};
 use datalib_schema::markdowns::DDL as MARKDOWNS_TABLE_DDL;
@@ -709,6 +709,7 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
         .map(|(_table, ddl)| *ddl)
         .chain(std::iter::once(MARKDOWNS_DDL))
         .chain(EDGES_DDL.iter().map(|(_table, ddl)| *ddl))
+        .chain(std::iter::once(EDGE_KINDS_DDL))
         .chain(DATA_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(FILINGS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(RENDERED_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
@@ -735,7 +736,41 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<()> {
             .await
             .with_context(|| format!("create: {ddl}"))?;
     }
+    write_kind_names(conn).await?;
     planner_ranks::load(conn).await
+}
+
+/// The words beside the numbers `edges.kind` and `terms.kind` store, one
+/// row per variant of [`EdgeKind`] and `SearchTermKind`, so a person
+/// reading the index can join a number to what it means. Written from
+/// the enums on every open: a variant added is in the table at once.
+async fn write_kind_names(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    use strum::VariantArray;
+    for kind in EdgeKind::VARIANTS {
+        sql!(
+            "etl.render.grid.write_edge_kind_name",
+            "INSERT OR REPLACE INTO edge_kinds (kind, name) VALUES (?, ?)"
+        )
+        .query()
+        .bind(kind.as_i64())
+        .bind(kind.name())
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("write the name of edge kind {}", kind.name()))?;
+    }
+    for kind in datalib_schema::search_terms::SearchTermKind::VARIANTS {
+        sql!(
+            "etl.render.grid.write_term_kind_name",
+            "INSERT OR REPLACE INTO term_kinds (kind, name) VALUES (?, ?)"
+        )
+        .query()
+        .bind(i64::from(kind.code()))
+        .bind(kind.as_str())
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("write the name of term kind {}", kind.as_str()))?;
+    }
+    Ok(())
 }
 
 /// Drop each index of the file that this build does not make: one it
@@ -2815,6 +2850,49 @@ fn uuids_one_way(row: &GridRow) -> std::borrow::Cow<'_, GridRow> {
 }
 
 /// Fails unless SQLite plans every one of `statements` through an index.
+#[cfg(test)]
+mod kind_names_tests {
+    use super::*;
+    use datalib_sql::test_sql;
+    use strum::VariantArray;
+
+    /// `edge_kinds` and `term_kinds` hold every variant of their enum, by
+    /// the number the index stores and the enum's own word, and nothing
+    /// else: a reader joining a number to its word gets the build's.
+    #[tokio::test]
+    async fn the_index_names_every_edge_and_term_kind_as_its_enum_does() {
+        let td = tempfile::tempdir().unwrap();
+        let pool = open_index(&td.path().join("db.sqlite"))
+            .await
+            .expect("open_index");
+        let read = |sql: Sql| {
+            let pool = pool.clone();
+            async move {
+                sql.query_as::<(i64, String)>()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        let edges = read(test_sql!("SELECT kind, name FROM edge_kinds ORDER BY kind")).await;
+        let want: Vec<(i64, String)> = EdgeKind::VARIANTS
+            .iter()
+            .map(|k| (k.as_i64(), k.name().to_string()))
+            .collect();
+        assert_eq!(edges, want);
+        assert_eq!(edges[1], (1, "reply_to".to_string()));
+        let terms = read(test_sql!("SELECT kind, name FROM term_kinds ORDER BY kind")).await;
+        let mut want: Vec<(i64, String)> = datalib_schema::search_terms::SearchTermKind::VARIANTS
+            .iter()
+            .map(|k| (i64::from(k.code()), k.as_str().to_string()))
+            .collect();
+        want.sort();
+        assert_eq!(terms, want);
+        assert!(terms.contains(&(3, "from".to_string())), "{terms:?}");
+        pool.close().await;
+    }
+}
+
 #[cfg(test)]
 pub(crate) async fn assert_searched_by_index(pool: &SqlitePool, statements: &[Sql]) {
     for sql in statements {
