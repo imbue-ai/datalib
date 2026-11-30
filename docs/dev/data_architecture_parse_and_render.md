@@ -1280,9 +1280,10 @@ from `NormalizedChatItem::date_offset_secs`), and the message's grid row
 keeps the same offset in `created_at`. A message whose source names no
 clock (epoch milliseconds, a service's own `Z`, a Slack `ts`: a profile's
 `tz` is where its author is now, not where they were) is written in `Z`
-(`datalib_time::with_unknown_offset`), in the header and in
-`created_at`, and the viewer reads it on its reader's clock. A real UTC
-clock (an email dated `+0000`) stays `+00:00`. A grid
+(`IsoOffsetTimestamp::to_rfc9557_secs`), in the header, in every other
+`<time>` on the page and in `created_at`, and the viewer reads it on its
+reader's clock. A real UTC clock (an email dated `+0000`) stays
+`+00:00`. A grid
 row's text is not markdown and keeps plain words
 (`datalib_time::short_ts`). Not `<time>`s yet: a contact's details
 ("Friends since"), and a Garmin device's last sync, which Garmin writes

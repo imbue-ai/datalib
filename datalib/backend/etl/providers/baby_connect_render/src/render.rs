@@ -74,10 +74,7 @@ fn entry_time(entry: &Value, zone: Option<&NamedZone>) -> Option<(String, String
         None => {
             let ms = wall.and_utc().timestamp_millis();
             let t = IsoOffsetTimestamp::from_unix_millis(ms)?;
-            Some((
-                datalib_time::with_unknown_offset(t.to_rfc3339_secs()),
-                timestamp_html(Some(ms), None),
-            ))
+            Some((t.to_rfc9557_secs(), timestamp_html(Some(ms), None)))
         }
     }
 }

@@ -161,11 +161,6 @@ pub fn source_link(url: &str) -> String {
 /// re-rendering anything.
 pub fn timestamp_html(date_ms: Option<i64>, offset_secs: Option<i32>) -> String {
     match date_ms.and_then(|ms| IsoOffsetTimestamp::from_unix_millis_at(ms, offset_secs)) {
-        Some(t) if offset_secs.is_none() => time_element_at(
-            " class=\"msg-ts\"",
-            &t,
-            datalib_time::with_unknown_offset(t.to_rfc3339_secs()),
-        ),
         Some(t) => time_element(" class=\"msg-ts\"", &t),
         // Either no stamp at all or a number that is not an instant.
         // `display_ts` spells those two apart, and neither has an ISO
@@ -195,9 +190,8 @@ pub fn stamp_text_html(s: &str) -> String {
 }
 
 /// A message's time kept as text, in a message header's form, always
-/// marked `msg-ts`, which is how the viewer knows a header. A stamp whose
-/// source names no clock (`Z`, `-00:00`) stays `Z`, as [`timestamp_html`]
-/// writes one; a day is a day, and text that is neither is shown as
+/// marked `msg-ts`, which is how the viewer knows a header. A day is a
+/// day, and text that is neither an instant nor a day is shown as
 /// written.
 pub fn message_stamp_text_html(s: &str) -> String {
     let Ok(t) = datalib_time::parse_strict(s) else {
@@ -206,22 +200,15 @@ pub fn message_stamp_text_html(s: &str) -> String {
             None => format!("<span class=\"msg-ts\">{}</span>", escape_md_inline(s)),
         };
     };
-    let names_no_clock = s.ends_with(['Z', 'z']) || s.ends_with("-00:00");
-    let iso = if names_no_clock {
-        datalib_time::with_unknown_offset(t.to_rfc3339_secs())
-    } else {
-        t.to_rfc3339_secs()
-    };
-    time_element_at(" class=\"msg-ts\"", &t, iso)
+    time_element(" class=\"msg-ts\"", &t)
 }
 
+/// Every `<time>` a page writes for an instant: `datetime` ends in `Z`
+/// where the source named no clock, in its offset otherwise (RFC 9557).
 fn time_element(class: &str, t: &IsoOffsetTimestamp) -> String {
-    time_element_at(class, t, t.to_rfc3339_secs())
-}
-
-fn time_element_at(class: &str, t: &IsoOffsetTimestamp, iso: String) -> String {
     format!(
         "<time{class} datetime=\"{iso}\" title=\"{full}\">{short}</time>",
+        iso = t.to_rfc9557_secs(),
         full = datalib_time::full_ts(t),
         short = datalib_time::short_ts(t),
     )
@@ -281,15 +268,35 @@ mod tests {
              title=\"2026-01-06 08:00:00 +01:00\">Tue Jan 6th, 2026 at 08:00</time>",
         );
         assert_eq!(
-            stamp_text_html("2369-04-15T10:05:00.000Z"),
-            "<time datetime=\"2369-04-15T10:05:00+00:00\" \
-             title=\"2369-04-15 10:05:00 UTC\">Tue Apr 15th, 2369 at 10:05</time>",
-        );
-        assert_eq!(
             stamp_text_html("2369-03-18"),
             "<time datetime=\"2369-03-18\">Tue Mar 18th, 2369</time>",
         );
         assert_eq!(stamp_text_html("<b>soon</b>"), "&lt;b&gt;soon&lt;/b&gt;");
+    }
+
+    /// An "Added" or "Edited" stamp whose source wrote `…Z` came out
+    /// `+00:00`, which the viewer's "as written" clock showed as the
+    /// author's UTC; only a message header kept the `Z`.
+    #[test]
+    fn a_stamp_keeps_an_unknown_clock() {
+        let unknown = "<time datetime=\"2369-04-15T10:05:00Z\" \
+                       title=\"2369-04-15 10:05:00 UTC\">Tue Apr 15th, 2369 at 10:05</time>";
+        assert_eq!(stamp_text_html("2369-04-15T10:05:00.000Z"), unknown);
+        assert_eq!(stamp_text_html("2369-04-15T10:05:00-00:00"), unknown);
+        let unix = datalib_time::parse_strict("2369-04-15T10:05:00Z")
+            .unwrap()
+            .to_unix_millis();
+        assert_eq!(
+            stamp_html(&IsoOffsetTimestamp::from_unix_millis(unix).unwrap()),
+            unknown
+        );
+        let utc_clock = "<time datetime=\"2369-04-15T10:05:00+00:00\" \
+                         title=\"2369-04-15 10:05:00 UTC\">Tue Apr 15th, 2369 at 10:05</time>";
+        assert_eq!(stamp_text_html("2369-04-15T10:05:00+00:00"), utc_clock);
+        assert_eq!(
+            stamp_html(&datalib_time::parse_strict("2369-04-15T10:05:00+00:00").unwrap()),
+            utc_clock
+        );
     }
 
     /// A forge comment's `…Z` came out `+00:00`, claiming a UTC clock
