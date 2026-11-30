@@ -8,8 +8,11 @@ import {
   HOME_NODE,
   contactsNodeOf,
   dropOn,
-  homeActionOf,
-  homeMenu,
+  libraryCardProps,
+  pinOf,
+  rootNodeOf,
+  treeActionOf,
+  treeMenu,
   linkTargetOf,
   nameOf,
   isNodeId,
@@ -143,13 +146,7 @@ describe("what a node opens", () => {
     expect(opens("manage:applet:datalib_contacts")).toBe(contactsSource());
     expect(opens(CONTACTS_NODE)).toBe(contactsSource());
     expect(opens("manage:applet:unified_grid_and_search_index")).toBeNull();
-    for (const node of [
-      "sources:",
-      "applets:",
-      "manage:",
-      "manage:comparisons",
-      "manage:indexes",
-    ]) {
+    for (const node of ["sources:", "applets:", "home:", "manage:comparisons", "manage:indexes"]) {
       expect(opens(node), node).toBeNull();
     }
   });
@@ -199,12 +196,24 @@ describe("Home", () => {
   const FOLDER = "5036cc6d-b28b-4aa8-a364-a3c1fdf2cd19";
   const LINK = "4400edde-50bb-4c45-966a-499e074b1e73";
   const home = treeNode(child({ id: HOME_NODE, label: "Home", has_children: true }));
-  const folder = treeNode(child({ id: FOLDER, label: "Away missions", home: true }));
-  const link = treeNode(
-    child({ id: LINK, label: "#bridge", home: true, target: `datalib:node/${PLACE}` }),
+  const folder = treeNode(
+    child({ id: FOLDER, label: "Away missions", home: true, name: `datalib:node/${FOLDER}` }),
   );
-  const source = treeNode(child({ id: "source:slack", label: "Slack", has_children: true }));
-  const step = treeNode(child({ id: "step:slack/ingest", label: "ingest" }));
+  const link = treeNode(
+    child({
+      id: LINK,
+      label: "#bridge",
+      home: true,
+      target: `datalib:node/${PLACE}`,
+      name: `datalib:node/${LINK}`,
+    }),
+  );
+  const source = treeNode(
+    child({ id: "source:slack", label: "Slack", has_children: true, name: "datalib:group/slack" }),
+  );
+  const step = treeNode(
+    child({ id: "step:slack/ingest", label: "ingest", name: "datalib:step/slack/ingest" }),
+  );
 
   /** What a link names is in the tree where it lives too, so a node seen
    *  through a link takes an id of its own, led by the link's, and is
@@ -260,7 +269,8 @@ describe("Home", () => {
   it("names what a link may point at, and reads one a drag carried", () => {
     expect(nameOf(source)).toBe("datalib:group/slack");
     expect(nameOf(step)).toBe("datalib:step/slack/ingest");
-    expect(nameOf(treeNode(child({ id: PLACE, label: "#bridge" })))).toBe(`datalib:node/${PLACE}`);
+    const place = treeNode(child({ id: PLACE, label: "#bridge", name: `datalib:node/${PLACE}` }));
+    expect(nameOf(place)).toBe(`datalib:node/${PLACE}`);
     expect(nameOf(link)).toBe(`datalib:node/${PLACE}`);
     expect(nameOf(treeNode(child({ id: "applets:", label: "Applets" })))).toBeNull();
     expect(linkTargetOf(`# a comment\r\ndatalib:node/${PLACE}\r\n`)).toBe(`datalib:node/${PLACE}`);
@@ -271,12 +281,55 @@ describe("Home", () => {
   });
 
   it("adds Home's entries to a row's menu", () => {
-    const ids = (n: typeof home) => homeMenu(n).map((e) => homeActionOf(e.id));
+    const ids = (n: typeof home) => treeMenu(n).map((e) => treeActionOf(e.id));
     expect(ids(home)).toEqual(["new-folder"]);
-    expect(ids(folder)).toEqual(["new-folder", "rename", "remove"]);
-    expect(ids(link)).toEqual(["rename", "remove"]);
-    expect(ids(source)).toEqual(["add-to-home"]);
+    expect(ids(folder)).toEqual(["new-folder", "rename", "remove", "pin"]);
+    expect(ids(link)).toEqual(["rename", "remove", "pin"]);
+    expect(ids(source)).toEqual(["add-to-home", "pin"]);
+    expect(ids(step), "a step has no tree under it").toEqual(["add-to-home"]);
     expect(ids(treeNode(child({ id: "manage:", label: "Manage" })))).toEqual([]);
-    expect(homeActionOf("open")).toBeNull();
+    expect(treeActionOf("open")).toBeNull();
+  });
+});
+
+describe("a pinned node", () => {
+  const PLACE = "0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10";
+
+  /** A Library card is rooted at a source or a node, by its name, and
+   *  refuses anything else: what it is given goes into a request. */
+  it("roots the tree at a source or a node, by name", () => {
+    expect(rootNodeOf("datalib:group/slack")).toBe("source:slack");
+    expect(rootNodeOf(`datalib:node/${PLACE}`)).toBe(PLACE);
+    expect(rootNodeOf("datalib:group/../x")).toBeNull();
+    expect(rootNodeOf("datalib:step/slack/ingest")).toBeNull();
+    expect(rootNodeOf("manage:")).toBeNull();
+    expect(libraryCardProps(undefined)).toEqual({ root: null, name: null });
+    expect(libraryCardProps({ root: "datalib:group/slack", name: "Slack" })).toEqual({
+      root: "datalib:group/slack",
+      name: "Slack",
+    });
+    expect(() => libraryCardProps({ root: "../config.toml" })).toThrow(/libraryTreeView/);
+  });
+
+  /** A pin is the Library rooted at the node, called what it is called;
+   *  a link's pin roots it at what the link names. */
+  it("pins the tree under a node", () => {
+    const manage = treeNode(
+      child({ id: "manage:", label: "Manage", has_children: true, name: `datalib:node/${PLACE}` }),
+    );
+    const pin = pinOf(manage)!;
+    expect(pin.name).toBe("Manage");
+    expect(parseCardSource(pin.source)).toMatchObject({
+      name: "libraryTreeView",
+      args: [{ root: `datalib:node/${PLACE}`, name: "Manage" }],
+    });
+    const link = treeNode(
+      child({ id: "l", label: "Slack", home: true, target: "datalib:group/slack", name: "x" }),
+    );
+    expect(parseCardSource(pinOf(link)!.source)).toMatchObject({
+      args: [{ root: "datalib:group/slack" }],
+    });
+    expect(pinOf(treeNode(child({ id: "applets:", label: "Applets" })))).toBeNull();
+    expect(paneSource({ node: "manage:", name: "Manage" })).toBe(SOURCES_CARD);
   });
 });

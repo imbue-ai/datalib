@@ -1499,6 +1499,19 @@ time.date-from-t0 {
   font-size: 0.7rem;
   color: var(--datalib-muted);
 }
+.problem-fold-button {
+  font: inherit;
+  font-size: 0.75rem;
+  padding: 0;
+  color: var(--datalib-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.problem-fold-button:hover {
+  color: inherit;
+}
 .problem-jump {
   color: inherit;
   text-decoration: underline dotted;
@@ -6189,7 +6202,7 @@ And take Data with you.</p>
 </div>
 </section>
 <section class="preview-source" id="src-google-takeout">
-<h2 class="preview-source-name">google-takeout <span class="preview-count">19 documents</span></h2>
+<h2 class="preview-source-name">google-takeout <span class="preview-count">20 documents</span></h2>
 <div class="preview-doc">
 <h3 class="preview-name">google-takeout/00000000-0000-811b-999e-be378270a4c8.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-811b-999e-be378270a4c8">Jean-Luc Picard</h1>
@@ -6374,7 +6387,7 @@ Riker out.</p>
 <td><a href="datalib:step/google-takeout/ingest" title="google-takeout/ingest" class="chip" data-entity="datalib:step/google-takeout/ingest">ingest</a></td>
 <td><code>google-takeout/ingest/blobs.sqlite#cas_objects</code></td>
 <td></td>
-<td>12 rows</td>
+<td>15 rows</td>
 <td><span id="m-00000000-0000-812f-99cb-77b7fe27d783" data-section-uuid="00000000-0000-812f-99cb-77b7fe27d783"><code>00000000</code></span></td>
 </tr>
 <tr>
@@ -6390,7 +6403,7 @@ Riker out.</p>
 <td><a href="datalib:step/google-takeout/ingest" title="google-takeout/ingest" class="chip" data-entity="datalib:step/google-takeout/ingest">ingest</a></td>
 <td><code>google-takeout/ingest/entities.doltlite_db#chat_attachments</code></td>
 <td></td>
-<td>4 rows</td>
+<td>7 rows</td>
 <td><span id="m-00000000-0000-87ba-820e-b8cfeb43e26a" data-section-uuid="00000000-0000-87ba-820e-b8cfeb43e26a"><code>00000000</code></span></td>
 </tr>
 <tr>
@@ -6406,7 +6419,7 @@ Riker out.</p>
 <td><a href="datalib:step/google-takeout/ingest" title="google-takeout/ingest" class="chip" data-entity="datalib:step/google-takeout/ingest">ingest</a></td>
 <td><code>google-takeout/ingest/entities.doltlite_db#chat_messages</code></td>
 <td></td>
-<td>6 rows</td>
+<td>7 rows</td>
 <td><span id="m-00000000-0000-86f6-9fe8-fec142640ab9" data-section-uuid="00000000-0000-86f6-9fe8-fec142640ab9"><code>00000000</code></span></td>
 </tr>
 <tr>
@@ -6438,7 +6451,7 @@ Riker out.</p>
 <td><a href="datalib:step/google-takeout/ingest" title="google-takeout/ingest" class="chip" data-entity="datalib:step/google-takeout/ingest">ingest</a></td>
 <td><code>google-takeout/ingest/entities.doltlite_db#ingested_files</code></td>
 <td></td>
-<td>28 rows</td>
+<td>29 rows</td>
 <td><span id="m-00000000-0000-8697-9555-8469b6656bdc" data-section-uuid="00000000-0000-8697-9555-8469b6656bdc"><code>00000000</code></span></td>
 </tr>
 <tr>
@@ -6494,7 +6507,7 @@ Riker out.</p>
 <td><a href="datalib:step/google-takeout/ingest" title="google-takeout/ingest" class="chip" data-entity="datalib:step/google-takeout/ingest">ingest</a></td>
 <td><code>google-takeout/ingest/entities.doltlite_db#voice_attachments</code></td>
 <td></td>
-<td>5 rows</td>
+<td>6 rows</td>
 <td><span id="m-00000000-0000-8874-9a90-086e2689cd14" data-section-uuid="00000000-0000-8874-9a90-086e2689cd14"><code>00000000</code></span></td>
 </tr>
 <tr>
@@ -6518,7 +6531,7 @@ Riker out.</p>
 <td><a href="datalib:step/google-takeout/ingest" title="google-takeout/ingest" class="chip" data-entity="datalib:step/google-takeout/ingest">ingest</a></td>
 <td><code>google-takeout/ingest/entities.doltlite_db#voice_messages</code></td>
 <td></td>
-<td>11 rows</td>
+<td>12 rows</td>
 <td><span id="m-00000000-0000-8483-9681-e5bafdf2e7e7" data-section-uuid="00000000-0000-8483-9681-e5bafdf2e7e7"><code>00000000</code></span></td>
 </tr>
 <tr>
@@ -6568,6 +6581,13 @@ Riker out.</p>
 <p>📄 <a href="https://drive.google.com/open?id=1TNGdutyRoster">Duty roster</a></p>
 <p>📎 <a href="/data/google-takeout/ingest/blob/66c6a8af21279000d6f18e4566251a185b2e0cd6cd60acd91e3fd5e67d545e6d">course-laid-in.txt</a> — 58 B</p>
 <p>🖼 <em>[risa-shore-leave.png (not yet fetched)]</em></p>
+</div>
+<div id="m-01956840-4f80-8afb-8f82-3320564eac1a" data-section-uuid="01956840-4f80-8afb-8f82-3320564eac1a" class="msg msg--google_takeout msg--chat">
+<h2><a href="mailto:data@enterprise.starfleet" title="Data &lt;data@enterprise.starfleet&gt;" class="chip" data-handle="email:data@enterprise.starfleet">Data</a> <time class="msg-ts" datetime="2025-03-05T21:40:00+00:00" title="2025-03-05 21:40:00 UTC">Wed Mar 5th, 2025 at 21:40</time></h2>
+<p>The sensor logs, Captain.</p>
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="viewscreen.jpg"></p>
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="moriarty.png"></p>
+<p>📎 <em>[tricorder-scan (not yet fetched)]</em></p>
 </div>
 </div>
 </div>
@@ -6771,6 +6791,16 @@ Ask for the green drink.</p>
 <p><strong>Voicemail:</strong> Commander, the away team is ready.</p>
 <p><audio controls src="/data/google-takeout/ingest/blob/a5b3ab3e7284746147292745b086a5bef098475811ddb1c09c938c4fcd657979"></audio></p>
 <p>🔊 <a href="/data/google-takeout/ingest/blob/a5b3ab3e7284746147292745b086a5bef098475811ddb1c09c938c4fcd657979">Lieutenant Worf, Son of Mogh, Chief of Security - Voi.mp3</a> — 23 B</p>
+</div>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">google-takeout/00000000-0000-8fd5-be55-fabeaf291ce0.md</h3>
+<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8fd5-be55-fabeaf291ce0">Reginald E Barclay</h1>
+<div id="m-0b503818-3600-867e-92f3-78e2d3e191c6" data-section-uuid="0b503818-3600-867e-92f3-78e2d3e191c6" class="msg msg--google_takeout msg--chat">
+<h2><a href="tel:+12025550148" title="Reginald E Barclay (+12025550148)" class="chip" data-handle="tel:+12025550148">Reginald E Barclay</a> <time class="msg-ts" datetime="2364-03-07T20:00:00Z" title="2364-03-07 20:00:00 UTC">Sat Mar 7th, 2364 at 20:00</time></h2>
+<p>The transporter logs, sir.</p>
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="Reginald E Barclay - Text - 2364-03-07T12_00_00Z-1.jpg"></p>
 </div>
 </div>
 </div>

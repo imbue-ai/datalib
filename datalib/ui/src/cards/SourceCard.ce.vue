@@ -147,6 +147,7 @@ const docsCtx: CardCtx = {
     setState: (state) => (docsState.value = state),
     setSource: () => {},
     becomeComposite: () => {},
+    pin: (source, name) => props.ctx.host.pin(source, name),
     close: () => {},
   },
 };

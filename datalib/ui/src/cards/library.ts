@@ -7,10 +7,13 @@ import { isUuid, parseDoc, parseNode, writeNode } from "@/uri";
 import {
   appletBrowseSource,
   contactsSource,
+  librarySource,
   nodeSource,
   sourceSource,
+  type LibraryOpts,
   type NodeViewOpts,
 } from "./cardSources";
+import LIBRARY_NODES from "./libraryNodes.json";
 import { entityFromUri, uriFromEntity } from "./chipLinks";
 import type { MenuItem } from "./chipActions";
 import { SOURCES_CARD } from "./sourcesAsk";
@@ -55,6 +58,8 @@ export type TreeNode = {
   target?: string;
   /// A link whose target the library no longer has.
   gone?: boolean;
+  /// The `datalib:` name it is called by, where it has one.
+  name?: string;
 };
 
 /// What the tree route is asked for to open `n`.
@@ -81,7 +86,44 @@ export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeN
     ...(c.home ? { home: true } : {}),
     ...(c.target ? { target: c.target } : {}),
     ...(c.gone ? { gone: true } : {}),
+    ...(c.name ? { name: c.name } : {}),
   };
+}
+
+/// The `datalib:` name of each node Datalib makes, by how the tree route
+/// spells it (`libraryNodes.json`, which the route reads too).
+export function fixedName(spelling: keyof typeof LIBRARY_NODES): string {
+  return writeNode(LIBRARY_NODES[spelling]);
+}
+
+/// The Library rooted at Manage, which shows the Sources table: the pin
+/// that holds what the Sources card did, and what "Open Sources" shows.
+export const MANAGE_CARD = librarySource({ root: fixedName("manage:"), name: "Manage" });
+
+/// The tree route's node a `datalib:` name is, for a Library card rooted
+/// there: a source's group, or a node by its uuid (a place, a folder or
+/// link of Home, a node Datalib makes). Null for any other name.
+export function rootNodeOf(root: string): string | null {
+  const entity = entityFromUri(root);
+  if (entity?.kind === "group")
+    return GROUP_ID.test(entity.id) ? `${GROUP_NODE}${entity.id}` : null;
+  return parseNode(root);
+}
+
+/// A Library card's arguments, as card source gave them, or why they will
+/// not do: `root` goes into a request, so it is taken only as a name
+/// `rootNodeOf` reads.
+export function libraryCardProps(opts: Partial<LibraryOpts> | undefined): {
+  root: string | null;
+  name: string | null;
+} {
+  const root = opts?.root;
+  if (root !== undefined && (typeof root !== "string" || rootNodeOf(root) === null)) {
+    throw new Error(
+      'libraryTreeView roots the tree at a source or a node by its name: libraryTreeView({ root: "datalib:node/<uuid>" })',
+    );
+  }
+  return { root: root ?? null, name: typeof opts?.name === "string" ? opts.name : null };
 }
 
 /// Home, the person's own part of the tree: the folders they made and the
@@ -100,21 +142,12 @@ export function isHomeFolder(n: TreeNode): boolean {
   return n.id === HOME_NODE || (isHomeEntry(n) && n.target === undefined);
 }
 
-/// The `datalib:` name a link to `n` carries, and what `n` carries when
-/// dragged: a source's, a step's, a place's; a link's is what it names.
-/// Null for what has none yet: an area, an applet, a contact label.
+/// The `datalib:` name a link to `n` carries, a pin of it opens and a drag
+/// of it carries: the one the tree route says it is called by, and for a
+/// link of Home what it names. Null for what has none: an applet, a
+/// contact label.
 export function nameOf(n: TreeNode): string | null {
-  if (n.home) return n.target ?? writeNode(routeOf(n));
-  const route = routeOf(n);
-  if (route.startsWith(GROUP_NODE)) {
-    const id = route.slice(GROUP_NODE.length);
-    return GROUP_ID.test(id) ? uriFromEntity("group", id) : null;
-  }
-  if (route.startsWith(STEP_NODE)) {
-    const id = route.slice(STEP_NODE.length);
-    return GROUP_ID.test(id) ? uriFromEntity("step", id) : null;
-  }
-  return isUuid(route) ? writeNode(route) : null;
+  return (n.home ? n.target : undefined) ?? n.name ?? null;
 }
 
 /// The name a link may point at, from text a drag carried (a
@@ -175,8 +208,10 @@ const STEP_NODE = "step:";
 const APPLET_NODE = "applet:";
 const MANAGED_APPLET_NODE = "manage:applet:";
 
-/// The cards the Manage entries show, by their node.
+/// The cards the Manage entries show, by their node. Manage itself shows
+/// the Sources table, so that a pin of Manage opens on it.
 const MANAGE_PANES: Record<string, string> = {
+  "manage:": SOURCES_CARD,
   "manage:sources": SOURCES_CARD,
   "manage:packages": "sourcesView({ packages: true })",
   "manage:config": "configView()",
@@ -326,16 +361,32 @@ export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
   return { node: opts.node, name: typeof opts.name === "string" ? opts.name : null, doc };
 }
 
-/// What the tree's menu adds for Home, after a chip's own entries: a new
-/// folder in Home or one of its folders; renaming and removing a folder or
-/// a link where it lives; a link in Home to anything with a name.
-export type HomeAction = "new-folder" | "rename" | "remove" | "add-to-home";
-const HOME_ACTION = "home:";
+/// The card a pin of `n` opens: the Library rooted at it, called what it
+/// is called. Null for a node no card can be rooted at (a step).
+export function pinOf(n: TreeNode): { source: string; name: string } | null {
+  const root = nameOf(n);
+  if (!root || rootNodeOf(root) === null) return null;
+  return { source: librarySource({ root, name: n.label }), name: n.label };
+}
 
-export function homeMenu(node: TreeNode): MenuItem[] {
+/// What the tree's menu adds after a chip's own entries: a new folder in
+/// Home or one of its folders; renaming and removing a folder or a link
+/// where it lives; a link in Home to anything with a name; and pinning
+/// anything a Library card can be rooted at.
+export type TreeAction = "new-folder" | "rename" | "remove" | "add-to-home" | "pin";
+const TREE_ACTION = "tree:";
+const TREE_ACTIONS: readonly TreeAction[] = [
+  "new-folder",
+  "rename",
+  "remove",
+  "add-to-home",
+  "pin",
+];
+
+export function treeMenu(node: TreeNode): MenuItem[] {
   const out: MenuItem[] = [];
-  const item = (action: HomeAction, label: string, danger = false) =>
-    out.push({ id: `${HOME_ACTION}${action}`, label, ...(danger ? { danger } : {}) });
+  const item = (action: TreeAction, label: string, danger = false) =>
+    out.push({ id: `${TREE_ACTION}${action}`, label, ...(danger ? { danger } : {}) });
   if (isHomeFolder(node)) item("new-folder", "New folder…");
   if (isHomeEntry(node)) {
     item("rename", "Rename…");
@@ -343,15 +394,14 @@ export function homeMenu(node: TreeNode): MenuItem[] {
   } else if (nameOf(node)) {
     item("add-to-home", "Add a link to Home");
   }
+  if (pinOf(node)) item("pin", "Pin to sidebar");
   if (out.length) out[0] = { ...out[0], separator: true };
   return out;
 }
 
-/// The Home action a menu entry's id names, or null for a chip's own.
-export function homeActionOf(id: string): HomeAction | null {
-  if (!id.startsWith(HOME_ACTION)) return null;
-  const action = id.slice(HOME_ACTION.length);
-  return (
-    (["new-folder", "rename", "remove", "add-to-home"] as const).find((a) => a === action) ?? null
-  );
+/// The tree action a menu entry's id names, or null for a chip's own.
+export function treeActionOf(id: string): TreeAction | null {
+  if (!id.startsWith(TREE_ACTION)) return null;
+  const action = id.slice(TREE_ACTION.length);
+  return TREE_ACTIONS.find((a) => a === action) ?? null;
 }

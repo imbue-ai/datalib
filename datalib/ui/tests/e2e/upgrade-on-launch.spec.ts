@@ -16,6 +16,12 @@ type Upgrade = {
   rerender: string[];
 };
 
+// A card on screen (the pinned Manage, say) may still be reading the
+// config when a test ends; its stubbed answer then has no test to go to.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 async function launchWith(page: Page, upgrade: Upgrade) {
   await page.route("**/api/config", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();

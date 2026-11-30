@@ -1,0 +1,13 @@
+{
+  "sources:": "9ba70657-9e8a-4679-9c5b-01d705ced89e",
+  "applets:": "04e63456-21f7-48e6-98cd-103aedd6e644",
+  "home:": "3cc2dc35-c917-4821-bee7-f306de0a8140",
+  "manage:": "fc055a8c-d170-4223-9306-ff05a283f8f9",
+  "contacts:": "a7ba584c-777c-43a0-8973-925c79d93089",
+  "manage:sources": "1240a6ff-9e3d-4723-96e8-8f98718a4269",
+  "manage:comparisons": "02e0ec68-3e7f-4dc2-be9c-c18d6df22526",
+  "manage:indexes": "85e09df5-1fd4-44dc-a5e9-2245b27fabfe",
+  "manage:applets": "04972be6-4b0e-4f6c-ba54-b71deb87bc49",
+  "manage:packages": "e494bee0-1f9f-4fd4-aea3-6fbb4c5e7409",
+  "manage:config": "0edf62c8-99cf-46d6-9b65-484234ce2851"
+}

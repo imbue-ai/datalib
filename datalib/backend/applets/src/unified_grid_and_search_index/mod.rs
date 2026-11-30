@@ -228,6 +228,7 @@ pub fn serve(port: u16) -> Result<()> {
             .route("/node/{uuid}", get(places::node_handler))
             .route("/sources_with_places", get(places::sources_handler))
             .route("/library/children", get(library::handler))
+            .route("/library/node", get(library::node_handler))
             .route("/library/folder", post(home::folder))
             .route("/library/link", post(home::link))
             .route("/library/rename", post(home::rename))

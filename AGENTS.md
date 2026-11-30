@@ -6,6 +6,19 @@ conventions that aren't obvious from the code. If you are an agent
 *using* Datalib (running syncs, querying a user's mirror, writing a
 custom step), start with [`agent_user.md`](docs/agent_user.md) instead.
 
+## Names and places: the web's links, the file system's tree
+
+Datalib organizes everything with two ideas most people already know.
+From the web: everything has an address you can point at, a `datalib:`
+link ([`uri/README.md`](datalib/backend/uri/README.md)). From the file
+system: everything sits somewhere in one tree, the Library, where a
+person makes folders and keeps links in them, as a symlink is kept, and
+a symlink is just such an address
+([`home/README.md`](datalib/backend/home/README.md)). When something new
+needs naming or arranging, give it a `datalib:` name and a place in that
+tree; don't build a second way (a bookmark list, a tag store, another
+hierarchy).
+
 ## Doc map
 
 Where to start for each area. Only the docs directly under `docs/dev/`

@@ -92,6 +92,7 @@ has the parameters.
 | `GET /places/{parent}?after=&limit=` | the places directly in a place, a page at a time; `source:<id>` for those at a source's top ([below](#places)) |
 | `GET /sources_with_places` | the sources that hold places, by id |
 | `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
+| `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
 | `POST /library/folder`, `/link`, `/rename`, `/move`, `/remove` | change *Home*, your folders and the links in them ([below](#home)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
@@ -171,7 +172,12 @@ The answer is `{"children": [ … ]}`, the whole level. Each child has the
 its `kind` and, when it is a document, its `doc`; a label its
 `description`, how many contacts carry it; a group its `mark`; a folder
 or a link of *Home* `"home": true`, and a link its `target`, and
-`"gone": true` once the library no longer has what it names. A step's
+`"gone": true` once the library no longer has what it names. Every node
+with a `datalib:` name has it as `name`: `datalib:group/<id>`,
+`datalib:step/<id>`, or `datalib:node/<uuid>` for a place, a folder or
+link of *Home*, and each node Datalib makes. Those last have uuids of
+their own, fixed in `ui/src/cards/libraryNodes.json`, and `node` takes
+that uuid as it takes the node's spelling (`manage:`). A step's
 `label` is the function its id ends in (`render_markdown`); the app
 draws it as its chip, named as the Sources table names it. A `node` in
 any other shape is refused with a 400.

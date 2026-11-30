@@ -20,7 +20,7 @@ The chips that draw a name in the app are in
 | --- | --- | --- |
 | `datalib:doc/<page>` | a rendered page, by its uuid | the page's document card |
 | `datalib:doc/<page>#<section>` | a message or section of a page, by its `data-section-uuid` | the page, scrolled to the section |
-| `datalib:node/<uuid>` | a node of a source's tree, by its uuid in `nodes`: a channel, a label, a folder, a page; or a folder or a link a person keeps under *Home* (`datalib/backend/home/README.md`) | its node card: what is directly in it, led by its document when it is one. A folder or a link of *Home* opens in the Library tree only: `/name/node/` does not find one yet |
+| `datalib:node/<uuid>` | a node of a source's tree, by its uuid in `nodes`: a channel, a label, a folder, a page; or a folder or a link a person keeps under *Home* (`datalib/backend/home/README.md`) | its node card: what is directly in it, led by its document when it is one. A folder or link of *Home*, and each node of the Library tree Datalib makes (*Manage*, *Contacts*, …, their uuids fixed in `ui/src/cards/libraryNodes.json`), opens as the Library rooted there |
 | `datalib:photo/<uuid>` | a photo or video, by its grid row's uuid | the card of whichever applet says it serves `photo` (`docs/dev/applets.md`) |
 
 Every id is a uuid (`docs/dev/entity_ids.md`), so nothing in a name can

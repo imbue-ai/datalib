@@ -22,7 +22,8 @@ import { chainHref } from "@/cards/chainHref";
 import { setCardHelp } from "@/cards/help";
 import { cardType, newCardId } from "@/cards/cardId";
 import { displayTitle } from "@/cards/title";
-import { contactsSource, sameCard } from "@/cards/cardSources";
+import { librarySource, sameCard } from "@/cards/cardSources";
+import { MANAGE_CARD, fixedName } from "@/cards/library";
 import { editMode } from "@/editMode";
 import { decodeColumns } from "@/router/columns";
 import { pushToast } from "@/toasts";
@@ -114,13 +115,18 @@ function dashboard(): TreeNode {
 }
 
 // The tabs a main window has pinned until the person says otherwise. A
-// new one goes last: a kept tree is given the ones it has not had.
+// kept tree is given those past the count it has had (`pinsGiven`), so a
+// new one goes last and none moves: the third and fourth were the Sources
+// and Contacts cards, and a tree that had them keeps them. Manage and
+// Contacts are nodes of the Library, pinned as the tree under each.
 function defaultPins(): TreeNode[] {
+  const contacts = librarySource({ root: fixedName("contacts:"), name: "Contacts" });
   return [
     dashboard(),
     { ...makeCard(newCardId(), "searchView()"), name: "Search" },
-    { ...makeCard(newCardId(), "sourcesView()"), name: "Sources" },
-    { ...makeCard(newCardId(), contactsSource()), name: "Contacts" },
+    { ...makeCard(newCardId(), MANAGE_CARD), name: "Manage" },
+    { ...makeCard(newCardId(), contacts), name: "Contacts" },
+    { ...makeCard(newCardId(), librarySource()), name: "Library" },
   ].map((tab) => ({ ...tab, pinned: true }));
 }
 
@@ -331,6 +337,13 @@ function ctxFor(card: CardNode): CardCtx {
       becomeComposite: (name) => {
         const template = composite(name);
         if (template) update(resetTo(root.value, cardId, template, newCardId));
+      },
+      pin: (source, name) => {
+        const tab = { ...makeCard(newCardId(), source), name };
+        const pinned = withPins(root.value, [tab]);
+        update(pinned);
+        const shown = pinned.children.find((c) => c.kind === "card" && c.source === source);
+        if (shown) select(shown.id);
       },
       close: () => close(cardId),
       setState: (state) => {

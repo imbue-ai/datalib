@@ -781,6 +781,49 @@ type = "email"
         !children(&account).is_empty(),
         "removing a link leaves what it named"
     );
+
+    // One node itself, by whatever names it, with the `datalib:` name a
+    // link to it or a pin of it carries; a link to a node Datalib makes
+    // opens onto what that node holds.
+    let one = |node: &str| -> (u16, serde_json::Value) {
+        get(port, &format!("/library/node?node={node}"), Some(SECRET))
+    };
+    let manage = super::library::Fixed::Manage.uuid();
+    let (status, body) = one(manage);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["node"]["label"], "Manage");
+    assert_eq!(body["node"]["name"], format!("datalib:node/{manage}"));
+    assert_eq!(ids(&children(manage)), ids(&children("manage:")));
+    let (_, body) = one("source:tng_email");
+    assert_eq!(body["node"]["label"], "Starfleet mail");
+    assert_eq!(body["node"]["name"], "datalib:group/tng_email");
+    assert_eq!(body["node"]["has_children"], true);
+    let (_, body) = one(&ops);
+    assert_eq!(body["node"]["home"], true);
+    assert_eq!(body["node"]["label"], "ops");
+    let (_, body) = one(&account);
+    assert_eq!(body["node"]["kind"], "Email Account");
+    assert_eq!(body["node"]["name"], format!("datalib:node/{account}"));
+    let to_manage = made(
+        "/library/link",
+        serde_json::json!({ "target": format!("datalib:node/{manage}"), "name": "Manage" }),
+    );
+    assert_eq!(
+        children("home:")
+            .iter()
+            .find(|c| c["id"] == to_manage.as_str())
+            .unwrap()["has_children"],
+        true
+    );
+    assert_eq!(ids(&children(&to_manage)), ids(&children("manage:")));
+    for missing in [
+        "source:holodeck",
+        "00000000-0000-4000-8000-000000000000",
+        "",
+    ] {
+        let (status, body) = one(missing);
+        assert_eq!(status, 404, "{missing}: {body}");
+    }
     child.kill().ok();
 }
 

@@ -180,32 +180,32 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Kind | Step | What | Size | Count | Id |
 | Source Size | ingest | `google-takeout/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `google-takeout/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `google-takeout/ingest/blobs.sqlite#cas_objects` |  | 12 rows | `00000000` |
+| Table | ingest | `google-takeout/ingest/blobs.sqlite#cas_objects` |  | 15 rows | `00000000` |
 | Store | ingest | `google-takeout/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_attachments` |  | 4 rows | `00000000` |
+| Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_attachments` |  | 7 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_groups` |  | 3 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_messages` |  | 6 rows | `00000000` |
+| Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_messages` |  | 7 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_users` |  | 1 row | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#gemini_activity` |  | 3 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#gemini_attachments` |  | 3 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#ingested_files` |  | 28 rows | `00000000` |
+| Table | ingest | `google-takeout/ingest/entities.doltlite_db#ingested_files` |  | 29 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#maps_photos` |  | 1 row | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#maps_reviews` |  | 3 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#maps_saved_lists` |  | 5 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#maps_saved_places` |  | 3 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#my_maps_placemarks` |  | 4 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#play_books_annotations` |  | 4 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_attachments` |  | 5 rows | `00000000` |
+| Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_attachments` |  | 6 rows | `00000000` |
 
 --- chunk 1
 title: google-takeout storage | text: Source: google-takeout
 
  `google-takeout/ingest/entities.doltlite_db#my_maps_placemarks` |  | 4 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#play_books_annotations` |  | 4 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_attachments` |  | 5 rows | `00000000` |
+| Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_attachments` |  | 6 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_bills` |  | 2 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_greetings` |  | 1 row | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_messages` |  | 11 rows | `00000000` |
+| Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_messages` |  | 12 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#youtube_subscriptions` |  | 3 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#youtube_watch_history` |  | 3 rows | `00000000` |
 
@@ -242,6 +242,18 @@ Aye, sir.
 📎 course-laid-in.txt — 58 B
 
 🖼 *[risa-shore-leave.png (not yet fetched)]*
+
+
+--- chunk 3
+title: Jean-Luc Picard, William Riker | text: Data <data@enterprise.starfleet> — Wed 5 Mar 2025 21:40
+
+The sensor logs, Captain.
+
+viewscreen.jpg
+
+moriarty.png
+
+📎 *[tricorder-scan (not yet fetched)]*
 
 
 === google-takeout 00000000-0000-885c-86c6-d4a3cb9a45c2 Away team favourites
@@ -495,3 +507,12 @@ title: Lieutenant Worf, Son of Mogh, Chief of Security | text: Lieutenant Worf, 
 **Voicemail:** Commander, the away team is ready.
 
 🔊 Lieutenant Worf, Son of Mogh, Chief of Security - Voi.mp3 — 23 B
+
+
+=== google-takeout 00000000-0000-8fd5-be55-fabeaf291ce0 Reginald E Barclay
+--- chunk 0
+title: Reginald E Barclay | text: Reginald E Barclay <+12025550148> — Sat 7 Mar 2364 20:00
+
+The transporter logs, sir.
+
+Reginald E Barclay - Text - 2364-03-07T12_00_00Z-1.jpg

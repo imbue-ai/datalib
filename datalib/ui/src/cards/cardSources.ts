@@ -148,9 +148,14 @@ export function nodeSource(opts: NodeViewOpts): string {
 
 /// The source of the Library card: the library as a tree, with the node
 /// picked in it beside.
-export function librarySource(): string {
-  return "libraryTreeView()";
+export function librarySource(opts?: LibraryOpts): string {
+  return opts ? `libraryTreeView(${JSON.stringify(opts)})` : "libraryTreeView()";
 }
+
+/// A Library card rooted at one node: `root` is its `datalib:` name, a
+/// source's (`datalib:group/<id>`) or a node's (`datalib:node/<uuid>`);
+/// `name` is what the card is called.
+export type LibraryOpts = { root: string; name?: string };
 
 /// The source of a document's card, at `section` when it is one of its
 /// messages.

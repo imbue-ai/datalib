@@ -180,11 +180,19 @@ async fn google_chat_lands_groups_users_messages_and_attachments() {
     let (_work, summary, db_path) = run_all().await;
     assert_eq!(summary.chat_groups, 3);
     assert_eq!(summary.chat_users, 1);
-    assert_eq!(summary.chat_messages, 2 + SPACE_MESSAGES as usize);
-    // One of the DM's is named by its message and absent from the export;
-    // the Space's are a file with no extension and one an earlier version
-    // of the message names too.
-    assert_eq!(summary.chat_attachments, 2 + SPACE_ATTACHMENTS as usize);
+    assert_eq!(
+        summary.chat_messages,
+        (DM_MESSAGES + SPACE_MESSAGES) as usize
+    );
+    // One of the DM's is named by its message and absent from the export,
+    // and three Google wrote under other names
+    // (`a_chat_attachment_is_found_under_the_name_google_wrote`); the
+    // Space's are a file with no extension and one an earlier version of
+    // the message names too.
+    assert_eq!(
+        summary.chat_attachments,
+        (DM_ATTACHMENTS + SPACE_ATTACHMENTS) as usize
+    );
     let db = RawDb::open(&db_path).await.unwrap();
     // The DM group key is the takeout directory name verbatim.
     let group_ids: Vec<String> = test_sql!("SELECT id FROM chat_groups ORDER BY id")
@@ -221,6 +229,124 @@ async fn google_chat_lands_groups_users_messages_and_attachments() {
         .unwrap();
     let s = String::from_utf8(bytes).unwrap();
     assert!(s.contains("Course 314"));
+}
+
+/// Google writes a Chat attachment's `?` and `%` as `_`, cuts a long
+/// name short, and numbers the files two names became; each came out as
+/// "not in the export", and a numbered pair could hand one message the
+/// other's file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_attachment_is_found_under_the_name_google_wrote() {
+    let (_work, _summary, db_path) = run_all().await;
+    let db = RawDb::open(&db_path).await.unwrap();
+    let rows: Vec<(String, Option<String>)> = test_sql!(
+        "SELECT export_name, blake3 FROM chat_attachments \
+         WHERE message_id = 'TNG-BRIDGE/T3/T3' ORDER BY export_name"
+    )
+    .query_as()
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    let landed: Vec<(&str, bool)> = rows
+        .iter()
+        .map(|(name, blake3)| (name.as_str(), blake3.is_some()))
+        .collect();
+    assert_eq!(
+        landed,
+        [
+            ("File-2364030112?preview_px=1.jpg", true),
+            (
+                "File-holodeck?program=%2Fsherlock%2Fmoriarty&arch=enabled.png",
+                true
+            ),
+            ("File-tricorder-scan", false),
+        ]
+    );
+    let bytes: Vec<u8> = test_sql!("SELECT bytes FROM cas_objects WHERE blake3 = ?")
+        .query_scalar()
+        .bind(rows[1].1.as_deref().unwrap())
+        .fetch_one(db.cas().pool())
+        .await
+        .unwrap();
+    assert_eq!(bytes, b"TNG fixture: holodeck program\n");
+    let sample: String = test_sql!("SELECT sample FROM problems WHERE scope_key = ?")
+        .query_scalar()
+        .bind(CHAT_AMBIGUOUS)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    assert!(
+        sample.ends_with("could be any of 2 files in the export"),
+        "{sample}"
+    );
+}
+
+/// A Voice picture is linked by a name with no extension, and Google
+/// cuts that name to 50 bytes before it adds one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_picture_is_found_under_the_name_google_cut() {
+    let (_work, _summary, db_path) = run_all().await;
+    let db = RawDb::open(&db_path).await.unwrap();
+    let stored: Vec<String> = test_sql!(
+        "SELECT ref_name FROM voice_attachments \
+         WHERE ref_name LIKE 'Reginald E Barclay%' AND blake3 IS NOT NULL"
+    )
+    .query_scalar()
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+    assert_eq!(
+        stored,
+        ["Reginald E Barclay - Text - 2364-03-07T12_00_00Z-1.jpg"]
+    );
+}
+
+/// Two Voice pictures whose names Google cut to one are `<name>.jpg` and
+/// `<name>(1).jpg`, and nothing says which is which: neither is guessed.
+#[tokio::test(flavor = "multi_thread")]
+async fn voice_pictures_cut_to_one_name_are_not_guessed() {
+    let e = Export::new();
+    let stem = "Voice/Calls/Ensign Ro Laren, Ops - Text - 2364-03-08T13_00_00Z";
+    let who = "Ensign Ro Laren, Ops - Text - 2364-03-08T13_00_00Z";
+    let message = |minute: u8, src: &str| {
+        format!(
+            "<div class=\"message\"><abbr class=\"dt\" title=\"2364-03-08T13:{minute:02}:00.000-08:00\">Mar 8</abbr>:\n\
+             <cite class=\"sender vcard\"><a class=\"tel\" href=\"tel:+12025550149\"><span class=\"fn\">Ro Laren</span></a></cite>:\n\
+             <q>A picture.</q>\n<div><img src=\"{src}\" alt=\"Image MMS Attachment\" /></div></div>\n"
+        )
+    };
+    let html = format!(
+        "<html><head><title>Me to Ro Laren</title></head><body><div class=\"hChatLog hfeed\">\n{}{}</div></body></html>\n",
+        message(0, &format!("{who}-1-1")),
+        message(1, &format!("{who}-2-1")),
+    );
+    std::fs::write(e.root.join(format!("{stem}.html")), html).unwrap();
+    std::fs::write(e.root.join(format!("{stem}.jpg")), b"one").unwrap();
+    std::fs::write(e.root.join(format!("{stem}(1).jpg")), b"other").unwrap();
+
+    e.sync().await;
+    assert_eq!(e.skipped_parts().await, ["skipped:google_voice"]);
+    let db = RawDb::open(&e.db_path).await.unwrap();
+    let sample: String =
+        test_sql!("SELECT sample FROM problems WHERE scope_key LIKE 'skipped:google_voice:%'")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    let stored: i64 =
+        test_sql!("SELECT count(*) FROM voice_attachments WHERE ref_name LIKE 'Ensign Ro Laren%'")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    db.close().await;
+    assert!(
+        sample.contains("2 attachments could not be matched"),
+        "{sample}"
+    );
+    assert_eq!(stored, 0);
 }
 
 /// The fixture's cells are laid out as Google writes them: "Prompted …",
@@ -447,6 +573,10 @@ impl Export {
 }
 
 const MESSAGES: &str = "Google Chat/Groups/DM TNG-BRIDGE/messages.json";
+/// The fixture's DM: its last message names the three files Google
+/// wrote under other names.
+const DM_MESSAGES: i64 = 3;
+const DM_ATTACHMENTS: i64 = 5;
 /// The fixture's Space, which the tests of the DM leave alone.
 const SPACE_MESSAGES: i64 = 4;
 const SPACE_ATTACHMENTS: i64 = 2;
@@ -455,12 +585,15 @@ const SPACE_ATTACHMENTS: i64 = 2;
 async fn a_deleted_chat_file_takes_its_records() {
     let e = Export::new();
     e.sync().await;
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
-    assert_eq!(e.count("chat_attachments").await, 2 + SPACE_ATTACHMENTS);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
+    assert_eq!(
+        e.count("chat_attachments").await,
+        DM_ATTACHMENTS + SPACE_ATTACHMENTS
+    );
 
     e.remove(MESSAGES);
     let s = e.sync().await;
-    assert_eq!(s.removed, 2);
+    assert_eq!(s.removed, DM_MESSAGES as usize);
     assert_eq!(e.count("chat_messages").await, SPACE_MESSAGES);
     assert_eq!(e.count("chat_attachments").await, SPACE_ATTACHMENTS);
     assert_eq!(
@@ -490,11 +623,14 @@ async fn a_message_dropped_from_a_reread_file_is_gone() {
     std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
     let s = e.sync().await;
     assert_eq!(s.removed, 1);
-    assert_eq!(e.count("chat_messages").await, 1 + SPACE_MESSAGES);
+    assert_eq!(
+        e.count("chat_messages").await,
+        DM_MESSAGES - 1 + SPACE_MESSAGES
+    );
     assert_eq!(
         e.count("chat_attachments").await,
-        SPACE_ATTACHMENTS,
-        "T2 carried the attachment"
+        2 + SPACE_ATTACHMENTS,
+        "T3's three went, T2's two stay"
     );
 }
 
@@ -508,7 +644,7 @@ async fn a_messages_file_without_a_list_deletes_nothing() {
     std::fs::write(e.root.join(MESSAGES), b"{}").unwrap();
     let s = e.sync().await;
     assert_eq!(s.removed, 0);
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -555,7 +691,7 @@ async fn a_walk_error_deletes_nothing() {
     std::os::unix::fs::symlink(e.root.join("nowhere"), e.root.join("dangling.json")).unwrap();
     let s = e.sync().await;
     assert_eq!(s.removed, 0);
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
 }
 
 /// Every kind of file no feed reads is one row, named by its shape: a
@@ -963,14 +1099,14 @@ async fn a_product_missing_from_the_export_deletes_nothing() {
 async fn a_product_that_returns_smaller_loses_what_it_dropped() {
     let e = Export::new();
     e.sync().await;
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
 
     let aside = e.set_aside("Google Chat");
     e.sync().await;
     std::fs::remove_file(aside.join("Groups/DM TNG-BRIDGE/messages.json")).unwrap();
     e.put_back("Google Chat", &aside);
     let s = e.sync().await;
-    assert_eq!(s.removed, 2, "{s:?}");
+    assert_eq!(s.removed, DM_MESSAGES as usize, "{s:?}");
     assert_eq!(e.count("chat_messages").await, SPACE_MESSAGES);
     assert_eq!(e.count("chat_groups").await, 3);
 }
@@ -983,19 +1119,22 @@ const CHAT_ATTACHMENT: &str = "Google Chat/Groups/DM TNG-BRIDGE/course-laid-in.t
 const GEMINI_ATTACHMENT: &str =
     "My Activity/Gemini Apps/Prime Directive summary-1701236400000001.txt";
 const VOICE_MMS: &str = "Voice/Calls/Jean-Luc Picard - Text - 2364-03-01T09_00_00Z-1-1.jpg";
+/// An attachment named with no extension, which Google wrote as
+/// `File-tricorder-scan.jpg` and `File-tricorder-scan(1).jpg`.
+const CHAT_AMBIGUOUS: &str = "chat_attachments:TNG-BRIDGE/T3/T3#File-tricorder-scan";
 const VOICE_MISSED: &str = "Voice/Calls/Wesley Crusher - Missed - 2364-03-03T11_00_00Z.html";
 
-/// The rows the fixture leaves on a clean run, built in on purpose: a
-/// saved place with no key, a watch-history entry that is not a video,
-/// and a Chat attachment the export lacks.
-/// What the checked-in export makes on every run: the entries it holds
-/// that are not stored, and the files no feed reads
+/// What the checked-in export makes on every run, built in on purpose:
+/// a saved place with no key, a watch-history entry that is not a
+/// video, a Chat attachment the export lacks, one Google wrote two
+/// numbered files for, and the files no feed reads
 /// (`unread_files_are_rows_by_shape` tests those).
 fn from_the_fixture(key: &str) -> bool {
     key.starts_with("skipped:unread_files:")
         || key.starts_with("skipped:maps_saved_places:")
         || key.starts_with("skipped:youtube_watch_history:")
         || key == "chat_attachments:TNG-BRIDGE/T2/T2#risa-shore-leave.png"
+        || key == CHAT_AMBIGUOUS
 }
 
 impl Export {
@@ -1110,7 +1249,7 @@ async fn a_chat_file_or_attachment_that_did_not_read_is_tried_again() {
 
     std::fs::write(e.root.join(MESSAGES), good).unwrap();
     e.sync().await;
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
     assert_eq!(
         e.problems().await,
         [(
@@ -1566,7 +1705,7 @@ async fn rung_2_reads_the_feeds_with_zoned_timestamps_again() {
     assert_eq!(e.schema_version().await, "5");
     assert_eq!(
         (s.youtube_watch_history, s.gemini_activity, s.chat_messages),
-        (3, 3, 2 + SPACE_MESSAGES as usize),
+        (3, 3, (DM_MESSAGES + SPACE_MESSAGES) as usize),
         "{s:?}"
     );
     assert_eq!(
@@ -1594,7 +1733,11 @@ async fn rung_3_reads_the_chat_files_again() {
     .await;
     let s = e.sync().await;
     assert_eq!(e.schema_version().await, "5");
-    assert_eq!(s.chat_messages, 2 + SPACE_MESSAGES as usize, "{s:?}");
+    assert_eq!(
+        s.chat_messages,
+        (DM_MESSAGES + SPACE_MESSAGES) as usize,
+        "{s:?}"
+    );
     assert_eq!(
         (s.youtube_watch_history, s.gemini_activity, s.maps_photos),
         (0, 0, 0),
@@ -1682,7 +1825,7 @@ async fn a_voice_file_whose_name_leaves_its_type_out_is_read_by_its_markup() {
         [
             ("missed".to_string(), 1),
             ("placed".to_string(), 2),
-            ("text".to_string(), 5),
+            ("text".to_string(), 6),
             ("voicemail".to_string(), 2),
         ]
     );
@@ -1798,7 +1941,7 @@ async fn a_chat_run_that_fails_before_its_prune_prunes_on_the_next() {
     e.sync().await;
     assert_eq!(
         e.count("chat_messages").await,
-        1 + SPACE_MESSAGES,
+        DM_MESSAGES - 1 + SPACE_MESSAGES,
         "the message the file dropped goes"
     );
 }
@@ -1817,12 +1960,15 @@ async fn a_messages_file_none_of_whose_entries_has_an_id_deletes_nothing() {
     .unwrap();
     let s = e.sync().await;
     assert_eq!(s.removed, 0, "{s:?}");
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
     assert_eq!(e.skipped_parts().await, ["skipped:google_chat"]);
 
     std::fs::write(e.root.join(MESSAGES), br#"{"messages": []}"#).unwrap();
     let s = e.sync().await;
-    assert_eq!(s.removed, 2, "a list of no messages empties the group");
+    assert_eq!(
+        s.removed, DM_MESSAGES as usize,
+        "a list of no messages empties the group"
+    );
     assert_eq!(e.count("chat_messages").await, SPACE_MESSAGES);
 }
 
@@ -2092,7 +2238,7 @@ async fn a_feed_turned_on_later_unpacks_the_parts_again() {
         ..SyncFlags::default()
     };
     let first = fetch_from(work.path(), &parts, chat.clone()).await;
-    assert_eq!(first.chat_messages, 2 + SPACE_MESSAGES as usize);
+    assert_eq!(first.chat_messages, (DM_MESSAGES + SPACE_MESSAGES) as usize);
     assert_eq!(first.voice_bills, 0);
 
     let with_voice = SyncFlags {

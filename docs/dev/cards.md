@@ -777,7 +777,7 @@ besides components:
   Manage screen opens it with Browse, and the card gallery lists it. Its
   chart (`TimeSeriesChart.vue`) also draws the charts inside documents
   (`docs/dev/time_series.md` §"Charts in documents").
-- `libraryTreeView()` — "Library" (`cards/LibraryCard.ce.vue`, its
+- `libraryTreeView()`, `libraryTreeView({ root, name })` — "Library" (`cards/LibraryCard.ce.vue`, its
   rules in `cards/library.ts`): the library as a tree, the way an
   editor's file panel shows a project. The tree is `<vs-tree>`, VS Code's
   own tree as a custom element (`third-party/vscode-tree/README.md`),
@@ -811,7 +811,18 @@ besides components:
   *Home* or a folder in it moves Home's own folders and links there and
   links anything else (`library.ts::dropOn`, through `<vs-tree>`'s
   `dragAndDrop`). After a change, and on a `curated` live frame, the card
-  reads *Home* again. A node that holds nothing has no arrow,
+  reads *Home* again. `root` is a node's `datalib:` name, a source's
+  (`datalib:group/<id>`) or a node's (`datalib:node/<uuid>`), and the
+  tree is then what is under that node, opening on the node's own card;
+  `name` is the card's title (`library.ts::libraryCardProps`). *Pin to
+  sidebar*, on the tree's menu for any node with such a name, pins
+  `libraryTreeView({ root, name })` as a tab of its own
+  (`library.ts::pinOf`, the host's `pin`). The default pins are the
+  Dashboard, Search, *Manage* (whose own card is the Sources table, which
+  "Open Sources" shows), *Contacts* and the whole Library
+  (`ContainersView.vue::defaultPins`). A `/name/node/<uuid>` address the
+  index holds no node for opens the Library rooted there when it is a
+  folder or link of *Home* or a node Datalib makes. A node that holds nothing has no arrow,
   and "Loading…" stands in for the tree until its top answers. A group
   and a step are their chips (`docs/dev/chips.md`), a step named as the
   Sources table names it rather than as "<group> · <step>"; a place is
@@ -826,7 +837,7 @@ besides components:
   Sources* `sourcesView()`, *Packages* `sourcesView({ packages: true })`,
   *config.toml* `configView()`, a link what it names. A node that only
   holds others (an area, *Comparisons*, *Indexes*, a folder of *Home*)
-  shows nothing. A double-click on a chip
+  shows nothing; *Manage* shows the Sources table. A double-click on a chip
   opens the chip's card and a right-click its menu, as everywhere. What
   each way of picking does is one table, `TREE_PICKS`, and ↗ opens the
   card shown as one of its own. What is open in the tree and the node

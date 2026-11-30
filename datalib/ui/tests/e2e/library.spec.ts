@@ -322,3 +322,23 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   await rowAt(page, 1, "Sources").click();
   await expect(rowAt(page, 2, "slack")).toBeVisible();
 });
+
+/// Any node with a name is pinned from its menu: a pinned tab of the tree
+/// under it, called what it is called, which shows its own card first and
+/// comes back after a reload (docs/dev/plans/library_tree.md §4).
+test("a node pinned from the tree is a tab of the tree under it", async ({ page }) => {
+  await openLibrary(page);
+  await rowAt(page, 2, "slack").click({ button: "right" });
+  await chipMenu(page).locator(".chip-menu-item", { hasText: "Pin to sidebar" }).click();
+  const tab = page.locator(".ct-tabs-pinned .ct-tab", { hasText: "slack" });
+  await expect(tab).toHaveClass(/is-selected/);
+  // Its top is the source's steps and places, and beside it the source.
+  await expect(rowAt(page, 1, "USS Enterprise NCC-1701-D")).toBeVisible();
+  await expect(rowAt(page, 1, "Sources")).toHaveCount(0);
+  await expect(pane(page).getByRole("tab", { name: "Documents" })).toBeVisible();
+
+  await page.reload();
+  await expect(rowAt(page, 1, "USS Enterprise NCC-1701-D")).toBeVisible();
+  await tab.getByTitle("unpin").click();
+  await expect(page.locator(".ct-tabs-pinned .ct-tab", { hasText: "slack" })).toHaveCount(0);
+});
