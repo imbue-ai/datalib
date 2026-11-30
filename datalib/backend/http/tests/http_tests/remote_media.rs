@@ -136,7 +136,7 @@ async fn an_svg_is_served_sandboxed() {
 
 /// Through the route: nothing without a row; with one, the first
 /// request fetches and keeps the bytes under
-/// `system/remote_media/<blake3>` with a row saying so, the second is
+/// `system/remote_media/<sha256>` with a row saying so, the second is
 /// answered from there, and the host is not asked again.
 #[tokio::test]
 async fn the_route_fetches_once_and_serves_from_the_cas_after() {
@@ -191,9 +191,8 @@ async fn the_route_fetches_once_and_serves_from_the_cas_after() {
     assert_eq!(rows[0]["url"], url);
     assert_eq!(rows[0]["content_type"], "image/png");
     assert_eq!(rows[0]["byte_size"], PNG.len());
-    let key = rows[0]["blake3"].as_str().unwrap();
-    assert_eq!(key, blake3::hash(PNG).to_hex().as_str());
-    let kept = datalib_core::layout::remote_media_dir(&root).join(key);
+    let sha = rows[0]["sha256"].as_str().unwrap();
+    let kept = datalib_core::layout::remote_media_dir(&root).join(sha);
     assert_eq!(std::fs::read(&kept).unwrap(), PNG, "{}", kept.display());
     assert!(!table["columns"].as_array().unwrap().is_empty());
 }

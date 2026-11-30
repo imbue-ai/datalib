@@ -108,10 +108,6 @@ impl MigrationRange {
     /// What a person reads while `m` runs, in the log and on the step's
     /// row.
     pub fn describe(&self, m: &Migration) -> String {
-        self.describe_rung(m.version, m.name)
-    }
-
-    fn describe_rung(&self, version: u32, name: &str) -> String {
         let what = match self.ladder {
             Ladder::Own => "the store",
             Ladder::Shared => "the store's shared tables",
@@ -122,8 +118,8 @@ impl MigrationRange {
             None => String::new(),
         };
         format!(
-            "migrating {what}{size} from version {} to {}, now version {version}: {name}",
-            self.from, self.top
+            "migrating {what}{size} from version {} to {}, now version {}: {}",
+            self.from, self.top, m.version, m.name
         )
     }
 }
@@ -179,29 +175,11 @@ pub async fn run_statements(
 /// The owner commits after, so a crash between the two leaves the
 /// working set for the next open to discard and the rung to run again.
 pub async fn apply(pool: &SqlitePool, m: &Migration, range: &MigrationRange) -> Result<()> {
-    apply_with(pool, m.version, m.name, range, m.apply).await
-}
-
-/// [`apply`] for a rung whose body needs more than the connection, which
-/// a [`Migration`]'s `apply` cannot carry: the remote media store's rung
-/// takes the hashes of the files beside the store, read before it runs.
-pub async fn apply_with<F>(
-    pool: &SqlitePool,
-    version: u32,
-    name: &'static str,
-    range: &MigrationRange,
-    body: F,
-) -> Result<()>
-where
-    F: for<'c> FnOnce(
-        &'c mut sqlx::SqliteConnection,
-    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'c>>,
-{
     let ladder = range.ladder;
-    let said = range.describe_rung(version, name);
+    let said = range.describe(m);
     tracing::info!(
-        version,
-        name,
+        version = m.version,
+        name = m.name,
         ladder = ladder.key(),
         from = range.from,
         top = range.top,
@@ -214,10 +192,10 @@ where
     let mut tx = pool
         .begin()
         .await
-        .with_context(|| format!("begin migration v{}", version))?;
-    body(&mut tx)
+        .with_context(|| format!("begin migration v{}", m.version))?;
+    (m.apply)(&mut tx)
         .await
-        .with_context(|| format!("migration v{} ({})", version, name))?;
+        .with_context(|| format!("migration v{} ({})", m.version, m.name))?;
     let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
     sql!(
         "store_meta.ladder.upsert_rung_version",
@@ -228,7 +206,7 @@ where
     )
     .query()
     .bind(ladder.key())
-    .bind(version.to_string())
+    .bind(m.version.to_string())
     .bind(&now)
     .bind(&tz_offset)
     .execute(&mut *tx)
@@ -237,10 +215,10 @@ where
     report(&format!("{said} (committing)"));
     tx.commit()
         .await
-        .with_context(|| format!("commit migration v{}", version))?;
+        .with_context(|| format!("commit migration v{}", m.version))?;
     tracing::info!(
-        version,
-        name,
+        version = m.version,
+        name = m.name,
         ladder = ladder.key(),
         ms = started.elapsed().as_millis() as u64,
         "migrated"

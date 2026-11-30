@@ -17,13 +17,8 @@ rust_library(
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:blake3",
-        "@datalib_crates//:hex",
-        "@datalib_crates//:sha2",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:thiserror",
-        "@datalib_crates//:tokio",
-        "@datalib_crates//:tracing",
         "@datalib_crates//:uuid",
     ],
 )
@@ -35,25 +30,7 @@ rust_test(
     edition = "2021",
     deps = [
         "//datalib/backend/sql_work:datalib_sql_work",
-        "@datalib_crates//:tempfile",
-    ],
-)
-
-rust_test(
-    name = "remote_media_rekey_test",
-    size = "small",
-    srcs = ["tests/remote_media_rekey.rs"],
-    edition = "2021",
-    deps = [
-        ":datalib_core",
-        "//datalib/backend/app_schema:app_schema",
-        "//datalib/backend/sql:datalib_sql",
-        "//datalib/backend/store_meta:datalib_store_meta",
-        "@datalib_crates//:blake3",
-        "@datalib_crates//:hex",
-        "@datalib_crates//:sha2",
-        "@datalib_crates//:sqlx",
-        "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
+        "@datalib_crates//:tempfile",
     ],
 )

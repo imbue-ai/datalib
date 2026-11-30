@@ -67,7 +67,7 @@
                                                   any sqlite3 opens it)
 <data_root>/system/remote_media.doltlite_db       what remote media a person let a document
                                                   load, and the URLs fetched for it
-<data_root>/system/remote_media/<blake3>          the download CAS those URLs' bytes land in
+<data_root>/system/remote_media/<sha256>          the download CAS those URLs' bytes land in
 <data_root>/system/runs/runs.sqlite               every run's step states, log lines and
                                                   metrics, plus the app server's own log;
                                                   every process — runner, step attempt,
@@ -190,8 +190,7 @@ Who writes which line of it, how to add one, and how to read it is
 Remote media (`system/remote_media.doltlite_db`) is doltlite; disk
 stats (`system/disk_stats.sqlite`) is plain SQLite. The bytes of a
 fetched remote image are files under `system/remote_media/`, named by
-the lowercase hex blake3 of their bytes as a step's blob store is
-(`core/src/remote_media_cas.rs`), and are not a store. `datalib-http` opens each through `sqlx::sqlite::SqlitePool` and wraps
+their sha256, and are not a store. `datalib-http` opens each through `sqlx::sqlite::SqlitePool` and wraps
 them in `AppStore` (`datalib/backend/core/src/app_store.rs`), the
 implementation of the `AppRepo` trait in `repo.rs`. The same pool serves
 reads and writes.
@@ -241,22 +240,9 @@ someone wrote, which a `url` or `host` row still covers. A link on
 another site reaches no part of this route (`http/src/auth.rs`). A covered
 URL is fetched once (no cookie or referrer, media types only, a size
 cap, redirects re-judged per hop, private and loopback targets
-refused), its bytes kept at `system/remote_media/<blake3>` and a
+refused), its bytes kept at `system/remote_media/<sha256>` and a
 `remote_media` row saying so; every later request is answered from
-there, so the host hears of it once.
-
-The builds from #655 until the switch to blake3 named those files by
-their sha256 and wrote the row's `sha256` column. The store's ladder has
-one rung for that (`remote_media_cas::rekey_by_blake3`), which
-`AppStore::open` runs on a store at schema version 0. It hashes every
-file in the CAS, writes each under its blake3, renames the column to
-`blake3` and rewrites each row, and commits; then it removes the old
-names. A row whose file is gone, or whose file's bytes are no longer
-the sha256 it is named by, is deleted, so its document fetches it again
-the next time it is opened. A file whose bytes are not the sha256 it is
-named by is moved to `system/remote_media/unmatched/`. The rung's commit
-message names each such row and file, and each file kept that no row
-names, so `dolt log` on the store says what it could not carry. Both tables are committed per
+there, so the host hears of it once. Both tables are committed per
 write, are served as typed tables at
 `/api/remote_media/allow` and `/api/remote_media/fetched`, and an allow
 row is deleted through `DELETE /api/remote_media/allow/{uuid}` — the

@@ -4,7 +4,7 @@
 //! reference the person chose to load comes through `GET
 //! /api/remote_media?url=…`, which is `'self'`: the first time the URL
 //! is fetched — no cookie, no referrer, no browser fingerprint — and
-//! kept under `system/remote_media/<blake3>`; after that it is served
+//! kept under `system/remote_media/<sha256>`; after that it is served
 //! from there and the host never hears of it again. A target that
 //! resolves to a loopback, private or link-local address is refused:
 //! with the token the route is reachable by anything the page runs,
@@ -33,8 +33,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, Response, StatusCode};
 use axum::response::{IntoResponse, Json};
 use datalib_columns::{ColumnSpec, ColumnType};
-use datalib_core::remote_media_cas;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use url::{Host, Url};
 
 use crate::embed::{mime_essence, set_data_headers};
@@ -446,6 +446,10 @@ pub struct MediaQuery {
     pub context: Context,
 }
 
+fn cas_path(root: &std::path::Path, sha256: &str) -> std::path::PathBuf {
+    datalib_core::layout::remote_media_dir(root).join(sha256)
+}
+
 /// The bytes for a URL some row lets load in `ctx`: from the CAS when
 /// it has been fetched before, else fetched, kept, and recorded.
 async fn bytes_for(s: &AppState, q: &MediaQuery) -> Result<(String, Vec<u8>), Refusal> {
@@ -460,21 +464,21 @@ async fn bytes_for(s: &AppState, q: &MediaQuery) -> Result<(String, Vec<u8>), Re
     }
     let url = parsed.to_string();
     if let Ok(Some(row)) = s.app.get_remote_media(&url).await {
-        if let Ok(body) = tokio::fs::read(remote_media_cas::path(&s.root, &row.blake3)).await {
+        if let Ok(body) = tokio::fs::read(cas_path(&s.root, &row.sha256)).await {
             return Ok((row.content_type, body));
         }
         tracing::warn!(
             host = %host_key(&parsed),
-            blake3 = row.blake3,
+            sha256 = row.sha256,
             "remote media: recorded but not in the CAS; fetching again"
         );
     }
     let fetched = fetch(&url, &RemotePolicy::current()).await?;
-    let blake3 = remote_media_cas::key(&fetched.body);
+    let sha256 = hex(&Sha256::digest(&fetched.body));
     let dir = datalib_core::layout::remote_media_dir(&s.root);
     let io = |e: std::io::Error| Refusal::Transport(format!("keep in the CAS: {e}"));
     tokio::fs::create_dir_all(&dir).await.map_err(io)?;
-    let dest = remote_media_cas::path(&s.root, &blake3);
+    let dest = cas_path(&s.root, &sha256);
     let body = fetched.body;
     let body = tokio::task::spawn_blocking(move || {
         datalib_runtime::atomic::write(&dest, &body).map(|()| body)
@@ -487,7 +491,7 @@ async fn bytes_for(s: &AppState, q: &MediaQuery) -> Result<(String, Vec<u8>), Re
     s.app
         .record_remote_media(RemoteMediaRow {
             url: url.clone(),
-            blake3,
+            sha256,
             content_type: fetched.content_type.clone(),
             byte_size: body.len() as i64,
             fetched_at_utc,
@@ -496,6 +500,10 @@ async fn bytes_for(s: &AppState, q: &MediaQuery) -> Result<(String, Vec<u8>), Re
         .await
         .map_err(|e| Refusal::Transport(format!("record the fetch: {e}")))?;
     Ok((fetched.content_type, body))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn response(content_type: &str, body: Vec<u8>) -> Response<Body> {
@@ -558,7 +566,7 @@ fn media_columns() -> Vec<ColumnSpec> {
         ColumnSpec::new("content_type", "Type", ColumnType::Text),
         ColumnSpec::new("byte_size", "Size", ColumnType::Bytes),
         ColumnSpec::new("fetched_at_utc", "Fetched", ColumnType::Timestamp),
-        ColumnSpec::new("blake3", "Content hash", ColumnType::Text)
+        ColumnSpec::new("sha256", "Content hash", ColumnType::Text)
             .describe("The file under system/remote_media/ holding the bytes.")
             .hidden(),
     ]

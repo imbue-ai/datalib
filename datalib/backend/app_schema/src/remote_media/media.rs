@@ -1,5 +1,5 @@
 // One URL fetched into the download CAS: the bytes are at
-// `system/remote_media/<blake3>`, and this row is what they are.
+// `system/remote_media/<sha256>`, and this row is what they are.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
@@ -9,9 +9,8 @@ use serde::{Deserialize, Serialize};
 pub struct RemoteMediaRow {
     #[col(sql = "TEXT")]
     pub url: String,
-    /// The lowercase hex blake3 of the bytes: the file's name.
     #[col(sql = "VARCHAR(64)")]
-    pub blake3: String,
+    pub sha256: String,
     /// `type/subtype` as the host sent it, lowercased, no parameters.
     #[col(sql = "VARCHAR(128)")]
     pub content_type: String,
