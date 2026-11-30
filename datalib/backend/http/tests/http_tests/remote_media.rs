@@ -493,19 +493,13 @@ async fn a_record_allow_reaches_its_sources_ingest() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
     }
 
-    let asked = datalib_core::asked_for::files_asked_for(&root, "slack-enterprise")
-        .await
-        .unwrap();
+    let rows = datalib_core::asked_for::allow_rows(&root).await.unwrap();
+    let asked = |source: &str| app_schema::remote_media::files_asked_for(&rows, source);
     assert_eq!(
-        asked,
+        asked("slack-enterprise"),
         std::collections::HashSet::from(["F_DELTA_SHIELD".to_string()])
     );
-    assert!(
-        datalib_core::asked_for::files_asked_for(&root, "discord-holodeck")
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(asked("discord-holodeck").is_empty());
 }
 
 fn get_req(path: &str) -> Request<Body> {

@@ -27,13 +27,13 @@
 
 use app_schema::remote_media::allow::RemoteMediaAllowRow;
 use app_schema::remote_media::media::RemoteMediaRow;
-use app_schema::remote_media::{parse_record_key, AllowScope};
+use app_schema::remote_media::{covering, parse_record_key, AllowScope, Loading};
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, Response, StatusCode};
 use axum::response::{IntoResponse, Json};
 use datalib_columns::{ColumnSpec, ColumnType};
-use datalib_remote_fetch::{fetch, target, Refusal, RemotePolicy, MAX_BYTES};
+use datalib_remote_fetch::{fetch, host_key, target, Refusal, RemotePolicy, MAX_BYTES};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -86,39 +86,23 @@ pub fn logged_host(raw: &str) -> String {
     Url::parse(raw).map(|u| host_key(&u)).unwrap_or_default()
 }
 
-/// The host as a `host` row names it — the same spelling the page's
-/// `URL.host` gives: the port only when it is written and not the
-/// scheme's own.
-pub fn host_key(url: &Url) -> String {
-    match (url.host_str(), url.port()) {
-        (Some(h), Some(p)) => format!("{h}:{p}"),
-        (Some(h), None) => h.to_string(),
-        (None, _) => String::new(),
-    }
-}
-
-/// The row that lets `url` load in `ctx`, widest first — so the
-/// answer names the broadest reason — or `None`.
+/// The row that lets `url` load in `ctx`
+/// (`app_schema::remote_media::covering`), or `None`.
 pub fn covered<'a>(
     url: &Url,
     ctx: &Context,
     rows: &'a [RemoteMediaAllowRow],
 ) -> Option<&'a RemoteMediaAllowRow> {
-    let scoped = |scope: AllowScope, key: Option<&str>| {
-        let key = key?;
-        rows.iter()
-            .find(|r| AllowScope::parse(&r.scope) == Some(scope) && r.key == key)
-    };
     let host = host_key(url);
-    scoped(AllowScope::Source, ctx.source.as_deref())
-        .or_else(|| scoped(AllowScope::Document, ctx.document.as_deref()))
-        .or_else(|| {
-            scoped(
-                AllowScope::Host,
-                Some(host.as_str()).filter(|h| !h.is_empty()),
-            )
-        })
-        .or_else(|| scoped(AllowScope::Url, Some(url.as_str())))
+    covering(
+        rows,
+        &Loading {
+            url: url.as_str(),
+            host: &host,
+            document: ctx.document.as_deref(),
+            source: ctx.source.as_deref(),
+        },
+    )
 }
 
 #[derive(Deserialize)]
@@ -443,14 +427,5 @@ mod tests {
         let mut unknown = row(AllowScope::Host, "cdn.example");
         unknown.scope = "planet".into();
         assert!(by(&[unknown]).is_none());
-    }
-
-    #[test]
-    fn a_host_key_carries_only_a_written_non_default_port() {
-        let key = |u: &str| host_key(&Url::parse(u).unwrap());
-        assert_eq!(key("https://cdn.example/a.png"), "cdn.example");
-        assert_eq!(key("https://cdn.example:443/a.png"), "cdn.example");
-        assert_eq!(key("http://cdn.example:8080/a.png"), "cdn.example:8080");
-        assert_eq!(key("https://CDN.Example/a.png"), "cdn.example");
     }
 }

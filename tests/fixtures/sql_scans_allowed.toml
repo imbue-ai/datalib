@@ -1483,6 +1483,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "What is walked is the recursion's own rows, one per conversation; each is found by a seek past the one before it."
 
 [[scan]]
-statement = "/* sql:core.list_record_allows */ SELECT key FROM remote_media_allow WHERE scope = ?"
+statement = "/* sql:core.read_remote_media_allows */ SELECT allow_uuid, scope, key, created_at_utc, tz_offset FROM remote_media_allow"
 files = ["*/remote_media.doltlite_db"]
-why = "Each ingest run reads the files a person asked for. The table holds one row per decision a person made by hand, so it stays small, and an index on `scope` would cost a store migration to save nothing."
+why = "Each ingest run reads every allow row: one row per decision a person made by hand, so the table stays small."

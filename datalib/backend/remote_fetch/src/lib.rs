@@ -294,6 +294,17 @@ pub async fn fetch(raw: &str, policy: &RemotePolicy, max_bytes: usize) -> Result
     Err(Refusal::TooManyRedirects)
 }
 
+/// The host as an allow row names it — the same spelling the page's
+/// `URL.host` gives: the port only when it is written and not the
+/// scheme's own.
+pub fn host_key(url: &Url) -> String {
+    match (url.host_str(), url.port()) {
+        (Some(h), Some(p)) => format!("{h}:{p}"),
+        (Some(h), None) => h.to_string(),
+        (None, _) => String::new(),
+    }
+}
+
 /// The `type/subtype` of a `Content-Type`, lowercased, or `None` where it
 /// is not one media type: a comma list, a bare word, nothing.
 pub fn mime_essence(content_type: &str) -> Option<String> {
@@ -312,6 +323,15 @@ pub fn is_token(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_key_carries_only_a_written_non_default_port() {
+        let key = |u: &str| host_key(&Url::parse(u).unwrap());
+        assert_eq!(key("https://cdn.example/a.png"), "cdn.example");
+        assert_eq!(key("https://cdn.example:443/a.png"), "cdn.example");
+        assert_eq!(key("http://cdn.example:8080/a.png"), "cdn.example:8080");
+        assert_eq!(key("https://CDN.Example/a.png"), "cdn.example");
+    }
 
     /// Chromium and Firefox render `image/png, text/html` as a page; it
     /// is not one media type, so it is not fetched.
