@@ -1029,6 +1029,9 @@ export type Upgrade = {
   // The steps whose `--prepare` run reported `needs_rerun`: the roots of
   // the re-render the app offers. Empty while migrating.
   rerender: string[];
+  // The request the server opened to re-run them, while it is open. It
+  // reaches the index below them, and every other sync waits for it.
+  request: string | null;
 };
 
 /// Mirrors `supervisor::FreeSpace` (dag/README.md §"Resets and purges").

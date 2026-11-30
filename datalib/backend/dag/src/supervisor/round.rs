@@ -320,17 +320,18 @@ struct IntentReader<'a> {
 }
 
 /// An open request as the loop keeps it: its row's id, its roots by id,
-/// and when the loop started serving it.
+/// who opened it, and when the loop started serving it.
 struct Open {
     id: String,
     roots: Vec<String>,
+    opened_by: String,
     opened: Seq,
 }
 
 impl Open {
     /// The tick's view of it. A swap waits until every root is in the
     /// graph, so none is dropped here.
-    fn request(&self, graph: &Graph) -> Request {
+    fn request(&self, graph: &Graph, upgrading: bool) -> Request {
         Request {
             roots: self
                 .roots
@@ -338,8 +339,19 @@ impl Open {
                 .filter_map(|r| graph.by_id.get(r).copied())
                 .collect(),
             opened: self.opened,
+            held: upgrading && self.opened_by != super::serve::UPGRADE_REQUESTER,
         }
     }
+}
+
+/// Whether an upgrade is under way: the launch's prepare pass, or the
+/// request it opened to re-run what the pass could not bring up to date.
+/// Every other request waits for it (`dag/README.md` §"Upgrading a root").
+fn upgrading(preparing: bool, open: &[Open]) -> bool {
+    preparing
+        || open
+            .iter()
+            .any(|o| o.opened_by == super::serve::UPGRADE_REQUESTER)
 }
 
 /// One run: from the first request or job the loop starts serving with
@@ -536,7 +548,7 @@ impl Runner {
                     }
                     shape = shape_of(graph, &self.lock_slots);
                     for o in &open {
-                        let reached = graph.downstream_of(&o.request(graph).roots);
+                        let reached = graph.downstream_of(&o.request(graph, false).roots);
                         for (i, _) in reached.iter().enumerate().filter(|(_, &r)| r) {
                             slot_of(&mut slots, graph, i).ever_in_scope = true;
                         }
@@ -673,7 +685,10 @@ impl Runner {
             });
             let off = turned_off_of(graph, &turned_off);
             let intent = Intent {
-                requests: open.iter().map(|o| o.request(graph)).collect(),
+                requests: {
+                    let upgrading = upgrading(prepare.is_some(), &open);
+                    open.iter().map(|o| o.request(graph, upgrading)).collect()
+                },
                 turned_off: off.keys().chain(wiping.keys()).copied().collect(),
             };
             let low = disk.look(&self.data_root, graph.disk_floor);
@@ -709,8 +724,8 @@ impl Runner {
             let mut moving = vec![false; n];
             for &i in &graph.topo {
                 let upstream = graph.deps_in_order(i).any(|p| moving[p]);
-                moving[i] = matches!(t.states[i], Row::Running | Row::Waiting(_))
-                    || (between_processes(&slots, i) && upstream);
+                moving[i] =
+                    super::tick::moving(t.states[i]) || (between_processes(&slots, i) && upstream);
             }
 
             for i in 0..n {
@@ -1305,23 +1320,25 @@ impl Runner {
         seq: &mut u64,
         slots: &mut Slots,
     ) -> Result<()> {
-        let mut admit = |id: String, roots: Vec<String>, open: &mut Vec<Open>| {
-            let at: Vec<usize> = roots.iter().map(|r| graph.by_id[r]).collect();
-            for (i, _) in graph
-                .downstream_of(&at)
-                .iter()
-                .enumerate()
-                .filter(|(_, &r)| r)
-            {
-                slot_of(slots, graph, i).ever_in_scope = true;
-            }
-            *seq += 1;
-            open.push(Open {
-                id,
-                roots,
-                opened: Seq(*seq),
-            });
-        };
+        let mut admit =
+            |id: String, roots: Vec<String>, opened_by: String, open: &mut Vec<Open>| {
+                let at: Vec<usize> = roots.iter().map(|r| graph.by_id[r]).collect();
+                for (i, _) in graph
+                    .downstream_of(&at)
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, &r)| r)
+                {
+                    slot_of(slots, graph, i).ever_in_scope = true;
+                }
+                *seq += 1;
+                open.push(Open {
+                    id,
+                    roots,
+                    opened_by,
+                    opened: Seq(*seq),
+                });
+            };
         let on_disk = |roots: &[String]| {
             self.reload
                 .as_ref()
@@ -1420,7 +1437,7 @@ impl Runner {
                         continue;
                     }
                     deferred.remove(&row.id);
-                    admit(row.id, row.roots, open);
+                    admit(row.id, row.roots, row.opened_by, open);
                 }
                 *turned_off = all_turned_off;
                 // The loop's own prepare pass is not a wipe it carries out.
@@ -1988,6 +2005,11 @@ fn record_states(
             Row::Waiting(Wait::Prepare) => Some(
                 "waiting for the upgrade: this build has not yet run its command, or that of a step \
                  it reads, with --prepare to bring what it stored to this build's shape"
+                    .to_string(),
+            ),
+            Row::Waiting(Wait::Upgrade) => Some(
+                "waiting for the upgrade: this sync starts once the steps this build must re-run, \
+                 and the index below them, are done"
                     .to_string(),
             ),
             Row::Waiting(Wait::DiskSpace) => Some(match low {

@@ -832,9 +832,11 @@ reads: it folds the history into one commit and collects. The store's
 version is its tree, which the fold keeps, so nothing runs again. A raw
 store's history is the record of what upstream once held, and a
 time-series store's commits are what its index points at, so those are
-only collected. The grid index is plain SQLite, so neither verb touches
-it. Either verb refuses a store bigger than the disk's free space, since
-gc writes the compacted store before it drops the old one.
+only collected. The grid index is plain SQLite with no history: either
+verb copies it with `VACUUM INTO` and puts the copy in its place, so its
+tables are in order again and the pages its passes freed go back to the
+disk. Either verb refuses a store bigger than the disk's free space,
+since each writes the compacted store before it drops the old one.
 
 ## Signals: graceful cancellation (optional)
 

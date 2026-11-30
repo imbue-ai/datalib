@@ -68,6 +68,9 @@ pub struct Intent {
 pub struct Request {
     pub roots: Vec<StepIx>,
     pub opened: Seq,
+    /// Kept waiting while an upgrade runs: a step only it wants waits
+    /// for the upgrade, and it does not close.
+    pub held: bool,
 }
 
 /// What has happened, as the host last heard it.
@@ -191,6 +194,9 @@ pub enum Wait {
     DiskSpace,
     /// The prepare pass has not yet reached it, or a step it reads.
     Prepare,
+    /// Only a request kept waiting while an upgrade runs wants it. Nothing
+    /// below it waits on it: it starts once the upgrade is over.
+    Upgrade,
 }
 
 /// What a `waiting` step waits for, as `system/supervisor.sqlite` stores
@@ -214,6 +220,8 @@ pub enum WaitKind {
     /// The prepare pass at the loop's start has not yet reached it, or a
     /// step it reads.
     Prepare,
+    /// It is wanted only by a sync asked for while an upgrade runs.
+    Upgrade,
 }
 
 impl WaitKind {
@@ -235,6 +243,7 @@ impl From<Wait> for WaitKind {
             Wait::Lock(_) => WaitKind::Lock,
             Wait::DiskSpace => WaitKind::DiskSpace,
             Wait::Prepare => WaitKind::Prepare,
+            Wait::Upgrade => WaitKind::Upgrade,
         }
     }
 }
@@ -263,6 +272,13 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
         .iter()
         .map(|r| scope(&readers, &r.roots))
         .collect();
+    // A step at or below one the upgrade must re-run reads what that
+    // re-run rewrites whole, so it runs once on the finished result.
+    let mut rerun_at_or_above = vec![false; n];
+    for &i in &shape.topo {
+        rerun_at_or_above[i] = facts.steps[i].needs_rerun
+            || shape.steps[i].reads.iter().any(|&w| rerun_at_or_above[w]);
+    }
     let wanting: Vec<Vec<usize>> = (0..n)
         .map(|i| (0..scopes.len()).filter(|&r| scopes[r][i]).collect())
         .collect();
@@ -342,6 +358,10 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
             states[i] = StepState::Fresh;
             continue;
         }
+        if live.iter().all(|&r| intent.requests[r].held) {
+            states[i] = StepState::Waiting(Wait::Upgrade);
+            continue;
+        }
         if f.preparing {
             pending[i] = true;
             states[i] = StepState::Waiting(Wait::Prepare);
@@ -353,7 +373,7 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
             continue;
         }
 
-        let unsettled = match step.waits_for_settled_inputs {
+        let unsettled = match step.waits_for_settled_inputs || rerun_at_or_above[i] {
             true => step
                 .reads
                 .iter()
@@ -404,9 +424,11 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
 
     let closed = (0..intent.requests.len())
         .filter(|&r| {
-            (0..n).all(|i| {
-                !scopes[r][i] || !matches!(states[i], StepState::Running | StepState::Waiting(_))
-            })
+            !intent.requests[r].held
+                && (0..n).all(|i| {
+                    !scopes[r][i]
+                        || !matches!(states[i], StepState::Running | StepState::Waiting(_))
+                })
         })
         .map(|r| {
             let failed = shape.topo.iter().copied().find(|&i| {
@@ -430,8 +452,12 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
 }
 
 /// Running, or due and not started: what it writes may still move.
-fn moving(state: StepState) -> bool {
-    matches!(state, StepState::Running | StepState::Waiting(_))
+pub(crate) fn moving(state: StepState) -> bool {
+    match state {
+        StepState::Running => true,
+        StepState::Waiting(w) => w != Wait::Upgrade,
+        _ => false,
+    }
 }
 
 /// How much of one named lock the running steps hold.
@@ -619,6 +645,7 @@ mod tests {
             requests: vec![Request {
                 roots: roots.to_vec(),
                 opened: Seq(opened),
+                held: false,
             }],
             turned_off: BTreeSet::new(),
         }
@@ -800,6 +827,88 @@ mod tests {
         let t = tick(&s, &intent, &facts);
         assert_eq!(started(&t), vec![1]);
         assert_eq!(start_of(&t, 1).reads[&0].as_deref(), Some("v0-sealed"));
+    }
+
+    /// After an upgrade, the index read a render that was still
+    /// streaming, and every seal after cost it another pass over a
+    /// half-rewritten store.
+    #[test]
+    fn a_consumer_of_an_upgrade_re_run_waits_for_it_to_finish_streaming() {
+        // render 0 streams → index 1; both re-run by the upgrade.
+        let s = shape(&[&[], &[0]]);
+        let mut facts = all_fresh(&s, 1);
+        facts.steps[0].streams_output = true;
+        facts.steps[0].needs_rerun = true;
+        facts.steps[1].needs_rerun = true;
+        run(&mut facts, 0, 6);
+        facts.sinks[0] = Some("v0-sealed".into());
+        let intent = request(&[0, 1], 5);
+
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(t.states[1], StepState::Waiting(Wait::Upstream(0)), "{t:?}");
+
+        facts.steps[0].needs_rerun = false;
+        let c0 = consumed_now(&s.steps[0], &facts);
+        finish(&mut facts, 0, c0, Ok("v0-done"));
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(started(&t), vec![1]);
+        assert_eq!(start_of(&t, 1).reads[&0].as_deref(), Some("v0-done"));
+    }
+
+    /// The re-run's rule reaches below the step that needs it: an index
+    /// whose own store kept its shape still waits for a render the
+    /// upgrade re-runs.
+    #[test]
+    fn a_step_below_an_upgrade_re_run_waits_for_it_to_finish_streaming() {
+        let s = chain();
+        let mut facts = all_fresh(&s, 1);
+        facts.steps[1].streams_output = true;
+        facts.steps[1].needs_rerun = true;
+        run(&mut facts, 1, 6);
+        facts.sinks[1] = Some("v1-sealed".into());
+
+        let t = tick(&s, &request(&[1], 5), &facts);
+        assert_eq!(t.states[2], StepState::Waiting(Wait::Upstream(1)), "{t:?}");
+    }
+
+    /// While an upgrade runs, a sync asked for meanwhile waits for it,
+    /// rather than downloading into stores the upgrade is rewriting.
+    #[test]
+    fn a_held_request_starts_nothing_and_stays_open() {
+        let s = chain();
+        let facts = all_fresh(&s, 1);
+        let mut intent = request(&[0], 5);
+        intent.requests[0].held = true;
+
+        let t = tick(&s, &intent, &facts);
+        assert!(t.starts.is_empty(), "{t:?}");
+        assert!(t.closed.is_empty(), "{t:?}");
+        assert_eq!(t.states[0], StepState::Waiting(Wait::Upgrade));
+        assert!(!moving(t.states[0]), "nothing below it waits on it");
+
+        intent.requests[0].held = false;
+        assert_eq!(started(&tick(&s, &intent, &facts)), vec![0]);
+    }
+
+    /// A download held for the upgrade sits above a render the upgrade
+    /// re-runs, which waits for everything above it to settle: were the
+    /// held download moving, the two would wait on each other for ever.
+    #[test]
+    fn a_held_download_does_not_keep_the_upgrade_s_re_run_waiting() {
+        let s = chain();
+        let mut facts = all_fresh(&s, 1);
+        facts.steps[1].needs_rerun = true;
+        let mut sync = request(&[0], 5).requests.remove(0);
+        sync.held = true;
+        let upgrade = request(&[1], 5).requests.remove(0);
+        let intent = Intent {
+            requests: vec![sync, upgrade],
+            turned_off: BTreeSet::new(),
+        };
+
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(t.states[0], StepState::Waiting(Wait::Upgrade));
+        assert_eq!(started(&t), vec![1]);
     }
 
     #[test]
@@ -1110,10 +1219,12 @@ mod tests {
                 Request {
                     roots: vec![0],
                     opened: Seq(5),
+                    held: false,
                 },
                 Request {
                     roots: vec![2],
                     opened: Seq(5),
+                    held: false,
                 },
             ],
             turned_off: BTreeSet::new(),
