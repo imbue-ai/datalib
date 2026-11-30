@@ -459,9 +459,9 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
             };
             let found = match datalib_uri::Name::parse(target) {
                 None => None,
-                Some(datalib_uri::Name::Applet { id }) => applets
-                    .contains(&id)
-                    .then(|| format!("the applet {id}")),
+                Some(datalib_uri::Name::Applet { id }) => {
+                    applets.contains(&id).then(|| format!("the applet {id}"))
+                }
                 Some(datalib_uri::Name::Group { id }) => source(id).await,
                 Some(datalib_uri::Name::Step { id }) => {
                     let group = id.split('/').next().unwrap_or_default().to_string();
@@ -527,7 +527,10 @@ async fn contact_labels(data_root: &Path) -> BTreeMap<String, String> {
     else {
         return BTreeMap::new();
     };
-    let counts = reader.label_counts().await.expect("read the contact labels");
+    let counts = reader
+        .label_counts()
+        .await
+        .expect("read the contact labels");
     reader.close().await;
     counts
         .into_iter()
