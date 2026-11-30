@@ -27,7 +27,7 @@ use datalib_etl::doltlite_raw::StoreKind;
 use datalib_etl::stop::StopFlag;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::data_nodes::{
-    DataNodeRow, BY_UUID_INDEX as DATA_NODES_BY_UUID_INDEX, DDL as DATA_NODES_DDL,
+    DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL,
 };
 use datalib_schema::edges::{EdgeRow, DDL as EDGES_DDL};
 use datalib_schema::filings::{FilingRow, DDL as FILINGS_DDL};
@@ -646,7 +646,7 @@ fn indexes() -> impl Iterator<Item = &'static str> {
         .chain(contact_records::INDEXES.iter().copied())
         .chain([
             AUTHORS_INDEX,
-            DATA_NODES_BY_UUID_INDEX,
+            DATA_NODES_BY_OWNER_INDEX,
             GRID_ROWS_BY_MARKDOWN_SOURCE,
         ])
 }
@@ -1315,10 +1315,10 @@ pub struct RenderedMarkdown {
     /// renderers that don't emit edges; the DELETE still runs, so stale rows
     /// from a previous render get cleaned up.
     pub edges: Vec<EdgeRow>,
-    /// Its own node, and a copy of each container above it that its source
-    /// does not emit on its own (`RenderedNode`); owned by the document like
-    /// its contacts, so such a channel named by many threads has a row
-    /// under each.
+    /// Its own node, and any node it holds that is no document of its own
+    /// (a Google Doc's comment); owned by the document. A node has one
+    /// owner: a container above several documents is emitted on its own
+    /// (`RenderedNode`), and a store refuses a second owner of a node.
     pub data_nodes: Vec<DataNodeRow>,
     /// What its rows and containers are filed under besides their parent.
     pub filings: Vec<FilingRow>,
@@ -2568,7 +2568,8 @@ pub(crate) const DELETE_DOCUMENT_GRID_ROWS: Sql = sql!(
 );
 const DELETE_DOCUMENT_NODES: Sql = sql!(
     "etl.render.grid.delete_nodes_of_documents",
-    "DELETE FROM data_nodes WHERE owner_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
+    "DELETE FROM data_nodes INDEXED BY data_nodes_by_owner \
+     WHERE owner_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
 );
 pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
     sql!(
@@ -2823,7 +2824,7 @@ mod open_index_tests {
         assert_searched_by_index(
             &pool,
             &[
-                nodes::WRITE_FROM_BEST_ACCOUNT.clone(),
+                nodes::WRITE_FROM_OWNER.clone(),
                 nodes::UNCARRIED,
                 nodes::ORPHANED,
                 nodes::WITHOUT_A_ROW,
@@ -3914,7 +3915,7 @@ mod source_cursor_tests {
         assert!(why.contains("as its document"), "{why}");
     }
 
-    fn rendered_root(root: &Path, source: &str) -> std::path::PathBuf {
+    pub(super) fn rendered_root(root: &Path, source: &str) -> std::path::PathBuf {
         datalib_etl::layout::render_markdown_root(root, source)
     }
 
@@ -4372,42 +4373,44 @@ mod source_cursor_tests {
     }
 
     /// A data node no document holds a row for (a channel, the workspace
-    /// above it) gets a row of its own, from what its carriers say. The row
-    /// stays while any document carries its node and goes with the last; a
+    /// above it), held by a document, gets a row of its own from what that
+    /// document's row says of its source, and goes with that document; a
     /// node that is a document's row gets no second one.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_node_without_a_row_gets_one_while_a_document_carries_it() {
+    async fn a_node_a_document_holds_gets_a_row_while_the_document_does() {
         use datalib_schema::data_nodes::{DataNodeRow, Lineage};
         let td = tempdir().unwrap();
         let root = td.path();
         let pool = index_pool(root).await;
         let sources = ["s".to_string()];
-        let carrying = |uuid: &str| {
-            let mut d = doc("s", uuid, "body");
-            let workspace = DataNodeRow::new(
-                uuid,
-                "ws",
-                "s",
-                datalib_schema::kinds::Kind::new("Workspace"),
-            )
-            .named(Some("Enterprise".to_string()))
-            .place();
-            let at = Lineage::top().below(&workspace);
-            let channel = DataNodeRow::new(
-                uuid,
-                "chan",
-                "s",
-                datalib_schema::kinds::Kind::new("Channel"),
-            )
-            .named(Some("bridge".to_string()))
-            .place()
-            .under(&at);
-            let at = at.below(&channel);
-            let chat = DataNodeRow::new(uuid, uuid, "s", datalib_schema::kinds::Kind::new("Chat"))
-                .read_together();
-            d.data_nodes = vec![workspace, channel, chat.under(&at)];
-            d
+        let workspace = DataNodeRow::new(
+            "md-a",
+            "ws",
+            "s",
+            datalib_schema::kinds::Kind::new("Workspace"),
+        )
+        .named(Some("Enterprise".to_string()))
+        .place();
+        let at = Lineage::top().below(&workspace);
+        let channel = DataNodeRow::new(
+            "md-a",
+            "chan",
+            "s",
+            datalib_schema::kinds::Kind::new("Channel"),
+        )
+        .named(Some("bridge".to_string()))
+        .place()
+        .under(&at);
+        let at = at.below(&channel);
+        let chat = |uuid: &str| {
+            DataNodeRow::new(uuid, uuid, "s", datalib_schema::kinds::Kind::new("Chat"))
+                .read_together()
+                .under(&at)
         };
+        let mut holding = doc("s", "md-a", "body");
+        holding.data_nodes = vec![workspace, channel, chat("md-a")];
+        let mut under = doc("s", "md-b", "body");
+        under.data_nodes = vec![chat("md-b")];
         let build = || async {
             build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
                 .await
@@ -4437,7 +4440,7 @@ mod source_cursor_tests {
                 .unwrap()
         };
 
-        render(root, "s", &[carrying("md-a"), carrying("md-b")]);
+        render(root, "s", &[holding, under]);
         build().await;
         let s = || Some("s".to_string());
         assert_eq!(
@@ -4463,11 +4466,51 @@ mod source_cursor_tests {
 
         unrender(root, "s", "md-a");
         build().await;
-        assert_eq!(node_rows().await.len(), 2, "md-b still carries both");
+        assert_eq!(
+            node_rows().await,
+            [],
+            "they went with the document that held them"
+        );
+    }
 
-        unrender(root, "s", "md-b");
-        build().await;
-        assert_eq!(node_rows().await, []);
+    /// Two sources whose stores each tell of one node uuid, which only a
+    /// recipe that leaves the source out of the uuid can make, fail the
+    /// index build by name; the source read first stays indexed, and the
+    /// second is rolled back to what the index held.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_node_two_sources_tell_of_fails_the_build_by_name() {
+        use datalib_schema::data_nodes::DataNodeRow;
+        let td = tempdir().unwrap();
+        let root = td.path();
+        let pool = index_pool(root).await;
+        let sources = ["s1".to_string(), "s2".to_string()];
+        let telling = |source: &str, uuid: &str| {
+            let mut d = doc(source, uuid, "body");
+            d.data_nodes = vec![DataNodeRow::new(
+                uuid,
+                "shared",
+                source,
+                datalib_schema::kinds::Kind::new("Channel"),
+            )
+            .place()];
+            d
+        };
+        render(root, "s1", &[telling("s1", "a")]);
+        render(root, "s2", &[telling("s2", "b")]);
+
+        let err = build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("node shared is told of by both a and b"),
+            "{err:#}"
+        );
+        let indexed: Vec<String> = test_sql!("SELECT markdown_uuid FROM markdowns ORDER BY 1")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(indexed, ["a"]);
     }
 
     /// A node a render emits on its own is a row while it is emitted,
@@ -4615,10 +4658,11 @@ mod source_cursor_tests {
     }
 
     /// Only the nodes a pass touched are rewritten, so after each change the
-    /// index holds what one built from nothing holds: a node is told of by
-    /// the document that holds its row, else by its newest, whichever
-    /// comes, changes or goes, and a page whose document goes while its
-    /// subpages still name it becomes a row of its own.
+    /// index holds what one built from nothing holds, whichever node comes,
+    /// changes or goes: a book emitted on its own and the pages in it, each
+    /// told of by its own document; a page whose document's row moved to
+    /// another uuid; and a page whose row one document holds while another
+    /// tells of it.
     #[tokio::test(flavor = "multi_thread")]
     async fn touched_nodes_are_rewritten_as_a_build_from_nothing_would() {
         use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -4626,7 +4670,6 @@ mod source_cursor_tests {
         let root = td.path();
         let pool = index_pool(root).await;
         let sources = ["s".to_string()];
-        // A page under a book, as `told` by the document `by`.
         let page = |by: &str, uuid: &str, name: &str, at: &Lineage, key: &str| {
             DataNodeRow::new(by, uuid, "s", datalib_schema::kinds::Kind::new("Page"))
                 .named(Some(name.to_string()))
@@ -4634,27 +4677,40 @@ mod source_cursor_tests {
                 .sort_key(key.to_string())
                 .under(at)
         };
-        let book = |by: &str, name: &str| {
-            DataNodeRow::new(by, "book", "s", datalib_schema::kinds::Kind::new("Book"))
-                .named(Some(name.to_string()))
-                .place()
+        let book = |name: &str| {
+            DataNodeRow::new(
+                "book",
+                "book",
+                "s",
+                datalib_schema::kinds::Kind::new("Book"),
+            )
+            .named(Some(name.to_string()))
+            .place()
         };
-        // The page "a" tells of itself; its subpages "b" and "c" name it
-        // too, each otherwise.
-        let a = |text: &str| {
-            let mut d = doc("s", "a", text);
-            let book = book("a", "Book");
-            let at = Lineage::top().below(&book);
-            d.data_nodes = vec![book, page("a", "a", "Title", &at, "1")];
+        let emit_book = |name: &str| {
+            let store = IndexedMarkdownStore::open(&rendered_root(root, "s")).unwrap();
+            store
+                .put_nodes(&[RenderedNode::new(
+                    book(name),
+                    Provider::Notion,
+                    "Notion",
+                    "books",
+                    1,
+                )])
+                .unwrap();
+            store.commit("test emit").unwrap();
+            store.close();
+        };
+        let in_book = Lineage::top().below(&book(""));
+        let in_a = in_book.below(&page("a", "a", "", &in_book, ""));
+        let a = |name: &str| {
+            let mut d = doc("s", "a", "text");
+            d.data_nodes = vec![page("a", "a", name, &in_book, "1")];
             d
         };
-        let sub = |uuid: &str, book_name: &str| {
+        let sub = |uuid: &str, at: &Lineage| {
             let mut d = doc("s", uuid, "body");
-            let book = book(uuid, book_name);
-            let at = Lineage::top().below(&book);
-            let above = page(uuid, "a", &format!("Title by {uuid}"), &at, "2");
-            let at = at.below(&above);
-            d.data_nodes = vec![book, above, page(uuid, uuid, uuid, &at, "")];
+            d.data_nodes = vec![page(uuid, uuid, uuid, at, "")];
             d
         };
         let build = || async {
@@ -4685,40 +4741,42 @@ mod source_cursor_tests {
             held
         };
 
-        render(root, "s", &[sub("b", "Book")]);
+        // A subpage comes before the page it is in, which then comes, and
+        // then the book is renamed.
+        emit_book("Book");
+        render(root, "s", &[sub("b", &in_a)]);
         build().await;
         assert_eq!(nodes_and_their_rows(&pool).await, afresh().await);
-        assert_eq!(name_of("a").await.as_deref(), Some("Title by b"));
-
-        // Its own document arrives, and then a newer document names it.
-        render(root, "s", &[a("text")]);
-        build().await;
-        assert_eq!(nodes_and_their_rows(&pool).await, afresh().await);
-        assert_eq!(name_of("a").await.as_deref(), Some("Title"));
-        render(root, "s", &[sub("c", "Book, renamed")]);
+        assert_eq!(name_of("a").await, None);
+        render(root, "s", &[a("Title")]);
         build().await;
         assert_eq!(nodes_and_their_rows(&pool).await, afresh().await);
         assert_eq!(name_of("a").await.as_deref(), Some("Title"));
+        render(root, "s", &[sub("c", &in_a)]);
+        emit_book("Book, renamed");
+        build().await;
+        assert_eq!(nodes_and_their_rows(&pool).await, afresh().await);
         assert_eq!(name_of("book").await.as_deref(), Some("Book, renamed"));
 
-        // Its document still tells of it but no longer holds its row, then
-        // holds it again.
-        let mut rowless = a("text");
+        // Its document still tells of it but its row moved to another
+        // uuid, then comes back; and it is renamed.
+        let mut rowless = a("Title");
         rowless.rows[0].uuid = "a-moved".to_string();
         render(root, "s", &[rowless]);
         build().await;
         assert_eq!(nodes_and_their_rows(&pool).await, afresh().await);
-        assert_eq!(name_of("a").await.as_deref(), Some("Title by c"));
-        render(root, "s", &[a("text")]);
+        assert_eq!(name_of("a").await.as_deref(), Some("Title"));
+        render(root, "s", &[a("Title, renamed")]);
         build().await;
         assert_eq!(nodes_and_their_rows(&pool).await, afresh().await);
-        assert_eq!(name_of("a").await.as_deref(), Some("Title"));
+        assert_eq!(name_of("a").await.as_deref(), Some("Title, renamed"));
 
-        // A page whose own document says nothing of it: its row is all the
-        // document holds of it, and when that goes it gets one here.
-        let mut under_quiet = doc("s", "d", "body");
-        under_quiet.data_nodes = vec![page("d", "quiet", "Quiet", &Lineage::top(), "3")];
-        render(root, "s", &[doc("s", "quiet", "text"), under_quiet]);
+        // A page whose own document says nothing of it: another document
+        // tells of it, and when its own document's row goes it gets one
+        // here.
+        let mut telling = doc("s", "d", "body");
+        telling.data_nodes = vec![page("d", "quiet", "Quiet", &Lineage::top(), "3")];
+        render(root, "s", &[doc("s", "quiet", "text"), telling]);
         build().await;
         assert_eq!(nodes_and_their_rows(&pool).await, afresh().await);
         unrender(root, "s", "quiet");
@@ -4727,20 +4785,15 @@ mod source_cursor_tests {
 
         // A document that stays stops naming what it sat in, then names it
         // again.
-        render(root, "s", &[doc("s", "c", "body")]);
+        render(root, "s", &[sub("c", &Lineage::top())]);
         build().await;
         assert_eq!(nodes_and_their_rows(&pool).await, afresh().await);
-        assert_eq!(name_of("book").await.as_deref(), Some("Book"));
-        render(root, "s", &[sub("c", "Book, renamed")]);
+        render(root, "s", &[sub("c", &in_a)]);
         build().await;
         assert_eq!(nodes_and_their_rows(&pool).await, afresh().await);
 
-        // Its own document goes, then its newest, then its last.
-        for (gone, a_is, book_is) in [
-            ("a", Some("Title by c"), Some("Book, renamed")),
-            ("c", Some("Title by b"), Some("Book")),
-            ("b", None, None),
-        ] {
+        // The page goes, then each subpage, then the book.
+        for gone in ["a", "c", "b", "book"] {
             unrender(root, "s", gone);
             build().await;
             assert_eq!(
@@ -4748,9 +4801,8 @@ mod source_cursor_tests {
                 afresh().await,
                 "without {gone}"
             );
-            assert_eq!(name_of("a").await.as_deref(), a_is, "without {gone}");
-            assert_eq!(name_of("book").await.as_deref(), book_is, "without {gone}");
         }
+        assert_eq!((name_of("a").await, name_of("book").await), (None, None));
     }
 
     /// A store that records this build's shape and lacks a table is
@@ -5690,8 +5742,10 @@ mod work_tests {
     use datalib_schema::data_nodes::{DataNodeRow, Lineage};
     use tempfile::tempdir;
 
-    use super::source_cursor_tests::{doc, index_pool, render, unrender};
-    use super::{build_grid_index_for, RenderedMarkdown, INDEXED_DOCUMENTS};
+    use super::source_cursor_tests::{doc, index_pool, render, rendered_root, unrender};
+    use super::{build_grid_index_for, RenderedMarkdown, RenderedNode, INDEXED_DOCUMENTS};
+    use crate::indexed_markdown::IndexedMarkdownStore;
+    use datalib_schema::providers::Provider;
 
     use datalib_sql::Sql;
     const SMALL: usize = 40;
@@ -5708,34 +5762,52 @@ mod work_tests {
     /// once per source or per document.
     const ONCE_A_PASS: &[Sql] = &[INDEXED_DOCUMENTS];
 
-    /// A document filed under its source's workspace and a channel, which
-    /// need node rows of their own, and is itself a chat, which has its
-    /// row; and the one person who wrote it, as in every document of its
-    /// source.
-    fn carrying(source: &str, uuid: &str, text: &str) -> RenderedMarkdown {
-        let mut d = doc(source, uuid, text);
+    /// A source's workspace and the channel in it, emitted on their own,
+    /// which need node rows of their own.
+    fn containers_of(source: &str) -> [DataNodeRow; 2] {
+        let ws = format!("{source}-ws");
         let workspace = DataNodeRow::new(
-            uuid,
-            format!("{source}-ws"),
+            &ws,
+            &ws,
             source,
             datalib_schema::kinds::Kind::new("Workspace"),
         )
         .named(Some(format!("{source} workspace")))
         .place();
-        let at = Lineage::top().below(&workspace);
+        let chan = format!("{source}-chan");
         let channel = DataNodeRow::new(
-            uuid,
-            format!("{source}-chan"),
+            &chan,
+            &chan,
             source,
             datalib_schema::kinds::Kind::new("Channel"),
         )
         .named(Some("bridge".to_string()))
         .place()
-        .under(&at);
-        let at = at.below(&channel);
+        .under(&Lineage::top().below(&workspace));
+        [workspace, channel]
+    }
+
+    fn emit_containers_of(root: &Path, source: &str) {
+        let store = IndexedMarkdownStore::open(&rendered_root(root, source)).unwrap();
+        let nodes: Vec<RenderedNode> = containers_of(source)
+            .into_iter()
+            .map(|n| RenderedNode::new(n, Provider::Slack, "Slack", "workspace", 1))
+            .collect();
+        store.put_nodes(&nodes).unwrap();
+        store.commit("test emit").unwrap();
+        store.close();
+    }
+
+    /// A document filed under its source's channel ([`containers_of`]),
+    /// which is itself a chat and has its row; and the one person who
+    /// wrote it, as in every document of its source.
+    fn carrying(source: &str, uuid: &str, text: &str) -> RenderedMarkdown {
+        let mut d = doc(source, uuid, text);
+        let [workspace, channel] = containers_of(source);
+        let at = Lineage::top().below(&workspace).below(&channel);
         let chat = DataNodeRow::new(uuid, uuid, source, datalib_schema::kinds::Kind::new("Chat"))
             .read_together();
-        d.data_nodes = vec![workspace, channel, chat.under(&at)];
+        d.data_nodes = vec![chat.under(&at)];
         let mut author =
             NormalizedContact::new(source, format!("{source}-picard"), ContactKind::Person);
         author.handles = vec![ContactHandle::email(None, "picard@enterprise.org")];
@@ -5777,9 +5849,11 @@ mod work_tests {
         let recording = datalib_sql_work::record_under(root);
         let pool = index_pool(root).await;
         let mut sources = vec!["small".to_string()];
+        emit_containers_of(root, "small");
         render(root, "small", &documents("small", SMALL));
         if large {
             sources.push("large".to_string());
+            emit_containers_of(root, "large");
             render(root, "large", &documents("large", LARGE));
         }
         build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
@@ -5824,7 +5898,7 @@ mod work_tests {
         assert!(
             alone
                 .keys()
-                .any(|(sql, _)| sql == super::nodes::WRITE_FROM_BEST_ACCOUNT.as_str()),
+                .any(|(sql, _)| sql == super::nodes::WRITE_FROM_OWNER.as_str()),
             "the pass settles no nodes; this test checks nothing: {:#?}",
             alone.keys()
         );

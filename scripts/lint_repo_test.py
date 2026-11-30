@@ -1,4 +1,4 @@
-"""lint_repo.py's checks on what can be misspelled: checks 11, 19, 20, 23, 24 and 25."""
+"""lint_repo.py's checks on what can be misspelled: checks 11, 19, 20, 23, 24, 25 and 26."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from lint_repo import (
     duplicate_sql_names,
     floating_images,
     floating_npx,
+    interned_outside_kinds_rs,
     reader_grant_problems,
     release_grant_problems,
     release_key_problems,
@@ -542,6 +543,30 @@ class UiCodeSinkTest(unittest.TestCase):
     def test_an_allowed_line_is_allowed_in_its_own_file_alone(self) -> None:
         hits, _ = ui_code_sinks(self.UI, "el.innerHTML = s.html;\n")
         self.assertEqual(len(hits), 1, hits)
+
+
+class InternedKindTest(unittest.TestCase):
+    """Check 26: a kind is composed only in a crate's `kinds.rs`."""
+
+    def test_a_call_outside_kinds_rs_is_refused_and_one_inside_is_not(self):
+        call = 'let k = Kind::interned(format!("{n} Chat"));\n'
+        files = {
+            "datalib/backend/etl/providers/x_render/src/kinds.rs": call,
+            "datalib/backend/etl/providers/x_render/src/render.rs": "fn f() {\n    "
+            + call,
+            "datalib/backend/applets/src/y_tests.rs": "datalib_schema::kinds::Kind::interned (s);\n",
+        }
+        self.assertEqual(
+            interned_outside_kinds_rs(files),
+            [
+                "datalib/backend/applets/src/y_tests.rs:1",
+                "datalib/backend/etl/providers/x_render/src/render.rs:2",
+            ],
+        )
+
+    def test_a_comment_naming_it_is_not_a_call(self):
+        files = {"a.rs": "/// Only a crate's kinds.rs calls `Kind::interned(..)`.\n"}
+        self.assertEqual(interned_outside_kinds_rs(files), [])
 
 
 if __name__ == "__main__":

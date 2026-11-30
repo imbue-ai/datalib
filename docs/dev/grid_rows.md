@@ -324,10 +324,19 @@ that row's `owner_uuid`:
    holds no row of) is listed through an expression index on the raw
    table, which reads no payload.
 
-A node's `nodes` row is taken from the document that holds its own grid
-row, else from its own account when it owns itself, else from the newest
-document that names it (`grid_index/nodes.rs`). Every reader reads
-`nodes`.
+4. **A node has one owner.** A document may also hold a node that is no
+   document of its own (a Google Doc's comment), but no two owners tell
+   of one node: `data_nodes` is keyed by the node's uuid alone. Both a
+   render store and the index refuse a second owner, naming the node and
+   both owners (`grid_index/page.rs`); in the index, which holds every
+   source, that is two sources whose uuid recipe left the source out,
+   and it fails the index build. Writing a document replaces the node
+   that owns itself under its uuid, and emitting a node replaces the
+   document of its uuid, so a container that turns from one into the
+   other is never held twice.
+
+A node's `nodes` row is taken from its one `data_nodes` row
+(`grid_index/nodes.rs`). Every reader reads `nodes`.
 
 What a source emits is its own to say, and the choice follows what a
 person sees upstream. Email lists every account and mailbox, an empty
@@ -375,7 +384,7 @@ container: its `kind`, its name as `conversation_name`, its place in the
 tree and its upstream id, and no author, time or text
 (`etl/render/src/grid_index/nodes.rs`). Its `provider` and
 `source_label` are its `rendered_nodes` row's when it owns itself, else
-its newest carrier's document row's. Such a row has no `markdown_uuid`,
+its owner's document row's. Such a row has no `markdown_uuid`,
 because it is no document's: it is kept while its node is, and deleted
 with it. So a container's uuid opens a row like any other.
 

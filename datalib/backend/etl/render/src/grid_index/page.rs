@@ -436,8 +436,8 @@ async fn put_nodes(
 ) -> Result<()> {
     let carried: Vec<String> = sql!(
         "etl.render.grid.delete_nodes_of_page",
-        "DELETE FROM data_nodes WHERE owner_uuid IN (SELECT value FROM json_each(?)) \
-         RETURNING uuid"
+        "DELETE FROM data_nodes INDEXED BY data_nodes_by_owner \
+         WHERE owner_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
     )
     .query_scalar()
     .bind(documents)
@@ -454,10 +454,11 @@ async fn insert_data_nodes(
     write_lock: &WriteLock,
     nodes: &[&DataNodeRow],
 ) -> Result<()> {
+    one_owner_each(conn, nodes).await?;
     values(
         conn,
-        sql_id!("etl.render.grid.upsert_data_nodes"),
-        "INSERT OR REPLACE INTO data_nodes \
+        sql_id!("etl.render.grid.insert_data_nodes"),
+        "INSERT INTO data_nodes \
          (owner_uuid, uuid, source_id, kind, name, parent_uuid, sort_key, read_together, \
           is_place, read_uuid, place_uuid, upstream_entity_kind, upstream_id, upstream_account)",
         14,
@@ -481,9 +482,53 @@ async fn insert_data_nodes(
         },
     )
     .await
-    .context("insert containers")?;
+    .context("insert data nodes")?;
     write_lock.touch_nodes(nodes.iter().map(|n| n.uuid.clone()));
     Ok(())
+}
+
+/// Refuses `nodes` unless each is told of once: a node has one owner,
+/// and an owner tells of it once. Their owners' earlier rows are already
+/// gone, so a row of one of them still in the store is another owner's.
+/// The key would refuse it too; this names both owners.
+async fn one_owner_each(conn: &mut SqliteConnection, nodes: &[&DataNodeRow]) -> Result<()> {
+    let mut owner_of: HashMap<&str, &str> = HashMap::with_capacity(nodes.len());
+    for n in nodes {
+        if let Some(other) = owner_of.insert(&n.uuid, &n.owner_uuid) {
+            bail!("{}", two_owners(&n.uuid, other, &n.owner_uuid));
+        }
+    }
+    if nodes.is_empty() {
+        return Ok(());
+    }
+    let uuids = serde_json::to_string(&owner_of.keys().collect::<Vec<_>>())?;
+    let held: Vec<(String, String)> = sql!(
+        "etl.render.grid.find_owners_of_nodes",
+        "SELECT d.uuid, d.owner_uuid FROM json_each(?) \
+         CROSS JOIN data_nodes d INDEXED BY sqlite_autoindex_data_nodes_1 \
+            ON d.uuid = json_each.value"
+    )
+    .query_as()
+    .bind(&uuids)
+    .fetch_all(&mut *conn)
+    .await
+    .context("find the owners of the nodes being written")?;
+    if let Some((uuid, held_by)) = held.first() {
+        bail!("{}", two_owners(uuid, held_by, owner_of[uuid.as_str()]));
+    }
+    Ok(())
+}
+
+/// The error a node told of twice is refused with.
+pub(super) fn two_owners(node: &str, first: &str, second: &str) -> String {
+    if first == second {
+        format!("{first} tells of node {node} twice; an owner tells of each of its nodes once")
+    } else {
+        format!(
+            "node {node} is told of by both {first} and {second}; a node has one owner: \
+             the document it is in, or itself"
+        )
+    }
 }
 
 async fn put_filings(
