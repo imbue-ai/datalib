@@ -874,6 +874,15 @@ design is listed in the test's `ONCE_A_PASS`, with the constant the code
 runs. Write the same test for another store's per-record pass: a small
 input, a large one beside it, and a recording of the pass between.
 
+## What an upgrade costs on a real library
+
+No test measures how long a new build takes to bring a large library
+up to date: the prepare pass, the re-renders, the index runs and the
+embedding. `scripts/upgrade_timing.py` runs a newer build's upgrade on
+an APFS clone of a library and reports each phase, and reports on an
+upgrade a library already went through, for a before and an after:
+[`upgrade_timing.md`](upgrade_timing.md).
+
 ## Auditing a real sync's logs
 
 Some problems pass every test. A sync can be correct and still slow. It
