@@ -104,7 +104,7 @@ use crate::types::{
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::html::{
     close_open_blocks, escape_attr, escape_md_block, escape_md_inline, md_code_span, md_link_dest,
-    without_bidi_controls,
+    missing_file, without_bidi_controls,
 };
 
 /// What a provider's [`NormalizedChatItem::text`] is: what a person
@@ -820,7 +820,7 @@ fn render_attachment(
     att: &crate::types::NormalizedAttachment,
     fetch_on_request: bool,
 ) {
-    let label = att
+    let name = att
         .file_name
         .clone()
         .or_else(|| {
@@ -830,7 +830,7 @@ fn render_attachment(
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "attachment".to_string());
-    let label = escape_md_inline(&label);
+    let label = escape_md_inline(&name);
     let size = att
         .byte_len
         .map(human_bytes)
@@ -892,13 +892,9 @@ fn render_attachment(
             ));
         }
         None => {
-            let named = match att.ref_id.as_deref().filter(|_| fetch_on_request) {
-                Some(ref_id) => format!(" data-ref=\"{}\"", escape_attr(ref_id)),
-                None => String::new(),
-            };
-            s.push_str(&format!(
-                "{kind_marker} <span class=\"file-missing\"{named}>{label} — {size}, not downloaded</span>\n"
-            ));
+            let data_ref = att.ref_id.as_deref().filter(|_| fetch_on_request);
+            let missing = missing_file(&name, &format!("{size}, not downloaded"), data_ref);
+            s.push_str(&format!("{kind_marker} {missing}\n"));
             if let Some(url) = &att.source_url {
                 s.push_str(&format!("*(source: {})*\n", escape_md_inline(url)));
             }

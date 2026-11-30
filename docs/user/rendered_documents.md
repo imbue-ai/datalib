@@ -222,6 +222,12 @@ short list of safe ones as `application/octet-stream`, sends every file
 but a PDF under a policy that runs no script, and answers an unknown
 address with 404.
 
+A file the source knows of but does not hold is not a link. It is
+drawn as `<span class="file-missing">name — why</span>`, such as
+`delta_shield.png — 52.0 MiB, not downloaded`. Where the source fetches
+one file a person asks for despite its size limit, the span also carries
+`data-ref="<file id>"`, the id the source names the file by.
+
 Any other link in a body is what the source wrote, and points wherever
 its sender pointed it. Datalib's viewer loads no remote image until its
 reader asks.

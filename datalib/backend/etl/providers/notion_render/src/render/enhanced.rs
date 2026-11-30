@@ -16,9 +16,10 @@ use std::sync::LazyLock;
 use datalib_etl::ids::normalize_id_token;
 use datalib_etl_notion::ingest::db::TreeRow;
 use datalib_etl_notion::ingest::schema_raw::TreeKind;
+use datalib_etl_notion::ingest::slots::is_slot;
 use datalib_etl_render::html::{
     code_span_parts, escape_attr, escape_md_inline, escape_name_inline, escape_name_text,
-    escape_text, md_link_dest, safe_url,
+    escape_text, md_link_dest, missing_file, safe_url,
 };
 use datalib_etl_render::inputs::Lookup;
 use datalib_etl_render::message::{chip_link, stamp_text_html};
@@ -326,6 +327,14 @@ fn leaf(text: &str, cx: &Context<'_>) -> Option<String> {
     let inner = c.get(3).map_or("", |m| m.as_str()).trim();
     let src = attr(attrs, "url").or_else(|| attr(attrs, "src"));
     let link = |text: &str, url: &str| format!("[{text}]({})", md_link_dest(url));
+    if let Some(slot) = src.as_deref().filter(|src| is_slot(src)) {
+        let marker = match &c[1] {
+            "video" => "🎞",
+            "audio" => "🔊",
+            _ => "📎",
+        };
+        return Some(format!("{marker} {}", not_downloaded(inner, slot)));
+    }
     Some(match (&c[1], src) {
         ("page" | "database", Some(url)) => {
             let (href, title) = cx.target(&url);
@@ -364,6 +373,9 @@ fn leaf(text: &str, cx: &Context<'_>) -> Option<String> {
 }
 
 static SPAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?span(?:\s[^>]*)?>").unwrap());
+/// `![alt](url)` or `[text](url)`, for an upload's slot among them.
+static SLOT_LINK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(!?)\[([^\]]*)\]\((https://[^)\s]+)\)").unwrap());
 static MENTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"<(mention-date|mention-user|mention-page|mention-database|link-preview)(\s[^>]*?)?\s*(?:/>|>(.*?)</mention-[a-z]+>)",
@@ -391,8 +403,26 @@ fn inline(text: &str, cx: &Context<'_>) -> String {
         .collect()
 }
 
+/// An upload the blob store does not hold, which the stored markdown still
+/// names by its slot: the link would load nothing, since the slot is not
+/// signed. Its name is what the page called it, else the slot's file name.
+fn not_downloaded(name: &str, slot: &str) -> String {
+    let name = match name.trim() {
+        "" => slot.rsplit('/').next().unwrap_or("attachment"),
+        named => named,
+    };
+    missing_file(name, "not downloaded", None)
+}
+
 fn inline_text(text: &str, cx: &Context<'_>) -> String {
     let text = SPAN.replace_all(text, "");
+    let text = SLOT_LINK.replace_all(&text, |c: &Captures| {
+        if !is_slot(&c[3]) {
+            return c[0].to_string();
+        }
+        let marker = if c[1].is_empty() { "📎" } else { "🖼" };
+        format!("{marker} {}", not_downloaded(&c[2], &c[3]))
+    });
     let text = MENTION.replace_all(&text, |c: &Captures| mention(c, cx, false));
     // Two bold runs side by side, `**a****b**`, which markdown cannot close.
     let text = text.replace("****", "");
@@ -883,6 +913,29 @@ mod tests {
                  <video controls src=\"/data/notion/ingest/blob/def\"></video>\n"
             )
         );
+    }
+
+    /// An upload whose bytes the blob store does not hold is still named
+    /// by its unsigned slot, which would load nothing: it is drawn as the
+    /// placeholder every render writes, and a link elsewhere is left alone.
+    #[test]
+    fn an_upload_not_downloaded_is_a_placeholder_not_its_slot() {
+        const BUCKET: &str = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/9c";
+        let md = render(&format!(
+            "<file src=\"{BUCKET}/plans.pdf\">Warp core plans</file>\n\
+             <video src=\"{BUCKET}/drill.mp4\"></video>\n\
+             ![main viewer]({BUCKET}/viewscreen.png) and [the log]({BUCKET}/log.txt)\n\
+             ![elsewhere](https://example.com/a.png)"
+        ));
+        assert_eq!(
+            md,
+            "📎 <span class=\"file-missing\">Warp core plans — not downloaded</span>\n\n\
+             🎞 <span class=\"file-missing\">drill.mp4 — not downloaded</span>\n\n\
+             🖼 <span class=\"file-missing\">main viewer — not downloaded</span> and \
+             📎 <span class=\"file-missing\">the log — not downloaded</span>\n\n\
+             ![elsewhere](https://example.com/a.png)\n"
+        );
+        assert!(!md.contains("amazonaws"), "{md}");
     }
 
     /// A body already in CommonMark — blank lines between blocks, no
