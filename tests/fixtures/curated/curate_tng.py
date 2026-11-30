@@ -219,12 +219,18 @@ a.contacts("POST", "/review/reject", {"subjects": ["tel:+12025550153"]})
 
 senior = [f"contact:{c}" for c in (picard, riker, data, troi, worf, geordi, beverly)]
 a.contacts(
-    "POST", "/label", {"subjects": senior, "label": "Senior staff", "applies": True}
+    "POST",
+    "/label",
+    {"subjects": senior, "label": "Senior staff (Datalib)", "applies": True},
 )
 a.contacts(
     "POST",
     "/label",
-    {"subjects": ["tel:+12025550142"], "label": "Senior staff", "applies": False},
+    {
+        "subjects": ["tel:+12025550142"],
+        "label": "Senior staff (Datalib)",
+        "applies": False,
+    },
 )
 
 # Minor problems, muted: two by Picard, one by an agent, and an info row.
