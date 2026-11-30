@@ -18,6 +18,7 @@ import {
   chipOf,
   everythingWith,
   justOpened,
+  locatedName,
   runChipAction,
   type Chip,
   type ChipAction,
@@ -83,6 +84,27 @@ describe("chipMenuOf", () => {
     expect(chipMenuOf(INGEST)[0].id).toBe("open");
     expect(chipMenuOf(RIKER)[0].id).toBe("open");
     expect(chipMenuOf(LOG)[0].id).toBe("open");
+  });
+});
+
+describe("Show in canonical location", () => {
+  const ID = "4b1d0000-0000-4000-8000-000000000005";
+
+  /** A contact lives in the contacts app, and a contact's page where its
+   *  document does; a handle can be on several contacts, so it has no
+   *  place, and an id of another shape names none. */
+  it("is offered for what has a place in the tree", () => {
+    const has = (chip: Chip) => chipMenuOf(chip).some((e) => e.id === "locate");
+    const contact: Chip = { ref: { kind: "contact", id: ID }, shownAs: "Will Riker" };
+    const page: Chip = { ref: { kind: "page", page: LOG_PAGE }, shownAs: "Sonya Gomez" };
+    expect(locatedName(contact.ref)).toBe(`datalib:contact/${ID}`);
+    expect(locatedName(page.ref)).toBe(`datalib:doc/${LOG_PAGE}`);
+    expect(has(contact)).toBe(true);
+    expect(has(page)).toBe(true);
+    expect(has(LOG)).toBe(true);
+    expect(has(RIKER)).toBe(false);
+    expect(has(CONTACT), "an id that is no uuid").toBe(false);
+    expect(locatedName(RIKER.ref)).toBeNull();
   });
 });
 

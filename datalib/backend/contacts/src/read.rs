@@ -179,6 +179,38 @@ impl ContactsReader {
         label_counts_in(self.reader.pool()).await
     }
 
+    /// The contact `contact_id` is now: itself, or the one it was merged
+    /// into, followed to the end; `None` for a contact the store does not
+    /// have. A link that named a contact before a merge still reaches the
+    /// person.
+    pub async fn contact(&self, contact_id: &str) -> Result<Option<ContactSummary>> {
+        let pool = self.reader.pool();
+        let mut seen = BTreeSet::new();
+        let mut id = contact_id.to_string();
+        while seen.insert(id.clone()) {
+            let row: Option<(String, Option<String>)> = sql!(
+                "contacts_app.read.read_contact_name",
+                "SELECT name, merged_into FROM contacts WHERE contact_id = ?"
+            )
+            .query_as()
+            .bind(&id)
+            .fetch_optional(pool)
+            .await
+            .context("read a contact")?;
+            match row {
+                None => return Ok(None),
+                Some((_, Some(into))) => id = into,
+                Some((name, None)) => {
+                    return Ok(Some(ContactSummary {
+                        contact_id: id,
+                        name,
+                    }))
+                }
+            }
+        }
+        anyhow::bail!("the contacts merged into {contact_id} go round in a circle")
+    }
+
     /// Contacts whose name contains `q`, as the store's own search.
     pub async fn search(&self, q: &str, limit: u32) -> Result<Vec<ContactSummary>> {
         search_in(self.reader.pool(), q, limit).await
@@ -248,8 +280,8 @@ mod tests {
         );
     }
 
-    /// A merged-away contact reads as its survivor, and its survivor as
-    /// both of them; a contact the store lacks reads as `None`.
+    /// A merged-away contact reads as its survivor, and its survivor's
+    /// handles as both of them; a contact the store lacks reads as `None`.
     #[tokio::test]
     async fn a_contact_reaches_its_survivor() {
         let tmp = tempfile::tempdir().unwrap();
@@ -284,6 +316,17 @@ mod tests {
         );
         assert_eq!(r.handles(&riker).await.unwrap(), Some(both));
         assert_eq!(r.handles("no-such-contact").await.unwrap(), None);
+        let survivor = Some(ContactSummary {
+            contact_id: riker.clone(),
+            name: "Will Riker".into(),
+        });
+        assert_eq!(
+            r.contact(&old).await.unwrap(),
+            survivor,
+            "a link from before the merge"
+        );
+        assert_eq!(r.contact(&riker).await.unwrap(), survivor);
+        assert_eq!(r.contact("no-such-contact").await.unwrap(), None);
         let found: Vec<String> = r
             .search("riker", 10)
             .await

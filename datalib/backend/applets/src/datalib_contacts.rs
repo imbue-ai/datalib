@@ -408,7 +408,7 @@ fn contacts_table(
                     .or_else(|| c.handles.iter().find(|h| h.medium == m))
             };
             let contact_ref = Identity {
-                id: datalib_contacts::contact_uri(&c.key),
+                id: datalib_uri::Name::Contact { id: c.key.clone() }.write(),
                 label: name.to_string(),
                 icon: None,
                 detail: None,
@@ -1092,7 +1092,7 @@ mod tests {
         assert_eq!(riker["key"], will.as_str());
         assert_eq!(
             riker["contact_ref"]["id"],
-            datalib_contacts::contact_uri(&will),
+            format!("datalib:contact/{will}"),
             "the contact, not a handle another contact may share"
         );
         assert_eq!(riker["email"], "riker@enterprise.org");

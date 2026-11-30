@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   parseApplet,
+  parseContact,
   parseDoc,
+  parseHandle,
   parseGroup,
   parseNode,
   parseStep,
   writeApplet,
+  writeContact,
   writeGroup,
+  writeHandle,
   writeStep,
   parsePhoto,
   splitLibrary,
@@ -32,6 +36,8 @@ type Fixture = {
   group?: string;
   step?: string;
   applet?: string;
+  contact?: string;
+  handle?: string;
   library?: string;
 };
 
@@ -54,18 +60,24 @@ describe("datalib names", () => {
       expect(parseStep(name)).toEqual(f.step ?? null);
       expect(parseApplet(name)).toEqual(f.applet ?? null);
     });
+    it(`reads ${f.name} as a contact, a handle, or neither`, () => {
+      expect(parseContact(name)).toEqual(f.contact ?? null);
+      expect(parseHandle(name)).toEqual(f.handle ?? null);
+    });
     for (const [id, write] of [
       [f.group, writeGroup],
       [f.step, writeStep],
       [f.applet, writeApplet],
+      [f.contact, writeContact],
+      [f.handle, writeHandle],
     ] as const) {
       if (id) {
         it(`writes ${f.name}`, () => {
-          expect(inLibrary(write(id))).toBe(f.link);
+          expect(inLibrary(write(id) ?? "")).toBe(f.link);
         });
       }
     }
-    if (f.doc || f.photo || f.node || f.group || f.step || f.applet) {
+    if (f.doc || f.photo || f.node || f.group || f.step || f.applet || f.contact || f.handle) {
       it(`reads ${f.name}'s library`, () => {
         expect(split?.library ?? null).toEqual(f.library ?? null);
       });
@@ -96,6 +108,14 @@ describe("datalib names", () => {
     const link = withLibrary(writeDoc({ page: PAGE, section: null }), LIB);
     expect(parseDoc(link)).toBeNull();
     expect(parseNode(withLibrary(writeNode(PAGE), LIB))).toBeNull();
+  });
+
+  /// A Slack member's link has a query of its own, which is not a
+  /// library, and a link another app opens carries none.
+  it("a handle's link carries no library", () => {
+    const slack = "slack://user?team=T1701D&id=U0RIKER";
+    expect(withLibrary(slack, LIB)).toBe(slack);
+    expect(splitLibrary(slack)).toEqual({ name: slack, library: null });
   });
 });
 

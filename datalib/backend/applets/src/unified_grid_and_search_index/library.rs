@@ -15,11 +15,16 @@
 //! - a node of a source's tree, in the index's `nodes`;
 //! - a folder or a link a person keeps under *Home* (`home.rs`);
 //! - a label a person gave contacts, which the contacts applet places
-//!   under its own node.
+//!   under its own node;
+//! - one of your contacts (`datalib:contact/<uuid>`), which lives in the
+//!   contacts applet; the tree lists places, so it shows none, as it
+//!   shows no thread.
 //!
-//! The last three are `datalib:node/<uuid>`. A link of *Home* opens onto
-//! what lies under what it names, and its path is that thing's, as
-//! `realpath` follows a symlink.
+//! The three before that are `datalib:node/<uuid>`. A link of *Home*
+//! opens onto what lies under what it names, and its path is that
+//! thing's, as `realpath` follows a symlink. A handle (`mailto:…`) can be
+//! on several contacts and in every source, so it lives nowhere: a link
+//! may name it, as it may a photo.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -27,7 +32,7 @@ use std::path::Path;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use datalib_contacts::LabelCount;
+use datalib_contacts::{ContactSummary, LabelCount};
 use datalib_home::Entry;
 use datalib_unified_grid_and_search_index::places::{Ancestor, Key, Parent, Place};
 use datalib_uri::library::Area;
@@ -43,6 +48,9 @@ const CONTACTS_APPLET: &str = "datalib_contacts";
 /// contacts app's for good (`docs/dev/plans/labels_as_folders.md`), so the
 /// tree names the kind it draws.
 pub const CONTACT_LABEL_KIND: &str = "Contact label";
+
+/// The kind a contact shows as.
+pub const CONTACT_KIND: &str = "Contact";
 
 /// What an area is called.
 fn area_label(area: Area) -> &'static str {
@@ -69,11 +77,13 @@ pub enum Node {
     /// A node by its uuid: of a source's tree, of *Home*, or a contact
     /// label. Which one is read where it is kept.
     Uuid(String),
+    /// One of your contacts, by its id in the contacts store.
+    Contact(String),
 }
 
 impl Node {
-    /// `None` for anything that is no `datalib:` name of a node: a photo
-    /// lives in no tree.
+    /// `None` for anything that is no name of a node: a photo and a
+    /// handle live in no tree.
     pub fn parse(spelled: Option<&str>) -> Option<Node> {
         let Some(s) = spelled.filter(|s| !s.is_empty()) else {
             return Some(Node::Top);
@@ -84,7 +94,8 @@ impl Node {
             Name::Applet { id } => Node::Applet(id),
             Name::Node { id } => Area::by_uuid(&id).map_or(Node::Uuid(id), Node::Area),
             Name::Doc { page, .. } => Node::Uuid(page),
-            Name::Photo { .. } => return None,
+            Name::Contact { id } => Node::Contact(id),
+            Name::Photo { .. } | Name::Handle(_) => return None,
         })
     }
 }
@@ -198,13 +209,18 @@ pub fn home_level(entries: &[Entry], found: impl Fn(&str) -> Found) -> Vec<Child
 }
 
 /// The node a link's target is, for listing what is under it; `None` for
-/// a target that holds nothing here (a step, a document, a photo).
+/// a target that holds nothing here (a step, a document, a photo, a
+/// contact, a handle).
 pub fn target_node(target: &Name) -> Option<Node> {
     match target {
         Name::Group { id } => Some(Node::Group(id.clone())),
         Name::Applet { id } => Some(Node::Applet(id.clone())),
         Name::Node { .. } => Node::parse(Some(&target.write())),
-        Name::Step { .. } | Name::Doc { .. } | Name::Photo { .. } => None,
+        Name::Step { .. }
+        | Name::Doc { .. }
+        | Name::Photo { .. }
+        | Name::Contact { .. }
+        | Name::Handle(_) => None,
     }
 }
 
@@ -394,7 +410,8 @@ pub fn applet_path(id: &str) -> Vec<String> {
 /// Where a node of a source's tree lives, given the node and those above
 /// it, its own first: under its group, each place above it in turn. A node
 /// that is no place (a thread, a page that is no place) is not in the tree,
-/// so its path ends at its nearest place and it is the document shown there.
+/// so its path ends at its nearest place and it is the document shown there,
+/// by its `datalib:doc/` name.
 pub fn place_path(group: Vec<String>, ancestors: &[Ancestor]) -> (Vec<String>, Option<String>) {
     let places = ancestors
         .iter()
@@ -404,7 +421,7 @@ pub fn place_path(group: Vec<String>, ancestors: &[Ancestor]) -> (Vec<String>, O
     let doc = ancestors
         .first()
         .filter(|a| !a.is_place)
-        .map(|a| a.uuid.clone());
+        .map(|a| Name::doc(&a.uuid, None).write());
     ([group, places.collect()].concat(), doc)
 }
 
@@ -436,7 +453,8 @@ fn node_of(spelled: Option<&str>) -> Result<Node, Refusal> {
             format!(
                 "{:?} names no node of the Library tree: ask for none (the top), or by \
                  its `datalib:` name: datalib:group/<id>, datalib:step/<id>, \
-                 datalib:applet/<id>, datalib:node/<uuid> or datalib:doc/<uuid>",
+                 datalib:applet/<id>, datalib:node/<uuid>, datalib:doc/<uuid> or \
+                 datalib:contact/<uuid>",
                 spelled.unwrap_or_default(),
             ),
         )
@@ -486,13 +504,13 @@ pub async fn node_handler(
 }
 
 /// Where a node lives: the names to open from the top down to it, and,
-/// for a node the tree does not list (a thread), the document to show at
-/// the last of them.
+/// for a node the tree does not list (a thread, a contact), its name, to
+/// show at the last of them.
 #[derive(Debug, Serialize)]
 pub struct PathResponse {
     path: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    doc: Option<String>,
+    open: Option<String>,
 }
 
 /// `GET /library/path?node=`: where `node` lives, its canonical path; a
@@ -505,7 +523,7 @@ pub async fn path_handler(
     let node = node_of(p.node.as_deref())?;
     let config = Sources::read(&s.root);
     match canonical(&s, &config, node, true).await.map_err(failed)? {
-        Some((path, doc)) => Ok(Json(PathResponse { path, doc })),
+        Some((path, open)) => Ok(Json(PathResponse { path, open })),
         None => Err(not_here(p.node)),
     }
 }
@@ -568,6 +586,12 @@ async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Opti
             only(vec![applet_child(&id, 0)])
         }
         Node::Group(_) | Node::Step(_) | Node::Applet(_) => None,
+        Node::Contact(id) => contact(&s.root, &id).await?.map(|c| Child {
+            name: Name::Contact { id: c.contact_id }.write(),
+            label: c.name,
+            kind: Some(CONTACT_KIND.into()),
+            ..Default::default()
+        }),
         Node::Uuid(uuid) => match kept(s, &uuid).await? {
             None => None,
             Some(Kept::Home(e)) => {
@@ -593,7 +617,8 @@ async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Opti
     })
 }
 
-/// Where `node` lives, following a link of *Home* when `follow` (once: a
+/// Where `node` lives, and the name of what to show there when the tree
+/// does not list it, following a link of *Home* when `follow` (once: a
 /// link to a link lives nowhere); `None` when the library does not have it.
 async fn canonical(
     s: &Index,
@@ -616,6 +641,10 @@ async fn canonical(
                 .and_then(alone)
         }
         Node::Step(_) => None,
+        Node::Contact(id) => contact(&s.root, &id).await?.map(|c| {
+            let name = Name::Contact { id: c.contact_id }.write();
+            (applet_path(CONTACTS_APPLET), Some(name))
+        }),
         Node::Uuid(uuid) => match kept(s, &uuid).await? {
             None => None,
             Some(Kept::Home(e)) if e.is_folder() => {
@@ -655,11 +684,11 @@ async fn canonical(
     })
 }
 
-/// The node a link's target is, wherever it lives: anything but a photo,
-/// which lives in no tree.
+/// The node a link's target is, wherever it lives: anything but a photo
+/// or a handle, which live in no tree.
 fn spelled(target: &Name) -> Option<Node> {
     match target {
-        Name::Photo { .. } => None,
+        Name::Photo { .. } | Name::Handle(_) => None,
         _ => Node::parse(Some(&target.write())),
     }
 }
@@ -697,9 +726,9 @@ async fn level_of(
         Node::Area(Area::Comparisons) => group_level(s, config, config.comparison_ids()).await?,
         Node::Area(Area::Indexes) => group_level(s, config, config.index_ids()).await?,
         Node::Area(Area::AllApplets) => all_applets(config.applet_ids(), label_count().await?),
-        Node::Area(Area::SourcesTable | Area::Packages | Area::Config) | Node::Step(_) => {
-            Vec::new()
-        }
+        Node::Area(Area::SourcesTable | Area::Packages | Area::Config)
+        | Node::Step(_)
+        | Node::Contact(_) => Vec::new(),
         Node::Applet(id) if id == CONTACTS_APPLET && running.contains(id.as_str()) => {
             labels(&label_counts(&s.root).await?.unwrap_or_default())
         }
@@ -742,8 +771,9 @@ async fn home_children(
 
 /// What the library has of `target`: a group, a step or an applet while
 /// the config names it; an area; a folder or link of *Home*, a node the
-/// index holds, a contact label; a document whose node the index holds.
-/// A photo is never called gone.
+/// index holds, a contact label; a document whose node the index holds; a
+/// contact the contacts store has. A photo or a handle is never called
+/// gone: neither is kept in one place to look in.
 async fn find(s: &Index, config: &Sources, target: &str) -> anyhow::Result<Found> {
     let there = |yes: bool, opens: bool| match (yes, opens) {
         (false, _) => Found::Gone,
@@ -758,7 +788,10 @@ async fn find(s: &Index, config: &Sources, target: &str) -> anyhow::Result<Found
             let runs = config.applet_ids().any(|a| a == id);
             return Ok(there(runs, id == CONTACTS_APPLET));
         }
-        Some(Name::Photo { .. }) => return Ok(Found::Leaf),
+        Some(Name::Photo { .. } | Name::Handle(_)) => return Ok(Found::Leaf),
+        Some(Name::Contact { id }) => {
+            return Ok(there(contact(&s.root, &id).await?.is_some(), false))
+        }
         Some(Name::Node { id }) => (id, false),
         Some(Name::Doc { page, .. }) => (page, true),
     };
@@ -803,6 +836,17 @@ async fn label_counts(root: &Path) -> anyhow::Result<Option<Vec<LabelCount>>> {
     let counts = reader.label_counts().await;
     reader.close().await;
     Ok(Some(counts?))
+}
+
+/// The contact `id` is now, read from the contacts store as the labels
+/// are (`label_counts`); `None` on a library with no contacts store.
+async fn contact(root: &Path, id: &str) -> anyhow::Result<Option<ContactSummary>> {
+    let Some(reader) = datalib_contacts::read::ContactsReader::open(root).await? else {
+        return Ok(None);
+    };
+    let found = reader.contact(id).await;
+    reader.close().await;
+    found
 }
 
 /// Every place directly in `parent`, a page at a time.
@@ -1127,7 +1171,7 @@ mod tests {
                 "datalib:node/bridge".to_string()
             ]
         );
-        assert_eq!(doc.as_deref(), Some("t1"));
+        assert_eq!(doc.as_deref(), Some("datalib:doc/t1"));
         let (_, doc) = place_path(group, &[ancestor("bridge", true), ancestor("ws", true)]);
         assert_eq!(doc, None);
     }

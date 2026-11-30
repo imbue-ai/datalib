@@ -320,7 +320,8 @@ export function uriFromEntity(kind, id) {
 }
 
 /** The contact a `datalib:contact/<id>` URI names, or null. Mirrors
- *  `datalib_contacts::contact_uri`.
+ *  `datalib_uri::Name::Contact` and `uri.ts::parseContact`, which
+ *  check the id; this plain JavaScript cannot use `uri.ts`.
  *  @param {string} href
  *  @returns {string | null} */
 export function contactFromUri(href) {

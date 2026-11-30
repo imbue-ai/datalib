@@ -91,7 +91,7 @@ has the parameters.
 | `GET /chat/{markdown_uuid}` | one document: its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
 | `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
 | `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
-| `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "doc"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
+| `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "open"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
 | `POST /library/folder`, `/link`, `/rename`, `/move`, `/remove` | change *Home*, your folders and the links in them ([below](#home)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
@@ -197,9 +197,13 @@ its source, a place under each place above it, an applet under
 *Applets* (or *Manage* › *Applets* for one you do not open), a contact
 label under *Contacts*, a folder of *Home* under *Home* and the folders
 above it. A link of *Home* answers where what it names lives, as
-`realpath` follows a symlink, and a link to a link lives nowhere. A
-thread or a page that is no place answers the path of the nearest place
-above it, and itself as `doc`.
+`realpath` follows a symlink, and a link to a link lives nowhere. What
+the tree does not list answers the path of where it lives and its own
+name as `open`, for the app to show there: a thread or a page that is
+no place, the nearest place above it and `datalib:doc/<uuid>`; one of
+your contacts (`datalib:contact/<uuid>`), *Contacts* and the contact,
+the one it was merged into for one merged away. A handle (`mailto:…`)
+can be on several contacts, so it lives nowhere: `node` refuses it.
 
 A `node` that is no such name is refused with a 400 that says how to
 name one, the spellings an earlier build took (`sources:`,
@@ -208,7 +212,8 @@ name one, the spellings an earlier build took (`sources:`,
 ### Home
 
 *Home* is the part of the tree that is yours: folders you make, and
-links in them to anything with a `datalib:` name. Nothing else is in it,
+links in them to anything with a `datalib:` name, or to a handle.
+Nothing else is in it,
 and nothing in it appears or goes on its own. A link to a source that
 was removed from the config stays, marked `gone`, with the name it had,
 until you remove it. Each route takes a JSON body and makes one change;
@@ -217,7 +222,7 @@ a change that cannot be made is a 400 saying why.
 | Route | Body | |
 | --- | --- | --- |
 | `POST /library/folder` | `{"parent": <folder uuid or null>, "name": "Away missions"}` | makes a folder; null is *Home* itself. Answers `{"uuid"}` |
-| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "#bridge"}` | puts a link in a folder. `target` is `datalib:group/<id>`, `datalib:step/<id>`, or a `doc`, `node` or `photo` name; `name` is what it shows once its target is gone. Answers `{"uuid"}` |
+| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "#bridge"}` | puts a link in a folder. `target` is `datalib:group/<id>`, `datalib:step/<id>`, `datalib:applet/<id>`, a `doc`, `node`, `photo` or `contact` name, or a handle's link (`mailto:<address>`); `name` is what it shows once its target is gone. Answers `{"uuid"}` |
 | `POST /library/rename` | `{"uuid", "name"}` | renames a folder or a link |
 | `POST /library/move` | `{"uuid", "parent": …}` | moves a folder or a link into another folder, or to *Home*; never a folder into itself |
 | `POST /library/remove` | `{"uuid"}` | removes a link, or a folder and everything in it, never what a link names. Answers `{"removed": n}` |

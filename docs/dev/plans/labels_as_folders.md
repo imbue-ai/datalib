@@ -125,9 +125,10 @@ share a name.
 
 Each is one PR, useful alone.
 
-1. **Names for a contact and a handle.** `datalib_uri::Name` reads and
-   writes `datalib:contact/<id>` and `datalib:handle/<kind>/<value>`,
-   which today only the chip code writes, so a link can name either.
+1. **Names for a contact and a handle.** Done: `datalib_uri::Name`
+   reads and writes `datalib:contact/<id>`, and a handle as its chip
+   links to it (`mailto:`, `tel:`, … else `datalib:handle/<kind>/<value>`),
+   so a link of *Home* can name either.
 2. **A link records who made it.** The Home store's `entries` gains who
    made a link, an agent's reason, confidence and run, whether a person
    has reviewed it, and whether it was turned down; a rung on its

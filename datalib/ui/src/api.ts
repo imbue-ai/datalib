@@ -480,17 +480,16 @@ export async function fetchLibraryNode(node: string, signal?: AbortSignal): Prom
 }
 
 /// Where a node of the Library tree lives, its canonical path: the nodes
-/// to open from the top down to it, and the document to show at the last
-/// of them for one the tree does not list (a thread). A link of Home
-/// answers where what it names lives. An `ApiError` with status 404 for a
-/// node the library does not have.
-export async function fetchLibraryPath(
-  node: string,
-  signal?: AbortSignal,
-): Promise<{ path: string[]; doc?: string }> {
+/// to open from the top down to it, and, for one the tree does not list
+/// (a thread, a contact), its name, to show at the last of them. A link
+/// of Home answers where what it names lives. An `ApiError` with status
+/// 404 for a node the library does not have.
+export async function fetchLibraryPath(node: string, signal?: AbortSignal): Promise<LibraryPath> {
   const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/path?node=${encodeURIComponent(node)}`;
-  return getJson<{ path: string[]; doc?: string }>(path, signal, { toast: false });
+  return getJson<LibraryPath>(path, signal, { toast: false });
 }
+
+export type LibraryPath = { path: string[]; open?: string };
 
 /// One change to Home (`applets/src/unified_grid_and_search_index/home.rs`):
 /// `POST …/library/<what>`, answered with what it made or did, or refused

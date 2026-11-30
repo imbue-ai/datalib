@@ -63,12 +63,6 @@ pub fn photo_url(contact_id: &str, set_at: &str) -> String {
     format!("/applet/datalib_contacts/photo/{contact_id}?v={version}")
 }
 
-/// The URI a chip names one of your contacts by, whether or not it holds
-/// a handle; `contactFromUri` in `ui/src/cards/chipLinks.js` reads it.
-pub fn contact_uri(contact_id: &str) -> String {
-    format!("datalib:contact/{contact_id}")
-}
-
 /// The image types a photo may be: those a browser draws in an `<img>`.
 /// Anything else is refused rather than stored.
 pub const PHOTO_CONTENT_TYPES: &[&str] = datalib_contact_schema::DRAWABLE_PHOTO_TYPES;
