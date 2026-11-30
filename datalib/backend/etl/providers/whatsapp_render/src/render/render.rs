@@ -35,7 +35,9 @@ use datalib_sql::{sql_id, Sql};
 /// v15: a message someone else sent is to the account (`to:me`).
 /// v16: a chat is one document, keyed on the chat's own uuid, rather
 ///      than one per month.
-pub const RENDER_VERSION: u32 = 16;
+/// v17: WhatsApp's own account (`0@s.whatsapp.net`) is called "WhatsApp",
+///      not `+0`.
+pub const RENDER_VERSION: u32 = 17;
 
 const SOURCE_LABEL: &str = "WhatsApp";
 
