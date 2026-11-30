@@ -1,6 +1,6 @@
 //! Golden of what a reader gets of each TNG source's containers: every
 //! `nodes` row with the grid row written for it, every level of the tree
-//! as `GET /places/{uuid}` lists it from the source's top, and what `at:`
+//! as the Library tree's route lists it from the source's top, and what `at:`
 //! finds at each place. One snapshot per source, over `:ingested_tng` and
 //! the Lightroom fixture. Recorded before documents stopped carrying a
 //! copy of every container above them, so its diff is what that changed.
@@ -78,11 +78,15 @@ async fn answers(index: &Path, prefix: &str) {
             writeln!(out, "{}", line(row)).unwrap();
         }
 
-        writeln!(out, "\n# GET /places, level by level").unwrap();
+        writeln!(out, "\n# The Library tree's places, level by level").unwrap();
         let mut levels = vec![format!("source:{source}")];
         while let Some(parent) = levels.pop() {
+            let of = match parent.strip_prefix("source:") {
+                Some(id) => Parent::SourceTop(id.to_string()),
+                None => Parent::Node(parent.clone()),
+            };
             let page = repo
-                .places(&Parent::parse(&parent), &Key::default(), 10_000)
+                .places(&of, &Key::default(), 10_000)
                 .await
                 .unwrap_or_else(|e| panic!("places in {parent}: {e}"));
             assert_eq!(page.after, None, "{parent}: one page holds the level");

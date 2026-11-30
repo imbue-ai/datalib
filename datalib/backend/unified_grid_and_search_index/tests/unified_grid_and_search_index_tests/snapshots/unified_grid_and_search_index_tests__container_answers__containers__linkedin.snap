@@ -12,7 +12,7 @@ uuid="00000000-0000-8bbb-8c8b-8ae1dedef5e2" source_id="linkedin" kind="Contact" 
 uuid="00000000-0000-8d5b-95c0-1e95e75b6e77" source_id="linkedin" kind="Contact" name="William Riker" sort_key="2369-04-09T00:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="connection" upstream_id="https://www.linkedin.com/in/wriker" row_markdown_uuid="00000000-0000-8d5b-95c0-1e95e75b6e77" row_is_document=1 row_kind="Contact" row_provider="linkedin" row_source_label="LinkedIn" row_name="William Riker"
 uuid="00000000-0000-8f36-a408-50d26aa9b0db" source_id="linkedin" kind="Contact" name="Data Soong" sort_key="2369-04-08T00:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="connection" upstream_id="https://www.linkedin.com/in/datasoong" row_markdown_uuid="00000000-0000-8f36-a408-50d26aa9b0db" row_is_document=1 row_kind="Contact" row_provider="linkedin" row_source_label="LinkedIn" row_name="Data Soong"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:linkedin
   00000000-0000-8027-9f1f-73b03617467e Some("Jean-Luc Picard, William Riker") LinkedIn Chat sort_key="2369-04-10T09:00:00.000000Z" markdown_uuid=Some("00000000-0000-8027-9f1f-73b03617467e") places_below=false
   00000000-0000-8878-b482-b77c75689e79 Some("Post: Thrilled to share: the Enterprise has completed its survey of the Mintaka syste…") LinkedIn Post sort_key="2369-04-11T14:00:00.000000Z" markdown_uuid=Some("00000000-0000-8878-b482-b77c75689e79") places_below=false

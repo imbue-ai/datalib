@@ -454,9 +454,12 @@ impl DecidedHow {
 pub const REAL: &str = "real";
 
 /// The uuid of the Library tree's node for a label a person gave
-/// contacts, minted from the label by the one rule
+/// contacts, minted from the label's text by the one rule
 /// (`docs/dev/entity_ids.md`): the contacts applet places it under its own
-/// node, named `datalib:node/<uuid>` like any other.
+/// node, named `datalib:node/<uuid>` like any other. The contacts store
+/// keeps a label as its text and nothing else, so for now its node is
+/// that text's; `docs/dev/plans/labels_as_folders.md` is where labels are
+/// going, with an id that is not their name.
 pub fn label_node_uuid(label: &str) -> String {
     datalib_id::Identity::mint(
         datalib_id::IdNamespace::Contacts,
@@ -1751,6 +1754,17 @@ pub struct LabelCount {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A label's node is minted from its text, as the store keeps it: the
+    /// same text is the same node every time, and another casing is
+    /// another node, so two casings that did coexist would be two rows of
+    /// the tree, never one id twice.
+    #[test]
+    fn a_labels_node_is_its_exact_text() {
+        assert_eq!(label_node_uuid("Away team"), label_node_uuid("Away team"));
+        assert_ne!(label_node_uuid("Away team"), label_node_uuid("away team"));
+        assert_ne!(label_node_uuid("Away team"), label_node_uuid("Away crew"));
+    }
 
     use datalib_sql::{test_sql, test_sql_id};
     fn email(s: &str) -> Handle {

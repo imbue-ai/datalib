@@ -18,7 +18,7 @@ uuid="00000000-0000-8c34-a0c1-4371cac63ae7" source_id="tng_email" kind="Email La
 uuid="00000000-0000-8ce7-94d1-18948b029452" source_id="tng_email" kind="Email Thread" name="Mission Briefing — Sector 001" parent_uuid="00000000-0000-8570-90c4-e54c531f3fff" sort_key="2026-01-05T09:00:00.000000Z" read_together=1 is_place=0 place_uuid="00000000-0000-8570-90c4-e54c531f3fff" upstream_entity_kind="thread" upstream_id="19b8d627a801a2b0" upstream_account="picard@enterprise.starfleet" row_markdown_uuid="00000000-0000-8ce7-94d1-18948b029452" row_is_document=1 row_kind="Email Thread" row_provider="email" row_source_label="Mail" row_name="Mission Briefing — Sector 001" row_parent_uuid="00000000-0000-8570-90c4-e54c531f3fff" row_place_uuid="00000000-0000-8570-90c4-e54c531f3fff"
 uuid="00000000-0000-8e37-8bef-9f0edb66b8be" source_id="tng_email" kind="Email Thread" name="Bridge status display" parent_uuid="00000000-0000-8570-90c4-e54c531f3fff" sort_key="2026-01-07T09:00:00.000000Z" read_together=1 is_place=0 place_uuid="00000000-0000-8570-90c4-e54c531f3fff" upstream_entity_kind="thread" upstream_id="19b97af32801a2b4" upstream_account="picard@enterprise.starfleet" row_markdown_uuid="00000000-0000-8e37-8bef-9f0edb66b8be" row_is_document=1 row_kind="Email Thread" row_provider="email" row_source_label="Mail" row_name="Bridge status display" row_parent_uuid="00000000-0000-8570-90c4-e54c531f3fff" row_place_uuid="00000000-0000-8570-90c4-e54c531f3fff"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:tng_email
   00000000-0000-8570-90c4-e54c531f3fff Some("picard@enterprise.starfleet") Email Account sort_key="" markdown_uuid=None places_below=true
 00000000-0000-8570-90c4-e54c531f3fff

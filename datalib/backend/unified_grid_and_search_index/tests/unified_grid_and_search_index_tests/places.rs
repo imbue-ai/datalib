@@ -223,10 +223,20 @@ pub(crate) async fn sync(
     close_index(pool).await.expect("close the index");
 }
 
-async fn page(repo: &DoltRepo, parent: &str, after: &Key, limit: usize) -> PlacesPage {
-    repo.places(&Parent::parse(parent), after, limit)
+/// The parent `spelled` names in these tests: a source's top as
+/// `source:<id>`, else a place's uuid.
+fn parent(spelled: &str) -> Parent {
+    match spelled.strip_prefix("source:") {
+        Some(id) => Parent::SourceTop(id.to_string()),
+        None => Parent::Node(spelled.to_string()),
+    }
+}
+
+async fn page(repo: &DoltRepo, parent_of: &str, after: &Key, limit: usize) -> PlacesPage {
+    let parent = parent(parent_of);
+    repo.places(&parent, after, limit)
         .await
-        .unwrap_or_else(|e| panic!("places in {parent}: {e}"))
+        .unwrap_or_else(|e| panic!("places in {parent_of}: {e}"))
 }
 
 /// The whole of a level, read `limit` places at a time.
@@ -433,12 +443,8 @@ async fn every_read_of_the_tree_is_served_by_its_index() {
     let mut used = std::collections::BTreeSet::new();
     let mut unserved = Vec::new();
     for (sql, binds, wanted) in [
-        (level_sql(&Parent::parse("ws")), 4, vec![level, below]),
-        (
-            level_sql(&Parent::parse("source:slack")),
-            4,
-            vec![level, below],
-        ),
+        (level_sql(&parent("ws")), 4, vec![level, below]),
+        (level_sql(&parent("source:slack")), 4, vec![level, below]),
         (SOURCES_WITH_PLACES_SQL.to_string(), 0, vec![top]),
         (
             NODE_SQL.to_string(),

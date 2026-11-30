@@ -421,45 +421,6 @@ export function fetchDocs(signal?: AbortSignal): Promise<DocEntry[]> {
   return getJson<DocEntry[]>(`${UNIFIED_GRID_AND_SEARCH_INDEX}/docs`, signal);
 }
 
-// --- The places of a library's tree ------------------------------------------
-// `GET /places/{parent}` (applets/src/unified_grid_and_search_index/places.rs;
-// docs/user/applets.md § "Places"). Hand-kept in step with it.
-
-/// One place, as `/places` lists it.
-export type Place = {
-  uuid: string;
-  sort_key: string;
-  kind: string;
-  name: string | null;
-  preview: string | null;
-  /// The document it is; null for a place that is none.
-  markdown_uuid: string | null;
-  link: string | null;
-  /// Whether places lie below it.
-  places_below: boolean;
-};
-
-export type PlacesPage = {
-  places: Place[];
-  /// The cursor past the page, null at the end of the level.
-  after: string | null;
-  at: string | null;
-};
-
-/// A page of the places directly in `parent`: its uuid, or
-/// `source:<group id>` for those at a source's top.
-export function fetchPlaces(
-  parent: string,
-  opts: { after?: string; limit?: number },
-  signal?: AbortSignal,
-): Promise<PlacesPage> {
-  const q = new URLSearchParams();
-  if (opts.after) q.set("after", opts.after);
-  if (opts.limit) q.set("limit", String(opts.limit));
-  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/places/${encodeURIComponent(parent)}`;
-  return getJson<PlacesPage>(`${path}?${q}`, signal);
-}
-
 /// One node of the tree, by uuid: what a `datalib:node/…` link opens.
 export type TreeNodeAbout = {
   uuid: string;

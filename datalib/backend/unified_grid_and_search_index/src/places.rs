@@ -24,14 +24,6 @@ pub enum Parent {
 }
 
 impl Parent {
-    /// `source:<id>` names a source's top; anything else is a uuid.
-    pub fn parse(spelled: &str) -> Self {
-        match spelled.strip_prefix("source:") {
-            Some(id) => Parent::SourceTop(id.to_string()),
-            None => Parent::Node(spelled.to_string()),
-        }
-    }
-
     /// What [`level_sql`] binds as `?1`.
     pub fn bound(&self) -> &str {
         match self {

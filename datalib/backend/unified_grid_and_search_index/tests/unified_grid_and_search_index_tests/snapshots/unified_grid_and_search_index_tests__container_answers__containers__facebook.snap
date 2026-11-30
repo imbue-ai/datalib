@@ -27,7 +27,7 @@ uuid="00000000-0000-8ef0-a5ad-33a9d1bb3c0b" source_id="facebook" kind="Facebook 
 uuid="00000000-0000-8f0b-a18a-78e2d79f491a" source_id="facebook" kind="Facebook Conversation" name="Facebook user · 1000000005" sort_key="2369-04-12T09:06:40.000000Z" read_together=1 is_place=1 upstream_entity_kind="conversation" upstream_id="1000000005" row_markdown_uuid="00000000-0000-8f0b-a18a-78e2d79f491a" row_is_document=1 row_kind="Facebook Conversation" row_provider="facebook" row_source_label="Facebook" row_name="Facebook user · 1000000005"
 uuid="00000000-0000-8f4d-b0a7-cfeb302ede83" source_id="facebook" kind="Facebook Post" name="Jean-Luc Picard posted in Away Team Photographers." sort_key="2369-03-24T19:33:20.000000Z" read_together=1 is_place=1 upstream_entity_kind="post" upstream_id="6cc4d668-e9e0-5b20-a9f1-7185991ee598" row_markdown_uuid="00000000-0000-8f4d-b0a7-cfeb302ede83" row_is_document=1 row_kind="Facebook Post" row_provider="facebook" row_source_label="Facebook" row_name="Jean-Luc Picard posted in Away Team Photographers."
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:facebook
   00000000-0000-8dca-8614-69a1a3d92c28 Some("Tea, Earl Grey, hot. ☕ Evening in Ten Forward with the senior staff.") Facebook Post sort_key="2369-03-15T20:00:00.000000Z" markdown_uuid=Some("00000000-0000-8dca-8614-69a1a3d92c28") places_below=false
   00000000-0000-80d5-a95b-fe11f630248a Some("Two views of the bridge before alpha shift.") Facebook Post sort_key="2369-03-16T09:30:00.000000Z" markdown_uuid=Some("00000000-0000-80d5-a95b-fe11f630248a") places_below=false

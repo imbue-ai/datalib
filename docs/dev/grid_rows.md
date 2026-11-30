@@ -357,8 +357,8 @@ first; the column is never null, because a page of places is read
 past a `(sort_key, uuid)` pair and a null in that comparison would put
 the place on no page. A container that is also a row of its document (a
 thread, a chat) takes that row's sort key unless its renderer gave it
-one. The applet's `GET /places/{uuid}` lists the places in a place in
-that order ([the route](../user/applets.md#places)), off `nodes_places`,
+one. The Library tree's route lists the places in a place in that
+order ([the route](../user/applets.md#places)), off `nodes_places`,
 which only the grid index has (`nodes::TREE_INDEXES`). No index finds the
 rows whose parent a container is: a search finds them by their place or
 their conversation. A container is **read together** (what a

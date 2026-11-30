@@ -9,7 +9,7 @@ uuid="00000000-0000-8a32-861f-a85bca667a83" source_id="sms-backup-restore" kind=
 uuid="00000000-0000-8a35-a540-630d0aa1cfba" source_id="sms-backup-restore" kind="Source Size" name="sms-backup-restore storage" sort_key="2369-04-15T00:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="tree" upstream_id="sms-backup-restore/ingest" row_markdown_uuid="00000000-0000-8a35-a540-630d0aa1cfba" row_is_document=1 row_kind="Source Size" row_provider="datalib" row_source_label="Storage" row_name="sms-backup-restore storage"
 uuid="00000000-0000-8c57-9571-2bd28212d376" source_id="sms-backup-restore" kind="SMS Conversation" name="Jean-Luc Picard" sort_key="2369-04-14T18:30:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="conversation" upstream_id="sms:+12025550101" row_markdown_uuid="00000000-0000-8c57-9571-2bd28212d376" row_is_document=1 row_kind="SMS Conversation" row_provider="sms_backup_restore" row_source_label="SMS" row_name="Jean-Luc Picard"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:sms-backup-restore
   00000000-0000-8c57-9571-2bd28212d376 Some("Jean-Luc Picard") SMS Conversation sort_key="2369-04-14T18:30:00.000000Z" markdown_uuid=Some("00000000-0000-8c57-9571-2bd28212d376") places_below=false
   00000000-0000-8a32-861f-a85bca667a83 Some("Worf") SMS Conversation sort_key="2369-04-14T19:30:00.000000Z" markdown_uuid=Some("00000000-0000-8a32-861f-a85bca667a83") places_below=false

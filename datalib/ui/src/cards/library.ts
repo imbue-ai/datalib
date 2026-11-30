@@ -12,6 +12,7 @@ import {
   parseNode,
   parseStep,
   writeApplet,
+  writeGroup,
   writeNode,
 } from "@/uri";
 import {
@@ -27,13 +28,19 @@ import { LIBRARY_AREAS } from "@/generated/libraryAreas";
 import type { MenuItem } from "./chipActions";
 import { SOURCES_CARD } from "./sourcesAsk";
 
-/// Whether `node` is what a node card takes: a node's uuid, or a source's
-/// top. A card's arguments come from whoever wrote its source, and this
-/// one goes into a request's path.
-export function isNodeId(node: unknown): node is string {
-  if (typeof node !== "string") return false;
+/// The `datalib:` name a node card shows: a place's (`datalib:node/…`) or
+/// a source's top (`datalib:group/…`). A layout saved by Datalib 0.56 to
+/// 0.58 names it the way those builds wrote it, a bare uuid or
+/// `source:<group id>`, and such a tab still opens: it is read here and
+/// nowhere else, and nothing writes it. Null for anything else: a card's
+/// arguments come from whoever wrote its source, and this one goes into a
+/// search.
+export function nodeCardName(node: unknown): string | null {
+  if (typeof node !== "string") return null;
+  if (parseGroup(node) !== null || parseNode(node) !== null) return node;
   const group = node.startsWith("source:") ? node.slice("source:".length) : null;
-  return group === null ? isUuid(node) : isConfigId(group);
+  if (group !== null) return isConfigId(group) ? writeGroup(group) : null;
+  return isUuid(node) ? writeNode(node) : null;
 }
 
 /// One node of the tree, as `<vs-tree>` draws it.
@@ -305,7 +312,7 @@ export function paneSource(opts: Shown): string | null {
   if (applet !== null) return appletBrowseSource(applet);
   if (name in MANAGE_PANES) return MANAGE_PANES[name];
   const node = isArea(name) ? null : parseNode(name);
-  return node ? nodeSource({ node, name: opts.name ?? null, doc: opts.doc ?? null }) : null;
+  return node ? nodeSource({ node: name, name: opts.name ?? null, doc: opts.doc ?? null }) : null;
 }
 
 /// What the tree opens onto the first time, before anything was opened in
@@ -322,12 +329,14 @@ export const TREE_PICKS = {
   doubleClickElsewhere: "pane",
 } as const satisfies Record<string, "pane" | "card">;
 
-/// What a node's card holds its search to: what is directly in a place, or
-/// the whole of a source.
-export function scopeOf(node: string): string {
-  return node.startsWith("source:")
-    ? filterToken("source", node.slice("source:".length), false)
-    : filterToken("at", node, false);
+/// What a node's card holds its search to, in the search's own words:
+/// what is directly in a place (`at:`), or the whole of a source
+/// (`source:`).
+export function scopeOf(name: string): string {
+  const group = parseGroup(name);
+  return group !== null
+    ? filterToken("source", group, false)
+    : filterToken("at", parseNode(name) ?? "", false);
 }
 
 /// What the pane beside the tree shows, by the node's name: what a node
@@ -360,25 +369,26 @@ export function nodeOpts(node: TreeNode): Shown {
 }
 
 /// A node card's arguments, as card source gave them, or why they will
-/// not do. `node` goes into a request's path and `doc` names a document
-/// to read, so each is taken only in the one shape it has.
+/// not do. `node` goes into a search and `doc` names a document to read,
+/// so each is taken only in the one shape it has.
 export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
   node: string;
   name: string | null;
   doc: string | null;
 } {
-  if (!isNodeId(opts?.node)) {
+  const node = nodeCardName(opts?.node);
+  if (node === null) {
     throw new Error(
-      'nodeView needs the node it shows, by uuid or as "source:<group id>": nodeView({ node: "<uuid>" })',
+      'nodeView needs the node it shows, by its name: nodeView({ node: "datalib:node/<uuid>" }) or nodeView({ node: "datalib:group/<id>" })',
     );
   }
-  const doc = opts.doc ?? null;
+  const doc = opts?.doc ?? null;
   if (doc !== null && !isUuid(doc)) {
     throw new Error(
       'nodeView takes the document a node is by its uuid: nodeView({ node, doc: "<uuid>" })',
     );
   }
-  return { node: opts.node, name: typeof opts.name === "string" ? opts.name : null, doc };
+  return { node, name: typeof opts?.name === "string" ? opts.name : null, doc };
 }
 
 /// The card a pin of `n` opens: the Library rooted at it, called what it

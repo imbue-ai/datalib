@@ -26,7 +26,7 @@ uuid="00000000-0000-8d9c-9316-43944fcd9e60" source_id="slack" kind="Slack Thread
 uuid="00000000-0000-8f60-ba32-16c7cfd5d914" source_id="slack" kind="Slack Channel" name="#bridge" parent_uuid="00000000-0000-8061-863d-6a106f5441b2" sort_key="" read_together=0 is_place=1 place_uuid="00000000-0000-8061-863d-6a106f5441b2" upstream_entity_kind="channel" upstream_id="C_BRIDGE" upstream_account="T_NCC1701D" row_is_document=0 row_kind="Slack Channel" row_provider="slack" row_source_label="Slack" row_name="#bridge" row_parent_uuid="00000000-0000-8061-863d-6a106f5441b2" row_place_uuid="00000000-0000-8061-863d-6a106f5441b2"
 uuid="00000000-0000-8fc7-bae2-ec74d61c9bb8" source_id="slack" kind="Slack DM" name="@William T. Riker" parent_uuid="00000000-0000-871b-8ecd-e61be4bcba78" sort_key="" read_together=0 is_place=1 place_uuid="00000000-0000-871b-8ecd-e61be4bcba78" upstream_entity_kind="channel" upstream_id="D_RIKER" upstream_account="T_NCC1701D" row_is_document=0 row_kind="Slack DM" row_provider="slack" row_source_label="Slack" row_name="@William T. Riker" row_parent_uuid="00000000-0000-871b-8ecd-e61be4bcba78" row_place_uuid="00000000-0000-871b-8ecd-e61be4bcba78"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:slack
   00000000-0000-8061-863d-6a106f5441b2 Some("USS Enterprise NCC-1701-D") Slack Workspace sort_key="" markdown_uuid=None places_below=true
 00000000-0000-8061-863d-6a106f5441b2

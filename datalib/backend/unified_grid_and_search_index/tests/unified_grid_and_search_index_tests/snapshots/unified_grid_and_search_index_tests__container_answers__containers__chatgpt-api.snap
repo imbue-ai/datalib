@@ -10,7 +10,7 @@ uuid="00000000-0000-8bd2-8afb-b21d3b87dfa5" source_id="chatgpt-api" kind="Chat" 
 uuid="00000000-0000-8d7f-8279-1fc2e44e05fd" source_id="chatgpt-api" kind="Chat" name="Polynomial Fit for Sensor Calibration" sort_key="2370-10-25T08:00:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="conversation" upstream_id="68fa0002-fake-7000-8000-positronic0002" row_markdown_uuid="00000000-0000-8d7f-8279-1fc2e44e05fd" row_is_document=1 row_kind="Chat" row_provider="chatgpt" row_source_label="ChatGPT" row_name="Polynomial Fit for Sensor Calibration"
 uuid="00000000-0000-8db7-990a-e9ff89094860" source_id="chatgpt-api" kind="Chat" name="Risa Survey Briefing" sort_key="2370-10-28T08:00:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="conversation" upstream_id="68fa0005-fake-7000-8000-positronic0005" row_markdown_uuid="00000000-0000-8db7-990a-e9ff89094860" row_is_document=1 row_kind="Chat" row_provider="chatgpt" row_source_label="ChatGPT" row_name="Risa Survey Briefing"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:chatgpt-api
   00000000-0000-8020-9a72-3216b3199332 Some("Sonnet on a Cat Named Spot") Chat sort_key="2370-10-24T08:00:00.000000Z" markdown_uuid=Some("00000000-0000-8020-9a72-3216b3199332") places_below=false
   00000000-0000-8d7f-8279-1fc2e44e05fd Some("Polynomial Fit for Sensor Calibration") Chat sort_key="2370-10-25T08:00:00.000000Z" markdown_uuid=Some("00000000-0000-8d7f-8279-1fc2e44e05fd") places_below=false

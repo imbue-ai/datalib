@@ -24,7 +24,7 @@ uuid="00000000-0000-8e5f-8eb1-967f63ffb4eb" source_id="google-takeout" kind="Goo
 uuid="00000000-0000-8ee7-a23a-b6a9b64eb3fb" source_id="google-takeout" kind="Google Voice Conversation" name="Lieutenant Worf, Son of Mogh, Chief of Security" sort_key="2364-03-07T15:15:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="voice_conversation" upstream_id="voice:+12025550160" row_markdown_uuid="00000000-0000-8ee7-a23a-b6a9b64eb3fb" row_is_document=1 row_kind="Google Voice Conversation" row_provider="google_takeout" row_source_label="Google Voice" row_name="Lieutenant Worf, Son of Mogh, Chief of Security"
 uuid="00000000-0000-8fd5-be55-fabeaf291ce0" source_id="google-takeout" kind="Google Voice Conversation" name="Reginald E Barclay" sort_key="2364-03-07T20:00:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="voice_conversation" upstream_id="voice:+12025550148" row_markdown_uuid="00000000-0000-8fd5-be55-fabeaf291ce0" row_is_document=1 row_kind="Google Voice Conversation" row_provider="google_takeout" row_source_label="Google Voice" row_name="Reginald E Barclay"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:google-takeout
   00000000-0000-885c-86c6-d4a3cb9a45c2 Some("Away team favourites") Google Maps List sort_key="" markdown_uuid=Some("00000000-0000-885c-86c6-d4a3cb9a45c2") places_below=false
   00000000-0000-8911-b4f4-e7022a921136 Some("Away missions") My Maps Map sort_key="" markdown_uuid=Some("00000000-0000-8911-b4f4-e7022a921136") places_below=false

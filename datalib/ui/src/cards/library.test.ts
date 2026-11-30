@@ -16,7 +16,7 @@ import {
   CONTACTS_APPLET,
   HOME,
   dropOn,
-  isNodeId,
+  nodeCardName,
   isRootName,
   isTreeName,
   libraryCardProps,
@@ -127,7 +127,7 @@ describe("what a node shows beside the tree", () => {
   it("opens a place as its node card, by its uuid and its name", () => {
     expect(parseCardSource(opens(place) ?? "")).toEqual({
       name: "nodeView",
-      args: [{ node: PLACE, name: "#bridge", doc: null }],
+      args: [{ node: node(PLACE), name: "#bridge", doc: null }],
     });
     const page = treeNode(child({ name: node(PLACE), label: "Roster", doc: PLACE }));
     expect(parseCardSource(opens(page) ?? "").args[0]).toMatchObject({ doc: PLACE });
@@ -172,17 +172,24 @@ describe("what a node shows beside the tree", () => {
   });
 
   it("searches a place or a source", () => {
-    expect(scopeOf(PLACE)).toBe(`at:${PLACE}`);
-    expect(scopeOf("source:slack")).toBe("source:slack");
+    expect(scopeOf(node(PLACE))).toBe(`at:${PLACE}`);
+    expect(scopeOf("datalib:group/slack")).toBe("source:slack");
   });
 });
 
 describe("a node card's arguments", () => {
-  it("takes a uuid or a source's top, and nothing that could leave the path", () => {
-    expect(isNodeId(PLACE)).toBe(true);
-    expect(isNodeId("source:slack")).toBe(true);
-    expect(isNodeId("source:..")).toBe(false);
-    expect(isNodeId("..")).toBe(false);
+  /** A node card takes a node by its name; a layout saved by Datalib 0.56
+   *  to 0.58 named it as a bare uuid or `source:<id>`, and that tab still
+   *  opens, read as the name; nothing that could leave the search does. */
+  it("takes a name, and reads what an older build saved", () => {
+    expect(nodeCardName(node(PLACE))).toBe(node(PLACE));
+    expect(nodeCardName("datalib:group/slack")).toBe("datalib:group/slack");
+    expect(nodeCardName(PLACE)).toBe(node(PLACE));
+    expect(nodeCardName("source:slack")).toBe("datalib:group/slack");
+    for (const nothing of ["source:..", "..", "datalib:step/slack/ingest", 3]) {
+      expect(nodeCardName(nothing), String(nothing)).toBeNull();
+    }
+    expect(nodeCardProps({ node: PLACE }).node).toBe(node(PLACE));
     expect(() => nodeCardProps({ node: PLACE, doc: "../x" })).toThrow(/uuid/);
   });
 });
