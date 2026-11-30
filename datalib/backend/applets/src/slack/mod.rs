@@ -9,7 +9,6 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_sql::sql;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 /// The component module, baked in at compile time so the binary is the
 /// only artifact that has to ship.
@@ -46,7 +45,7 @@ pub fn write_frontend(dir: &Path, params: &serde_json::Value) -> Result<()> {
     // The component's own bytes name it. Every instance computes the
     // same digest, so two namespaces holding this component resolve to
     // one `/modules/<hash>` URL and the browser evaluates it once.
-    let hash = sha256_hex(COMPONENT_JS.as_bytes());
+    let hash = blake3_hex(COMPONENT_JS.as_bytes());
     let js = dir.join(format!("{hash}.js"));
     if !js.exists() {
         datalib_runtime::atomic::write(&js, COMPONENT_JS.as_bytes())
@@ -75,15 +74,8 @@ fn str_param(params: &serde_json::Value, key: &str) -> Option<String> {
     params.get(key).and_then(|v| v.as_str()).map(str::to_string)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    let d = h.finalize();
-    let mut s = String::with_capacity(64);
-    for b in d.iter() {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
+fn blake3_hex(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
 }
 
 // The data
@@ -612,7 +604,7 @@ mod tests {
         assert_eq!(meta["icon"], "slack");
         let hash = meta["component_hash"].as_str().unwrap();
         let body = std::fs::read(dir.join(format!("{hash}.js"))).unwrap();
-        assert_eq!(sha256_hex(&body), hash);
+        assert_eq!(blake3_hex(&body), hash);
     }
 
     /// Two instances write byte-identical component code — that is what

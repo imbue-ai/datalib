@@ -60,7 +60,7 @@ rust_binary(
         "@datalib_crates//:sqlx",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:strum",
-        "@datalib_crates//:sha2",
+        "@datalib_crates//:blake3",
         "@datalib_crates//:tokio",
         "@datalib_crates//:toml",
         "@datalib_crates//:tracing",

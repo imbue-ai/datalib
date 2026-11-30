@@ -1089,6 +1089,18 @@ a stamp we mint, whose clock we know, never ends in `Z`. Why, and which
 clock each source's messages are on:
 [`rendered_documents.md`](docs/user/rendered_documents.md#a-time).
 
+## Hashes: BLAKE3, unless someone else chose
+
+**A hash Datalib picks for itself is BLAKE3**, written as lowercase hex:
+a content address, a file name, a cookie name, a cache key. SHA-256
+stays only where a format or an upstream fixes it: a backup format's
+crypto (Signal, WhatsApp), and a checksum someone else publishes for
+what we fetch (a model pin, a release asset, a package pin, a Docker
+digest, Bazel's and pip's hashes). Two keys still hash with SHA-256 because
+a uuid is minted from them: an mbox label's `mailbox_id`, and the
+`sha8` in the SMS Backup & Restore and Google Voice message ids.
+Changing either moves every id minted from it.
+
 ## Auth (web API)
 
 Every web source that needs a credential signs in through latchkey,

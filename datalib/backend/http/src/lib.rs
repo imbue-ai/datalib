@@ -23,7 +23,6 @@ use axum::{
 use datalib_core::repo::DynAppRepo;
 use datalib_dag::supervisor::store::RequestRow;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -576,17 +575,6 @@ pub struct LibEntry {
     pub meta: frontend::Meta,
 }
 
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    let digest = h.finalize();
-    let mut hash = String::with_capacity(64);
-    for b in digest.iter() {
-        hash.push_str(&format!("{b:02x}"));
-    }
-    hash
-}
-
 /// `GET /api/lib/{name}` — the source behind `comp.user.{name}`.
 ///
 /// A convenience for an agent about to edit a component: the store
@@ -641,7 +629,7 @@ async fn put_lib(
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
 
-    let hash = sha256_hex(req.source.as_bytes());
+    let hash = frontend::component_hash(req.source.as_bytes());
     let js = dir.join(format!("{hash}.js"));
     // Content-addressed: identical source is already the right file.
     if !js.exists() {

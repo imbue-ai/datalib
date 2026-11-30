@@ -1009,75 +1009,75 @@ expression: store_as_jsonl(&snapshot)
 {"content_hash": "acddb4b5d0a4396e", "created_at": "2369-04-15T12:00:00.000Z", "item_count": 5, "kind": "GitLab MR", "markdown_uuid": "0b75bad4-fe00-8155-aa7c-9db9f663482a", "modified_at": "2369-04-15T14:30:00.000Z", "provider": "gitlab", "render_unit_key": "enterprise-d/holodeck!18", "renderer_version": "rust-v2.12", "source_id": "gitlab", "title": "Holodeck safety interlock regression test"}
 {"content_hash": "06f0d68ef2bb267e", "created_at": "2369-04-15T12:00:00Z", "item_count": 5, "kind": "GitHub PR", "markdown_uuid": "0b75bad4-fe00-82b8-ab37-5a103480b51c", "modified_at": "2369-04-15T14:30:00Z", "provider": "github", "render_unit_key": "enterprise-d/replicator-firmware#43", "renderer_version": "rust-v2.12", "source_id": "github", "title": "Add holodeck safety interlock for live phaser fire"}
 # storage_rows: 72 rows
-{"kind": "Source Size", "members_sha": "sha256:d7ec28d4b9047a225f927298c0cae4b7a8c8b15a3fa53b14fd2d1fce148aa601", "report": "beeper storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:32f07ef7b94113e374730d533538f4dc2d78ca5fc6b805462b58bee8529b168d", "report": "beeper storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:47cf0cff990cf55500d7a7bbeefaa53ec518d7f483b595cd4be1ec28a90d22aa", "report": "beeper storage", "rows": 8}
-{"kind": "Source Size", "members_sha": "sha256:5d772634ce1f398896b79eaa1ccb12ea08be9f96fc8acb261766268565d82ef9", "report": "chatgpt-api storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:3f76a43c5517cd4aba0079be3259e758227a42a079dad001b7f57ff49957bfbb", "report": "chatgpt-api storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:789a94fdd065661a836c41925c66a92f9a88777883f6209a7e32f731eb5473ef", "report": "chatgpt-api storage", "rows": 5}
-{"kind": "Source Size", "members_sha": "sha256:50b9bed257f1c2f86c7efdbcbb916caa00dc4403f8200cdf9992af3537731e3f", "report": "claude-api storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:eb250af23b1c7dd2cee29a54994f96149996cf87c3e660b3fb561204ec84ecda", "report": "claude-api storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:bd8911f948afac53309c7a59ca51210f68153e5716987cd2e7c714db29ed221b", "report": "claude-api storage", "rows": 10}
-{"kind": "Source Size", "members_sha": "sha256:5f0c85d393daebb8dbdd023668d06180ac748e0380d4bde276c5d4e33b9550de", "report": "claude-code storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:aadbd232ef7e3d8cebd992b210d51b7a4a8d148e0dc30a4b0d89d8596584fb6a", "report": "claude-code storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:42a735fbcc1021d7530101c2d8960bf3dc6d871843b44a0d28d1b0799eaad0cc", "report": "claude-code storage", "rows": 5}
-{"kind": "Source Size", "members_sha": "sha256:6f8669a8ebabe54de21f038723ad51156f9a29954301a4d3fa7c82bf7950f506", "report": "codex storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:983420729002265447154110419353eb8405f341b0385a24a0651bda8670cad0", "report": "codex storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:6e114030f478a3835ffac5b406e4024f854ee1c1ed85ba97f83abcd58fb21359", "report": "codex storage", "rows": 5}
-{"kind": "Source Size", "members_sha": "sha256:191b5516eb28a2310a265b47faeec0b115b780245d027592c852b3da33ea8907", "report": "discord storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:7dd4f91cb983838e5dac0d4e85558579b91cdbb12610f7de375b0b2907734dce", "report": "discord storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:80e84fe65a1d2619b6a4ef326bab443012bc9fa751bd6f371c52b3cfd7cf15ad", "report": "discord storage", "rows": 10}
-{"kind": "Source Size", "members_sha": "sha256:0221db2c7c8f44705d203e721bdac6d48933ab70a8ab754fd60a6d8818253448", "report": "facebook storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:8ea59de633a95b327e136d3f2eaf205c3c051d7177088dbbda84ac420513deb4", "report": "facebook storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:4a4bf73d068d33077676ee5a609456019b717b5ff0dc8986d74119fde2753a81", "report": "facebook storage", "rows": 20}
-{"kind": "Source Size", "members_sha": "sha256:53422ac973aa31126e66a9978aad395c477a06e02f31233316ff951790fa8072", "report": "garmin storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:3f96bd04ea4d1867238191b70396aa3707c67c6e8b5ca4ada8a8f9429b0a02a5", "report": "garmin storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:edc11fb13f86bda488d9358d543125b4a1d087c0d8cf6bc50ff8e0b86e58bc4a", "report": "garmin storage", "rows": 11}
-{"kind": "Source Size", "members_sha": "sha256:1bc02ff675255fd911bf4016fb531afc9f38152eb539b715d92bcc8e30880b9a", "report": "github storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:e3ec0bc01be7792ba4d85c33933b7899cc37f6d8f503a94c4960d53d0a867372", "report": "github storage", "rows": 1}
-{"kind": "Table", "members_sha": "sha256:8a1ccbadfac698fa5b64c8960259a81ef2444f5e5555311081a4601cd0d93ece", "report": "github storage", "rows": 7}
-{"kind": "Source Size", "members_sha": "sha256:42c0dc199ce2c1ad6fd512ddbfa5d46ee36879738a1c70622e0d7b4534f08766", "report": "gitlab storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:6dc8cc6b6a966f38d297026471154e656e87b4e73c81b0197339936b407ec184", "report": "gitlab storage", "rows": 1}
-{"kind": "Table", "members_sha": "sha256:ae36224e22295bcd6b0216cdafc2ecf5eb212eebc6061e0860d993d4ad93eb8a", "report": "gitlab storage", "rows": 5}
-{"kind": "Source Size", "members_sha": "sha256:76b76b4f3c80f6f39783bd446cc0fbc3e956cff8fa947bb3e4b75cc36d0f9f32", "report": "google-drive storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:71661b4304263c3762f1d5c4ab79d22344d6b515fa368074ee5dd1d926134112", "report": "google-drive storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:569749f5da87e79794f224046db5970ef145f612cbee4f96e2ca4536fc5554ef", "report": "google-drive storage", "rows": 10}
-{"kind": "Source Size", "members_sha": "sha256:24effbe9ae9ffe8fed214e2c02d195329af26457e665549ea1ca96365b37d95d", "report": "google-takeout storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:1f5cc2676d15e27357498363d19a1114b79d43b3b4f9146d592d0708f3dd4eb5", "report": "google-takeout storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:4a7b65aad0a82da8ed3b34d91f485319210b983342f339f91c93edf8d45f4c6c", "report": "google-takeout storage", "rows": 20}
-{"kind": "Source Size", "members_sha": "sha256:60398cb1cf99623555f424981ec6a9d2b5fc87e0d453be5ea6ef6919cd650a4d", "report": "linkedin storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:6c1cfdf5ea97d9f98195973b23454e93230fc45a92aee68249bb96a93e0a105d", "report": "linkedin storage", "rows": 1}
-{"kind": "Table", "members_sha": "sha256:b748d454926914d1e38cef6ea11851892c7c75ab482660a7538efcfad8111280", "report": "linkedin storage", "rows": 6}
-{"kind": "Source Size", "members_sha": "sha256:cc34f5db2c6ac73c34c115a7f03e1e387462da207129ec50997d4160807ee456", "report": "notion storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:f1dfb102631e58032ec40626999c6bab2c138613288bcb71b59861b7fa4c5d7d", "report": "notion storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:2ac724458d358030fc00353f960502066adcb8363b21acc8b1792a23f08158b2", "report": "notion storage", "rows": 11}
-{"kind": "Source Size", "members_sha": "sha256:dd4d262646d1ba0173bc7bf325931794b131c40bd6239b582fc6a990a7b4a2c5", "report": "ship-air storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:c3c39d1f5a02047128523c644359b2538d55137732636d989d716ea789a31474", "report": "ship-air storage", "rows": 1}
-{"kind": "Table", "members_sha": "sha256:cda3f015e4e53199d0cd1d56de2f1230180e7bf2e79474179ae5e68acbb0f91d", "report": "ship-air storage", "rows": 5}
-{"kind": "Source Size", "members_sha": "sha256:22a94c727c14810bb9dcdc1c3a5dbd5631d21e58939898e86ccf7e622185ba5e", "report": "signal storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:eca3b549535c64010cbef7a9922a7c279778445cca13ba787c52f87324d6d475", "report": "signal storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:242f4530ea0c57927da1e3633500c37d3aba7d8c6fe8eb0076cc6d061d48453b", "report": "signal storage", "rows": 8}
-{"kind": "Source Size", "members_sha": "sha256:4c5d676557e649effdde64e8953a783663104e89f0709a5459c984fec129b96f", "report": "slack storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:caffa5abb2e84830fa7bdb1edd04516b807b1b1f1e63707c8583871d8f897e50", "report": "slack storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:b2a34e6f27209e4980ef7f7723e4578b841ccd5bcbac445afc624c15bf5d5dd2", "report": "slack storage", "rows": 15}
-{"kind": "Source Size", "members_sha": "sha256:7c492163285fef561ba14840ddb60c600e3430c2e0d54258ee9bef542b24d896", "report": "sms-backup-restore storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:42155ecf483918dd440a64407baa8c7fd9b64a1d2c48446a4e5b395c79fbf06b", "report": "sms-backup-restore storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:ad4f599904d69eb2048a85ac941fd68ebf6af7883dbd4a1467050e27ccfe98aa", "report": "sms-backup-restore storage", "rows": 6}
-{"kind": "Source Size", "members_sha": "sha256:e2b23f25415ce96ebac9dcf8e99dbb3fdc42d989472ba9bdec00f69db7c129c0", "report": "tng_calendar storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:7664ef174341f3df12c2a8b878a0b1fd2516093803860da96b2d03863ced98cd", "report": "tng_calendar storage", "rows": 1}
-{"kind": "Table", "members_sha": "sha256:4fea037ff2fc612dab830d889d2a0d0311ec1c45bcfa502d4ddac0f9768d62d7", "report": "tng_calendar storage", "rows": 9}
-{"kind": "Source Size", "members_sha": "sha256:8f9394dffe686a62eb9a0a6bb1b340d8ee3459689721362258ba1d3041cb5b71", "report": "tng_contacts storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:432bf24c311d22f9f4d61ed8f8fbcf3a6eff8c2041d74dca0593867a59aa9f56", "report": "tng_contacts storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:67c44e77dd53c34ec5cd447d606525d6fef03882958141789750d655411637ab", "report": "tng_contacts storage", "rows": 12}
-{"kind": "Source Size", "members_sha": "sha256:cbc9e820c0653d3973bb6ebfc664f24df3aa8061fba5da15cbada8176cd2c30a", "report": "tng_email storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:a1e10fe27b1f1ecf384ffd443306a70c4763cddbd89b54121c0d426b11877521", "report": "tng_email storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:62634564a3b1213ddac925ffd9fef65df835d201452f7b228d8fec8a43c8db32", "report": "tng_email storage", "rows": 13}
-{"kind": "Source Size", "members_sha": "sha256:dcee665175c2f268e9366c7ce03e7b17f286de83462e24541313fcd9f3751eec", "report": "tng_pdfs storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:595176a4ef60cdab9ba1117ec10a7cef60694c415824b55b3bd551b58b87b666", "report": "tng_pdfs storage", "rows": 1}
-{"kind": "Table", "members_sha": "sha256:333308574973ffd134ce2ec041ced6a9f369486191ba4e88b693bf919e8482fb", "report": "tng_pdfs storage", "rows": 3}
-{"kind": "Source Size", "members_sha": "sha256:94ceaa02746256cfee897759b436b398f294c1bfe75baf3abfd3a3e344d35dce", "report": "whatsapp storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:85d650b2262e481f1496a5c5e3ae41acebae52c623fce2b9808067be10aaa156", "report": "whatsapp storage", "rows": 2}
-{"kind": "Table", "members_sha": "sha256:94a085afef06dcfc2ef2016a06b263eb9bccbb72530675734fdf60f2579efc17", "report": "whatsapp storage", "rows": 12}
-{"kind": "Source Size", "members_sha": "sha256:6342a6c0ae63c3d0a5fa1b4ad33770fd476cc570403eea24fdeaf2eb25a6a190", "report": "yolink storage", "rows": 1}
-{"kind": "Store", "members_sha": "sha256:3bdb52a0798fd27d6c7ef3c38749f1274864dea5032e160a5c1055770daa70a3", "report": "yolink storage", "rows": 1}
-{"kind": "Table", "members_sha": "sha256:f1adb0e3b8ad711f27d0c15f12af0053164798f64bb571319fc0274d1d08471a", "report": "yolink storage", "rows": 3}
+{"kind": "Source Size", "members_sha": "blake3:bd8d0151c250ce58", "report": "beeper storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:fb66b6757034a0eb", "report": "beeper storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:2a53eb9c9b388efd", "report": "beeper storage", "rows": 8}
+{"kind": "Source Size", "members_sha": "blake3:510660a810f4e5b7", "report": "chatgpt-api storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:6d018e68c74c6983", "report": "chatgpt-api storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:0cc4019405bac77c", "report": "chatgpt-api storage", "rows": 5}
+{"kind": "Source Size", "members_sha": "blake3:17e890f60b08abc5", "report": "claude-api storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:e8b40420110d5da8", "report": "claude-api storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:d86338dc63ddc07e", "report": "claude-api storage", "rows": 10}
+{"kind": "Source Size", "members_sha": "blake3:e007832f8d560a15", "report": "claude-code storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:7da6864dcd785a6c", "report": "claude-code storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:63dda9b2e002a434", "report": "claude-code storage", "rows": 5}
+{"kind": "Source Size", "members_sha": "blake3:563fc7473bd0fbd6", "report": "codex storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:71d16ad614cca087", "report": "codex storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:159fcce908982405", "report": "codex storage", "rows": 5}
+{"kind": "Source Size", "members_sha": "blake3:439d6b120e9cac5f", "report": "discord storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:88bb3cccc808a2fe", "report": "discord storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:6b36a1bd581bc414", "report": "discord storage", "rows": 10}
+{"kind": "Source Size", "members_sha": "blake3:9dd950c5e14b1783", "report": "facebook storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:3a0c1e61c63a664b", "report": "facebook storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:c02a8286028ffefa", "report": "facebook storage", "rows": 20}
+{"kind": "Source Size", "members_sha": "blake3:9d311f64e4f0953b", "report": "garmin storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:e80563e941545bda", "report": "garmin storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:036d0876a1938010", "report": "garmin storage", "rows": 11}
+{"kind": "Source Size", "members_sha": "blake3:0d3e2418b27169cb", "report": "github storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:949410ee41475b5e", "report": "github storage", "rows": 1}
+{"kind": "Table", "members_sha": "blake3:dc42f889940d41ce", "report": "github storage", "rows": 7}
+{"kind": "Source Size", "members_sha": "blake3:b5f67549df794ae2", "report": "gitlab storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:f15b42e4d4185b80", "report": "gitlab storage", "rows": 1}
+{"kind": "Table", "members_sha": "blake3:4037ac5e5c455f59", "report": "gitlab storage", "rows": 5}
+{"kind": "Source Size", "members_sha": "blake3:15a21cd41332ae49", "report": "google-drive storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:17d96a7e2f383007", "report": "google-drive storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:3ae0ea36fd4534a1", "report": "google-drive storage", "rows": 10}
+{"kind": "Source Size", "members_sha": "blake3:2e33204d7820bbb9", "report": "google-takeout storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:9a56162e7e73ae47", "report": "google-takeout storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:9c948fbd1fdabc4b", "report": "google-takeout storage", "rows": 20}
+{"kind": "Source Size", "members_sha": "blake3:ae66a9c308f633ae", "report": "linkedin storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:9b0b5218f1f571e2", "report": "linkedin storage", "rows": 1}
+{"kind": "Table", "members_sha": "blake3:a191514eeaddb3f3", "report": "linkedin storage", "rows": 6}
+{"kind": "Source Size", "members_sha": "blake3:623a32b5ebaff1f3", "report": "notion storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:6c987238438913fb", "report": "notion storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:8a7bd0285ef87a07", "report": "notion storage", "rows": 11}
+{"kind": "Source Size", "members_sha": "blake3:fb65ee38f2e7efa5", "report": "ship-air storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:64720f849afd19fb", "report": "ship-air storage", "rows": 1}
+{"kind": "Table", "members_sha": "blake3:3d897297c21a660f", "report": "ship-air storage", "rows": 5}
+{"kind": "Source Size", "members_sha": "blake3:0aba8fb3566acd7d", "report": "signal storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:2c8d049b2f6b1607", "report": "signal storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:a116920700b71bcb", "report": "signal storage", "rows": 8}
+{"kind": "Source Size", "members_sha": "blake3:6d898ff655ca19a3", "report": "slack storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:14cf29182778e313", "report": "slack storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:8be25adf59fd8e46", "report": "slack storage", "rows": 15}
+{"kind": "Source Size", "members_sha": "blake3:838624fc04239769", "report": "sms-backup-restore storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:53c35ac052ee0584", "report": "sms-backup-restore storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:f48216c78df7148d", "report": "sms-backup-restore storage", "rows": 6}
+{"kind": "Source Size", "members_sha": "blake3:91cbc6c7d9fb13be", "report": "tng_calendar storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:b17c31d2278b4de7", "report": "tng_calendar storage", "rows": 1}
+{"kind": "Table", "members_sha": "blake3:2e5a9ba30bf87599", "report": "tng_calendar storage", "rows": 9}
+{"kind": "Source Size", "members_sha": "blake3:bac64791800e274f", "report": "tng_contacts storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:5844888c5ed82c7f", "report": "tng_contacts storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:3b9da6684602831e", "report": "tng_contacts storage", "rows": 12}
+{"kind": "Source Size", "members_sha": "blake3:19da8b5b1a930600", "report": "tng_email storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:6502a3e1ac727400", "report": "tng_email storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:a44d4cd9ac8d6ca9", "report": "tng_email storage", "rows": 13}
+{"kind": "Source Size", "members_sha": "blake3:6b67ac63653a2fca", "report": "tng_pdfs storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:4b43443f02ae64e9", "report": "tng_pdfs storage", "rows": 1}
+{"kind": "Table", "members_sha": "blake3:d957b66bb5b2f9fd", "report": "tng_pdfs storage", "rows": 3}
+{"kind": "Source Size", "members_sha": "blake3:f9ad75639dfe1a1d", "report": "whatsapp storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:828e9a126af47f5e", "report": "whatsapp storage", "rows": 2}
+{"kind": "Table", "members_sha": "blake3:24130923ae87a1fb", "report": "whatsapp storage", "rows": 12}
+{"kind": "Source Size", "members_sha": "blake3:11e51081cc87b249", "report": "yolink storage", "rows": 1}
+{"kind": "Store", "members_sha": "blake3:bd10bf0c71f8c96e", "report": "yolink storage", "rows": 1}
+{"kind": "Table", "members_sha": "blake3:a9238ee910d97303", "report": "yolink storage", "rows": 3}

@@ -41,7 +41,6 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -199,7 +198,8 @@ impl ApiToken {
         // token gives every process its own slot. Truncated to 8 hex
         // chars: enough to not collide, and a preimage of the full
         // token it is not.
-        let digest = Sha256::digest(value.as_bytes());
+        let digest = blake3::hash(value.as_bytes());
+        let digest = digest.as_bytes();
         let cookie_name = format!(
             "datalib_token_{:02x}{:02x}{:02x}{:02x}",
             digest[0], digest[1], digest[2], digest[3]
