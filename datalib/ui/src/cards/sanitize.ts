@@ -324,7 +324,6 @@ export function sanitizeRenderedHtml(html: string, options: SanitizeOptions = {}
   chipMark = options.chipMark ?? null;
   found = [];
   const clean = DOMPurify.sanitize(html, {
-    RETURN_DOM_FRAGMENT: true,
     // The schemes the app opens (`externalLinks.ts`), the two a chip link
     // can carry — Slack's deep link for a user, and `datalib:` for our
     // own entities (docs/dev/chips.md) — and a relative path. An href in
@@ -349,17 +348,17 @@ export function sanitizeRenderedHtml(html: string, options: SanitizeOptions = {}
   chipMark = null;
   const held = options.held;
   const unheld = held ? keys.filter((k) => !held(k)) : [];
-  if (unheld.length) drawUnheld(clean, new Set(unheld));
-  const box = document.createElement("div");
-  box.append(clean);
-  return { html: box.innerHTML, remote, keys };
+  return { html: unheld.length ? drawnUnheld(clean, new Set(unheld)) : clean, remote, keys };
 }
 
-/// Draws each element in `body` naming a key in `unheld` as the file's
+/// `clean` with each element naming a key in `unheld` drawn as the file's
 /// name, not downloaded: an image by its alt text, a link by its text. A
 /// player goes, since the link the render writes below it names the file.
-function drawUnheld(body: DocumentFragment, unheld: Set<string>): void {
-  for (const el of Array.from(body.querySelectorAll("img, a, audio, video"))) {
+/// Parsed in a template, whose content is inert: nothing in it loads.
+function drawnUnheld(clean: string, unheld: Set<string>): string {
+  const t = document.createElement("template");
+  t.innerHTML = clean;
+  for (const el of Array.from(t.content.querySelectorAll("img, a, audio, video"))) {
     const address = el.getAttribute(el.localName === "a" ? "href" : "src");
     if (address === null || !unheld.has(address)) continue;
     if (el.localName === "audio" || el.localName === "video") {
@@ -373,4 +372,5 @@ function drawUnheld(body: DocumentFragment, unheld: Set<string>): void {
     missing.textContent = `${name} — not downloaded`;
     el.replaceWith(missing);
   }
+  return t.innerHTML;
 }
