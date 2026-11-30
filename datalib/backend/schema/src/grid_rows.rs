@@ -81,38 +81,35 @@ pub struct GridRow {
     /// Null means the source has no timestamp — some entities aren't
     /// event-shaped, and we never fabricate one.
     ///
-    /// `created_at_utc` and `created_offset` are derived from this at index
-    /// time and live in the DB but not on this struct. The Created column
-    /// sorts on `created_at_utc`, where one zone and a fixed width make
-    /// lexical order match chronological order; `created_offset` recovers
-    /// the local wall-clock for display. This column itself stays as the
-    /// source wrote it — it is the record's stamp — which is why it is
-    /// not `created_at_utc` + `tz_offset` like the stamps we mint
-    /// (AGENTS.md, "Timestamp convention").
+    /// `created_at_utc` is derived from this at index time and lives in the
+    /// DB but not on this struct. The Created column sorts on it, where one
+    /// zone and a fixed width make lexical order match chronological order.
+    /// This column itself stays as the source wrote it, offset and all — it
+    /// is the record's stamp, and the wall clock it was written on is read
+    /// from it (a `Z` names none) — which is why it is not
+    /// `created_at_utc` + `tz_offset` like the stamps we mint (AGENTS.md,
+    /// "Timestamp convention").
     #[col(sql = "VARCHAR(40)", search, sort_by = "created_at_utc")]
     #[derived(name = "created_at_utc", sql = "VARCHAR(40)")]
-    #[derived(name = "created_offset", sql = "VARCHAR(8)")]
     pub created_at: Option<String>,
     /// When the thing this row describes last changed, as the source wrote
     /// it. For a document row the latest moment in it — the last message
     /// of a thread, a PR's `updated_at`, a page's `last_edited_time`. For
     /// an inner row, the edit stamp where the source keeps one, else null:
     /// null means "not known to have changed since `created_at`", never a
-    /// copy of it. Same form and the same derived twins as `created_at`.
+    /// copy of it. Same form and the same derived twin as `created_at`.
     #[col(sql = "VARCHAR(40)", search, sort_by = "modified_at_utc")]
     #[derived(name = "modified_at_utc", sql = "VARCHAR(40)")]
-    #[derived(name = "modified_offset", sql = "VARCHAR(8)")]
     pub modified_at: Option<String>,
     /// When the record was last active, as the source wrote it: what the
     /// grid's newest-first order sorts on and what `before:`/`after:`
     /// filter on. `modified_at`, else `created_at`, unless the provider
     /// knows better — a calendar event is active when it happens, so its
     /// `touched_at` is its start, ahead of now for a meeting to come. Same
-    /// form and derived twins as `created_at`; a null row is excluded by
+    /// form and derived twin as `created_at`; a null row is excluded by
     /// `before:`/`after:`.
     #[col(sql = "VARCHAR(40)", search, sort_by = "touched_at_utc")]
     #[derived(name = "touched_at_utc", sql = "VARCHAR(40)")]
-    #[derived(name = "touched_offset", sql = "VARCHAR(8)")]
     pub touched_at: Option<String>,
     /// True on the one row per rendered markdown document that *is* that
     /// document — the thread, the conversation, the PR, the page, the PDF

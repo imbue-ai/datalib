@@ -13,12 +13,12 @@ use clap::CommandFactory;
 const SECRET: &str = "a-gate-test-secret";
 const DEADLINE: Duration = Duration::from_secs(30);
 
-/// Every subcommand but `search`, which serves nothing.
+/// Every subcommand but `search` and `tree`, which serve nothing.
 fn applets() -> Vec<String> {
     crate::Cli::command()
         .get_subcommands()
         .map(|c| c.get_name().to_string())
-        .filter(|name| name != "search")
+        .filter(|name| name != "search" && name != "tree")
         .collect()
 }
 

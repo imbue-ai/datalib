@@ -68,38 +68,24 @@ impl std::fmt::Display for GridRowError {
 
 impl std::error::Error for GridRowError {}
 
-/// The `_utc` / `_offset` twins of a record stamp: the instant in UTC
-/// at one width, so text order is time order, and the offset the
-/// source wrote it in (`+05:30`, `-07:00`) so the UI can show the
-/// wall-clock it was recorded at. Both come from one parse and are
-/// always both present or both absent.
-fn split(stamp: Option<&str>) -> Option<(String, String)> {
-    stamp.and_then(datalib_time::split_record_stamp)
+/// The `_utc` twin of a record stamp: the instant in UTC at one width, so
+/// text order is time order. The offset the source wrote stays in the
+/// stamp itself.
+fn utc(stamp: Option<&str>) -> Option<String> {
+    stamp.and_then(datalib_time::record_stamp_utc)
 }
 
 impl GridRow {
     pub fn derived_created_at_utc(&self) -> Option<String> {
-        split(self.created_at.as_deref()).map(|(utc, _)| utc)
-    }
-
-    pub fn derived_created_offset(&self) -> Option<String> {
-        split(self.created_at.as_deref()).map(|(_, offset)| offset)
+        utc(self.created_at.as_deref())
     }
 
     pub fn derived_modified_at_utc(&self) -> Option<String> {
-        split(self.modified_at.as_deref()).map(|(utc, _)| utc)
-    }
-
-    pub fn derived_modified_offset(&self) -> Option<String> {
-        split(self.modified_at.as_deref()).map(|(_, offset)| offset)
+        utc(self.modified_at.as_deref())
     }
 
     pub fn derived_touched_at_utc(&self) -> Option<String> {
-        split(self.touched_at.as_deref()).map(|(utc, _)| utc)
-    }
-
-    pub fn derived_touched_offset(&self) -> Option<String> {
-        split(self.touched_at.as_deref()).map(|(_, offset)| offset)
+        utc(self.touched_at.as_deref())
     }
 
     pub fn set_supplied_terms(&mut self, terms: impl IntoIterator<Item = SearchTerm>) {
@@ -400,7 +386,7 @@ impl GridRowBuilder {
         }
         let sort_key = self
             .sort_key
-            .or_else(|| split(self.created_at.as_deref()).map(|(utc, _)| utc))
+            .or_else(|| utc(self.created_at.as_deref()))
             .unwrap_or_default();
         let touched_at = self
             .touched_at

@@ -9,7 +9,6 @@ pub mod embedding_map;
 pub mod grid_columns;
 pub mod group;
 pub mod hits;
-pub mod library_tree;
 pub mod people;
 pub mod places;
 pub mod problems;

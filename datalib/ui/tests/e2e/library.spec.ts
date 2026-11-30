@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { stubStream } from "./grid-helpers";
 
 // The Library card on the TNG root (cards/LibraryCard.ce.vue): Datalib's
 // areas and Home as a tree, each source's steps and places a level at a
@@ -97,6 +98,52 @@ test("a channel opened in the tree is listed beside it, a thread read in place",
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
   await expect(page.locator(".lib-pane-title")).not.toHaveText("#engineering");
+});
+
+// A source's places are rows of the grid index, which an upgrade empties
+// and the index step fills while the tree is open. The tree kept the
+// level it read while the index was empty, the steps alone, until the
+// window was reloaded. The live stream is stubbed: nothing in the fixture
+// commits to the index on cue.
+test("a source's places appear in the open tree when the index moves", async ({ page }) => {
+  const commit = await stubStream(page);
+  let empty = true;
+  await page.route(
+    (url) =>
+      url.pathname.endsWith("/library/children") &&
+      url.searchParams.get("node") === "datalib:group/slack",
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { children: { name: string }[] };
+      if (empty) body.children = body.children.filter((c) => c.name.startsWith("datalib:step/"));
+      await route.fulfill({ response, json: body });
+    },
+  );
+  await openLibrary(page);
+  await treeRow(page, "slack").click();
+  const underSlack = page.locator('vs-tree .monaco-list-row[aria-level="3"]');
+  await expect(underSlack.first()).toBeVisible();
+  await expect(treeRow(page, "Slack Workspace")).toHaveCount(0);
+
+  empty = false;
+  commit();
+  await expect(treeRow(page, "Slack Workspace")).toBeVisible({ timeout: 10_000 });
+
+  // Each later frame reads the open levels again, and what is open stays
+  // open.
+  await treeRow(page, "Slack Workspace").click();
+  await expect(treeRow(page, "#bridge")).toBeVisible();
+  let workspaceReads = 0;
+  page.on("request", (r) => {
+    const url = new URL(r.url());
+    const node = url.searchParams.get("node") ?? "";
+    if (url.pathname.endsWith("/library/children") && node.startsWith("datalib:node/")) {
+      workspaceReads++;
+    }
+  });
+  // One read at a time: a second has begun only once the first was drawn.
+  await expect.poll(() => workspaceReads, { timeout: 10_000 }).toBeGreaterThan(1);
+  await expect(treeRow(page, "#bridge")).toBeVisible();
 });
 
 test("what is typed in a place's box searches within it", async ({ page }) => {

@@ -695,7 +695,7 @@ fn spelled(target: &Name) -> Option<Node> {
 
 /// What lies directly under `node`. A link is followed to what it names
 /// when `follow`, and only then: a link to a link opens onto nothing.
-async fn level_of(
+pub(super) async fn level_of(
     s: &Index,
     config: &Sources,
     node: Node,

@@ -19,6 +19,7 @@ pub(crate) mod columns;
 mod grouping;
 mod home;
 mod library;
+mod library_tree;
 mod local_embedder;
 mod map;
 mod models;
@@ -140,6 +141,32 @@ pub fn search_once(root: PathBuf, p: SearchParams) -> Result<SearchResponse> {
             Index::open(root, models, ONE_SEARCH_DEADLINE).await?
         };
         Ok(answer_search(&s, p).await)
+    })
+}
+
+pub use library_tree::Contents as TreeContents;
+
+/// The Library tree over `root`, every level opened as the app opens it,
+/// with what each place holds: `datalib-applet tree`. It opens *Home* as
+/// this applet does, so on a root the app is serving, the store's lock
+/// refuses it.
+pub fn tree_once(root: PathBuf, contents: TreeContents) -> Result<String> {
+    let grid = datalib_runtime::layout::grid_index_db(&root);
+    anyhow::ensure!(
+        grid.exists(),
+        "{} has no grid index (no {}): is it a data root, and has a sync built its index?",
+        root.display(),
+        grid.display()
+    );
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("build tokio runtime")?;
+    rt.block_on(async move {
+        let models = models::ModelGate::new(&root);
+        let s = Index::open(root, models, ONE_SEARCH_DEADLINE).await?;
+        let config = columns::Sources::read(&s.root);
+        library_tree::text(&s, &config, contents).await
     })
 }
 
