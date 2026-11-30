@@ -69,9 +69,43 @@ impl Area {
     }
 }
 
+/// What a source's data node's uuid is minted under, apart from the
+/// areas'.
+const SOURCE_DATA_KIND: &str = "library_source_data";
+
+/// The uuid of the node under *Sources* that holds a source's data,
+/// minted from the source's id. The source's group, its config and state,
+/// is `datalib:group/<id>` under *Manage › Sources*.
+pub fn source_data_uuid(source_id: &str) -> String {
+    Identity::mint(
+        IdNamespace::Datalib,
+        SOURCE,
+        None,
+        SOURCE_DATA_KIND,
+        source_id.to_string(),
+        None,
+    )
+    .uuid
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A source's data node is minted apart from every area, and from
+    /// another source's, even one whose id is an area's key.
+    #[test]
+    fn a_sources_data_node_is_no_area_and_no_other_sources() {
+        let areas: std::collections::HashSet<String> =
+            Area::VARIANTS.iter().map(|a| a.uuid()).collect();
+        let slack = source_data_uuid("slack");
+        assert!(datalib_uuid_text::is_dashed(&slack), "{slack}");
+        assert_ne!(slack, source_data_uuid("slack-diff"));
+        assert_eq!(slack, source_data_uuid("slack"));
+        for id in ["slack", "sources", "manage/sources"] {
+            assert!(!areas.contains(&source_data_uuid(id)), "{id}");
+        }
+    }
 
     const REL: &str = "datalib/ui/src/generated/libraryAreas.ts";
 

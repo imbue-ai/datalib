@@ -1,10 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 
 // The Library card on the TNG root (cards/LibraryCard.ce.vue): Datalib's
-// areas and Home as a tree, each source's steps and places a level at a
-// time, each drawn as its chip, and the node picked there shown beside it:
-// a place as a node card (the search list held to it, with its preview), a
-// source as its card, a Manage entry as its table or file. Home takes the
+// areas and Home as a tree, each source's places under Sources and its
+// steps under Manage › Sources, a level at a time, each drawn as its chip,
+// and the node picked there shown beside it: a place as a node card (the
+// search list held to it, with its preview), a source as its card, a
+// Manage entry as its table or file. Home takes the
 // folders and links a person makes. What is open survives a reload.
 
 const treeRow = (page: Page, text: string) =>
@@ -241,9 +242,9 @@ test("a place's chip opens its own card", async ({ page }) => {
 });
 
 /// The top is Datalib's areas and Home, Sources open the first time; a
-/// source's steps lead its places; Manage holds the Sources table and
-/// config.toml, each shown beside the tree when picked
-/// (docs/dev/plans/library_tree.md §2).
+/// source's data holds its places alone, and its group under Manage ›
+/// Sources its steps; Manage holds the Sources table and config.toml, each
+/// shown beside the tree when picked (docs/dev/plans/library_tree.md §2).
 test("the top is Sources, Applets, Home and Manage, and Manage shows the Sources table", async ({
   page,
 }) => {
@@ -251,16 +252,12 @@ test("the top is Sources, Applets, Home and Manage, and Manage shows the Sources
   const top = page.locator('vs-tree .monaco-list-row[aria-level="1"]');
   await expect(top).toHaveText(["Sources", "Applets", "Home", "Manage"]);
 
-  // A step is its chip, named as the Sources table names it, and shows
-  // its group's card on the Sync tab.
+  // A source's data opens on its places alone, and shows its card on its
+  // documents.
   await treeRow(page, "slack").click();
-  const step = treeRow(page, "Render markdown").locator(
-    "a.chip[data-entity='datalib:step/slack/render_markdown']",
-  );
-  await expect(step).toBeVisible();
   await expect(treeRow(page, "Slack Workspace")).toBeVisible();
-  await step.click();
-  await expect(pane(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
+  await expect(page.locator("vs-tree a.chip[data-entity^='datalib:step/']")).toHaveCount(0);
+  await expect(pane(page).getByRole("tab", { name: "Documents", selected: true })).toBeVisible();
 
   // A click on an open node closes it, which brings Manage into view.
   await rowAt(page, 1, "Sources").click();
@@ -268,6 +265,20 @@ test("the top is Sources, Applets, Home and Manage, and Manage shows the Sources
   await rowAt(page, 2, "Sources").click();
   await expect(page.locator(".lib-pane-title")).toHaveText("Sources");
   await expect(pane(page).getByRole("button", { name: "Add source" })).toBeVisible();
+
+  // Manage › Sources holds each source's group, which shows its card on
+  // the Sync tab and opens on its steps, each its chip named as the
+  // Sources table names it.
+  await rowAt(page, 3, "slack").click();
+  await expect(pane(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
+  const step = rowAt(page, 4, "Render markdown").locator(
+    "a.chip[data-entity='datalib:step/slack/render_markdown']",
+  );
+  await expect(step).toBeVisible();
+  await step.click();
+  await expect(pane(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
+
+  await rowAt(page, 2, "Sources").click();
   await rowAt(page, 2, "config.toml").click();
   await expect(page.locator(".lib-pane-title")).toHaveText("config.toml");
   await expect(pane(page).getByRole("button", { name: "Save", exact: true })).toBeVisible();
@@ -278,10 +289,10 @@ test("the top is Sources, Applets, Home and Manage, and Manage shows the Sources
   await expect(page.locator(".lib-pane")).toContainText("What it holds is under it in the tree.");
 });
 
-/// A folder made in Home holds links: a source linked from its menu, then
-/// dragged into the folder, draws as the source's chip and opens onto the
-/// source's steps; renaming and removing the folder leave the source
-/// where it was (docs/dev/plans/library_tree.md §3).
+/// A folder made in Home holds links: a source's data linked from its
+/// menu, then dragged into the folder, draws as the source's chip and opens
+/// onto the source's places; renaming and removing the folder leave the
+/// source where it was (docs/dev/plans/library_tree.md §3).
 test("Home keeps the folders and links a person makes", async ({ page }) => {
   // Other tests share the library: this one's folder is its own.
   const name = `Away team ${test.info().parallelIndex}-${Date.now()}`;
@@ -312,10 +323,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   const moved = rowAt(page, 3, "slack");
   await expect(moved.locator("a.chip[data-entity='datalib:group/slack']")).toBeVisible();
   await moved.click();
-  const stepsOfSlack = page.locator('vs-tree .monaco-list-row[aria-level="4"]');
-  await expect(
-    stepsOfSlack.locator("a.chip[data-entity='datalib:step/slack/ingest']"),
-  ).toBeVisible();
+  await expect(rowAt(page, 4, "USS Enterprise NCC-1701-D")).toBeVisible();
   await expect(pane(page).getByRole("tab", { name: "Documents" })).toBeVisible();
 
   await page.reload();
@@ -343,7 +351,7 @@ test("a node pinned from the tree is a tab of the tree under it", async ({ page 
   await chipMenu(page).locator(".chip-menu-item", { hasText: "Pin to sidebar" }).click();
   const tab = page.locator(".ct-tabs-pinned .ct-tab", { hasText: "slack" });
   await expect(tab).toHaveClass(/is-selected/);
-  // Its top is the source's steps and places, and beside it the source.
+  // Its top is the source's places, and beside it the source.
   await expect(rowAt(page, 1, "USS Enterprise NCC-1701-D")).toBeVisible();
   await expect(rowAt(page, 1, "Sources")).toHaveCount(0);
   await expect(pane(page).getByRole("tab", { name: "Documents" })).toBeVisible();
@@ -405,7 +413,8 @@ test("Show in canonical location opens the tree down to where a thing lives", as
     page.locator('section[aria-label="Sources"] a.chip[data-entity="datalib:group/slack"]'),
   );
   await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("Library");
-  await expect(located(2, "slack")).toBeVisible();
+  // A source's chip names its group, which lives under Manage › Sources.
+  await expect(located(3, "slack")).toBeVisible();
   await expect(libraryLabels).toHaveCount(before);
 });
 

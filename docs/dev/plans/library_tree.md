@@ -7,7 +7,9 @@ route answers every level of the tree), 4 (§2's areas, a source's
 steps and the Manage area) and 5 (§3's folders and links under
 *Home*, kept simpler than §3 first said; what was left is under step
 5), and 6 (§4, pinning any node, with the Sources pin moved to
-*Manage*). What the screens do now was
+*Manage*), and 8 (§2 revised 2026-11-30: a source's data under
+*Sources*, its group and steps under *Manage › Sources*). What the
+screens did was
 seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections
@@ -220,12 +222,9 @@ areas Datalib fills, and one the person fills (§3):
 
 ```
 Library                      (Datalib's; fixed)
-├── Sources
-│   ├── google-takeout ✓ 1 6
-│   │   ├── Import  1 6      (its steps first)
-│   │   ├── Render markdown
-│   │   ├── Semantic indexing
-│   │   └── Gemini Activity  (then its places)
+├── Sources                  (the data)
+│   ├── google-takeout ✓ 1 6 (its group's status and counts, then its places)
+│   │   └── Gemini Activity
 │   ├── slack
 │   └── …
 ├── Applets                  (decided 2026-11-28)
@@ -236,8 +235,13 @@ Library                      (Datalib's; fixed)
 │   └── Work                 (a folder the person made)
 │       ├── → google-takeout (a link to the source)
 │       └── → #bridge        (a link to a Slack channel)
-└── Manage
-    ├── Sources              a leaf: its pane is the Sources table
+└── Manage                   (the config and the state)
+    ├── Sources              its pane is the Sources table
+    │   ├── google-takeout ✓ 1 6
+    │   │   ├── Import  1 6
+    │   │   ├── Render markdown
+    │   │   └── Semantic indexing
+    │   └── …
     ├── Comparisons          tng_contacts-diff, slack-diff, with their steps
     ├── Indexes              Grid and Search Index, Time Series Index
     ├── Applets
@@ -252,19 +256,49 @@ Applets* keeps what is about running them: their state, their
 settings, their log. An applet that only serves other screens (the
 grid and search index) has no node under *Applets*.
 
-**A source's steps are its first children** (decided 2026-11-28),
-drawn as step chips with their status, before its places. Steps are
-nodes like any other: a step has a name (`datalib:step/<id>`), a
-parent (its group), a status and a menu, so it sits in the tree where
-it belongs rather than in a separate screen.
+**A source is three things, kept in two places** (decided 2026-11-30,
+replacing 2026-11-28's "a source's steps are its first children"):
 
-- **Picking *Manage › Sources* shows the Sources table in the pane.**
+1. **its data**: the places and documents its steps brought in;
+2. **its config**: its `[[groups]]` entry and its steps' `[[steps]]`
+   entries;
+3. **its state**: each step's status, last run, log and problems.
+
+The data is under *Sources*. The config and the state are under
+*Manage › Sources*: the source's group, with its steps under it, as
+each comparison and index is under *Manage*. Before, a source's steps
+were its first children under *Sources*, ahead of its places: three
+or four rows of machinery before Slack's one workspace, and Garmin's
+four steps with no data beside them.
+
+- **The group keeps its name**, `datalib:group/<id>`, which names the
+  config entry, and so lives under *Manage › Sources*; each step,
+  `datalib:step/<id>`, lives under it.
+- **A source's data is a node of its own**, `datalib:node/<uuid>`, its
+  uuid minted from the source's id by the one rule
+  ([`entity_ids.md`](../entity_ids.md)), as an area's is from its key
+  (`datalib_uri::library::source_data_uuid`). It opens on the source's
+  top places. Its row in the tree names its source (`source` in the
+  route's answer), so the UI knows which group's chip to draw.
+- **The data shows a summary of the state** (decided 2026-11-30): its
+  chip is its group's chip, with the worst-step status, the problem
+  counts and the Sources row's menu. That menu's *Show in canonical
+  location* goes to the group under *Manage › Sources*, where the
+  step that has the problem is.
+- **A link or a pin made before names the group**, so it now opens on
+  the group's steps under *Manage*, not on its places. Nothing
+  rewrites it: the group's name always named the config entry, and the
+  person can link the data node instead.
+
+- **Picking *Manage › Sources* shows the Sources table in the pane**,
+  and opening it lists the groups, in config order.
   The columns a tree row cannot hold (Items, Modal spend, Size, the
   Actions) and Sync everything, Add source, Packages stay there. A tree
   of one name column cannot replace a table for comparing sizes, so it
   does not try.
-- **Picking a group shows its source card** (Documents | Sync), and
-  picking a step its part of the Sync tab.
+- **Picking a source's data shows its source card on the Documents
+  tab; picking its group, the same card on the Sync tab**, and picking
+  a step its part of the Sync tab.
 - **Every chip of a group has the same menu**, the Sources row's, in
   the tree too. Edit settings opens the form as it does now.
 - **Manage keeps config order**, and its grip keeps reordering the
@@ -276,12 +310,11 @@ it belongs rather than in a separate screen.
   what people read it for, so each column it has is a question for
   later: does the tree draw it, or does nobody need it?
 
-**A source lives in one place, *Sources***, in config order, with its
-steps and places under it; anywhere else it appears, it is a link.
-*Manage › Sources* does not list the sources again: it is one node
-whose pane is the table, for comparing them side by side. The groups
-that are not sources (the comparisons, the indexes) are listed under
-*Manage*.
+**Each of a source's two nodes lives in one place**: its data under
+*Sources*, its group under *Manage › Sources*, each in config order;
+anywhere else either appears, it is a link. The groups that are not
+sources (the comparisons, the indexes) are under *Manage* as before,
+each with its steps and whatever places it holds.
 
 ## 3. Folders and links
 
@@ -589,6 +622,13 @@ Each step is one PR and is useful alone.
    `datalib:node/` uuid is looked up in, and its cost, is written at
    `library.rs::kept`.
 
+8. **A source's data apart from its config and state** (§2, decided
+   2026-11-30): *Sources* holds each source's data node, opening on its
+   places and drawn as its group's chip; *Manage › Sources* opens on
+   the groups, each on its steps; a source's group and steps answer
+   their place under *Manage* at `GET /library/path`, and its places
+   theirs under its data node.
+
 `docs/dev/plans/datalib_uris.md`, whose Claude Doc is the source of
 truth, gets §"One name for a node" (a person's folder, a link and each
 area as a `node`, and an applet's node) before step 5, and
@@ -624,8 +664,20 @@ Settled on 2026-11-29:
   which a reader skips (`datalib:node/folder-Work-<uuid>`); not a path
   segment and not a query.
 
+Settled on 2026-11-30:
+
+- a source's data is apart from its config and state: the data under
+  *Sources*, the group and its steps under *Manage › Sources*; this
+  replaces "a source's steps are its children" and "*Manage › Sources*
+  is one node";
+- the data node shows a summary of the state, its group's chip.
+
 Not now (decided 2026-11-28): a home for agents beside the person's;
 folders Datalib fills from a saved search, grouped by column values.
 Nothing here should rule either out.
 
-Still open: nothing.
+Still open:
+
+- whether the top-level *Sources*, which now holds only data, is
+  renamed *Data*, so that it and *Manage › Sources* are not two nodes
+  of one name holding different things.

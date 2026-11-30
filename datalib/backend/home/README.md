@@ -10,9 +10,10 @@ What it holds is kept like a directory:
 
 - **a folder**, with a name, holding folders and links;
 - **a link**, naming anything with a name that `datalib_uri::Name`
-  reads: a source (`datalib:group/<id>`), a step (`datalib:step/<id>`),
-  an applet (`datalib:applet/<id>`), a node (`datalib:node/<uuid>`: a
-  place, an area of the tree, a contact label, or a folder of *Home*), a
+  reads: a source's group (`datalib:group/<id>`), a step
+  (`datalib:step/<id>`), an applet (`datalib:applet/<id>`), a node
+  (`datalib:node/<uuid>`: a source's data, a place, an area of the tree,
+  a contact label, or a folder of *Home*), a
   document (`datalib:doc/…`), a photo, a contact
   (`datalib:contact/<uuid>`) or a handle, by its chip's link
   (`mailto:…`, `tel:…`).

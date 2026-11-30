@@ -68,6 +68,9 @@ export type TreeNode = {
   /// A source's mark, by its icon name: what its chip leads with until the
   /// server says what the source is now.
   mark?: string;
+  /// The source whose data this node is, or a link names, by its group id:
+  /// the node is drawn as that group's chip.
+  source?: string;
   /// A folder or a link a person keeps under Home.
   home?: boolean;
   /// What a link names.
@@ -98,6 +101,7 @@ export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeN
     ...(c.description ? { description: c.description } : {}),
     ...(c.doc ? { doc: c.doc } : {}),
     ...(c.mark ? { mark: c.mark } : {}),
+    ...(c.source ? { source: c.source } : {}),
     ...(c.home ? { home: true } : {}),
     ...(c.target ? { target: c.target } : {}),
     ...(c.gone ? { gone: true } : {}),
@@ -270,16 +274,25 @@ const MANAGE_PANES: Record<string, string> = {
 };
 
 /// The chip a node of the tree is drawn as: a group as its own and a step
-/// as its own (docs/dev/chips.md § "A group or a step"), a place as its
-/// node's (§ "A node"), a link of Home as what it names'. Null for the
-/// rest, which draw as text: an area, an applet, a contact label, a folder
-/// of Home, a link to what is gone.
+/// as its own (docs/dev/chips.md § "A group or a step"), a source's data as
+/// its group's, a place as its node's (§ "A node"), a link of Home as what
+/// it names'. Null for the rest, which draw as text: an area, an applet, a
+/// contact label, a folder of Home, a link to what is gone.
 export type TreeChip =
   | { kind: "group" | "step"; uri: string; shown: string; mark: string | null }
   | { kind: "node"; id: string; name: string; nodeKind: string; doc: string | null };
 
 export function treeChip(node: TreeNode): TreeChip | null {
-  if (node.home) return node.target && !node.gone ? linkChip(node.target, node.label) : null;
+  if (node.gone) return null;
+  if (node.source !== undefined) {
+    return {
+      kind: "group",
+      uri: writeGroup(node.source),
+      shown: node.label,
+      mark: node.mark ?? null,
+    };
+  }
+  if (node.home) return node.target ? linkChip(node.target, node.label) : null;
   if (node.contactsLabel !== undefined) return null;
   return chipOfName(node.name, node.label, node.mark ?? null, node.kind ?? "", node.doc ?? null);
 }
@@ -307,7 +320,8 @@ function linkChip(target: string, shown: string): TreeChip | null {
 }
 
 /// The card a node shows beside the tree, and opens as a card of its own:
-/// a group its source card, a step that card's Sync tab at its section,
+/// a source's data its source card, a group that card's Sync tab, a step
+/// that tab at its section,
 /// an applet its screen, a contact label the contacts carrying it, a
 /// Manage entry its table or file, a place its node card, a contact or a
 /// handle the person's page. Null for a node that only holds others: an
@@ -315,9 +329,10 @@ function linkChip(target: string, shown: string): TreeChip | null {
 export function paneSource(opts: Shown): string | null {
   if (opts.folder) return null;
   if (opts.contactsLabel !== undefined) return contactsSource(opts.contactsLabel);
+  if (opts.source !== undefined) return sourceSource({ group: opts.source });
   const name = opts.node;
   const group = parseGroup(name);
-  if (group !== null) return sourceSource({ group });
+  if (group !== null) return sourceSource({ group, tab: "sync" });
   const step = parseStep(name);
   if (step !== null) return sourceSource({ group: step.split("/")[0], step, tab: "sync" });
   const applet = parseApplet(name);
@@ -356,14 +371,16 @@ export function scopeOf(name: string): string {
 }
 
 /// What the pane beside the tree shows, by the node's name: what a node
-/// card takes, a folder of Home (which only holds what is under it), or a
-/// contact label (the contacts carrying it).
+/// card takes, a folder of Home (which only holds what is under it), a
+/// contact label (the contacts carrying it), or a source's data (its
+/// source's card).
 export type Shown = {
   node: string;
   name?: string | null;
   doc?: string | null;
   folder?: true;
   contactsLabel?: string;
+  source?: string;
 };
 
 /// What the pane shows for a node of the tree: a link shows what it
@@ -371,6 +388,13 @@ export type Shown = {
 export function nodeOpts(node: TreeNode): Shown {
   if (node.home && node.target === undefined) {
     return { node: node.name, name: node.label, folder: true };
+  }
+  if (node.source !== undefined) {
+    return {
+      node: node.home && node.target ? node.target : node.name,
+      name: node.label,
+      source: node.source,
+    };
   }
   if (node.home && node.target) {
     const doc = parseDoc(node.target);
