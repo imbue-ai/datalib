@@ -71,6 +71,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `facebook/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `facebook/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `facebook/ingest/blobs.sqlite#cas_objects` |  | 4 rows | `00000000` |
+| Table | ingest | `facebook/ingest/blobs.sqlite#refs` |  | 6 rows | `00000000` |
 | Store | ingest | `facebook/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `facebook/ingest/entities.doltlite_db#ads_information_story_views_in_past_7_days` |  | 1 row | `00000000` |
 | Table | ingest | `facebook/ingest/entities.doltlite_db#connections_friends_your_friends` |  | 3 rows | `00000000` |
@@ -85,12 +86,12 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Table | ingest | `facebook/ingest/entities.doltlite_db#your_facebook_activity_comments_and_reactions_your_comment_edits` |  | 2 rows | `00000000` |
 | Table | ingest | `facebook/ingest/entities.doltlite_db#your_facebook_activity_groups_group_posts_and_comments` |  | 3 rows | `00000000` |
 | Table | ingest | `facebook/ingest/entities.doltlite_db#your_facebook_activity_groups_your_comments_in_groups` |  | 1 row | `00000000` |
-| Table | ingest | `facebook/ingest/entities.doltlite_db#your_facebook_activity_groups_your_group_membership_activity` |  | 2 rows | `00000000` |
 
 --- chunk 1
 title: facebook storage | text: Source: facebook
 
-group_posts_and_comments` |  | 3 rows | `00000000` |
+_your_comment_edits` |  | 2 rows | `00000000` |
+| Table | ingest | `facebook/ingest/entities.doltlite_db#your_facebook_activity_groups_group_posts_and_comments` |  | 3 rows | `00000000` |
 | Table | ingest | `facebook/ingest/entities.doltlite_db#your_facebook_activity_groups_your_comments_in_groups` |  | 1 row | `00000000` |
 | Table | ingest | `facebook/ingest/entities.doltlite_db#your_facebook_activity_groups_your_group_membership_activity` |  | 2 rows | `00000000` |
 | Table | ingest | `facebook/ingest/entities.doltlite_db#your_facebook_activity_posts_album` |  | 1 row | `00000000` |

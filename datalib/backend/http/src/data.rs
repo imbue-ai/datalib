@@ -12,14 +12,18 @@ use strum::EnumString;
 use crate::embed::set_data_headers;
 use crate::AppState;
 
-/// What an address under a step names. One kind so far; a kind this
-/// build does not know is "not found", like any address it cannot answer.
+/// What an address under a step names; a kind this build does not know
+/// is "not found", like any address it cannot answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
 #[strum(serialize_all = "snake_case")]
 enum DataKind {
     /// A row of the step's blob store, by its hash; or a MIME part of a
     /// message stored there, `<hash>/part/<hash of the part's bytes>`.
     Blob,
+    /// What a key holds, `<edge table>/<ref>`, as a document names it
+    /// whether or not its bytes are held; with `/part/<hash>`, a MIME part
+    /// of the message it holds. "Not found" until the bytes land.
+    Ref,
 }
 
 pub async fn get_data(
@@ -31,6 +35,7 @@ pub async fn get_data(
     }
     match kind.parse::<DataKind>() {
         Ok(DataKind::Blob) => blob(&s, &group, &function, &rest).await,
+        Ok(DataKind::Ref) => key(&s, &group, &function, &rest).await,
         Err(_) => not_found(),
     }
 }
@@ -46,6 +51,61 @@ fn is_a_groups_tree(s: &AppState, group: &str, function: &str) -> bool {
     datalib_dag::config::usable_function(function)
         && crate::supervisor::load_config(&s.root)
             .is_ok_and(|c| c.cfg.groups.iter().any(|g| g.id == group))
+}
+
+/// The key `rest` names: its edge table, then its ref, which the router
+/// has decoded and which may hold `/`, then an optional `/part/<hash>`.
+fn key_of(rest: &str) -> Option<(&str, &str, Option<&str>)> {
+    let (edge, r) = rest.split_once('/')?;
+    let (r, part) = match r.rsplit_once("/part/") {
+        Some((r, part)) if datalib_blob_store::is_hash(part) => (r, Some(part)),
+        _ => (r, None),
+    };
+    (datalib_blob_store::is_edge(edge) && !r.is_empty()).then_some((edge, r, part))
+}
+
+async fn key(s: &AppState, group: &str, function: &str, rest: &str) -> Response<Body> {
+    let Some((edge, r, part)) = key_of(rest) else {
+        return not_held();
+    };
+    let path = s
+        .root
+        .join(group)
+        .join(function)
+        .join(datalib_blob_store::BLOBS_DB);
+    match datalib_blob_store::read_ref(&path, edge, r, part).await {
+        Ok(Some(stored)) => {
+            let content_type = stored
+                .content_type
+                .unwrap_or_else(|| "application/octet-stream".to_string());
+            let mut resp = response(&content_type, stored.bytes);
+            // A key's bytes can be replaced in place (Notion re-uploads a
+            // file under the same slot), so the answer is asked again.
+            resp.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-cache"),
+            );
+            resp
+        }
+        Ok(None) => not_held(),
+        Err(e) => {
+            tracing::error!(store = %path.display(), error = %e, "read a key");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not read the blob store",
+            )
+                .into_response()
+        }
+    }
+}
+
+/// A key nothing has been stored under yet. Asked again each time, since
+/// a fetch can land at any moment.
+fn not_held() -> Response<Body> {
+    let mut resp = StatusCode::NOT_FOUND.into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
 }
 
 async fn blob(s: &AppState, group: &str, function: &str, rest: &str) -> Response<Body> {
@@ -100,4 +160,41 @@ fn response(content_type: &str, body: Vec<u8>) -> Response<Body> {
 
 fn not_found() -> Response<Body> {
     StatusCode::NOT_FOUND.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A key is its edge table, then its ref whatever it holds, then an
+    /// optional part; nothing else names one.
+    #[test]
+    fn a_key_is_an_edge_then_a_ref_then_a_part() {
+        let part = "a".repeat(64);
+        assert_eq!(
+            key_of("slack_attachments/F0TEA"),
+            Some(("slack_attachments", "F0TEA", None))
+        );
+        assert_eq!(
+            key_of("notion_attachments/https://f.example/ws/9c/tea.png"),
+            Some((
+                "notion_attachments",
+                "https://f.example/ws/9c/tea.png",
+                None
+            ))
+        );
+        assert_eq!(
+            key_of(&format!("email_blobs/M1/part/{part}")),
+            Some(("email_blobs", "M1", Some(part.as_str())))
+        );
+        for bad in [
+            "",
+            "slack_attachments",
+            "slack_attachments/",
+            "../system/x",
+            "Slack/F0",
+        ] {
+            assert_eq!(key_of(bad), None, "{bad:?}");
+        }
+    }
 }

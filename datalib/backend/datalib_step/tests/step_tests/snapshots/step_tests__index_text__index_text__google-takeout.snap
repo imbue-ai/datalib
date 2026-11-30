@@ -181,6 +181,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `google-takeout/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `google-takeout/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `google-takeout/ingest/blobs.sqlite#cas_objects` |  | 15 rows | `00000000` |
+| Table | ingest | `google-takeout/ingest/blobs.sqlite#refs` |  | 14 rows | `00000000` |
 | Store | ingest | `google-takeout/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_attachments` |  | 7 rows | `00000000` |
 | Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_groups` |  | 3 rows | `00000000` |

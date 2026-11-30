@@ -92,6 +92,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `google-drive/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `google-drive/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `google-drive/ingest/blobs.sqlite#cas_objects` |  | 4 rows | `00000000` |
+| Table | ingest | `google-drive/ingest/blobs.sqlite#refs` |  | 2 rows | `00000000` |
 | Store | ingest | `google-drive/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `google-drive/ingest/entities.doltlite_db#capture_parts` |  | 4 rows | `00000000` |
 | Table | ingest | `google-drive/ingest/entities.doltlite_db#captures` |  | 3 rows | `00000000` |

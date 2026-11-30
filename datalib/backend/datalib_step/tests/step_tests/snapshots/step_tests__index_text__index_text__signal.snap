@@ -35,6 +35,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `signal/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `signal/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `signal/ingest/blobs.sqlite#cas_objects` |  | 1 row | `00000000` |
+| Table | ingest | `signal/ingest/blobs.sqlite#refs` |  | 1 row | `00000000` |
 | Store | ingest | `signal/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `signal/ingest/entities.doltlite_db#account` |  | 0 rows | `00000000` |
 | Table | ingest | `signal/ingest/entities.doltlite_db#chat_item_attachments` |  | 1 row | `00000000` |

@@ -124,7 +124,7 @@ impl<'a> RunCtx<'a> {
 
     /// Run a download against its doltlite store: `body` gets the
     /// [`Sealer`](crate::raw_store::Sealer) for its own batch boundaries
-    /// and returns the run's summary. The store, and `cas_pool` when the
+    /// and returns the run's summary. The store, and the blob CAS when the
     /// source keeps a blob CAS, are committed and closed on `Ok` and
     /// closed uncommitted on `Err`; see
     /// [`RawStoreSession::run`](crate::raw_store::RawStoreSession::run).
@@ -138,7 +138,7 @@ impl<'a> RunCtx<'a> {
         Fut: std::future::Future<Output = Result<String>>,
     {
         crate::raw_store::RawStoreSession::open(pool, cas_pool, self)
-            .await
+            .await?
             .run(body)
             .await
     }

@@ -125,6 +125,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `beeper/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `beeper/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `beeper/ingest/blobs.sqlite#cas_objects` |  | 4 rows | `00000000` |
+| Table | ingest | `beeper/ingest/blobs.sqlite#refs` |  | 0 rows | `00000000` |
 | Store | ingest | `beeper/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `beeper/ingest/entities.doltlite_db#beeper_media_files` |  | 4 rows | `00000000` |
 | Table | ingest | `beeper/ingest/entities.doltlite_db#message` |  | 11 rows | `00000000` |

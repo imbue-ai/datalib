@@ -55,6 +55,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `chatgpt-api/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `chatgpt-api/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `chatgpt-api/ingest/blobs.sqlite#cas_objects` |  | 4 rows | `00000000` |
+| Table | ingest | `chatgpt-api/ingest/blobs.sqlite#refs` |  | 4 rows | `00000000` |
 | Store | ingest | `chatgpt-api/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `chatgpt-api/ingest/entities.doltlite_db#chatgpt_attachments` |  | 4 rows | `00000000` |
 | Table | ingest | `chatgpt-api/ingest/entities.doltlite_db#conversations` |  | 5 rows | `00000000` |

@@ -34,6 +34,21 @@ that shape is written down. The download side writes through it
   attachment served without storing it twice. Reading MIME is knowledge
   of a format, not of a source.
 
+- **Keys:** a second table, `refs (edge, ref, blake3)`
+  ([`REFS_DDL`](src/lib.rs)), names what each key holds. A key is how a
+  document names a file whether or not its bytes are held: the edge
+  table the download keeps it under, and the ref it gives it there (a
+  file id, Notion's slot, a remote image's URL). Its address is
+  `/data/<group>/<function>/ref/<edge>/<ref>`, the ref percent-encoded
+  into one segment ([`ref_address`](src/lib.rs)), and `…/part/<part
+  blake3>` after it names a part of the message it holds. Datalib's own
+  downloads fill the table from their CAS edge tables, which shared code
+  finds by the one shape `CasEdgeRow` gives them
+  (`datalib_etl::blob_cas::edges_of`): after every seal, from the edges
+  that seal changed, and in the `--prepare` pass that brings a store to a
+  new build, from all of them (`sync_refs`). No source lists its own. A
+  key whose bytes are replaced under the same ref takes the new hash.
+
 A step written by anyone, in any language, that keeps a file of this
 shape in its tree has its attachments served with no change to
 Datalib.
@@ -51,7 +66,17 @@ the data root by the path it was given: the root also holds
 row that is not an email and a part the email does not have are all
 "not found".
 
-A row never changes, so the answer tells the browser to keep it. Every
+For a key, the server checks that the edge is lowercase letters, digits
+and `_`, takes the rest of the path as the ref, less a trailing
+`/part/<hash>`, and reads `refs`. A key that holds nothing yet is "not
+found", and the server never fetches anything to answer it: the bytes
+come only from the step's own download. A page draws a key that is not
+found as a file not downloaded yet.
+
+A row never changes, so the answer tells the browser to keep it. A
+key's answer is asked again every time (`no-cache`, and `no-store` while
+it is not found), since its bytes can land, or be replaced, at any
+moment. Every
 answer is sent with a sandbox policy that runs no script, whatever type
 the row names, so an attachment cannot run in the app's own origin;
 the one exception is a PDF, whose viewer the sandbox would turn off and

@@ -34,6 +34,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `notion/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `notion/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `notion/ingest/blobs.sqlite#cas_objects` |  | 0 rows | `00000000` |
+| Table | ingest | `notion/ingest/blobs.sqlite#refs` |  | 0 rows | `00000000` |
 | Store | ingest | `notion/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `notion/ingest/entities.doltlite_db#comment_anchors` |  | 1 row | `00000000` |
 | Table | ingest | `notion/ingest/entities.doltlite_db#comments` |  | 3 rows | `00000000` |

@@ -24,6 +24,19 @@ pub const CAS_OBJECTS_DDL: &str = "CREATE TABLE IF NOT EXISTS cas_objects (
     CHECK (length(blake3) = 64)
 )";
 
+/// The store's keys: what a document names a file by, which is the edge
+/// table its download keeps it under and the ref it gives it there, and
+/// the bytes that key holds once they are held. A key not here is not
+/// held yet; a document names it all the same, and the server answers
+/// "not found" until its bytes land.
+pub const REFS_DDL: &str = "CREATE TABLE IF NOT EXISTS refs (
+    edge   TEXT NOT NULL,
+    ref    TEXT NOT NULL,
+    blake3 TEXT NOT NULL,
+    PRIMARY KEY (edge, ref),
+    CHECK (length(blake3) = 64)
+)";
+
 /// How long a reader waits out a writer's commit. A commit writes bytes
 /// already in memory, so it lasts as long as the disk write.
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -38,6 +51,19 @@ pub fn address(step: &str, blake3: &str) -> String {
 /// inside the message stored under `message` in the blob store of `step`.
 pub fn part_address(step: &str, message: &str, part: &str) -> String {
     format!("{}/part/{part}", address(step, message))
+}
+
+/// Where a page finds what the key `(edge, ref)` holds in the blob store
+/// of `step`, held or not. The ref is percent-encoded into one segment.
+pub fn ref_address(step: &str, edge: &str, r: &str) -> String {
+    format!("/data/{step}/ref/{edge}/{}", urlencoding::encode(r))
+}
+
+/// Whether `s` can name an edge table: lowercase letters, digits and `_`.
+pub fn is_edge(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// Whether `s` is a key the store could hold: a blake3 in lowercase hex.
@@ -87,6 +113,49 @@ pub async fn get(pool: &SqlitePool, blake3: &str) -> Result<Option<Stored>> {
         })
     })
     .transpose()
+}
+
+/// The bytes the key `(edge, ref)` holds, or `None` while it holds none.
+pub async fn get_ref(pool: &SqlitePool, edge: &str, r: &str) -> Result<Option<Stored>> {
+    let row = sql!(
+        "blob_store.read_ref",
+        "SELECT o.content_type, o.bytes FROM refs k JOIN cas_objects o ON o.blake3 = k.blake3
+          WHERE k.edge = ? AND k.ref = ?"
+    )
+    .query()
+    .bind(edge)
+    .bind(r)
+    .fetch_optional(pool)
+    .await
+    .with_context(|| format!("read the key {edge}/{r}"))?;
+    row.map(|r| {
+        Ok(Stored {
+            content_type: r.try_get("content_type")?,
+            bytes: r.try_get("bytes")?,
+        })
+    })
+    .transpose()
+}
+
+/// [`get_ref`] in the store at `path`, then the part `part` of what it
+/// holds when one is named. `None` when there is no store there, the key
+/// holds nothing yet, or the part is not in it.
+pub async fn read_ref(
+    path: &Path,
+    edge: &str,
+    r: &str,
+    part: Option<&str>,
+) -> Result<Option<Stored>> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let pool = open_reader(path).await?;
+    let got = get_ref(&pool, edge, r).await;
+    pool.close().await;
+    Ok(match part {
+        None => got?,
+        Some(part) => got?.and_then(|stored| part_of(&stored, part)),
+    })
 }
 
 /// One lookup in the store at `path`, opened and closed around it.
@@ -228,6 +297,85 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    /// A key answers the bytes it holds once they are held, and nothing
+    /// before; the same bytes under two keys are one row.
+    #[tokio::test]
+    async fn a_key_holds_its_bytes_once_they_land() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(BLOBS_DB);
+        let hash = blake3::hash(b"tea").to_hex().to_string();
+        store_with(&path, &[(&hash, Some("text/plain"), b"tea")]).await;
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(SqliteConnectOptions::new().filename(&path))
+            .await
+            .unwrap();
+        Sql::ddl(test_sql_id!(), REFS_DDL)
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        let slot = "https://files.example/ws/9c/tea.txt";
+        assert_eq!(
+            read_ref(&path, "notion_attachments", slot, None)
+                .await
+                .unwrap(),
+            None,
+            "a key nothing has been stored under"
+        );
+        for (edge, r) in [("notion_attachments", slot), ("slack_attachments", "F0TEA")] {
+            test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES (?, ?, ?)")
+                .query()
+                .bind(edge)
+                .bind(r)
+                .bind(&hash)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        pool.close().await;
+
+        let tea = Some(Stored {
+            content_type: Some("text/plain".into()),
+            bytes: b"tea".to_vec(),
+        });
+        assert_eq!(
+            read_ref(&path, "notion_attachments", slot, None)
+                .await
+                .unwrap(),
+            tea
+        );
+        assert_eq!(
+            read_ref(&path, "slack_attachments", "F0TEA", None)
+                .await
+                .unwrap(),
+            tea
+        );
+        assert_eq!(
+            read_ref(&path, "slack_attachments", slot, None)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    /// A ref is one segment of its address, whatever it holds.
+    #[test]
+    fn a_ref_address_names_the_edge_then_the_encoded_ref() {
+        assert_eq!(
+            ref_address(
+                "notion/ingest",
+                "notion_attachments",
+                "https://f.example/a b.png"
+            ),
+            "/data/notion/ingest/ref/notion_attachments/https%3A%2F%2Ff.example%2Fa%20b.png"
+        );
+        assert!(is_edge("slack_attachments"));
+        assert!(!is_edge("../system") && !is_edge("") && !is_edge("Slack"));
     }
 
     const EML: &[u8] = b"From: Geordi La Forge <geordi@enterprise.example>\r\n\

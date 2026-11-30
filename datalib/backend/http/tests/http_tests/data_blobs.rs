@@ -372,3 +372,72 @@ async fn an_html_part_cannot_run_in_the_apps_origin() {
         html.headers()
     );
 }
+
+/// A key a document names answers "not found" until its bytes land and
+/// then answers them, under the same address: the document never changes.
+/// A ref that holds `/` is one encoded segment; the answer is asked again
+/// each time, since a fetch can land, or replace the bytes, at any moment.
+#[tokio::test]
+async fn a_key_answers_its_bytes_once_they_land() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("config.toml"), CONFIG).unwrap();
+    let tree = root.path().join("pdfs/ingest");
+    let hashes = blob_store(&tree, &[(Some("image/png"), b"\x89PNG shield")]).await;
+    let app = router(state(root.path()).await);
+    let slot = "https://files.example/ws/9c/shield.png";
+    let address = datalib_blob_store::ref_address("pdfs/ingest", "notion_attachments", slot);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(SqliteConnectOptions::new().filename(tree.join(datalib_blob_store::BLOBS_DB)))
+        .await
+        .unwrap();
+    Sql::ddl(test_sql_id!(), datalib_blob_store::REFS_DDL)
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let before = get(&app, &address).await;
+    assert_eq!(
+        before.status(),
+        StatusCode::NOT_FOUND,
+        "nothing is held yet"
+    );
+    assert_eq!(header_of(&before, header::CACHE_CONTROL), Some("no-store"));
+
+    test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES (?, ?, ?)")
+        .query()
+        .bind("notion_attachments")
+        .bind(slot)
+        .bind(&hashes[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let after = get(&app, &address).await;
+    assert_eq!(after.status(), StatusCode::OK);
+    assert_eq!(header_of(&after, header::CONTENT_TYPE), Some("image/png"));
+    assert_eq!(
+        header_of(&after, header::CACHE_CONTROL),
+        Some("private, no-cache")
+    );
+    let body = axum::body::to_bytes(after.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"\x89PNG shield");
+
+    for other in [
+        datalib_blob_store::ref_address("pdfs/ingest", "slack_attachments", slot),
+        "/data/pdfs/ingest/ref/notion_attachments".to_string(),
+        "/data/pdfs/ingest/ref/Notion/x".to_string(),
+    ] {
+        assert_eq!(
+            get(&app, &other).await.status(),
+            StatusCode::NOT_FOUND,
+            "{other}"
+        );
+    }
+}

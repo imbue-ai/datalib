@@ -381,6 +381,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `codex/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `codex/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `codex/ingest/blobs.sqlite#cas_objects` |  | 2 rows | `00000000` |
+| Table | ingest | `codex/ingest/blobs.sqlite#refs` |  | 3 rows | `00000000` |
 | Store | ingest | `codex/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `codex/ingest/entities.doltlite_db#ingested_files` |  | 4 rows | `00000000` |
 | Table | ingest | `codex/ingest/entities.doltlite_db#record_blobs` |  | 3 rows | `00000000` |

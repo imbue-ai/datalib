@@ -66,6 +66,7 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Source Size | ingest | `slack/ingest` | <size> | 3 files | `00000000` |
 | Store | ingest | `slack/ingest/blobs.sqlite` | <size> |  | `00000000` |
 | Table | ingest | `slack/ingest/blobs.sqlite#cas_objects` |  | 0 rows | `00000000` |
+| Table | ingest | `slack/ingest/blobs.sqlite#refs` |  | 0 rows | `00000000` |
 | Store | ingest | `slack/ingest/entities.doltlite_db` | <size> |  | `00000000` |
 | Table | ingest | `slack/ingest/entities.doltlite_db#bookmarks` |  | 2 rows | `00000000` |
 | Table | ingest | `slack/ingest/entities.doltlite_db#bots` |  | 1 row | `00000000` |
