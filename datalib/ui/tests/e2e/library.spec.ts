@@ -18,6 +18,16 @@ const chipMenu = (page: Page) => page.locator(".chip-menu");
 const rowAt = (page: Page, level: number, name: string) =>
   page.locator(`vs-tree .monaco-list-row[aria-level="${level}"][aria-label="${name}"]`);
 
+// The whole Library is one card per window, so a link to it shows the
+// pinned one, as it was left. Each test starts from a layout of its own.
+test.beforeEach(async ({ page }) => {
+  const cleared = await page.request.put("/api/ui/state/layout", {
+    data: "null",
+    headers: { "content-type": "application/json" },
+  });
+  expect(cleared.status()).toBe(204);
+});
+
 async function openLibrary(page: Page) {
   await page.goto("/" + encodeURIComponent("libraryTreeView()"));
   await expect(treeRow(page, "slack")).toBeVisible();
@@ -226,7 +236,8 @@ test("a place's chip opens its own card", async ({ page }) => {
   await page.keyboard.press("Escape");
   await engineering.dblclick();
   await expect(page.locator('.ct-card[data-card-source^="nodeView("]')).toHaveCount(1);
-  await expect(page.locator(".ct-card-title").filter({ hasText: /^#engineering$/ })).toHaveCount(1);
+  // A card opened from the pinned Library is a tab of its own.
+  await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("#engineering");
 });
 
 /// The top is Datalib's areas and Home, Sources open the first time; a
@@ -396,4 +407,22 @@ test("Show in canonical location opens the tree down to where a thing lives", as
   await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("Library");
   await expect(located(2, "slack")).toBeVisible();
   await expect(libraryLabels).toHaveCount(before);
+});
+
+/// The whole Library is one card per window: picking it from the gallery,
+/// or following a link to it, shows the one already open rather than a
+/// second.
+test("opening the Library again shows the one already open", async ({ page }) => {
+  await page.goto("/");
+  const libraryTabs = page.locator(".ct-tab-label", { hasText: /^Library$/ });
+  await expect(libraryTabs).toHaveCount(1);
+  await page.locator(".ct-new").click();
+  await page.locator(".gv-row", { hasText: "Your library as a tree" }).click();
+  await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("Library");
+  await expect(libraryTabs).toHaveCount(1);
+  await expect(page.locator('.ct-card[data-card-source="galleryView()"]')).toHaveCount(0);
+
+  await page.goto("/" + encodeURIComponent("libraryTreeView()"));
+  await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("Library");
+  await expect(libraryTabs).toHaveCount(1);
 });

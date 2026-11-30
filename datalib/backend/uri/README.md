@@ -20,18 +20,30 @@ The chips that draw a name in the app are in
 | --- | --- | --- |
 | `datalib:doc/<page>` | a rendered page, by its uuid | the page's document card |
 | `datalib:doc/<page>#<section>` | a message or section of a page, by its `data-section-uuid` | the page, scrolled to the section |
-| `datalib:node/<uuid>` | a node of a source's tree, by its uuid in `nodes`: a channel, a label, a folder, a page; or a folder or a link a person keeps under *Home* (`datalib/backend/home/README.md`) | its node card: what is directly in it, led by its document when it is one. A folder or link of *Home*, and each node of the Library tree Datalib makes (*Manage*, *Contacts*, …, their uuids fixed in `ui/src/cards/libraryNodes.json`), opens as the Library rooted there |
+| `datalib:node/<uuid>` | a node of the Library tree, by its uuid: a node of a source's tree in `nodes` (a channel, a label, a folder, a page); a folder or a link a person keeps under *Home* (`datalib/backend/home/README.md`); a label a person gave contacts (`datalib_contacts::label_node_uuid`); an area of the tree Datalib makes (`library::Area`) | its node card: what is directly in it, led by its document when it is one. One the index does not hold opens as the Library rooted there |
 | `datalib:photo/<uuid>` | a photo or video, by its grid row's uuid | the card of whichever applet says it serves `photo` (`docs/dev/applets.md`) |
+| `datalib:group/<id>` | a `[[groups]]` entry of the config: a source, a comparison, an index | the source's card |
+| `datalib:step/<group>/<function>` | a `[[steps]]` entry | its source's card, at the step |
+| `datalib:applet/<id>` | an `[[applets]]` entry | its screen, where it has one |
 
-Every id is a uuid (`docs/dev/entity_ids.md`), so nothing in a name can
-climb out of a route. A `doc` name may carry the page's title as words
+The areas of the Library tree (*Sources*, *Applets*, *Home*, *Manage*
+and what *Manage* holds) are nodes like any other: `library::Area` mints
+each one's uuid from its key by the one rule
+(`docs/dev/entity_ids.md`), and the UI's copy,
+`ui/src/generated/libraryAreas.ts`, is written from it (`bazel run
+//datalib/backend/uri:library_areas.update`; a test fails when it
+drifts).
+
+Every id in a `doc`, `node` or `photo` name is a uuid
+(`docs/dev/entity_ids.md`), and a group's, a step's or an applet's is a
+config id, path segments of the portable filename characters with no
+`.` or `..`, so nothing in a name can climb out of a route. A `doc` name may carry the page's title as words
 before the uuid, `datalib:doc/Ten-Forward-<uuid>`, for a person reading
 it; a reader skips the words. A kind this build does not know is read as
 nothing, never guessed at.
 
-Five more kinds are written by the code that draws their chips, not
-here: `datalib:group/<id>`, `datalib:step/<group>/<function>`,
-`datalib:contact/<id>`, `datalib:contact_page/<page>` and
+Three more kinds are written by the code that draws their chips, not
+here: `datalib:contact/<id>`, `datalib:contact_page/<page>` and
 `datalib:handle/<kind>/<value>` (`docs/dev/chips.md`). Nothing outside
 the app opens those yet.
 

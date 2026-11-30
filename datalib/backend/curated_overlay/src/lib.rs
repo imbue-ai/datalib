@@ -433,34 +433,32 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                 .await
                 .expect("read the index's rows")
             };
-            let found = match datalib_home::Target::parse(target) {
-                None => None,
-                Some(datalib_home::Target::Group(id)) => source(id).await,
-                Some(datalib_home::Target::Step(id)) => {
+            let found = match datalib_uri::Name::parse(target) {
+                None | Some(datalib_uri::Name::Applet { .. }) => None,
+                Some(datalib_uri::Name::Group { id }) => source(id).await,
+                Some(datalib_uri::Name::Step { id }) => {
                     let group = id.split('/').next().unwrap_or_default().to_string();
                     source(group).await.map(|s| format!("{s}'s step {id}"))
                 }
-                Some(datalib_home::Target::Name(datalib_uri::Name::Photo { id })) => {
-                    datalib_sql::test_sql!(
-                        "SELECT source_id || ' ' || kind FROM grid_rows WHERE uuid = ?"
-                    )
-                    .query_scalar::<String>()
-                    .bind(&id)
-                    .fetch_optional(&pool)
-                    .await
-                    .expect("read the index's rows")
-                }
-                Some(datalib_home::Target::Name(
-                    datalib_uri::Name::Node { id } | datalib_uri::Name::Doc { page: id, .. },
-                )) => datalib_sql::test_sql!(
-                    "SELECT source_id || ' ' || kind || ' ' || coalesce(name, '') \
-                     FROM nodes WHERE uuid = ?"
+                Some(datalib_uri::Name::Photo { id }) => datalib_sql::test_sql!(
+                    "SELECT source_id || ' ' || kind FROM grid_rows WHERE uuid = ?"
                 )
                 .query_scalar::<String>()
                 .bind(&id)
                 .fetch_optional(&pool)
                 .await
-                .expect("read the index's nodes"),
+                .expect("read the index's rows"),
+                Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Doc { page: id, .. }) => {
+                    datalib_sql::test_sql!(
+                        "SELECT source_id || ' ' || kind || ' ' || coalesce(name, '') \
+                     FROM nodes WHERE uuid = ?"
+                    )
+                    .query_scalar::<String>()
+                    .bind(&id)
+                    .fetch_optional(&pool)
+                    .await
+                    .expect("read the index's nodes")
+                }
             };
             match found {
                 Some(what) => {

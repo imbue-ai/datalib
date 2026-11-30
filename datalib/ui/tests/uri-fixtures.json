@@ -125,5 +125,15 @@
   { "name": "a library named, not by its id", "link": "datalib:node/00000000-0000-8000-a000-000000000003?library=Default", "doc": null },
   { "name": "a library after the message", "link": "datalib:doc/00000000-0000-8000-a000-000000000001#0190a5e1-0000-7000-8000-00000000000c?library=9b1d0000-0000-4000-8000-0000000000aa", "doc": null },
   { "name": "a library and more", "link": "datalib:node/00000000-0000-8000-a000-000000000003?library=9b1d0000-0000-4000-8000-0000000000aa&x=1", "doc": null },
-  { "name": "an empty query", "link": "datalib:node/00000000-0000-8000-a000-000000000003?", "doc": null }
+  { "name": "an empty query", "link": "datalib:node/00000000-0000-8000-a000-000000000003?", "doc": null },
+  { "name": "a source", "link": "datalib:group/slack", "doc": null, "group": "slack" },
+  { "name": "a group whose id has a dot", "link": "datalib:group/tng.email", "doc": null, "group": "tng.email" },
+  { "name": "a group that climbs", "link": "datalib:group/../x", "doc": null },
+  { "name": "no group", "link": "datalib:group/", "doc": null },
+  { "name": "a step", "link": "datalib:step/slack/render_markdown", "doc": null, "step": "slack/render_markdown" },
+  { "name": "a step with no function", "link": "datalib:step/slack", "doc": null },
+  { "name": "a step that climbs", "link": "datalib:step/slack/..", "doc": null },
+  { "name": "an applet", "link": "datalib:applet/datalib_contacts", "doc": null, "applet": "datalib_contacts" },
+  { "name": "an applet with a slash", "link": "datalib:applet/a/b", "doc": null },
+  { "name": "a source in a library", "link": "datalib:group/slack?library=9b1d0000-0000-4000-8000-0000000000aa", "doc": null, "group": "slack", "library": "9b1d0000-0000-4000-8000-0000000000aa" }
 ]

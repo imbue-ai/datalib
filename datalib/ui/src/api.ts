@@ -481,8 +481,8 @@ export function fetchNode(uuid: string, signal?: AbortSignal): Promise<TreeNodeA
 /// (`applets/src/unified_grid_and_search_index/library.rs`). Hand-kept in
 /// step with it.
 export type LibraryChild = {
-  /// What to ask for to open it.
-  id: string;
+  /// The `datalib:` name it is called by: what to ask for to open it.
+  name: string;
   label: string;
   kind?: string;
   /// A word drawn after the label: how many contacts carry a label.
@@ -498,8 +498,6 @@ export type LibraryChild = {
   target?: string;
   /// A link whose target the library no longer has.
   gone?: boolean;
-  /// The `datalib:` name it is called by, where it has one.
-  name?: string;
 };
 
 /// What lies directly under one node of the Library tree, whatever kind

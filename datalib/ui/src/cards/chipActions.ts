@@ -23,7 +23,7 @@ import {
   revealSource,
   searchSource,
 } from "./cardSources";
-import { LOCATE_LABEL, askToLocate, nodeOfName } from "./library";
+import { LOCATE_LABEL, askToLocate, isTreeName } from "./library";
 import {
   chipLook,
   chipMenu,
@@ -308,7 +308,7 @@ function withLocate(entries: ChipEntry[]): ChipEntry[] {
 export function locatedName(ref: AnyChipRef): string | null {
   const uri =
     ref.kind === "entity" || ref.kind === "node" || ref.kind === "document" ? ref.uri : null;
-  return uri !== null && nodeOfName(uri) !== null ? uri : null;
+  return uri !== null && isTreeName(uri) ? uri : null;
 }
 
 /** The search a chip stands for when it is dragged into a search bar:

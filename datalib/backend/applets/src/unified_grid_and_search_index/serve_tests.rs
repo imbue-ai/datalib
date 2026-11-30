@@ -428,13 +428,15 @@ fn an_answer_says_how_many_rows_it_took() {
     child.kill().ok();
 }
 
-/// The Library tree read through one route, every kind of node: the top
-/// is Datalib's areas; Sources holds the config's sources in its order,
-/// each its steps and then its places; Applets holds Contacts and its
-/// labels; Manage holds the comparisons, the indexes and every applet. A
-/// node in no shape is refused.
+/// The Library tree read through its routes, every kind of node asked for
+/// and answered by its `datalib:` name: the top is the areas; Sources
+/// holds the config's sources in its order, each its steps and then its
+/// places; Applets holds Contacts, which holds the labels the contacts
+/// applet places; Manage holds the comparisons, the indexes and every
+/// applet. A route-only spelling an agent may still send is refused.
 #[test]
-fn the_library_tree_is_one_route_for_every_kind_of_node() {
+fn the_library_tree_is_read_by_name_for_every_kind_of_node() {
+    use datalib_uri::library::Area;
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
     std::fs::write(
@@ -506,48 +508,71 @@ command = "datalib-applet datalib_contacts"
             format!("/library/children?node={node}")
         };
         let (status, body) = get(port, &path, Some(SECRET));
-        assert_eq!(status, 200, "{body}");
+        assert_eq!(status, 200, "{node}: {body}");
         body["children"].as_array().unwrap().clone()
     };
-    let ids = |level: &[serde_json::Value]| -> Vec<String> {
+    let names = |level: &[serde_json::Value]| -> Vec<String> {
         level
             .iter()
-            .map(|c| c["id"].as_str().unwrap().to_string())
+            .map(|c| c["name"].as_str().unwrap().to_string())
             .collect()
     };
+    let area = |a: Area| a.name().write();
 
     let top = children("");
-    assert_eq!(ids(&top), ["sources:", "applets:", "home:", "manage:"]);
+    assert_eq!(
+        names(&top),
+        [
+            area(Area::Sources),
+            area(Area::Applets),
+            area(Area::Home),
+            area(Area::Manage)
+        ]
+    );
+    assert!(
+        top.iter().all(|c| c.get("id").is_none()),
+        "a child is its name"
+    );
     assert_eq!(top[2]["has_children"], false, "nothing under Home yet");
-    let sources = children("sources:");
-    assert_eq!(ids(&sources), ["source:tng_email", "source:slack"]);
+    let sources = children(&area(Area::Sources));
+    assert_eq!(
+        names(&sources),
+        ["datalib:group/tng_email", "datalib:group/slack"]
+    );
     assert_eq!(sources[0]["label"], "Starfleet mail");
     assert_eq!(sources[0]["mark"], "email");
     assert_eq!(sources[0]["has_children"], true);
 
-    let manage = children("manage:");
-    assert_eq!(manage.len(), 6);
-    assert_eq!(ids(&children("manage:comparisons")), ["source:slack-diff"]);
+    assert_eq!(children(&area(Area::Manage)).len(), 6);
     assert_eq!(
-        ids(&children("manage:indexes")),
-        ["source:unified_grid_and_search_index"],
+        names(&children(&area(Area::Comparisons))),
+        ["datalib:group/slack-diff"]
+    );
+    assert_eq!(
+        names(&children(&area(Area::Indexes))),
+        ["datalib:group/unified_grid_and_search_index"],
         "a group that only files applets is no index"
     );
     assert_eq!(
-        ids(&children("source:unified_grid_and_search_index")),
-        ["step:unified_grid_and_search_index"]
+        names(&children("datalib:group/unified_grid_and_search_index")),
+        ["datalib:step/unified_grid_and_search_index"]
     );
     assert_eq!(
-        ids(&children("manage:applets")),
+        names(&children(&area(Area::AllApplets))),
         [
-            "manage:applet:unified_grid_and_search_index",
-            "manage:applet:datalib_contacts"
+            "datalib:applet/unified_grid_and_search_index",
+            "datalib:applet/datalib_contacts"
         ]
     );
-    assert!(children("manage:config").is_empty());
+    assert!(children(&area(Area::Config)).is_empty());
 
-    let applets = children("applets:");
-    assert_eq!(ids(&applets), ["contacts:"], "the index serves no screen");
+    let applets = children(&area(Area::Applets));
+    assert_eq!(
+        names(&applets),
+        ["datalib:applet/datalib_contacts"],
+        "the index serves no screen"
+    );
+    assert_eq!(applets[0]["label"], "Contacts");
     assert_eq!(applets[0]["has_children"], false, "no contacts store yet");
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let store = datalib_contacts::Store::open(&datalib_contacts::store_path(root.path()))
@@ -564,25 +589,34 @@ command = "datalib-applet datalib_contacts"
             .unwrap();
         store.close().await;
     });
-    assert_eq!(children("applets:")[0]["has_children"], true);
-    let labels = children("contacts:");
-    assert_eq!(ids(&labels), ["contacts:label:Away team"]);
+    assert_eq!(children(&area(Area::Applets))[0]["has_children"], true);
+    let labels = children("datalib:applet/datalib_contacts");
+    let away = format!(
+        "datalib:node/{}",
+        datalib_contacts::label_node_uuid("Away team")
+    );
+    assert_eq!(names(&labels), [away.as_str()]);
+    assert_eq!(labels[0]["label"], "Away team");
     assert_eq!(labels[0]["description"], "1");
-    assert!(children("contacts:label:Away%20team").is_empty());
+    assert!(children(&away).is_empty());
 
     // A source's steps come first, then its top's places.
-    let email = children("source:tng_email");
+    let email = children("datalib:group/tng_email");
     assert_eq!(
-        ids(&email[..2]),
-        ["step:tng_email/ingest", "step:tng_email/render_markdown"]
+        names(&email[..2]),
+        [
+            "datalib:step/tng_email/ingest",
+            "datalib:step/tng_email/render_markdown"
+        ]
     );
-    assert!(children("step:tng_email/ingest").is_empty());
+    assert!(children("datalib:step/tng_email/ingest").is_empty());
 
-    // A source's top and a place hold what `/places` lists, by name.
+    // A source's top and a place hold what `/places` lists.
     let account = &email[2..];
     assert_eq!(account.len(), 1);
     assert_eq!(account[0]["kind"], "Email Account");
-    let account_id = account[0]["id"].as_str().unwrap();
+    let account_name = account[0]["name"].as_str().unwrap();
+    let account_id = account_name.strip_prefix("datalib:node/").unwrap();
     let (_, listed) = get(
         port,
         &format!("/places/{account_id}?limit=1000"),
@@ -592,17 +626,67 @@ command = "datalib-applet datalib_contacts"
         .as_array()
         .unwrap()
         .iter()
-        .map(|p| p["uuid"].as_str().unwrap().to_string())
+        .map(|p| format!("datalib:node/{}", p["uuid"].as_str().unwrap()))
         .collect();
-    let mailboxes = children(account_id);
-    let mut from_route = ids(&mailboxes);
+    let mailboxes = children(account_name);
+    let mut from_route = names(&mailboxes);
     from_places.sort();
     from_route.sort();
     assert_eq!(from_route, from_places);
     assert!(mailboxes.iter().any(|m| m["label"] == "Inbox"));
 
-    let (status, body) = get(port, "/library/children?node=../config.toml", Some(SECRET));
-    assert_eq!(status, 400, "{body}");
+    // Where each lives, by name.
+    let path = |node: &str| -> Vec<String> {
+        let (status, body) = get(port, &format!("/library/path?node={node}"), Some(SECRET));
+        assert_eq!(status, 200, "{node}: {body}");
+        serde_json::from_value(body["path"].clone()).unwrap()
+    };
+    assert_eq!(
+        path(&away),
+        [
+            area(Area::Applets),
+            "datalib:applet/datalib_contacts".to_string(),
+            away.clone()
+        ]
+    );
+    assert_eq!(
+        path("datalib:group/slack-diff"),
+        [
+            area(Area::Manage),
+            area(Area::Comparisons),
+            "datalib:group/slack-diff".to_string()
+        ]
+    );
+    assert_eq!(
+        path("datalib:applet/unified_grid_and_search_index"),
+        [
+            area(Area::Manage),
+            area(Area::AllApplets),
+            "datalib:applet/unified_grid_and_search_index".to_string()
+        ]
+    );
+    let (status, body) = get(port, &format!("/library/node?node={away}"), Some(SECRET));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["node"]["label"], "Away team");
+
+    // What an agent still sending a route-only spelling gets: a 400 that
+    // says how to name a node.
+    for old in [
+        "sources:",
+        "source:slack",
+        "contacts:label:Away%20team",
+        "../config.toml",
+    ] {
+        let (status, body) = get(port, &format!("/library/children?node={old}"), Some(SECRET));
+        assert_eq!(status, 400, "{old}: {body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("datalib:group/<id>"),
+            "{body}"
+        );
+    }
     child.kill().ok();
 }
 
@@ -614,6 +698,7 @@ command = "datalib-applet datalib_contacts"
 /// what is in it.
 #[test]
 fn home_holds_the_folders_and_links_a_person_makes() {
+    use datalib_uri::library::Area;
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
     std::fs::write(
@@ -639,15 +724,16 @@ type = "email"
             &format!("/library/children?node={node}"),
             Some(SECRET),
         );
-        assert_eq!(status, 200, "{body}");
+        assert_eq!(status, 200, "{node}: {body}");
         body["children"].as_array().unwrap().clone()
     };
-    let ids = |level: &[serde_json::Value]| -> Vec<String> {
+    let names = |level: &[serde_json::Value]| -> Vec<String> {
         level
             .iter()
-            .map(|c| c["id"].as_str().unwrap().to_string())
+            .map(|c| c["name"].as_str().unwrap().to_string())
             .collect()
     };
+    let n = |uuid: &str| format!("datalib:node/{uuid}");
     let made = |path: &str, body: serde_json::Value| -> String {
         let (status, answer) = post(port, path, &body.to_string());
         assert_eq!(status, 200, "{answer}");
@@ -657,15 +743,17 @@ type = "email"
         let (status, answer) = post(port, path, &body.to_string());
         assert_eq!(status, 400, "{answer}");
     };
+    let home_area = Area::Home.name().write();
+    let manage = Area::Manage.name().write();
 
-    assert!(children("home:").is_empty());
+    assert!(children(&home_area).is_empty());
     let away = made(
         "/library/folder",
         serde_json::json!({ "name": "Away missions" }),
     );
     assert!(datalib_home::store_path(root.path()).is_file());
-    let home = children("home:");
-    assert_eq!(ids(&home), [away.as_str()]);
+    let home = children(&home_area);
+    assert_eq!(names(&home), [n(&away)]);
     assert_eq!(home[0]["home"], true);
     assert_eq!(home[0]["has_children"], false);
 
@@ -673,8 +761,7 @@ type = "email"
     let account = top["places"][0]["uuid"].as_str().unwrap().to_string();
     let to_account = made(
         "/library/link",
-        serde_json::json!({ "parent": away, "target": format!("datalib:node/{account}"),
-                            "name": "Mail account" }),
+        serde_json::json!({ "parent": away, "target": n(&account), "name": "Mail account" }),
     );
     let to_source = made(
         "/library/link",
@@ -690,35 +777,37 @@ type = "email"
         "/library/folder",
         serde_json::json!({ "parent": away, "name": "ops" }),
     );
-    let level = children(&away);
+    let level = children(&n(&away));
     assert_eq!(
-        ids(&level),
-        [&ops, &to_gone, &to_account, &to_source].map(String::as_str)
+        names(&level),
+        [n(&ops), n(&to_gone), n(&to_account), n(&to_source)]
     );
     let gone: Vec<bool> = level.iter().map(|c| c["gone"] == true).collect();
     assert_eq!(gone, [false, true, false, false]);
     let opens: Vec<bool> = level.iter().map(|c| c["has_children"] == true).collect();
     assert_eq!(opens, [false, false, true, true]);
-    let inbox = children(&account)
+    let inbox = children(&n(&account))
         .into_iter()
         .find(|m| m["label"] == "Inbox")
         .expect("an Inbox");
     assert_eq!(inbox["has_children"], false);
     let to_inbox = made(
         "/library/link",
-        serde_json::json!({ "parent": ops, "target": format!("datalib:node/{}", inbox["id"].as_str().unwrap()),
-                            "name": "Inbox" }),
+        serde_json::json!({ "parent": ops, "target": inbox["name"], "name": "Inbox" }),
     );
     assert_eq!(
-        children(&ops)[0]["has_children"],
+        children(&n(&ops))[0]["has_children"],
         false,
         "a link opens only when what it names holds places"
     );
-    assert_eq!(ids(&children(&ops)), [to_inbox.as_str()]);
+    assert_eq!(names(&children(&n(&ops))), [n(&to_inbox)]);
     assert_eq!(level[1]["label"], "Holodeck");
-    assert_eq!(level[2]["target"], format!("datalib:node/{account}"));
+    assert_eq!(level[2]["target"], n(&account));
 
-    assert_eq!(ids(&children(&to_account)), ids(&children(&account)));
+    assert_eq!(
+        names(&children(&n(&to_account))),
+        names(&children(&n(&account)))
+    );
 
     // Where each lives: its canonical path, a link's being what it names'.
     let path = |node: &str| -> Vec<String> {
@@ -726,28 +815,38 @@ type = "email"
         assert_eq!(status, 200, "{node}: {body}");
         serde_json::from_value(body["path"].clone()).unwrap()
     };
-    assert_eq!(path("source:tng_email"), ["sources:", "source:tng_email"]);
-    assert_eq!(path(&account), ["sources:", "source:tng_email", &account]);
+    let sources = Area::Sources.name().write();
     assert_eq!(
-        path(&to_account),
-        path(&account),
+        path("datalib:group/tng_email"),
+        [sources.clone(), "datalib:group/tng_email".to_string()]
+    );
+    assert_eq!(
+        path(&n(&account)),
+        [sources, "datalib:group/tng_email".to_string(), n(&account)]
+    );
+    assert_eq!(
+        path(&n(&to_account)),
+        path(&n(&account)),
         "a link lives where it points"
     );
-    assert_eq!(path(&ops), ["home:", &away, &ops]);
-    let manage = super::library::Fixed::Manage.uuid();
-    assert_eq!(path(manage), ["manage:"]);
-    let (status, body) = get(port, &format!("/library/path?node={to_gone}"), Some(SECRET));
+    assert_eq!(path(&n(&ops)), [home_area.clone(), n(&away), n(&ops)]);
+    assert_eq!(path(&manage), std::slice::from_ref(&manage));
+    let (status, body) = get(
+        port,
+        &format!("/library/path?node={}", n(&to_gone)),
+        Some(SECRET),
+    );
     assert_eq!(status, 404, "a link to what is gone lives nowhere: {body}");
     assert_eq!(
-        ids(&children(&to_source)),
-        ids(&children("source:tng_email"))
+        names(&children(&n(&to_source))),
+        names(&children("datalib:group/tng_email"))
     );
     let to_link = made(
         "/library/link",
-        serde_json::json!({ "target": format!("datalib:node/{to_account}"), "name": "again" }),
+        serde_json::json!({ "target": n(&to_account), "name": "again" }),
     );
     assert!(
-        children(&to_link).is_empty(),
+        children(&n(&to_link)).is_empty(),
         "a link to a link opens onto nothing"
     );
 
@@ -781,8 +880,8 @@ type = "email"
         &serde_json::json!({ "uuid": ops, "parent": null }).to_string(),
     );
     assert_eq!(status, 200, "{body}");
-    let home = children("home:");
-    assert_eq!(ids(&home), [&away, &ops, &to_link].map(String::as_str));
+    let home = children(&home_area);
+    assert_eq!(names(&home), [n(&away), n(&ops), n(&to_link)]);
     assert_eq!(home[0]["label"], "Away team");
 
     let (status, body) = post(
@@ -792,56 +891,113 @@ type = "email"
     );
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["removed"], 4);
-    assert_eq!(
-        ids(&children("home:")),
-        [&ops, &to_link].map(String::as_str)
-    );
+    assert_eq!(names(&children(&home_area)), [n(&ops), n(&to_link)]);
     assert!(
-        !children(&account).is_empty(),
+        !children(&n(&account)).is_empty(),
         "removing a link leaves what it named"
     );
 
-    // One node itself, by whatever names it, with the `datalib:` name a
-    // link to it or a pin of it carries; a link to a node Datalib makes
-    // opens onto what that node holds.
+    // One node itself, by its name; a link to an area opens onto what the
+    // area holds.
     let one = |node: &str| -> (u16, serde_json::Value) {
         get(port, &format!("/library/node?node={node}"), Some(SECRET))
     };
-    let manage = super::library::Fixed::Manage.uuid();
-    let (status, body) = one(manage);
+    let (status, body) = one(&manage);
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["node"]["label"], "Manage");
-    assert_eq!(body["node"]["name"], format!("datalib:node/{manage}"));
-    assert_eq!(ids(&children(manage)), ids(&children("manage:")));
-    let (_, body) = one("source:tng_email");
+    assert_eq!(body["node"]["name"], manage);
+    let (_, body) = one("datalib:group/tng_email");
     assert_eq!(body["node"]["label"], "Starfleet mail");
-    assert_eq!(body["node"]["name"], "datalib:group/tng_email");
     assert_eq!(body["node"]["has_children"], true);
-    let (_, body) = one(&ops);
+    let (_, body) = one(&n(&ops));
     assert_eq!(body["node"]["home"], true);
     assert_eq!(body["node"]["label"], "ops");
-    let (_, body) = one(&account);
+    let (_, body) = one(&n(&account));
     assert_eq!(body["node"]["kind"], "Email Account");
-    assert_eq!(body["node"]["name"], format!("datalib:node/{account}"));
+    assert_eq!(body["node"]["name"], n(&account));
     let to_manage = made(
         "/library/link",
-        serde_json::json!({ "target": format!("datalib:node/{manage}"), "name": "Manage" }),
+        serde_json::json!({ "target": manage, "name": "Manage" }),
     );
     assert_eq!(
-        children("home:")
+        children(&home_area)
             .iter()
-            .find(|c| c["id"] == to_manage.as_str())
+            .find(|c| c["name"] == n(&to_manage))
             .unwrap()["has_children"],
         true
     );
-    assert_eq!(ids(&children(&to_manage)), ids(&children("manage:")));
+    assert_eq!(names(&children(&n(&to_manage))), names(&children(&manage)));
     for missing in [
-        "source:holodeck",
-        "00000000-0000-4000-8000-000000000000",
+        "datalib:group/holodeck",
+        "datalib:node/00000000-0000-4000-8000-000000000000",
         "",
     ] {
         let (status, body) = one(missing);
         assert_eq!(status, 404, "{missing}: {body}");
+    }
+    child.kill().ok();
+}
+
+/// A node with no name is called by the first line of its text wherever
+/// it is shown: `/library/node` labels it as a level of the tree would
+/// (`places::label`), so a pin of it is titled by its text, not its kind
+/// (the TNG corpus's untitled Notion discussion).
+#[test]
+fn a_node_with_no_name_is_called_by_its_text_alone_too() {
+    use sqlx::{ConnectOptions, Connection};
+    let root = tempfile::tempdir().unwrap();
+    datalib_search_fixture::copy_grid_index(root.path());
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[[groups]]\nid = \"notion\"\ntype = \"notion\"\n",
+    )
+    .unwrap();
+    let unnamed: Vec<(String, String, String)> =
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut grid = sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(datalib_runtime::layout::grid_index_db(root.path()))
+                .read_only(true)
+                .connect()
+                .await
+                .unwrap();
+            let rows = datalib_sql::test_sql!(
+                "SELECT n.uuid, n.kind, g.preview FROM nodes n JOIN grid_rows g ON g.uuid = n.uuid \
+                 WHERE n.source_id = 'notion' AND n.name IS NULL AND g.preview != ''"
+            )
+            .query_as()
+            .fetch_all(&mut grid)
+            .await
+            .unwrap();
+            grid.close().await.unwrap();
+            rows
+        });
+    assert!(
+        !unnamed.is_empty(),
+        "the TNG Notion corpus has a node with no name"
+    );
+    let mut child = applet()
+        .env(super::DATA_ROOT_ENV, root.path())
+        .current_dir(root.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start the applet");
+    let port = printed_port(&mut child);
+    for (uuid, kind, preview) in unnamed {
+        let (status, body) = get(
+            port,
+            &format!("/library/node?node=datalib:node/{uuid}"),
+            Some(SECRET),
+        );
+        assert_eq!(status, 200, "{body}");
+        let first = preview.trim().lines().next().unwrap().to_string();
+        assert_eq!(body["node"]["label"], first, "{kind} {uuid}");
+        assert_eq!(
+            body["node"]["label"].as_str(),
+            Some(
+                datalib_unified_grid_and_search_index::places::label(None, Some(&preview), &kind)
+                    .as_str()
+            )
+        );
     }
     child.kill().ok();
 }
