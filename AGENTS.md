@@ -1090,7 +1090,11 @@ keep the single string.
 **A stamp that belongs to the record stays as the source wrote it**
 (`grid_rows.created_at`, `emails.received_at`): the offset is information.
 Where such a column needs to sort it gets a derived UTC twin
-(`created_at_utc` + `created_offset`) rather than being rewritten. If you
+(`created_at_utc`) rather than being rewritten: the twin is what
+compares, and the stamp is what a reader shows, on the clock it was
+written on. No offset is split out of the stamp, since a `Z` would come
+out as `+00:00` (`grid_rows.md` §"`created_at`, `modified_at` and
+`touched_at`"). If you
 find yourself writing `strftime("%Y-%m-%dT%H:%M:%SZ")`, stop —
 `isoformat()` in Python, `to_rfc3339()` here.
 

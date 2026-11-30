@@ -252,8 +252,7 @@ pub fn rows_for_document(
         conversation_uuid: doc_uuid.clone(),
         parent_uuid: at.parent_uuid.clone(),
         sort_key: when
-            .and_then(datalib_time::split_record_stamp)
-            .map(|(utc, _)| utc)
+            .and_then(datalib_time::record_stamp_utc)
             .unwrap_or_default(),
         read_uuid: at.read_uuid.clone(),
         place_uuid: at.place_uuid.clone(),

@@ -35,7 +35,7 @@ is no codegen step. Each field carries:
 - `#[col(sql = "…")]` — the portable DDL type. Nullability is inferred
   from `Option<T>`.
 - `#[derived(name = "…", sql = "…")]` — a column computed at index time
-  (e.g. `created_at_utc` / `created_offset`, from `created_at`). Present
+  (e.g. `created_at_utc`, from `created_at`). Present
   in the DDL but absent from the struct.
 - a doc comment saying what the column *means*.
 
@@ -222,12 +222,31 @@ Post` and `LinkedIn Skills`.
 
 ### `created_at`, `modified_at` and `touched_at`
 
-All three are the record's own stamps, kept as the source wrote them,
-offset included; each gets a `_utc` twin and an offset column at index
-time. `touched_at_utc` is what the grid
-sorts on, newest first, and what `before:`/`after:` filter on; Touched
-is the one date column the grid shows by default (a calendar's Browse
-shows Created instead).
+All three are the record's own stamps, kept exactly as the source wrote
+them: with the offset of the clock they were written on
+(`2369-04-15T10:05:00+02:00`), or with `Z` where the source names no
+clock (AGENTS.md §"Timestamp convention"). Each has one twin, derived at
+index time:
+
+| column | holds | read for |
+|---|---|---|
+| `created_at` | the stamp as the source wrote it | showing the time |
+| `created_at_utc` | the same instant in UTC, at one width (`2369-04-15T08:05:00.000000Z`) | sorting and comparing |
+
+`modified_at` and `touched_at` are the same pair. Text order of a `_utc`
+column is time order across every source, so sorting, `before:` and
+`after:` read it. Showing a time reads the stamp itself: the viewer's "as
+written" clock (`ui/src/config/timeView.ts`) shows it on the clock it was
+written on, and a `Z` stamp on the reader's own clock. The `Z` that ends
+every `_utc` value says only that the column is in UTC.
+
+No offset is kept apart from the stamp. Split out, a `Z` stamp's offset
+would read `+00:00`, a clock that really was UTC, and lose that the clock
+is unknown.
+
+`touched_at_utc` is what the grid sorts on, newest first, and what
+`before:`/`after:` filter on; Touched is the one date column the grid
+shows by default (a calendar's Browse shows Created instead).
 
 - **A document row:** `created_at` is the earliest moment in the
   document and `modified_at` the latest. Through `chat-common` that is

@@ -105,9 +105,8 @@ mod tests {
         // The load-time-derived columns are present in the DDL /
         // COLUMNS metadata even though they are absent from the struct.
         assert!(cols.contains(&"created_at_utc"));
-        assert!(cols.contains(&"created_offset"));
         assert!(cols.contains(&"modified_at_utc"));
-        assert!(cols.contains(&"modified_offset"));
+        assert!(!cols.contains(&"created_offset"));
         assert!(cols.contains(&"is_document"));
     }
 
