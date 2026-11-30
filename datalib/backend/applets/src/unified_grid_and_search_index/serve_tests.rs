@@ -471,8 +471,9 @@ command = "datalib-step run render_markdown lightroom"
 
 /// The Library tree read through its routes, every kind of node asked for
 /// and answered by its `datalib:` name: the top is the areas; Sources
-/// holds the config's sources in its order, each its steps and then its
-/// places; Applets holds Contacts, which holds the labels the contacts
+/// holds each source's data in the config's order, opening on its
+/// places; Manage › Sources holds the sources' groups, each opening on
+/// its steps; Applets holds Contacts, which holds the labels the contacts
 /// applet places; Manage holds the comparisons, the indexes and every
 /// applet. A route-only spelling an agent may still send is refused.
 #[test]
@@ -564,7 +565,7 @@ command = "datalib-applet datalib_contacts"
     assert_eq!(
         names(&top),
         [
-            area(Area::Sources),
+            area(Area::Data),
             area(Area::Applets),
             area(Area::Home),
             area(Area::Manage)
@@ -575,16 +576,27 @@ command = "datalib-applet datalib_contacts"
         "a child is its name"
     );
     assert_eq!(top[2]["has_children"], false, "nothing under Home yet");
-    let sources = children(&area(Area::Sources));
-    assert_eq!(
-        names(&sources),
-        ["datalib:group/tng_email", "datalib:group/slack"]
-    );
+    let data = |id: &str| {
+        format!(
+            "datalib:node/{}",
+            datalib_uri::library::source_data_uuid(id)
+        )
+    };
+    let sources = children(&area(Area::Data));
+    assert_eq!(names(&sources), [data("tng_email"), data("slack")]);
     assert_eq!(sources[0]["label"], "Starfleet mail");
     assert_eq!(sources[0]["mark"], "email");
+    assert_eq!(sources[0]["source"], "tng_email");
     assert_eq!(sources[0]["has_children"], true);
 
     assert_eq!(children(&area(Area::Manage)).len(), 6);
+    let groups = children(&area(Area::SourcesTable));
+    assert_eq!(
+        names(&groups),
+        ["datalib:group/tng_email", "datalib:group/slack"]
+    );
+    assert!(groups.iter().all(|g| g["has_children"] == true));
+    assert!(groups.iter().all(|g| g.get("source").is_none()));
     assert_eq!(
         names(&children(&area(Area::Comparisons))),
         ["datalib:group/slack-diff"]
@@ -641,10 +653,9 @@ command = "datalib-applet datalib_contacts"
     assert_eq!(labels[0]["description"], "1");
     assert!(children(&away).is_empty());
 
-    // A source's steps come first, then its top's places.
-    let email = children("datalib:group/tng_email");
+    // A source's group holds its steps and nothing else.
     assert_eq!(
-        names(&email[..2]),
+        names(&children("datalib:group/tng_email")),
         [
             "datalib:step/tng_email/ingest",
             "datalib:step/tng_email/render_markdown"
@@ -652,8 +663,8 @@ command = "datalib-applet datalib_contacts"
     );
     assert!(children("datalib:step/tng_email/ingest").is_empty());
 
-    // A source's top holds its account, and the account its labels.
-    let account = &email[2..];
+    // A source's data holds its account, and the account its labels.
+    let account = children(&data("tng_email"));
     assert_eq!(account.len(), 1);
     assert_eq!(account[0]["kind"], "Email Account");
     let account_name = account[0]["name"].as_str().unwrap();
@@ -678,6 +689,40 @@ command = "datalib-applet datalib_contacts"
             away.clone()
         ]
     );
+    assert_eq!(
+        path("datalib:group/tng_email"),
+        [
+            area(Area::Manage),
+            area(Area::SourcesTable),
+            "datalib:group/tng_email".to_string()
+        ]
+    );
+    assert_eq!(
+        path("datalib:step/tng_email/ingest"),
+        [
+            area(Area::Manage),
+            area(Area::SourcesTable),
+            "datalib:group/tng_email".to_string(),
+            "datalib:step/tng_email/ingest".to_string()
+        ]
+    );
+    assert_eq!(
+        path(account_name),
+        [
+            area(Area::Data),
+            data("tng_email"),
+            account_name.to_string()
+        ]
+    );
+    let (status, body) = get(
+        port,
+        &format!("/library/node?node={}", data("tng_email")),
+        Some(SECRET),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["node"]["label"], "Starfleet mail");
+    assert_eq!(body["node"]["source"], "tng_email");
+    assert_eq!(body["node"]["has_children"], true);
     assert_eq!(
         path("datalib:group/slack-diff"),
         [
@@ -890,7 +935,11 @@ type = "email"
     assert_eq!(home[0]["home"], true);
     assert_eq!(home[0]["has_children"], false);
 
-    let account = children("datalib:group/tng_email")[0]["name"]
+    let email_data = format!(
+        "datalib:node/{}",
+        datalib_uri::library::source_data_uuid("tng_email")
+    );
+    let account = children(&email_data)[0]["name"]
         .as_str()
         .and_then(|n| n.strip_prefix("datalib:node/"))
         .unwrap()
@@ -901,7 +950,7 @@ type = "email"
     );
     let to_source = made(
         "/library/link",
-        serde_json::json!({ "parent": away, "target": "datalib:group/tng_email",
+        serde_json::json!({ "parent": away, "target": email_data,
                             "name": "Starfleet mail" }),
     );
     let to_gone = made(
@@ -939,6 +988,18 @@ type = "email"
     assert_eq!(names(&children(&n(&ops))), [n(&to_inbox)]);
     assert_eq!(level[1]["label"], "Holodeck");
     assert_eq!(level[2]["target"], n(&account));
+    assert_eq!(
+        level[3]["source"], "tng_email",
+        "a link to a source's data names the source"
+    );
+    assert!(level[2].get("source").is_none());
+    let (status, body) = get(
+        port,
+        &format!("/library/node?node={}", n(&to_source)),
+        Some(SECRET),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["node"]["source"], "tng_email");
 
     assert_eq!(
         names(&children(&n(&to_account))),
@@ -951,14 +1012,11 @@ type = "email"
         assert_eq!(status, 200, "{node}: {body}");
         serde_json::from_value(body["path"].clone()).unwrap()
     };
-    let sources = Area::Sources.name().write();
-    assert_eq!(
-        path("datalib:group/tng_email"),
-        [sources.clone(), "datalib:group/tng_email".to_string()]
-    );
+    let sources = Area::Data.name().write();
+    assert_eq!(path(&email_data), [sources.clone(), email_data.clone()]);
     assert_eq!(
         path(&n(&account)),
-        [sources, "datalib:group/tng_email".to_string(), n(&account)]
+        [sources, email_data.clone(), n(&account)]
     );
     assert_eq!(
         path(&n(&to_account)),
@@ -975,7 +1033,7 @@ type = "email"
     assert_eq!(status, 404, "a link to what is gone lives nowhere: {body}");
     assert_eq!(
         names(&children(&n(&to_source))),
-        names(&children("datalib:group/tng_email"))
+        names(&children(&email_data))
     );
     let to_link = made(
         "/library/link",
@@ -1044,7 +1102,7 @@ type = "email"
     assert_eq!(body["node"]["name"], manage);
     let (_, body) = one("datalib:group/tng_email");
     assert_eq!(body["node"]["label"], "Starfleet mail");
-    assert_eq!(body["node"]["has_children"], true);
+    assert_eq!(body["node"]["has_children"], false, "a group with no steps");
     let (_, body) = one(&n(&ops));
     assert_eq!(body["node"]["home"], true);
     assert_eq!(body["node"]["label"], "ops");

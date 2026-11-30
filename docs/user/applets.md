@@ -142,46 +142,54 @@ Three routes read the Library tree, and each takes a node by its
 
 A node is named one of these ways:
 
-- `datalib:node/<uuid>`: an area of the tree Datalib makes (*Sources*,
+- `datalib:node/<uuid>`: an area of the tree Datalib makes (*Data*,
   *Applets*, *Home*, *Manage*, and *Manage*'s *Sources* table,
   *Comparisons*, *Indexes*, *Applets*, *Packages* and *config.toml*),
   whose uuids are minted from their names
-  (`datalib_uri::library::Area`); a place of a source; a folder or a link
-  of *Home*; a label you gave contacts;
-- `datalib:group/<id>`: a source, a comparison or an index;
-- `datalib:step/<id>`: one of its steps;
+  (`datalib_uri::library::Area`); a source's data, whose uuid is minted
+  from the source's id (`datalib_uri::library::source_data_uuid`); a
+  place of a source; a folder or a link of *Home*; a label you gave
+  contacts;
+- `datalib:group/<id>`: a source's group, which is its config and its
+  state; a comparison; or an index;
+- `datalib:step/<id>`: one of a group's steps;
 - `datalib:applet/<id>`: an applet;
 - `datalib:doc/<page>`: a document, read as its page's node.
 
 No `node` asks for the top. What each level holds:
 
-- the top: *Sources*, *Applets*, *Home* (yours) and *Manage*, always in
+- the top: *Data*, *Applets*, *Home* (yours) and *Manage*, always in
   that order;
-- *Sources*: each source the config declares, in its order;
-- a source: its steps, in the config's order, then the places at its
-  top ([below](#places)), in the source's order
-  and then by name; a place: the places in it, the same way;
+- *Data*: each source's data, in the config's order;
+- a source's data: the places at the source's top ([below](#places)),
+  in the source's order and then by name; a place: the places in it,
+  the same way;
+- a group: its steps, in the config's order; a comparison or an index,
+  then the places at its top;
 - *Applets*: the applets you open that the config runs, *Contacts* and
   *Time series*; *Contacts* holds the labels you gave contacts, by name,
   which the contacts applet places there;
-- *Manage*: the *Sources* table, *Comparisons* (each comparison of two of
+- *Manage*: *Sources* (each source's group, in the config's order; the
+  app shows the Sources table when it is picked), *Comparisons* (each comparison of two of
   a source's commits, a `diff` group), *Indexes* (each group with no type
   that runs a step, such as the grid and search index), *Applets* (every
   applet the config runs), *Packages* and *config.toml*;
 - *Home*: the folders and links directly under it, folders first, then
   links, each by name; a folder, what is in it, the same way;
 - a link: what lies under what it names, as if it were there: a
-  source's steps and places, a place's places. A link to a link holds
-  nothing.
+  source's places, a group's steps, a place's places. A link to a link
+  holds nothing.
 
 Every other node holds nothing: a step, a contact label, an applet with
-no nodes, and *Manage*'s *Sources* table, *Packages* and *config.toml*.
+no nodes, and *Manage*'s *Packages* and *config.toml*.
 A label's contacts are the contacts app's to list.
 
 Each child has its `name`, its `label` and `has_children`; a place also
 its `kind` and, when it is a document, its `doc`; a contact label its
 `kind` (`Contact label`) and its `description`, how many contacts carry
-it; a group its `mark`; a folder or a link of *Home* `"home": true`, and
+it; a group its `mark`; a source's data its `mark` and its `source`, the
+source's id, which a link to it carries too; a folder or a link of
+*Home* `"home": true`, and
 a link its `target`, and `"gone": true` once the library no longer has
 what it names. A node with no name of its own (an untitled Notion
 discussion) is labelled by the first line of its text, alike in a level
@@ -191,9 +199,10 @@ table names it.
 
 Everything lives in one place in the tree, its **canonical location**,
 however many links point at it. `GET /library/path?node=` answers it
-as `path`, the names to open from the top down to the node: a source
-under *Sources* (a comparison or an index under *Manage*), a step under
-its source, a place under each place above it, an applet under
+as `path`, the names to open from the top down to the node: a source's
+data under *Data*, its group under *Manage* › *Sources* (a comparison
+or an index under *Manage*), a step under its group, a place under each
+place above it and the source's data, an applet under
 *Applets* (or *Manage* › *Applets* for one you do not open), a contact
 label under *Contacts*, a folder of *Home* under *Home* and the folders
 above it. A link of *Home* answers where what it names lives, as
@@ -238,9 +247,9 @@ A **place** is what you browse or filter by: an account, a label, a
 channel, a folder, a page with pages in it, never a thread or a message.
 Places sit in places: a channel in its workspace, a label in its account.
 `GET /library/children?node=datalib:node/<uuid>` lists the places
-directly in one, and `node=datalib:group/<id>` those at a source's top
-(after its steps), which are in no other: a library's tree, a level at a
-time ([above](#the-library-tree)). What else is directly in a place, its
+directly in one, and the `node` of a source's data those at the source's
+top, which are in no other: a library's tree, a level at a time
+([above](#the-library-tree)). What else is directly in a place, its
 threads and its documents, is a search: `at:<uuid>` in [the query
 language](searching.md#keys), with `is:document` for a row a document.
 A level is read whole, in the source's order and then by name; a place

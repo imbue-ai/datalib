@@ -68,6 +68,7 @@ fn line(c: &Child) -> String {
         (_, true, Some(_)) => "link".to_string(),
         (_, true, None) => "folder".to_string(),
         (Some(k), _, _) => k.clone(),
+        (None, _, _) if c.source.is_some() => "data".to_string(),
         (None, _, _) => match Name::parse(&c.name) {
             Some(Name::Group { .. }) => "group",
             Some(Name::Step { .. }) => "step",
@@ -93,8 +94,8 @@ fn line(c: &Child) -> String {
 }
 
 /// The uuid of a place of a source's tree; `None` for anything else the
-/// tree draws (an area, a group, a step, an applet, a contact label, a
-/// folder or link of *Home*).
+/// tree draws (an area, a source's data, a group, a step, an applet, a
+/// contact label, a folder or link of *Home*).
 fn place_uuid(c: &Child) -> Option<String> {
     let is_place = c.kind.as_deref().is_some_and(|k| k != CONTACT_LABEL_KIND) && !c.home;
     match Name::parse(&c.name)? {

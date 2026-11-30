@@ -2,11 +2,8 @@
 source: datalib/backend/curated_overlay/tests/tng.rs
 expression: tree
 ---
-Sources  [area]
-  claude-api  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+Data  [area]
+  claude-api  [data]
     Stellar Cartography  [Project] · document
     Bridge Operations  [Project] · document
       - Klingon Diplomatic Greeting Drafting  (Chat)
@@ -16,19 +13,13 @@ Sources  [area]
     Poisoned: a message with an unreadable stamp  [Chat] · document
     Warp Field Recalibration  [Chat] · document
     Holodeck Malfunction Report  [Chat] · document
-  chatgpt-api  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  chatgpt-api  [data]
     Sonnet on a Cat Named Spot  [Chat] · document
     Polynomial Fit for Sensor Calibration  [Chat] · document
     I have been reviewing the Daystrom Institute archives on subspace harmonic stabilization, and I'm increasingly convinced that our current dilithium recrystallization approach is a dead end for sustained warp 9+ travel. The original Cochrane equations assume a near-uniform subspace medium, but the Romulan border surveys from stardate 41153 onward show clear evidence of localized subspace shear that the standard recrystallization lattice cannot absorb without micro-fractures propagating along the c-axis. I've been sketching out an alternative: a layered dilithium/trilithium composite with an active feedback loop driven by the warp coil sensor array, similar in spirit to the adaptive optics work the Vulcan Science Academy published last year. The catch is that trilithium is wildly unstable above 1.8K, so we'd need a containment field two orders of magnitude tighter than anything currently flying. Before I take this to Geordi, I want a sanity check from someone who isn't on the engineering team. Does any of this have legs, or am I chasing a phantom?  [Chat] · document
     Holodeck Cave on Risa  [Chat] · document
     Risa Survey Briefing  [Chat] · document
-  slack  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  slack  [data]
     USS Enterprise NCC-1701-D  [Slack Workspace]
       #bridge  [Slack Channel]
         - #bridge  (Slack Thread)
@@ -43,41 +34,26 @@ Sources  [area]
           - @William T. Riker  (Slack Thread)
         @William T. Riker, Worf  [Slack DM]
           - @William T. Riker, Worf  (Slack Thread)
-  github  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  github  [data]
     enterprise-d/replicator-firmware  [GitHub repository]
       - Add holodeck safety interlock for live phaser fire  (GitHub PR)
       - Recalibrate replicator templates for Earl Grey, hot  (GitHub PR)
-  gitlab  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  gitlab  [data]
     enterprise-d/holodeck  [GitLab project]
       - Add Earl Grey, hot to replicator menu  (GitLab MR)
       - Holodeck safety interlock regression test  (GitLab MR)
-  notion  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  notion  [data]
     Bridge Operations Handbook  [Notion Page] · document
       - Bridge Operations Handbook  (Notion Comment Thread)
       Incident Log: Stardate 47988.1  [Notion Page] · document
       Shift Roster  [Notion Page] · document
-  beeper  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  beeper  [data]
     Mr. Data  [Signal Chat] · document
     William T. Riker  [Google Chat Chat] · document
     #bridge  [Slack Chat] · document
     Dr. Beverly Crusher  [Signal Chat] · document
     Bridge crew  [Signal Chat] · document
-  tng_contacts  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  tng_contacts  [data]
     Borg  [Address book]
       - Hugh  (Contact)
       - Locutus of Borg  (Contact)
@@ -95,25 +71,16 @@ Sources  [area]
       - Marie Picard  (Contact)
       - Robert Picard  (Contact)
       - Sonya Gomez  (Contact)
-  signal  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  signal  [data]
     Will Riker  [Signal Chat] · document
     Bridge Crew  [Signal Chat] · document
-  whatsapp  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  whatsapp  [data]
     Bridge Crew  [WhatsApp Chat] · document
     William Riker  [WhatsApp Chat] · document
     Data  [WhatsApp Chat] · document
     WhatsApp user …0108  [WhatsApp Chat] · document
     Worf  [WhatsApp Chat] · document
-  tng_email  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  tng_email  [data]
     picard@enterprise.starfleet  [Email Account]
       - Bridge status display  (Email Thread)
       - Captain's Log — Stardate 80124.1  (Email Thread)
@@ -138,10 +105,7 @@ Sources  [area]
       Sent  [Email Label]
         - Captain's Log — Stardate 80124.1  (Email Thread)
         - Mission Briefing — Sector 001  (Email Thread)
-  google-takeout  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  google-takeout  [data]
     Away missions  [My Maps Map] · document
     Away team favourites  [Google Maps List] · document
     Shore leave  [Google Maps List] · document
@@ -161,30 +125,17 @@ Sources  [area]
     Group Conversation  [Google Voice Conversation] · document
     Lieutenant Worf, Son of Mogh, Chief of Security  [Google Voice Conversation] · document
     Reginald E Barclay  [Google Voice Conversation] · document
-  linkedin  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  linkedin  [data]
     Jean-Luc Picard, William Riker  [LinkedIn Chat] · document
     Post: Thrilled to share: the Enterprise has completed its survey of the Mintaka syste…  [LinkedIn Post] · document
     Comment: Captain, I must respectfully disagree: the odds are 1 in 4.7 trillion, not "ast…  [LinkedIn Post] · document
-  sms-backup-restore  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  sms-backup-restore  [data]
     Jean-Luc Picard  [SMS Conversation] · document
     Worf  [SMS Conversation] · document
     Deanna Troi  [SMS Conversation] · document
     Geordi La Forge  [SMS Conversation] · document
-  yolink  [group]
-    ingest  [step]
-    render_markdown  [step]
-    render_time_series  [step]
-    embed  [step]
-  tng_pdfs  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  yolink  [data]
+  tng_pdfs  [data]
     archive  [Folder]
       - Captain's Log  (PDF Document)
       2364  [Folder]
@@ -194,20 +145,9 @@ Sources  [area]
       - Hull Integrity Survey  (PDF Document)
       - warp_core_manual.pdf  (PDF Document)
     holodeck  [Folder]
-  garmin  [group]
-    ingest  [step]
-    render_markdown  [step]
-    render_time_series  [step]
-    embed  [step]
-  ship-air  [group]
-    ingest  [step]
-    render_markdown  [step]
-    render_time_series  [step]
-    embed  [step]
-  facebook  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  garmin  [data]
+  ship-air  [data]
+  facebook  [data]
     Tea, Earl Grey, hot. ☕ Evening in Ten Forward with the senior staff.  [Facebook Post] · document
     Two views of the bridge before alpha shift.  [Facebook Post] · document
     Comments  [Facebook Comments] · document
@@ -227,27 +167,18 @@ Sources  [area]
     Facebook user · 1000000005  [Facebook Conversation] · document
     Lwaxana Troi  [Facebook Conversation] · document
     Deanna Troi  [Facebook Conversation] · document
-  claude-code  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  claude-code  [data]
     enterprise  [Claude Code Project]
       - Deflector dish drift  (Claude Code Session)
       - Scan the emitter logs since stardate 41153.7 for phase drift events. — subagent of Deflector dish drift  (Claude Code Session)
       - Why does the replicator return cold Earl Grey? Screenshot attached.  (Claude Code Session)
-  codex  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  codex  [data]
     enterprise  [Codex Project]
       - Audit the warp core containment logs and tell me what you find.  (Codex Thread)
       - Data — sub-agent of The deflector dish drifts 0.3 degrees every hour. Find out why and fix it.  (Codex Thread)
       - The deflector dish drifts 0.3 degrees every hour. Find out why and fix it.  (Codex Thread)
       - Why does the replicator return cold Earl Grey? Screenshot attached.  (Codex Thread)
-  tng_calendar  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  tng_calendar  [data]
     Bridge  [Calendar]
       - Senior staff briefing — Borg incursion  (Changed Occurrence)
       - Starfleet Academy guest lecture: first contact protocols  (Changed Occurrence)
@@ -259,10 +190,7 @@ Sources  [area]
       - Dilithium shipment arrives  (Event)
       - Data's activation day  (Recurring Event)
       - Warp core maintenance  (Recurring Event)
-  google-drive  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  google-drive  [data]
     Enterprise-D Engineering  [Shared drive]
       Engineering  [Folder]
         Warp core  [Folder]
@@ -275,10 +203,7 @@ Sources  [area]
           - Captain's log, stardate 41153.7  (Google Doc)
       Ready room  [Folder]
         - Captain's log, stardate 41153.7  (Google Doc)
-  discord  [group]
-    ingest  [step]
-    render_markdown  [step]
-    embed  [step]
+  discord  [data]
     Starfleet Academy  [Discord Server]
       #bridge  [Discord Channel]
         - #bridge  (Discord Chat)
@@ -332,6 +257,105 @@ Home  [area]
   Senior staff (Datalib)  [link] → datalib:node/00000000-0000-823f-aca2-41b422502b24
 Manage  [area]
   Sources  [area]
+    claude-api  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    chatgpt-api  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    slack  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    github  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    gitlab  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    notion  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    beeper  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    tng_contacts  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    signal  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    whatsapp  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    tng_email  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    google-takeout  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    linkedin  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    sms-backup-restore  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    yolink  [group]
+      ingest  [step]
+      render_markdown  [step]
+      render_time_series  [step]
+      embed  [step]
+    tng_pdfs  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    garmin  [group]
+      ingest  [step]
+      render_markdown  [step]
+      render_time_series  [step]
+      embed  [step]
+    ship-air  [group]
+      ingest  [step]
+      render_markdown  [step]
+      render_time_series  [step]
+      embed  [step]
+    facebook  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    claude-code  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    codex  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    tng_calendar  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    google-drive  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    discord  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
   Comparisons  [area]
     tng_contacts-diff  [group]
       render_markdown  [step]

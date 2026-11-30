@@ -257,6 +257,24 @@ let treeReady: Promise<void> = new Promise(() => {});
 /// followed to what it names): opens each node on its path from the top,
 /// selects it and shows it beside the tree. A thing outside this tree's
 /// root is shown by the whole Library.
+/// Opens the tree down `steps`, names below its root, and answers the last
+/// node: null for no steps, undefined when one is not where it should be.
+async function openDown(steps: string[], name: string): Promise<TreeNode | null | undefined> {
+  // A row's id is the names from the tree's top down to it.
+  let id = rootNode?.id ?? null;
+  let last: TreeNode | null = null;
+  for (const step of steps) {
+    if (last) await tree?.expand(last);
+    id = id === null ? step : `${id}>${step}`;
+    last = loaded.get(id) ?? null;
+    if (!last) {
+      pushToast(`Could not open the tree down to ${name}: ${step} is not where it should be`);
+      return undefined;
+    }
+  }
+  return last;
+}
+
 async function locate(name: string) {
   if (!isTreeName(name) || !tree) return;
   let where: LibraryPath;
@@ -272,18 +290,15 @@ async function locate(name: string) {
     return;
   }
   await treeReady;
-  // A row's id is the names from the tree's top down to it.
-  let id = rootNode?.id ?? null;
-  let last: TreeNode | null = null;
-  for (const step of where.path.slice(from + 1)) {
-    if (last) await tree.expand(last);
-    id = id === null ? step : `${id}>${step}`;
-    last = loaded.get(id) ?? null;
-    if (!last) {
-      pushToast(`Could not open the tree down to ${name}: ${step} is not where it should be`);
-      return;
-    }
-  }
+  // A refresh replaces the nodes the tree holds, and `expand` does nothing
+  // with one it no longer holds, so the walk takes its turn among them.
+  const opening = reading.then(() => openDown(where.path.slice(from + 1), name));
+  reading = opening.then(
+    () => undefined,
+    () => undefined,
+  );
+  const last = await opening;
+  if (last === undefined || !tree) return;
   if (last) tree.select(last);
   const at = last ?? rootNode;
   if (!at) return;

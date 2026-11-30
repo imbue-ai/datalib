@@ -50,6 +50,10 @@ const source = treeNode(
   child({ name: "datalib:group/slack", label: "Slack", mark: "slack", has_children: true }),
 );
 const step = treeNode(child({ name: "datalib:step/slack/ingest", label: "ingest" }));
+const DATA = "00000000-0000-851f-b743-bfa4866ba425";
+const data = treeNode(
+  child({ name: node(DATA), label: "Slack", mark: "slack", source: "slack", has_children: true }),
+);
 const manage = treeNode(child({ name: LIBRARY_AREAS.manage, label: "Manage", has_children: true }));
 const home = treeNode(child({ name: HOME, label: "Home", has_children: true }));
 const folder = treeNode(child({ name: node(FOLDER), label: "Away missions", home: true }), home);
@@ -114,6 +118,16 @@ describe("treeChip", () => {
     }
   });
 
+  /** A source's data is its group's chip, so it shows the group's status
+   *  and menu; a link to it is too. */
+  it("draws a source's data as its group", () => {
+    const group = { kind: "group", uri: "datalib:group/slack", shown: "Slack" };
+    expect(treeChip(data)).toEqual({ ...group, mark: "slack" });
+    const toData = { ...link, target: node(DATA), label: "Slack", source: "slack" };
+    expect(treeChip(toData)).toEqual({ ...group, mark: null });
+    expect(treeChip({ ...toData, gone: true })).toBeNull();
+  });
+
   /** A link draws the chip of what it names; a gone one draws as text. */
   it("draws a link as what it names", () => {
     expect(treeChip(link)).toMatchObject({ kind: "node", id: PLACE, name: "#bridge" });
@@ -138,8 +152,14 @@ describe("what a node shows beside the tree", () => {
     expect(parseCardSource(opens(page) ?? "").args[0]).toMatchObject({ doc: PLACE });
   });
 
-  it("opens a group as its source card, and a step at its section of the Sync tab", () => {
-    expect(opens(source)).toBe(sourceSource({ group: "slack" }));
+  /** A source's data shows its card on its documents; its group, which
+   *  is its config and state, the same card on the Sync tab. */
+  it("opens a source's data on its documents, its group and a step on the Sync tab", () => {
+    expect(opens(data)).toBe(sourceSource({ group: "slack" }));
+    expect(opens({ ...link, target: node(DATA), source: "slack" })).toBe(
+      sourceSource({ group: "slack" }),
+    );
+    expect(opens(source)).toBe(sourceSource({ group: "slack", tab: "sync" }));
     expect(opens(step)).toBe(sourceSource({ group: "slack", step: "slack/ingest", tab: "sync" }));
   });
 

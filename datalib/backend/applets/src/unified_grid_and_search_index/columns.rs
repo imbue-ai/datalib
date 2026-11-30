@@ -552,6 +552,17 @@ impl Sources {
             .filter(move |id| id.split('/').next() == Some(group))
     }
 
+    /// Whether `id` is a source, as `source_ids` counts one.
+    pub fn is_source(&self, id: &str) -> bool {
+        self.source_ids().any(|s| s == id)
+    }
+
+    /// The source whose data node under *Data* is `uuid`.
+    pub fn source_of_data(&self, uuid: &str) -> Option<&str> {
+        self.source_ids()
+            .find(|id| datalib_uri::library::source_data_uuid(id) == uuid)
+    }
+
     /// Whether the config has a `[[groups]]` entry `id`.
     pub fn has_group(&self, id: &str) -> bool {
         self.order.iter().any(|g| g == id)

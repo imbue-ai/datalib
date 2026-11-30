@@ -453,6 +453,9 @@ export type LibraryChild = {
   doc?: string;
   /// A source's mark, by its icon name.
   mark?: string;
+  /// The source whose data this node is, or a link names: drawn as that
+  /// source's group, which lives under Manage › Sources.
+  source?: string;
   /// A folder or a link a person keeps under Home.
   home?: boolean;
   /// What a link names, a `datalib:` name.
