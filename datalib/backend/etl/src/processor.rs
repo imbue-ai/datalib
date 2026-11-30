@@ -2,6 +2,7 @@
 //! source's download step takes. The render side's counterpart is
 //! `datalib_etl_render::processor`.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -68,6 +69,9 @@ pub struct RunCtx<'a> {
     /// Per-source "what changed" counters, which the ingest driver also
     /// installs as the ambient scope (`download_metrics::scope`).
     metrics: Arc<DownloadMetrics>,
+    /// The ids of the files a person asked this source to fetch despite
+    /// its size limit ([`RunCtx::with_files_asked_for`]).
+    files_asked_for: Arc<HashSet<String>>,
 }
 
 impl<'a> RunCtx<'a> {
@@ -87,7 +91,20 @@ impl<'a> RunCtx<'a> {
             progress,
             control,
             metrics,
+            files_asked_for: Arc::default(),
         }
+    }
+
+    /// The files a person asked for, by the id the source's download
+    /// names each file by: the `record` rows `datalib-http` wrote for this
+    /// source (`datalib_core::asked_for`).
+    pub fn with_files_asked_for(mut self, files: HashSet<String>) -> Self {
+        self.files_asked_for = Arc::new(files);
+        self
+    }
+
+    pub fn files_asked_for(&self) -> Arc<HashSet<String>> {
+        self.files_asked_for.clone()
     }
 
     /// How often this run seals partial output.

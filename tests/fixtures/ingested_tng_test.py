@@ -1068,7 +1068,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         `linked` is every `/data/<step>/blob/<hash>` address the markdown
         points at, `missing` the subset whose step's blob store does not
         hold that hash, and `placeholders` every attachment that rendered
-        as "(not yet fetched)" instead of a link.
+        as a `file-missing` placeholder instead of a link.
 
         WhatsApp is the source where a broken attachment is invisible
         from the outside: ingest registers the bytes in the CAS whether
@@ -1088,7 +1088,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         ):
             body = self._spelled("whatsapp", md)
             placeholders += [
-                line.strip() for line in body.splitlines() if "not yet fetched" in line
+                line.strip()
+                for line in body.splitlines()
+                if 'class="file-missing"' in line
             ]
             for step, digest in re.findall(
                 r"\(/data/([^/)]+/[^/)]+)/blob/([0-9a-f]{64})\)", body
