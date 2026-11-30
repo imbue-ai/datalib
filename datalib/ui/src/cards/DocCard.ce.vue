@@ -49,7 +49,7 @@ import {
   outlinkOf,
   type DocumentAction,
 } from "./documentMenu";
-import { problemLabel, severityWord } from "./problems";
+import { problemLabel, severityWord, shownProblems } from "./problems";
 import { ensureFrontend } from "./frontendRegistry";
 import { photoCardSource } from "./photos";
 import { parsePhoto } from "@/uri";
@@ -181,9 +181,15 @@ const error = ref<string | null>(null);
 // ── The problems banner: what render could not fully do to this
 // document, above the body, errors first. A line about a record that
 // survived as a section jumps to it; a dropped record has no section,
-// and its line says so instead.
+// and its line says so instead. Past the first few lines the rest are
+// folded away until opened, so a long list leaves the body its room.
 const problems = computed<DocProblem[]>(() => chat.value?.problems ?? []);
 const problemErrors = computed<string[]>(() => chat.value?.errors ?? []);
+const problemsOpen = ref(false);
+const problemLines = computed(() =>
+  shownProblems(problemErrors.value, problems.value, problemsOpen.value),
+);
+const problemsFoldable = computed(() => problemsOpen.value || problemLines.value.hidden > 0);
 /// The section a banner line was clicked for: overrides the card's own
 /// target so the body scrolls and highlights in place rather than
 /// opening a second card.
@@ -192,6 +198,7 @@ watch(
   () => props.markdownUuid,
   () => {
     jumpTo.value = null;
+    problemsOpen.value = false;
   },
 );
 
@@ -641,12 +648,12 @@ watch(
       <p v-else-if="error" class="error">error: {{ error }}</p>
       <template v-else-if="chat">
         <ul v-if="problems.length || problemErrors.length" class="problems">
-          <li v-for="e in problemErrors" :key="e" class="problem problem-error">
+          <li v-for="e in problemLines.errors" :key="e" class="problem problem-error">
             <span class="problem-severity">error</span>
             <span class="problem-text">{{ e }}</span>
           </li>
           <li
-            v-for="p in problems"
+            v-for="p in problemLines.problems"
             :key="p.problem_uuid"
             :class="['problem', `problem-${p.severity}`, { 'problem-muted': p.muted }]"
             :data-problem-uuid="p.problem_uuid"
@@ -667,6 +674,16 @@ watch(
             <span v-if="p.muted" class="problem-muted-tag" title="Muted: it counts toward nothing"
               >muted</span
             >
+          </li>
+          <li v-if="problemsFoldable" class="problem problem-fold">
+            <button
+              type="button"
+              class="problem-fold-button"
+              :aria-expanded="problemsOpen"
+              @click="problemsOpen = !problemsOpen"
+            >
+              {{ problemsOpen ? "Show fewer" : `Show ${problemLines.hidden} more` }}
+            </button>
           </li>
         </ul>
         <div
@@ -914,6 +931,19 @@ watch(
   flex: 0 0 auto;
   font-size: 0.7rem;
   color: var(--datalib-muted);
+}
+.problem-fold-button {
+  font: inherit;
+  font-size: 0.75rem;
+  padding: 0;
+  color: var(--datalib-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.problem-fold-button:hover {
+  color: inherit;
 }
 .problem-jump {
   color: inherit;
