@@ -829,7 +829,8 @@ besides components:
   document's chip anywhere, shows the thing where it lives (a link's,
   what it names): it opens `libraryTreeView({ reveal })`, the whole
   Library, which `sameCard` makes one card per window, so the tab
-  already open shows it; that card opens each node on the path
+  already open shows it (as it is for a pick from the new-card gallery
+  and a link to it: `ContainersView.vue::openAlready`); that card opens each node on the path
   `GET /library/path` answers and selects the last. A Library card not
   drawn yet takes the ask when it mounts (`library.ts::takeLocateAsk`).
   Inside the Library the same entry shows it in that tree, or in the

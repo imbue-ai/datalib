@@ -784,7 +784,10 @@ async fn group_level<'a>(
 }
 
 /// The labels your contacts carry, read from the contacts store without
-/// being its writer; `None` on a library with no contacts store.
+/// being its writer; `None` on a library with no contacts store. The
+/// contacts applet places them, but no applet can ask another, so this
+/// one reads its store, as `datalib-http` reads the mutes: fine while we
+/// own both (docs/dev/plans/library_tree.md, step 7's cleanup).
 async fn label_counts(root: &Path) -> anyhow::Result<Option<Vec<LabelCount>>> {
     let Some(reader) = datalib_contacts::read::ContactsReader::open(root).await? else {
         return Ok(None);

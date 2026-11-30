@@ -566,9 +566,13 @@ Each step is one PR and is useful alone.
    generated for the UI (no build had released the step-6 uuids, so
    none was kept). A label a person gave contacts is a node,
    `datalib:node/<uuid>` minted from the label by the contacts crate,
-   placed under the contacts applet's node; the grid applet still reads
-   the labels from the contacts store, and how an applet places its own
-   nodes without that is still to decide. The tree's rows are ided by
+   placed under the contacts applet's node. The grid applet reads the
+   labels from the contacts store itself, read-only, as `datalib-http`
+   reads the mutes: decided 2026-11-30 that this is fine while we own
+   both applets. The question comes back when an applet we do not own (a
+   package's) wants to place nodes: then either the UI asks each node's
+   owner for its children, or `datalib-http` asks the applets for the
+   tree. The tree's rows are ided by
    the names from its top down to them, as a file's path is. A node
    with no name is labelled by one function wherever it is shown.
 

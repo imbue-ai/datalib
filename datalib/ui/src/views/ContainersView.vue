@@ -211,10 +211,27 @@ function routeNode(): TreeNode | null {
   return { ...makeBox(newCardId(), "columns", nodes), fromLink: true };
 }
 
+/// The one card a link opens, when it opens one card.
+function soleSource(node: TreeNode): string | null {
+  const only = node.kind === "box" && node.children.length === 1 ? node.children[0] : null;
+  return only?.kind === "card" ? only.source : null;
+}
+
+/// The card of `tree` that `source` would be, when it is a card one per
+/// window (`sameCard`: a source's card, the whole Library) and another
+/// than `except` already shows it.
+function openAlready(tree: TreeNode, source: string, except: string | null = null) {
+  const wanted = sameCard(source);
+  if (!wanted.anywhere) return undefined;
+  return cards(tree).find((c) => c.id !== except && sameCard(c.source).key === wanted.key);
+}
+
 function openRoute() {
   const node = routeNode();
   if (!node) return;
-  update(addChild(root.value, root.value.id, node));
+  const sole = soleSource(node);
+  if (sole !== null && openAlready(root.value, sole)) showCard(sole);
+  else update(addChild(root.value, root.value.id, node));
   void router.replace("/");
 }
 watch(
@@ -263,10 +280,15 @@ async function start() {
   let tree = kept
     ? withPins(kept, pins.slice(pinsGiven(stored)))
     : makeBox(newCardId(), "tabs", pins);
-  if (fromUrl) tree = addChild(tree, tree.id, fromUrl) as BoxNode;
+  // A link to a card one per window shows the one there, once the cards
+  // are drawn.
+  const sole = fromUrl ? soleSource(fromUrl) : null;
+  const shownAlready = sole !== null && openAlready(tree, sole) !== undefined;
+  if (fromUrl && !shownAlready) tree = addChild(tree, tree.id, fromUrl) as BoxNode;
   // The outermost container is tabs and never solidified, whatever was stored.
   root.value = withATab({ ...tree, layout: "tabs", solidified: false, pinsGiven: pins.length });
   ready.value = true;
+  if (shownAlready && sole !== null) showCard(sole);
   if (fromUrl) void router.replace("/");
   for (const ask of askedBeforeReady.splice(0)) ask();
 }
@@ -333,7 +355,16 @@ function ctxFor(card: CardNode): CardCtx {
         return nodes.map((n) => n.id);
       },
       hrefFor: (...sources) => chainHref(sources),
-      setSource: (source) => update(setCard(root.value, cardId, { source, state: "" })),
+      // A card one per window that another tab already shows is shown
+      // there, and this one (the gallery a person picked it from) goes.
+      setSource: (source) => {
+        if (!openAlready(root.value, source, cardId)) {
+          update(setCard(root.value, cardId, { source, state: "" }));
+          return;
+        }
+        close(cardId);
+        showCard(source);
+      },
       becomeComposite: (name) => {
         const template = composite(name);
         if (template) update(resetTo(root.value, cardId, template, newCardId));
