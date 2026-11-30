@@ -259,3 +259,9 @@ for path, name in [
 a.link("datalib:group/tng_email", "tng_email", parent=away)
 ten_forward = a.place("Sources", "slack", "USS Enterprise NCC-1701-D", "#ten-forward")
 a.link(ten_forward, "#ten-forward")
+# An applet and a contact label under Home: links the tree resolves outside
+# the index, the applet from the config and the label from the contacts
+# store.
+a.link("datalib:applet/datalib_contacts", "Contacts")
+senior_label = a.place("Applets", "Contacts", "Senior staff (Datalib)")
+a.link(senior_label, "Senior staff (Datalib)")
