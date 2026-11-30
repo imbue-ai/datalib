@@ -1099,7 +1099,9 @@ what we fetch (a model pin, a release asset, a package pin, a Docker
 digest, Bazel's and pip's hashes). Two keys still hash with SHA-256 because
 a uuid is minted from them: an mbox label's `mailbox_id`, and the
 `sha8` in the SMS Backup & Restore and Google Voice message ids.
-Changing either moves every id minted from it.
+Changing either moves every id minted from it. The remote media CAS
+(`system/remote_media/<sha256>`) is SHA-256 too; it is due to be
+replaced by the email source's own blob store rather than migrated.
 
 ## Auth (web API)
 
