@@ -158,8 +158,8 @@ handles into one contact of their own; the
 <span class="time-range"><time datetime="2026-09-18T19:00:00-07:00" …>…</time> – <time datetime="2026-09-18T22:00:00-07:00" …>…</time></span>
 ```
 
-- An **instant** is RFC 3339 with an explicit offset, to the second.
-  `+00:00` is a clock that really read UTC; `Z` means the clock is
+- An **instant** is RFC 3339 to the second, ending in an offset or in
+  `Z`. `+00:00` is a clock that really read UTC; `Z` means the clock is
   unknown (below).
 - A **day** is `YYYY-MM-DD`: the same day wherever it is read, so never
   convert it to an instant.
@@ -186,19 +186,18 @@ nearest thing to its sender's clock that the source has:
 **`Z` says the clock is unknown.** In RFC 9557, which updated RFC
 3339, `Z` means "the instant in UTC is known, the local offset is not",
 and `+00:00` means the time really was on UTC's clock. (RFC 3339 spelled
-the first `-00:00`; read that the same way.) A message's time is written
-with `Z` when its source records only an instant: a Slack message (an
+the first `-00:00`; read that the same way.) A time is written with `Z`
+when its source records only an instant: a Slack message (an
 author's profile names where they are now, not where they were when
 they wrote it), a Discord message (its id holds the instant), a phone
 backup's milliseconds (SMS, iMessage, Signal), a
 service stamping its own UTC (a Drive, Todoist, Notion, GitHub or
-GitLab comment). Show such a
-time on your reader's own clock rather than as UTC; Datalib's viewer
-does that under "as written". Any parser reads it as the same instant.
-
-Other stamps in a page (an event's time, a page's "Last changed") are
-written with an explicit offset, so a service's `Z` there still comes
-out as `+00:00`.
+GitLab comment). That holds for every `<time>` on a page, not only a
+message's: a calendar event's "Added" and "Last changed", a Todoist
+task's "completed", a post's "Edited", a sensor's first and last
+reading. Show such a time on your reader's own clock rather than as
+UTC; Datalib's viewer does that under "as written". Any parser reads it
+as the same instant.
 
 A message with no time at all reads `<span class="msg-ts">(no timestamp)</span>`
 rather than a made-up one.

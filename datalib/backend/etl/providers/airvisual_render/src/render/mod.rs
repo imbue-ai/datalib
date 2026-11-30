@@ -24,4 +24,5 @@ pub mod units;
 /// v8: a reading is at its real time, not the device's local clock read as
 ///     UTC.
 /// v9: a device's box is a part of the page (`PAGE_PART`), drawn flat.
-pub const RENDER_VERSION: u32 = 9;
+/// v10: a reading's time, which names no clock, is written `Z`.
+pub const RENDER_VERSION: u32 = 10;

@@ -22,4 +22,5 @@ pub mod units;
 /// its kind. Every uuid moved.
 /// v9: every stamp on a page is a `<time>`.
 /// v10: a device's box is a part of the page (`PAGE_PART`), drawn flat.
-pub const RENDER_VERSION: u32 = 10;
+/// v11: a reading's time, which names no clock, is written `Z`.
+pub const RENDER_VERSION: u32 = 11;

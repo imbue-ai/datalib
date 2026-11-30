@@ -22,4 +22,5 @@ pub mod render;
 ///     and every row carries its backpointer. Every uuid moved.
 /// v8: every stamp on a page is a `<time>`.
 /// v9: each box is a part of the page (`PAGE_PART`), drawn flat.
-pub const RENDER_VERSION: u32 = 9;
+/// v10: a weigh-in's time, which names no clock, is written `Z`.
+pub const RENDER_VERSION: u32 = 10;
