@@ -359,7 +359,10 @@ shown node's. An area, an entry under *Manage*, *Contacts*, a label, an
 applet and a folder of *Home* are their words. The tree's `menu`
 event and the title's `contextmenu` show `ChipMenu`, with *Home*'s own
 entries after a chip's (`library.ts::homeMenu`), and a double-click
-on a chip opens its card. `ChipMenu` listens for Escape on the window
+on a chip opens its card. A source's, a step's, a node's and a
+document's chip menu has *Show in canonical location* after its first
+entry, everywhere: the Library shows the thing where it lives
+(`chipActions.ts::withLocate`, `docs/dev/cards.md`). `ChipMenu` listens for Escape on the window
 in the capture phase, since the tree takes the key for itself.
 
 ## In the search field

@@ -405,6 +405,23 @@ async fn a_node_is_read_by_its_uuid() {
     assert_eq!(repo.node("nowhere").await.expect("read nowhere"), None);
 }
 
+/// A node's canonical path: the node, then each node above it to the top
+/// of its source, saying which are places. A thread is no place; its
+/// channel and workspace are.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nodes_ancestors_are_read_up_to_its_source() {
+    let library = seeded().await;
+    let up = library
+        .repo
+        .ancestors("t1")
+        .await
+        .expect("read t1's ancestors");
+    let read: Vec<(&str, bool)> = up.iter().map(|a| (a.uuid.as_str(), a.is_place)).collect();
+    assert_eq!(read, [("t1", false), ("bridge", true), ("ws", true)]);
+    assert!(up.iter().all(|a| a.source_id == SOURCE));
+    assert!(library.repo.ancestors("nowhere").await.unwrap().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn every_read_of_the_tree_is_served_by_its_index() {
     let library = seeded().await;

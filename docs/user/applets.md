@@ -93,6 +93,7 @@ has the parameters.
 | `GET /sources_with_places` | the sources that hold places, by id |
 | `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
 | `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
+| `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "doc"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
 | `POST /library/folder`, `/link`, `/rename`, `/move`, `/remove` | change *Home*, your folders and the links in them ([below](#home)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
@@ -177,7 +178,17 @@ with a `datalib:` name has it as `name`: `datalib:group/<id>`,
 `datalib:step/<id>`, or `datalib:node/<uuid>` for a place, a folder or
 link of *Home*, and each node Datalib makes. Those last have uuids of
 their own, fixed in `ui/src/cards/libraryNodes.json`, and `node` takes
-that uuid as it takes the node's spelling (`manage:`). A step's
+that uuid as it takes the node's spelling (`manage:`).
+
+Everything lives in one place in the tree, its **canonical location**,
+however many links point at it. `GET /library/path?node=` answers it
+as `path`, the ids to open from the top down to the node: a source
+under `sources:` (a comparison or an index under `manage:`), a step
+under its source, a place under each place above it, a folder of
+*Home* under `home:` and the folders above it. A link of *Home* answers
+where what it names lives, as `realpath` follows a symlink, and a link
+to a link lives nowhere. A thread or a page that is no place answers
+the path of the nearest place above it, and itself as `doc`. A step's
 `label` is the function its id ends in (`render_markdown`); the app
 draws it as its chip, named as the Sources table names it. A `node` in
 any other shape is refused with a 400.

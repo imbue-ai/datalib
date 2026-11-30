@@ -87,7 +87,32 @@ export function historySource(opts: HistoryViewOpts): string {
 /// a tab already there").
 export function sameCard(source: string): { key: string; anywhere: boolean } {
   const card = sourceCardOpts(source);
-  return card ? { key: `source:${card.group}`, anywhere: true } : { key: source, anywhere: false };
+  if (card) return { key: `source:${card.group}`, anywhere: true };
+  // The whole Library is one card too; `reveal` only says what to show.
+  if (wholeLibrary(source)) return { key: "library", anywhere: true };
+  return { key: source, anywhere: false };
+}
+
+/// Whether `source` is the whole Library, not one rooted at a node.
+function wholeLibrary(source: string): boolean {
+  try {
+    const call = parseCardSource(source);
+    const opts = call.args[0] as Partial<LibraryOpts> | undefined;
+    return call.name === "libraryTreeView" && opts?.root === undefined;
+  } catch {
+    return false;
+  }
+}
+
+/// The node a whole-Library source asks to show, by its `datalib:` name.
+export function libraryReveal(source: string): string | null {
+  try {
+    const call = parseCardSource(source);
+    const opts = call.args[0] as Partial<LibraryOpts> | undefined;
+    return call.name === "libraryTreeView" && typeof opts?.reveal === "string" ? opts.reveal : null;
+  } catch {
+    return null;
+  }
 }
 
 export type PersonViewOpts = {
@@ -154,8 +179,14 @@ export function librarySource(opts?: LibraryOpts): string {
 
 /// A Library card rooted at one node: `root` is its `datalib:` name, a
 /// source's (`datalib:group/<id>`) or a node's (`datalib:node/<uuid>`);
-/// `name` is what the card is called.
-export type LibraryOpts = { root: string; name?: string };
+/// `name` is what the card is called. `reveal`, on the whole Library, is
+/// a node to show where it lives (its canonical location), by its name.
+export type LibraryOpts = { root?: string; name?: string; reveal?: string };
+
+/// The whole Library, showing `name` where it lives.
+export function revealSource(name: string): string {
+  return librarySource({ reveal: name });
+}
 
 /// The source of a document's card, at `section` when it is one of its
 /// messages.

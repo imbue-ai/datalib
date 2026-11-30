@@ -69,6 +69,10 @@ pub trait IndexRepo: Send + Sync {
     /// The node `uuid` names, `None` when the index holds none.
     async fn node(&self, uuid: &str) -> Result<Option<crate::places::Node>, RepoError>;
 
+    /// The node `uuid` names and every node above it, its own first;
+    /// empty when the index holds none.
+    async fn ancestors(&self, uuid: &str) -> Result<Vec<crate::places::Ancestor>, RepoError>;
+
     /// Every row `query`'s structured terms match, in the group `within`
     /// names (all of them, for an empty path), as uuids in `sort`'s order,
     /// or newest first with none. Its free text is the search index's; nothing here
