@@ -4,9 +4,10 @@
 is built (#2119), and so are order-of-work steps 1 (§1, status on
 every chip), 2 (every group chip's menu is its Sources row's), 3 (one
 route answers every level of the tree), 4 (§2's areas, a source's
-steps and the Manage area, but for the Sources pin) and 5 (§3's
-folders and links under *Home*, kept simpler than §3 first said; what
-was left is under step 5); §4 is not. What the screens do now was
+steps and the Manage area) and 5 (§3's folders and links under
+*Home*, kept simpler than §3 first said; what was left is under step
+5), and 6 (§4, pinning any node, with the Sources pin moved to
+*Manage*). What the screens do now was
 seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections
@@ -524,7 +525,20 @@ Each step is one PR and is useful alone.
      soon as each has a `datalib:` name the store's `Target` reads.
    - **`docs/dev/plans/datalib_uris.md`'s §"One name for a node"** is
      not in its Claude Doc yet.
-6. **Pin a node** (§4): `libraryTreeView` takes a `root`.
+6. **Pin a node** (§4): `libraryTreeView` takes a `root`. Built: `root`
+   is any node's `datalib:` name, a source's or a node's; each node
+   Datalib makes has a fixed uuid, in `ui/src/cards/libraryNodes.json`,
+   which the route reads too, so *Manage* and *Contacts* are named
+   `datalib:node/<uuid>` like any other, can be linked from *Home*, and
+   open from a `/name/node/` address. The route answers each node's
+   `name` and, at `GET /library/node`, a node itself. *Pin to sidebar*
+   is on the tree's menu; the default pins are the Dashboard, Search,
+   *Manage* (whose own card is now the Sources table, which "Open
+   Sources" shows), *Contacts* and the whole Library. Pins count by
+   position (`pinsGiven`), so a layout that already had the Sources and
+   Contacts cards pinned keeps them and is given the Library; a new one
+   gets *Manage* and *Contacts* as Library nodes. Not done: *Reveal
+   original*.
 7. **Later**: a folder as a search scope (`in:Work` searches every
    source a link in it names); folders Datalib makes from a saved
    search (§"Questions").

@@ -24,6 +24,12 @@ the sandboxed way to try it, with a demo library already loaded.
 
 ## The mental model
 
+Two ideas you already know organize all of it: everything has a
+`datalib:` link, as a web page has an address, and everything has a
+place in one tree, the Library, whose folders hold links the way a
+file system's directories hold symlinks ([`AGENTS.md`](../AGENTS.md)
+§"Names and places").
+
 Everything lives under one **data root** directory. A sync is a DAG of
 steps run by `datalib-pipeline`: per source (a `[[groups]]` entry) a
 `<group>/ingest` step (bring the raw data in) and a

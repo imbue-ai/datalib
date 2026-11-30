@@ -21,6 +21,14 @@
 //! The rest hold nothing: a step, a label, an applet, and the Manage
 //! entries a pane shows (`manage:sources`, `manage:packages`,
 //! `manage:config`).
+//!
+//! Every node with a `datalib:` name answers it as `name`: a group's and
+//! a step's, a place's and a folder's or link's of *Home*
+//! (`datalib:node/<uuid>`), and each node Datalib makes, whose uuid is
+//! fixed in `ui/src/cards/libraryNodes.json`. That uuid is also how the
+//! route is asked for one. `GET /library/node?node=` answers one node
+//! itself, as its parent's level lists it: what a Library card rooted
+//! there is called, and shows.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -42,10 +50,15 @@ const GROUP: &str = "source:";
 const STEP: &str = "step:";
 const APPLET: &str = "applet:";
 const MANAGED_APPLET: &str = "manage:applet:";
+/// How a group's and a step's `datalib:` names begin (docs/dev/chips.md).
+const GROUP_NAME: &str = "datalib:group/";
+const STEP_NAME: &str = "datalib:step/";
 const CONTACTS_APPLET: &str = "datalib_contacts";
 
 /// A node Datalib makes that stands for no row of the config or the
-/// index: an area of the top, an entry under Manage, and Contacts.
+/// index: an area of the top, an entry under Manage, and Contacts. Each
+/// has a uuid of its own, fixed in `libraryNodes.json`, which the UI
+/// reads too, so that it has a `datalib:node/` name like any other node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString, IntoStaticStr, VariantArray)]
 pub enum Fixed {
     #[strum(serialize = "sources:")]
@@ -91,18 +104,38 @@ impl Fixed {
         }
     }
 
+    /// Its fixed uuid.
+    pub fn uuid(self) -> &'static str {
+        FIXED_UUIDS
+            .get(self.as_str())
+            .unwrap_or_else(|| panic!("libraryNodes.json has no uuid for {:?}", self.as_str()))
+    }
+
+    /// The node Datalib makes whose uuid is `uuid`.
+    pub fn by_uuid(uuid: &str) -> Option<Self> {
+        Fixed::VARIANTS.iter().copied().find(|f| f.uuid() == uuid)
+    }
+
     fn child(self, has_children: bool) -> Child {
         Child {
             id: self.as_str().to_string(),
             label: self.label().to_string(),
-            kind: None,
-            description: None,
             has_children,
-            doc: None,
-            mark: None,
+            name: Some(node_name(self.uuid())),
             ..Default::default()
         }
     }
+}
+
+/// Each node Datalib makes, by its spelling, to its uuid: one file the UI
+/// reads as well (`ui/src/cards/libraryNodes.json`).
+static FIXED_UUIDS: std::sync::LazyLock<HashMap<String, String>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../ui/src/cards/libraryNodes.json"))
+        .expect("libraryNodes.json is a map of spellings to uuids")
+});
+
+fn node_name(uuid: &str) -> String {
+    datalib_uri::Name::node(uuid).write()
 }
 
 /// A node of the tree, as its `node` spells it.
@@ -142,7 +175,12 @@ impl Node {
             .or_else(|| named(GROUP, Node::Group))
             .or_else(|| named(STEP, Node::Step))
             .or_else(|| named(APPLET, Node::Applet))
-            .unwrap_or_else(|| datalib_uuid_text::is_dashed(s).then(|| Node::Place(s.to_string())))
+            .unwrap_or_else(|| {
+                if let Some(fixed) = Fixed::by_uuid(s) {
+                    return Some(Node::Fixed(fixed));
+                }
+                datalib_uuid_text::is_dashed(s).then(|| Node::Place(s.to_string()))
+            })
     }
 }
 
@@ -173,6 +211,10 @@ pub struct Child {
     /// A link whose target the library no longer has.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
+    /// The `datalib:` name it is called by, where it has one: what a
+    /// link to it names and a pin of it opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// A group as a level lists it: its id, the name the config gives it,
@@ -222,6 +264,7 @@ pub fn home_level(entries: &[Entry], found: impl Fn(&str) -> Found) -> Vec<Child
                 home: true,
                 target: e.target.clone(),
                 gone: found == Some(Found::Gone),
+                name: Some(node_name(&e.uuid)),
                 ..Default::default()
             }
         })
@@ -234,7 +277,9 @@ pub fn home_level(entries: &[Entry], found: impl Fn(&str) -> Found) -> Vec<Child
 pub fn target_node(t: &Target) -> Option<Node> {
     match t {
         Target::Group(id) => Some(Node::Group(id.clone())),
-        Target::Name(datalib_uri::Name::Node { id }) => Some(Node::Place(id.clone())),
+        Target::Name(datalib_uri::Name::Node { id }) => {
+            Node::parse(Some(id)).filter(|n| matches!(n, Node::Place(_) | Node::Fixed(_)))
+        }
         Target::Step(_) | Target::Name(_) => None,
     }
 }
@@ -264,6 +309,7 @@ pub fn groups(entries: &[GroupEntry]) -> Vec<Child> {
             has_children: g.has_children,
             doc: None,
             mark: g.mark.clone(),
+            name: Some(format!("{GROUP_NAME}{}", g.id)),
             ..Default::default()
         })
         .collect()
@@ -276,11 +322,7 @@ pub fn steps<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<Child> {
     ids.map(|id| Child {
         id: format!("{STEP}{id}"),
         label: id.rsplit('/').next().unwrap_or(id).to_string(),
-        kind: None,
-        description: None,
-        has_children: false,
-        doc: None,
-        mark: None,
+        name: Some(format!("{STEP_NAME}{id}")),
         ..Default::default()
     })
     .collect()
@@ -303,19 +345,17 @@ pub fn screens(running: &HashSet<&str>, labels: usize) -> Vec<Child> {
         .iter()
         .filter(|(id, _, _)| running.contains(id))
         .map(|&(id, fixed, name)| {
-            let (node, has_children) = match fixed {
-                Some(fixed) => (fixed.as_str().to_string(), labels > 0),
-                None => (format!("{APPLET}{id}"), false),
-            };
-            Child {
-                id: node,
-                label: name.to_string(),
-                kind: None,
-                description: None,
-                has_children,
-                doc: None,
-                mark: None,
-                ..Default::default()
+            let label = name.to_string();
+            match fixed {
+                Some(fixed) => Child {
+                    label,
+                    ..fixed.child(labels > 0)
+                },
+                None => Child {
+                    id: format!("{APPLET}{id}"),
+                    label,
+                    ..Default::default()
+                },
             }
         })
         .collect()
@@ -363,6 +403,7 @@ pub fn places(level: Vec<Place>) -> Vec<Child> {
         .map(|p| {
             let child = Child {
                 label: place_label(&p),
+                name: Some(node_name(&p.uuid)),
                 id: p.uuid,
                 kind: Some(p.kind),
                 description: None,
@@ -437,19 +478,17 @@ fn refuse(status: StatusCode, why: String) -> Refusal {
 /// The most places one level is read with at once; a level is read whole.
 const PAGE: usize = 1000;
 
-pub async fn handler(
-    State(s): State<Index>,
-    Query(p): Query<Params>,
-) -> Result<Json<Response>, Refusal> {
-    let node = Node::parse(p.node.as_deref()).ok_or_else(|| {
+/// `node` read, or why it names none.
+fn node_of(spelled: Option<&str>) -> Result<Node, Refusal> {
+    Node::parse(spelled).ok_or_else(|| {
         refuse(
             StatusCode::BAD_REQUEST,
             format!(
                 "{:?} names no node: ask for none (the top), one of {}, \
                  \"contacts:label:<label>\", \"source:<group id>\", \"step:<step id>\", \
-                 \"applet:<applet id>\", \"manage:applet:<applet id>\", or the uuid of a \
-                 place or of a folder or link under Home",
-                p.node.unwrap_or_default(),
+                 \"applet:<applet id>\", \"manage:applet:<applet id>\", or a uuid: of a \
+                 place, of a folder or link under Home, or of one of those",
+                spelled.unwrap_or_default(),
                 Fixed::VARIANTS
                     .iter()
                     .map(|f| format!("{:?}", f.as_str()))
@@ -457,12 +496,104 @@ pub async fn handler(
                     .join(", "),
             ),
         )
-    })?;
+    })
+}
+
+fn failed(e: anyhow::Error) -> Refusal {
+    refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"))
+}
+
+pub async fn handler(
+    State(s): State<Index>,
+    Query(p): Query<Params>,
+) -> Result<Json<Response>, Refusal> {
+    let node = node_of(p.node.as_deref())?;
     let config = Sources::read(&s.root);
-    let children = level_of(&s, &config, node, true)
-        .await
-        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
+    let children = level_of(&s, &config, node, true).await.map_err(failed)?;
     Ok(Json(Response { children }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct NodeResponse {
+    node: Child,
+}
+
+/// `GET /library/node?node=`: one node itself, as its parent's level
+/// lists it; 404 for one this library does not have, and for the top,
+/// which is no node of its own.
+pub async fn node_handler(
+    State(s): State<Index>,
+    Query(p): Query<Params>,
+) -> Result<Json<NodeResponse>, Refusal> {
+    let node = node_of(p.node.as_deref())?;
+    let config = Sources::read(&s.root);
+    match self_of(&s, &config, node).await.map_err(failed)? {
+        Some(node) => Ok(Json(NodeResponse { node })),
+        None => Err(refuse(
+            StatusCode::NOT_FOUND,
+            format!("this library has no node {:?}", p.node.unwrap_or_default()),
+        )),
+    }
+}
+
+/// `node` as the level holding it lists it, or `None` when the library
+/// does not have it.
+async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Option<Child>> {
+    let opens = !level_of(s, config, node.clone(), true).await?.is_empty();
+    let running: HashSet<&str> = config.applet_ids().collect();
+    let only = |level: Vec<Child>| {
+        level.into_iter().next().map(|c| Child {
+            has_children: opens,
+            ..c
+        })
+    };
+    Ok(match node {
+        Node::Top => None,
+        Node::Fixed(fixed) => Some(fixed.child(opens)),
+        Node::Label(label) => only(labels(&[LabelCount { label, contacts: 0 }])).map(|c| Child {
+            description: None,
+            ..c
+        }),
+        Node::Group(id) if config.has_group(&id) => only(groups(&group_entries(
+            config,
+            [id.as_str()].into_iter(),
+            &HashSet::new(),
+        ))),
+        Node::Step(id) if config.has_step(&id) => only(steps([id.as_str()].into_iter())),
+        Node::Applet(id) => only(
+            screens(&running, 0)
+                .into_iter()
+                .filter(|c| c.id == format!("{APPLET}{id}"))
+                .collect(),
+        ),
+        Node::ManagedApplet(id) if running.contains(id.as_str()) => {
+            only(all_applets([id.as_str()].into_iter()))
+        }
+        Node::Group(_) | Node::Step(_) | Node::ManagedApplet(_) => None,
+        Node::Place(uuid) => match s.home.entry(&uuid).await? {
+            Some(e) => {
+                let found = match e.target.as_deref() {
+                    Some(t) => Some(find(s, config, t).await?),
+                    None => None,
+                };
+                only(home_level(&[e], |_| found.unwrap_or(Found::Leaf)))
+            }
+            None => s
+                .repo
+                .node(&uuid)
+                .await
+                .map_err(|e| anyhow::anyhow!("look up the node {uuid}: {e}"))?
+                .map(|n| Child {
+                    label: n.name.clone().unwrap_or_else(|| n.kind.clone()),
+                    name: Some(node_name(&n.uuid)),
+                    id: n.uuid,
+                    kind: Some(n.kind),
+                    doc: n.markdown_uuid,
+                    has_children: opens,
+                    ..Default::default()
+                }),
+        },
+    })
 }
 
 /// What lies directly under `node`. A link is followed to what it names
@@ -555,6 +686,10 @@ async fn find(s: &Index, config: &Sources, target: &str) -> anyhow::Result<Found
         Some(Target::Name(datalib_uri::Name::Node { id })) => (id, false),
         Some(Target::Name(datalib_uri::Name::Doc { page, .. })) => (page, true),
     };
+    if let Some(fixed) = Fixed::by_uuid(&node) {
+        let holds = !matches!(fixed, Fixed::SourcesTable | Fixed::Packages | Fixed::Config);
+        return Ok(there(!is_doc, holds));
+    }
     if let Some(e) = s.home.entry(&node).await? {
         return Ok(there(true, !is_doc && e.is_folder() && e.holds));
     }
@@ -832,5 +967,33 @@ mod tests {
         assert!(got.iter().all(|c| c.home));
         assert_eq!(got[3].target.as_deref(), Some(node.as_str()));
         assert_eq!(got[4].label, "Mail");
+    }
+
+    /// Every node Datalib makes has a uuid of its own in the one file the
+    /// UI reads too, none shared, and is asked for by it as by its
+    /// spelling; its `name` is that uuid's.
+    #[test]
+    fn each_node_datalib_makes_has_a_fixed_uuid() {
+        let mut seen = HashSet::new();
+        for &fixed in Fixed::VARIANTS {
+            let uuid = fixed.uuid();
+            assert!(datalib_uuid_text::is_dashed(uuid), "{fixed:?}: {uuid}");
+            assert!(seen.insert(uuid), "{fixed:?} shares {uuid}");
+            assert_eq!(Node::parse(Some(uuid)), Some(Node::Fixed(fixed)));
+            assert_eq!(
+                fixed.child(false).name,
+                Some(format!("datalib:node/{uuid}"))
+            );
+        }
+        assert_eq!(
+            FIXED_UUIDS.len(),
+            Fixed::VARIANTS.len(),
+            "a uuid for no node"
+        );
+        assert_eq!(Node::parse(Some(PLACE)), Some(Node::Place(PLACE.into())));
+        assert_eq!(
+            target_node(&Target::parse(&format!("datalib:node/{}", Fixed::Manage.uuid())).unwrap()),
+            Some(Node::Fixed(Fixed::Manage))
+        );
     }
 }

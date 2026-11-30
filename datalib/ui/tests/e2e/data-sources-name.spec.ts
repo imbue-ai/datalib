@@ -471,7 +471,8 @@ async function openSourcesWhileReading(page: Page, answer: (route: Route) => Pro
     if (r.request().method() === "GET") await answer(r);
     else await r.fallback();
   });
-  await page.getByRole("treeitem", { name: "Sources", exact: true }).click();
+  // Manage, pinned, shows the Sources table.
+  await page.getByRole("treeitem", { name: "Manage", exact: true }).click();
 }
 
 async function fillInPhotos(page: Page) {

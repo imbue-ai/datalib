@@ -1,5 +1,6 @@
-import { fetchHealth, fetchNode, healthSnapshot } from "@/api";
-import { documentSource, nodeSource } from "@/cards/cardSources";
+import { fetchHealth, fetchLibraryNode, fetchNode, healthSnapshot } from "@/api";
+import { documentSource, librarySource, nodeSource } from "@/cards/cardSources";
+import { writeNode } from "@/uri";
 import { chatUuidFromHref } from "@/cards/chatLink";
 import { ensureFrontend } from "@/cards/frontendRegistry";
 import { photoCardSource } from "@/cards/photos";
@@ -60,8 +61,14 @@ async function cardOfName(named: Named): Promise<string | null> {
       return documentSource(named.page, named.section);
     case "node": {
       const node = await fetchNode(named.id).catch(() => null);
-      if (!node) pushToast(`This library has no node ${named.id}`);
-      return node && nodeSource({ node: node.uuid, name: node.name, doc: node.markdown_uuid });
+      if (node) return nodeSource({ node: node.uuid, name: node.name, doc: node.markdown_uuid });
+      // A node the index does not hold may be one of the Library's own: a
+      // folder or link of Home, or a node Datalib makes, which open as
+      // the tree under them.
+      const own = await fetchLibraryNode(named.id).catch(() => null);
+      if (own) return librarySource({ root: writeNode(named.id), name: own.label });
+      pushToast(`This library has no node ${named.id}`);
+      return null;
     }
     case "photo": {
       await ensureFrontend();

@@ -47,5 +47,6 @@ fixture checks a store in (`tests/fixtures/curated/`), so every change
 that moves its shape carries a library's folders forward
 (`curated_overlay/README.md`).
 
-Not built: Undo (a change is a commit, so it would be a revert); a folder
-as a search scope; a folder's own card at `/name/node/<uuid>`.
+Any folder or link can be pinned to the sidebar, as any node of the tree
+can: the pin is the Library rooted at it. Not built: Undo (a change is a
+commit, so it would be a revert); a folder as a search scope.

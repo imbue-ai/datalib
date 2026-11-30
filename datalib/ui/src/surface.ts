@@ -7,6 +7,7 @@ import { ref } from "vue";
 import router, { MANAGE_STACK } from "@/router";
 import { searchSource } from "@/cards/cardSources";
 import { SOURCES_CARD } from "@/cards/sourcesAsk";
+import { MANAGE_CARD } from "@/cards/library";
 
 export { SOURCES_CARD };
 export const LOG_CARD = "logView()";
@@ -36,7 +37,7 @@ function reveal(source: string) {
 }
 
 export function showDataSources() {
-  if (surface.value) surface.value.showCard(SOURCES_CARD);
+  if (surface.value) surface.value.showCard(MANAGE_CARD);
   else void router.push(MANAGE_STACK);
 }
 
