@@ -583,7 +583,8 @@ Each step is one PR and is useful alone.
    retired for the tree route; a node card takes its node by name, and
    reads the bare uuid or `source:<id>` a layout saved by 0.56–0.58
    holds; a contacts label is still keyed by its text, for now, since
-   labels are to become folders of *Home* with ids of their own
+   labels are to become entries of *Home* with ids of their own, drawn
+   as folders
    ([`labels_drawn_as_folders.md`](labels_drawn_as_folders.md)); the order a
    `datalib:node/` uuid is looked up in, and its cost, is written at
    `library.rs::kept`.
