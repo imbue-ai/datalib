@@ -5,7 +5,7 @@ Discord: the `record` scope, `datalib_core::asked_for`, `SizeLimit` in
 `etl/web/src/owed_files.rs`, chat-common's `span.file-missing` and
 **Fetch this file** in the document's right-click menu. Not built: the
 problems grid's item (a skip's problem row names its edge, not its
-file), Notion and Google contact photos, and steps 3, 4 and 5. Step 1
+file), Notion and Google contact photos, and steps 4 and 5. Step 1
 was measured (§"Measured"), and it holds step 4 back. Notion's uploads
 not yet downloaded are drawn as the same placeholder, not as their
 unsigned slot: the first of the ports §"Measured" calls for.
