@@ -1,5 +1,5 @@
 //! The areas of the Library tree Datalib makes, which no config entry or
-//! data node is: *Sources*, *Applets*, *Home*, *Manage* and what *Manage*
+//! data node is: *Data*, *Applets*, *Home*, *Manage* and what *Manage*
 //! holds. Each is a node like any other, named `datalib:node/<uuid>`, its
 //! uuid minted from its key by the one rule (`docs/dev/entity_ids.md`).
 //! The UI's copy, `ui/src/generated/libraryAreas.ts`, is written from
@@ -13,8 +13,11 @@ use crate::Name;
 /// An area of the Library tree, by the key its uuid is minted from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, VariantArray)]
 pub enum Area {
+    /// *Data*, each source's data. Its key is the one it had when it was
+    /// called *Sources*: the key mints the uuid a pin or a link of *Home*
+    /// names it by.
     #[strum(serialize = "sources")]
-    Sources,
+    Data,
     #[strum(serialize = "applets")]
     Applets,
     #[strum(serialize = "home")]
@@ -73,7 +76,7 @@ impl Area {
 /// areas'.
 const SOURCE_DATA_KIND: &str = "library_source_data";
 
-/// The uuid of the node under *Sources* that holds a source's data,
+/// The uuid of the node under *Data* that holds a source's data,
 /// minted from the source's id. The source's group, its config and state,
 /// is `datalib:group/<id>` under *Manage › Sources*.
 pub fn source_data_uuid(source_id: &str) -> String {

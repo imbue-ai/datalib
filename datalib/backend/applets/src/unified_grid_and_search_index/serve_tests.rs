@@ -565,7 +565,7 @@ command = "datalib-applet datalib_contacts"
     assert_eq!(
         names(&top),
         [
-            area(Area::Sources),
+            area(Area::Data),
             area(Area::Applets),
             area(Area::Home),
             area(Area::Manage)
@@ -582,7 +582,7 @@ command = "datalib-applet datalib_contacts"
             datalib_uri::library::source_data_uuid(id)
         )
     };
-    let sources = children(&area(Area::Sources));
+    let sources = children(&area(Area::Data));
     assert_eq!(names(&sources), [data("tng_email"), data("slack")]);
     assert_eq!(sources[0]["label"], "Starfleet mail");
     assert_eq!(sources[0]["mark"], "email");
@@ -709,7 +709,7 @@ command = "datalib-applet datalib_contacts"
     assert_eq!(
         path(account_name),
         [
-            area(Area::Sources),
+            area(Area::Data),
             data("tng_email"),
             account_name.to_string()
         ]
@@ -1012,7 +1012,7 @@ type = "email"
         assert_eq!(status, 200, "{node}: {body}");
         serde_json::from_value(body["path"].clone()).unwrap()
     };
-    let sources = Area::Sources.name().write();
+    let sources = Area::Data.name().write();
     assert_eq!(path(&email_data), [sources.clone(), email_data.clone()]);
     assert_eq!(
         path(&n(&account)),

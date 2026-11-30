@@ -142,7 +142,7 @@ Three routes read the Library tree, and each takes a node by its
 
 A node is named one of these ways:
 
-- `datalib:node/<uuid>`: an area of the tree Datalib makes (*Sources*,
+- `datalib:node/<uuid>`: an area of the tree Datalib makes (*Data*,
   *Applets*, *Home*, *Manage*, and *Manage*'s *Sources* table,
   *Comparisons*, *Indexes*, *Applets*, *Packages* and *config.toml*),
   whose uuids are minted from their names
@@ -158,9 +158,9 @@ A node is named one of these ways:
 
 No `node` asks for the top. What each level holds:
 
-- the top: *Sources*, *Applets*, *Home* (yours) and *Manage*, always in
+- the top: *Data*, *Applets*, *Home* (yours) and *Manage*, always in
   that order;
-- *Sources*: each source's data, in the config's order;
+- *Data*: each source's data, in the config's order;
 - a source's data: the places at the source's top ([below](#places)),
   in the source's order and then by name; a place: the places in it,
   the same way;
@@ -200,7 +200,7 @@ table names it.
 Everything lives in one place in the tree, its **canonical location**,
 however many links point at it. `GET /library/path?node=` answers it
 as `path`, the names to open from the top down to the node: a source's
-data under *Sources*, its group under *Manage* › *Sources* (a comparison
+data under *Data*, its group under *Manage* › *Sources* (a comparison
 or an index under *Manage*), a step under its group, a place under each
 place above it and the source's data, an applet under
 *Applets* (or *Manage* › *Applets* for one you do not open), a contact

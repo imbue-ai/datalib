@@ -222,7 +222,7 @@ areas Datalib fills, and one the person fills (§3):
 
 ```
 Library                      (Datalib's; fixed)
-├── Sources                  (the data)
+├── Data                     (each source's data; was *Sources*)
 │   ├── google-takeout ✓ 1 6 (its group's status and counts, then its places)
 │   │   └── Gemini Activity
 │   ├── slack
@@ -264,7 +264,8 @@ replacing 2026-11-28's "a source's steps are its first children"):
    entries;
 3. **its state**: each step's status, last run, log and problems.
 
-The data is under *Sources*. The config and the state are under
+The data is under *Data*, the top-level area called *Sources* until
+then. The config and the state are under
 *Manage › Sources*: the source's group, with its steps under it, as
 each comparison and index is under *Manage*. Before, a source's steps
 were its first children under *Sources*, ahead of its places: three
@@ -311,7 +312,7 @@ four steps with no data beside them.
   later: does the tree draw it, or does nobody need it?
 
 **Each of a source's two nodes lives in one place**: its data under
-*Sources*, its group under *Manage › Sources*, each in config order;
+*Data*, its group under *Manage › Sources*, each in config order;
 anywhere else either appears, it is a link. The groups that are not
 sources (the comparisons, the indexes) are under *Manage* as before,
 each with its steps and whatever places it holds.
@@ -623,7 +624,8 @@ Each step is one PR and is useful alone.
    `library.rs::kept`.
 
 8. **A source's data apart from its config and state** (§2, decided
-   2026-11-30): *Sources* holds each source's data node, opening on its
+   2026-11-30): *Data*, the area that was *Sources*, holds each
+   source's data node, opening on its
    places and drawn as its group's chip; *Manage › Sources* opens on
    the groups, each on its steps; a source's group and steps answer
    their place under *Manage* at `GET /library/path`, and its places
@@ -670,14 +672,14 @@ Settled on 2026-11-30:
   *Sources*, the group and its steps under *Manage › Sources*; this
   replaces "a source's steps are its children" and "*Manage › Sources*
   is one node";
-- the data node shows a summary of the state, its group's chip.
+- the data node shows a summary of the state, its group's chip;
+- the top-level *Sources* is renamed *Data*, so that it and *Manage ›
+  Sources* are not two nodes of one name holding different things. Its
+  uuid stays the one minted from the key `sources`, which pins and links
+  of *Home* already name.
 
 Not now (decided 2026-11-28): a home for agents beside the person's;
 folders Datalib fills from a saved search, grouped by column values.
 Nothing here should rule either out.
 
-Still open:
-
-- whether the top-level *Sources*, which now holds only data, is
-  renamed *Data*, so that it and *Manage › Sources* are not two nodes
-  of one name holding different things.
+Still open: nothing.

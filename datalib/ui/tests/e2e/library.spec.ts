@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 
 // The Library card on the TNG root (cards/LibraryCard.ce.vue): Datalib's
-// areas and Home as a tree, each source's places under Sources and its
+// areas and Home as a tree, each source's places under Data and its
 // steps under Manage › Sources, a level at a time, each drawn as its chip,
 // and the node picked there shown beside it: a place as a node card (the
 // search list held to it, with its preview), a source as its card, a
@@ -241,16 +241,16 @@ test("a place's chip opens its own card", async ({ page }) => {
   await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("#engineering");
 });
 
-/// The top is Datalib's areas and Home, Sources open the first time; a
+/// The top is Datalib's areas and Home, Data open the first time; a
 /// source's data holds its places alone, and its group under Manage ›
 /// Sources its steps; Manage holds the Sources table and config.toml, each
 /// shown beside the tree when picked (docs/dev/plans/library_tree.md §2).
-test("the top is Sources, Applets, Home and Manage, and Manage shows the Sources table", async ({
+test("the top is Data, Applets, Home and Manage, and Manage shows the Sources table", async ({
   page,
 }) => {
   await openLibrary(page);
   const top = page.locator('vs-tree .monaco-list-row[aria-level="1"]');
-  await expect(top).toHaveText(["Sources", "Applets", "Home", "Manage"]);
+  await expect(top).toHaveText(["Data", "Applets", "Home", "Manage"]);
 
   // A source's data opens on its places alone, and shows its card on its
   // documents.
@@ -260,7 +260,7 @@ test("the top is Sources, Applets, Home and Manage, and Manage shows the Sources
   await expect(pane(page).getByRole("tab", { name: "Documents", selected: true })).toBeVisible();
 
   // A click on an open node closes it, which brings Manage into view.
-  await rowAt(page, 1, "Sources").click();
+  await rowAt(page, 1, "Data").click();
   await rowAt(page, 1, "Manage").click();
   await rowAt(page, 2, "Sources").click();
   await expect(page.locator(".lib-pane-title")).toHaveText("Sources");
@@ -300,7 +300,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   const menuEntry = (label: string) =>
     chipMenu(page).locator(".chip-menu-item", { hasText: label });
   await openLibrary(page);
-  await rowAt(page, 1, "Sources").click();
+  await rowAt(page, 1, "Data").click();
 
   await rowAt(page, 1, "Home").click({ button: "right" });
   await menuEntry("New folder…").click();
@@ -309,10 +309,10 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   const folder = rowAt(page, 2, name);
   await expect(folder, "the folder it was made in opens").toBeVisible();
 
-  await rowAt(page, 1, "Sources").click();
+  await rowAt(page, 1, "Data").click();
   await rowAt(page, 2, "slack").click({ button: "right" });
   await menuEntry("Add a link to Home").click();
-  await rowAt(page, 1, "Sources").click();
+  await rowAt(page, 1, "Data").click();
   const link = rowAt(page, 2, "slack");
   await expect(link.locator("a.chip[data-entity='datalib:group/slack']")).toBeVisible();
   await expect(link.locator(".lib-link")).toBeVisible();
@@ -338,7 +338,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   await renamed.click({ button: "right" });
   await menuEntry("Remove folder").click();
   await expect(renamed).toHaveCount(0);
-  await rowAt(page, 1, "Sources").click();
+  await rowAt(page, 1, "Data").click();
   await expect(rowAt(page, 2, "slack")).toBeVisible();
 });
 
@@ -353,7 +353,7 @@ test("a node pinned from the tree is a tab of the tree under it", async ({ page 
   await expect(tab).toHaveClass(/is-selected/);
   // Its top is the source's places, and beside it the source.
   await expect(rowAt(page, 1, "USS Enterprise NCC-1701-D")).toBeVisible();
-  await expect(rowAt(page, 1, "Sources")).toHaveCount(0);
+  await expect(rowAt(page, 1, "Data")).toHaveCount(0);
   await expect(pane(page).getByRole("tab", { name: "Documents" })).toBeVisible();
 
   await page.reload();
@@ -383,12 +383,12 @@ test("Show in canonical location opens the tree down to where a thing lives", as
   };
   const entry = (label: string) => chipMenu(page).locator(".chip-menu-item", { hasText: label });
   await openLibrary(page);
-  await setOpen(rowAt(page, 1, "Sources"), true);
+  await setOpen(rowAt(page, 1, "Data"), true);
   await setOpen(rowAt(page, 2, "slack"), true);
   await setOpen(rowAt(page, 3, "USS Enterprise NCC-1701-D"), true);
   await rowAt(page, 4, "#ten-forward").locator("a.chip[data-node]").click({ button: "right" });
   await entry("Add a link to Home").click();
-  await setOpen(rowAt(page, 1, "Sources"), false);
+  await setOpen(rowAt(page, 1, "Data"), false);
   // Home opens by itself on what was added to it.
   const link = rowAt(page, 2, "#ten-forward");
   await expect(rowAt(page, 1, "Home")).toHaveAttribute("aria-expanded", "true");
@@ -396,7 +396,7 @@ test("Show in canonical location opens the tree down to where a thing lives", as
   await locate(link.locator("a.chip[data-node]"));
   await expect(located(4, "#ten-forward")).toBeVisible();
   await expect(page.locator(".lib-pane-title")).toHaveText("#ten-forward");
-  await setOpen(rowAt(page, 1, "Sources"), false);
+  await setOpen(rowAt(page, 1, "Data"), false);
   await link.click({ button: "right" });
   await entry("Remove link").click();
   await expect(link).toHaveCount(0);

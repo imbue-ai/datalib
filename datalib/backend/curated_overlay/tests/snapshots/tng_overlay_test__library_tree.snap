@@ -2,7 +2,7 @@
 source: datalib/backend/curated_overlay/tests/tng.rs
 expression: tree
 ---
-Sources  [area]
+Data  [area]
   claude-api  [data]
     Stellar Cartography  [Project] · document
     Bridge Operations  [Project] · document

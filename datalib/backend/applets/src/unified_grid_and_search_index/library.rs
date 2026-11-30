@@ -8,9 +8,9 @@
 //!   names to open from the top down to it.
 //!
 //! A node is one of:
-//! - an area Datalib makes (`datalib_uri::library::Area`): *Sources*,
+//! - an area Datalib makes (`datalib_uri::library::Area`): *Data*,
 //!   *Applets*, *Home*, *Manage* and what *Manage* holds;
-//! - a source's data under *Sources*, its uuid minted from the source's
+//! - a source's data under *Data*, its uuid minted from the source's
 //!   id (`datalib_uri::library::source_data_uuid`), holding its places;
 //! - a config entry: a group (`datalib:group/<id>`), its steps
 //!   (`datalib:step/<id>`), an applet (`datalib:applet/<id>`); a source's
@@ -59,7 +59,8 @@ pub const CONTACT_KIND: &str = "Contact";
 /// What an area is called.
 fn area_label(area: Area) -> &'static str {
     match area {
-        Area::Sources | Area::SourcesTable => "Sources",
+        Area::Data => "Data",
+        Area::SourcesTable => "Sources",
         Area::Applets | Area::AllApplets => "Applets",
         Area::Home => "Home",
         Area::Manage => "Manage",
@@ -183,7 +184,7 @@ pub struct GroupEntry {
 /// person's own; everything else is Datalib's.
 pub fn top(sources: bool, applets: bool, home: bool) -> Vec<Child> {
     vec![
-        area_child(Area::Sources, sources),
+        area_child(Area::Data, sources),
         area_child(Area::Applets, applets),
         area_child(Area::Home, home),
         area_child(Area::Manage, true),
@@ -267,7 +268,7 @@ pub fn groups(entries: &[GroupEntry]) -> Vec<Child> {
         .collect()
 }
 
-/// *Sources*: each source's data node, in the order given, opening on
+/// *Data*: each source's data node, in the order given, opening on
 /// its places and drawn as its group.
 pub fn data_nodes(entries: &[GroupEntry]) -> Vec<Child> {
     entries
@@ -405,7 +406,7 @@ pub fn group_entries<'a>(
 pub fn area_path(area: Area) -> Vec<String> {
     let at = |path: &[Area]| path.iter().map(|a| a.name().write()).collect();
     match area {
-        Area::Sources | Area::Applets | Area::Home | Area::Manage => at(&[area]),
+        Area::Data | Area::Applets | Area::Home | Area::Manage => at(&[area]),
         Area::SourcesTable
         | Area::Comparisons
         | Area::Indexes
@@ -432,10 +433,10 @@ pub fn group_path(config: &Sources, id: &str) -> Option<Vec<String>> {
 }
 
 /// Where the places of group `id` hang: a source's under its data node
-/// in *Sources*, any other group's under the group itself.
+/// in *Data*, any other group's under the group itself.
 pub fn places_root_path(config: &Sources, id: &str) -> Option<Vec<String>> {
     if config.is_source(id) {
-        Some([area_path(Area::Sources), vec![source_data_name(id)]].concat())
+        Some([area_path(Area::Data), vec![source_data_name(id)]].concat())
     } else {
         group_path(config, id)
     }
@@ -780,7 +781,7 @@ pub(super) async fn level_of(
             !screens(&running, 0).is_empty(),
             !s.home.children(None).await?.is_empty(),
         ),
-        Node::Area(Area::Sources) => data_nodes(&entries(s, config, config.source_ids()).await?),
+        Node::Area(Area::Data) => data_nodes(&entries(s, config, config.source_ids()).await?),
         Node::Area(Area::Applets) => screens(&running, label_count().await?),
         Node::Area(Area::Home) => home_children(s, config, None).await?,
         Node::Area(Area::Manage) => manage(
@@ -1021,14 +1022,14 @@ mod tests {
         assert_eq!(
             names(&got),
             [
-                area(Area::Sources),
+                area(Area::Data),
                 area(Area::Applets),
                 area(Area::Home),
                 area(Area::Manage)
             ]
         );
         let labels: Vec<&str> = got.iter().map(|c| c.label.as_str()).collect();
-        assert_eq!(labels, ["Sources", "Applets", "Home", "Manage"]);
+        assert_eq!(labels, ["Data", "Applets", "Home", "Manage"]);
         let opens: Vec<bool> = got.iter().map(|c| c.has_children).collect();
         assert_eq!(opens, [true, false, false, true]);
         let held = manage(true, false, true, true);
@@ -1129,7 +1130,7 @@ mod tests {
         assert!(got.iter().all(|c| c.source.is_none()));
     }
 
-    /// *Sources* lists each source's data node, minted from its id and
+    /// *Data* lists each source's data node, minted from its id and
     /// naming its source, opening only on places.
     #[test]
     fn a_sources_data_is_a_node_of_its_own() {
@@ -1267,7 +1268,7 @@ mod tests {
 
     /// An area, a group of each kind and a place each live in one place
     /// in the tree: a source's group under *Manage › Sources*, its places
-    /// under its data node in *Sources*, a comparison's under the group; a
+    /// under its data node in *Data*, a comparison's under the group; a
     /// thread lives at its nearest place, shown there.
     #[test]
     fn each_node_has_one_canonical_path() {
@@ -1290,7 +1291,7 @@ mod tests {
         );
         assert_eq!(
             places_root_path(&config, "slack").unwrap(),
-            [area(Area::Sources), data.clone()]
+            [area(Area::Data), data.clone()]
         );
         assert_eq!(
             places_root_path(&config, "slack-diff"),
@@ -1323,7 +1324,7 @@ mod tests {
         assert_eq!(
             path,
             [
-                area(Area::Sources),
+                area(Area::Data),
                 data,
                 "datalib:node/ws".to_string(),
                 "datalib:node/bridge".to_string()

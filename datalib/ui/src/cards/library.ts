@@ -347,7 +347,7 @@ export function paneSource(opts: Shown): string | null {
 }
 
 /// What the tree opens onto the first time, before anything was opened in
-/// it: the sources.
+/// it: Data, each source's data.
 export const FIRST_OPEN = { expanded: [areaName("sources")] };
 
 /// What each way of picking a node in the tree does: `pane` shows it

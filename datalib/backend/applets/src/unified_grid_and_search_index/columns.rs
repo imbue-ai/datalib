@@ -557,7 +557,7 @@ impl Sources {
         self.source_ids().any(|s| s == id)
     }
 
-    /// The source whose data node under *Sources* is `uuid`.
+    /// The source whose data node under *Data* is `uuid`.
     pub fn source_of_data(&self, uuid: &str) -> Option<&str> {
         self.source_ids()
             .find(|id| datalib_uri::library::source_data_uuid(id) == uuid)
