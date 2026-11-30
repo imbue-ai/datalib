@@ -133,6 +133,19 @@ py_test(
     main = "scripts/search_eval_test.py",
 )
 
+# The readings `upgrade_timing.py` builds its report on: which process was a
+# step's --prepare, an index run's phases, a path's size at an instant.
+py_test(
+    name = "upgrade_timing_test",
+    size = "small",
+    srcs = [
+        "scripts/upgrade_timing.py",
+        "scripts/upgrade_timing_test.py",
+    ],
+    imports = ["scripts"],
+    main = "scripts/upgrade_timing_test.py",
+)
+
 # devcontainer.yml's prune: what it deletes, and that a pinned image is not.
 py_test(
     name = "prune_devcontainer_test",

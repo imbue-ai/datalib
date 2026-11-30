@@ -1026,24 +1026,20 @@ pub async fn open_for_reading(db_path: &Path) -> Result<Option<SqlitePool>> {
 /// one local read of them, where altering it in place would leave a new
 /// column empty in the rows the cursors never revisit. Its cursors are its
 /// own tables and go with it, so the step's next pass reads every source
-/// whole for that part alone. When every part moved the file is deleted
+/// whole for that part alone, into a compacted copy of what was kept
+/// ([`empty_and_compact`]). When every part moved the file is deleted
 /// instead, which is quicker than dropping each table.
 pub async fn open_index(db_path: &Path) -> Result<SqlitePool> {
     if let Some(dir) = db_path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let refill = refill_of(db_path).await?;
-    if refill == Refill::Whole {
-        remove_index_files(db_path)?;
+    match refill_of(db_path).await? {
+        Refill::Whole => remove_index_files(db_path)?,
+        Refill::Parts(parts) => empty_and_compact(db_path, &parts).await?,
+        Refill::Nothing => {}
     }
     let pool = connect(db_path).await?;
-    let made = async {
-        if let Refill::Parts(parts) = &refill {
-            empty_parts(&pool, parts).await?;
-        }
-        set_up(&pool).await
-    }
-    .await;
+    let made = set_up(&pool).await;
     match made {
         Ok(()) => Ok(pool),
         Err(e) => {
@@ -1090,6 +1086,10 @@ fn remove_index_files(db_path: &Path) -> Result<()> {
         file = %db_path.display(),
         "the grid index was written in another shape; deleting it to build it again"
     );
+    delete_index_files(db_path)
+}
+
+fn delete_index_files(db_path: &Path) -> Result<()> {
     // The log first: a log left beside a new file would be replayed into it.
     for suffix in ["-wal", "-shm", ""] {
         let mut path = db_path.as_os_str().to_owned();
@@ -1103,6 +1103,71 @@ fn remove_index_files(db_path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Empties `parts`, then copies what is left to a new file and puts it in
+/// the old one's place. Dropping leaves the parts' pages on the free list,
+/// all through the file, and the step's refill took them back in that
+/// order: every later scan of a refilled table, and each of the read
+/// indexes made over one, read the disk at random, about thirteen times
+/// slower on a 5.7 GB index. The copy holds only what was kept, so the
+/// refill writes in order at its end.
+async fn empty_and_compact(db_path: &Path, parts: &[Part]) -> Result<()> {
+    rewrite_compacted(db_path, parts).await
+}
+
+/// Rewrites the index into a new file holding what it holds now, each
+/// table in order and nothing on the free list, and puts it in the old
+/// one's place: the free-space pass's `--compact` and `--collect`. Passes
+/// that wrote a table piecemeal leave its pages through the file, and
+/// every later scan of it reads the disk at random.
+pub async fn compact(db_path: &Path) -> Result<()> {
+    rewrite_compacted(db_path, &[]).await
+}
+
+/// Opens the index as its owner, empties `parts`, copies the file with
+/// `VACUUM INTO` and puts the copy in its place. A reader with the old
+/// file open reads it until it notices the new one, as after
+/// [`Refill::Whole`].
+async fn rewrite_compacted(db_path: &Path, parts: &[Part]) -> Result<()> {
+    let copy = compacted_path(db_path);
+    // A copy a rewrite stopped part way left behind.
+    match fs::remove_file(&copy) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| format!("delete {}", copy.display()))
+        }
+        _ => {}
+    }
+    let pool = connect(db_path).await?;
+    let copied = async {
+        if !parts.is_empty() {
+            empty_parts(&pool, parts).await?;
+        }
+        let started = Instant::now();
+        sql!("etl.render.grid.copy_compacted", "VACUUM INTO ?")
+            .query()
+            .bind(copy.to_string_lossy().into_owned())
+            .execute(&pool)
+            .await
+            .with_context(|| format!("copy the grid index to {}", copy.display()))?;
+        tracing::info!(
+            took_ms = started.elapsed().as_millis() as u64,
+            "copied the grid index to a compacted file"
+        );
+        anyhow::Ok(())
+    }
+    .await;
+    close_index(pool).await?;
+    copied?;
+    delete_index_files(db_path)?;
+    fs::rename(&copy, db_path)
+        .with_context(|| format!("put {} in place of the grid index", copy.display()))
+}
+
+fn compacted_path(db_path: &Path) -> PathBuf {
+    let mut path = db_path.as_os_str().to_owned();
+    path.push(".compacted");
+    PathBuf::from(path)
 }
 
 /// Drops every table of `parts`, an older build's included, in one
@@ -3530,6 +3595,24 @@ mod shape_tests {
         assert!(keyword_documents(&db).await.is_empty());
     }
 
+    /// What an emptied part's tables held is not left on the free list for
+    /// the refill to take back scattered: on a real index that made every
+    /// read index built over the refilled rows read the disk at random.
+    async fn assert_compacted(pool: &SqlitePool) {
+        let free: i64 = test_sql!("PRAGMA freelist_count")
+            .query_scalar()
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(free, 0, "the emptied part's pages are still in the file");
+        let auto_vacuum: i64 = test_sql!("PRAGMA auto_vacuum")
+            .query_scalar()
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(auto_vacuum, 2, "the copy lost incremental vacuum");
+    }
+
     /// Records each of `keys` (`schema_hash` and a suffix) as another
     /// build's: what a file looks like to a build that changed those parts'
     /// tables.
@@ -3569,17 +3652,17 @@ mod shape_tests {
         let db = dir.path().join("db.sqlite");
         let pool = holding_one_document(&db).await;
         let search = datalib_search_index::Index::open(&db).await.unwrap();
-        search.put(&[search_doc("md-1")]).await.unwrap();
+        let many: Vec<_> = (0..2000).map(|i| search_doc(&format!("md-{i}"))).collect();
+        search.put(&many).await.unwrap();
         search.set_read_at("claude_web", Some("c1")).await.unwrap();
         search.close().await;
         let before = generation(&pool).await;
         recorded_by_another_build(&pool, &["", ".keywords"]).await;
         crate::grid_index::close_index(pool).await.unwrap();
-        let kept = inode(&db);
 
         let pool = open_index(&db).await.unwrap();
-        assert_eq!(inode(&db), kept, "the file was replaced");
         assert_eq!(documents(&pool).await, 1, "the grid's rows went");
+        assert_compacted(&pool).await;
         assert_eq!(generation(&pool).await, before + 1);
         let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
         assert_eq!(meta.shape(), crate::grid_index::shape());
@@ -3598,6 +3681,17 @@ mod shape_tests {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
         let pool = holding_one_document(&db).await;
+        // Enough rows that dropping them frees more pages than making the
+        // tables again takes back.
+        test_sql!(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
+             INSERT INTO markdowns (markdown_uuid, source_id, provider, kind) \
+             SELECT 'md-many-' || i || hex(randomblob(48)), 'claude_web', 'claude', 'Chat' FROM n"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
         test_sql!(
             "INSERT INTO source_cursors (source_id, store_commit, indexed_at_utc, documents_applied) \
              VALUES ('claude_web', 'c1', '2026-11-26T00:00:00Z', 1)"
@@ -3624,6 +3718,7 @@ mod shape_tests {
             cursors, 0,
             "a cursor kept would read nothing into the new grid"
         );
+        assert_compacted(&pool).await;
         crate::grid_index::close_index(pool).await.unwrap();
         assert_eq!(keyword_documents(&db).await, ["md-1"]);
         let search = datalib_search_index::Index::open(&db).await.unwrap();

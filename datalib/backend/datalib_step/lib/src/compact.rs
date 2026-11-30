@@ -6,7 +6,9 @@
 //! into one commit, losing the older commits; any other store it collects.
 //! A raw store's history is the record of what upstream once held, and a
 //! time-series store's commits are what its index points at, so neither is
-//! ever folded. The grid index is plain SQLite and has nothing to give.
+//! ever folded. The grid index is plain SQLite with no history: either verb
+//! rewrites it in order, without its free pages
+//! (`grid_index::compact`).
 
 use futures::future::BoxFuture;
 use std::path::Path;
@@ -39,6 +41,9 @@ async fn run_unboxed(
     verb: Verb,
     emitter: &Emitter,
 ) -> Result<Vec<OutputClaim>> {
+    if matches!(env.function, Function::UnifiedGridAndSearchIndex) {
+        return compact_grid_index(env, data_root, emitter).await;
+    }
     let Some(store) = crate::published::store(env, data_root) else {
         tracing::info!(step = %env.step, "no store of ours to shrink");
         return Ok(Vec::new());
@@ -83,5 +88,38 @@ async fn run_unboxed(
             "collected unused space"
         ),
     }
+    Ok(crate::published::claims(env, data_root).await)
+}
+
+/// The grid index has no history to fold or collect: either verb rewrites
+/// it in order, without its free pages.
+async fn compact_grid_index(
+    env: &StepEnv,
+    data_root: &Path,
+    emitter: &Emitter,
+) -> Result<Vec<OutputClaim>> {
+    let index = datalib_core::layout::grid_index_db(data_root);
+    let Ok(before) = std::fs::metadata(&index).map(|m| m.len()) else {
+        tracing::info!(step = %env.step, "nothing written yet");
+        return Ok(Vec::new());
+    };
+    // The copy is written beside the old file before it takes its place.
+    let free = space(&index)?.available;
+    anyhow::ensure!(
+        free > before,
+        "shrinking {} needs about its size again in free disk, {}; {} is free",
+        index.display(),
+        human_bytes(before),
+        human_bytes(free)
+    );
+    datalib_etl_render::grid_index::compact(&index).await?;
+    let after = std::fs::metadata(&index)?.len();
+    emitter.store_bytes(before, after);
+    tracing::info!(
+        step = %env.step,
+        before = %human_bytes(before),
+        after = %human_bytes(after),
+        "rewrote the grid index in order without its free pages"
+    );
     Ok(crate::published::claims(env, data_root).await)
 }

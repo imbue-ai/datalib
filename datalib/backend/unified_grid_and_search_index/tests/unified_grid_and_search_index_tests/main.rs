@@ -8,7 +8,6 @@ mod fixture_db_snapshot;
 mod fixture_terms_snapshot;
 mod fixture_tree_snapshot;
 mod fixture_vectors;
-mod library_tree;
 mod people;
 mod places;
 mod planner_facts;

@@ -45,14 +45,18 @@ Both go through this crate, in this order:
      finds;
    - a mute names no problem the root has, or the Manage counts still
      count it;
-   - a link under *Home* names a node or a source the root does not
-     have. A place's uuid is minted from upstream ids, so this is the
-     check that a link made on one render still finds its place on a
-     root rendered afresh.
+   - a link under *Home* names something the root does not have: a node
+     or a photo the index holds, a source or step it holds rows of, an
+     applet the config runs, a label the contacts store places. A
+     place's uuid is minted from upstream ids, so this is the check that
+     a link made on one render still finds its place on a root rendered
+     afresh.
 
    It answers with the sources each contact, handle and `from:` reaches,
    each mute's problem and what each link names, which both tests snapshot (`overlay.snap`)
-   beside a dump of each store.
+   beside a dump of each store, and the Library tree as the app opens it
+   (`library_tree.snap`, `datalib-applet tree`): the TNG test names each
+   place's items, the bake counts them.
 5. **`changed_by_this_build`** names each store whose rows or shape this
    build changed, leaving out the line naming the build that opened it.
 
