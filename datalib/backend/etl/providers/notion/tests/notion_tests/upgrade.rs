@@ -143,9 +143,8 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
             .unwrap();
     }
     tx.commit().await.unwrap();
-    dr::upsert_scope_state(&pool, "workspace", EDITED)
-        .await
-        .unwrap();
+    let edited = datalib_time::parse_strict(EDITED).unwrap();
+    dr::upsert_scope_stamp(&pool, "workspace", &edited).await.unwrap();
     // The table an older build declared, and its record.
     test_sql!("CREATE TABLE IF NOT EXISTS sync_scope_config (scope TEXT PRIMARY KEY, config TEXT NOT NULL, updated_at_utc TEXT NOT NULL, tz_offset TEXT NULL)").query()
         .execute(&pool)
