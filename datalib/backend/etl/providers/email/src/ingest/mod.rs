@@ -12,6 +12,8 @@ pub mod labels;
 pub mod listed;
 pub mod mbox;
 mod preview;
+pub mod remote_images;
+pub mod remote_refs;
 pub mod schema_raw;
 pub mod session;
 
