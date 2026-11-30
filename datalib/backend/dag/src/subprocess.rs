@@ -1954,23 +1954,23 @@ mod tests {
         assert_eq!(read("cache/on"), "1\n", "a step's own env wins");
     }
 
+    /// A loop host that records nothing outside the loop's own store.
+    struct QuietHost;
+    impl crate::supervisor::loop_host::LoopHost for QuietHost {
+        fn open(
+            &self,
+            _start: datalib_runs::RunStart,
+        ) -> std::result::Result<BTreeMap<String, String>, String> {
+            Ok(BTreeMap::new())
+        }
+        fn close(&self, _run_id: &str) {}
+    }
+
     /// A host's loop on `g`, started once: it runs its prepare pass, and
     /// it is stopped once that pass's job has closed and no request is
     /// open, so a re-run the pass opened has finished too.
     async fn launch_once(root: &std::path::Path, g: &Graph) {
-        use crate::supervisor::loop_host::LoopHost;
         use crate::supervisor::store::Store;
-
-        struct Quiet;
-        impl LoopHost for Quiet {
-            fn open(
-                &self,
-                _start: datalib_runs::RunStart,
-            ) -> std::result::Result<BTreeMap<String, String>, String> {
-                Ok(BTreeMap::new())
-            }
-            fn close(&self, _run_id: &str) {}
-        }
 
         let store = Store::open(root).await.unwrap();
         let before = store.latest_prepare_since("").await.unwrap().map(|j| j.id);
@@ -1979,7 +1979,7 @@ mod tests {
         let (graph, loop_root) = (g.clone(), root.to_path_buf());
         let task = tokio::spawn(async move {
             let store = Store::open(&loop_root).await?;
-            let ran = runner.run_forever(&graph, &store, &Quiet).await;
+            let ran = runner.run_forever(&graph, &store, &QuietHost).await;
             store.close().await;
             ran
         });
@@ -2002,15 +2002,10 @@ mod tests {
         store.close().await;
     }
 
-    /// The loop's start runs each step's command with `--prepare` appended.
-    /// A step that brought its output up to date in place reports its new
-    /// version, which the loop's store takes while keeping the step's last
-    /// success. One that reports `needs_rerun` is run again by the request
-    /// the loop opens once the pass is over, and only it: nothing upstream
-    /// of it runs.
-    #[tokio::test]
-    async fn a_launch_records_each_prepare_outcome_and_reruns_what_needs_it() {
-        let root = tempfile::tempdir().unwrap();
+    /// Two steps that log each run and each `--prepare`: `raw/ingest`'s
+    /// `--prepare` brings its output to a new version in place, and
+    /// `doc/render`'s reports `needs_rerun`.
+    fn an_upgrade_with_a_rerun() -> Graph {
         let reporting = |id: &'static str, input: Option<&str>, outcome: &'static str| {
             let mut spec = StepSpec::new(
                 id,
@@ -2033,7 +2028,7 @@ mod tests {
             spec.verbs.insert(Verb::Prepare);
             spec
         };
-        let g = Graph::build(vec![
+        Graph::build(vec![
             reporting(
                 "raw/ingest",
                 None,
@@ -2045,7 +2040,19 @@ mod tests {
                 r#"{"event":"outcome","needs_rerun":true,"outputs":[]}"#,
             ),
         ])
-        .unwrap();
+        .unwrap()
+    }
+
+    /// The loop's start runs each step's command with `--prepare` appended.
+    /// A step that brought its output up to date in place reports its new
+    /// version, which the loop's store takes while keeping the step's last
+    /// success. One that reports `needs_rerun` is run again by the request
+    /// the loop opens once the pass is over, and only it: nothing upstream
+    /// of it runs.
+    #[tokio::test]
+    async fn a_launch_records_each_prepare_outcome_and_reruns_what_needs_it() {
+        let root = tempfile::tempdir().unwrap();
+        let g = an_upgrade_with_a_rerun();
         assert!(Runner::new(root.path()).run(&g).await.unwrap().all_ok());
         let before = crate::supervisor::record::saved_state(root.path()).await;
 
@@ -2076,6 +2083,52 @@ mod tests {
             !after.steps["doc/render"].needs_rerun,
             "its re-run succeeded"
         );
+    }
+
+    /// The pass's end and the request that re-runs what it marked are one
+    /// write. Written apart, a reader between them found the pass over,
+    /// nothing open and a step still owed: the upgrade page said a re-run
+    /// had failed, and a test that stopped the loop there found the step
+    /// never ran again. Refusing the request stands in for that reader
+    /// without a race: the second write fails, and the first must not
+    /// stand alone.
+    #[tokio::test]
+    async fn a_pass_that_cannot_open_its_reruns_is_not_left_closed() {
+        use crate::supervisor::store::Store;
+        use datalib_sql::test_sql;
+
+        let root = tempfile::tempdir().unwrap();
+        let g = an_upgrade_with_a_rerun();
+        assert!(Runner::new(root.path()).run(&g).await.unwrap().all_ok());
+        let store = Store::open(root.path()).await.unwrap();
+        test_sql!(
+            "CREATE TRIGGER refuse_requests BEFORE INSERT ON requests \
+             BEGIN SELECT RAISE(ABORT, 'this test refuses every request'); END"
+        )
+        .query()
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+        let loop_store = Store::open(root.path()).await.unwrap();
+        let ran = Runner::new(root.path())
+            .run_forever(&g, &loop_store, &QuietHost)
+            .await;
+        loop_store.close().await;
+        let err = ran.expect_err("the loop's one request was refused");
+        assert!(
+            format!("{err:#}").contains("refuses every request"),
+            "{err:#}"
+        );
+
+        let job = store.latest_prepare_since("").await.unwrap();
+        let job = job.expect("the launch opened a prepare pass");
+        assert_eq!(
+            (job.closed, store.open_requests().await.unwrap().len()),
+            (None, 0),
+            "the pass stays open while what it marked has no request"
+        );
+        store.close().await;
     }
 
     /// A step that refuses `--prepare` (failure kind `incompatible`) is
