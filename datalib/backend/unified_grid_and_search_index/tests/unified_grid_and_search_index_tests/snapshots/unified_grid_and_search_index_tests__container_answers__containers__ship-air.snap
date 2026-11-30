@@ -3,8 +3,8 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: out
 ---
 # nodes, and the grid row each has
-uuid="00000000-0000-8376-8138-98b5e3d7ae50" source_id="ship-air" kind="Source Size" name="ship-air storage" sort_key="2369-04-15T00:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="tree" upstream_id="ship-air/ingest" row_markdown_uuid="00000000-0000-8376-8138-98b5e3d7ae50" row_is_document=1 row_kind="Source Size" row_provider="datalib" row_source_label="Storage" row_name="ship-air storage"
-uuid="00000000-0000-88da-b36e-289718ab00fd" source_id="ship-air" kind="Sensor Timeseries" name="AirVisual monitors — ship-air" sort_key="2024-08-30T23:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="timeseries" upstream_id="ship-air" row_markdown_uuid="00000000-0000-88da-b36e-289718ab00fd" row_is_document=1 row_kind="Sensor Timeseries" row_provider="airvisual" row_source_label="AirVisual" row_name="AirVisual monitors — ship-air"
+owner_uuid="00000000-0000-8376-8138-98b5e3d7ae50" uuid="00000000-0000-8376-8138-98b5e3d7ae50" source_id="ship-air" kind="Source Size" name="ship-air storage" sort_key="2369-04-15T00:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="tree" upstream_id="ship-air/ingest" row_markdown_uuid="00000000-0000-8376-8138-98b5e3d7ae50" row_is_document=1 row_kind="Source Size" row_provider="datalib" row_source_label="Storage" row_name="ship-air storage"
+owner_uuid="00000000-0000-88da-b36e-289718ab00fd" uuid="00000000-0000-88da-b36e-289718ab00fd" source_id="ship-air" kind="Sensor Timeseries" name="AirVisual monitors — ship-air" sort_key="2024-08-30T23:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="timeseries" upstream_id="ship-air" row_markdown_uuid="00000000-0000-88da-b36e-289718ab00fd" row_is_document=1 row_kind="Sensor Timeseries" row_provider="airvisual" row_source_label="AirVisual" row_name="AirVisual monitors — ship-air"
 
 # The Library tree's places, level by level
 source:ship-air
