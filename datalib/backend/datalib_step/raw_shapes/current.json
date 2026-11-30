@@ -271,7 +271,7 @@
   },
   "email": {
     "schema_hash": "ed3595e34b0583507363ed83279e459e883dd5eda28bc6b32765064c830a5de0",
-    "schema_version": 9,
+    "schema_version": 10,
     "shared_schema_version": 1,
     "sql": [
       "CREATE TABLE accounts( id TEXT PRIMARY KEY, payload TEXT NULL, name TEXT NULL, email_address TEXT NULL, is_personal INTEGER NULL, is_read_only INTEGER NULL)",
@@ -463,7 +463,7 @@
   },
   "google_takeout": {
     "schema_hash": "df79c1a1b55a3f14872b4ebabb8a12e74b7eaedfeeed51b886419b35faea8560",
-    "schema_version": 4,
+    "schema_version": 5,
     "shared_schema_version": 1,
     "sql": [
       "CREATE TABLE chat_attachments( id TEXT PRIMARY KEY, message_id TEXT NOT NULL, export_name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
@@ -756,7 +756,7 @@
   },
   "sms_backup_restore": {
     "schema_hash": "a71ac286d2402f4914c4cc3fe643c1437ca808f42dda63c83abadfb4df2ad5c0",
-    "schema_version": 1,
+    "schema_version": 2,
     "shared_schema_version": 1,
     "sql": [
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",

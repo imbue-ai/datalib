@@ -21,6 +21,10 @@
 //! the page's own loads, whose URLs the sanitizer alone writes, and never
 //! from a link, whose URL the sender wrote ([`believed_context`]).
 
+// The remote media CAS is keyed by sha256 until it is replaced
+// (AGENTS.md §"Hashes").
+#![allow(clippy::disallowed_types)]
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::OnceLock;
 use std::time::Duration;

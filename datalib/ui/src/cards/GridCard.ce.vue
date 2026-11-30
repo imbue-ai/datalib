@@ -357,9 +357,9 @@ const indexStateAsked = new Set<string>();
 const indexStateInflight = new Set<AbortController>();
 
 // True when either index-state column is on screen. Both are hidden by
-// default, and asking about a document costs a file read + a SHA-256
-// server-side, so this is what keeps the feature free for everyone who
-// isn't using it.
+// default, and asking about documents costs opening the search index
+// and two queries over it server-side, so this is what keeps the feature
+// free for everyone who isn't using it.
 function indexColumnsVisible(): boolean {
   if (!vueGrid) return false;
   return vueGrid.slickGrid

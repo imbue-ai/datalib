@@ -595,6 +595,11 @@ pub const LADDER: &[Migration] = &[
         name: "whether an email is muted joins read_marks",
         apply: |conn| Box::pin(add_muted_to_read_marks(conn)),
     },
+    Migration {
+        version: 10,
+        name: "a label known only by its name is keyed by the blake3 of it",
+        apply: |conn| Box::pin(super::labels::rekey_name_keyed_mailboxes(conn)),
+    },
 ];
 
 /// The column is made here because a mark is written from `$muted` below,

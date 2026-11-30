@@ -57,6 +57,7 @@ rust_library(
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:base64",
+        "@datalib_crates//:blake3",
         "@datalib_crates//:chrono",
         "@datalib_crates//:mail-parser",
         "@datalib_crates//:serde",
