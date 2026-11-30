@@ -119,6 +119,7 @@ rust_library(
         "//datalib/backend/columns:datalib_columns",
         "//datalib/backend/uri:datalib_uri",
         "//datalib/backend/log_filter:datalib_log_filter",
+        "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/metrics:datalib_metrics",
         "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/problem_mutes:datalib_problem_mutes",
@@ -225,6 +226,7 @@ rust_test(
     },
     deps = [
         ":datalib_http",
+        "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/core:datalib_core",
         "//datalib/backend/dag:datalib_dag",
@@ -326,19 +328,6 @@ rust_test(
     },
     deps = [
         "@datalib_crates//:tempfile",
-    ],
-)
-
-# Remote media ignores a proxy the environment names. Alone, because
-# the variables it sets would reach every test in a shared process.
-rust_test(
-    name = "remote_media_proxy_test",
-    size = "small",
-    srcs = ["tests/remote_media_proxy.rs"],
-    edition = "2021",
-    deps = [
-        ":datalib_http",
-        "@datalib_crates//:tokio",
     ],
 )
 

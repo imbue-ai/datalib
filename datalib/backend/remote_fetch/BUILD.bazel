@@ -1,0 +1,41 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# One remote image or media file fetched from a URL somebody else
+# wrote, behind the guard that keeps it off the machine's own network.
+# Linked by the app server's remote-media route and by a download that
+# owes the remote images a person let load (email's).
+rust_library(
+    name = "datalib_remote_fetch",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_remote_fetch",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/fetch:datalib_fetch",
+        "//datalib/backend/log_filter:datalib_log_filter",
+        "@datalib_crates//:reqwest",
+        "@datalib_crates//:tokio",
+        "@datalib_crates//:tracing",
+        "@datalib_crates//:url",
+    ],
+)
+
+rust_test(
+    name = "remote_fetch_unittests",
+    size = "small",
+    crate = ":datalib_remote_fetch",
+    deps = ["@datalib_crates//:tokio"],
+)
+
+# A fetch ignores a proxy the environment names. Alone, because the
+# variables it sets would reach every test in a shared process.
+rust_test(
+    name = "ignores_a_proxy_test",
+    size = "small",
+    srcs = ["tests/ignores_a_proxy.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_remote_fetch",
+        "@datalib_crates//:tokio",
+    ],
+)
