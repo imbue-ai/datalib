@@ -355,10 +355,11 @@ nodes, told apart by where their row is, not by their name:
 - **A link is a node too**, as a symlink is a file: its entry has a
   uuid, and opening `datalib:node/<link uuid>` opens what it points
   at.
-- **The four areas** (*Sources*, *Applets*, *Home*, *Manage*) are
-  nodes with fixed uuids, minted once by the rule in
-  [`entity_ids.md`](../entity_ids.md) from their names, so a pin of
-  *Manage* names `datalib:node/<uuid>` like any other.
+- **The areas** (*Sources*, *Applets*, *Home*, *Manage* and what
+  *Manage* holds) are nodes whose uuids are minted by the rule in
+  [`entity_ids.md`](../entity_ids.md) from their keys, in Rust
+  (`datalib_uri::library::Area`), the UI's copy generated from it; so a
+  pin of *Manage* names `datalib:node/<uuid>` like any other.
 - Sources, steps, contacts and documents keep the kinds they have
   (`group/`, `step/`, `contact/`, `doc/`): each is already one name for
   one thing, and opens its own card.
@@ -526,11 +527,10 @@ Each step is one PR and is useful alone.
    - **`docs/dev/plans/datalib_uris.md`'s §"One name for a node"** is
      not in its Claude Doc yet.
 6. **Pin a node** (§4): `libraryTreeView` takes a `root`. Built: `root`
-   is any node's `datalib:` name, a source's or a node's; each node
-   Datalib makes has a fixed uuid, in `ui/src/cards/libraryNodes.json`,
-   which the route reads too, so *Manage* and *Contacts* are named
-   `datalib:node/<uuid>` like any other, can be linked from *Home*, and
-   open from a `/name/node/` address. The route answers each node's
+   is any node's `datalib:` name, a source's, an applet's or a node's;
+   each area Datalib makes is named `datalib:node/<uuid>` like any
+   other (see the cleanup after step 7), can be linked from *Home*, and
+   opens from a `/name/node/` address. The route answers each node's
    `name` and, at `GET /library/node`, a node itself. *Pin to sidebar*
    is on the tree's menu; the default pins are the Dashboard, Search,
    *Manage* (whose own card is now the Sources table, which "Open
@@ -555,6 +555,22 @@ Each step is one PR and is useful alone.
    email thread under each of its labels) are links of the same kind
    and resolve the same way. Folders filled from a saved search stay
    "Not now".
+
+   **Cleanup after a review (2026-11-30).** One way to name a node:
+   the tree's three routes take and answer only `datalib:` names, and a
+   route-only spelling (`source:<id>`, `contacts:label:<label>`) is a
+   400 that says how to name one. `datalib_uri::Name` reads and writes
+   `group`, `step` and `applet` names too, the one reader of them in
+   Rust (`datalib_columns::Entity` is gone), and `ui/src/uri.ts` the
+   same, over shared fixtures. The areas' uuids are minted in Rust and
+   generated for the UI (no build had released the step-6 uuids, so
+   none was kept). A label a person gave contacts is a node,
+   `datalib:node/<uuid>` minted from the label by the contacts crate,
+   placed under the contacts applet's node; the grid applet still reads
+   the labels from the contacts store, and how an applet places its own
+   nodes without that is still to decide. The tree's rows are ided by
+   the names from its top down to them, as a file's path is. A node
+   with no name is labelled by one function wherever it is shown.
 
 `docs/dev/plans/datalib_uris.md`, whose Claude Doc is the source of
 truth, gets §"One name for a node" (a person's folder, a link and each

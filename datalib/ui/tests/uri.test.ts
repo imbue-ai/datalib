@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  parseApplet,
   parseDoc,
+  parseGroup,
   parseNode,
+  parseStep,
+  writeApplet,
+  writeGroup,
+  writeStep,
   parsePhoto,
   splitLibrary,
   titleSlug,
@@ -23,6 +29,9 @@ type Fixture = {
   title?: string;
   photo?: string;
   node?: string;
+  group?: string;
+  step?: string;
+  applet?: string;
   library?: string;
 };
 
@@ -39,12 +48,28 @@ describe("datalib names", () => {
     it(`reads ${f.name} as a node or not`, () => {
       expect(parseNode(name)).toEqual(f.node ?? null);
     });
-    if (f.doc || f.photo || f.node) {
+    const inLibrary = (written: string) => (f.library ? withLibrary(written, f.library) : written);
+    it(`reads ${f.name} as a group, a step or an applet, or none`, () => {
+      expect(parseGroup(name)).toEqual(f.group ?? null);
+      expect(parseStep(name)).toEqual(f.step ?? null);
+      expect(parseApplet(name)).toEqual(f.applet ?? null);
+    });
+    for (const [id, write] of [
+      [f.group, writeGroup],
+      [f.step, writeStep],
+      [f.applet, writeApplet],
+    ] as const) {
+      if (id) {
+        it(`writes ${f.name}`, () => {
+          expect(inLibrary(write(id))).toBe(f.link);
+        });
+      }
+    }
+    if (f.doc || f.photo || f.node || f.group || f.step || f.applet) {
       it(`reads ${f.name}'s library`, () => {
         expect(split?.library ?? null).toEqual(f.library ?? null);
       });
     }
-    const inLibrary = (written: string) => (f.library ? withLibrary(written, f.library) : written);
     if (f.doc) {
       const doc = f.doc;
       it(`writes ${f.name}`, () => {

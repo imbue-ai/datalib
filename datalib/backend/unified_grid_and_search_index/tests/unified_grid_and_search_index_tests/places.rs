@@ -392,6 +392,7 @@ async fn a_node_is_read_by_its_uuid() {
             source_id: SOURCE.into(),
             kind: "Slack channel".into(),
             name: Some("#bridge".into()),
+            preview: Some(String::new()),
             markdown_uuid: None,
             places_below: false,
         })

@@ -21,9 +21,9 @@ exports_files([
     # Generated from the Rust enums; see
     # //datalib/backend/http:ui_enums.update.
     "src/generated/enums.ts",
-    # The uuids of the Library tree's own nodes, which the grid applet
-    # reads too.
-    "src/cards/libraryNodes.json",
+    # Generated from `datalib_uri::library::Area`; see
+    # //datalib/backend/uri:library_areas.update.
+    "src/generated/libraryAreas.ts",
     # The names `uri.ts` and `datalib_uri` both read and write.
     "tests/uri-fixtures.json",
 ])

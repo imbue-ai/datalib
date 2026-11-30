@@ -52,55 +52,6 @@ pub use schema::EntryRow;
 /// The table, then its index: what the store is opened with.
 pub const DDL: &[&str] = &[schema::DDL[0].1, schema::INDEXES[0].1];
 
-/// What a link may name: a group, a step, or a name `datalib_uri` reads
-/// (a document, a node, a photo). A link to a person's folder names it
-/// as a node, `datalib:node/<uuid>`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
-    Group(String),
-    Step(String),
-    Name(datalib_uri::Name),
-}
-
-const GROUP: &str = "datalib:group/";
-const STEP: &str = "datalib:step/";
-
-impl Target {
-    /// `None` for anything else: the id goes into a route.
-    pub fn parse(s: &str) -> Option<Self> {
-        if let Some(id) = s.strip_prefix(GROUP) {
-            return is_config_id(id).then(|| Target::Group(id.to_string()));
-        }
-        if let Some(id) = s.strip_prefix(STEP) {
-            return (is_config_id(id) && id.contains('/')).then(|| Target::Step(id.to_string()));
-        }
-        datalib_uri::Name::parse(s).map(Target::Name)
-    }
-
-    pub fn write(&self) -> String {
-        match self {
-            Target::Group(id) => format!("{GROUP}{id}"),
-            Target::Step(id) => format!("{STEP}{id}"),
-            Target::Name(name) => name.write(),
-        }
-    }
-}
-
-/// An id as the config loader takes one: path segments of the portable
-/// filename characters, none of them `.` or `..`.
-fn is_config_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.split('/').all(|seg| {
-            let mut chars = seg.chars();
-            seg != "."
-                && seg != ".."
-                && chars
-                    .next()
-                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
-                && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
-        })
-}
-
 /// One entry as a folder lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -222,10 +173,10 @@ impl Store {
         target: &str,
         name: &str,
     ) -> Result<Result<String, Refused>> {
-        let Some(target) = Target::parse(target) else {
+        let Some(target) = datalib_uri::Name::parse(target) else {
             return Ok(Err(Refused(format!(
-                "{target:?} is no name a link takes: datalib:group/<id>, \
-                 datalib:step/<id>, or a datalib:doc/, node/ or photo/ name"
+                "{target:?} is no name a link takes: a `datalib:` name, such as \
+                 datalib:group/<id> or datalib:node/<uuid>"
             ))));
         };
         let name = match self.checked(parent, name).await? {
@@ -410,28 +361,6 @@ mod tests {
     use super::*;
 
     const PLACE: &str = "0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10";
-
-    #[test]
-    fn a_link_takes_a_group_a_step_or_a_name() {
-        let node = format!("datalib:node/{PLACE}");
-        for ok in [
-            "datalib:group/slack",
-            "datalib:step/slack/render_markdown",
-            node.as_str(),
-        ] {
-            assert_eq!(Target::parse(ok).map(|t| t.write()).as_deref(), Some(ok));
-        }
-        for refused in [
-            "datalib:group/",
-            "datalib:group/../config.toml",
-            "datalib:step/slack",
-            "datalib:node/not-a-uuid",
-            "datalib:folder/x",
-            "https://example.com",
-        ] {
-            assert_eq!(Target::parse(refused), None, "{refused}");
-        }
-    }
 
     fn rt() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_current_thread()

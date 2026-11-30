@@ -96,6 +96,57 @@ export function parseNode(link: string): string | null {
   return isUuid(id) ? id : null;
 }
 
+// A config entry's id: path segments of the portable filename characters,
+// none of them `.` or `..`, as the config loader takes one.
+const CONFIG_ID =
+  /^(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*)*$/;
+
+/** Whether `id` is a config entry's id, as a group's, a step's or an
+ *  applet's name carries it. */
+export function isConfigId(id: unknown): id is string {
+  return typeof id === "string" && CONFIG_ID.test(id);
+}
+
+const GROUP = "datalib:group/";
+const STEP = "datalib:step/";
+const APPLET = "datalib:applet/";
+
+/** A `[[groups]]` entry: a source, a comparison, an index. */
+export function writeGroup(id: string): string {
+  return GROUP + id;
+}
+
+/** The group's id, or `null` for anything that is not a `group` name. */
+export function parseGroup(link: string): string | null {
+  if (!link.startsWith(GROUP)) return null;
+  const id = link.slice(GROUP.length);
+  return isConfigId(id) ? id : null;
+}
+
+/** A `[[steps]]` entry, `<group>/<function>`. */
+export function writeStep(id: string): string {
+  return STEP + id;
+}
+
+/** The step's id, or `null` for anything that is not a `step` name. */
+export function parseStep(link: string): string | null {
+  if (!link.startsWith(STEP)) return null;
+  const id = link.slice(STEP.length);
+  return isConfigId(id) && id.includes("/") ? id : null;
+}
+
+/** An `[[applets]]` entry. */
+export function writeApplet(id: string): string {
+  return APPLET + id;
+}
+
+/** The applet's id, or `null` for anything that is not an `applet` name. */
+export function parseApplet(link: string): string | null {
+  if (!link.startsWith(APPLET)) return null;
+  const id = link.slice(APPLET.length);
+  return isConfigId(id) && !id.includes("/") ? id : null;
+}
+
 /** A name, and the library it is in when the link names one. */
 export type Link = { name: string; library: string | null };
 

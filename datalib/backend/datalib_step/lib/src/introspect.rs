@@ -34,7 +34,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use sqlx::{Row, SqlitePool};
 
-use datalib_columns::Entity;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::message::{entity_link, stamp_text_html};
@@ -333,7 +332,10 @@ fn report_front(source_id: &str, now: &str) -> Front {
 fn report_body(source_id: &str, subjects: &[Subject], now: &str) -> String {
     // The group and each store's step are chips: the app shows the name
     // the config gives them now, and opens them (docs/dev/chips.md).
-    let group = entity_link(source_id, &Entity::Group(source_id).uri(), source_id);
+    let group_name = datalib_uri::Name::Group {
+        id: source_id.to_string(),
+    };
+    let group = entity_link(source_id, &group_name.write(), source_id);
     let measured = stamp_text_html(now);
     let mut out = format!(
         "{}# {group} — storage\n\nMeasured {measured}.\n\n",
@@ -369,7 +371,10 @@ fn report_body(source_id: &str, subjects: &[Subject], now: &str) -> String {
 /// A step chip, shown as its function until the app resolves it.
 fn step_link(step: &str) -> String {
     let function = step.rsplit('/').next().unwrap_or(step);
-    entity_link(function, &Entity::Step(step).uri(), step)
+    let step_name = datalib_uri::Name::Step {
+        id: step.to_string(),
+    };
+    entity_link(function, &step_name.write(), step)
 }
 
 /// The report, read together at the top of its source, as the subject

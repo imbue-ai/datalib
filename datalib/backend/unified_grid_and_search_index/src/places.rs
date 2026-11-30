@@ -112,16 +112,43 @@ pub struct Node {
     pub source_id: String,
     pub kind: String,
     pub name: Option<String>,
+    /// The start of its own text, as on [`Place`].
+    pub preview: Option<String>,
     /// The document it is; `None` for a node that is none.
     pub markdown_uuid: Option<String>,
     /// Whether places lie below it.
     pub places_below: bool,
 }
 
+impl Node {
+    /// What it is called, as [`label`] says.
+    pub fn label(&self) -> String {
+        label(self.name.as_deref(), self.preview.as_deref(), &self.kind)
+    }
+}
+
+impl Place {
+    /// What it is called, as [`label`] says.
+    pub fn label(&self) -> String {
+        label(self.name.as_deref(), self.preview.as_deref(), &self.kind)
+    }
+}
+
+/// What a node is called wherever it is shown: its name, else the first
+/// line of its own text (an untitled Notion discussion), else its kind.
+pub fn label(name: Option<&str>, preview: Option<&str>, kind: &str) -> String {
+    let named = name.map(str::trim).filter(|n| !n.is_empty());
+    let text = preview
+        .map(str::trim)
+        .and_then(|t| t.lines().next())
+        .filter(|t| !t.is_empty());
+    named.or(text).unwrap_or(kind).to_string()
+}
+
 /// The node `?1` names.
 pub const NODE_SQL: Sql = sql!(
     "unified_grid_and_search_index.read_node",
-    "SELECT n.uuid, n.source_id, n.kind, n.name, g.markdown_uuid, \
+    "SELECT n.uuid, n.source_id, n.kind, n.name, g.preview, g.markdown_uuid, \
          EXISTS (SELECT 1 FROM nodes b INDEXED BY nodes_places \
                  WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
      FROM nodes n INDEXED BY sqlite_autoindex_nodes_1 \

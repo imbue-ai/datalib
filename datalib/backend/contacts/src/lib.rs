@@ -453,6 +453,22 @@ impl DecidedHow {
 /// receipt, a notification). What the review shows a toggle for.
 pub const REAL: &str = "real";
 
+/// The uuid of the Library tree's node for a label a person gave
+/// contacts, minted from the label by the one rule
+/// (`docs/dev/entity_ids.md`): the contacts applet places it under its own
+/// node, named `datalib:node/<uuid>` like any other.
+pub fn label_node_uuid(label: &str) -> String {
+    datalib_id::Identity::mint(
+        datalib_id::IdNamespace::Contacts,
+        "datalib_contacts",
+        None,
+        "label",
+        label.to_string(),
+        None,
+    )
+    .uuid
+}
+
 /// Who makes a link or a contact: a person, or an agent giving its
 /// reason, how sure it is and which of its runs this is.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use datalib_columns::{
-    source_catalog, ColumnSearch, ColumnSpec, ColumnType, DocumentLink, Entity, FreeTextMatch,
-    Identity, KeyValues, RowsSpec, SearchKeySpec, ValueSuggestion,
+    source_catalog, ColumnSearch, ColumnSpec, ColumnType, DocumentLink, FreeTextMatch, Identity,
+    KeyValues, RowsSpec, SearchKeySpec, ValueSuggestion,
 };
 use datalib_handle::{Handle, HandleKind};
 use datalib_query::table::{Column, FreeText, SearchTable};
@@ -630,7 +630,12 @@ impl Sources {
             detail: r#type.map(|t| t.label),
             // A group the config declares is a chip the viewer can
             // resolve and open; an id it does not know is only a name.
-            entity: group.map(|_| Entity::Group(source_id).uri()),
+            entity: group.map(|_| {
+                datalib_uri::Name::Group {
+                    id: source_id.to_string(),
+                }
+                .write()
+            }),
         }
     }
 }

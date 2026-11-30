@@ -23,7 +23,7 @@ import { setCardHelp } from "@/cards/help";
 import { cardType, newCardId } from "@/cards/cardId";
 import { displayTitle } from "@/cards/title";
 import { librarySource, sameCard } from "@/cards/cardSources";
-import { MANAGE_CARD, fixedName } from "@/cards/library";
+import { CONTACTS_APPLET, MANAGE_CARD } from "@/cards/library";
 import { editMode } from "@/editMode";
 import { decodeColumns } from "@/router/columns";
 import { pushToast } from "@/toasts";
@@ -120,7 +120,7 @@ function dashboard(): TreeNode {
 // and Contacts cards, and a tree that had them keeps them. Manage and
 // Contacts are nodes of the Library, pinned as the tree under each.
 function defaultPins(): TreeNode[] {
-  const contacts = librarySource({ root: fixedName("contacts:"), name: "Contacts" });
+  const contacts = librarySource({ root: CONTACTS_APPLET, name: "Contacts" });
   return [
     dashboard(),
     { ...makeCard(newCardId(), "searchView()"), name: "Search" },

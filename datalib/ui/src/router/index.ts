@@ -65,7 +65,7 @@ async function cardOfName(named: Named): Promise<string | null> {
       // A node the index does not hold may be one of the Library's own: a
       // folder or link of Home, or a node Datalib makes, which open as
       // the tree under them.
-      const own = await fetchLibraryNode(named.id).catch(() => null);
+      const own = await fetchLibraryNode(writeNode(named.id)).catch(() => null);
       if (own) return librarySource({ root: writeNode(named.id), name: own.label });
       pushToast(`This library has no node ${named.id}`);
       return null;

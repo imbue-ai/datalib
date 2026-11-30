@@ -133,65 +133,79 @@ no](searching.md#when-the-search-says-no)).
 
 ### The Library tree
 
-`GET /library/children` answers each level of the Library tree, every
-kind of node through the one route. `node` says which:
+Three routes read the Library tree, and each takes a node by its
+`datalib:` name (`node=`) and answers nodes by theirs:
 
-- none: the top, always in this order: `sources:` (*Sources*),
-  `applets:` (*Applets*), `home:` (*Home*, yours) and `manage:`
-  (*Manage*);
-- `sources:`: each source the config declares, in its order, as
-  `source:<group id>`;
-- `source:<group id>`: the group's steps, in the config's order, as
-  `step:<step id>`, then the places at its top, as `/places` lists them
-  ([below](#places)), in the source's order and then by name;
-- a place's uuid: the places in it, the same way;
-- `applets:`: the applets you open that the config runs: *Contacts*
-  (`contacts:`) and *Time series* (`applet:unified_time_series_index`);
-- `contacts:`: the labels your contacts carry, by name, as
-  `contacts:label:<label>`;
-- `manage:`: `manage:sources` (the Sources table), `manage:comparisons`,
-  `manage:indexes`, `manage:applets`, `manage:packages` and
-  `manage:config` (`config.toml`);
-- `manage:comparisons`: each comparison of two of a source's commits (a
-  `diff` group), as `source:<group id>`;
-- `manage:indexes`: each group with no type that runs a step, such as
-  the grid and search index, as `source:<group id>`;
-- `manage:applets`: every applet the config runs, by its id, as
-  `manage:applet:<applet id>`;
-- `home:`: the folders and links directly under *Home*, folders first,
-  then links, each by name; a folder's uuid: what is in it, the same way;
-- a link's uuid: what lies under what it names, as if it were there: a
+- `GET /library/children?node=`: what lies directly under the node, the
+  whole level, as `{"children": [ … ]}`;
+- `GET /library/node?node=`: the node itself, as its parent's level
+  lists it, as `{"node": … }`; 404 for one the library does not have;
+- `GET /library/path?node=`: where it lives (below).
+
+A node is named one of these ways:
+
+- `datalib:node/<uuid>`: an area of the tree Datalib makes (*Sources*,
+  *Applets*, *Home*, *Manage*, and *Manage*'s *Sources* table,
+  *Comparisons*, *Indexes*, *Applets*, *Packages* and *config.toml*),
+  whose uuids are minted from their names
+  (`datalib_uri::library::Area`); a place of a source; a folder or a link
+  of *Home*; a label you gave contacts;
+- `datalib:group/<id>`: a source, a comparison or an index;
+- `datalib:step/<id>`: one of its steps;
+- `datalib:applet/<id>`: an applet;
+- `datalib:doc/<page>`: a document, read as its page's node.
+
+No `node` asks for the top. What each level holds:
+
+- the top: *Sources*, *Applets*, *Home* (yours) and *Manage*, always in
+  that order;
+- *Sources*: each source the config declares, in its order;
+- a source: its steps, in the config's order, then the places at its
+  top, as `/places` lists them ([below](#places)), in the source's order
+  and then by name; a place: the places in it, the same way;
+- *Applets*: the applets you open that the config runs, *Contacts* and
+  *Time series*; *Contacts* holds the labels you gave contacts, by name,
+  which the contacts applet places there;
+- *Manage*: the *Sources* table, *Comparisons* (each comparison of two of
+  a source's commits, a `diff` group), *Indexes* (each group with no type
+  that runs a step, such as the grid and search index), *Applets* (every
+  applet the config runs), *Packages* and *config.toml*;
+- *Home*: the folders and links directly under it, folders first, then
+  links, each by name; a folder, what is in it, the same way;
+- a link: what lies under what it names, as if it were there: a
   source's steps and places, a place's places. A link to a link holds
   nothing.
 
-Every other node holds nothing: a step, a label, an applet, and
-`manage:sources`, `manage:packages` and `manage:config`. A label's
-contacts are the contacts app's to list.
+Every other node holds nothing: a step, a contact label, an applet with
+no nodes, and *Manage*'s *Sources* table, *Packages* and *config.toml*.
+A label's contacts are the contacts app's to list.
 
-The answer is `{"children": [ … ]}`, the whole level. Each child has the
-`id` to ask for to open it, its `label` and `has_children`; a place also
-its `kind` and, when it is a document, its `doc`; a label its
-`description`, how many contacts carry it; a group its `mark`; a folder
-or a link of *Home* `"home": true`, and a link its `target`, and
-`"gone": true` once the library no longer has what it names. Every node
-with a `datalib:` name has it as `name`: `datalib:group/<id>`,
-`datalib:step/<id>`, or `datalib:node/<uuid>` for a place, a folder or
-link of *Home*, and each node Datalib makes. Those last have uuids of
-their own, fixed in `ui/src/cards/libraryNodes.json`, and `node` takes
-that uuid as it takes the node's spelling (`manage:`).
+Each child has its `name`, its `label` and `has_children`; a place also
+its `kind` and, when it is a document, its `doc`; a contact label its
+`kind` (`Contact label`) and its `description`, how many contacts carry
+it; a group its `mark`; a folder or a link of *Home* `"home": true`, and
+a link its `target`, and `"gone": true` once the library no longer has
+what it names. A node with no name of its own (an untitled Notion
+discussion) is labelled by the first line of its text, alike in a level
+and alone. A step's `label` is the function its id ends in
+(`render_markdown`); the app draws it as its chip, named as the Sources
+table names it.
 
 Everything lives in one place in the tree, its **canonical location**,
 however many links point at it. `GET /library/path?node=` answers it
-as `path`, the ids to open from the top down to the node: a source
-under `sources:` (a comparison or an index under `manage:`), a step
-under its source, a place under each place above it, a folder of
-*Home* under `home:` and the folders above it. A link of *Home* answers
-where what it names lives, as `realpath` follows a symlink, and a link
-to a link lives nowhere. A thread or a page that is no place answers
-the path of the nearest place above it, and itself as `doc`. A step's
-`label` is the function its id ends in (`render_markdown`); the app
-draws it as its chip, named as the Sources table names it. A `node` in
-any other shape is refused with a 400.
+as `path`, the names to open from the top down to the node: a source
+under *Sources* (a comparison or an index under *Manage*), a step under
+its source, a place under each place above it, an applet under
+*Applets* (or *Manage* › *Applets* for one you do not open), a contact
+label under *Contacts*, a folder of *Home* under *Home* and the folders
+above it. A link of *Home* answers where what it names lives, as
+`realpath` follows a symlink, and a link to a link lives nowhere. A
+thread or a page that is no place answers the path of the nearest place
+above it, and itself as `doc`.
+
+A `node` that is no such name is refused with a 400 that says how to
+name one, the spellings an earlier build took (`sources:`,
+`source:<id>`, `contacts:label:<label>`) among them.
 
 ### Home
 

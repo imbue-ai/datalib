@@ -40,7 +40,7 @@ import { entities, entityCell } from "./entities";
 import { nodeCell } from "./nodeChip";
 import {
   FIRST_OPEN,
-  HOME_NODE,
+  HOME,
   TREE_PICKS,
   dropOn,
   treeActionOf,
@@ -48,13 +48,12 @@ import {
   isHomeFolder,
   linkTargetOf,
   nameOf,
-  nodeOfName,
+  homeUuid,
+  isTreeName,
   nodeOpts,
   takeLocateAsk,
   paneSource,
   pinOf,
-  rootNodeOf,
-  routeOf,
   treeChip,
   treeNode,
   type Drop,
@@ -101,7 +100,7 @@ let tree: VsTree | null = null;
 const loaded = new Map<string, TreeNode>();
 
 async function levelUnder(parent: TreeNode | null): Promise<TreeNode[]> {
-  const level = (await api.fetchLibraryChildren(parent ? routeOf(parent) : null)).map((c) =>
+  const level = (await api.fetchLibraryChildren(parent ? parent.name : null)).map((c) =>
     treeNode(c, parent),
   );
   for (const n of level) loaded.set(n.id, n);
@@ -255,35 +254,36 @@ let treeReady: Promise<void> = new Promise(() => {});
 /// selects it and shows it beside the tree. A thing outside this tree's
 /// root is shown by the whole Library.
 async function locate(name: string) {
-  const spelled = nodeOfName(name);
-  if (!spelled || !tree) return;
+  if (!isTreeName(name) || !tree) return;
   let where: { path: string[]; doc?: string };
   try {
-    where = await api.fetchLibraryPath(spelled);
+    where = await api.fetchLibraryPath(name);
   } catch (e) {
     pushToast(`Could not find where ${name} lives: ${(e as Error).message}`);
     return;
   }
-  const from = rootNode ? where.path.indexOf(routeOf(rootNode)) : -1;
+  const from = rootNode ? where.path.indexOf(rootNode.name) : -1;
   if (rootNode && from < 0) {
     props.ctx.host.openCards(revealSource(name));
     return;
   }
   await treeReady;
-  const path = where.path.slice(from + 1);
+  // A row's id is the names from the tree's top down to it.
+  let id = rootNode?.id ?? null;
   let last: TreeNode | null = null;
-  for (const id of path) {
+  for (const step of where.path.slice(from + 1)) {
     if (last) await tree.expand(last);
+    id = id === null ? step : `${id}>${step}`;
     last = loaded.get(id) ?? null;
     if (!last) {
-      pushToast(`Could not open the tree down to ${name}: ${id} is not where it should be`);
+      pushToast(`Could not open the tree down to ${name}: ${step} is not where it should be`);
       return;
     }
   }
   if (last) tree.select(last);
   const at = last ?? rootNode;
   if (!at) return;
-  void show(where.doc ? { node: routeOf(at), name: at.label, doc: where.doc } : nodeOpts(at));
+  void show(where.doc ? { node: at.name, name: at.label, doc: where.doc } : nodeOpts(at));
 }
 
 // Opening the whole Library again, to show something, lands here once
@@ -304,9 +304,15 @@ const stopReopened = props.ctx.bus.subscribe(TOPIC_CARD_REOPENED, (payload) => {
 /// frame it causes each ask for one, and the tree takes one update of a
 /// level at a time.
 let reading: Promise<void> = Promise.resolve();
+
+/// The row the tree holds for `name`, the first if it shows it twice.
+function loadedNamed(name: string): TreeNode | undefined {
+  for (const n of loaded.values()) if (n.name === name) return n;
+  return undefined;
+}
 function refreshHome(folder: TreeNode | null = null): Promise<void> {
   reading = reading.then(async () => {
-    const home = loaded.get(HOME_NODE);
+    const home = loadedNamed(HOME);
     if (home?.hasChildren) await tree?.refresh(home);
     else await tree?.refresh();
     const open = folder && loaded.get(folder.id);
@@ -326,7 +332,7 @@ async function changeHome(what: string, run: () => Promise<unknown>, folder: Tre
   await refreshHome(folder);
 }
 
-const folderOf = (folder: TreeNode) => (folder.id === HOME_NODE ? null : folder.id);
+const folderOf = (folder: TreeNode) => (folder.name === HOME ? null : homeUuid(folder));
 
 async function runAction(action: TreeAction, node: TreeNode) {
   switch (action) {
@@ -340,7 +346,8 @@ async function runAction(action: TreeAction, node: TreeNode) {
     case "rename": {
       const name = await askName("Rename", node.label);
       if (name && name !== node.label) {
-        await changeHome("rename it", () => api.renameHomeEntry(node.id, name), null);
+        const uuid = homeUuid(node);
+        if (uuid) await changeHome("rename it", () => api.renameHomeEntry(uuid, name), null);
       }
       return;
     }
@@ -348,8 +355,10 @@ async function runAction(action: TreeAction, node: TreeNode) {
       const holds = node.target === undefined && node.hasChildren;
       const asked = `Remove the folder “${node.label}” and everything in it? What its links name stays where it is.`;
       if (holds && !(await confirmAction(asked))) return;
-      if (shown.value?.node === node.id) void show(null);
-      await changeHome("remove it", () => api.removeHomeEntry(node.id), null);
+      const uuid = homeUuid(node);
+      if (!uuid) return;
+      if (shown.value?.node === node.name) void show(null);
+      await changeHome("remove it", () => api.removeHomeEntry(uuid), null);
       return;
     }
     case "pin": {
@@ -360,7 +369,7 @@ async function runAction(action: TreeAction, node: TreeNode) {
     case "add-to-home": {
       const target = nameOf(node);
       if (target) {
-        const home = loaded.get(HOME_NODE) ?? null;
+        const home = loadedNamed(HOME) ?? null;
         await changeHome("add the link", () => api.makeHomeLink(null, target, node.label), home);
       }
       return;
@@ -482,12 +491,13 @@ watchEffect(() => {
   const el = titleEl.value;
   const opts = shown.value;
   if (!el || !opts) return;
-  if (opts.folder) {
+  if (opts.folder || opts.contactsLabel !== undefined) {
     el.replaceChildren(paneTitle.value || opts.name || "");
     return;
   }
   const node: TreeNode = {
     id: opts.node,
+    name: opts.node,
     label: paneTitle.value || opts.name || "",
     hasChildren: false,
     ...(opts.doc ? { doc: opts.doc } : {}),
@@ -517,10 +527,8 @@ function holdLink(ev: Event) {
 /// The node `root` names, as the route says it is; null, having said why,
 /// when the library has none.
 async function readRoot(root: string): Promise<TreeNode | null> {
-  const spelled = rootNodeOf(root);
   try {
-    if (spelled === null) throw new Error(`${root} is no source or node`);
-    return treeNode(await api.fetchLibraryNode(spelled));
+    return treeNode(await api.fetchLibraryNode(root));
   } catch (e) {
     failed.value = `${props.name ?? root} is not in this library: ${(e as Error).message}`;
     loading.value = false;

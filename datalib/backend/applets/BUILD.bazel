@@ -12,8 +12,7 @@ load("//tools:insta.bzl", "insta_update")
 rust_binary(
     name = "datalib_applet",
     srcs = glob(["src/**/*.rs"]),
-    # The uuids of the Library tree's own nodes, which the UI reads too.
-    compile_data = glob(["src/**/*.js"]) + ["//datalib/ui:src/cards/libraryNodes.json"],
+    compile_data = glob(["src/**/*.js"]),
     crate_name = "datalib_applet",
     crate_root = "src/main.rs",
     edition = "2021",
@@ -49,7 +48,6 @@ rust_binary(
         "//datalib/backend/sql_guard:datalib_sql_guard",
         "//datalib/backend/unified_grid_and_search_index:datalib_unified_grid_and_search_index",
         "//datalib/backend/uri:datalib_uri",
-        "//datalib/backend/uuid_text:datalib_uuid_text",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:axum",
         "@datalib_crates//:base64",

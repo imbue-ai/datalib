@@ -4,7 +4,10 @@
 //! UI; both read and write `ui/tests/uri-fixtures.json` alike. A `doc`
 //! link may carry its page's title as words before the uuid
 //! (`datalib:doc/Ten-Forward-<uuid>`), for a person to read; this reads
-//! past them and writes none.
+//! past them and writes none. [`library`] names the Library tree's own
+//! areas.
+
+pub mod library;
 
 /// A name read back, or one to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,15 +21,26 @@ pub enum Name {
     /// A photo or video, by its grid row's uuid; whichever applet says it
     /// serves `photo` hands out its pictures (docs/dev/applets.md).
     Photo { id: String },
-    /// A node of a source's tree, by its `data_nodes` uuid: a channel, a
-    /// label, a folder, a page (docs/dev/chips.md § "A node").
+    /// A node of the Library tree, by its uuid: a channel, a label, a
+    /// folder, a page (docs/dev/chips.md § "A node"); a folder or a link of
+    /// Home; an area of the tree ([`library::Area`]).
     Node { id: String },
+    /// A `[[groups]]` entry of the config, by its id: a source, a
+    /// comparison, an index.
+    Group { id: String },
+    /// A `[[steps]]` entry, by its id, `<group>/<function>`.
+    Step { id: String },
+    /// An `[[applets]]` entry, by its id.
+    Applet { id: String },
 }
 
 const SCHEME: &str = "datalib:";
 const DOC: &str = "doc/";
 const PHOTO: &str = "photo/";
 const NODE: &str = "node/";
+const GROUP: &str = "group/";
+const STEP: &str = "step/";
+const APPLET: &str = "applet/";
 
 impl Name {
     /// A page, at `section` when it is not the page itself.
@@ -53,6 +67,9 @@ impl Name {
             },
             Name::Photo { id } => format!("{SCHEME}{PHOTO}{id}"),
             Name::Node { id } => format!("{SCHEME}{NODE}{id}"),
+            Name::Group { id } => format!("{SCHEME}{GROUP}{id}"),
+            Name::Step { id } => format!("{SCHEME}{STEP}{id}"),
+            Name::Applet { id } => format!("{SCHEME}{APPLET}{id}"),
         }
     }
 
@@ -67,6 +84,22 @@ impl Name {
         if let Some(id) = rest.strip_prefix(NODE) {
             return datalib_uuid_text::is_dashed(id).then(|| Name::node(id));
         }
+        // A config id is a path of portable filename characters, which
+        // the route it goes into cannot climb out of.
+        let config = |id: &str| is_config_id(id).then(|| id.to_string());
+        if let Some(id) = rest.strip_prefix(GROUP) {
+            return config(id).map(|id| Name::Group { id });
+        }
+        if let Some(id) = rest.strip_prefix(STEP) {
+            return config(id)
+                .filter(|id| id.contains('/'))
+                .map(|id| Name::Step { id });
+        }
+        if let Some(id) = rest.strip_prefix(APPLET) {
+            return config(id)
+                .filter(|id| !id.contains('/'))
+                .map(|id| Name::Applet { id });
+        }
         let rest = rest.strip_prefix(DOC)?;
         let (titled, section) = rest.split_once('#').unwrap_or((rest, ""));
         let page = after_title(titled)?;
@@ -80,6 +113,21 @@ impl Name {
             section: (!section.is_empty()).then(|| section.to_string()),
         })
     }
+}
+
+/// An id as the config loader takes one: path segments of the portable
+/// filename characters, none of them `.` or `..`.
+fn is_config_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.split('/').all(|seg| {
+            let mut chars = seg.chars();
+            seg != "."
+                && seg != ".."
+                && chars
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+                && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        })
 }
 
 /// A name with the library it is in: what a link that leaves the app
@@ -164,6 +212,12 @@ mod tests {
         photo: Option<String>,
         #[serde(default)]
         node: Option<String>,
+        #[serde(default)]
+        group: Option<String>,
+        #[serde(default)]
+        step: Option<String>,
+        #[serde(default)]
+        applet: Option<String>,
         /// What the UI wrote the link with; this writes no title.
         #[serde(default)]
         title: Option<String>,
@@ -188,7 +242,10 @@ mod tests {
                     section: d.section,
                 })
                 .or(f.photo.map(|id| Name::Photo { id }))
-                .or(f.node.map(|id| Name::Node { id }));
+                .or(f.node.map(|id| Name::Node { id }))
+                .or(f.group.map(|id| Name::Group { id }))
+                .or(f.step.map(|id| Name::Step { id }))
+                .or(f.applet.map(|id| Name::Applet { id }));
             let read = Link::parse(&f.link);
             assert_eq!(
                 read.clone().map(|l| l.name),

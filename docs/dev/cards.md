@@ -794,20 +794,22 @@ besides components:
   steps, then its places: an account, a label, a workspace, a channel, a
   folder, a page, a chat, each a level of places. A thread or a message
   is no place, so it is not in the tree. *Applets* holds *Contacts*,
-  each label your contacts carry under it, and *Time series*, where the
-  config runs their applets. *Manage* holds *Sources* (the Sources
+  with each label your contacts carry under it as a node the contacts
+  applet places, and *Time series*, where the config runs their
+  applets. *Manage* holds *Sources* (the Sources
   table), *Comparisons* (the `diff` groups), *Indexes* (the groups with
   no type that run a step), *Applets* (every applet the config runs),
   *Packages* and *config.toml*. *Home* holds the person's folders and
   the links in them (`docs/user/applets.md` § "Home"): a link draws as
   the chip of what it names with ↪ after it, opens onto what lies under
   that, and once its target is gone draws greyed as the name it had.
-  What the tree shows under a link is there twice, so its ids are led by
-  the link's (`library.ts::treeNode`) and the route is asked for its own
-  (`routeOf`). The tree's menu adds New folder…, Rename… and Remove for
-  Home's own, and *Add a link to Home* for anything with a name
-  (`library.ts::homeMenu`); dragging a row or a chip from elsewhere (a
-  `text/uri-list` naming a group, a step, a node or a document) onto
+  The route is asked for each node by its `datalib:` name, and a row's
+  id in the tree is the names from the top down to it, as a file's path
+  is, so a node shown twice (under a link, an applet under *Applets* and
+  under *Manage*) is two rows (`library.ts::treeNode`). The tree's menu adds New folder…, Rename… and Remove for
+  Home's own, and *Add a link to Home* for anything else
+  (`library.ts::treeMenu`); dragging a row or a chip from elsewhere (a
+  `text/uri-list` naming a group, a step, an applet, a node or a document) onto
   *Home* or a folder in it moves Home's own folders and links there and
   links anything else (`library.ts::dropOn`, through `<vs-tree>`'s
   `dragAndDrop`). After a change, and on a `curated` live frame, the card
