@@ -1,23 +1,14 @@
 # Fetching one file on request, into the source's own blob store
 
-*Plan (2026-11-30), partly built. Step 2 is built for Slack and
-Discord: the `record` scope, `datalib_core::asked_for`, `SizeLimit` in
-`etl/web/src/owed_files.rs`, chat-common's `span.file-missing` and
-**Fetch this file** in the document's right-click menu. Not built: the
-problems grid's item (a skip's problem row names its edge, not its
-file), Notion and Google contact photos, and steps 4 and 5. Step 1
-was measured (§"Measured"), and it holds step 4 back. Notion's uploads
-not yet downloaded are drawn as the same placeholder, not as their
-unsigned slot: the first of the ports §"Measured" calls for.
-Written to remove at least as many mechanisms as it adds; the table in
-§"What goes and what comes" keeps that count.*
-
-*Step 3 is built for email: the guarded fetch moved into
-`datalib_remote_fetch`, the one judge into
-`app_schema::remote_media::covering`, and email's download lists and
-fetches the remote images a row covers (`etl/providers/email/INGEST.md`).
-The import of the old CAS waits for step 4, since the proxy and its CAS
-stay until then.*
+*Plan (2026-11-30), revised the same day: a document names a key, and
+the blob store says what the key holds. Built under the first design:
+the `record` scope and **Fetch this file** for Slack and Discord
+(#2150), Notion's placeholder for an upload it does not hold (#2155),
+and email's remote images fetched into its own blob store (#2159).
+Open under the first design: Notion's remote images (#2162). §"The
+design" is the revision; §"What the first design built, and what
+becomes of it" says what of #2150, #2159 and #2162 it replaces. Nothing
+of the revision is built yet.*
 
 ## The problem
 
@@ -48,88 +39,108 @@ its bytes go? This plan gives one answer: **into the blob store of
 the source whose document names it, fetched by that source's own
 ingest step, because a person's stored choice makes the file owed.**
 
-## The design
+## The design: a document names a key, the blob store holds the value
 
-1. **A person's choice is an allow row.** The `remote_media_allow`
-   table already holds them, scoped `url`, `document`, `host` or
-   `source`. It gains one scope, `record`: the source id, the raw
-   table and the key of one owed record (an over-limit file's edge).
-   `datalib-http` stays the only writer.
-2. **The ingest reads the allow rows and owes what they cover.** It
-   opens the allow store read-only at one commit, as render reads its
-   inputs (`doltlite_raw::open_reader`), and declares it in `reads`.
-   - `owed_files::over_limit` returns no skip for a record that a
-     `record` row covers. The file is still owed, so the same drain
-     that fetches every other file fetches it. Once it is held, the
-     row no longer does anything.
-   - The email ingest finds the remote references in each HTML body
-     (`<img src>`, `srcset`, CSS `url()`) and records each one as an
-     owed file edge, like Slack's file edges. An edge is fetched once
-     an allow row covers it: the URL, the document, the host or the
-     source.
-3. **The render links what is held.** Email render already rewrites
-   `cid:` srcs to part addresses (`rewrite_cid_srcs`). The same pass
-   rewrites a held remote src to its `/data/<group>/ingest/blob/<blake3>`
-   address. A reference that isn't held becomes a placeholder.
-4. **One placeholder for a file the source knows of but does not
-   hold.** Every render writes the same element:
-   `<span class="file-missing" data-ref="…" data-reason="over_size_limit|remote|…">name — why</span>`.
-   The chat-common sanitizer allowlist lets it through. It replaces
-   chat-common's "(not yet fetched)", Google Drive's
-   "(image not downloaded: …)" and the page's own placeholder for a
-   stripped remote reference.
-5. **Right-click → "Fetch".** This is offered on the placeholder, on an
-   `over_size_limit` row in the problems grid (beside Mute and Unmute),
-   and in the document's problems banner. It does two things:
-   1. writes the allow row (`POST /api/remote_media/allow`, renamed in
-      step 4 below);
-   2. opens a sync request rooted at that source's ingest
-      (`POST /api/requests`), which runs the ingest and everything
-      downstream of it (render, index), not the whole library.
+Under the first design, a render pointed a document at the bytes
+themselves (`/data/<group>/<function>/blob/<blake3>`). So a render had
+to run after the fetch, every fetch that landed had to render its
+documents again, and a file not yet held had to be drawn as a
+placeholder written into the document. The revision adds one level of
+indirection, so **the rendered bytes do not change when a fetch lands.**
 
-   The placeholder shows the request's progress
-   (`http/src/request_progress.rs`) until the render replaces it.
+1. **A document names a key, held or not.** Every reference to a file,
+   an attachment or a remote image, is written as an address on our
+   backend carrying the source's own name for it:
+
+   ```
+   /data/<group>/<function>/ref/<edge table>/<ref>
+   ```
+
+   `<edge table>` and `<ref>` are the CAS edge the download keeps for it,
+   the ref percent-encoded: `slack_attachments/F0123`,
+   `notion_attachments/<slot>`, `email_remote_media/<url>`. A part of a
+   stored email is `…/ref/email_blobs/<blob id>/part/<part blake3>`. The
+   ref is what the source says is stable: a file id, Notion's slot (its
+   link without the signature), an email image's URL as the sender wrote
+   it. A signed, expiring link is never a ref.
+2. **The blob store maps keys to bytes.** `blobs.sqlite` gains one
+   table beside `cas_objects`: `refs (edge, ref, blake3)`. It is written
+   wherever an edge gains its bytes, by the same code
+   (`owed_files::store`, `blob_cas::flush_cas_edges`, and the
+   sources that set an edge's `blake3` themselves, each moved to one
+   function), and once per edge table at `--prepare`, which fills it
+   from the edges already held. It joins the blob store's contract
+   (`datalib/backend/blob_store/README.md`).
+3. **The server resolves a key and never fetches.** `GET …/ref/<edge
+   table>/<ref>` looks the key up in that step's `blobs.sqlite` and
+   answers the bytes, under the same headers as `…/blob/<blake3>`, or
+   404 "not held". Nothing a page or a link asks for makes the server
+   reach another host.
+4. **The viewer draws what is not held.** An image, player or link
+   whose key answers "not held" is drawn as "name — not downloaded",
+   with **Fetch this file** where the source fetches one file on
+   request. The name and size are what the render wrote beside the
+   address. So the placeholder is decided when the page is drawn, and
+   nothing about it is written into the document.
+5. **Fetching is the download's.** A file on the source's own service
+   (Slack's files, Notion's uploads, GitHub's attachments) is fetched at
+   ingest through latchkey, as every attachment is, held to the size
+   limit, which a `record` row lifts for one file. A third party's image
+   (an email sender's, a page's embed) can tell its host who read it, so
+   the download fetches it only once an allow row covers it, through
+   `datalib_remote_fetch`. Either way the bytes land in the source's
+   own blob store, and the key starts to resolve.
 
 ## What goes and what comes
 
-| | mechanism | what replaces it |
-|---|---|---|
-| **goes** | `GET /api/remote_media`: the server's fetch-and-serve proxy, with its own HTTP client, redirects, timeouts and size cap | the ingest's existing owed-file drain |
-| **goes** | the download CAS `system/remote_media/<sha256>`, the `remote_media` table, `GET /api/remote_media/fetched` | the source's own blob store (BLAKE3) |
-| **goes** | `POST /api/remote_media/check` and `believed_context`: trusting the page's claim about which document it loads for | the ingest knows which document holds each URL |
-| **goes** | the page's rewrite of an allowed reference to the proxy (`proxied`, `RemoteContext` in `ui/src/cards/remoteMedia.ts`) | the render writes the blob address |
-| **goes** | three wordings of "this file isn't here" | one placeholder element |
-| **comes** | a `record` scope on allow rows, read by `over_limit` | — |
-| **comes** | the email ingest owes the remote references in its bodies | — |
-| **comes** | the placeholder's "Fetch" item and its sync request | — |
-| **moves** | refusing loopback, private and link-local targets: from `http/src/remote_media.rs` into the plain fetch in `etl/web`, for URLs a sender wrote | — |
+| | mechanism |
+|---|---|
+| **goes** | rendering a document again when a fetch lands: the `dolt_diff` branches over edge tables that only see `blake3` move |
+| **goes** | the placeholder written into a document: `span.file-missing`, its `data-ref`, `RenderProfile::fetch_on_request` |
+| **goes** | a render loading a bundle to turn a ref into a `/blob/<blake3>` address: chat-common's link step, Notion's slot rewrite, email's held-image rewrite |
+| **goes** | the server's remote-media proxy, its SHA-256 store, `/check` and `believed_context` (phase D) |
+| **comes** | `refs (edge, ref, blake3)` in `blobs.sqlite`, and its writers |
+| **comes** | `GET …/ref/<edge table>/<ref>` |
+| **comes** | the viewer drawing a key that is not held |
 
-That is five gone and three added.
+## What the first design built, and what becomes of it
 
-## Decisions for the user
+- **#2150 (Slack and Discord, merged).** The `record` scope,
+  `datalib_core::asked_for`, `SizeLimit` and the right-click item stay.
+  The placeholder it wrote into documents, and the flag that said which
+  sources may fetch, go: the viewer decides both from the key.
+- **#2155 (Notion's placeholder, merged).** An upload not held already
+  draws nothing remote; under the revision its key is written instead,
+  and the viewer draws the placeholder.
+- **#2159 (email, merged).** `datalib_remote_fetch`,
+  `app_schema::remote_media::covering`, the shared fetch helper, the
+  HTML scanner and the listing of an email's images stay. The render's
+  rewrite of a held image, and rendering a thread again when one lands,
+  go: the render writes the key.
+- **#2162 (Notion's embeds, open).** It is rebuilt on the revision
+  rather than merged as it is.
 
-1. **What `host` and `source` rows mean now.** Today they load an
-   image only when someone opens the email. Under this plan the ingest
-   fetches every covered image at the next sync, so a tracking pixel
-   tells its sender that every email in scope was opened. Options:
-   1. keep both, and say so in the banner ("downloads every image from
-      this host at the next sync, and the host sees those requests");
-   2. drop them and keep only `url`, `document` and `record`. That
-      removes two more mechanisms, but rows people already wrote need
-      a forward path (AGENTS.md §"Keep a forward path"), which (1)
-      doesn't.
+## Phases
 
-   Recommendation: (1).
-2. **`http:` image URLs.** Plain fetch speaks https only, and old
-   email images are often plain http. Recommendation: let the remote
-   reference fetch take `http:` for a GET of a media type, as the
-   proxy does today, and refuse everything else.
-3. **Sources other than email.** The proxy loads a remote reference in
-   any document, such as a chat's video or a CSS background. Once it
-   is gone, only a source whose ingest owes its references can fetch
-   them. Step 1 measures which sources' documents hold any. The proxy
-   goes only when that count is zero outside email, or those sources
-   owe theirs too.
+Each phase is a PR.
+
+- **A. The indirection, for chat sources.** The `refs` table, its
+  writers and its backfill; the route; chat-common writing keys; the
+  viewer drawing a key not held, with **Fetch this file**. Slack's,
+  Discord's and every other chat source's attachments move at once,
+  since chat-common renders them all, so every edge table those sources
+  keep has its writer and its backfill in this phase.
+- **B. Every other render.** Email (its `.eml` and its parts), Notion's
+  uploads, Google Drive, Takeout, Facebook, contact photos and the rest
+  that link a blob.
+- **C. Remote images on keys.** Email and Notion write a third party's
+  image as its key; #2159's re-render plumbing goes; #2162 is rebuilt.
+  A source's own hosted images are fetched at ingest through latchkey
+  (GitHub's attachments, Slack's), so none of them needs an allow row.
+- **D. The proxy goes.** Each email source's `--prepare` copies what
+  `system/remote_media/` holds for its own URLs into its blob store, so
+  an image the host has since deleted is not lost; then the route, its
+  store and `/check` are removed.
 
 ## Measured (step 1)
 
@@ -151,69 +162,7 @@ inside code counts too.
 | Claude, ChatGPT, Codex | 719 | 7 | 0 | 1 |
 | Discord, calendars, Garmin, AirVisual, YoLink, Baby Connect, Linear, Takeout, contacts | — | 0 | 0 | 0 |
 
-So decision 3 is settled: **the proxy cannot go after email alone.**
-Notion, Claude Code, Google Drive, Slack and GitHub write remote
-references too. Step 4 waits until each of them owes its references
-the way step 3 makes email owe its own, or until each such reference
-is drawn as a placeholder with nothing to load.
+So **the proxy cannot go after email alone**: Notion, Claude Code,
+Google Drive, Slack and GitHub write remote references too. Phase C
+gives each of them keys, and phase D removes the proxy.
 
-## Steps
-
-Each step is one PR.
-
-1. **Measure.** On a `cp -c` clone of a real root, count each
-   source's rendered documents that hold a remote reference, by kind
-   (image, media, style). Report the counts only. That decides
-   decision 3.
-2. **Over-limit attachments.** Add the `record` scope, have
-   `over_limit` read it and add the placeholder element, then the
-   "Fetch" item on the placeholder and the problems grid. Covers
-   Slack, Discord, Notion and contact photos. Nothing is removed yet,
-   but the placeholder replaces chat-common's and Google Drive's
-   wordings here.
-3. **Email remote images into the blob store.** Have the ingest owe
-   the references, move the private-address guard into `etl/web`, and
-   have render rewrite held srcs beside the `cid:` pass. The ingest's
-   `--prepare` copies whatever `system/remote_media/` already holds
-   for its own URLs into its blob store, so an image the host has
-   since deleted isn't lost (§"Keep a forward path").
-4. **Remove the proxy.** Remove `GET /api/remote_media`,
-   `/check`, `/fetched`, the `remote_media` table, the page's rewrite
-   and `DATALIB_REMOTE_MEDIA_ALLOW_PRIVATE` (the step-side guard takes
-   a test override of its own). The allow table and its routes take
-   the name of what they now hold: "fetch allow", not "remote media".
-   The old CAS directory is deleted by a later release, once every
-   email ingest has run step 3's import.
-5. **Later, if a whole ingest run is too slow for one file:** a
-   request that runs only the drain of what is owed and skips
-   listing. The runner can't pass a request's options to a step
-   today, so this one adds a mechanism; it is left out of the count
-   above.
-
-## Tests
-
-- **Over-limit.** A Slack fixture file over the limit is skipped. After
-  a `record` row is written, the next run holds it and the render
-  links it. Watch the test fail before the `over_limit` change.
-- **Interrupt.** A run stopped halfway through draining allowed files
-  leaves the rest owed (`tests/*/interrupt.rs`).
-- **Email.** A TNG email with a remote image: no fetch without a row;
-  with a `document` row, one fetch into the blob store and a
-  `/data/…/blob/<blake3>` src; a second run fetches nothing. A
-  reference to `127.0.0.1` is refused.
-- **Import.** A root whose old CAS holds an image, set up by calling
-  the old route as production does, keeps its bytes after step 3's
-  `--prepare`, with the remote host down.
-- **e2e.** `remote-images.spec.ts` and `remote-images-load.spec.ts`
-  become the placeholder's "Fetch" → sync → image shown.
-
-## Docs that change
-
-`docs/dev/app_stores.md` (the stores `datalib-http` owns),
-`docs/dev/security_posture.md` (the proxy and its guard),
-`docs/user/rendered_documents.md` (a held remote image is a `/data`
-address; the placeholder element), `datalib/backend/etl/chat-common/README.md`
-(the sanitizer allowlist), `docs/dev/data_architecture_ingestion.md`
-(the owed table gains email's remote references), and the header of
-`ui/src/cards/remoteMedia.ts`, or the file itself if nothing is left
-in it.
