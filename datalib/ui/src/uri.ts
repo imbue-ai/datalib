@@ -1,7 +1,11 @@
 // Datalib's names: a `datalib:<kind>/<id>` link saying what something is,
 // and the library it is in when it leaves the app
 // (datalib/backend/uri/README.md). The Rust crate `datalib_uri` is the
-// same; both read and write `tests/uri-fixtures.json` alike.
+// same; both read and write `tests/uri-fixtures.json` alike. A handle is
+// named as its chip links to it, mostly in a scheme other apps follow
+// (`mailto:`), so not every name starts `datalib:`.
+
+import { handleFromUri, uriFromHandle } from "./cards/chipLinks";
 
 /** A rendered page, and a section of it: a message's uuid, its
  *  `data-section-uuid`. */
@@ -147,6 +151,35 @@ export function parseApplet(link: string): string | null {
   return isConfigId(id) && !id.includes("/") ? id : null;
 }
 
+const CONTACT = "datalib:contact/";
+
+/** One of your contacts, by its id in the contacts store. */
+export function writeContact(id: string): string {
+  return CONTACT + id;
+}
+
+/** The contact's id, or `null` for anything that is not a `contact` name. */
+export function parseContact(link: string): string | null {
+  if (!link.startsWith(CONTACT)) return null;
+  const id = link.slice(CONTACT.length);
+  return isUuid(id) ? id : null;
+}
+
+/** A way to reach someone, as it is stored (`email:…`, `slack:T/U`),
+ *  written as its chip's link: `mailto:`, `tel:`, Slack's own link, a
+ *  LinkedIn profile, else `datalib:handle/<kind>/<value>`. */
+export function writeHandle(handle: string): string | null {
+  return uriFromHandle(handle);
+}
+
+/** The handle a name is, as it is stored, or `null` for anything that
+ *  names none this build knows. */
+export function parseHandle(link: string): string | null {
+  return handleFromUri(link);
+}
+
+const SCHEME = "datalib:";
+
 /** A name, and the library it is in when the link names one. */
 export type Link = { name: string; library: string | null };
 
@@ -154,8 +187,10 @@ const LIBRARY = "library=";
 
 /** `name` as it leaves the app, carrying the library it is in, before a
  *  page's section as a web address's query goes before its fragment:
- *  `datalib:doc/<page>?library=<uuid>#<section>`. */
+ *  `datalib:doc/<page>?library=<uuid>#<section>`. A name in another app's
+ *  scheme (a handle's `mailto:`) opens in that app and carries none. */
 export function withLibrary(name: string, library: string): string {
+  if (!name.startsWith(SCHEME)) return name;
   const hash = name.indexOf("#");
   if (hash === -1) return `${name}?${LIBRARY}${library}`;
   return `${name.slice(0, hash)}?${LIBRARY}${library}${name.slice(hash)}`;
@@ -164,6 +199,7 @@ export function withLibrary(name: string, library: string): string {
 /** The name a link carries and its library; `null` for a query that is
  *  anything but one library's uuid. The name is still to be read. */
 export function splitLibrary(link: string): Link | null {
+  if (!link.startsWith(SCHEME)) return { name: link, library: null };
   const q = link.indexOf("?");
   const hash = link.indexOf("#");
   if (q === -1 || (hash !== -1 && hash < q)) return { name: link, library: null };

@@ -15,6 +15,7 @@ rust_library(
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
     deps = [
+        "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/id:datalib_id",
         "//datalib/backend/uuid_text:datalib_uuid_text",
         "@datalib_crates//:strum",

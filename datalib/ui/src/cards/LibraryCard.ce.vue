@@ -13,11 +13,12 @@
 // the node shown, are the card's state. The rules are cards/library.ts.
 import { onBeforeUnmount, onMounted, ref, useTemplateRef, watchEffect } from "vue";
 import type { VsTree, VsTreeNode, VsTreeViewState } from "vs-tree";
+import type { LibraryPath } from "@/api";
 import { useApi } from "@/cards/cardApi";
 import { confirmAction } from "@/desktop";
 import { changed, subscribeLive } from "@/live";
 import { pushToast } from "@/toasts";
-import { parseDoc, parseNode } from "@/uri";
+import { parseContact, parseDoc, parseHandle, parseNode } from "@/uri";
 import { TOPIC_CARD_REOPENED, type CardCtx, type CardRender, type Teardown } from "./types";
 import { libraryReveal, revealSource } from "./cardSources";
 import { compileCardSource } from "./cardSource";
@@ -51,6 +52,7 @@ import {
   homeUuid,
   isTreeName,
   nodeOpts,
+  shownAt,
   takeLocateAsk,
   paneSource,
   pinOf,
@@ -255,7 +257,7 @@ let treeReady: Promise<void> = new Promise(() => {});
 /// root is shown by the whole Library.
 async function locate(name: string) {
   if (!isTreeName(name) || !tree) return;
-  let where: { path: string[]; doc?: string };
+  let where: LibraryPath;
   try {
     where = await api.fetchLibraryPath(name);
   } catch (e) {
@@ -283,7 +285,7 @@ async function locate(name: string) {
   if (last) tree.select(last);
   const at = last ?? rootNode;
   if (!at) return;
-  void show(where.doc ? { node: at.name, name: at.label, doc: where.doc } : nodeOpts(at));
+  void show(shownAt(at, where.open));
 }
 
 // Opening the whole Library again, to show something, lands here once
@@ -396,6 +398,15 @@ async function calledNow(target: string): Promise<string> {
     await entities.ask(new Set([target]));
     return entities.lookup(target)?.label || target;
   }
+  const handle = parseHandle(target);
+  if (handle !== null) return handle.slice(handle.indexOf(":") + 1);
+  if (parseContact(target) !== null) {
+    try {
+      return (await api.fetchLibraryNode(target)).label;
+    } catch {
+      return target;
+    }
+  }
   const uuid = parseNode(target) ?? parseDoc(target)?.page;
   if (!uuid) return target;
   try {
@@ -427,7 +438,9 @@ const dragAndDrop = {
     }
     const linked = linkTargetOf(event.dataTransfer?.getData("text/uri-list") ?? "");
     if (!linked) {
-      pushToast("Only a source, a step, a place or a document can be linked in Home.");
+      pushToast(
+        "Only a source, a step, a place, a document, a contact or a handle can be linked in Home.",
+      );
       return;
     }
     void (async () => {

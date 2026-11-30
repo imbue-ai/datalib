@@ -176,7 +176,8 @@ impl Store {
         let Some(target) = datalib_uri::Name::parse(target) else {
             return Ok(Err(Refused(format!(
                 "{target:?} is no name a link takes: a `datalib:` name, such as \
-                 datalib:group/<id> or datalib:node/<uuid>"
+                 datalib:group/<id> or datalib:node/<uuid>, or a handle's link, such as \
+                 mailto:<address>"
             ))));
         };
         let name = match self.checked(parent, name).await? {

@@ -9,11 +9,13 @@ only what they made, and nothing in it appears or goes on its own.
 What it holds is kept like a directory:
 
 - **a folder**, with a name, holding folders and links;
-- **a link**, naming anything with a `datalib:` name that
-  `datalib_uri::Name` reads: a source (`datalib:group/<id>`), a step
-  (`datalib:step/<id>`), an applet (`datalib:applet/<id>`), a node
-  (`datalib:node/<uuid>`: a place, an area of the tree, a contact label,
-  or a folder of *Home*), a document (`datalib:doc/…`) or a photo.
+- **a link**, naming anything with a name that `datalib_uri::Name`
+  reads: a source (`datalib:group/<id>`), a step (`datalib:step/<id>`),
+  an applet (`datalib:applet/<id>`), a node (`datalib:node/<uuid>`: a
+  place, an area of the tree, a contact label, or a folder of *Home*), a
+  document (`datalib:doc/…`), a photo, a contact
+  (`datalib:contact/<uuid>`) or a handle, by its chip's link
+  (`mailto:…`, `tel:…`).
 
 A source stays in *Sources*; putting it in a folder puts a link to it
 there. Removing a folder removes the folders and links in it, never what a

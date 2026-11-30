@@ -1,5 +1,11 @@
 import { fetchHealth, fetchLibraryNode, fetchNode, healthSnapshot } from "@/api";
-import { documentSource, librarySource, nodeSource } from "@/cards/cardSources";
+import {
+  contactSubject,
+  documentSource,
+  librarySource,
+  nodeSource,
+  personSource,
+} from "@/cards/cardSources";
 import { writeNode } from "@/uri";
 import { chatUuidFromHref } from "@/cards/chatLink";
 import { ensureFrontend } from "@/cards/frontendRegistry";
@@ -76,6 +82,8 @@ async function cardOfName(named: Named): Promise<string | null> {
       pushToast(`This library has no node ${named.id}`);
       return null;
     }
+    case "contact":
+      return personSource(contactSubject(named.id));
     case "photo": {
       await ensureFrontend();
       const source = photoCardSource(named.id);

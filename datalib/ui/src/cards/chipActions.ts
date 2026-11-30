@@ -57,7 +57,7 @@ import {
 } from "./documentChip";
 import { nodeCardSource, nodeMenu } from "./nodeChip";
 import { outsideLink } from "@/outsideLink";
-import { parseNode } from "@/uri";
+import { parseNode, writeContact, writeDoc } from "@/uri";
 import { CONTACT, type ChipRef } from "@/search/queryText";
 import { dateCopyText, dateMenu, dateWallText, dayQuery, parseStamp, sideQuery } from "./dates";
 import { labelMenu, labelQuery } from "./labelChip";
@@ -262,33 +262,33 @@ export function chipMenuOf(chip: Chip): ChipEntry[] {
   const { ref, shownAs } = chip;
   switch (ref.kind) {
     case "entity":
-      return withLocate(entityChipMenu(ref.uri, chipName(chip), entities.get(ref.uri)?.row));
+      return withLocate(ref, entityChipMenu(ref.uri, chipName(chip), entities.get(ref.uri)?.row));
     case "person":
       return chipMenu(ref.handle, shownAs, people.get(ref.handle) ?? NOBODY, hasContactsApp());
     case "contact": {
       const name = chipName(chip);
-      return [
+      return withLocate(ref, [
         { id: "open", label: "Open contact" },
         { id: "copy-name", label: `Copy “${name}”`, separator: true },
         { id: "search", label: `Everything with ${name}`, separator: true },
-      ];
+      ]);
     }
     case "page": {
       const add: ChipEntry[] = hasContactsApp()
         ? [{ id: "add", label: "Add to contacts…", separator: true }]
         : [];
-      return [
+      return withLocate(ref, [
         { id: "open", label: "Open" },
         { id: "copy-name", label: `Copy “${chipName(chip)}”`, separator: true },
         ...add,
-      ];
+      ]);
     }
     case "document":
-      return withLocate(documentMenu(ref.uri, chipName(chip)));
+      return withLocate(ref, documentMenu(ref.uri, chipName(chip)));
     case "label":
       return labelMenu(ref.name);
     case "node":
-      return withLocate(nodeMenu(ref.uri, chipName(chip)));
+      return withLocate(ref, nodeMenu(ref.uri, chipName(chip)));
     case "date": {
       const s = parseStamp(ref.datetime);
       return s ? dateMenu(ref.datetime, s) : [];
@@ -298,16 +298,24 @@ export function chipMenuOf(chip: Chip): ChipEntry[] {
 
 /** A menu with "Show in canonical location" after its first entry: for a
  *  chip naming what has a place in the Library tree (a source, a step, a
- *  node, a document), which opens the Library there. */
-function withLocate(entries: ChipEntry[]): ChipEntry[] {
-  if (entries.length === 0) return entries;
+ *  node, a document, a contact, a contact's page), which opens the
+ *  Library there. A handle has none: it can be on several contacts. */
+function withLocate(ref: AnyChipRef, entries: ChipEntry[]): ChipEntry[] {
+  if (entries.length === 0 || locatedName(ref) === null) return entries;
   return [entries[0], { id: "locate", label: LOCATE_LABEL }, ...entries.slice(1)];
 }
 
-/** The `datalib:` name a chip's thing has a place in the tree by. */
+/** The `datalib:` name a chip's thing has a place in the tree by: a
+ *  contact's page by the document it is. */
 export function locatedName(ref: AnyChipRef): string | null {
   const uri =
-    ref.kind === "entity" || ref.kind === "node" || ref.kind === "document" ? ref.uri : null;
+    ref.kind === "entity" || ref.kind === "node" || ref.kind === "document"
+      ? ref.uri
+      : ref.kind === "contact"
+        ? writeContact(ref.id)
+        : ref.kind === "page"
+          ? writeDoc({ page: ref.page, section: null })
+          : null;
   return uri !== null && isTreeName(uri) ? uri : null;
 }
 

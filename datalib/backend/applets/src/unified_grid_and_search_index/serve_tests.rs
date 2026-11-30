@@ -719,6 +719,110 @@ command = "datalib-applet datalib_contacts"
     child.kill().ok();
 }
 
+/// A contact is a node whose parent is the contacts app: `/library/node`
+/// names it, `/library/path` answers that place and the contact to show
+/// there, and a contact merged away answers as the one it was merged into.
+/// A handle lives nowhere, so neither route takes one, but a link of
+/// *Home* may name it, and is never called gone; a link to a contact the
+/// store does not have is.
+#[test]
+fn a_contact_lives_in_the_contacts_app_and_a_handle_nowhere() {
+    use datalib_uri::library::Area;
+    let root = tempfile::tempdir().unwrap();
+    datalib_search_fixture::copy_grid_index(root.path());
+    std::fs::write(
+        root.path().join("config.toml"),
+        r#"
+[[applets]]
+group = "applets_only"
+id = "datalib_contacts"
+command = "datalib-applet datalib_contacts"
+"#,
+    )
+    .unwrap();
+    let (riker, old) = tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let store = datalib_contacts::Store::open(&datalib_contacts::store_path(root.path()))
+            .await
+            .unwrap();
+        let riker = store.create("Will Riker", &[]).await.unwrap();
+        let old = store.create("W. Riker", &[]).await.unwrap();
+        store.merge(&old, &riker).await.unwrap();
+        store.close().await;
+        (riker, old)
+    });
+    let mut child = applet()
+        .env(super::DATA_ROOT_ENV, root.path())
+        .current_dir(root.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start the applet");
+    let port = printed_port(&mut child);
+    let contact = |id: &str| format!("datalib:contact/{id}");
+    let ask =
+        |route: &str, node: &str| get(port, &format!("/library/{route}?node={node}"), Some(SECRET));
+
+    let (status, body) = ask("node", &contact(&riker));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["node"]["label"], "Will Riker");
+    assert_eq!(body["node"]["kind"], "Contact");
+    assert_eq!(body["node"]["has_children"], false);
+    let (status, body) = ask("node", &contact(&old));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["node"]["name"], contact(&riker), "merged into Riker");
+
+    let (status, body) = ask("path", &contact(&old));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["path"],
+        serde_json::json!([
+            Area::Applets.name().write(),
+            "datalib:applet/datalib_contacts"
+        ])
+    );
+    assert_eq!(body["open"], contact(&riker));
+    let (status, body) = ask("children", &contact(&riker));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["children"], serde_json::json!([]));
+    let (status, body) = ask("path", &contact(UNKNOWN));
+    assert_eq!(status, 404, "{body}");
+
+    let mailto = "mailto:riker@enterprise.org";
+    for route in ["node", "path", "children"] {
+        let (status, body) = ask(route, mailto);
+        assert_eq!(status, 400, "{route}: {body}");
+    }
+
+    let link = |target: &str| {
+        let body = serde_json::json!({ "target": target, "name": target });
+        let (status, answer) = post(port, "/library/link", &body.to_string());
+        assert_eq!(status, 200, "{answer}");
+    };
+    link(&contact(&riker));
+    link(mailto);
+    link(&contact(UNKNOWN));
+    let (status, body) = ask("children", &Area::Home.name().write());
+    assert_eq!(status, 200, "{body}");
+    let gone: std::collections::BTreeMap<String, bool> = body["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["target"].as_str().unwrap().to_string(), c["gone"] == true))
+        .collect();
+    assert_eq!(
+        gone,
+        [
+            (contact(&riker), false),
+            (mailto.to_string(), false),
+            (contact(UNKNOWN), true),
+        ]
+        .into_iter()
+        .collect()
+    );
+    child.kill().ok();
+}
+
+const UNKNOWN: &str = "4b1d0000-0000-4000-8000-00000000dead";
+
 /// *Home* through the routes that change it: a folder holds folders
 /// first and then links, each by name; a link opens onto what lies under
 /// what it names, the same children the tree lists there, and a link to a

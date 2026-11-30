@@ -7,8 +7,10 @@ import {
   isConfigId,
   isUuid,
   parseApplet,
+  parseContact,
   parseDoc,
   parseGroup,
+  parseHandle,
   parseNode,
   parseStep,
   writeApplet,
@@ -17,9 +19,11 @@ import {
 } from "@/uri";
 import {
   appletBrowseSource,
+  contactSubject,
   contactsSource,
   librarySource,
   nodeSource,
+  personSource,
   sourceSource,
   type LibraryOpts,
   type NodeViewOpts,
@@ -143,15 +147,23 @@ export function takeLocateAsk(now = Date.now()): string | null {
 }
 
 /// Whether `name` names a node of the tree, as the tree route takes one:
-/// a group, a step, an applet, a node, or a document (its page's node).
+/// a group, a step, an applet, a node, a document (its page's node), or
+/// one of your contacts.
 export function isTreeName(name: string): boolean {
   return (
     parseGroup(name) !== null ||
     parseStep(name) !== null ||
     parseApplet(name) !== null ||
     parseNode(name) !== null ||
-    parseDoc(name) !== null
+    parseDoc(name) !== null ||
+    parseContact(name) !== null
   );
+}
+
+/// Whether a link of Home may name `name`: a node of the tree, or a
+/// handle, which lives nowhere in it.
+export function isLinkName(name: string): boolean {
+  return isTreeName(name) || parseHandle(name) !== null;
 }
 
 /// Whether a Library card can be rooted at `root`: a group, an applet or
@@ -221,7 +233,7 @@ export function linkTargetOf(text: string): string | null {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .find((l) => l !== "" && !l.startsWith("#"));
-  return first && isTreeName(first) ? first : null;
+  return first && isLinkName(first) ? first : null;
 }
 
 /// What dropping `dragged` on `target` does: a folder of Home's own moves
@@ -297,9 +309,9 @@ function linkChip(target: string, shown: string): TreeChip | null {
 /// The card a node shows beside the tree, and opens as a card of its own:
 /// a group its source card, a step that card's Sync tab at its section,
 /// an applet its screen, a contact label the contacts carrying it, a
-/// Manage entry its table or file, a place its node card. Null for a
-/// node that only holds others: an area, Comparisons, Indexes, an applet
-/// with no screen, a folder of Home.
+/// Manage entry its table or file, a place its node card, a contact or a
+/// handle the person's page. Null for a node that only holds others: an
+/// area, Comparisons, Indexes, an applet with no screen, a folder of Home.
 export function paneSource(opts: Shown): string | null {
   if (opts.folder) return null;
   if (opts.contactsLabel !== undefined) return contactsSource(opts.contactsLabel);
@@ -311,6 +323,10 @@ export function paneSource(opts: Shown): string | null {
   const applet = parseApplet(name);
   if (applet !== null) return appletBrowseSource(applet);
   if (name in MANAGE_PANES) return MANAGE_PANES[name];
+  const contact = parseContact(name);
+  if (contact !== null) return personSource(contactSubject(contact));
+  const handle = parseHandle(name);
+  if (handle !== null) return personSource(handle);
   const node = isArea(name) ? null : parseNode(name);
   return node ? nodeSource({ node: name, name: opts.name ?? null, doc: opts.doc ?? null }) : null;
 }
@@ -366,6 +382,17 @@ export function nodeOpts(node: TreeNode): Shown {
     return { node: node.name, name: node.label, contactsLabel: node.contactsLabel };
   }
   return { node: node.name, name: node.label, ...(node.doc ? { doc: node.doc } : {}) };
+}
+
+/// What the pane shows once the tree is opened down to `at`, where
+/// something the tree does not list lives: `open` is its name, as the
+/// path route answers it (a thread at its place, a contact in the
+/// contacts app); with none, `at` itself.
+export function shownAt(at: TreeNode, open: string | undefined): Shown {
+  if (open === undefined) return nodeOpts(at);
+  const doc = parseDoc(open);
+  if (doc) return { node: at.name, name: at.label, doc: doc.page };
+  return { node: open };
 }
 
 /// A node card's arguments, as card source gave them, or why they will
