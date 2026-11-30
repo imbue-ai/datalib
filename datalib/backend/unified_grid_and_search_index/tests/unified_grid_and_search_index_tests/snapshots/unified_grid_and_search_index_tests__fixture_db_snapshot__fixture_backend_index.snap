@@ -1054,7 +1054,7 @@ expression: store_as_jsonl(&snapshot)
 {"kind": "Table", "members_sha": "blake3:a191514eeaddb3f3", "report": "linkedin storage", "rows": 6}
 {"kind": "Source Size", "members_sha": "blake3:623a32b5ebaff1f3", "report": "notion storage", "rows": 1}
 {"kind": "Store", "members_sha": "blake3:6c987238438913fb", "report": "notion storage", "rows": 2}
-{"kind": "Table", "members_sha": "blake3:8a7bd0285ef87a07", "report": "notion storage", "rows": 11}
+{"kind": "Table", "members_sha": "blake3:670b1c2c13fee3ec", "report": "notion storage", "rows": 13}
 {"kind": "Source Size", "members_sha": "blake3:fb65ee38f2e7efa5", "report": "ship-air storage", "rows": 1}
 {"kind": "Store", "members_sha": "blake3:64720f849afd19fb", "report": "ship-air storage", "rows": 1}
 {"kind": "Table", "members_sha": "blake3:3d897297c21a660f", "report": "ship-air storage", "rows": 5}

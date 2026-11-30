@@ -1241,6 +1241,23 @@ notion_attachments_bookkeeping
     volatile_payload
     tz_offset
     held_version
+notion_remote_media
+    id
+    page_id
+    url
+    blake3
+notion_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+notion_remote_scans
+    page_id
+    held_version
 page_comments
     id
 page_comments_bookkeeping

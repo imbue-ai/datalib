@@ -40,6 +40,8 @@ Measured Tue Apr 15th, 2369 at 00:00.
 | Table | ingest | `notion/ingest/entities.doltlite_db#coverage` |  | 1 row | `00000000` |
 | Table | ingest | `notion/ingest/entities.doltlite_db#listed_pages` |  | 3 rows | `00000000` |
 | Table | ingest | `notion/ingest/entities.doltlite_db#notion_attachments` |  | 0 rows | `00000000` |
+| Table | ingest | `notion/ingest/entities.doltlite_db#notion_remote_media` |  | 0 rows | `00000000` |
+| Table | ingest | `notion/ingest/entities.doltlite_db#notion_remote_scans` |  | 3 rows | `00000000` |
 | Table | ingest | `notion/ingest/entities.doltlite_db#page_comments` |  | 3 rows | `00000000` |
 | Table | ingest | `notion/ingest/entities.doltlite_db#page_markdown` |  | 3 rows | `00000000` |
 | Table | ingest | `notion/ingest/entities.doltlite_db#pages` |  | 3 rows | `00000000` |
