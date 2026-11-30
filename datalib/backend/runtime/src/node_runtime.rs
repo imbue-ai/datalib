@@ -54,7 +54,7 @@ pub const LATCHKEY_VERSION: &str = "3.25.0";
 /// `embed` step's Modal driver imports. `scripts/stage_runtime.sh` greps
 /// this constant, and `//tools:version_pins_test` holds it equal to
 /// `third-party/modal/runtime/package.json`.
-pub const MODAL_SDK_VERSION: &str = "0.11.1";
+pub const MODAL_SDK_VERSION: &str = "0.11.2";
 
 /// The SDK's ES module entry inside `runtime/modal/<version>/`.
 pub const MODAL_SDK_ENTRY_REL: &str = "node_modules/modal/dist/index.js";
