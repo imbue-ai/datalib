@@ -32,6 +32,7 @@ pub const DATA_TABLES: &[&str] = &[
     "threads",
     "emails",
     "email_blobs",
+    REMOTE_MEDIA,
     super::listed::LISTED,
 ];
 
@@ -515,6 +516,40 @@ impl EmlBlobRow {
     }
 }
 
+/// `email_remote_media` — CAS edge from an email to a remote image its
+/// HTML loads (`remote_refs`), keyed by the URL as it is fetched. One row
+/// per `(email_id, url)`, listed once the email's `.eml` is held;
+/// `blake3` is NULL until a person lets it load and the download fetches
+/// it (`remote_images`).
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "email_remote_media")]
+pub struct RemoteMediaRow {
+    pub id: String,
+    pub email_id: String,
+    pub url: String,
+    pub blake3: Option<String>,
+}
+
+impl RemoteMediaRow {
+    pub fn new(email_id: &str, url: &str) -> Self {
+        Self {
+            id: Self::pk_recipe(email_id, url),
+            email_id: email_id.to_string(),
+            url: url.to_string(),
+            blake3: None,
+        }
+    }
+}
+
+pub const REMOTE_MEDIA: &str = "email_remote_media";
+
+/// Which `.eml` each email's remote images were listed from: an email
+/// whose held `.eml` is not the one here is read again.
+pub const REMOTE_SCANS_DDL: &str = "CREATE TABLE IF NOT EXISTS email_remote_scans (
+    email_id   TEXT PRIMARY KEY NOT NULL,
+    eml_blake3 TEXT NOT NULL
+)";
+
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
 pub const LADDER: &[Migration] = &[
@@ -600,7 +635,29 @@ pub const LADDER: &[Migration] = &[
         name: "a label known only by its name is keyed by the blake3 of it",
         apply: |conn| Box::pin(super::labels::rekey_name_keyed_mailboxes(conn)),
     },
+    Migration {
+        version: 11,
+        name: "the remote images an email loads, and which emails were read for them",
+        apply: |conn| Box::pin(add_remote_media_tables(conn)),
+    },
 ];
+
+/// Made here rather than left to the DDL, which would clear every
+/// store-wide cursor for a new table and walk the mailbox again. Both are
+/// filled from the `.eml` files the store already holds, by the next run.
+async fn add_remote_media_tables(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    let ddl = RemoteMediaRow::all_ddl().into_iter().chain([
+        dr::bookkeeping_ddl_for(REMOTE_MEDIA),
+        REMOTE_SCANS_DDL.to_string(),
+    ]);
+    for text in ddl {
+        Sql::dynamic(sql_id!("email.migrate_add_remote_media_tables"), text)
+            .query()
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
 
 /// The column is made here because a mark is written from `$muted` below,
 /// before an open adds what the DDL declares. A store that rung 8
@@ -716,6 +773,8 @@ pub fn full_ddl() -> Vec<String> {
     out.extend(EmailKeywordRow::all_ddl());
     out.extend(ReadMarkRow::all_ddl());
     out.extend(EmlBlobRow::all_ddl());
+    out.extend(RemoteMediaRow::all_ddl());
+    out.push(REMOTE_SCANS_DDL.to_string());
     out.push(datalib_etl_files::file_checkpoint::INGESTED_FILES_DDL.to_string());
     out.extend(super::listed::DDL.iter().map(|ddl| ddl.to_string()));
     for table in DATA_TABLES {

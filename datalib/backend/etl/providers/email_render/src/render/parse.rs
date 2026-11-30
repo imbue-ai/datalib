@@ -32,6 +32,13 @@ const EML_PROJECTION_SQL: &str = "
       FROM email_blobs
      WHERE blob_id IN ({placeholders}) AND blake3 IS NOT NULL";
 
+/// A remote image the store holds, by the URL the HTML names it by, and
+/// its copy's blake3. Consumed by [`BlobBundle::load_many`].
+const REMOTE_PROJECTION_SQL: &str = "
+    SELECT DISTINCT url AS ref_id, blake3, NULL AS content_type, NULL AS upstream_name
+      FROM email_remote_media
+     WHERE url IN ({placeholders}) AND blake3 IS NOT NULL";
+
 /// A page is the threads of a run of `thread_id`s: every account's
 /// emails under one id land in the same page.
 const THREAD_KEY: KeyColumn = KeyColumn {
@@ -262,10 +269,35 @@ impl EmailStore {
                 refs,
             )
             .await?;
+            let mut urls_by_doc: Vec<(usize, Vec<String>)> = Vec::with_capacity(docs.len());
+            for (i, render_unit) in docs.iter().enumerate() {
+                let ids: Vec<&str> = render_unit.emails.iter().map(|em| em.id.as_str()).collect();
+                let urls: Vec<String> = sql!(
+                    "email_render.list_held_remote_images",
+                    "SELECT DISTINCT url FROM email_remote_media
+                      WHERE email_id IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL"
+                )
+                .query_scalar()
+                .bind(serde_json::to_string(&ids)?)
+                .fetch_all(self.reader.pool())
+                .await
+                .context("the remote images a thread's emails hold")?;
+                urls_by_doc.push((i, urls));
+            }
+            let mut remote = BlobBundle::load_many(
+                self.reader.pool(),
+                self.cas.as_ref(),
+                REMOTE_PROJECTION_SQL,
+                urls_by_doc,
+            )
+            .await?;
             for (i, render_unit) in docs.iter_mut().enumerate() {
                 if let Some(b) = blobs.remove(&i) {
                     render_unit.blobs = b;
                     extract_attachments_from_emls(render_unit);
+                }
+                if let Some(r) = remote.remove(&i) {
+                    render_unit.remote = r;
                 }
             }
             Ok(docs)
@@ -292,6 +324,8 @@ pub struct EmailThreadRenderUnit {
     pub emails: Vec<LoadedEmail>,
     pub joins: EmailJoins,
     pub blobs: BlobBundle,
+    /// The remote images its emails load that the store holds, by URL.
+    pub remote: BlobBundle,
     /// Each email's read mark, by email id.
     pub marks: HashMap<String, ReadMark>,
     /// Every raw row this thread reads — its emails, their mailbox,
@@ -589,6 +623,12 @@ async fn scan_diff(
                       FROM dolt_diff_email_mailboxes d
                       JOIN emails ON emails.id = coalesce(d.to_email_id, d.from_email_id)
                      WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged'
+                    UNION
+                    SELECT emails.account_id, emails.thread_id
+                      FROM dolt_diff_email_remote_media d
+                      JOIN emails ON emails.id = coalesce(d.to_email_id, d.from_email_id)
+                     WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged'
+                       AND coalesce(d.to_blake3, d.from_blake3) IS NOT NULL
                     UNION
                     SELECT emails.account_id, emails.thread_id
                       FROM dolt_diff_email_keywords d

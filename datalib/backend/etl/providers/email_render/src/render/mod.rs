@@ -2,7 +2,7 @@
 //! per JMAP Thread, plus its rows in the render store. Its attachments
 //! are linked inside the stored `.eml`s, never copied beside the page.
 
-pub mod ids;
+pub use datalib_etl_email::ingest::ids;
 pub mod mentions;
 mod padding;
 pub mod parse;

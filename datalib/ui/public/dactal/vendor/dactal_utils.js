@@ -5,7 +5,7 @@ function h(unsafe) {
     if (!(typeof unsafe === 'string' || unsafe instanceof String)) {
         unsafe = unsafe.toString();
     }
-    return(unsafe.replaceAll('&(?![a-zA-Z]+\;)', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;'));
+    return(unsafe.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;'));
 }
 
 function hx(unsafe) {

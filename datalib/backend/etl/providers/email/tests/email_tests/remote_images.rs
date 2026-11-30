@@ -1,0 +1,160 @@
+//! An email's remote image a person let load is fetched once into the
+//! source's own blob store, and the rendered email points at the copy; an
+//! image nobody let load is never asked for.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use app_schema::remote_media::allow::RemoteMediaAllowRow;
+use app_schema::remote_media::AllowScope;
+use datalib_etl::control::DownloadControl;
+use datalib_etl::store_handle::RawStoreHandle;
+use datalib_etl_email::ingest::db::{db_path_for, RawDb};
+use datalib_etl_email::ingest::remote_images::{fetch_allowed, Options, Summary};
+use datalib_etl_email_render::render::parse::open;
+use datalib_etl_render::inputs::RawRange;
+use datalib_etl_render::pages::PageSize;
+use datalib_etl_render::section::join;
+use datalib_remote_fetch::RemotePolicy;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+const SHIELD: &[u8] = b"\x89PNG not really a delta shield";
+
+/// A host on this machine answering `/shield.png` with an image and
+/// counting the requests for each path.
+async fn stand_in_host() -> (u16, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (shield, pixel) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (s, p) = (shield.clone(), pixel.clone());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut conn, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = vec![0u8; 4096];
+            let n = conn.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body: &[u8] = if head.starts_with("GET /shield.png") {
+                s.fetch_add(1, Ordering::SeqCst);
+                SHIELD
+            } else {
+                p.fetch_add(1, Ordering::SeqCst);
+                b"GIF89a"
+            };
+            let content_type = if body == SHIELD {
+                "image/png"
+            } else {
+                "image/gif"
+            };
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = conn.write_all(reply.as_bytes()).await;
+            let _ = conn.write_all(body).await;
+        }
+    });
+    (port, shield, pixel)
+}
+
+fn allow(scope: AllowScope, key: &str) -> RemoteMediaAllowRow {
+    RemoteMediaAllowRow {
+        allow_uuid: format!("{}:{key}", scope.as_str()),
+        scope: scope.as_str().to_string(),
+        key: key.to_string(),
+        created_at_utc: String::new(),
+        tz_offset: None,
+    }
+}
+
+async fn pass(db_path: &std::path::Path, allows: Vec<RemoteMediaAllowRow>) -> Summary {
+    let db = RawDb::open(db_path).await.unwrap();
+    let control = DownloadControl::default();
+    let s = fetch_allowed(Options {
+        db: &db,
+        source_id: "star-trek-mbox",
+        allows: Arc::new(allows),
+        blob_size_limit_bytes: None,
+        policy: RemotePolicy {
+            allow_private: true,
+        },
+        control: &control,
+        sealer: None,
+    })
+    .await
+    .unwrap();
+    datalib_etl::doltlite_raw::commit_run(db.pool(), "test: remote images")
+        .await
+        .unwrap();
+    db.commit_all("test").await.unwrap();
+    db.close().await;
+    s
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_a_person_let_load_is_fetched_once_and_linked() {
+    let (port, shield_hits, pixel_hits) = stand_in_host().await;
+    let shield = format!("http://127.0.0.1:{port}/shield.png");
+    let dir = tempfile::tempdir().unwrap();
+    let mbox_path = dir.path().join("one.mbox");
+    std::fs::write(
+        &mbox_path,
+        format!(
+            "From picard@enterprise.starfleet Mon Jan 05 09:00:00 +0100 2026\n\
+             Message-Id: <shield-001@enterprise.starfleet>\n\
+             From: Jean-Luc Picard <picard@enterprise.starfleet>\n\
+             To: Geordi La Forge <laforge@enterprise.starfleet>\n\
+             Subject: The new shield\n\
+             Date: Mon, 5 Jan 2026 09:00:00 +0100\n\
+             Content-Type: text/html; charset=utf-8\n\
+             \n\
+             <p>Make it so.</p><img src=\"{shield}\" alt=\"shield\">\
+             <img src=\"http://127.0.0.1:{port}/pixel.gif\" width=1 height=1>\n"
+        ),
+    )
+    .unwrap();
+    let (_tmp, db_path) = crate::jmap_mbox::fetch_into_tmp(mbox_path).await;
+
+    let nobody_asked = pass(&db_path, Vec::new()).await;
+    assert_eq!((nobody_asked.scanned, nobody_asked.owed), (1, 0));
+
+    let first = pass(&db_path, vec![allow(AllowScope::Url, &shield)]).await;
+    assert_eq!(
+        (first.scanned, first.owed, first.fetched),
+        (0, 1, 1),
+        "{first:?}"
+    );
+    let again = pass(&db_path, vec![allow(AllowScope::Url, &shield)]).await;
+    assert_eq!((again.owed, again.fetched), (0, 0), "{again:?}");
+    assert_eq!(
+        shield_hits.load(Ordering::SeqCst),
+        1,
+        "the host is asked once"
+    );
+    assert_eq!(
+        pixel_hits.load(Ordering::SeqCst),
+        0,
+        "nobody let the pixel load"
+    );
+
+    let store = open(
+        &db_path_for(&db_path),
+        "star-trek-mbox",
+        RawRange::cold(),
+        &[],
+    )
+    .expect("open")
+    .expect("a committed store");
+    let (docs, _) = crate::jmap_mbox::render_paged(&store, PageSize::DEFAULT);
+    store.close();
+    let md = join(&docs[0].sections);
+    let copy = format!("/blob/{}", blake3::hash(SHIELD).to_hex());
+    assert!(md.contains(&copy), "the image points at its copy:\n{md}");
+    assert!(!md.contains(&shield), "and not at the sender's host:\n{md}");
+    assert!(
+        md.contains("/pixel.gif"),
+        "the pixel is left as it was:\n{md}"
+    );
+}

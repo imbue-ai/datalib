@@ -521,6 +521,23 @@ email_mailboxes
     id
     email_id
     mailbox_id
+email_remote_media
+    id
+    email_id
+    url
+    blake3
+email_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+email_remote_scans
+    email_id
+    eml_blake3
 emails
     id
     payload

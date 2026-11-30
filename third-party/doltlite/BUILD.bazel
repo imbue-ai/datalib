@@ -260,7 +260,7 @@ filegroup(
 # without extra copts here.
 cc_binary(
     name = "doltlite",
-    srcs = ["@doltlite_autoconf//:ext/wasm/bld/doltlite-build/shell.c"],
+    srcs = ["@doltlite_autoconf//:shell_c"],
     # Same feature defines as the library — see DOLTLITE_DEFINES. Not
     # optimized: the CLI is a test/debug utility, and its cost is
     # dominated by doltlite's own (already -O2) open path.
@@ -286,7 +286,7 @@ cc_library(
 cc_binary(
     name = "doltlite_vec1",
     testonly = True,
-    srcs = ["@doltlite_autoconf//:ext/wasm/bld/doltlite-build/shell.c"],
+    srcs = ["@doltlite_autoconf//:shell_c"],
     copts = DOLTLITE_DEFINES + DOLTLITE_WARNING_SUPPRESSIONS + ["-DDOLTLITE_VEC1=1"],
     visibility = ["//datalib/backend/doltlite_facts:__pkg__"],
     deps = [":sqlite3_vec1"],
