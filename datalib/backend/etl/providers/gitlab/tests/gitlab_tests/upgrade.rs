@@ -90,7 +90,9 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
     .unwrap();
     tx.commit().await.unwrap();
     let at = datalib_time::parse_strict("2369-04-15T00:00:00.000000+00:00").unwrap();
-    dr::upsert_scope_stamp(&pool, "reviewer", &at).await.unwrap();
+    dr::upsert_scope_stamp(&pool, "reviewer", &at)
+        .await
+        .unwrap();
     // The table an older build declared, and its record.
     test_sql!("CREATE TABLE IF NOT EXISTS sync_scope_config (scope TEXT PRIMARY KEY, config TEXT NOT NULL, updated_at_utc TEXT NOT NULL, tz_offset TEXT NULL)").query()
         .execute(&pool)

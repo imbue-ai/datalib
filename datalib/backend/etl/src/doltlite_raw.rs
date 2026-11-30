@@ -5161,8 +5161,9 @@ mod tests {
         let d = tempdir().unwrap();
         let p = d.path().join("raw.doltlite_db");
         {
-            let pool = open_curated(&p, &[], StoreKind::Raw, &[]).await.unwrap();
+            let pool = open(&p, &[]).await.unwrap();
             for sql in [
+                test_sql!("DROP TABLE sync_scope_state"),
                 test_sql!(
                     "CREATE TABLE sync_scope_state (scope TEXT PRIMARY KEY, \
                      last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
@@ -5184,7 +5185,8 @@ mod tests {
         }
 
         let pool = open(&p, &[]).await.expect("the rung carries the store");
-        let rows: Vec<(String, Option<String>, Option<String>, Option<String>)> = test_sql!(
+        type Row = (String, Option<String>, Option<String>, Option<String>);
+        let rows: Vec<Row> = test_sql!(
             "SELECT scope, token, last_seen_at_utc, tz_offset FROM sync_scope_state ORDER BY scope"
         )
         .query_as()
