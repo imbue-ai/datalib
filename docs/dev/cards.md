@@ -813,7 +813,11 @@ besides components:
   *Home* or a folder in it moves Home's own folders and links there and
   links anything else (`library.ts::dropOn`, through `<vs-tree>`'s
   `dragAndDrop`). After a change, and on a `curated` live frame, the card
-  reads *Home* again. `root` is a node's `datalib:` name, a source's
+  reads *Home* again. On an `index_changed` or `config_changed` frame,
+  and after the live stream reconnects, it reads every open level again,
+  one read at a time and keeping what is open, so a source's places
+  appear as the index step fills them (`<vs-tree>`'s `refresh()`).
+  `root` is a node's `datalib:` name, a source's
   (`datalib:group/<id>`) or a node's (`datalib:node/<uuid>`), and the
   tree is then what is under that node, opening on the node's own card;
   `name` is the card's title (`library.ts::libraryCardProps`). *Pin to
