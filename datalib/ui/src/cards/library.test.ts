@@ -3,9 +3,11 @@ import type { LibraryChild } from "@/api";
 import { LIBRARY_AREAS } from "@/generated/libraryAreas";
 import { parseCardSource } from "./cardCall";
 import {
+  contactSubject,
   contactsSource,
   libraryReveal,
   librarySource,
+  personSource,
   revealSource,
   sameCard,
   sourceSource,
@@ -27,6 +29,7 @@ import {
   paneSource,
   pinOf,
   scopeOf,
+  shownAt,
   treeActionOf,
   treeChip,
   treeMenu,
@@ -55,6 +58,8 @@ const link = treeNode(
   folder,
 );
 const contacts = treeNode(child({ name: CONTACTS_APPLET, label: "Contacts", has_children: true }));
+const CONTACT = "4b1d0000-0000-4000-8000-000000000005";
+const contact = `datalib:contact/${CONTACT}`;
 const label = treeNode(
   child({ name: node(FOLDER), label: "Away team", kind: "Contact label" }),
   contacts,
@@ -171,6 +176,28 @@ describe("what a node shows beside the tree", () => {
     expect(opens(folder)).toBeNull();
   });
 
+  /** A contact and a handle are no rows of the tree: a link of Home names
+   *  one, or the path route names a contact to show in the contacts app. */
+  it("shows a contact or a handle as the person's page", () => {
+    expect(paneSource({ node: contact })).toBe(personSource(contactSubject(CONTACT)));
+    expect(paneSource({ node: "mailto:riker@enterprise.org" })).toBe(
+      personSource("email:riker@enterprise.org"),
+    );
+    expect(opens({ ...link, target: contact })).toBe(personSource(contactSubject(CONTACT)));
+  });
+
+  /** What the path route says to show where the tree stops: a thread as
+   *  its place's document, a contact as itself, else the node it reached. */
+  it("shows what the tree does not list at its place", () => {
+    expect(shownAt(place, `datalib:doc/${FOLDER}`)).toEqual({
+      node: node(PLACE),
+      name: "#bridge",
+      doc: FOLDER,
+    });
+    expect(shownAt(contacts, contact)).toEqual({ node: contact });
+    expect(shownAt(place, undefined)).toEqual(nodeOpts(place));
+  });
+
   it("searches a place or a source", () => {
     expect(scopeOf(node(PLACE))).toBe(`at:${PLACE}`);
     expect(scopeOf("datalib:group/slack")).toBe("source:slack");
@@ -224,6 +251,11 @@ describe("Home", () => {
     expect(linkTargetOf("datalib:applet/datalib_contacts")).toBe("datalib:applet/datalib_contacts");
     expect(linkTargetOf("datalib:group/../x")).toBeNull();
     expect(linkTargetOf("https://example.com")).toBeNull();
+    expect(linkTargetOf(contact)).toBe(contact);
+    expect(
+      linkTargetOf("mailto:riker@enterprise.org"),
+      "a handle lives nowhere, but a link may name it",
+    ).toBe("mailto:riker@enterprise.org");
   });
 
   it("adds Home's entries and a pin to a row's menu", () => {
@@ -282,10 +314,16 @@ describe("a thing's canonical location", () => {
       CONTACTS_APPLET,
       node(PLACE),
       `datalib:doc/Ten-Forward-${PLACE}`,
+      contact,
     ]) {
       expect(isTreeName(name), name).toBe(true);
     }
-    for (const name of ["datalib:group/../x", "datalib:contact/riker", "source:slack"]) {
+    for (const name of [
+      "datalib:group/../x",
+      "datalib:contact/riker",
+      "source:slack",
+      "mailto:riker@enterprise.org",
+    ]) {
       expect(isTreeName(name), name).toBe(false);
     }
     expect(libraryCardProps({ reveal: "datalib:group/slack" }).reveal).toBe("datalib:group/slack");

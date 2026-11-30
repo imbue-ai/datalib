@@ -49,19 +49,18 @@ carries only what the producer knew when it wrote it:
 
 The URI for each kind of handle, and the trust rule a viewer keeps, are
 in [the document contract](../user/rendered_documents.md#a-person). The
-backend writes a handle's URI with `Handle::to_uri`; one of your
-contacts is `datalib:contact/<id>` (`datalib_contacts::contact_uri`,
-read by `contactFromUri` in `chipLinks.js`), and whoever a contact's
-page is about is `datalib:contact_page/<page>`
-(`datalib_contact_schema::contact_page_uri`, `contactPageFromUri`); a
-group is
-`datalib:group/<id>` and a step `datalib:step/<step id>`
-(`datalib_columns::Entity::uri`); a document is `datalib:doc/<uuid>`
-(`datalib_uri::Name::doc`, `ui/src/uri.ts::writeDoc`), and a node of a
-source's tree `datalib:node/<uuid>` (`datalib_uri::Name::node`,
-`ui/src/uri.ts::writeNode`). Those three kinds, the library a copied one
-carries, their `/name/` addresses and how the desktop app opens one are
-in [`datalib/backend/uri/README.md`](../../datalib/backend/uri/README.md).
+backend writes a handle's URI with `Handle::to_uri`, which
+`datalib_uri::Name::Handle` writes too. Every other kind is written by
+`datalib_uri::Name` and `ui/src/uri.ts`: one of your contacts is
+`datalib:contact/<id>`, a group `datalib:group/<id>`, a step
+`datalib:step/<step id>`, a document `datalib:doc/<uuid>` and a node of
+a source's tree `datalib:node/<uuid>`. Whoever a contact's page is about
+is `datalib:contact_page/<page>`
+(`datalib_contact_schema::contact_page_uri`, `contactPageFromUri`).
+`chipLinks.js` is plain JavaScript and reads its kinds itself
+(`contactFromUri`, `entityFromUri`). The kinds, the library a copied
+one carries, their `/name/` addresses and how the desktop app opens one
+are in [`datalib/backend/uri/README.md`](../../datalib/backend/uri/README.md).
 
 Two functions in `datalib_etl_render::message` write every chip link
 the backend writes, so the escaping lives in one place:
@@ -359,10 +358,13 @@ shown node's. An area, an entry under *Manage*, *Contacts*, a label, an
 applet and a folder of *Home* are their words. The tree's `menu`
 event and the title's `contextmenu` show `ChipMenu`, with *Home*'s own
 entries after a chip's (`library.ts::homeMenu`), and a double-click
-on a chip opens its card. A source's, a step's, a node's and a
-document's chip menu has *Show in canonical location* after its first
-entry, everywhere: the Library shows the thing where it lives
-(`chipActions.ts::withLocate`, `docs/dev/cards.md`). `ChipMenu` listens for Escape on the window
+on a chip opens its card. The chip menu of a source, a step, a node, a
+document, a contact and a contact's page has *Show in canonical
+location* after its first entry, everywhere: the Library shows the thing
+where it lives (`chipActions.ts::withLocate`, `docs/dev/cards.md`); a
+contact in *Applets* › *Contacts*, its card beside the tree. A person's
+chip has none: a handle can be on several contacts, so it lives
+nowhere. `ChipMenu` listens for Escape on the window
 in the capture phase, since the tree takes the key for itself.
 
 ## In the search field

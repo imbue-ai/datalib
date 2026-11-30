@@ -63,12 +63,6 @@ pub fn photo_url(contact_id: &str, set_at: &str) -> String {
     format!("/applet/datalib_contacts/photo/{contact_id}?v={version}")
 }
 
-/// The URI a chip names one of your contacts by, whether or not it holds
-/// a handle; `contactFromUri` in `ui/src/cards/chipLinks.js` reads it.
-pub fn contact_uri(contact_id: &str) -> String {
-    format!("datalib:contact/{contact_id}")
-}
-
 /// The image types a photo may be: those a browser draws in an `<img>`.
 /// Anything else is refused rather than stored.
 pub const PHOTO_CONTENT_TYPES: &[&str] = datalib_contact_schema::DRAWABLE_PHOTO_TYPES;
@@ -458,7 +452,7 @@ pub const REAL: &str = "real";
 /// (`docs/dev/entity_ids.md`): the contacts applet places it under its own
 /// node, named `datalib:node/<uuid>` like any other. The contacts store
 /// keeps a label as its text and nothing else, so for now its node is
-/// that text's; `docs/dev/plans/labels_as_folders.md` is where labels are
+/// that text's; `docs/dev/plans/labels_drawn_as_folders.md` is where labels are
 /// going, with an id that is not their name.
 pub fn label_node_uuid(label: &str) -> String {
     datalib_id::Identity::mint(

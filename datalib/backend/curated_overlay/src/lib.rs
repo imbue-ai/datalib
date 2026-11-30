@@ -233,7 +233,7 @@ fn sources(found: &[(String, String)]) -> Value {
 /// other rows than its survivor, a group that misses a member's rows, a
 /// `from:me` that misses a row from a handle of the contact marked as
 /// you, a mute that names no problem or that the counts still count, and
-/// a link to a node or a source this root does not have.
+/// a link to a node, a source or a contact this root does not have.
 pub fn overlay(applet: &Path, data_root: &Path) -> Value {
     let store = raw_dump(&datalib_contacts::store_path(data_root));
     let s = |row: &Value, k: &str| row[k].as_str().map(str::to_string);
@@ -407,13 +407,19 @@ fn mutes_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<Strin
 }
 
 /// Each link under *Home* names what this root has: a node (a place, a
-/// document) or a photo the index holds by its uuid, or a source (or a
-/// step of one) it holds rows of.
+/// document) or a photo the index holds by its uuid, a source (or a
+/// step of one) it holds rows of, or a contact the contacts store holds.
+/// A handle is kept in no one place, so a link to one is taken as it is.
 /// A place's uuid is minted from upstream ids, so a link made on one
 /// render finds the place on every later one. Answers each link by its
 /// name, with what it names.
 fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String, String> {
     let store = raw_dump(&datalib_home::store_path(data_root));
+    let contacts = raw_dump(&datalib_contacts::store_path(data_root));
+    let contact_names: BTreeMap<&str, &str> = rows(&contacts, "contacts")
+        .iter()
+        .filter_map(|c| Some((c["contact_id"].as_str()?, c["name"].as_str()?)))
+        .collect();
     let db =
         data_root.join("unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite");
     let mut out = BTreeMap::new();
@@ -448,6 +454,12 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                 .fetch_optional(&pool)
                 .await
                 .expect("read the index's rows"),
+                Some(datalib_uri::Name::Contact { id }) => contact_names
+                    .get(id.as_str())
+                    .map(|name| format!("the contact {name}")),
+                Some(datalib_uri::Name::Handle(handle)) => {
+                    Some(format!("the handle {}", handle.as_str()))
+                }
                 Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Doc { page: id, .. }) => {
                     datalib_sql::test_sql!(
                         "SELECT source_id || ' ' || kind || ' ' || coalesce(name, '') \
