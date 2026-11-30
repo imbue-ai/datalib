@@ -551,7 +551,11 @@ Each step is one PR and is useful alone.
    its segments short base62 numbers the index gives each node once, so
    that "under a place" is one range of an index; `in:<folder>` is then
    the union of the ranges its links resolve to, never a refiling, as a
-   symlink is resolved rather than copied. A source's own filings (an
+   symlink is resolved rather than copied. `in:` is already the search's
+   other spelling of `label:` (Gmail's `in:sent`), so a folder's scope
+   joins that key rather than taking it over; how is
+   [`labels_as_folders.md`](labels_as_folders.md) § "Searching by
+   label". A source's own filings (an
    email thread under each of its labels) are links of the same kind
    and resolve the same way. Folders filled from a saved search stay
    "Not now".
@@ -578,7 +582,9 @@ Each step is one PR and is useful alone.
    review's leftovers: `GET /places` and `/sources_with_places` are
    retired for the tree route; a node card takes its node by name, and
    reads the bare uuid or `source:<id>` a layout saved by 0.56–0.58
-   holds; a label is its exact text (`contacts.md`); the order a
+   holds; a contacts label is still keyed by its text, for now, since
+   labels are to become folders of *Home* with ids of their own
+   ([`labels_as_folders.md`](labels_as_folders.md)); the order a
    `datalib:node/` uuid is looked up in, and its cost, is written at
    `library.rs::kept`.
 

@@ -39,6 +39,11 @@ use super::Index;
 
 const CONTACTS_APPLET: &str = "datalib_contacts";
 
+/// The kind a contacts label shows in the tree. Labels are not the
+/// contacts app's for good (`docs/dev/plans/labels_as_folders.md`), so the
+/// tree names the kind it draws.
+pub const CONTACT_LABEL_KIND: &str = "Contact label";
+
 /// What an area is called.
 fn area_label(area: Area) -> &'static str {
     match area {
@@ -290,7 +295,7 @@ pub fn labels(counts: &[LabelCount]) -> Vec<Child> {
         .map(|c| Child {
             name: node_name(&datalib_contacts::label_node_uuid(&c.label)),
             label: c.label.clone(),
-            kind: Some(datalib_contacts::LABEL_NODE_KIND.to_string()),
+            kind: Some(CONTACT_LABEL_KIND.to_string()),
             description: Some(c.contacts.to_string()),
             ..Default::default()
         })
@@ -997,10 +1002,7 @@ mod tests {
             )
         );
         assert_ne!(got[0].name, got[1].name);
-        assert_eq!(
-            got[0].kind.as_deref(),
-            Some(datalib_contacts::LABEL_NODE_KIND)
-        );
+        assert_eq!(got[0].kind.as_deref(), Some(CONTACT_LABEL_KIND));
         assert_eq!(got[1].description.as_deref(), Some("4"));
         assert!(got.iter().all(|c| !c.has_children));
     }
