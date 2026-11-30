@@ -1112,11 +1112,27 @@ fn delete_index_files(db_path: &Path) -> Result<()> {
 /// order: every later scan of a refilled table, and each of the read
 /// indexes made over one, read the disk at random, about thirteen times
 /// slower on a 5.7 GB index. The copy holds only what was kept, so the
-/// refill writes in order at its end. A reader with the old file open
-/// reads it until it notices the new one, as after [`Refill::Whole`].
+/// refill writes in order at its end.
 async fn empty_and_compact(db_path: &Path, parts: &[Part]) -> Result<()> {
+    rewrite_compacted(db_path, parts).await
+}
+
+/// Rewrites the index into a new file holding what it holds now, each
+/// table in order and nothing on the free list, and puts it in the old
+/// one's place: the free-space pass's `--compact` and `--collect`. Passes
+/// that wrote a table piecemeal leave its pages through the file, and
+/// every later scan of it reads the disk at random.
+pub async fn compact(db_path: &Path) -> Result<()> {
+    rewrite_compacted(db_path, &[]).await
+}
+
+/// Opens the index as its owner, empties `parts`, copies the file with
+/// `VACUUM INTO` and puts the copy in its place. A reader with the old
+/// file open reads it until it notices the new one, as after
+/// [`Refill::Whole`].
+async fn rewrite_compacted(db_path: &Path, parts: &[Part]) -> Result<()> {
     let copy = compacted_path(db_path);
-    // A copy an open stopped part way left behind.
+    // A copy a rewrite stopped part way left behind.
     match fs::remove_file(&copy) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             return Err(e).with_context(|| format!("delete {}", copy.display()))
@@ -1125,7 +1141,9 @@ async fn empty_and_compact(db_path: &Path, parts: &[Part]) -> Result<()> {
     }
     let pool = connect(db_path).await?;
     let copied = async {
-        empty_parts(&pool, parts).await?;
+        if !parts.is_empty() {
+            empty_parts(&pool, parts).await?;
+        }
         let started = Instant::now();
         sql!("etl.render.grid.copy_compacted", "VACUUM INTO ?")
             .query()
@@ -1135,7 +1153,7 @@ async fn empty_and_compact(db_path: &Path, parts: &[Part]) -> Result<()> {
             .with_context(|| format!("copy the grid index to {}", copy.display()))?;
         tracing::info!(
             took_ms = started.elapsed().as_millis() as u64,
-            "copied what the grid index kept to a compacted file"
+            "copied the grid index to a compacted file"
         );
         anyhow::Ok(())
     }
