@@ -510,6 +510,7 @@ EXPECTED_PROVIDERS = frozenset(
     }
 )
 
+
 def _sql_in(names) -> str:
     """Render a set of provider names as a SQL IN-list literal.
 
