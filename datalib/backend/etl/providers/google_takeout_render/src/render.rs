@@ -55,7 +55,8 @@ use datalib_sql::{sql_id, Sql};
 /// v12: a Chat message's stamps keep the zone its date was written in.
 /// v13: a Chat space, a Voice conversation and a feed are one document
 ///     each, under the chat's own uuid, rather than one per month or year.
-pub const RENDER_VERSION: u32 = 13;
+/// v14: a Chat message's "Edited" whose date names no zone is written `Z`.
+pub const RENDER_VERSION: u32 = 14;
 
 /// Projection for `BlobBundle::load_many` over the Voice CAS edge: the
 /// `ref_name` (attachment filename) is the bundle key; `content_type`

@@ -26,8 +26,9 @@ use super::{calendly, google, ics, ids};
 /// start rather than its last edit; 10 when a Windows zone name or a
 /// `GMT-0700` `TZID` began to resolve; 11 when an iCalendar description
 /// written as HTML began to read as text; 12 when each calendar was
-/// emitted once rather than copied into every event.
-pub const RENDER_VERSION: u32 = 12;
+/// emitted once rather than copied into every event; 13 when an "Added"
+/// or "Last changed" the service wrote in `Z` kept it.
+pub const RENDER_VERSION: u32 = 13;
 
 /// A calendar as its events need it.
 #[derive(Debug, Clone)]

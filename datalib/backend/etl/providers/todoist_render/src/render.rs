@@ -32,7 +32,9 @@ use crate::store::{flag, str_of, uid_of, Store};
 ///     included.
 /// v4: a project carries its own node alone; the projects above it are
 ///     their own documents.
-pub const RENDER_VERSION: u32 = 4;
+/// v5: a due date, a deadline or a "completed" Todoist wrote in `Z` keeps
+///     it.
+pub const RENDER_VERSION: u32 = 5;
 
 pub const SOURCE_LABEL: &str = "Todoist";
 

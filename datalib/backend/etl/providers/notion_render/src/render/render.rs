@@ -61,7 +61,8 @@ use datalib_etl_render::pages::batches;
 ///      discussion's `Notion Comment Thread`.
 /// v20: an upload the blob store does not hold is a `span.file-missing`,
 ///      not its unsigned slot.
-pub const RENDER_VERSION: u32 = 20;
+/// v21: a date mention Notion wrote in `Z` keeps it.
+pub const RENDER_VERSION: u32 = 21;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }

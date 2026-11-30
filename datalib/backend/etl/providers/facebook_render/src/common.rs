@@ -40,7 +40,8 @@ use serde_json::Value;
 /// v14: a Messenger conversation and the comments and reactions feeds are
 ///     one document each, under the chat's own uuid, not one per year.
 /// v15: the tables no feed reads are a note, not a warning.
-pub const RENDER_VERSION: u32 = 15;
+/// v16: a post's "Edited", which names no clock, is written `Z`.
+pub const RENDER_VERSION: u32 = 16;
 
 pub const SOURCE_LABEL: &str = "Facebook";
 

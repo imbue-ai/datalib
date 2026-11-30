@@ -157,6 +157,12 @@ impl IsoOffsetTimestamp {
         self.write(Precision::Millis)
     }
 
+    /// RFC 9557's spelling to the second: `Z` where no clock is known,
+    /// the offset otherwise. What a rendered page's `<time>` carries.
+    pub fn to_rfc9557_secs(&self) -> String {
+        self.to_rfc9557(Precision::Secs)
+    }
+
     /// RFC 9557's spelling: `Z` where no clock is known, the offset
     /// otherwise.
     fn to_rfc9557(&self, precision: Precision) -> String {
@@ -427,14 +433,6 @@ pub fn record_stamp_from_unix_millis_at(
 /// (RFC 3339 wrote this `-00:00`, which ISO 8601 refuses; RFC 9557 asks
 /// for `Z` instead.) A viewer shows such an instant on its reader's clock.
 pub const UNKNOWN_OFFSET: &str = "Z";
-
-/// `…+00:00` as `…Z`: a UTC stamp marked as having no clock of its own.
-pub fn with_unknown_offset(utc: String) -> String {
-    match utc.strip_suffix("+00:00") {
-        Some(instant) => format!("{instant}{UNKNOWN_OFFSET}"),
-        None => utc,
-    }
-}
 
 fn record_stamp_on_clock(
     ms: Option<i64>,
