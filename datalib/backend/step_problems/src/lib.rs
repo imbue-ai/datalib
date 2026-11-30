@@ -449,7 +449,7 @@ async fn holds(pool: &SqlitePool, path: &Path) -> Result<Holds> {
     let Some(kind) = meta.store_kind.filter(|k| k.holds_problems()) else {
         return Ok(Holds::Nothing);
     };
-    if meta.shared_schema_version != datalib_problems::SHAPE_VERSION {
+    if meta.shared_schema_version < datalib_problems::SHAPE_VERSION {
         return Ok(Holds::OtherShape);
     }
     // The render store's own tables have no version of their own to read

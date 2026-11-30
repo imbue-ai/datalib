@@ -271,15 +271,15 @@ fresh is the mirror?".
 
 ### `sync_scope_state`
 
-The download's own markers, one per scope it names. Despite the
-column's name, the value is not always a time: Gmail and JMAP keep
-their upstream change token here.
+The download's own markers, one per scope it names. A marker is one of
+two kinds, never both: upstream's own token, or a time Datalib took.
 
 | column | what it holds |
 |---|---|
 | `scope` | what the marker is for, in the download's own spelling |
-| `last_seen_at_utc` | the marker: a time, or an upstream token |
-| `tz_offset` | the offset, when the marker is a time |
+| `token` | upstream's value, exactly as given: a JMAP state, a Gmail history id, a Google sync token, the labels a book was listed under, a marker such as Garmin's `done` or its first day |
+| `last_seen_at_utc` | a time Datalib took, in UTC: when a listing was last read whole, or the earliest day a Gmail listing reached |
+| `tz_offset` | that time's offset |
 
 ### `ingested_files`
 
