@@ -803,14 +803,20 @@ async fn drop_search_indexes(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     Ok(())
 }
 
-async fn create_search_indexes(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+async fn create_search_indexes(
+    conn: &mut sqlx::SqliteConnection,
+    progress: &impl IndexProgress,
+) -> Result<()> {
     planner_ranks::write(conn).await?;
-    for ddl in read_indexes() {
-        Sql::dynamic(sql_id!("etl.render.grid.create_read_index"), ddl)
+    let ddls: Vec<_> = read_indexes().collect();
+    progress.search_indexes_built(0, ddls.len());
+    for (built, ddl) in ddls.iter().enumerate() {
+        Sql::dynamic(sql_id!("etl.render.grid.create_read_index"), *ddl)
             .query()
             .execute(&mut *conn)
             .await
             .with_context(|| format!("create index: {ddl}"))?;
+        progress.search_indexes_built(built + 1, ddls.len());
     }
     planner_ranks::load(conn).await
 }
@@ -1536,6 +1542,15 @@ pub fn discover_sources(out_dir: &Path) -> Vec<String> {
 pub trait IndexProgress {
     fn message(&self, msg: &str);
     fn loaded(&self, _source: &str, _documents: usize) {}
+    /// `built` of the `of` search indexes are made: on a large index each
+    /// takes up to a minute, and no document moves meanwhile.
+    fn search_indexes_built(&self, built: usize, of: usize) {
+        self.message(&building_search_indexes(built, of));
+    }
+}
+
+pub fn building_search_indexes(built: usize, of: usize) -> String {
+    format!("building the search indexes: {built} of {of} done")
 }
 
 impl<F: Fn(&str)> IndexProgress for F {
@@ -1752,7 +1767,7 @@ pub async fn build_grid_index_for(
     }
     if building && !stop.requested() {
         let started = Instant::now();
-        create_search_indexes(&mut *pool.acquire().await?).await?;
+        create_search_indexes(&mut *pool.acquire().await?, &progress).await?;
         record_shape(pool, &shape()).await?;
         tracing::info!(
             took_ms = started.elapsed().as_millis() as u64,
@@ -1799,7 +1814,7 @@ async fn retire_source(
             .await
             .with_context(|| format!("drop {source}'s nodes"))?;
         if remade {
-            create_search_indexes(conn).await?;
+            create_search_indexes(conn, progress).await?;
         }
         crate::search_terms::write_rows(conn, &write_lock.take_changed()).await?;
         clear_source_problems(conn, source).await?;
@@ -2196,7 +2211,7 @@ async fn apply_source(
         took.nodes_ms = laps.lap();
         if remade {
             let started = Instant::now();
-            create_search_indexes(conn).await?;
+            create_search_indexes(conn, progress).await?;
             tracing::info!(
                 source = %stanza,
                 took_ms = started.elapsed().as_millis() as u64,
@@ -3919,6 +3934,29 @@ mod remake_tests {
         assert!(!remakes_search_indexes(100, 3_000, 60_000, 800_000));
         assert!(remakes_search_indexes(6_000, 3_000, 60_000, 800_000));
         assert!(remakes_search_indexes(2, 1, 4, 4));
+    }
+
+    /// Making the search indexes over an 800k-row index took several
+    /// minutes and reported nothing, so the step's row stood still and
+    /// read as stuck. Each one made is reported, the last saying all are.
+    #[tokio::test]
+    async fn each_search_index_made_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = super::open_index(&dir.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        let said = std::sync::Mutex::new(Vec::new());
+        let progress = |m: &str| said.lock().unwrap().push(m.to_string());
+        super::create_search_indexes(&mut pool.acquire().await.unwrap(), &progress)
+            .await
+            .unwrap();
+        super::close_index(pool).await.unwrap();
+
+        let made = super::read_indexes().count();
+        let said = said.into_inner().unwrap();
+        assert_eq!(said.len(), made + 1, "{said:?}");
+        assert_eq!(said[0], super::building_search_indexes(0, made));
+        assert_eq!(said[made], super::building_search_indexes(made, made));
     }
 }
 

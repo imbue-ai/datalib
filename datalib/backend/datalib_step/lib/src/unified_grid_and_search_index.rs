@@ -96,6 +96,18 @@ impl IndexProgress for Loading<'_> {
                 .metric(datalib_metrics::READ, &[("from", &from)], documents as i64);
         }
     }
+
+    /// Said where the Sources card shows it, and counted, so a row whose
+    /// queue stands still while the indexes are made reads as working,
+    /// not stalled.
+    fn search_indexes_built(&self, built: usize, of: usize) {
+        self.progress
+            .set_message(&datalib_etl_render::grid_index::building_search_indexes(
+                built, of,
+            ));
+        self.progress
+            .metric("search_indexes_built", &[], built as i64);
+    }
 }
 
 /// The step. It needs no embedding model: its keyword pass is SQLite's

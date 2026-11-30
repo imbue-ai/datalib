@@ -208,7 +208,7 @@ mod tests {
             .await
             .unwrap();
         assert_ne!(plan().await, by_channel);
-        crate::grid_index::create_search_indexes(&mut conn)
+        crate::grid_index::create_search_indexes(&mut conn, &|_: &str| {})
             .await
             .unwrap();
         assert_eq!(plan().await, by_channel);
