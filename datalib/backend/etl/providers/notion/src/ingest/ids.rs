@@ -1,7 +1,9 @@
 //! Notion entity ids. Notion's page, discussion and comment ids are
 //! UUIDs it mints, unique across the service, so the scope is
 //! provider-global. Each is a row's backpointer; `grid_rows.uuid` is
-//! minted from it through `datalib_id`.
+//! minted from it through `datalib_id`. Here, on the download side,
+//! because the download judges a `document` allow row by its page's
+//! uuid; the render names them through this crate.
 
 use datalib_id::{IdNamespace, Identity, Minter};
 use datalib_time::{record_stamp_ms, RecordStampPrecision};

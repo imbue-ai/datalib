@@ -6231,6 +6231,29 @@ One row per file a page's body links, pointing at its bytes in `blobs.sqlite`.
 | `ref_id` | the file's unsigned link, as it appears in the stored body |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL until they are fetched |
 
+### `notion_remote_media`
+
+Each image, video or sound a page's body loads from a host other than
+Notion's, and its copy in `blobs.sqlite` once a person let it load. One
+nobody let load stays here without bytes and is never fetched.
+
+| column | what it holds |
+|---|---|
+| `id` | `<page id>#<url>` |
+| `page_id` | the page whose body loads it |
+| `url` | the URL as the stored body writes it |
+| `blake3` | the copy's hash in `blobs.sqlite`; NULL until a person lets it load and a run fetches it |
+
+### `notion_remote_scans`
+
+Which version of each body was read for its remote images. A body held
+at another version is read again.
+
+| column | what it holds |
+|---|---|
+| `page_id` | the page |
+| `held_version` | the body's `page_markdown_bookkeeping.held_version` when it was read |
+
 ### `coverage`
 
 The stretch of edit times the search has read whole. One span from

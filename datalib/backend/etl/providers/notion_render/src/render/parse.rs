@@ -11,12 +11,13 @@ use datalib_etl_render::inputs::{changed_rows, RawRange};
 use serde_json::Value;
 
 /// Every table a page or a thread reads; the forward scan diffs each.
-const TABLES: [&str; 7] = [
+const TABLES: [&str; 8] = [
     "pages",
     "page_markdown",
     "comments",
     "comment_anchors",
     "notion_attachments",
+    "notion_remote_media",
     "users",
     "tree",
 ];
@@ -45,8 +46,9 @@ pub struct ParsedNotion {
     /// Every page, database and block the store places in the tree, by
     /// id: what the path above a page is walked through.
     pub tree: HashMap<String, TreeRow>,
-    /// `notion_attachments` row ids per page, bytes fetched or not.
-    pub attachment_ids_by_page: HashMap<String, Vec<String>>,
+    /// The edges each page reads, uploads' and remote images', bytes
+    /// fetched or not: `(table, row id)`.
+    pub attachment_ids_by_page: HashMap<String, Vec<(String, String)>>,
     /// The attachment refs whose bytes were fetched, per page: what
     /// render loads, a batch of pages at a time.
     pub refs_by_page: HashMap<String, Vec<String>>,
@@ -119,7 +121,7 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
     pages.retain(|p| id_of(p).is_some_and(|id| renders(id) || thread_pages.contains(id)));
     page_markdown.retain(|(id, _)| renders(id));
 
-    let mut attachment_ids_by_page: HashMap<String, Vec<String>> = HashMap::new();
+    let mut attachment_ids_by_page: HashMap<String, Vec<(String, String)>> = HashMap::new();
     let mut refs_by_page: HashMap<String, Vec<String>> = HashMap::new();
     for a in attachments {
         if !renders(&a.page_id) {
@@ -128,7 +130,7 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
         attachment_ids_by_page
             .entry(a.page_id.clone())
             .or_default()
-            .push(a.id);
+            .push((a.table, a.id));
         if a.blake3.is_some() {
             refs_by_page.entry(a.page_id).or_default().push(a.ref_id);
         }
@@ -185,10 +187,12 @@ fn forward_render_units(
             out.insert(discussion.to_string());
         }
     }
-    if let Some(ids) = of("notion_attachments") {
-        for a in attachments {
-            if ids.contains(&a.id) {
-                out.insert(a.page_id.clone());
+    for table in ["notion_attachments", "notion_remote_media"] {
+        if let Some(ids) = of(table) {
+            for a in attachments {
+                if ids.contains(&a.id) {
+                    out.insert(a.page_id.clone());
+                }
             }
         }
     }
@@ -232,15 +236,20 @@ pub fn parent_block_of(c: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-/// Maps an image block's `ref_id` (`"{block_uuid}:image"`) to its CAS
-/// `blake3`, through the pinned view: an edge read from the working set
-/// can name a row the producer has not committed.
+/// Maps each ref a page's body names — an upload's slot, or a remote
+/// image's URL — to its CAS `blake3`, through the pinned view: an edge
+/// read from the working set can name a row the producer has not
+/// committed.
 pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
     SELECT ref_id, blake3,
            NULL AS content_type,
            NULL AS upstream_name
       FROM notion_attachments
-     WHERE ref_id IN ({placeholders}) AND blake3 IS NOT NULL";
+     WHERE ref_id IN ({placeholders}) AND blake3 IS NOT NULL
+    UNION ALL
+    SELECT url, blake3, NULL, NULL
+      FROM notion_remote_media
+     WHERE url IN ({placeholders}) AND blake3 IS NOT NULL";
 
 #[cfg(test)]
 mod tests {

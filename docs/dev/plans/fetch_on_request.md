@@ -17,7 +17,10 @@ Written to remove at least as many mechanisms as it adds; the table in
 `app_schema::remote_media::covering`, and email's download lists and
 fetches the remote images a row covers (`etl/providers/email/INGEST.md`).
 The import of the old CAS waits for step 4, since the proxy and its CAS
-stay until then.*
+stay until then. The fetch half is one helper,
+`datalib_etl_web::remote_images`, which a source hands the images it
+lists; Notion's embeds are the first port to use it
+(`etl/providers/notion/INGEST.md`).*
 
 ## The problem
 

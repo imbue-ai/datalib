@@ -33,6 +33,7 @@ pub fn plan_ingest(ctx: PlanContext, config: NotionConfig) -> Result<Vec<Box<dyn
             raw_path,
             sync,
             latchkey,
+            blob_size_limit_bytes: config.common.blob_size_limit_bytes,
         }));
     }
     Ok(procs)
@@ -45,6 +46,7 @@ struct NotionIngest {
     /// Which latchkey identity to authenticate as, forwarded whole from
     /// the source's `latchkey_settings:` block.
     latchkey: LatchkeySettings,
+    blob_size_limit_bytes: Option<u64>,
 }
 
 #[async_trait]
@@ -62,7 +64,7 @@ impl DataProcessor for NotionIngest {
         let entity_db = ingest::db_path_for(&self.raw_path);
         let db = ingest::RawDb::open(&entity_db).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
-        ctx.run_store(pool, Some(cas_pool), |sealer| async {
+        ctx.run_store(pool, Some(cas_pool), |sealer| async move {
             // `roots` narrows the mirror; empty means the whole workspace.
             let mut seeds: Vec<String> = self.sync.roots.clone();
             seeds.sort();
@@ -76,13 +78,29 @@ impl DataProcessor for NotionIngest {
                 attachments: self.sync.attachments,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
-                sealer: Some(sealer),
-                ..ingest::FetchOptions::new(db)
+                sealer: Some(sealer.clone()),
+                ..ingest::FetchOptions::new(db.clone())
+            })
+            .await?;
+            let images = ingest::remote_images::fetch_allowed(ingest::remote_images::Options {
+                db: &db,
+                source_id: ctx.name,
+                allows: ctx.allows(),
+                blob_size_limit_bytes: self.blob_size_limit_bytes,
+                policy: datalib_remote_fetch::RemotePolicy::current(),
+                control: ctx.control,
+                sealer: Some(&sealer),
             })
             .await?;
             Ok(format!(
-                "pages(listed={}/new={}/upd={}) bodies={} comments={} requests={}",
-                s.listed, s.new_pages, s.upd_pages, s.bodies, s.comments, s.official_requests,
+                "pages(listed={}/new={}/upd={}) bodies={} comments={} requests={} {}",
+                s.listed,
+                s.new_pages,
+                s.upd_pages,
+                s.bodies,
+                s.comments,
+                s.official_requests,
+                images.line(),
             ))
         })
         .await

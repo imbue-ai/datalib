@@ -546,8 +546,13 @@ pub fn render_notion(
             let Some(page) = pages_by_id.get(page_uuid.as_str()) else {
                 continue;
             };
-            if let Some(ids) = parsed.attachment_ids_by_page.get(page_uuid) {
-                inputs.read_all("notion_attachments", ids.iter().map(String::as_str));
+            for (table, id) in parsed
+                .attachment_ids_by_page
+                .get(page_uuid)
+                .into_iter()
+                .flatten()
+            {
+                inputs.read(table, id);
             }
             let bundle = bundles.get(page_uuid).unwrap_or(&empty_bundle);
             let cx = enhanced::Context {
@@ -775,6 +780,147 @@ mod tests {
             "linked in the blob store: {md}"
         );
         assert!(!md.contains(SLOT), "not at the upstream slot: {md}");
+    }
+
+    /// An image a page's body loads from another host is fetched once a
+    /// person lets it load, into the source's blob store, and the page
+    /// points at the copy; one nobody let load is never asked for.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_remote_image_a_person_let_load_is_fetched_and_linked() {
+        use app_schema::remote_media::allow::RemoteMediaAllowRow;
+        use app_schema::remote_media::AllowScope;
+        use datalib_etl::control::DownloadControl;
+        use datalib_etl_notion::ingest::db::{PageMarkdownUpsert, PageUpsert};
+        use datalib_etl_notion::ingest::remote_images::{fetch_allowed, Options};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        const SHIELD: &[u8] = b"\x89PNG not really a delta shield";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (shield_hits, pixel_hits) = (
+            std::sync::Arc::new(AtomicUsize::new(0)),
+            std::sync::Arc::new(AtomicUsize::new(0)),
+        );
+        let (s_hits, p_hits) = (shield_hits.clone(), pixel_hits.clone());
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 4096];
+                let n = conn.read(&mut buf).await.unwrap_or(0);
+                let shield = buf[..n].starts_with(b"GET /shield.png");
+                let hits = if shield { &s_hits } else { &p_hits };
+                hits.fetch_add(1, Ordering::SeqCst);
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n",
+                    SHIELD.len()
+                );
+                let _ = conn.write_all(reply.as_bytes()).await;
+                let _ = conn.write_all(SHIELD).await;
+            }
+        });
+        let shield = format!("http://127.0.0.1:{port}/shield.png");
+        let pixel = format!("http://127.0.0.1:{port}/pixel.png");
+
+        let dir = tempdir().unwrap();
+        let db_file = dir.path().join("notion-api.doltlite_db");
+        let db = RawDb::open(&db_file).await.unwrap();
+        let mut tx = db.pool().begin().await.unwrap();
+        db.store_pages(
+            &mut tx,
+            &[PageUpsert {
+                id: "p1".into(),
+                payload: json!({"id": "p1", "object": "page",
+                "properties": {"title": {"type": "title", "title": [{"plain_text": "Bridge"}]}}})
+                .to_string(),
+                ..Default::default()
+            }],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = db.pool().begin().await.unwrap();
+        db.store_body(
+            &mut tx,
+            &PageMarkdownUpsert {
+                id: "p1".into(),
+                markdown: format!("![the new shield]({shield})\n![a pixel]({pixel})\n"),
+                ..Default::default()
+            },
+            &[],
+            true,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let control = DownloadControl::default();
+        let allow = RemoteMediaAllowRow {
+            allow_uuid: "a1".into(),
+            scope: AllowScope::Url.as_str().into(),
+            key: shield.clone(),
+            created_at_utc: String::new(),
+            tz_offset: None,
+        };
+        let pass = || {
+            fetch_allowed(Options {
+                db: &db,
+                source_id: "notion",
+                allows: std::sync::Arc::new(vec![allow.clone()]),
+                blob_size_limit_bytes: None,
+                policy: datalib_remote_fetch::RemotePolicy {
+                    allow_private: true,
+                },
+                control: &control,
+                sealer: None,
+            })
+        };
+        let first = pass().await.unwrap();
+        assert_eq!(
+            (first.scanned, first.owed, first.fetched),
+            (1, 1, 1),
+            "{first:?}"
+        );
+        let again = pass().await.unwrap();
+        assert_eq!((again.scanned, again.owed), (0, 0), "{again:?}");
+        assert_eq!(
+            shield_hits.load(Ordering::SeqCst),
+            1,
+            "the host is asked once"
+        );
+        assert_eq!(
+            pixel_hits.load(Ordering::SeqCst),
+            0,
+            "nobody let the pixel load"
+        );
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "test fixture")
+            .await
+            .unwrap();
+        db.close().await;
+
+        let parsed = super::super::parse::parse_api_dir(
+            &db_file,
+            datalib_etl_render::inputs::RawRange::cold(),
+        )
+        .unwrap();
+        let mut pages = Vec::new();
+        render_from_store(
+            &parsed,
+            "notion",
+            &Progress::noop(),
+            &mut |md: RenderedMarkdown| {
+                if md.rows.iter().any(|r| r.kind == crate::kinds::NOTION_PAGE) {
+                    pages.push(join(&md.sections));
+                }
+                Ok(())
+            },
+            1,
+        )
+        .unwrap();
+        let md = pages.first().expect("the page rendered");
+        let copy = format!("/blob/{}", blake3::hash(SHIELD).to_hex());
+        assert!(md.contains(&copy), "the image points at its copy: {md}");
+        assert!(!md.contains(&shield), "and not at the host: {md}");
+        assert!(md.contains(&pixel), "the pixel is left as it was: {md}");
     }
 
     fn node(kind: TreeKind, title: Option<&str>, parent: (&str, &str)) -> TreeRow {

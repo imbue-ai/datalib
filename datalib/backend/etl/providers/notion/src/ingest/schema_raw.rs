@@ -22,6 +22,7 @@ pub const COMMENTS: &str = "comments";
 pub const COMMENT_ANCHORS: &str = "comment_anchors";
 pub const USERS: &str = "users";
 pub const ATTACHMENTS: &str = "notion_attachments";
+pub const REMOTE_MEDIA: &str = "notion_remote_media";
 pub const TREE: &str = "tree";
 
 /// Names of the entity tables, in the order they should be iterated
@@ -34,6 +35,7 @@ pub const DATA_TABLES: &[&str] = &[
     COMMENT_ANCHORS,
     USERS,
     ATTACHMENTS,
+    REMOTE_MEDIA,
     TREE,
 ];
 
@@ -292,6 +294,38 @@ pub struct NotionAttachmentRow {
     pub blake3: Option<String>,
 }
 
+/// `notion_remote_media` — CAS edge from a page to an image, video or
+/// sound its body loads from a host other than Notion's
+/// (`remote_images::urls`), keyed by the URL as the body writes it. Listed
+/// once the body is held; `blake3` is NULL until a person lets it load and
+/// the download fetches it.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "notion_remote_media")]
+pub struct NotionRemoteMediaRow {
+    pub id: String,
+    pub page_id: String,
+    pub url: String,
+    pub blake3: Option<String>,
+}
+
+impl NotionRemoteMediaRow {
+    pub fn new(page_id: &str, url: &str) -> Self {
+        Self {
+            id: Self::pk_recipe(page_id, url),
+            page_id: page_id.to_string(),
+            url: url.to_string(),
+            blake3: None,
+        }
+    }
+}
+
+/// Which version of each body was read for its remote images: a body held
+/// at another version is read again.
+pub const REMOTE_SCANS_DDL: &str = "CREATE TABLE IF NOT EXISTS notion_remote_scans (
+    page_id      TEXT PRIMARY KEY NOT NULL,
+    held_version TEXT NULL
+)";
+
 /// The page and the slot of an attachment edge's key.
 pub fn split_edge_key(key: &str) -> Option<(&str, &str)> {
     key.split_once('#')
@@ -315,7 +349,29 @@ pub const LADDER: &[Migration] = &[
         name: "a body whose holes this build can do better with is owed",
         apply: |conn| Box::pin(bodies_with_holes_are_owed(conn)),
     },
+    Migration {
+        version: 4,
+        name: "the remote images a body loads, and which bodies were read for them",
+        apply: |conn| Box::pin(add_remote_media_tables(conn)),
+    },
 ];
+
+/// Rung 4. Made here rather than left to the DDL, which would clear the
+/// store-wide cursors for a new table. Both are filled from the bodies the
+/// store already holds, by the next run.
+async fn add_remote_media_tables(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    let ddl = NotionRemoteMediaRow::all_ddl().into_iter().chain([
+        dr::bookkeeping_ddl_for(REMOTE_MEDIA),
+        REMOTE_SCANS_DDL.to_string(),
+    ]);
+    for text in ddl {
+        Sql::dynamic(sql_id!("notion.migrate_add_remote_media_tables"), text)
+            .query()
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
 
 /// Rung 3. A held body is not asked for again until its page is edited,
 /// so one stored before holes were filled in place, and links kept, would
@@ -573,6 +629,8 @@ pub fn full_ddl() -> Vec<String> {
         datalib_etl_web::coverage::DDL.to_string(),
     ];
     out.extend(NotionAttachmentRow::all_ddl());
+    out.extend(NotionRemoteMediaRow::all_ddl());
+    out.push(REMOTE_SCANS_DDL.to_string());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }

@@ -275,7 +275,7 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
             test_sql!("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
         )
         .await,
-        ["3"]
+        ["4"]
     );
     assert_eq!(
         strings(

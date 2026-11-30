@@ -259,6 +259,36 @@ the body the body loop read this run, or reads the body again; a slot
 the body no longer links is gone, and so is a file Notion answers 404
 or 410 for.
 
+## A remote image a person let load is a copy in the CAS
+
+A body can load an image, a video or a sound from a host other than
+Notion's: a Dropbox or GitHub image, a Loom or YouTube player. Loading
+one tells that host the page was read, so the viewer loads none until a
+person lets it, by a row in the app's allow store
+(`docs/dev/app_stores.md` §"Remote media"). Every run ends with one pass
+(`ingest/remote_images.rs`):
+
+1. **List.** Each held body not read at its held version is read once:
+   every `![…](url)` and every `<video>` or `<audio>` `src` that is not a
+   Notion upload's slot becomes an edge in `notion_remote_media`, keyed by
+   the URL as the body writes it, without bytes. `notion_remote_scans`
+   keeps the version each body was read at.
+2. **Fetch what a person let load.** An edge without bytes that an allow
+   row covers (the URL, its host, the page's document, or this source) is
+   fetched by `datalib_etl_web::remote_images`, through
+   `datalib_remote_fetch`: public addresses only, media only, at most
+   `common.blob_size_limit_bytes` and 50 MiB. Its bytes go into this
+   source's CAS.
+
+Render loads a held one into the page's bundle beside the uploads
+(`ATTACHMENTS_PROJECTION_SQL`), so the same slot rewrite points it at its
+copy, and renders the page again when one lands. A Loom or YouTube link
+answers a page, not media, so its edge goes and the link stays as it is.
+
+The tables came with ladder rung 4, which creates them so that a new
+table does not clear the cursors. The first run after it reads every held
+body once.
+
 ## Truncation: two cases, one attribute tells them apart
 
 A response can have holes. Every hole leaves a marker, whether or not the

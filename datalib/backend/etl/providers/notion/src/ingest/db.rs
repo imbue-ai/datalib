@@ -322,6 +322,9 @@ pub struct AnchorListed {
 /// One `notion_attachments` row as render reads it.
 #[derive(Debug, Clone)]
 pub struct AttachmentRow {
+    /// `notion_attachments` for an upload, `notion_remote_media` for an
+    /// image loaded from elsewhere.
+    pub table: String,
     pub id: String,
     pub page_id: String,
     pub ref_id: String,
@@ -1086,12 +1089,17 @@ impl RawDb {
         Ok(rows.into_iter().collect())
     }
 
-    /// Every `notion_attachments` row, bytes fetched or not: a page
-    /// declares them all, so the fetch landing re-renders it.
+    /// Every `notion_attachments` and `notion_remote_media` row, bytes
+    /// fetched or not: a page declares them all, so a fetch landing
+    /// re-renders it.
     pub async fn load_attachments(&self) -> Result<Vec<AttachmentRow>> {
         let rows = sql!(
             "notion.load_attachments",
-            "SELECT id, page_id, ref_id, blake3 FROM notion_attachments ORDER BY page_id, ref_id"
+            "SELECT 'notion_attachments' AS edge_table, id, page_id, ref_id, blake3
+               FROM notion_attachments
+             UNION ALL
+             SELECT 'notion_remote_media', id, page_id, url, blake3 FROM notion_remote_media
+             ORDER BY page_id, ref_id"
         )
         .query()
         .fetch_all(self.pool())
@@ -1100,6 +1108,7 @@ impl RawDb {
         Ok(rows
             .into_iter()
             .map(|r| AttachmentRow {
+                table: r.try_get("edge_table").unwrap_or_default(),
                 id: r.try_get("id").unwrap_or_default(),
                 page_id: r.try_get("page_id").unwrap_or_default(),
                 ref_id: r.try_get("ref_id").unwrap_or_default(),
