@@ -18,7 +18,8 @@ import { confirmAction } from "@/desktop";
 import { changed, subscribeLive } from "@/live";
 import { pushToast } from "@/toasts";
 import { parseDoc, parseNode } from "@/uri";
-import type { CardCtx, CardRender, Teardown } from "./types";
+import { TOPIC_CARD_REOPENED, type CardCtx, type CardRender, type Teardown } from "./types";
+import { libraryReveal, revealSource } from "./cardSources";
 import { compileCardSource } from "./cardSource";
 import { cardType } from "./cardId";
 import ChipMenu from "./ChipMenu.ce.vue";
@@ -28,6 +29,7 @@ import {
   chipElAt,
   chipMenuOf,
   chipOf,
+  locatedName,
   runChipAction,
   type Chip,
   type ChipEntryId,
@@ -46,7 +48,9 @@ import {
   isHomeFolder,
   linkTargetOf,
   nameOf,
+  nodeOfName,
   nodeOpts,
+  takeLocateAsk,
   paneSource,
   pinOf,
   rootNodeOf,
@@ -61,8 +65,14 @@ import {
 } from "./library";
 
 // `root`: the `datalib:` name the tree is rooted at, for a pinned node;
-// null for the whole library (`library.ts::libraryCardProps`).
-const props = defineProps<{ ctx: CardCtx; root: string | null; name: string | null }>();
+// null for the whole library. `reveal`: a node to show where it lives
+// (`library.ts::libraryCardProps`).
+const props = defineProps<{
+  ctx: CardCtx;
+  root: string | null;
+  name: string | null;
+  reveal: string | null;
+}>();
 const api = useApi();
 
 type State = { tree?: VsTreeViewState; node?: Shown | null };
@@ -229,8 +239,62 @@ async function onMenuPick(id: string) {
   if (!menu) return;
   const action = treeActionOf(id);
   if (action && menu.node) return runAction(action, menu.node);
+  // Here, a chip's "Show in canonical location" shows it in this tree.
+  const located = id === "locate" && menu.chip ? locatedName(menu.chip.ref) : null;
+  if (located) return locate(located);
   if (menu.chip) await runChipAction(id as ChipEntryId, menu.chip, chipHost);
 }
+
+// ---- where a thing lives ----
+
+// Until the tree has drawn its first level.
+let treeReady: Promise<void> = new Promise(() => {});
+
+/// Shows what `name` names where it lives (its canonical location, a link
+/// followed to what it names): opens each node on its path from the top,
+/// selects it and shows it beside the tree. A thing outside this tree's
+/// root is shown by the whole Library.
+async function locate(name: string) {
+  const spelled = nodeOfName(name);
+  if (!spelled || !tree) return;
+  let where: { path: string[]; doc?: string };
+  try {
+    where = await api.fetchLibraryPath(spelled);
+  } catch (e) {
+    pushToast(`Could not find where ${name} lives: ${(e as Error).message}`);
+    return;
+  }
+  const from = rootNode ? where.path.indexOf(routeOf(rootNode)) : -1;
+  if (rootNode && from < 0) {
+    props.ctx.host.openCards(revealSource(name));
+    return;
+  }
+  await treeReady;
+  const path = where.path.slice(from + 1);
+  let last: TreeNode | null = null;
+  for (const id of path) {
+    if (last) await tree.expand(last);
+    last = loaded.get(id) ?? null;
+    if (!last) {
+      pushToast(`Could not open the tree down to ${name}: ${id} is not where it should be`);
+      return;
+    }
+  }
+  if (last) tree.select(last);
+  const at = last ?? rootNode;
+  if (!at) return;
+  void show(where.doc ? { node: routeOf(at), name: at.label, doc: where.doc } : nodeOpts(at));
+}
+
+// Opening the whole Library again, to show something, lands here once
+// its card is drawn; before, the ask waits for it (`takeLocateAsk`).
+const stopReopened = props.ctx.bus.subscribe(TOPIC_CARD_REOPENED, (payload) => {
+  const { cardId, source } = payload as { cardId: string; source: string };
+  const reveal = cardId === props.ctx.cardId ? libraryReveal(source) : null;
+  if (!reveal) return;
+  takeLocateAsk();
+  void locate(reveal);
+});
 
 // ---- Home ----
 
@@ -525,11 +589,20 @@ onMounted(async () => {
     openMenu(chipAt(event), x, y, node);
   });
   el.addEventListener("click", holdLink);
+  treeReady = new Promise((resolve) =>
+    el.addEventListener("ready", () => resolve(), { once: true }),
+  );
   el.dataSource = dataSource;
   treeHost.value?.appendChild(el);
   tree = el;
-  // A rooted tree opens on its root's own card, as a pin of Manage on
-  // the Sources table.
+  // A tree opened to show something shows it, once; a rooted tree opens
+  // on its root's own card, as a pin of Manage on the Sources table.
+  const asked = rootNode ? null : takeLocateAsk();
+  const reveal = asked ?? (state.node ? null : props.reveal);
+  if (reveal) {
+    void locate(reveal);
+    return;
+  }
   const first = state.node ?? (rootNode ? nodeOpts(rootNode) : null);
   if (first) void show(first);
 });
@@ -543,6 +616,7 @@ const stopLive = subscribeLive({
 
 onBeforeUnmount(() => {
   teardown?.();
+  stopReopened();
   stopEntities();
   stopLive();
   asking.value?.resolve(null);
