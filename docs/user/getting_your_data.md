@@ -166,7 +166,7 @@ Every chat renders as one page, however long it runs.
   row `chat.db` holds is mirrored. Nothing changes it.
 - **Attachments are listed, not copied.** Each one shows its name, type,
   size and the path it had under `~/Library/Messages/Attachments/`, with
-  a "not yet fetched" placeholder; no bytes are kept. Cause: Datalib's
+  a "not downloaded" placeholder; no bytes are kept. Cause: Datalib's
   implementation (that folder is often tens of gigabytes, and nothing
   copies it yet). Nothing changes it.
 - **People appear as phone numbers and email addresses, not names.**

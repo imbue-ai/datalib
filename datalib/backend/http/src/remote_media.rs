@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use app_schema::remote_media::allow::RemoteMediaAllowRow;
 use app_schema::remote_media::media::RemoteMediaRow;
-use app_schema::remote_media::AllowScope;
+use app_schema::remote_media::{parse_record_key, AllowScope};
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, Response, StatusCode};
@@ -605,6 +605,13 @@ pub async fn post_allow(
     let key = req.key.trim();
     if key.is_empty() {
         return (StatusCode::BAD_REQUEST, "an allow needs a key").into_response();
+    }
+    if req.scope == AllowScope::Record && parse_record_key(key).is_none() {
+        return (
+            StatusCode::BAD_REQUEST,
+            "a record allow's key is `<source id>/<file id>`",
+        )
+            .into_response();
     }
     match s.app.allow_remote(req.scope, key).await {
         Ok(row) => (StatusCode::CREATED, Json::<RemoteMediaAllowRow>(row)).into_response(),

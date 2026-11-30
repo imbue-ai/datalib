@@ -14,16 +14,20 @@ use crate::planned_source::{PlannedSource, Processors};
 
 pub fn run<'a>(
     planned: &'a PlannedSource,
+    data_root: &'a Path,
     tree_rel: &'a str,
     now: &'a str,
     control: &'a datalib_etl::control::DownloadControl,
     emitter: &'a Emitter,
 ) -> BoxFuture<'a, Result<Vec<OutputClaim>>> {
-    Box::pin(run_unboxed(planned, tree_rel, now, control, emitter))
+    Box::pin(run_unboxed(
+        planned, data_root, tree_rel, now, control, emitter,
+    ))
 }
 
 async fn run_unboxed(
     planned: &PlannedSource,
+    data_root: &Path,
     tree_rel: &str,
     now: &str,
     control: &datalib_etl::control::DownloadControl,
@@ -60,6 +64,9 @@ async fn run_unboxed(
         control.stop.clone(),
     );
 
+    let asked_for = datalib_core::asked_for::files_asked_for(data_root, &planned.name)
+        .await
+        .context("read the files a person asked this source to fetch")?;
     let body = async {
         for proc in processors {
             let ctx = RunCtx::new(
@@ -69,7 +76,8 @@ async fn run_unboxed(
                 &progress,
                 control,
                 metrics.clone(),
-            );
+            )
+            .with_files_asked_for(asked_for.clone());
             let summary = proc
                 .run(&ctx)
                 .await

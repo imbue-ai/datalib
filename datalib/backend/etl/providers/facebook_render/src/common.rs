@@ -63,6 +63,7 @@ pub fn profile(
         render_version: RENDER_VERSION,
         text_format,
         layout: datalib_etl_chat_common::Layout::Conversation,
+        fetch_on_request: false,
     }
 }
 

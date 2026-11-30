@@ -107,6 +107,7 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
+        fetch_on_request: true,
     }
 }
 

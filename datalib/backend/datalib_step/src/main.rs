@@ -879,7 +879,7 @@ async fn run_function(
                 data_root.join(&env.step),
                 params,
             )?;
-            let res = ingest::run(&planned, &env.step, now, control, emitter).await;
+            let res = ingest::run(&planned, data_root, &env.step, now, control, emitter).await;
             hints::emit_hint_on_failure(emitter, planned.source_type, &res);
             res
         }

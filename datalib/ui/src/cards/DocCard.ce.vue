@@ -36,6 +36,7 @@ import {
 } from "./chatLink";
 import { asElement } from "./docFrame";
 import { messageAncestor } from "./chatSections.js";
+import { fetchMissingFile, missingFileAt } from "./fetchFile";
 import { openExternal } from "@/externalLinks";
 import { isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
 import { pushToast } from "@/toasts";
@@ -347,6 +348,7 @@ function openRemoteTable(url: string, title: string) {
 // so every action the menu offers acts on the same thing.
 type PointedAt =
   | { kind: "selection"; text: string }
+  | { kind: "file"; ref: string; name: string }
   | { kind: "message"; uuid: string }
   | { kind: "document"; uuid: string };
 
@@ -362,8 +364,10 @@ function onPaneContextMenu(ev: MouseEvent, view: ClickView = { win: window, dx: 
   if (!chat.value) return;
   const selected = view.win.getSelection()?.toString() ?? "";
   const message = messageAncestor(asElement(ev.target));
+  const missing = missingFileAt(asElement(ev.target));
   let pointed: PointedAt;
   if (selected.trim()) pointed = { kind: "selection", text: selected };
+  else if (missing) pointed = { kind: "file", ...missing };
   else if (message) pointed = { kind: "message", uuid: message };
   else pointed = { kind: "document", uuid: chat.value.markdown_uuid };
   ev.preventDefault();
@@ -381,6 +385,7 @@ const copyLabel = computed(() => {
   const t = ctxTarget.value;
   if (!t) return "Copy";
   if (t.kind === "selection") return "Copy selected text";
+  if (t.kind === "file") return "Copy file ID";
   if (t.kind === "message") return "Copy message ID";
   return "Copy document ID";
 });
@@ -388,7 +393,27 @@ const copyLabel = computed(() => {
 function copyTargetText(): string {
   const t = ctxTarget.value;
   if (!t) return "";
-  return t.kind === "selection" ? t.text : t.uuid;
+  if (t.kind === "selection") return t.text;
+  if (t.kind === "file") return t.ref;
+  return t.uuid;
+}
+
+const fetchableFile = computed(() => {
+  const t = ctxTarget.value;
+  return t?.kind === "file" && chat.value?.source_ref?.id ? t : null;
+});
+
+async function onFetchFile() {
+  const file = fetchableFile.value;
+  const source = chat.value?.source_ref?.id;
+  closeCtxMenu();
+  if (!file || !source) return;
+  try {
+    await fetchMissingFile(source, file.ref);
+    pushToast(`Fetching ${file.name}: ${source} is syncing`, "info");
+  } catch (e) {
+    pushToast(`Could not ask for ${file.name}: ${(e as Error).message}`);
+  }
 }
 
 async function onCopy() {
@@ -827,6 +852,7 @@ watch(
         :style="{ top: ctxMenuPos.y + 'px', left: ctxMenuPos.x + 'px' }"
         @click.stop
       >
+        <div v-if="fetchableFile" class="ctx-item" @click="onFetchFile">Fetch this file</div>
         <div class="ctx-item" @click="onCopy">{{ copyLabel }}</div>
       </div>
     </div>

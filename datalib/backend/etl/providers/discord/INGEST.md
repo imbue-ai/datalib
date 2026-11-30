@@ -151,7 +151,9 @@ owed from an earlier run whose link has run out has its message read
 again, with `around`, for a new one: a single message has an endpoint of
 its own, which only a bot may call. A file over
 `common.blob_size_limit_bytes` is a warning on it and is judged against
-the limit again each run. A file whose download breaks five times in a
+the limit again each run; a file a person asked for (a `record` allow
+row naming its attachment id, `datalib_core::asked_for`) is held to no
+limit. A file whose download breaks five times in a
 row (no answer, or a 5xx) fails alone: a problem on it, owed again next
 run, and the files after it go on.
 

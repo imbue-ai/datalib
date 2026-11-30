@@ -2,8 +2,8 @@
 //! blob CAS, and each edge its `blake3`. A provider says how it fetches
 //! one; how it lands is here, once.
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use datalib_etl::blob_cas::{BlobCas, CasEdgeRow, CasInsert};
@@ -41,6 +41,35 @@ impl File {
         match &self.got {
             Got::Fetched { bytes, .. } => bytes.len(),
             Got::Held(_) | Got::FetchedAbove => 0,
+        }
+    }
+}
+
+/// A source's size limit, and the files a person asked for despite it.
+#[derive(Debug, Clone, Default)]
+pub struct SizeLimit {
+    /// `common.blob_size_limit_bytes`; `None` holds no file to a size.
+    pub bytes: Option<u64>,
+    /// The ids of the files a person asked this source to fetch anyway
+    /// (`RunCtx::files_asked_for`).
+    pub asked_for: Arc<HashSet<String>>,
+}
+
+impl SizeLimit {
+    pub fn bytes(bytes: Option<u64>) -> Self {
+        Self {
+            bytes,
+            ..Self::default()
+        }
+    }
+
+    /// The limit the file `ref_id` is held to: none for one a person
+    /// asked for.
+    pub fn of(&self, ref_id: &str) -> Option<u64> {
+        if self.asked_for.contains(ref_id) {
+            None
+        } else {
+            self.bytes
         }
     }
 }
