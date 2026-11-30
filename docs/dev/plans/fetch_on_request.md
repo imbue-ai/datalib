@@ -10,6 +10,13 @@ was measured (§"Measured"), and it holds step 4 back.
 Written to remove at least as many mechanisms as it adds; the table in
 §"What goes and what comes" keeps that count.*
 
+*Step 3 is built for email: the guarded fetch moved into
+`datalib_remote_fetch`, the one judge into
+`app_schema::remote_media::covering`, and email's download lists and
+fetches the remote images a row covers (`etl/providers/email/INGEST.md`).
+The import of the old CAS waits for step 4, since the proxy and its CAS
+stay until then.*
+
 ## The problem
 
 A document can name a file that Datalib knows about but does not hold.
