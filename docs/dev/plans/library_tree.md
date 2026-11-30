@@ -537,11 +537,24 @@ Each step is one PR and is useful alone.
    Sources" shows), *Contacts* and the whole Library. Pins count by
    position (`pinsGiven`), so a layout that already had the Sources and
    Contacts cards pinned keeps them and is given the Library; a new one
-   gets *Manage* and *Contacts* as Library nodes. Not done: *Reveal
-   original*.
+   gets *Manage* and *Contacts* as Library nodes. *Reveal original*
+   came with step 7.
 7. **Later**: a folder as a search scope (`in:Work` searches every
    source a link in it names); folders Datalib makes from a saved
-   search (§"Questions").
+   search (§"Questions"). The first part is built: *Reveal original*,
+   named *Show in canonical location* (Finder says "Show Original",
+   Lightroom "Go to Folder in Library", `realpath(3)` the "canonicalized
+   absolute pathname"), on any source's, step's, node's or document's
+   chip, over `GET /library/path`, which answers a node's one place in
+   the tree and follows a link of *Home* to what it names. Next, decided
+   2026-11-30: each row of the grid index gets the path of its place,
+   its segments short base62 numbers the index gives each node once, so
+   that "under a place" is one range of an index; `in:<folder>` is then
+   the union of the ranges its links resolve to, never a refiling, as a
+   symlink is resolved rather than copied. A source's own filings (an
+   email thread under each of its labels) are links of the same kind
+   and resolve the same way. Folders filled from a saved search stay
+   "Not now".
 
 `docs/dev/plans/datalib_uris.md`, whose Claude Doc is the source of
 truth, gets §"One name for a node" (a person's folder, a link and each

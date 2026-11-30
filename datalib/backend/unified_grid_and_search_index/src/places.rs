@@ -129,6 +129,29 @@ pub const NODE_SQL: Sql = sql!(
      WHERE n.uuid = ?1"
 );
 
+/// One node and every node above it, its own first, then its parent, up to
+/// the top of its source: each by uuid, whether it is a place, and its
+/// source. Each step up is one read of the table's key.
+pub const ANCESTORS_SQL: Sql = sql!(
+    "unified_grid_and_search_index.read_node_ancestors",
+    "WITH RECURSIVE up(uuid, parent_uuid, is_place, source_id, depth) AS ( \
+         SELECT uuid, parent_uuid, is_place, source_id, 0 \
+         FROM nodes INDEXED BY sqlite_autoindex_nodes_1 WHERE uuid = ?1 \
+         UNION ALL \
+         SELECT n.uuid, n.parent_uuid, n.is_place, n.source_id, up.depth + 1 \
+         FROM nodes n INDEXED BY sqlite_autoindex_nodes_1 JOIN up ON n.uuid = up.parent_uuid \
+         WHERE up.depth < 64) \
+     SELECT uuid, is_place, source_id FROM up ORDER BY depth"
+);
+
+/// A node and the nodes above it, its own first ([`ANCESTORS_SQL`]).
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct Ancestor {
+    pub uuid: String,
+    pub is_place: bool,
+    pub source_id: String,
+}
+
 /// The sources that hold places at their top.
 pub const SOURCES_WITH_PLACES_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_sources_with_places",

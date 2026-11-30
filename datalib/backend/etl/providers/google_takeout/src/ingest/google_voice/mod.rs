@@ -346,7 +346,7 @@ async fn prune_unseen(
 /// that would not read may read next time.
 #[derive(Debug, Default)]
 struct Missing {
-    not_in_export: Vec<String>,
+    unmatched: Vec<String>,
     unreadable: Vec<String>,
 }
 
@@ -356,9 +356,9 @@ impl Missing {
             1 => "1 attachment".to_string(),
             n => format!("{n} attachments"),
         };
-        let (unread, absent) = (self.unreadable.len(), self.not_in_export.len());
+        let (unread, absent) = (self.unreadable.len(), self.unmatched.len());
         Some(
-            match (self.unreadable.first(), self.not_in_export.first()) {
+            match (self.unreadable.first(), self.unmatched.first()) {
                 (Some(first), None) => (
                     Reason::FetchFailed,
                     format!("{} could not be read; first: {first}", attachments(unread)),
@@ -366,15 +366,15 @@ impl Missing {
                 (Some(first), Some(_)) => (
                     Reason::FetchFailed,
                     format!(
-                    "{} could not be read, and the export does not hold {} more; first: {first}",
-                    attachments(unread),
-                    attachments(absent),
-                ),
+                        "{} could not be read, and {} more could not be matched to a file in the export; first: {first}",
+                        attachments(unread),
+                        attachments(absent),
+                    ),
                 ),
                 (None, Some(first)) => (
                     Reason::NotFound,
                     format!(
-                        "the export does not hold {}; first: {first}",
+                        "{} could not be matched to a file in the export; first: {first}",
                         attachments(absent)
                     ),
                 ),
@@ -513,23 +513,21 @@ fn ingest_text_thread(
         // Attachments: resolve each img src to a sibling blob.
         let mut attachment_refs: Vec<String> = Vec::new();
         for src in &m.attachments {
-            if let Some(blob_path) = resolve_sibling(path, src) {
-                let ref_name = file_name(&blob_path);
-                match std::fs::read(&blob_path) {
-                    Ok(bytes) => {
-                        acc.add_fetched(&id, &ref_name, bytes, guess_content_type(&blob_path));
-                        *n_attachments += 1;
-                        attachment_refs.push(ref_name);
+            match resolve_sibling(path, src) {
+                Ok(blob_path) => {
+                    let ref_name = file_name(&blob_path);
+                    match std::fs::read(&blob_path) {
+                        Ok(bytes) => {
+                            acc.add_fetched(&id, &ref_name, bytes, guess_content_type(&blob_path));
+                            *n_attachments += 1;
+                            attachment_refs.push(ref_name);
+                        }
+                        Err(e) => missing
+                            .unreadable
+                            .push(format!("read {}: {e}", shown_name(&blob_path))),
                     }
-                    Err(e) => missing
-                        .unreadable
-                        .push(format!("read {}: {e}", shown_name(&blob_path))),
                 }
-            } else {
-                missing.not_in_export.push(format!(
-                    "{} is not in the export",
-                    shown_name(Path::new(src))
-                ));
+                Err(why) => missing.unmatched.push(why),
             }
         }
         let payload = json!({
@@ -589,23 +587,21 @@ fn ingest_event(
     if let Some(src) = &ev.audio_src {
         // Google cuts a long name short on disk but not in the link, so
         // the recording is also the one named like its record.
-        if let Some(blob_path) = resolve_sibling(path, src).or_else(|| audio_beside(path)) {
-            let ref_name = file_name(&blob_path);
-            match std::fs::read(&blob_path) {
-                Ok(bytes) => {
-                    acc.add_fetched(&id, &ref_name, bytes, guess_content_type(&blob_path));
-                    *n_attachments += 1;
-                    audio_ref = Some(ref_name);
+        match resolve_sibling(path, src).or_else(|why| audio_beside(path).ok_or(why)) {
+            Ok(blob_path) => {
+                let ref_name = file_name(&blob_path);
+                match std::fs::read(&blob_path) {
+                    Ok(bytes) => {
+                        acc.add_fetched(&id, &ref_name, bytes, guess_content_type(&blob_path));
+                        *n_attachments += 1;
+                        audio_ref = Some(ref_name);
+                    }
+                    Err(e) => missing
+                        .unreadable
+                        .push(format!("read {}: {e}", shown_name(&blob_path))),
                 }
-                Err(e) => missing
-                    .unreadable
-                    .push(format!("read {}: {e}", shown_name(&blob_path))),
             }
-        } else {
-            missing.not_in_export.push(format!(
-                "{} is not in the export",
-                shown_name(Path::new(src))
-            ));
+            Err(why) => missing.unmatched.push(why),
         }
     }
     let payload = json!({
@@ -775,9 +771,6 @@ fn normalize_ts(raw: &str) -> Option<String> {
         .map(|t| t.to_rfc3339_millis())
 }
 
-/// Resolve an HTML `src`/`href` to a sibling file. Audio `src` carries
-/// the full filename (exact match); MMS `img src` drops the extension,
-/// so fall back to a stem match.
 /// The recording named like the record it belongs to: `<stem>.mp3`.
 fn audio_beside(html_path: &Path) -> Option<PathBuf> {
     ["mp3", "m4a", "amr", "ogg", "wav"]
@@ -786,28 +779,17 @@ fn audio_beside(html_path: &Path) -> Option<PathBuf> {
         .find(|p| is_regular_file(p))
 }
 
-fn resolve_sibling(html_path: &Path, src: &str) -> Option<PathBuf> {
-    if !super::attachment_path::is_plain_file_name(src) {
-        return None;
-    }
-    let dir = html_path.parent()?;
-    let exact = dir.join(src);
-    if is_regular_file(&exact) {
-        return Some(exact);
-    }
-    // Stem match: a sibling whose name minus its extension equals `src`.
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let p = entry.path();
-        if !is_regular_file(&p) {
-            continue;
-        }
-        let n = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        let stem = n.rsplit_once('.').map(|(s, _)| s).unwrap_or(n);
-        if stem == src {
-            return Some(p);
+/// The file an HTML `src` names beside its record, or why there is none.
+fn resolve_sibling(html_path: &Path, src: &str) -> Result<PathBuf, String> {
+    let shown = shown_name(Path::new(src));
+    let dir = html_path.parent().unwrap_or(Path::new(""));
+    match super::attachment_path::resolve(dir, src, "html") {
+        super::attachment_path::Resolved::Found(p) => Ok(p),
+        super::attachment_path::Resolved::Missing => Err(format!("{shown} is not in the export")),
+        super::attachment_path::Resolved::Ambiguous(n) => {
+            Err(format!("{shown} could be any of {n} files in the export"))
         }
     }
-    None
 }
 
 fn guess_content_type(path: &Path) -> Option<String> {
@@ -844,16 +826,17 @@ mod tests {
     /// though its reason said the export lacked it.
     #[test]
     fn a_missing_attachment_says_whether_the_export_holds_it() {
-        let missing = |unreadable: &[&str], absent: &[&str]| Missing {
+        let missing = |unreadable: &[&str], unmatched: &[&str]| Missing {
             unreadable: unreadable.iter().map(|s| s.to_string()).collect(),
-            not_in_export: absent.iter().map(|s| s.to_string()).collect(),
+            unmatched: unmatched.iter().map(|s| s.to_string()).collect(),
         };
         assert_eq!(missing(&[], &[]).reason_and_detail(), None);
         assert_eq!(
             missing(&[], &["riker.mp3"]).reason_and_detail(),
             Some((
                 Reason::NotFound,
-                "the export does not hold 1 attachment; first: riker.mp3".to_string()
+                "1 attachment could not be matched to a file in the export; first: riker.mp3"
+                    .to_string()
             ))
         );
         assert_eq!(
@@ -867,8 +850,8 @@ mod tests {
             missing(&["troi.mp3"], &["riker.mp3"]).reason_and_detail(),
             Some((
                 Reason::FetchFailed,
-                "1 attachment could not be read, and the export does not hold 1 attachment \
-                 more; first: troi.mp3"
+                "1 attachment could not be read, and 1 attachment more could not be matched \
+                 to a file in the export; first: troi.mp3"
                     .to_string()
             ))
         );

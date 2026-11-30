@@ -1408,6 +1408,18 @@ impl IndexRepo for DoltRepo {
             .map_err(|e| RepoError::Internal(format!("read the node {uuid}: {e}")))
     }
 
+    async fn ancestors(&self, uuid: &str) -> Result<Vec<places::Ancestor>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(Vec::new());
+        };
+        places::ANCESTORS_SQL
+            .query_as()
+            .bind(uuid)
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("read the nodes above {uuid}: {e}")))
+    }
+
     async fn sources_with_places(&self) -> Result<Vec<String>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());

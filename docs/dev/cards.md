@@ -822,7 +822,16 @@ besides components:
   "Open Sources" shows), *Contacts* and the whole Library
   (`ContainersView.vue::defaultPins`). A `/name/node/<uuid>` address the
   index holds no node for opens the Library rooted there when it is a
-  folder or link of *Home* or a node Datalib makes. A node that holds nothing has no arrow,
+  folder or link of *Home* or a node Datalib makes. *Show in canonical
+  location*, on the menu of a source's, a step's, a node's or a
+  document's chip anywhere, shows the thing where it lives (a link's,
+  what it names): it opens `libraryTreeView({ reveal })`, the whole
+  Library, which `sameCard` makes one card per window, so the tab
+  already open shows it; that card opens each node on the path
+  `GET /library/path` answers and selects the last. A Library card not
+  drawn yet takes the ask when it mounts (`library.ts::takeLocateAsk`).
+  Inside the Library the same entry shows it in that tree, or in the
+  whole Library when it lives outside a rooted card's root. A node that holds nothing has no arrow,
   and "Loading…" stands in for the tree until its top answers. A group
   and a step are their chips (`docs/dev/chips.md`), a step named as the
   Sources table names it rather than as "<group> · <step>"; a place is

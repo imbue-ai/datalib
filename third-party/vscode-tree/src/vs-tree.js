@@ -186,6 +186,16 @@ export class VsTree extends HTMLElement {
     await this.#tree?.expand(node);
   }
 
+  // Selects and focuses `node`, a node the tree holds and draws (its
+  // parents open), and scrolls it into view; fires `select`.
+  select(node) {
+    const tree = this.#tree;
+    if (!tree) return;
+    tree.setFocus([node]);
+    tree.setSelection([node]);
+    tree.reveal(node);
+  }
+
   connectedCallback() {
     this.#resize = new ResizeObserver(() => this.#tree?.layout(this.clientHeight, this.clientWidth));
     this.#resize.observe(this);

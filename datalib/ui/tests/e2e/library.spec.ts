@@ -342,3 +342,58 @@ test("a node pinned from the tree is a tab of the tree under it", async ({ page 
   await tab.getByTitle("unpin").click();
   await expect(page.locator(".ct-tabs-pinned .ct-tab", { hasText: "slack" })).toHaveCount(0);
 });
+
+/// "Show in canonical location" shows a thing where it lives: from a link
+/// under Home, the place it names, opened down to and selected; from a
+/// chip anywhere else, the one whole Library, which the tab already open
+/// shows (docs/dev/plans/library_tree.md §3, "Reveal original").
+test("Show in canonical location opens the tree down to where a thing lives", async ({ page }) => {
+  const located = (level: number, name: string) =>
+    rowAt(page, level, name).and(page.locator(".monaco-list-row.selected"));
+  const locate = async (chip: ReturnType<Page["locator"]>) => {
+    await chip.click({ button: "right" });
+    await chipMenu(page)
+      .locator(".chip-menu-item", { hasText: "Show in canonical location" })
+      .click();
+  };
+  // The tree comes back as it was left, open or closed.
+  const setOpen = async (row: ReturnType<Page["locator"]>, open: boolean) => {
+    await expect(row).toBeVisible();
+    if ((await row.getAttribute("aria-expanded")) !== String(open)) await row.click();
+    await expect(row).toHaveAttribute("aria-expanded", String(open));
+  };
+  const entry = (label: string) => chipMenu(page).locator(".chip-menu-item", { hasText: label });
+  await openLibrary(page);
+  await setOpen(rowAt(page, 1, "Sources"), true);
+  await setOpen(rowAt(page, 2, "slack"), true);
+  await setOpen(rowAt(page, 3, "USS Enterprise NCC-1701-D"), true);
+  await rowAt(page, 4, "#ten-forward").locator("a.chip[data-node]").click({ button: "right" });
+  await entry("Add a link to Home").click();
+  await setOpen(rowAt(page, 1, "Sources"), false);
+  // Home opens by itself on what was added to it.
+  const link = rowAt(page, 2, "#ten-forward");
+  await expect(rowAt(page, 1, "Home")).toHaveAttribute("aria-expanded", "true");
+  await expect(link).toBeVisible();
+  await locate(link.locator("a.chip[data-node]"));
+  await expect(located(4, "#ten-forward")).toBeVisible();
+  await expect(page.locator(".lib-pane-title")).toHaveText("#ten-forward");
+  await setOpen(rowAt(page, 1, "Sources"), false);
+  await link.click({ button: "right" });
+  await entry("Remove link").click();
+  await expect(link).toHaveCount(0);
+
+  // From a chip elsewhere: the Dashboard's (the layout reopens on the tab
+  // last shown, so it is picked).
+  await page.goto("/");
+  await page.locator(".ct-tab-label", { hasText: /^Dashboard$/ }).click();
+  // The one whole Library shows it: no tab is added.
+  const libraryLabels = page.locator(".ct-tab-label", { hasText: /^Library$/ });
+  const before = await libraryLabels.count();
+  expect(before, "the Library is pinned").toBeGreaterThan(0);
+  await locate(
+    page.locator('section[aria-label="Sources"] a.chip[data-entity="datalib:group/slack"]'),
+  );
+  await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("Library");
+  await expect(located(2, "slack")).toBeVisible();
+  await expect(libraryLabels).toHaveCount(before);
+});

@@ -265,6 +265,14 @@ TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT = (
     "|chat_attachments:TNG-BRIDGE/T2/T2#risa-shore-leave.png"
     "|||not_found|<name>.png is not in the export"
 )
+# A Chat attachment named with no extension, which Google wrote as two
+# numbered files; which one it is is not guessed.
+TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS = (
+    "569cfdf2-0885-5d77-8f7d-472e258ece28"
+    "|warning|fetch|entity"
+    "|chat_attachments:TNG-BRIDGE/T3/T3#File-tricorder-scan"
+    "|||not_found|<name> could be any of 2 files in the export"
+)
 # Every kind of file no feed reads is a row, named by the shape of its
 # path: a warning where nothing reads it, a note where it is left out on
 # purpose.
@@ -395,6 +403,7 @@ EXPECTED_PROBLEMS = {
             TAKEOUT_POST_NOT_A_VIDEO,
             TAKEOUT_SAVED_PLACE_WITHOUT_KEY,
             TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT,
+            TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS,
             *TAKEOUT_UNREAD_FILES,
             *TAKEOUT_CHAT_SPACE_NOTES,
             *TAKEOUT_NO_LOCATION_NOTES,
@@ -2107,9 +2116,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # A download names only its raw record; render says which grid row
         # that record belongs to, and the reader links the two. These are
         # the rows a person opens from the problem: the claude
-        # conversation (its uuid minted from the raw key), Riker's
-        # Takeout message (found by its upstream id), and the Discord
-        # message each file is on.
+        # conversation (its uuid minted from the raw key), Riker's and
+        # Data's Takeout messages (found by their upstream ids), and the
+        # Discord message each file is on.
         self.assertEqual(
             self._linked_fetch_problems(),
             {
@@ -2118,6 +2127,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 ),
                 TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT.split("|")[0]: (
                     "0195683a-d140-87f9-bdf6-234da6d6880c"
+                ),
+                TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS.split("|")[0]: (
+                    "01956840-4f80-8afb-8f82-3320564eac1a"
                 ),
                 DISCORD_FILE_GONE.split("|")[0]: (
                     "018f33da-ac00-8cd8-95e0-e67cf1265158"

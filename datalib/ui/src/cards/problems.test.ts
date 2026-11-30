@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { problemLabel, severityWord } from "./problems";
+import { problemLabel, severityWord, shownProblems } from "./problems";
 
 describe("severityWord", () => {
   /** The banner said "WARNING" while the problems table said "WARN". */
@@ -15,5 +15,28 @@ describe("problemLabel", () => {
     expect(problemLabel({ field: "since", reason: "ignored", rule: null })).toBe(
       "`since` is set, but another setting takes its place, so it does nothing",
     );
+  });
+});
+
+describe("shownProblems", () => {
+  /** Eighteen "not in the export" lines pushed a group chat's body off the pane. */
+  it("folds away all but the first few lines, errors first", () => {
+    const warnings = Array.from({ length: 18 }, (_, i) => i);
+    expect(shownProblems([], warnings, false)).toEqual({
+      errors: [],
+      problems: [0, 1, 2],
+      hidden: 15,
+    });
+    expect(shownProblems(["e"], warnings, false)).toEqual({
+      errors: ["e"],
+      problems: [0, 1],
+      hidden: 16,
+    });
+    expect(shownProblems(["e"], warnings, true)).toEqual({
+      errors: ["e"],
+      problems: warnings,
+      hidden: 0,
+    });
+    expect(shownProblems([], [0, 1, 2], false).hidden).toBe(0);
   });
 });
