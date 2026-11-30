@@ -101,7 +101,7 @@ test("a click records an allow, which loads, persists and can be forgotten", asy
   await expect(chips).toHaveCount(1);
   await expect(loaded).toHaveCount(1);
   await expect(banner).toContainText("1 remote image not loaded");
-  await expect(rules).toHaveText([new RegExp(PIXEL.replace(/[.?]/g, "\\$&"))]);
+  await expect(rules).toHaveText([new RegExp(PIXEL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))]);
   expect(await allowRows(page)).toEqual([{ scope: "url", key: PIXEL }]);
   expect(proxied).toEqual([PIXEL]);
 
