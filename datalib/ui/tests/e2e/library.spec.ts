@@ -30,6 +30,25 @@ test.beforeEach(async ({ page }) => {
   expect(cleared.status()).toBe(204);
 });
 
+type Level = { children: { name: string; source?: string }[] };
+
+/// The name of a source's data node, as the tree route answers it under
+/// Data, the top's first area.
+async function sourceDataName(page: Page, source: string): Promise<string> {
+  const level = async (node: string | null): Promise<Level> => {
+    const query = node === null ? "" : `?node=${encodeURIComponent(node)}`;
+    const resp = await page.request.get(
+      `/applet/unified_grid_and_search_index/library/children${query}`,
+    );
+    expect(resp.status()).toBe(200);
+    return (await resp.json()) as Level;
+  };
+  const data = (await level(null)).children[0].name;
+  const found = (await level(data)).children.find((c) => c.source === source);
+  if (!found) throw new Error(`no data node under Data names the source ${source}`);
+  return found.name;
+}
+
 async function openLibrary(page: Page) {
   await page.goto("/" + encodeURIComponent("libraryTreeView()"));
   await expect(treeRow(page, "slack")).toBeVisible();
@@ -103,27 +122,26 @@ test("a channel opened in the tree is listed beside it, a thread read in place",
 
 // A source's places are rows of the grid index, which an upgrade empties
 // and the index step fills while the tree is open. The tree kept the
-// level it read while the index was empty, the steps alone, until the
-// window was reloaded. The live stream is stubbed: nothing in the fixture
-// commits to the index on cue.
+// level it read while the index was empty, nothing under the source's
+// data, until the window was reloaded. The live stream is stubbed: nothing
+// in the fixture commits to the index on cue.
 test("a source's places appear in the open tree when the index moves", async ({ page }) => {
   const commit = await stubStream(page);
+  const slackData = await sourceDataName(page, "slack");
   let empty = true;
+  let emptyReads = 0;
   await page.route(
     (url) =>
-      url.pathname.endsWith("/library/children") &&
-      url.searchParams.get("node") === "datalib:group/slack",
+      url.pathname.endsWith("/library/children") && url.searchParams.get("node") === slackData,
     async (route) => {
-      const response = await route.fetch();
-      const body = (await response.json()) as { children: { name: string }[] };
-      if (empty) body.children = body.children.filter((c) => c.name.startsWith("datalib:step/"));
-      await route.fulfill({ response, json: body });
+      if (!empty) return route.continue();
+      emptyReads++;
+      await route.fulfill({ json: { children: [] } });
     },
   );
   await openLibrary(page);
   await treeRow(page, "slack").click();
-  const underSlack = page.locator('vs-tree .monaco-list-row[aria-level="3"]');
-  await expect(underSlack.first()).toBeVisible();
+  await expect.poll(() => emptyReads, { timeout: 10_000 }).toBeGreaterThan(0);
   await expect(treeRow(page, "Slack Workspace")).toHaveCount(0);
 
   empty = false;
@@ -318,9 +336,9 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   // Sources table names it.
   await rowAt(page, 3, "slack").click();
   await expect(pane(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
-  const step = rowAt(page, 4, "Render markdown").locator(
-    "a.chip[data-entity='datalib:step/slack/render_markdown']",
-  );
+  const step = page
+    .locator('vs-tree .monaco-list-row[aria-level="4"]')
+    .locator("a.chip[data-entity='datalib:step/slack/render_markdown']");
   await expect(step).toBeVisible();
   await step.click();
   await expect(pane(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
