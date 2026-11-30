@@ -100,6 +100,40 @@ export function fixedName(spelling: keyof typeof LIBRARY_NODES): string {
 /// that holds what the Sources card did, and what "Open Sources" shows.
 export const MANAGE_CARD = librarySource({ root: fixedName("manage:"), name: "Manage" });
 
+/// What the menu entry that shows a thing where it lives says: the place
+/// `realpath` would name for it, a link followed to what it names.
+export const LOCATE_LABEL = "Show in canonical location";
+
+/// A thing asked to be shown where it lives, held in this page's memory
+/// until the whole Library takes it: the tab already open may not have
+/// drawn its card yet, and one that has not hears no `card.reopened`.
+/// One the Library is opened for takes it at once, so an older one was
+/// never taken and is dropped rather than shown on the next open.
+let askedToLocate: { name: string; at: number } | null = null;
+const TAKEN_WITHIN_MS = 10_000;
+
+export function askToLocate(name: string, now = Date.now()): void {
+  askedToLocate = { name, at: now };
+}
+
+/// The thing waiting to be shown where it lives, once.
+export function takeLocateAsk(now = Date.now()): string | null {
+  const ask = askedToLocate;
+  askedToLocate = null;
+  return ask && now - ask.at <= TAKEN_WITHIN_MS ? ask.name : null;
+}
+
+/// The tree route's node a `datalib:` name is: a source's group, a step,
+/// or a node or a document by its uuid. Null for any other name.
+export function nodeOfName(name: string): string | null {
+  const entity = entityFromUri(name);
+  if (entity) {
+    if (!GROUP_ID.test(entity.id)) return null;
+    return `${entity.kind === "group" ? GROUP_NODE : STEP_NODE}${entity.id}`;
+  }
+  return parseNode(name) ?? parseDoc(name)?.page ?? null;
+}
+
 /// The tree route's node a `datalib:` name is, for a Library card rooted
 /// there: a source's group, or a node by its uuid (a place, a folder or
 /// link of Home, a node Datalib makes). Null for any other name.
@@ -116,6 +150,7 @@ export function rootNodeOf(root: string): string | null {
 export function libraryCardProps(opts: Partial<LibraryOpts> | undefined): {
   root: string | null;
   name: string | null;
+  reveal: string | null;
 } {
   const root = opts?.root;
   if (root !== undefined && (typeof root !== "string" || rootNodeOf(root) === null)) {
@@ -123,7 +158,17 @@ export function libraryCardProps(opts: Partial<LibraryOpts> | undefined): {
       'libraryTreeView roots the tree at a source or a node by its name: libraryTreeView({ root: "datalib:node/<uuid>" })',
     );
   }
-  return { root: root ?? null, name: typeof opts?.name === "string" ? opts.name : null };
+  const reveal = opts?.reveal;
+  if (reveal !== undefined && (typeof reveal !== "string" || nodeOfName(reveal) === null)) {
+    throw new Error(
+      'libraryTreeView shows a source, a step, a node or a document where it lives, by its name: libraryTreeView({ reveal: "datalib:node/<uuid>" })',
+    );
+  }
+  return {
+    root: root ?? null,
+    name: typeof opts?.name === "string" ? opts.name : null,
+    reveal: reveal ?? null,
+  };
 }
 
 /// Home, the person's own part of the tree: the folders they made and the

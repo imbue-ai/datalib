@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryChild } from "@/api";
 import { parseCardSource } from "./cardCall";
-import { contactsSource, sourceSource, timeSeriesSource } from "./cardSources";
+import {
+  contactsSource,
+  libraryReveal,
+  librarySource,
+  revealSource,
+  sameCard,
+  sourceSource,
+  timeSeriesSource,
+} from "./cardSources";
 import { SOURCES_CARD } from "./sourcesAsk";
 import {
   CONTACTS_NODE,
@@ -9,6 +17,7 @@ import {
   contactsNodeOf,
   dropOn,
   libraryCardProps,
+  nodeOfName,
   pinOf,
   rootNodeOf,
   treeActionOf,
@@ -303,10 +312,11 @@ describe("a pinned node", () => {
     expect(rootNodeOf("datalib:group/../x")).toBeNull();
     expect(rootNodeOf("datalib:step/slack/ingest")).toBeNull();
     expect(rootNodeOf("manage:")).toBeNull();
-    expect(libraryCardProps(undefined)).toEqual({ root: null, name: null });
+    expect(libraryCardProps(undefined)).toEqual({ root: null, name: null, reveal: null });
     expect(libraryCardProps({ root: "datalib:group/slack", name: "Slack" })).toEqual({
       root: "datalib:group/slack",
       name: "Slack",
+      reveal: null,
     });
     expect(() => libraryCardProps({ root: "../config.toml" })).toThrow(/libraryTreeView/);
   });
@@ -331,5 +341,33 @@ describe("a pinned node", () => {
     });
     expect(pinOf(treeNode(child({ id: "applets:", label: "Applets" })))).toBeNull();
     expect(paneSource({ node: "manage:", name: "Manage" })).toBe(SOURCES_CARD);
+  });
+});
+
+describe("a thing's canonical location", () => {
+  const PLACE = "0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10";
+
+  /** What a name is asked of the tree route as, to find where it lives:
+   *  anything with a place in the tree, a document by its page. */
+  it("reads a name as the node to find", () => {
+    expect(nodeOfName("datalib:group/slack")).toBe("source:slack");
+    expect(nodeOfName("datalib:step/slack/ingest")).toBe("step:slack/ingest");
+    expect(nodeOfName(`datalib:node/${PLACE}`)).toBe(PLACE);
+    expect(nodeOfName(`datalib:doc/Ten-Forward-${PLACE}`)).toBe(PLACE);
+    expect(nodeOfName("datalib:group/../x")).toBeNull();
+    expect(nodeOfName("datalib:contact/riker")).toBeNull();
+    expect(libraryCardProps({ reveal: "datalib:group/slack" }).reveal).toBe("datalib:group/slack");
+    expect(() => libraryCardProps({ reveal: "../x" })).toThrow(/reveal/);
+  });
+
+  /** The whole Library is one card per window, so a request to show
+   *  something lands on the one already open; a rooted one is not it. */
+  it("shows it in the one whole Library", () => {
+    const reveal = revealSource("datalib:group/slack");
+    expect(sameCard(reveal)).toEqual({ key: "library", anywhere: true });
+    expect(sameCard(librarySource())).toEqual({ key: "library", anywhere: true });
+    expect(sameCard(librarySource({ root: "datalib:group/slack" })).anywhere).toBe(false);
+    expect(libraryReveal(reveal)).toBe("datalib:group/slack");
+    expect(libraryReveal(librarySource())).toBeNull();
   });
 });

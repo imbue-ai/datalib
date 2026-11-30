@@ -719,6 +719,25 @@ type = "email"
     assert_eq!(level[2]["target"], format!("datalib:node/{account}"));
 
     assert_eq!(ids(&children(&to_account)), ids(&children(&account)));
+
+    // Where each lives: its canonical path, a link's being what it names'.
+    let path = |node: &str| -> Vec<String> {
+        let (status, body) = get(port, &format!("/library/path?node={node}"), Some(SECRET));
+        assert_eq!(status, 200, "{node}: {body}");
+        serde_json::from_value(body["path"].clone()).unwrap()
+    };
+    assert_eq!(path("source:tng_email"), ["sources:", "source:tng_email"]);
+    assert_eq!(path(&account), ["sources:", "source:tng_email", &account]);
+    assert_eq!(
+        path(&to_account),
+        path(&account),
+        "a link lives where it points"
+    );
+    assert_eq!(path(&ops), ["home:", &away, &ops]);
+    let manage = super::library::Fixed::Manage.uuid();
+    assert_eq!(path(manage), ["manage:"]);
+    let (status, body) = get(port, &format!("/library/path?node={to_gone}"), Some(SECRET));
+    assert_eq!(status, 404, "a link to what is gone lives nowhere: {body}");
     assert_eq!(
         ids(&children(&to_source)),
         ids(&children("source:tng_email"))

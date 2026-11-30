@@ -28,7 +28,10 @@
 //! fixed in `ui/src/cards/libraryNodes.json`. That uuid is also how the
 //! route is asked for one. `GET /library/node?node=` answers one node
 //! itself, as its parent's level lists it: what a Library card rooted
-//! there is called, and shows.
+//! there is called, and shows. `GET /library/path?node=` answers where a
+//! node lives: its canonical path, the one place in the tree it is in, as
+//! the nodes to open from the top down to it. A link of *Home* is
+//! followed to what it names first, as `realpath` follows a symlink.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -38,7 +41,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use datalib_contacts::LabelCount;
 use datalib_home::{Entry, Target};
-use datalib_unified_grid_and_search_index::places::{Key, Parent, Place};
+use datalib_unified_grid_and_search_index::places::{Ancestor, Key, Parent, Place};
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
@@ -458,6 +461,54 @@ pub fn group_entries<'a>(
     .collect()
 }
 
+/// Where a node Datalib makes lives: an area at the top, Contacts under
+/// *Applets*, the rest under *Manage*.
+pub fn fixed_path(fixed: Fixed) -> Vec<String> {
+    let at = |path: &[Fixed]| path.iter().map(|f| f.as_str().to_string()).collect();
+    match fixed {
+        Fixed::Sources | Fixed::Applets | Fixed::Home | Fixed::Manage => at(&[fixed]),
+        Fixed::Contacts => at(&[Fixed::Applets, Fixed::Contacts]),
+        Fixed::SourcesTable
+        | Fixed::Comparisons
+        | Fixed::Indexes
+        | Fixed::AllApplets
+        | Fixed::Packages
+        | Fixed::Config => at(&[Fixed::Manage, fixed]),
+    }
+}
+
+/// Where a group lives: a source under *Sources*, a comparison and an
+/// index under *Manage*; `None` for one the config does not have.
+pub fn group_path(config: &Sources, id: &str) -> Option<Vec<String>> {
+    let under = if config.source_ids().any(|g| g == id) {
+        fixed_path(Fixed::Sources)
+    } else if config.comparison_ids().any(|g| g == id) {
+        fixed_path(Fixed::Comparisons)
+    } else if config.index_ids().any(|g| g == id) {
+        fixed_path(Fixed::Indexes)
+    } else {
+        return None;
+    };
+    Some([under, vec![format!("{GROUP}{id}")]].concat())
+}
+
+/// Where a node of a source's tree lives, given the node and those above
+/// it, its own first: under its group, each place above it in turn. A node
+/// that is no place (a thread, a page that is no place) is not in the tree,
+/// so its path ends at its nearest place and it is the document shown there.
+pub fn place_path(group: Vec<String>, ancestors: &[Ancestor]) -> (Vec<String>, Option<String>) {
+    let places = ancestors
+        .iter()
+        .rev()
+        .filter(|a| a.is_place)
+        .map(|a| a.uuid.clone());
+    let doc = ancestors
+        .first()
+        .filter(|a| !a.is_place)
+        .map(|a| a.uuid.clone());
+    ([group, places.collect()].concat(), doc)
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct Params {
     node: Option<String>,
@@ -594,6 +645,115 @@ async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Opti
                 }),
         },
     })
+}
+
+/// Where a node lives: the nodes to open from the top down to it, and,
+/// for a node the tree does not list (a thread), the document to show at
+/// the last of them.
+#[derive(Debug, Serialize)]
+pub struct PathResponse {
+    path: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    doc: Option<String>,
+}
+
+/// `GET /library/path?node=`: where `node` lives, its canonical path; a
+/// link of *Home* answers where what it names lives. 404 for a node the
+/// library does not have, a link whose target is gone among them.
+pub async fn path_handler(
+    State(s): State<Index>,
+    Query(p): Query<Params>,
+) -> Result<Json<PathResponse>, Refusal> {
+    let node = node_of(p.node.as_deref())?;
+    let config = Sources::read(&s.root);
+    match canonical(&s, &config, node, true).await.map_err(failed)? {
+        Some((path, doc)) => Ok(Json(PathResponse { path, doc })),
+        None => Err(refuse(
+            StatusCode::NOT_FOUND,
+            format!("this library has no node {:?}", p.node.unwrap_or_default()),
+        )),
+    }
+}
+
+/// Where `node` lives, following a link of *Home* when `follow` (once: a
+/// link to a link lives nowhere); `None` when the library does not have it.
+async fn canonical(
+    s: &Index,
+    config: &Sources,
+    node: Node,
+    follow: bool,
+) -> anyhow::Result<Option<(Vec<String>, Option<String>)>> {
+    let alone = |path: Vec<String>| Some((path, None));
+    Ok(match node {
+        Node::Top => alone(Vec::new()),
+        Node::Fixed(fixed) => alone(fixed_path(fixed)),
+        Node::Label(label) => {
+            alone([fixed_path(Fixed::Contacts), vec![format!("{LABEL}{label}")]].concat())
+        }
+        Node::Applet(id) => alone(vec![
+            Fixed::Applets.as_str().to_string(),
+            format!("{APPLET}{id}"),
+        ]),
+        Node::ManagedApplet(id) => alone(
+            [
+                fixed_path(Fixed::AllApplets),
+                vec![format!("{MANAGED_APPLET}{id}")],
+            ]
+            .concat(),
+        ),
+        Node::Group(id) => group_path(config, &id).and_then(alone),
+        Node::Step(id) if config.has_step(&id) => {
+            let group = id.split('/').next().unwrap_or_default();
+            group_path(config, group)
+                .map(|path| [path, vec![format!("{STEP}{id}")]].concat())
+                .and_then(alone)
+        }
+        Node::Step(_) => None,
+        Node::Place(uuid) => match s.home.entry(&uuid).await? {
+            Some(e) if e.is_folder() => {
+                let mut path = vec![uuid.clone()];
+                let mut up = e.parent_uuid;
+                while let Some(parent) = up {
+                    up = s.home.entry(&parent).await?.and_then(|p| p.parent_uuid);
+                    path.push(parent);
+                }
+                path.push(Fixed::Home.as_str().to_string());
+                path.reverse();
+                alone(path)
+            }
+            Some(link) => match link.target.as_deref().and_then(Target::parse) {
+                Some(target) if follow => match spelled(&target) {
+                    Some(node) => Box::pin(canonical(s, config, node, false)).await?,
+                    None => None,
+                },
+                _ => None,
+            },
+            None => {
+                let ancestors = s
+                    .repo
+                    .ancestors(&uuid)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("read the nodes above {uuid}: {e}"))?;
+                match ancestors.first() {
+                    None => None,
+                    Some(own) => group_path(config, &own.source_id)
+                        .map(|group| place_path(group, &ancestors)),
+                }
+            }
+        },
+    })
+}
+
+/// The tree's node a link's target is: a group, a step, or a node or a
+/// document by its uuid. `None` for a photo, which lives in no tree.
+fn spelled(target: &Target) -> Option<Node> {
+    match target {
+        Target::Group(id) => Some(Node::Group(id.clone())),
+        Target::Step(id) => Some(Node::Step(id.clone())),
+        Target::Name(datalib_uri::Name::Node { id }) => Node::parse(Some(id)),
+        Target::Name(datalib_uri::Name::Doc { page, .. }) => Some(Node::Place(page.clone())),
+        Target::Name(datalib_uri::Name::Photo { .. }) => None,
+    }
 }
 
 /// What lies directly under `node`. A link is followed to what it names
@@ -995,5 +1155,34 @@ mod tests {
             target_node(&Target::parse(&format!("datalib:node/{}", Fixed::Manage.uuid())).unwrap()),
             Some(Node::Fixed(Fixed::Manage))
         );
+    }
+
+    /// A node Datalib makes, a group of each kind and a place each live in
+    /// one place in the tree; a thread lives at its nearest place, shown
+    /// there.
+    #[test]
+    fn each_node_has_one_canonical_path() {
+        assert_eq!(fixed_path(Fixed::Contacts), ["applets:", "contacts:"]);
+        assert_eq!(fixed_path(Fixed::Config), ["manage:", "manage:config"]);
+        assert_eq!(fixed_path(Fixed::Home), ["home:"]);
+        let ancestor = |uuid: &str, is_place: bool| Ancestor {
+            uuid: uuid.into(),
+            is_place,
+            source_id: "slack".into(),
+        };
+        let group = vec!["sources:".to_string(), "source:slack".to_string()];
+        let (path, doc) = place_path(
+            group.clone(),
+            &[
+                ancestor("t1", false),
+                ancestor("bridge", true),
+                ancestor("ws", true),
+            ],
+        );
+        assert_eq!(path, ["sources:", "source:slack", "ws", "bridge"]);
+        assert_eq!(doc.as_deref(), Some("t1"));
+        let (path, doc) = place_path(group, &[ancestor("bridge", true), ancestor("ws", true)]);
+        assert_eq!(path, ["sources:", "source:slack", "ws", "bridge"]);
+        assert_eq!(doc, None);
     }
 }

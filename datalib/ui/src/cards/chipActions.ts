@@ -16,7 +16,14 @@ import type { MenuEntry } from "@/grid/menu";
 import { filterToken } from "@/grid/query";
 import { pushToast } from "@/toasts";
 import { menuTarget, rowActions, withBrowse } from "./rowActions";
-import { contactSubject, pageSubject, personSource, searchSource } from "./cardSources";
+import {
+  contactSubject,
+  pageSubject,
+  personSource,
+  revealSource,
+  searchSource,
+} from "./cardSources";
+import { LOCATE_LABEL, askToLocate, nodeOfName } from "./library";
 import {
   chipLook,
   chipMenu,
@@ -77,6 +84,7 @@ export type Chip = { ref: AnyChipRef; shownAs: string };
  *  log, then write to it, copy it, search for it, and add it. */
 export const CHIP_ACTIONS = [
   "open",
+  "locate",
   "log",
   "compose",
   "copy-id",
@@ -254,7 +262,7 @@ export function chipMenuOf(chip: Chip): ChipEntry[] {
   const { ref, shownAs } = chip;
   switch (ref.kind) {
     case "entity":
-      return entityChipMenu(ref.uri, chipName(chip), entities.get(ref.uri)?.row);
+      return withLocate(entityChipMenu(ref.uri, chipName(chip), entities.get(ref.uri)?.row));
     case "person":
       return chipMenu(ref.handle, shownAs, people.get(ref.handle) ?? NOBODY, hasContactsApp());
     case "contact": {
@@ -276,16 +284,31 @@ export function chipMenuOf(chip: Chip): ChipEntry[] {
       ];
     }
     case "document":
-      return documentMenu(ref.uri, chipName(chip));
+      return withLocate(documentMenu(ref.uri, chipName(chip)));
     case "label":
       return labelMenu(ref.name);
     case "node":
-      return nodeMenu(ref.uri, chipName(chip));
+      return withLocate(nodeMenu(ref.uri, chipName(chip)));
     case "date": {
       const s = parseStamp(ref.datetime);
       return s ? dateMenu(ref.datetime, s) : [];
     }
   }
+}
+
+/** A menu with "Show in canonical location" after its first entry: for a
+ *  chip naming what has a place in the Library tree (a source, a step, a
+ *  node, a document), which opens the Library there. */
+function withLocate(entries: ChipEntry[]): ChipEntry[] {
+  if (entries.length === 0) return entries;
+  return [entries[0], { id: "locate", label: LOCATE_LABEL }, ...entries.slice(1)];
+}
+
+/** The `datalib:` name a chip's thing has a place in the tree by. */
+export function locatedName(ref: AnyChipRef): string | null {
+  const uri =
+    ref.kind === "entity" || ref.kind === "node" || ref.kind === "document" ? ref.uri : null;
+  return uri !== null && nodeOfName(uri) !== null ? uri : null;
 }
 
 /** The search a chip stands for when it is dragged into a search bar:
@@ -491,6 +514,13 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
     case "after": {
       const s = ref.kind === "date" ? parseStamp(ref.datetime) : null;
       if (ref.kind === "date" && s) search(sideQuery(ref.datetime, s, id), "narrow");
+      return;
+    }
+    case "locate": {
+      const located = locatedName(ref);
+      if (!located) return;
+      askToLocate(located);
+      host.openCard(revealSource(located));
       return;
     }
     case "browse": {

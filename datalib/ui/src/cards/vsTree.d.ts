@@ -22,6 +22,8 @@ declare module "vs-tree" {
     refresh(node?: VsTreeNode): Promise<void>;
     /** Opens a node the tree holds, loading its children if need be. */
     expand(node: VsTreeNode): Promise<void>;
+    /** Selects, focuses and scrolls to a node whose parents are open. */
+    select(node: VsTreeNode): void;
     /** Fills a row's label element in place of its text. */
     renderLabel: ((node: VsTreeNode, el: HTMLElement) => void) | null;
     /** CSS for what `renderLabel` draws, inside the element's shadow root. */

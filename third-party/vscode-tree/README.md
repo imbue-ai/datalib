@@ -69,8 +69,10 @@ which part of a row was clicked. The element sizes itself to its box,
 so give it one.
 
 `refresh(node)` reads `node`'s children again, and every open level
-under it (no node: the whole tree); `expand(node)` opens one. Each takes
-the node object the tree was handed, not one like it.
+under it (no node: the whole tree); `expand(node)` opens one;
+`select(node)` selects and focuses one whose parents are open, scrolls
+it into view and fires `select`. Each takes the node object the tree was
+handed, not one like it.
 
 A page says what may be dragged and where it may land by setting
 `dragAndDrop` to `{ uri(node), over(target, nodes, event), drop(target,
@@ -183,6 +185,8 @@ test, then whatever in `src/vs-tree.js` leaned on it.
 - `a_row_drags_onto_a_folder` — a row dragged onto a row the page takes
   drops on calls `drop` with both nodes and the text the row carries; a
   row the page refuses takes nothing.
+- `a_page_selects_a_node` — `select(node)` on a node deep in a wide
+  level selects it, scrolls it into view and fires `select` with it.
 - `view_state_round_trips` — the open nodes, the selection and the
   scroll position read from one mount come back on the next, which asks
   once for the top level and once for each open node.
