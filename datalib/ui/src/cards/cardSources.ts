@@ -161,9 +161,10 @@ export function searchSource(q: string): string {
   return `searchView(${JSON.stringify({ q })})`;
 }
 
-/// What a node card shows: a place by uuid, or a source
-/// (`source:<group id>`). `name` titles it, and `doc` is the document
-/// the place is, when it is one.
+/// What a node card shows, by its `datalib:` name: a place
+/// (`datalib:node/<uuid>`) or a source's top (`datalib:group/<id>`).
+/// `name` titles it, and `doc` is the document the place is, when it is
+/// one.
 export type NodeViewOpts = { node: string; name?: string | null; doc?: string | null };
 
 /// The source of a node card.

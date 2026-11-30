@@ -42,7 +42,7 @@ uuid="00000000-0000-8ee0-a1e7-353c20e683a0" source_id="discord" kind="Discord Ch
 uuid="00000000-0000-8f36-b9e1-cbb51e2df421" source_id="discord" kind="Discord Server" name="USS Enterprise" sort_key="" read_together=0 is_place=1 upstream_entity_kind="server" upstream_id="1224629393817601701" row_is_document=0 row_kind="Discord Server" row_provider="discord" row_source_label="Discord" row_name="USS Enterprise"
 uuid="00000000-0000-8fa7-9a2c-89efca38679c" source_id="discord" kind="Discord Channel" name="#Theater" parent_uuid="00000000-0000-8f36-b9e1-cbb51e2df421" sort_key="" read_together=0 is_place=1 place_uuid="00000000-0000-8f36-b9e1-cbb51e2df421" upstream_entity_kind="channel" upstream_id="1224634930298881701" row_is_document=0 row_kind="Discord Channel" row_provider="discord" row_source_label="Discord" row_name="#Theater" row_parent_uuid="00000000-0000-8f36-b9e1-cbb51e2df421" row_place_uuid="00000000-0000-8f36-b9e1-cbb51e2df421"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:discord
   00000000-0000-87c1-930b-35556fa77550 Some("Starfleet Academy") Discord Server sort_key="" markdown_uuid=None places_below=true
   00000000-0000-8f36-b9e1-cbb51e2df421 Some("USS Enterprise") Discord Server sort_key="" markdown_uuid=None places_below=true

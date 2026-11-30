@@ -183,6 +183,20 @@ pub fn safe_url(url: &str) -> Option<&str> {
         .then_some(url)
 }
 
+/// A file the source knows of but does not hold, on one markdown line:
+/// `name — why`. `data_ref` names the file where its source fetches one
+/// on request, which the document view offers on a right-click
+/// (`ui/src/cards/fetchFile.ts`). The one spelling every render writes.
+pub fn missing_file(name: &str, why: &str, data_ref: Option<&str>) -> String {
+    let named = data_ref.map_or(String::new(), |r| {
+        format!(" data-ref=\"{}\"", escape_attr(r))
+    });
+    format!(
+        "<span class=\"file-missing\"{named}>{} — {why}</span>",
+        escape_md_inline(name)
+    )
+}
+
 /// `md` as a block quote.
 pub fn md_quote(md: &str) -> String {
     md.lines()

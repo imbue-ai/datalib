@@ -39,7 +39,9 @@ use super::Index;
 
 const CONTACTS_APPLET: &str = "datalib_contacts";
 
-/// The kind a contact label shows, which is what the UI tells it by.
+/// The kind a contacts label shows in the tree. Labels are not the
+/// contacts app's for good (`docs/dev/plans/labels_as_folders.md`), so the
+/// tree names the kind it draws.
 pub const CONTACT_LABEL_KIND: &str = "Contact label";
 
 /// What an area is called.
@@ -515,8 +517,14 @@ enum Kept {
     Label(LabelCount),
 }
 
-/// What `uuid` is: a folder or link of *Home*, a node of the index, or a
-/// contact label; `None` for none of them.
+/// What `uuid` is, asked of each place one is kept, in this order: a
+/// folder or link of *Home* (one row of a small store), a node of the
+/// index (one key), then a contact label, which reads every label and
+/// mints each one's uuid. The areas are told apart before (`Node::parse`).
+/// Their minting rules keep the kinds' uuids apart. A miss of the first
+/// two (a link whose target is gone among them) pays for the last; fine
+/// at any number of labels a person keeps, and worth a second look
+/// before another kind joins the chain.
 async fn kept(s: &Index, uuid: &str) -> anyhow::Result<Option<Kept>> {
     if let Some(e) = s.home.entry(uuid).await? {
         return Ok(Some(Kept::Home(e)));

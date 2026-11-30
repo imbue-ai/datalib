@@ -38,7 +38,7 @@ uuid="00000000-0000-8f23-9f39-6deb052b4b84" source_id="tng_lightroom" kind="Ligh
 uuid="00000000-0000-8f4a-a68d-f18df42707c2" source_id="tng_lightroom" kind="Lightroom published collection" name="Ship's newsletter" parent_uuid="00000000-0000-83b3-b907-af676ae2e331" sort_key="" read_together=0 is_place=1 place_uuid="00000000-0000-83b3-b907-af676ae2e331" upstream_entity_kind="AgLibraryPublishedCollection" upstream_id="702" row_is_document=0 row_kind="Lightroom published collection" row_provider="lightroom" row_source_label="Lightroom" row_name="Ship's newsletter" row_parent_uuid="00000000-0000-83b3-b907-af676ae2e331" row_place_uuid="00000000-0000-83b3-b907-af676ae2e331"
 uuid="00000000-0000-8fab-84e9-09a0cbe98f42" source_id="tng_lightroom" kind="Lightroom catalog" sort_key="" read_together=0 is_place=1 row_is_document=0 row_kind="Lightroom catalog" row_provider="lightroom" row_source_label="Lightroom"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:tng_lightroom
   00000000-0000-8fab-84e9-09a0cbe98f42 None Lightroom catalog sort_key="" markdown_uuid=None places_below=true
 00000000-0000-8fab-84e9-09a0cbe98f42

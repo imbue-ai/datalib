@@ -72,10 +72,11 @@ fn an_archived_attachment_is_linked_in_the_blob_store() {
     assert!(!md.contains(SLOT), "upstream slot should be gone: {md}");
 }
 
-/// A slot with no bytes in the CAS keeps its upstream URL. A broken
-/// relative path would be strictly worse than a link that still works.
+/// A slot with no bytes in the CAS is drawn as not downloaded. Its
+/// upstream URL is unsigned, so it would load nothing: Notion serves an
+/// upload only behind a signature that lasts about an hour.
 #[test]
-fn an_unarchived_attachment_keeps_its_upstream_url() {
+fn an_unarchived_attachment_is_drawn_as_not_downloaded() {
     let pid = "22222222-2222-3333-4444-555555555555";
     let parsed = ParsedNotion {
         pages: vec![page(pid, "No blobs")],
@@ -86,7 +87,11 @@ fn an_unarchived_attachment_keeps_its_upstream_url() {
         ..Default::default()
     };
     let md = &render(&parsed, &HashMap::new())[0];
-    assert!(md.contains(SLOT), "unarchived slot must survive: {md}");
+    assert!(
+        md.contains("🖼 <span class=\"file-missing\">shot — not downloaded</span>"),
+        "{md}"
+    );
+    assert!(!md.contains(SLOT), "the unsigned slot is not a link: {md}");
 }
 
 /// A database row's properties are its content — most of a real

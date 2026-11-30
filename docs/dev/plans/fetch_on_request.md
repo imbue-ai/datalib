@@ -6,7 +6,9 @@ Discord: the `record` scope, `datalib_core::asked_for`, `SizeLimit` in
 **Fetch this file** in the document's right-click menu. Not built: the
 problems grid's item (a skip's problem row names its edge, not its
 file), Notion and Google contact photos, and steps 3, 4 and 5. Step 1
-was measured (§"Measured"), and it holds step 4 back.
+was measured (§"Measured"), and it holds step 4 back. Notion's uploads
+not yet downloaded are drawn as the same placeholder, not as their
+unsigned slot: the first of the ports §"Measured" calls for.
 Written to remove at least as many mechanisms as it adds; the table in
 §"What goes and what comes" keeps that count.*
 

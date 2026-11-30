@@ -14,7 +14,7 @@ uuid="00000000-0000-8f72-b9b8-d48cd967b0a8" source_id="garmin" kind="Garmin Metr
 uuid="0b75af5a-2640-8ac4-895d-bc5b29c8a0e7" source_id="garmin" kind="Garmin Activity" name="Holodeck run: Dixon Hill" sort_key="2369-04-13T06:30:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="activity" upstream_id="17010413001" row_markdown_uuid="0b75af5a-2640-8ac4-895d-bc5b29c8a0e7" row_is_document=1 row_kind="Garmin Activity" row_provider="garmin" row_source_label="Garmin" row_name="Holodeck run: Dixon Hill"
 uuid="0b75b6c5-de60-825f-9377-d4c871ea50f0" source_id="garmin" kind="Garmin Activity" name="Cycling: Deck 12 to Engineering" sort_key="2369-04-14T17:05:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="activity" upstream_id="17010414002" row_markdown_uuid="0b75b6c5-de60-825f-9377-d4c871ea50f0" row_is_document=1 row_kind="Garmin Activity" row_provider="garmin" row_source_label="Garmin" row_name="Cycling: Deck 12 to Engineering"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:garmin
 
 # at:<place>

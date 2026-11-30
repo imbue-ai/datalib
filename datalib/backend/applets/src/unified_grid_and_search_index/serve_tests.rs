@@ -611,29 +611,17 @@ command = "datalib-applet datalib_contacts"
     );
     assert!(children("datalib:step/tng_email/ingest").is_empty());
 
-    // A source's top and a place hold what `/places` lists.
+    // A source's top holds its account, and the account its labels.
     let account = &email[2..];
     assert_eq!(account.len(), 1);
     assert_eq!(account[0]["kind"], "Email Account");
     let account_name = account[0]["name"].as_str().unwrap();
-    let account_id = account_name.strip_prefix("datalib:node/").unwrap();
-    let (_, listed) = get(
-        port,
-        &format!("/places/{account_id}?limit=1000"),
-        Some(SECRET),
-    );
-    let mut from_places: Vec<String> = listed["places"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| format!("datalib:node/{}", p["uuid"].as_str().unwrap()))
-        .collect();
     let mailboxes = children(account_name);
-    let mut from_route = names(&mailboxes);
-    from_places.sort();
-    from_route.sort();
-    assert_eq!(from_route, from_places);
     assert!(mailboxes.iter().any(|m| m["label"] == "Inbox"));
+    assert!(
+        mailboxes.iter().all(|m| m["kind"] == "Email Label"),
+        "no thread or message is a place"
+    );
 
     // Where each lives, by name.
     let path = |node: &str| -> Vec<String> {
@@ -757,8 +745,11 @@ type = "email"
     assert_eq!(home[0]["home"], true);
     assert_eq!(home[0]["has_children"], false);
 
-    let (_, top) = get(port, "/places/source:tng_email", Some(SECRET));
-    let account = top["places"][0]["uuid"].as_str().unwrap().to_string();
+    let account = children("datalib:group/tng_email")[0]["name"]
+        .as_str()
+        .and_then(|n| n.strip_prefix("datalib:node/"))
+        .unwrap()
+        .to_string();
     let to_account = made(
         "/library/link",
         serde_json::json!({ "parent": away, "target": n(&account), "name": "Mail account" }),
@@ -1002,11 +993,11 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
     child.kill().ok();
 }
 
-/// A library's tree over the TNG fixture, a level at a time: the email
-/// source's top is its account, a place with places below it, and the
-/// account's places are its labels, with no thread or message among them,
-/// the same whether paged or read whole; only Missions has labels below
-/// it. A cursor it never gave is refused.
+/// A library's tree over the TNG fixture, a level at a time, as the
+/// Library route reads it: the email source's top is its account, a place
+/// with places below it, and the account's places are its labels, with no
+/// thread or message among them; only Missions has labels below it. A
+/// Notion page is a place and a document.
 #[test]
 fn places_list_a_library_a_level_at_a_time() {
     let root = tempfile::tempdir().unwrap();
@@ -1018,67 +1009,48 @@ fn places_list_a_library_a_level_at_a_time() {
         .spawn()
         .expect("start the applet");
     let port = printed_port(&mut child);
-
-    let (status, body) = get(port, "/places/source:tng_email", Some(SECRET));
-    assert_eq!(status, 200, "{body}");
-    let top = body["places"].as_array().unwrap();
-    assert_eq!(top.len(), 1, "{body}");
-    assert_eq!(top[0]["kind"], "Email Account", "{body}");
-    assert_eq!(top[0]["places_below"], true, "{body}");
-    let account = top[0]["uuid"].as_str().unwrap();
-
-    let (status, body) = get(port, &format!("/places/{account}?limit=1000"), Some(SECRET));
-    assert_eq!(status, 200, "{body}");
-    let labels = body["places"].as_array().unwrap();
-    assert!(labels.len() > 2, "{body}");
-    assert_eq!(body["after"], serde_json::Value::Null, "{body}");
-    for label in labels {
-        assert_eq!(label["kind"], "Email Label", "{label}");
-        let nested = label["name"] == "Missions";
-        assert_eq!(label["places_below"], nested, "{label}");
-    }
-    let mut paged: Vec<serde_json::Value> = Vec::new();
-    let mut path = format!("/places/{account}?limit=2");
-    loop {
-        let (status, body) = get(port, &path, Some(SECRET));
-        assert_eq!(status, 200, "{body}");
-        paged.extend(body["places"].as_array().unwrap().iter().cloned());
-        let Some(after) = body["after"].as_str() else {
-            break;
-        };
-        path = format!("/places/{account}?after={after}&limit=2");
-    }
-    assert_eq!(&paged, labels);
-    let (status, body) = get(port, &format!("/places/{account}?after=40"), Some(SECRET));
-    assert_eq!(status, 400, "{body}");
-
-    // A Notion page is a place and a document, and its link opens it.
-    let (status, body) = get(port, "/places/source:notion", Some(SECRET));
-    assert_eq!(status, 200, "{body}");
-    assert!(
-        body["places"].as_array().unwrap().iter().any(|p| p["link"]
+    let level = |node: &str| -> Vec<serde_json::Value> {
+        let (status, body) = get(
+            port,
+            &format!("/library/children?node={node}"),
+            Some(SECRET),
+        );
+        assert_eq!(status, 200, "{node}: {body}");
+        body["children"].as_array().unwrap().clone()
+    };
+    let uuid_of = |c: &serde_json::Value| -> String {
+        c["name"]
             .as_str()
-            .is_some_and(|l| l.starts_with("datalib:doc/"))),
-        "{body}"
+            .and_then(|n| n.strip_prefix("datalib:node/"))
+            .unwrap()
+            .to_string()
+    };
+
+    let top = level("datalib:group/tng_email");
+    assert_eq!(top.len(), 1, "{top:?}");
+    assert_eq!(top[0]["kind"], "Email Account");
+    assert_eq!(top[0]["has_children"], true);
+    let account = uuid_of(&top[0]);
+
+    let labels = level(&format!("datalib:node/{account}"));
+    assert!(labels.len() > 2, "{labels:?}");
+    for label in &labels {
+        assert_eq!(label["kind"], "Email Label", "{label}");
+        let nested = label["label"] == "Missions";
+        assert_eq!(label["has_children"], nested, "{label}");
+    }
+
+    // A Notion page is a place and a document.
+    assert!(
+        level("datalib:group/notion")
+            .iter()
+            .any(|p| p["doc"].as_str().is_some()),
+        "a Notion page in the tree"
     );
 
-    let (status, body) = get(port, "/sources_with_places", Some(SECRET));
-    assert_eq!(status, 200, "{body}");
-    let sources: Vec<&str> = body["sources"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s.as_str().unwrap())
-        .collect();
-    assert!(sources.contains(&"tng_email"), "{body}");
-    for source in &sources {
-        let (_, body) = get(port, &format!("/places/source:{source}"), Some(SECRET));
-        assert_ne!(body["places"][0], serde_json::Value::Null, "{source}");
-    }
-
     // A label's list is the threads filed under it, each once.
-    let inbox = labels.iter().find(|p| p["name"] == "Inbox").unwrap();
-    let inbox = inbox["uuid"].as_str().unwrap();
+    let inbox = uuid_of(labels.iter().find(|p| p["label"] == "Inbox").unwrap());
+    let inbox = inbox.as_str();
     let (status, body) = get(
         port,
         &format!("/search?q=at:{inbox}%20is:document"),
@@ -1186,15 +1158,18 @@ fn a_drive_opens_onto_its_folders() {
     };
     // The folders in a folder, by name, and the Docs at it, by uuid.
     let holds = |uuid: &str| {
-        let folders = rows(&format!("/places/{uuid}"), "places")
-            .iter()
-            .map(|p| {
-                (
-                    "Folder".to_string(),
-                    p["name"].as_str().unwrap().to_string(),
-                )
-            })
-            .collect::<Vec<_>>();
+        let folders = rows(
+            &format!("/library/children?node=datalib:node/{uuid}"),
+            "children",
+        )
+        .iter()
+        .map(|p| {
+            (
+                "Folder".to_string(),
+                p["label"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect::<Vec<_>>();
         let docs = rows(
             &format!("/search?q=at:{uuid}%20kind:%22Google%20Doc%22"),
             "rows",

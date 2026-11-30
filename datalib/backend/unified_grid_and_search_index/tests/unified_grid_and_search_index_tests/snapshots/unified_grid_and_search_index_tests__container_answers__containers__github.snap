@@ -8,7 +8,7 @@ uuid="00000000-0000-889d-ab8c-e960fbf429ce" source_id="github" kind="GitHub repo
 uuid="0b75b9f9-4400-87fe-99ef-2db45ad92cb6" source_id="github" kind="GitHub PR" name="Recalibrate replicator templates for Earl Grey, hot" parent_uuid="00000000-0000-889d-ab8c-e960fbf429ce" sort_key="2369-04-15T08:00:00.000000Z" read_together=1 is_place=0 place_uuid="00000000-0000-889d-ab8c-e960fbf429ce" upstream_entity_kind="pull_request" upstream_id="enterprise-d/replicator-firmware#42" row_markdown_uuid="0b75b9f9-4400-87fe-99ef-2db45ad92cb6" row_is_document=1 row_kind="GitHub PR" row_provider="github" row_source_label="GitHub" row_name="Recalibrate replicator templates for Earl Grey, hot" row_parent_uuid="00000000-0000-889d-ab8c-e960fbf429ce" row_place_uuid="00000000-0000-889d-ab8c-e960fbf429ce"
 uuid="0b75bad4-fe00-82b8-ab37-5a103480b51c" source_id="github" kind="GitHub PR" name="Add holodeck safety interlock for live phaser fire" parent_uuid="00000000-0000-889d-ab8c-e960fbf429ce" sort_key="2369-04-15T12:00:00.000000Z" read_together=1 is_place=0 place_uuid="00000000-0000-889d-ab8c-e960fbf429ce" upstream_entity_kind="pull_request" upstream_id="enterprise-d/replicator-firmware#43" row_markdown_uuid="0b75bad4-fe00-82b8-ab37-5a103480b51c" row_is_document=1 row_kind="GitHub PR" row_provider="github" row_source_label="GitHub" row_name="Add holodeck safety interlock for live phaser fire" row_parent_uuid="00000000-0000-889d-ab8c-e960fbf429ce" row_place_uuid="00000000-0000-889d-ab8c-e960fbf429ce"
 
-# GET /places, level by level
+# The Library tree's places, level by level
 source:github
   00000000-0000-889d-ab8c-e960fbf429ce Some("enterprise-d/replicator-firmware") GitHub repository sort_key="" markdown_uuid=None places_below=false
 
