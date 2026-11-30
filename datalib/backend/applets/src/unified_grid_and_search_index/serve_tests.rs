@@ -516,7 +516,9 @@ command = "datalib-applet datalib_contacts"
             .collect()
     };
 
-    assert_eq!(ids(&children("")), ["sources:", "applets:", "manage:"]);
+    let top = children("");
+    assert_eq!(ids(&top), ["sources:", "applets:", "home:", "manage:"]);
+    assert_eq!(top[2]["has_children"], false, "nothing under Home yet");
     let sources = children("sources:");
     assert_eq!(ids(&sources), ["source:tng_email", "source:slack"]);
     assert_eq!(sources[0]["label"], "Starfleet mail");
@@ -601,6 +603,184 @@ command = "datalib-applet datalib_contacts"
 
     let (status, body) = get(port, "/library/children?node=../config.toml", Some(SECRET));
     assert_eq!(status, 400, "{body}");
+    child.kill().ok();
+}
+
+/// *Home* through the routes that change it: a folder holds folders
+/// first and then links, each by name; a link opens onto what lies under
+/// what it names, the same children the tree lists there, and a link to a
+/// link onto nothing; a link to what is gone says so and keeps its name;
+/// a change that cannot be made is refused; removing a folder removes
+/// what is in it.
+#[test]
+fn home_holds_the_folders_and_links_a_person_makes() {
+    let root = tempfile::tempdir().unwrap();
+    datalib_search_fixture::copy_grid_index(root.path());
+    std::fs::write(
+        root.path().join("config.toml"),
+        r#"
+[[groups]]
+id = "tng_email"
+name = "Starfleet mail"
+type = "email"
+"#,
+    )
+    .unwrap();
+    let mut child = applet()
+        .env(super::DATA_ROOT_ENV, root.path())
+        .current_dir(root.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start the applet");
+    let port = printed_port(&mut child);
+    let children = |node: &str| -> Vec<serde_json::Value> {
+        let (status, body) = get(
+            port,
+            &format!("/library/children?node={node}"),
+            Some(SECRET),
+        );
+        assert_eq!(status, 200, "{body}");
+        body["children"].as_array().unwrap().clone()
+    };
+    let ids = |level: &[serde_json::Value]| -> Vec<String> {
+        level
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let made = |path: &str, body: serde_json::Value| -> String {
+        let (status, answer) = post(port, path, &body.to_string());
+        assert_eq!(status, 200, "{answer}");
+        answer["uuid"].as_str().unwrap().to_string()
+    };
+    let refused = |path: &str, body: serde_json::Value| {
+        let (status, answer) = post(port, path, &body.to_string());
+        assert_eq!(status, 400, "{answer}");
+    };
+
+    assert!(children("home:").is_empty());
+    let away = made(
+        "/library/folder",
+        serde_json::json!({ "name": "Away missions" }),
+    );
+    assert!(datalib_home::store_path(root.path()).is_file());
+    let home = children("home:");
+    assert_eq!(ids(&home), [away.as_str()]);
+    assert_eq!(home[0]["home"], true);
+    assert_eq!(home[0]["has_children"], false);
+
+    let (_, top) = get(port, "/places/source:tng_email", Some(SECRET));
+    let account = top["places"][0]["uuid"].as_str().unwrap().to_string();
+    let to_account = made(
+        "/library/link",
+        serde_json::json!({ "parent": away, "target": format!("datalib:node/{account}"),
+                            "name": "Mail account" }),
+    );
+    let to_source = made(
+        "/library/link",
+        serde_json::json!({ "parent": away, "target": "datalib:group/tng_email",
+                            "name": "Starfleet mail" }),
+    );
+    let to_gone = made(
+        "/library/link",
+        serde_json::json!({ "parent": away, "target": "datalib:group/holodeck",
+                            "name": "Holodeck" }),
+    );
+    let ops = made(
+        "/library/folder",
+        serde_json::json!({ "parent": away, "name": "ops" }),
+    );
+    let level = children(&away);
+    assert_eq!(
+        ids(&level),
+        [&ops, &to_gone, &to_account, &to_source].map(String::as_str)
+    );
+    let gone: Vec<bool> = level.iter().map(|c| c["gone"] == true).collect();
+    assert_eq!(gone, [false, true, false, false]);
+    let opens: Vec<bool> = level.iter().map(|c| c["has_children"] == true).collect();
+    assert_eq!(opens, [false, false, true, true]);
+    let inbox = children(&account)
+        .into_iter()
+        .find(|m| m["label"] == "Inbox")
+        .expect("an Inbox");
+    assert_eq!(inbox["has_children"], false);
+    let to_inbox = made(
+        "/library/link",
+        serde_json::json!({ "parent": ops, "target": format!("datalib:node/{}", inbox["id"].as_str().unwrap()),
+                            "name": "Inbox" }),
+    );
+    assert_eq!(
+        children(&ops)[0]["has_children"],
+        false,
+        "a link opens only when what it names holds places"
+    );
+    assert_eq!(ids(&children(&ops)), [to_inbox.as_str()]);
+    assert_eq!(level[1]["label"], "Holodeck");
+    assert_eq!(level[2]["target"], format!("datalib:node/{account}"));
+
+    assert_eq!(ids(&children(&to_account)), ids(&children(&account)));
+    assert_eq!(
+        ids(&children(&to_source)),
+        ids(&children("source:tng_email"))
+    );
+    let to_link = made(
+        "/library/link",
+        serde_json::json!({ "target": format!("datalib:node/{to_account}"), "name": "again" }),
+    );
+    assert!(
+        children(&to_link).is_empty(),
+        "a link to a link opens onto nothing"
+    );
+
+    refused(
+        "/library/link",
+        serde_json::json!({ "target": "datalib:folder/x", "name": "x" }),
+    );
+    refused(
+        "/library/folder",
+        serde_json::json!({ "parent": to_source, "name": "x" }),
+    );
+    refused("/library/folder", serde_json::json!({ "name": "  " }));
+    refused(
+        "/library/move",
+        serde_json::json!({ "uuid": away, "parent": ops }),
+    );
+    refused(
+        "/library/rename",
+        serde_json::json!({ "uuid": account, "name": "x" }),
+    );
+
+    let (status, body) = post(
+        port,
+        "/library/rename",
+        &serde_json::json!({ "uuid": away, "name": "Away team" }).to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = post(
+        port,
+        "/library/move",
+        &serde_json::json!({ "uuid": ops, "parent": null }).to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    let home = children("home:");
+    assert_eq!(ids(&home), [&away, &ops, &to_link].map(String::as_str));
+    assert_eq!(home[0]["label"], "Away team");
+
+    let (status, body) = post(
+        port,
+        "/library/remove",
+        &serde_json::json!({ "uuid": away }).to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["removed"], 4);
+    assert_eq!(
+        ids(&children("home:")),
+        [&ops, &to_link].map(String::as_str)
+    );
+    assert!(
+        !children(&account).is_empty(),
+        "removing a link leaves what it named"
+    );
     child.kill().ok();
 }
 

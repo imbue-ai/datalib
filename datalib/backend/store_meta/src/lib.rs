@@ -78,6 +78,9 @@ pub enum StoreKind {
     /// `datalib_curated/datalib_problem_mutes/mutes.doltlite_db`: the
     /// problem rows a person muted.
     ProblemMutes,
+    /// `datalib_curated/datalib_home/home.doltlite_db`: the folders a
+    /// person made in the Library tree and the links in them.
+    Home,
     /// `<step>/problems.sqlite`: the problems of a step that keeps no
     /// store of its own. Plain SQLite.
     StepProblems,

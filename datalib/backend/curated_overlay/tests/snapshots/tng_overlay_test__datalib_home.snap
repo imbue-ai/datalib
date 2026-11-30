@@ -1,0 +1,95 @@
+---
+source: datalib/backend/curated_overlay/tests/tng.rs
+description: datalib_home/home.doltlite_db
+expression: dump
+---
+{
+  "_datalib_meta": [
+    {
+      "key": "datalib_version",
+      "tz_offset": "[redacted]",
+      "value": "[redacted]",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "doltlite_version",
+      "tz_offset": "[redacted]",
+      "value": "[redacted]",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "git_hash",
+      "tz_offset": "[redacted]",
+      "value": "[redacted]",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "schema_hash",
+      "tz_offset": "[redacted]",
+      "value": "f3683f8cc78250c75dc3d35d47bd2fff3a0c6e69cdea1f42678313bd58bf11ff",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "schema_version",
+      "tz_offset": "[redacted]",
+      "value": "0",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "shared_schema_version",
+      "tz_offset": "[redacted]",
+      "value": "1",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "store_kind",
+      "tz_offset": "[redacted]",
+      "value": "home",
+      "written_at_utc": "[redacted]"
+    }
+  ],
+  "entries": [
+    {
+      "name": "#bridge",
+      "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
+      "target": "datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914",
+      "uuid": "4400edde-50bb-4c45-966a-499e074b1e73"
+    },
+    {
+      "name": "Senior staff",
+      "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
+      "target": null,
+      "uuid": "5036cc6d-b28b-4aa8-a364-a3c1fdf2cd19"
+    },
+    {
+      "name": "Missions",
+      "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
+      "target": "datalib:node/00000000-0000-8395-83d6-5ff519acb829",
+      "uuid": "51a98134-3661-4ebe-8626-d50ab11302b4"
+    },
+    {
+      "name": "tng_email",
+      "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
+      "target": "datalib:group/tng_email",
+      "uuid": "aba029e3-1d70-476c-b478-2d8a262aa96b"
+    },
+    {
+      "name": "Away missions",
+      "parent_uuid": null,
+      "target": null,
+      "uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8"
+    },
+    {
+      "name": "#ten-forward",
+      "parent_uuid": null,
+      "target": "datalib:node/00000000-0000-81e6-aaab-37bb9584a20e",
+      "uuid": "f2cc2483-43d8-4f73-8161-cb94685e9afa"
+    },
+    {
+      "name": "Bridge Operations Handbook",
+      "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
+      "target": "datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a",
+      "uuid": "f4335d7d-0eaa-489e-b5f5-76f357ea27e6"
+    }
+  ]
+}

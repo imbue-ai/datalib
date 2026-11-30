@@ -57,6 +57,11 @@
                                                   only by the `unified_grid_and_search_index`
                                                   applet, read by `datalib-http`, which
                                                   leaves them out of the Manage counts
+<data_root>/datalib_curated/datalib_home/home.doltlite_db
+                                                  the folders a person made under Home in
+                                                  the Library tree and the links in them;
+                                                  written and read only by the
+                                                  `unified_grid_and_search_index` applet
 <data_root>/system/disk_stats.sqlite              bytes on disk, and free space on
                                                   the disk, over time (plain SQLite;
                                                   any sqlite3 opens it)

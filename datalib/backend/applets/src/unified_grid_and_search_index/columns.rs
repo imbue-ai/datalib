@@ -552,6 +552,16 @@ impl Sources {
             .filter(move |id| id.split('/').next() == Some(group))
     }
 
+    /// Whether the config has a `[[groups]]` entry `id`.
+    pub fn has_group(&self, id: &str) -> bool {
+        self.order.iter().any(|g| g == id)
+    }
+
+    /// Whether the config has a `[[steps]]` entry `id`.
+    pub fn has_step(&self, id: &str) -> bool {
+        self.steps.iter().any(|s| s == id)
+    }
+
     /// Every applet the config runs, in its order.
     pub fn applet_ids(&self) -> impl Iterator<Item = &str> {
         self.applets.iter().map(String::as_str)

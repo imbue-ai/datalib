@@ -3,9 +3,10 @@
 *Proposal (2026-11-28), revised 2026-11-29. Of it, §"What a node is"
 is built (#2119), and so are order-of-work steps 1 (§1, status on
 every chip), 2 (every group chip's menu is its Sources row's), 3 (one
-route answers every level of the tree) and 4 (§2's areas, a source's
-steps and the Manage area, but for the Sources pin); §3, §4 and *Home*
-are not. What the screens do now was
+route answers every level of the tree), 4 (§2's areas, a source's
+steps and the Manage area, but for the Sources pin) and 5 (§3's
+folders and links under *Home*, kept simpler than §3 first said; what
+was left is under step 5); §4 is not. What the screens do now was
 seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections
@@ -394,9 +395,9 @@ datalib:node/<uuid>                       (the same node as either, if the uuid 
 
 ### Where the arrangement is kept
 
-Recommended: **a store of its own under `datalib_curated/`**,
-`datalib_curated/datalib_library/library.doltlite_db`, beside the
-contacts and the problem mutes.
+Built (step 5) as **a store of its own under `datalib_curated/`**,
+`datalib_curated/datalib_home/home.doltlite_db`, beside the contacts
+and the problem mutes (`datalib/backend/home/README.md`).
 
 - It is a person's work, which no step can rebuild, and resets never
   touch `datalib_curated/`.
@@ -404,19 +405,22 @@ contacts and the problem mutes.
   drag is a revert.
 - Agents read and change it through the same routes the UI does.
 
-One table is enough:
+One table is enough, and it was made as small as a directory listing
+(decided 2026-11-30: "as simple and efficient as possible"):
 
 | column | |
 |---|---|
 | `uuid` | the entry's id: `datalib:node/<uuid>` |
 | `parent_uuid` | its folder; null directly under *Home* |
-| `kind` | `folder` or `link` |
-| `name` | a folder's name; null for a link |
+| `name` | a folder's name, or a link's target's name when it was made, shown once the target is gone |
 | `target` | the `datalib:` name a link points at; null for a folder |
-| `last_label` | the target's name when the link was made, for a gone one |
-| `sort_key` | the person's order within the folder |
 
-Its one writer would be the grid-and-search applet, which already
+A folder is an entry with no target, so there is no `kind`; a link's
+`name` is what a `last_label` would have held; and there is no
+`sort_key`: a folder lists its folders, then its links, each by name,
+as a file manager does.
+
+Its one writer is the grid-and-search applet, which already
 answers `/places`, so that one route can answer "the children of this
 node" for every kind (step 3 below). The alternatives, and why not:
 
@@ -493,6 +497,33 @@ Each step is one PR and is useful alone.
 5. **Folders and links** (§3): the store, its routes, *Home*, the
    menu items, drag and drop (check what `vs-tree`'s vendored drag support gives
    first), and a test that a link to a place survives a re-render.
+   Built: the store (`datalib/backend/home/`), `POST
+   /library/folder`, `/link`, `/rename`, `/move` and `/remove` on the
+   grid applet, *Home* at the top between *Applets* and *Manage*, a
+   link opening onto what lies under what it names and marked gone
+   when that is, New folder…, Rename…, Remove and *Add a link to Home*
+   on the tree's menu, and dragging (upstream's own drag and drop,
+   passed through `<vs-tree>`'s `dragAndDrop`) to move Home's own
+   entries or link anything with a name, a chip from a document
+   included. The TNG fixture checks a Home store in, and the curated
+   overlay test finds each of its links' places on a root rendered
+   afresh. Left for later:
+   - **Undo.** Removing a folder with anything in it asks first
+     instead; each change is a commit, so Undo is a revert when it
+     comes.
+   - ***Make link in…* and *Reveal original*.** *Add a link to Home*
+     and a drag do the first; the second waits for step 6's `root`.
+   - **A folder's own name opens nothing.** `datalib:node/<uuid>`
+     names a folder or a link, and the tree opens it, but `GET
+     /node/<uuid>` answers only the index's nodes, so
+     `/name/node/<folder uuid>` finds nothing. Step 6, which pins a
+     node by that name, needs it.
+   - **The areas have no uuids yet**, so a link to *Sources* or
+     *Manage* cannot be made; step 6 mints them.
+   - **A link to a contact or a contact label**: Home takes them as
+     soon as each has a `datalib:` name the store's `Target` reads.
+   - **`docs/dev/plans/datalib_uris.md`'s §"One name for a node"** is
+     not in its Claude Doc yet.
 6. **Pin a node** (§4): `libraryTreeView` takes a `root`.
 7. **Later**: a folder as a search scope (`in:Work` searches every
    source a link in it names); folders Datalib makes from a saved

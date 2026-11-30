@@ -393,6 +393,7 @@ async fn a_node_is_read_by_its_uuid() {
             kind: "Slack channel".into(),
             name: Some("#bridge".into()),
             markdown_uuid: None,
+            places_below: false,
         })
     );
     let thread = repo
