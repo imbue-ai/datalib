@@ -1097,7 +1097,7 @@ find yourself writing `strftime("%Y-%m-%dT%H:%M:%SZ")`, stop —
 **`Z` means the clock is unknown; `+00:00` means it was UTC** (RFC
 9557). `-00:00`, RFC 3339's old spelling of "unknown", is read and never
 written. A rendered time whose source names no clock (a Unix stamp, a
-service's own `Z`) is written `Z` (`datalib_time::with_unknown_offset`);
+service's own `Z`) is written `Z` (`IsoOffsetTimestamp::to_rfc9557_secs`);
 a stamp we mint, whose clock we know, never ends in `Z`. Why, and which
 clock each source's messages are on:
 [`rendered_documents.md`](docs/user/rendered_documents.md#a-time).
