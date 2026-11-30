@@ -407,8 +407,8 @@ mod tests {
         assert_eq!(got.contacts[0].names, ["Q", "q@continuum.test"]);
     }
 
-    /// A storage report and a diff group's documents are written straight
-    /// to the store, never through `emit_doc`, and kept their controls.
+    /// A diff group's documents are written straight to the store, never
+    /// through `emit_doc`, and kept their controls.
     #[test]
     fn a_document_written_straight_to_the_store_is_cleaned_too() {
         let r = row().author(format!("Pic{RLO}ard")).build().unwrap();

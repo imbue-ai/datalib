@@ -80,9 +80,7 @@ Todoist for a task's assignee; chat-common for a message's author,
 recipients and reactors; Slack for a `<@U…>` mention in a body, and email for an `@`
 mention; contact-common for
 the person a contact's page is about, as its heading, and for each
-member of a group of contacts that has a handle; the storage report
-(`datalib_step/lib/src/introspect.rs`) for its group in the heading and
-each store's step in a column.
+member of a group of contacts that has a handle.
 
 ## Drawing a chip
 
@@ -641,9 +639,8 @@ A new kind of *handle* is a person and goes through
   `chipActions.test.ts` (one menu order for every kind, and where each
   entry lands).
 - The endpoint: `http_tests::entities_answer_a_chip_for_a_group_and_a_step`.
-- The writers: `etl_render_unittests` (`chip_link`), the storage
-  report's test in `introspect.rs`, chat-common's header and reactor
-  tests.
+- The writers: `etl_render_unittests` (`chip_link`), chat-common's
+  header and reactor tests.
 - End to end: `problems-grid.spec.ts` (a problem's Document chip),
   `chip-menu.spec.ts` (a person in a document),
   `grid-chips.spec.ts` (the Author and Source cells, the storage

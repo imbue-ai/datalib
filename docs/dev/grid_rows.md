@@ -1,8 +1,8 @@
 # `grid_rows` — the union table behind the grid
 
 The grid shows one row per displayable thing in the mirror: a
-conversation, a message, a content block, a PR, a page, a channel, a
-storage measurement. Every source's render writes a denormalized
+conversation, a message, a content block, a PR, a page, a channel.
+Every source's render writes a denormalized
 projection of its records into one table, **`grid_rows`**, and the
 `unified_grid_and_search_index` applet reads it with one query and no
 per-provider branches.
@@ -440,9 +440,7 @@ id, the directory under the data root, never the display name the
 config may also give it. A renderer does not set it. The one writer
 every document passes through (`grid_index::apply_page`, which
 `apply_one` calls with a page of one) files each row
-under the group whose render store holds its document, and a storage
-row (provider `datalib`) under `datalib`
-(`grid_rows::filed_under`). A document that names no source
+under the group whose render store holds its document. A document that names no source
 (`RenderedMarkdown::source_id` empty) is refused, and its render fails
 rather than filing rows under nothing. The `source:` filter compares it.
 
@@ -459,9 +457,6 @@ Two nullable measurements. What each one measures is decided per
 
 | provider.kind | `byte_size` | `item_count` |
 |---|---|---|
-| datalib.Source Size | bytes under `<name>/ingest` | files under it |
-| datalib.Store | the `.doltlite_db` file's size | — |
-| datalib.Table | — (see below) | rows in the table |
 | pdf.document | — | 1 |
 | markdown.Note | — | 1 |
 | any chat-common conversation row | the sum of its items' `byte_size` | its messages: what a person or an assistant said |
@@ -477,9 +472,7 @@ Two nullable measurements. What each one measures is decided per
 | a calendar event, a contact, a Notion page, a Perseus book or chapter | — | 1 |
 | lightroom.Photo, lightroom.Video | — | 1 |
 
-On a `datalib.*` row, `byte_size` is bytes on disk **as of the last
-render that rewrote the row** (see "Storage rows" below). On a
-chat-common row it is the message body and nothing else: not the
+On a chat-common row, `byte_size` is the message body and nothing else: not the
 attachments, whose sizes only some providers know, and not the raw
 payload. So a conversation's `byte_size` is exactly the sum of its item
 rows', and its `item_count` is how many of them were said: a tool call,
@@ -577,42 +570,3 @@ What may be a term:
 - **Never a message's text, nor its preview.** Words in the body are the
   keyword index's.
 
-## Storage rows: what a source weighs
-
-Every source's render ends by measuring its own raw store and emitting
-a handful of rows tagged `provider = "datalib"`, `source_label =
-"Storage"`, kinds `Source Size`, `Store` and `Table`. That gives a
-download-only source (`file_inventory`, `media`) a place in the grid at
-all. `source:datalib` is "show me what everything weighs". The code,
-with the reasons behind these rules in its header, is
-`datalib/backend/datalib_step/lib/src/introspect.rs`.
-
-- **They are filed under `datalib`, not under the source they
-  measure**, so "what claude weighs" never lands beside the Claude
-  conversations. The report is a document in the measured source's
-  render store, the one store its render may write; which source it
-  describes is `markdowns.source_id`, the row's `conversation_name`
-  (`<source_id> storage`) and its `upstream_id` (the measured path). A
-  group configured with the literal id `datalib` would collide with
-  this.
-- **The grid holds the current value.** Each measurement is one row,
-  keyed on `(source, kind, measured path)`, which a re-render
-  overwrites. The series accumulates in `source_measurements`, a table
-  in the same render store, keyed `(subject, measured_at_utc)`.
-- **A `Table` row carries no byte size.** Doltlite shares chunks
-  between tables and between commits, so no honest per-table number
-  exists ([query plans](doltlite.md#query-plans-and-indexes)).
-- **Scope is `<name>/ingest`.** The render's own output is Datalib's,
-  and `system/disk_stats.sqlite` already tracks it per step.
-- **What re-renders the report is a count, never a byte.** A doltlite
-  store's size is not reproducible from identical inputs, and
-  bookkeeping rewrites chunks with no row added, so byte sizes are
-  reported but never compared (`introspect::counts_unchanged`), and
-  Datalib's own tables (`sync_runs`, `sync_scope_state`, every
-  `<table>_bookkeeping` sidecar) are left out of the report. Otherwise
-  every run would rewrite it.
-
-So read `byte_size` on a storage row as **how big the raw store was
-the last time this source's contents changed**, not as how big it is
-now. For bytes on their own cadence, `system/disk_stats.sqlite` keeps a
-per-step series in plain SQLite.

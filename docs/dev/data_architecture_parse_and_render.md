@@ -138,8 +138,6 @@ database per source, at
   - `problems` — what render could not do getting there (§4).
   - `render_inputs` and `render_cursor` — what each render unit was rendered
     from, and how far into the raw store the last run got (§5).
-  - `source_measurements` — the storage report's samples
-    ([`grid_rows.md`](grid_rows.md)).
 
 The human artifact is markdown with YAML frontmatter, spelled from the
 store; `datalib-step markdown` writes it out as `.md` files for whoever
@@ -937,16 +935,12 @@ input hash that leaves out a value resolved at render time skips
 changed documents, and an output hash puts a per-run column on
 `markdowns`. The rule instead, pinned by
 `markdowns_carries_no_per_run_stamp` in `datalib_schema`: **nothing
-per-run may be written into a row whose content did not change.** The
-storage report is the one document the driver decides about itself,
-because its byte counts change from run to run: it is rewritten only when a
-row *count* moved (`introspect::counts_unchanged`).
+per-run may be written into a row whose content did not change.**
 
 ### The sweep
 
 Deletion happens at the end of a run that got through every processor,
-in the same transaction as the storage report and the cursor
-(`seal_run`), and it has two halves:
+in the same transaction as the cursor (`seal_run`), and it has two halves:
 
 - **Per render unit, every run.** A processor ends each render unit it looked at
   one of three ways (`RenderCtx`, `etl/render/src/processor.rs`), and

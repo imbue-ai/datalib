@@ -267,9 +267,9 @@ at that folder gives you their EXIF and content hashes.
   [local media](#media-local) source pointed at `<library>/originals`
   reads the files' metadata and hashes.
 - **Nothing is rendered: no photo appears in the grid or in search.**
-  Cause: Datalib's implementation; Apple Photos has no render. The grid
-  shows only Datalib's storage report for the source, and its item
-  count is the number of `ZASSET` rows. Every question about the library
+  Cause: Datalib's implementation; Apple Photos has no render. The
+  Manage screen's Items count for the source is the number of `ZASSET`
+  rows. Every question about the library
   has to be answered from the raw store with SQL.
 - **A photo deleted from the library leaves the current copy at the next
   sync, and only the store's history keeps it.** Cause: Datalib's
@@ -324,8 +324,8 @@ at that folder gives you their EXIF and content hashes.
 
 ### Reading the copy
 
-Apple Photos renders nothing: no documents, no grid rows of its own, no
-time series. The grid's only row for it is Datalib's storage report.
+Apple Photos renders nothing: no documents, no grid rows, no time
+series.
 
 The raw store, `<data_root>/<source id>/ingest/entities.doltlite_db`, is
 `Photos.sqlite` table for table, under Core Data's own names: `ZASSET`
@@ -1979,7 +1979,7 @@ source's raw store.
 
 ### Reading the copy
 
-`file_inventory` renders no documents. Its only rows in the grid are the storage report Datalib writes about every source (provider `datalib`). Everything is in the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`: `files` has one row per file or symbolic link, `dirs` one per folder (the scan root is the row whose `id` is the empty string), and `scan_meta` one row naming the root that was scanned.
+`file_inventory` renders no documents and has no rows in the grid; the Manage screen counts its files. Everything is in the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`: `files` has one row per file or symbolic link, `dirs` one per folder (the scan root is the row whose `id` is the empty string), and `scan_meta` one row naming the root that was scanned.
 
 - **An `id` is a path relative to the scan root**, with `/` between parts and no leading `/`. The absolute path is `scan_meta.abs_path || '/' || id`.
 - **`blake3` is 32 raw bytes, not text.** Compare it as is, or show it with `hex(blake3)`, which prints uppercase hex; `lower(hex(blake3))` matches the hashes other sources store as text.
@@ -3199,10 +3199,9 @@ into Linear (`uploads.linear.app` links) are not copied.
 
 ### Reading the copy
 
-Nothing is rendered: Linear has no documents, no grid rows of its own
-and nothing in search. The grid shows only the source's storage report
-(rows of kind `Source Size`, `Store` and `Table`), whose Items count is
-the number of rows in `issues`. The copy is the raw store,
+Nothing is rendered: Linear has no documents, no grid rows and nothing
+in search. Its Items count on the Manage screen is the number of rows in
+`issues`. The copy is the raw store,
 `<data_root>/<source id>/ingest/entities.doltlite_db`: one table per
 kind of Linear object, each row `(id, payload)`, `payload` the object
 as Linear's GraphQL API returned it. The main records are in `issues`,
@@ -3470,7 +3469,7 @@ retagging. Query the raw store directly with `datalib-doltlite`:
 
 ### Limitations
 
-- **Nothing in the library is searchable or shown in the grid.** `media` renders no documents; its only grid rows are the storage report Datalib writes about every source. Everything it learns is in the raw store, for SQL. Cause: Datalib's own implementation (no render side is built). Nothing changes it.
+- **Nothing in the library is searchable or shown in the grid.** `media` renders no documents and has no rows in the grid; the Manage screen counts its files. Everything it learns is in the raw store, for SQL. Cause: Datalib's own implementation (no render side is built). Nothing changes it.
 - **Only files with a known extension are looked at.** Audio: `mp3 flac wav wave aif aiff aifc m4a m4b aac alac ogg oga opus wma`. Images: `jpg jpeg jpe png gif tif tiff dng cr2 cr3 nef arw orf raf rw2 heic heif avif webp bmp`. Video: `mp4 m4v mov avi mkv webm wmv mpg mpeg m2ts mts 3gp`. Playlists: `m3u m3u8`. The match ignores case. Anything else (`.mp2`, `.ape`, `.jxl`, `.ts`) is not seen. Cause: Datalib's own implementation. Nothing changes it.
 - **Many files are recorded with little or no metadata.** What a file is comes from its first bytes, so a file whose bytes match no format Datalib parses has `container = 'unknown'`. Tags and EXIF are read where the format allows; when a reader fails, the file is still recorded, without those fields and without any `problems` row. Cause: Datalib's own implementation (a metadata read failure is only logged at debug level). Nothing changes it.
 - **Keywords, ratings, faces and other XMP or IPTC fields are not read.** Only EXIF fields (camera, lens, exposure, GPS, capture time, `ImageDescription`, `UserComment`) and audio tags (title, artist, album, album artist, composer, genre, date, track and disc numbers) are kept. Cause: Datalib's own implementation (no XMP reader). Nothing changes it.

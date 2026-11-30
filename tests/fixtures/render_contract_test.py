@@ -680,9 +680,7 @@ class RenderContractTest(unittest.TestCase):
         """Every row the provider wrote to the render store, minus the
         volatile stamps — its documents among them, as `sections` and
         `drawings` — the content two renders of one raw store must
-        agree on. Datalib's own
-        storage report is left out: it carries a byte-count history, so
-        it is a function of the run, not of the raw store. One doltlite
+        agree on. One doltlite
         invocation for all the tables: spawning the shell is what this
         test's runtime is made of."""
         db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"
@@ -693,9 +691,8 @@ class RenderContractTest(unittest.TestCase):
                 keep = [c for c in cols if c not in _VOLATILE.get(t, ())]
                 if not keep:
                     continue
-                where = " WHERE provider <> 'datalib'" if "provider" in cols else ""
                 selects.append(
-                    f"SELECT '#{t}'; SELECT {', '.join(keep)} FROM {t}{where} "
+                    f"SELECT '#{t}'; SELECT {', '.join(keep)} FROM {t} "
                     f"ORDER BY {', '.join(keep)};"
                 )
             out = self._split_by_sentinel(self._rows(db, " ".join(selects)))

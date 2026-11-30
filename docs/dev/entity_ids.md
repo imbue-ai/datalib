@@ -91,7 +91,7 @@ URL. Documents are also
 rewritten every sync their chat is touched, wherever their first message
 fell, so a time prefix buys them no adjacency — clustering at the left
 edge does. The same goes for a page Datalib composes (a source's
-timeseries, a storage report) and for a device row whose stamp is its
+timeseries) and for a device row whose stamp is its
 latest reading. What carries a stamp is the record with a stamp of its
 own: a message, a comment, a PR, a page Notion dated, a PDF whose Info
 dictionary dated it.
@@ -141,11 +141,8 @@ driver named) keeps a map from id to key, as beeper's parse does.
 
 ### Rows Datalib itself mints
 
-Two kinds of row are about a source's data without being it:
+One kind of row is about a source's data without being it:
 
-- a source's **storage report** (`datalib_step::introspect`) takes
-  `IdNamespace::Datalib` under the source's own group id, so it can
-  never collide with the rows it measures;
 - a **diff group's** rows are the source's own render, run under the
   diff group's name (`datalib_step::render_diff`). The source
   component of every id is then the diff group's, so the diff's rows

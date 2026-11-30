@@ -176,7 +176,6 @@ async fn run_unboxed(
         // Each side is collected whole anyway, under its own cap.
         page_size: datalib_etl_render::pages::PageSize::DEFAULT,
         // A diff group has no store of its own to measure.
-        storage: None,
         raw_db: Some(datalib_etl::doltlite_raw::db_path_for(&raw_path)),
         progress: progress.clone(),
     };
@@ -390,7 +389,6 @@ pub fn render_diff_source(
             sweep: true,
             keep: &emitted,
             render_units: &render_units,
-            storage: None,
             cursor: Some(&pair.to)
                 .filter(|to| {
                     stored_cursor
@@ -429,9 +427,7 @@ pub fn render_diff_source(
         .with_context(|| format!("commit diff render store for {}", name))?;
     let versions = store.render_versions()?;
     let problems = store.own_problem_counts()?;
-    // No storage report in a diff store (`RunEnd::storage` is `None`
-    // above), so nothing is excluded from the count.
-    let holdings = store.holdings(None)?;
+    let holdings = store.holdings()?;
     let head = store.content_version()?;
     store.close();
     every_stored_version_must_be_declared(&name, &rendered_root, &versions, declared.as_ref())?;

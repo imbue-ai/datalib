@@ -67,19 +67,17 @@ async fn run_unboxed(
     // The providers write under `render_markdown_root(data_root, name)`;
     // `StepEnv::from_env` checked that this is the same tree as the id.
     let rendered_root = data_root.join(&env.step);
-    // What the source's mirror weighs. Measured out here because the
-    // scan is async and `blocking()` cannot drive a future from inside
-    // the `spawn_blocking` thread below.
-    let measured = crate::introspect::scan(data_root, raw_rel)
-        .await
-        .with_context(|| format!("measure {}", name))?;
-    let item_table = source_type
-        .item_table()
-        .map(|t| (t, crate::introspect::table_rows(&measured, t)));
-    // Every source gets a storage report, including the ones that
-    // render no documents of their own — for `file_inventory` and `media` it
-    // is the only thing they put in the grid.
-    let storage = crate::introspect::plan(&name, measured, now)?;
+    // Counted out here because the count is async and `blocking()`
+    // cannot drive a future from inside the `spawn_blocking` thread below.
+    let item_table = match source_type.item_table() {
+        Some(t) => Some((
+            t,
+            crate::items::count(data_root, raw_rel, t)
+                .await
+                .with_context(|| format!("count {name}'s {t}"))?,
+        )),
+        None => None,
+    };
     let raw_db = datalib_etl::doltlite_raw::db_path_for(&raw_path);
 
     let source = RenderSource {
@@ -92,7 +90,6 @@ async fn run_unboxed(
         now: now.to_string(),
         cadence: control.checkpoint_cadence.unwrap_or_default(),
         page_size: page_size(),
-        storage,
         raw_db: Some(raw_db),
         progress: progress.clone(),
     };
@@ -242,9 +239,6 @@ pub struct RenderSource {
     pub cadence: datalib_etl::checkpointer::Cadence,
     /// How much of the raw store each processor reads at once.
     pub page_size: PageSize,
-    /// The storage report to write beside the documents, if the source
-    /// has one.
-    pub storage: Option<crate::introspect::Measured>,
     /// The raw doltlite store the source renders from, if it has one:
     /// what the driver diffs for the reverse lookup in `render_inputs`.
     pub raw_db: Option<PathBuf>,
@@ -256,8 +250,8 @@ pub struct RenderReport {
     /// Documents written.
     pub docs: usize,
     pub removed: usize,
-    /// What the store holds afterwards, storage report excluded — what
-    /// the source has, not what this run did.
+    /// What the store holds afterwards: what the source has, not what
+    /// this run did.
     pub holdings: Holdings,
     /// Whole-store counts by severity of the problems render found,
     /// the download's copied rows left out.
@@ -285,7 +279,6 @@ pub fn render_source(
         now,
         cadence,
         page_size,
-        storage,
         raw_db,
         progress,
     } = source;
@@ -347,11 +340,6 @@ pub fn render_source(
     let mut checkpointer = datalib_etl::checkpointer::Checkpointer::new(cadence);
     let mut docs = 0usize;
     let mut removed = 0usize;
-    // The storage report is datalib writing *about* the source, not a
-    // document out of it, so it is left out of every count of what the
-    // source holds. Taken now because `storage` itself moves into the
-    // seal below.
-    let storage_uuid = storage.as_ref().map(|m| m.doc.markdown_uuid.clone());
     // Every document this run emitted. On a full render it is what the
     // walk produced, and the sweep below keeps exactly this.
     let mut emitted: BTreeSet<String> = BTreeSet::new();
@@ -406,7 +394,7 @@ pub fn render_source(
             // reading a torn batch. This is what keeps the Manage
             // screen's Documents column moving while a render runs;
             // between seals it stands still, which is honest.
-            report_holdings(&progress, store.holdings(storage_uuid.as_deref())?);
+            report_holdings(&progress, store.holdings()?);
             report_problems(&progress, &store.own_problem_counts()?);
             store.begin_batch()?;
         }
@@ -511,13 +499,7 @@ pub fn render_source(
     let full_walk =
         render_everything && !consumed.is_empty() && consumed.iter().all(Option::is_some);
     let rendered_any = !emitted.is_empty();
-    let mut keep = emitted;
-    // The storage report's id goes in `keep`: the provider's processors
-    // know nothing about it, and the sweep would otherwise drop it on
-    // any run where no number moved.
-    if let Some(m) = storage.as_ref() {
-        keep.insert(m.doc.markdown_uuid.clone());
-    }
+    let keep = emitted;
     // Read before the seal clears any of them: what a render unit declared
     // with nothing was last built from.
     let silent: Vec<&str> = ends
@@ -580,7 +562,6 @@ pub fn render_source(
             sweep: full_walk,
             keep: &keep,
             render_units: &endings,
-            storage,
             // The cursor is rewritten only when it moves: its row carries
             // a per-run stamp, and rewriting it unchanged would give
             // every steady-state run a commit. A run that rendered nothing
@@ -643,17 +624,10 @@ pub fn render_source(
     // put thousands of entries in `dolt_log` per run; committing
     // once is also what makes `dolt_diff` over this store answer
     // "what did this render change?".
-    // The provider's documents, then the driver's own storage report
-    // when its counts moved, so the number reads as what the provider
-    // rendered.
     let mut msg = format!("render {name}: {docs} document(s)");
     if removed > 0 {
         msg.push_str(&format!(", {removed} removed upstream"));
     }
-    if sealed.stored > 0 {
-        msg.push_str(", storage report");
-    }
-    docs += sealed.stored;
     store
         .commit(&msg)
         .with_context(|| format!("commit render store for {}", name))?;
@@ -661,7 +635,7 @@ pub fn render_source(
     // consumes it.
     let versions = store.render_versions()?;
     let problems = store.own_problem_counts()?;
-    let holdings = store.holdings(storage_uuid.as_deref())?;
+    let holdings = store.holdings()?;
     let head = store.content_version()?;
     store.close();
     every_stored_version_must_be_declared(&name, &rendered_root, &versions, declared.as_ref())?;
@@ -789,8 +763,7 @@ pub(crate) struct Ending {
     pub(crate) render_version: Option<u32>,
 }
 
-/// What closes a run: the sweeps, the storage report, and the cursor to
-/// record.
+/// What closes a run: the sweeps and the cursor to record.
 pub(crate) struct RunEnd<'a> {
     pub(crate) source_id: &'a str,
     /// Whether the run walked everything, so a document not in `keep`
@@ -800,12 +773,10 @@ pub(crate) struct RunEnd<'a> {
     pub(crate) keep: &'a BTreeSet<String>,
     /// Every render unit the run looked at, and what becomes of it.
     pub(crate) render_units: &'a BTreeMap<String, Ending>,
-    pub(crate) storage: Option<crate::introspect::Measured>,
     pub(crate) cursor: Option<RenderCursorRow>,
 }
 
 pub(crate) struct Sealed {
-    pub(crate) stored: usize,
     pub(crate) removed: usize,
     /// Render units whose documents stayed though the run produced none. A
     /// kept render unit that holds no document is not one.
@@ -845,12 +816,11 @@ fn kept_problem(source_id: &str, markdown_uuid: &str, ending: &Ending) -> Option
     })
 }
 
-/// The sweep, the storage report and the cursor land as one transaction,
+/// The sweep and the cursor land as one transaction,
 /// so the cursor can never claim a range the store's rows do not reflect.
 pub(crate) fn seal_run(store: &IndexedMarkdownStore, end: RunEnd<'_>) -> Result<Sealed> {
     store.transaction(|| {
         let mut sealed = Sealed {
-            stored: 0,
             removed: 0,
             kept: 0,
         };
@@ -943,26 +913,6 @@ pub(crate) fn seal_run(store: &IndexedMarkdownStore, end: RunEnd<'_>) -> Result<
                 documents,
                 "dropped this render unit's documents"
             );
-        }
-        // The report is skipped whole when no count moved: its byte
-        // sizes wobble from run to run, so a rewrite would be a diff for
-        // the index to re-read and a sample saying "still the same" for
-        // the series to grow by. The counts it measured last time are
-        // the store's own `source_measurements`.
-        if let Some(m) = end.storage {
-            let same_version =
-                store.document_version(&m.doc.markdown_uuid)? == Some(m.doc.render_version);
-            let same_counts =
-                crate::introspect::counts_unchanged(&store.latest_items()?, &m.samples);
-            if same_version && same_counts {
-                tracing::debug!("storage unchanged since the last run");
-            } else {
-                store.put_document(&m.doc).context("store storage report")?;
-                store
-                    .put_measurements(&m.samples)
-                    .context("append measurements")?;
-                sealed.stored += 1;
-            }
         }
         if let Some(cursor) = &end.cursor {
             store.write_cursor(cursor)?;
@@ -1638,7 +1588,6 @@ mod plan_tests {
                 sweep: true,
                 keep: &keep,
                 render_units: &BTreeMap::new(),
-                storage: None,
                 cursor: None,
             },
         )
@@ -1685,7 +1634,6 @@ mod plan_tests {
                 sweep: true,
                 keep: &keep,
                 render_units: &BTreeMap::new(),
-                storage: None,
                 cursor: Some(cursor("raw-head", json!({}))),
             },
         )
@@ -1731,7 +1679,6 @@ mod plan_tests {
                 sweep: false,
                 keep: &BTreeSet::new(),
                 render_units: &render_units,
-                storage: None,
                 cursor: None,
             },
         )
@@ -1758,7 +1705,6 @@ mod plan_tests {
                 sweep: false,
                 keep: &BTreeSet::new(),
                 render_units: &BTreeMap::new(),
-                storage: None,
                 cursor: None,
             },
         )
