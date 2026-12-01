@@ -76,8 +76,21 @@ pub const LADDER: &[Migration] = &[
 /// `beeper_media_files` was `(rel_path, blake3, size_bytes)`; it becomes
 /// the edge shape every blob store's keys are filled from, keyed by the
 /// same path, its server the owning column. The size is the blob
-/// store's to know.
+/// store's to know. A store that never copied a file, or one rung 1 just
+/// emptied, has no such table yet, and the open creates it.
 async fn media_files_become_edges(conn: &mut SqliteConnection) -> Result<()> {
+    let held: bool = sql!(
+        "beeper.migrate_media_files_exists",
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master
+                         WHERE type = 'table' AND name = 'beeper_media_files')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await
+    .context("look for beeper_media_files")?;
+    if !held {
+        return Ok(());
+    }
     sql!(
         "beeper.migrate_media_files_aside",
         "ALTER TABLE beeper_media_files RENAME TO beeper_media_files_v1"
