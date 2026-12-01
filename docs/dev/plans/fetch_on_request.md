@@ -20,7 +20,12 @@ gone. Beeper, Garmin, WhatsApp and contacts keep their bytes outside a
 `CasEdgeRow` table, and Takeout's Chat and Gemini edges key a file by a
 name that repeats across chat groups, so those have no keys yet; they
 come with phase B. A chat render still loads its bundle, for sizes and
-for the "blob store lost it" problem.*
+for the "blob store lost it" problem. Phase C's email half is built
+(#2180): an email names each remote image by its key on
+`email_remote_media`, the page holds back a key on a `*_remote_media`
+edge until it is held, and **Load** opens a sync of the source's
+ingest; Notion's, Slack's, GitHub's and Claude Code's remote images
+still go through the proxy.*
 
 ## The problem
 
