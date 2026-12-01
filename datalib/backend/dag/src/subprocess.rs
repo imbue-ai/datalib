@@ -779,7 +779,7 @@ mod tests {
     use super::*;
     use crate::graph::Graph;
     use crate::run_state::RunState;
-    use crate::scheduler::{Runner, StepStatus};
+    use crate::scheduler::Runner;
     use crate::step::{StepRun, StepSpec};
     use datalib_config::Verb;
 
