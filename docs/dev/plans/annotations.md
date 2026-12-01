@@ -72,7 +72,9 @@ The line between the two apps:
 
 - **The contacts app keeps what a contact is made of**: its name, note,
   fields and photo, the handles linked to it, its merges, and the links
-  a person turned down (`not_linked`).
+  a person turned down (`not_linked`). It also keeps `me`, which
+  contacts are the person whose library it is: that means something
+  only of a contact, and `from:me` reads it there.
 - **Everything said about a contact or a handle that is not part of it
   is an annotation**, in the Annotations app.
 
@@ -88,8 +90,6 @@ By that line:
    name, so a person may rename it. *Unfiled*'s *Hide this sender* files
    the handle out of it (§"Saying no"), and *Unfiled* reads it to hide
    the sender.
-3. **`me`** ("this contact is me", which `from:me` reads) is said about
-   a contact too. It could be a label with the role `me`; Question 2.
 
 What changes for the contacts app:
 
@@ -175,7 +175,7 @@ Two tables in the Annotations store:
 
 One table of annotations, not one per kind, so "everything said about
 this" is one query and the review of an agent's suggestions is one
-flow (Question 3). An index on `target` answers that query; one on
+flow (Question 2). An index on `target` answers that query; one on
 `label_uuid` lists a label. One filing per thing per label, one rating
 and one pick per thing; comments as many as are written.
 
@@ -183,7 +183,7 @@ A target is named as `datalib_uri::Name` writes it. A contact merged
 since is read as the one it was merged into. A target that is gone (a
 contact deleted, a document gone upstream) keeps its annotations,
 drawn with the target gone, as a link of *Home* is, and a person may
-remove them (Question 5).
+remove them (Question 4).
 
 The store is new, so its ladder starts at its first shape; it gets a
 `StoreKind` and a row in `docs/dev/app_stores.md`.
@@ -195,7 +195,7 @@ The store is new, so its ladder starts at its first shape; it gets a
   name as `label:` matches today. A person types one word for one idea,
   whoever made the label.
 - **`rating:` finds a person's stars too**, with the comparisons it
-  takes today (`rating:>=4`). A pick gets a key of its own (Question 4).
+  takes today (`rating:>=4`). A pick gets a key of its own (Question 3).
 - **What an annotation finds is the rows of what it names**: a
   document's row, everything under a place (the Library plan's step 7
   range), every row with a contact or one of its handles.
@@ -293,16 +293,12 @@ Each is one PR, useful alone.
    `docs/user/searching.md`). Recommended: they do, as our search
    already does and as a folder's scope will; side-by-side grouping is
    what a folder of *Home* is for.
-2. **Does `me` move too**, as a label with the role `me`? By the line
-   in §"Contacts and annotations" it is an annotation. Recommended:
-   yes, in its own PR after step 2, since `from:me` reads it and
-   touches the search.
-3. **One table of annotations, or one per kind?** Recommended: one
+2. **One table of annotations, or one per kind?** Recommended: one
    (§"What is stored").
-4. **What is a pick's search key?** Lightroom calls it a pick; a person
+3. **What is a pick's search key?** Lightroom calls it a pick; a person
    says thumbs up. Recommended: `pick:up` and `pick:down`, and `pick:`
    finds a Lightroom photo's flag too, as `rating:` finds its stars.
-5. **What happens to an annotation whose target is gone?**
+4. **What happens to an annotation whose target is gone?**
    Recommended: it stays, drawn with its target gone, and the
    Annotations pane lists such ones so a person can remove them; an
    annotation is the person's, and nothing upstream does should delete
