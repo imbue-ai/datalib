@@ -440,7 +440,7 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
         .uuid;
         let picard = contact_docs
             .iter()
-            .find(|d| d.markdown_uuid == picard_uuid)
+            .find(|d| d.document_uuid == picard_uuid)
             .expect("Picard rendered under his URL-derived uuid");
         let row = &picard.rows[0];
         assert_eq!(row.kind, "Contact");

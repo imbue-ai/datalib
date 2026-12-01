@@ -42,7 +42,8 @@ use super::parse::{DocRenderUnit, ParsedBeeper};
 /// v9: chats on an account no bridge here reads get a `problems` row.
 /// v10: a room is one document, under the room's own uuid; a reply is a
 ///      reply edge to the message it answers.
-pub const RENDER_VERSION: u32 = 10;
+/// v11: an attachment is linked by its key, its path under `media/`.
+pub const RENDER_VERSION: u32 = 11;
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {

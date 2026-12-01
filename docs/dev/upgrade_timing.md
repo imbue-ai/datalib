@@ -143,9 +143,14 @@ start, end and peak RSS) and from the lines each step logs to `log`.
 - **Total** runs from the prepare pass opening to the upgrade's request
   closing (`run`: to when the loop went quiet).
 - **Upgrade screen up** runs from the pass opening to the upgrade's
-  request closing: as long as the app stands its upgrade screen in front
-  of the library.
-- **Prepare pass**: the `prepare` job's open to close, and for each step
+  end: the later of the `prepare` job's close and its request's, as long
+  as the app's upgrade pill is up and what it shows may be incomplete
+  (earlier builds put a screen in front of the library for it). A build
+  that keeps the job open until its re-runs are done closes the job
+  last; an earlier one closed it with the pass.
+- **Prepare pass**: from the `prepare` job's open to the upgrade's
+  request opening, which the loop does as the pass ends (to the job's
+  close when nothing needed a re-run), and for each step
   in `job_steps`, its `--prepare` process. A step's first process after
   the pass opened is its `--prepare`, because no run of a step starts
   before its `--prepare` has exited. "Needs a re-run" is the step's

@@ -51,8 +51,8 @@ pub mod search_terms {
     include!("search_terms.rs");
 }
 
-pub mod markdowns {
-    include!("markdowns.rs");
+pub mod documents {
+    include!("documents.rs");
 }
 
 /// The `problems` table is a leaf crate of its own so the ingest side
@@ -112,8 +112,8 @@ mod tests {
         assert_eq!(super::edges::DDL.len(), 1);
         let (_, cols) = super::edges::COLUMNS[0];
         assert!(cols.contains(&"edge_uuid"));
-        assert!(cols.contains(&"src_markdown_uuid"));
-        assert!(cols.contains(&"dst_markdown_uuid"));
+        assert!(cols.contains(&"src_document_uuid"));
+        assert!(cols.contains(&"dst_document_uuid"));
     }
 
     #[test]
@@ -132,35 +132,24 @@ mod tests {
         }
     }
 
-    /// The `markdowns` DDL this struct derives is the one `unified_grid_and_search_index`
-    /// creates, so this spells it out in full: a change to the struct
-    /// that nobody meant to make to the table shows up here. Three
-    /// drifts had already opened up while nothing read the struct — it
-    /// was missing `upstream_cursor`, it
-    /// declared `title` as `VARCHAR(512)` where the table had `TEXT`,
-    /// and it made `renderer_version` NOT NULL where
-    /// the table allows NULL, the last of which fails a write rather
-    /// than merely reading wrong. Update the expectation when the
-    /// change is deliberate; a re-index is the cost.
+    /// The `documents` DDL this struct derives is the one both the render
+    /// store and the grid index create, so this spells it out in full: a
+    /// change to the struct that nobody meant to make to the table shows
+    /// up here. Update the expectation when the change is deliberate; a
+    /// re-render and a re-index are the cost.
     #[test]
-    fn markdowns_ddl_is_exactly_this() {
-        const EXPECTED: &str = r#"CREATE TABLE IF NOT EXISTS markdowns (
-    markdown_uuid VARCHAR(96) NOT NULL,
+    fn documents_ddl_is_exactly_this() {
+        const EXPECTED: &str = r#"CREATE TABLE IF NOT EXISTS documents (
+    document_uuid VARCHAR(96) NOT NULL,
     source_id VARCHAR(64) NOT NULL,
-    provider VARCHAR(32) NOT NULL,
-    kind VARCHAR(32) NOT NULL,
-    title TEXT,
-    created_at VARCHAR(40),
-    modified_at VARCHAR(40),
-    item_count BIGINT,
     upstream_cursor VARCHAR(64),
     renderer_version VARCHAR(32),
     render_unit_key VARCHAR(256),
-    content_hash VARCHAR(64),
+    text_hash_blake3 VARCHAR(64),
     front TEXT,
-    PRIMARY KEY (markdown_uuid)
+    PRIMARY KEY (document_uuid)
 )"#;
-        let derived = super::markdowns::DDL[0].1;
+        let derived = super::documents::DDL[0].1;
         let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         assert_eq!(
             norm(derived),
@@ -169,29 +158,31 @@ mod tests {
         );
     }
 
-    /// Nothing on `markdowns` may be a per-run stamp: a re-render of an
+    /// Nothing on `documents` may be a per-run stamp: a re-render of an
     /// unchanged document must write an identical row, or doltlite sees
-    /// a change and every consumer re-reads it. `rendered_at_utc` was
-    /// exactly that, and `source_fingerprint` a second answer to a
-    /// question doltlite already answers.
+    /// a change and every consumer re-reads it. Nor may it copy what the
+    /// document's own grid row says, which it did on every document
+    /// until the six columns below went.
     #[test]
-    fn markdowns_carries_no_per_run_stamp() {
-        let (_, cols) = super::markdowns::COLUMNS[0];
-        for gone in ["rendered_at_utc", "tz_offset", "source_fingerprint"] {
+    fn documents_carries_no_stamp_and_no_copy_of_its_row() {
+        let (_, cols) = super::documents::COLUMNS[0];
+        for gone in [
+            "rendered_at_utc",
+            "tz_offset",
+            "source_fingerprint",
+            "provider",
+            "kind",
+            "title",
+            "created_at",
+            "modified_at",
+            "item_count",
+        ] {
             assert!(
                 !cols.contains(&gone),
-                "{gone} is back on markdowns: {cols:?}"
+                "{gone} is back on documents: {cols:?}"
             );
         }
         assert!(cols.contains(&"upstream_cursor"), "{cols:?}");
         assert!(cols.contains(&"render_unit_key"), "{cols:?}");
-    }
-
-    #[test]
-    fn markdowns_table_present() {
-        assert_eq!(super::markdowns::TABLES.len(), 1);
-        assert_eq!(super::markdowns::DDL.len(), 1);
-        let (_, cols) = super::markdowns::COLUMNS[0];
-        assert!(cols.contains(&"markdown_uuid"));
     }
 }

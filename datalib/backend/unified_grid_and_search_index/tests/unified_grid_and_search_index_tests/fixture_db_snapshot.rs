@@ -36,7 +36,7 @@ fn stable_source_url(url: &str) -> String {
 
 /// What a row says beside the text it stands for: a document's text is the
 /// render preview's to show, and the terms have a snapshot of their own
-/// (`fixture_terms_snapshot`). A row's text is in its `content_hash`.
+/// (`fixture_terms_snapshot`). A row's text is in its `body_hash_blake3`.
 const NOT_SHOWN: &[&str] = &["preview", "front", "supplied_terms"];
 
 /// `row` as the snapshot has it. A field that is not there is null; one
@@ -48,7 +48,9 @@ fn shown(row: &Map<String, Value>) -> Value {
     let cells = cells.map(|(k, v)| {
         let v = match (k.as_str(), v.as_str()) {
             ("source_url", Some(url)) => json!(stable_source_url(url)),
-            ("content_hash", Some(hash)) => json!(hash.get(..16).unwrap_or(hash)),
+            ("body_hash_blake3" | "text_hash_blake3", Some(hash)) => {
+                json!(hash.get(..16).unwrap_or(hash))
+            }
             _ => v.clone(),
         };
         (k.clone(), v)
@@ -63,7 +65,7 @@ fn shown(row: &Map<String, Value>) -> Value {
 async fn snapshot_grid_rows_and_documents() {
     let path = fixture_db_path().canonicalize().expect("the fixture index");
     let dump = dump(&path, |t| match t {
-        "grid_rows" | "markdowns" => Keep::Rows,
+        "grid_rows" | "documents" => Keep::Rows,
         _ => Keep::Nothing,
     })
     .await;
@@ -76,7 +78,7 @@ async fn snapshot_grid_rows_and_documents() {
     };
     let snapshot = json!({
         "grid_rows": rows("grid_rows").map(shown).collect::<Vec<_>>(),
-        "markdowns": rows("markdowns").map(shown).collect::<Vec<_>>(),
+        "documents": rows("documents").map(shown).collect::<Vec<_>>(),
     });
     insta::assert_snapshot!("fixture_backend_index", store_as_jsonl(&snapshot));
 }

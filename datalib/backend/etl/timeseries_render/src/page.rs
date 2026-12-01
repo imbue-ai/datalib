@@ -102,7 +102,7 @@ pub struct RenderSummary {
 }
 
 impl PageProfile {
-    /// The page's `markdown_uuid`. There is exactly one page per source
+    /// The page's `document_uuid`. There is exactly one page per source
     /// and nothing upstream behind it, so its key is the source id. No
     /// stamp: the page's `created_at` is its earliest value, not the
     /// page's own.
@@ -247,8 +247,8 @@ pub fn write_page(
     let rows = build_rows(&mut problems);
 
     on_doc_complete(RenderedMarkdown {
-        content_hash: None,
-        markdown_uuid: m_uuid.to_string(),
+        text_hash_blake3: None,
+        document_uuid: m_uuid.to_string(),
         source_id: source_id.to_string(),
         // Not the raw HEAD: it moves on every ingest, and a row whose
         // content did not change may carry nothing per-run.
@@ -346,7 +346,7 @@ fn render_markdown(
     let title = profile.page_title(source_id);
 
     let front = Front::new()
-        .plain("markdown_uuid", m_uuid)
+        .plain("document_uuid", m_uuid)
         .plain("source_id", source_id)
         .plain("provider", profile.tag)
         .name("title", &title)
@@ -358,7 +358,7 @@ fn render_markdown(
         &Title {
             suffix: None,
             text: &title,
-            markdown_uuid: Some(m_uuid),
+            document_uuid: Some(m_uuid),
             source_url: None,
         }
         .render(),
@@ -581,9 +581,8 @@ fn build_grid_rows(
         .modified_at(latest_ts_ms(page.series).and_then(iso))
         .conversation_name(Some(title.clone()))
         .conversation_uuid(m_uuid.to_string())
-        .entire_chat(format!("/chat/{m_uuid}"))
         .body(doc_text)
-        .markdown_uuid(Some(m_uuid.to_string()))
+        .document_uuid(Some(m_uuid.to_string()))
         .upstream_id(Some(source_id.to_string()))
         .upstream_entity_kind(Some(KIND_PAGE.to_string()))
         .build_or_record(source_id, m_uuid, version, problems)
@@ -617,11 +616,10 @@ fn build_grid_rows(
                 .conversation_name(Some(title.clone()))
                 .conversation_uuid(m_uuid.to_string())
                 .message_index(Some(idx as i64))
-                .entire_chat(format!("/chat/{m_uuid}"))
                 .body(text)
                 .upstream_id(Some(dev.key.clone()))
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))
-                .markdown_uuid(Some(m_uuid.to_string()))
+                .document_uuid(Some(m_uuid.to_string()))
                 .lineage(&in_page)
                 .build_or_record(source_id, m_uuid, version, problems),
         );

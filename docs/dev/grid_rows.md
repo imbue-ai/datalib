@@ -62,7 +62,7 @@ The `unified_grid_and_search_index` step (`build_grid_index` in
 `datalib/backend/etl/render/src/grid_index.rs`) copies the rows of
 those stores into the grid index. It asks each store for the `dolt_diff` between the
 commit the index last consumed (`source_cursors`) and the store's HEAD,
-applies each changed document's rows, and copies its `markdowns` row
+applies each changed document's rows, and copies its `documents` row
 across. It reads and writes them a page of 500 documents at a time
 (`LOAD_PAGE`), each table's rows in a few multi-row statements
 (`grid_index::apply_page`), so a source read whole costs memory for one
@@ -100,7 +100,7 @@ Free text never reaches `grid_rows`' SQL: the applet works out what the
 query's filters keep first, as `grid_rows` row ids read from the
 indexes alone (`db::matching_sql`), ranks the words among those in the
 search index, by their words and by their meaning, maps the hits to rows
-by their document's id (`markdown_uuid`), and shows each hit's own
+by their document's id (`document_uuid`), and shows each hit's own
 matched lines as its Contents cell. Before the first sync builds the
 search index, a search still answers its filters, a pasted id or
 address among them, finds no words, and says `search_index_missing`,
@@ -199,16 +199,15 @@ stamp, and the account each provider names are in
 `datalib_schema::kinds::Kind` constant, defined once by the crate that
 writes it: a source's own in its render crate's `kinds.rs`, a kind
 several sources write in the crate they share (AGENTS.md §"Name a closed
-set of strings"). The node of the same thing takes the same constant, and
-a document's `markdowns.kind` is its row's. A label is reworded in its
+set of strings"). The node of the same thing takes the same constant. A label is reworded in its
 one place, but a `kind:` search a person saved under the old label then
 finds nothing, so a rewording is a change to say so in. `source_label` is the plain product name ("Claude", "Slack").
 
 ### `is_document`
 
 True on exactly one row per rendered document — the row
-whose `uuid` is the document's `markdown_uuid` — and false on every
-row inside it. Every row a document carries has a `markdown_uuid`, so
+whose `uuid` is the document's `document_uuid` — and false on every
+row inside it. Every row a document carries has a `document_uuid`, so
 this is not "has a document"; it is "opening this row opens a whole
 document rather than a place in one". A container's own row, below, has
 none and is not a document. Each renderer says so through
@@ -267,8 +266,7 @@ shows by default (a calendar's Browse shows Created instead).
 - A record with no stamp of its own (a vCard has no creation event)
   leaves `created_at` null.
 
-`markdowns.created_at` / `modified_at` are copies of the document
-row's, taken by the render store when it writes the document.
+A document's times are its document row's; nothing else keeps a copy.
 
 ### `account`, `org_uuid`, `org_name`
 
@@ -329,10 +327,12 @@ under its **owner** in `owner_uuid`:
 2. **A node a render emits on its own owns itself**
    (`RenderCtx::emit_containers`, `emit_node`): a folder, a label, an
    account, a Notion database. Its owner record is its `rendered_nodes`
-   row, as a document's is its `markdowns` row: which source and render
-   unit made it, under which version, and the provider and label its grid
-   row takes. Its render unit removes it by not emitting it again, as a
-   thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
+   row, as a document's is its `documents` row: which source and render
+   unit made it, under which version; and the provider and label its grid
+   row takes, which a document takes from its own row. Only the render
+   store keeps it: the index writes the node's grid row from it when it
+   applies the node, and keeps nothing else of it. Its render unit removes
+   it by not emitting it again, as a thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
 3. **A document carries no copy of a container above it.** A container
    is emitted on its own, as above, or is a document of its own (a
    Notion page, a Todoist project, a Claude project, a contact group's
@@ -398,13 +398,14 @@ account, a folder, a project, a calendar, an address book) are written
 by the `unified_grid_and_search_index` step from `data_nodes`, one row per
 container: its `kind`, its name as `conversation_name`, its place in the
 tree and its upstream id, and no author, time or text
-(`etl/render/src/grid_index/nodes.rs`). Its `provider` and
-`source_label` are its `rendered_nodes` row's when it owns itself, else
-its owner's document row's. Such a row has no `markdown_uuid`,
+(`etl/render/src/grid_index/nodes.rs`). A node that owns itself gets its
+row when the index applies it, with the `provider` and `source_label`
+its render store's `rendered_nodes` row gives; a node a document holds
+gets its owner's document row's. Such a row has no `document_uuid`,
 because it is no document's: it is kept while its node is, and deleted
 with it. So a container's uuid opens a row like any other.
 
-### `conversation_uuid`, `preview`, `content_hash`
+### `conversation_uuid`, `preview`, `body_hash_blake3`
 
 `conversation_uuid` is the conversation's id on every row in it, the
 conversation's own row included. A sub-agent's transcript is a
@@ -415,8 +416,9 @@ A producer hands the builder the row's whole text (`.body(…)`), and the
 builder keeps two things from it: `preview`, the first 240 characters
 of it as plain text on one line (`PREVIEW_CHARS`), which is the grid's
 Contents cell; and
-`content_hash`, blake3 of the whole body, so a change past the preview
-still changes the row. The body itself is not stored — the rendered
+`body_hash_blake3`, blake3 of the whole body, so a change past the
+preview still changes the row. (A document's own text, its sections end
+to end, has a hash of its own: `documents.text_hash_blake3`.) The body itself is not stored — the rendered
 markdown holds it, and the search index of that markdown is how free
 text finds it.
 
@@ -444,11 +446,11 @@ under the group whose render store holds its document. A document that names no 
 (`RenderedMarkdown::source_id` empty) is refused, and its render fails
 rather than filing rows under nothing. The `source:` filter compares it.
 
-A row names its document by `markdown_uuid`. The document's markdown is
+A row names its document by `document_uuid`. The document's markdown is
 kept in its source's render store under that id, and nowhere else; the
 store refuses a document holding a row of another document (`misfiled`
 in `grid_index.rs`). A search hit names its document by that id and
-finds the document's rows through `grid_rows_by_markdown`.
+finds the document's rows through `grid_rows_by_document`.
 
 ### `byte_size`, `item_count`
 
@@ -481,8 +483,7 @@ rows carry no count.
 
 **Every document row carries an `item_count`**; the render store
 refuses one that does not. It is what the Manage screen's Items column
-sums, through `markdowns.item_count` — a copy, like the document's
-stamps — so a new renderer has to decide what its documents count.
+sums, read from each document row, so a new renderer has to decide what its documents count.
 
 Bytes on disk and a byte length of content are different measurements,
 and one kind never mixes them: a producer that can only compute a

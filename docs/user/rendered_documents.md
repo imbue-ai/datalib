@@ -15,8 +15,8 @@ The `unified_grid_and_search_index` applet serves the documents, and
 [the applets](applets.md) says how to call one:
 
 - `GET /applet/unified_grid_and_search_index/search?q=…` finds them. Each row
-  names its document by `markdown_uuid`.
-- `GET /applet/unified_grid_and_search_index/chat/{markdown_uuid}` answers one,
+  names its document by `document_uuid`.
+- `GET /applet/unified_grid_and_search_index/chat/{document_uuid}` answers one,
   as JSON. `body` is the markdown, without its front matter; beside it
   are what the index knows of the document (`name`, `created_at`,
   `source_url`, `problems`, its links to other documents). Add
@@ -205,14 +205,16 @@ rather than a made-up one.
 ## Attachments and images
 
 An attachment, an inline image or a photo is linked at an address on
-Datalib's own server. A chat attachment is linked by its key, which
-names the file the way its source does, whether or not the mirror holds
-it yet:
+Datalib's own server. A chat attachment, an email's attachment or
+image, a Notion upload and an image in a Claude Code or Codex session
+are linked by their key, which names the file the way its source does,
+whether or not the mirror holds it yet:
 
 ```markdown
 📎 [warp_core.pdf](/data/slack/ingest/ref/slack_attachments/F0123) — 52.0 MiB
-[briefing.pdf](/data/gmail/ingest/blob/<blake3>/part/<blake3>)
-![](/data/notion/ingest/blob/<blake3>)
+![](/data/gmail/ingest/ref/email_remote_media/https%3A%2F%2Frisa.tourism%2Flagoon.jpg)
+[briefing.pdf](/data/gmail/ingest/ref/email_blobs/<blob id>/part/<blake3>)
+![shot](/data/notion/ingest/ref/notion_attachments/https%3A%2F%2Fprod-files-secure…%2Fshot.png)
 ```
 
 `/data/<group>/<function>/ref/<edge table>/<ref>` is a key: the table
@@ -221,11 +223,13 @@ the file, percent-encoded into one segment. It answers the file's bytes
 once the download holds them and 404 until then, so the document never
 changes when a file arrives; ask again rather than caching a 404. `POST
 /api/data/held` with `{"addresses": [...]}` answers `{"held": [...]}`,
-the ones of those addresses that hold bytes now.
+the ones of those addresses that hold bytes now. `…/part/<hash>` after
+an email's key is one part of the email kept whole: the part whose
+decoded bytes hash to `<hash>`.
 
 `/data/<group>/<function>/blob/<hash>` is a file the source's download
-kept, by the hash of its bytes; `…/part/<hash>` is one part of an email
-kept whole. All three are paths on `datalib-http`'s origin, behind the same
+kept, by the hash of its bytes, as the sources not yet on keys link
+theirs; `…/part/<hash>` after it is one part of an email kept whole. All three are paths on `datalib-http`'s origin, behind the same
 API token as the applets (`Authorization: Bearer …`). The answer never
 changes, so cache it for good. The server sends a type outside its
 short list of safe ones as `application/octet-stream`, sends every file
@@ -240,9 +244,17 @@ a key that is not held the same way, and its right-click menu offers to
 fetch the file: the source's next download fetches it despite its size
 limit, where the source fetches one file on request (Slack, Discord).
 
+A key whose table's name ends in `_remote_media` is a third party's
+image, and its ref is the URL its sender wrote. The download fetches it
+only after a person lets it load (one image, a host, a document or the
+whole source), since loading it tells its host who read the document.
+Datalib's viewer holds such an image back, naming its host, until its
+key is held; a reader of the raw document can take the URL from the
+ref, at the same cost.
+
 Any other link in a body is what the source wrote, and points wherever
-its sender pointed it. Datalib's viewer loads no remote image until its
-reader asks.
+its sender pointed it. Datalib's viewer loads no other remote image
+until its reader asks.
 
 ## Other links Datalib writes
 

@@ -1,8 +1,8 @@
 // What a launch on an upgraded root shows (dag/README.md §"Upgrading a root"):
-// the upgrade screen in front of the library while every step's command
-// runs with `--prepare` appended and while the steps it found in another
-// shape re-run, which the server starts by itself; then the library, with
-// the pill for a source the pass could not update. The server's side —
+// the library, open throughout, and the upgrade pill saying how far it has
+// got while every step's command runs with `--prepare` appended and while
+// the steps it found in another shape re-run, which the server starts by
+// itself; then the pill for a source the pass could not update. The server's side —
 // which steps it runs `--prepare` on, the pass before any sync, the
 // re-runs it opens — is the Rust tests'; here
 // `/api/config`'s `upgrade` is set to each state in turn.
@@ -10,6 +10,7 @@
 import { test, expect, type Page } from "@playwright/test";
 
 type Upgrade = {
+  upgrading: boolean;
   migrating: boolean;
   settled: boolean;
   steps: { step: string; state: string; error: string | null }[];
@@ -34,6 +35,7 @@ async function launchWith(page: Page, upgrade: Upgrade) {
 }
 
 const MIGRATING: Upgrade = {
+  upgrading: true,
   migrating: true,
   settled: false,
   steps: [
@@ -47,46 +49,44 @@ const MIGRATING: Upgrade = {
   request: null,
 };
 
-const MIGRATED: Upgrade = {
+const RERUNNING: Upgrade = {
+  upgrading: true,
   migrating: false,
   settled: true,
-  steps: [
-    { step: "enterprise-mail/ingest", state: "done", error: null },
-    {
-      step: "holodeck-slack/ingest",
-      state: "failed",
-      error: "messages.body was renamed and no rung carries it",
-    },
-  ],
+  steps: [{ step: "enterprise-mail/ingest", state: "done", error: null }],
   rerender: [
     "enterprise-mail/render_markdown",
     "ten-forward/render_markdown",
     "unified_grid_and_search_index/unified_grid_and_search_index",
   ],
-  request: null,
+  request: "up",
 };
 
-test("the pass puts the upgrade screen in front of the library, saying how each source is going", async ({
+const searchbox = (page: Page) => page.getByRole("searchbox", { name: "Search your data" });
+
+test("the pass leaves the library open, and the pill says how each source is going", async ({
   page,
 }) => {
   await launchWith(page, MIGRATING);
-  const screen = page.getByTestId("upgrading");
-  await expect(
-    screen.getByRole("heading", { name: "Updating your library for this version" }),
-  ).toBeVisible();
-  // Nothing reads a store in another shape, so there is nothing to search yet.
-  await expect(page.getByRole("searchbox", { name: "Search your data" })).toHaveCount(0);
+  await expect(searchbox(page)).toBeVisible();
+  // Every launch runs a pass; the warning waits for it to find a re-run.
+  await expect(page.getByTestId("upgrade-strip")).toHaveCount(0);
+  await page.getByRole("button", { name: "Updating data · 1 of 3" }).click();
+  const menu = page.getByRole("dialog", { name: "Updating data · 1 of 3" });
+  await expect(menu).toContainText("may be incomplete");
   // One row per source, however many steps it has; a source is done
   // when every step of it is.
-  const rows = screen.locator(".rows li");
+  const rows = menu.locator(".pass-list li");
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText("enterprise-mail");
   await expect(rows.nth(0)).toContainText("Done");
   await expect(rows.nth(1)).toContainText("Updating");
   await expect(rows.nth(2)).toContainText("Waiting");
+  // A running upgrade's pill offers nothing to dismiss.
+  await expect(menu.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
 });
 
-test("after the pass, the screen waits on the re-runs the server started, asking nothing", async ({
+test("after the pass, the pill follows the re-runs the server started, asking nothing", async ({
   page,
 }) => {
   let posted = 0;
@@ -94,30 +94,41 @@ test("after the pass, the screen waits on the re-runs the server started, asking
     if (route.request().method() === "POST") posted += 1;
     await route.fallback();
   });
-  await launchWith(page, MIGRATED);
-  const screen = page.getByTestId("upgrading");
-  await expect(screen.locator(".rows li")).toHaveText([
+  // Without the Sources card's rows, the pill names each source of the
+  // re-run; the rows' progress is `pass_pill.test.ts`'s.
+  await page.route("**/api/manage/rows", (route) => route.abort());
+  await launchWith(page, RERUNNING);
+  await expect(searchbox(page)).toBeVisible();
+  await expect(page.getByTestId("upgrade-strip")).toHaveText(
+    /results in the app may be incomplete or broken/,
+  );
+  const label = "Updating · re-running 3 sources";
+  await page.getByRole("button", { name: label }).click();
+  const menu = page.getByRole("dialog", { name: label });
+  await expect(menu.locator(".pass-list li")).toHaveText([
     /enterprise-mail.*Re-running/,
     /ten-forward.*Re-running/,
     /Search index.*Re-running/,
   ]);
-  await expect(screen).toContainText("Nothing is downloaded");
+  await expect(menu).toContainText("search may be incomplete");
+  await expect(menu).toContainText("Nothing is downloaded");
   expect(posted).toBe(0);
 });
 
-test("Open Sources lifts the screen for a source whose re-run is stuck", async ({ page }) => {
-  await launchWith(page, MIGRATED);
-  await page.getByTestId("upgrading").getByRole("button", { name: "Open Sources" }).click();
-  await expect(page.getByTestId("upgrading")).toHaveCount(0);
-  await expect(page.getByRole("searchbox", { name: "Search your data" })).toBeVisible();
-  // The source the pass could not update is the pill's to report.
-  await expect(page.getByRole("button", { name: "1 source could not be updated" })).toBeVisible();
+test("a re-run left owed is offered again, with Sources", async ({ page }) => {
+  await launchWith(page, { ...RERUNNING, request: null });
+  await expect(page.getByTestId("upgrade-strip")).toBeVisible();
+  await page.getByRole("button", { name: "3 sources to re-run" }).click();
+  const menu = page.getByRole("dialog", { name: "3 sources to re-run" });
+  await expect(menu.getByRole("button", { name: "Re-run now" })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "Open Sources" })).toBeVisible();
 });
 
 test("a step the pass could not ask turns the pill red, not a dialog, until dismissed", async ({
   page,
 }) => {
   await launchWith(page, {
+    upgrading: false,
     migrating: false,
     settled: true,
     steps: [
@@ -127,8 +138,8 @@ test("a step the pass could not ask turns the pill red, not a dialog, until dism
     rerender: [],
     request: null,
   });
-  await expect(page.getByRole("searchbox", { name: "Search your data" })).toBeVisible();
-  await expect(page.getByTestId("upgrading")).toHaveCount(0);
+  await expect(searchbox(page)).toBeVisible();
+  await expect(page.getByTestId("upgrade-strip")).toHaveCount(0);
 
   const pill = page.getByRole("button", { name: "1 source could not be updated" });
   await pill.click();

@@ -701,6 +701,11 @@ code.hljs {
   padding: 0.1rem 0.45rem;
   opacity: 0.8;
 }
+/* Let load, and waiting for the source's download to fetch it. */
+.chat-body .remote-media--waiting {
+  border-style: dotted;
+  cursor: progress;
+}
 /* A file the source knows of but does not hold. One named by its key
    (`data-key`) offers to fetch it on a right-click. */
 .chat-body .file-missing {

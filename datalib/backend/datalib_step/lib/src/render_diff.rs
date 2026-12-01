@@ -318,8 +318,8 @@ pub fn render_diff_source(
             // own row keeps its uuid. `upstream_id` is the backpointer to
             // the real thing, which is what a person copying it wants.
             let doc = RenderedMarkdown {
-                content_hash: None,
-                markdown_uuid: uuid.to_string(),
+                text_hash_blake3: None,
+                document_uuid: uuid.to_string(),
                 source_id: name.clone(),
                 upstream_cursor: base.md.upstream_cursor.clone(),
                 render_unit_key: base.md.render_unit_key.clone(),
@@ -337,8 +337,8 @@ pub fn render_diff_source(
             };
             store
                 .put_document(&doc)
-                .with_context(|| format!("store diff document {}", doc.markdown_uuid))?;
-            emitted.insert(doc.markdown_uuid.clone());
+                .with_context(|| format!("store diff document {}", doc.document_uuid))?;
+            emitted.insert(doc.document_uuid.clone());
             docs += 1;
             progress.metric("documents_rendered_total", &[], docs as i64);
         }
@@ -469,7 +469,7 @@ fn collect(
             return Ok(());
         };
         if side.capped
-            || (side.docs.len() >= max_documents && !side.docs.contains_key(&md.markdown_uuid))
+            || (side.docs.len() >= max_documents && !side.docs.contains_key(&md.document_uuid))
         {
             side.capped = true;
             return Err(DiffTooLarge {
@@ -480,7 +480,7 @@ fn collect(
         }
         let sections = md.sections.clone();
         side.docs
-            .insert(md.markdown_uuid.clone(), Collected { md, sections });
+            .insert(md.document_uuid.clone(), Collected { md, sections });
         Ok(())
     };
     // A side that could not build a render unit has no document for it, and
@@ -584,8 +584,8 @@ mod tests {
             async fn run(&self, ctx: &RenderCtx<'_>) -> Result<String> {
                 for i in 0..self.0 {
                     let emitted = ctx.emit_doc(RenderedMarkdown {
-                        content_hash: None,
-                        markdown_uuid: format!("d{i}"),
+                        text_hash_blake3: None,
+                        document_uuid: format!("d{i}"),
                         source_id: "s".into(),
                         upstream_cursor: None,
                         render_unit_key: None,

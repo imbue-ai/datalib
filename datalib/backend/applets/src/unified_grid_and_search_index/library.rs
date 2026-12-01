@@ -364,7 +364,7 @@ pub fn places(level: Vec<Place>) -> Vec<Child> {
                 label: p.label(),
                 kind: Some(p.kind),
                 has_children: p.places_below,
-                doc: p.markdown_uuid,
+                doc: p.document_uuid,
                 ..Default::default()
             };
             (p.sort_key, child)
@@ -661,7 +661,7 @@ async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Opti
                 name: node_name(&n.uuid),
                 label: n.label(),
                 kind: Some(n.kind),
-                doc: n.markdown_uuid,
+                doc: n.document_uuid,
                 has_children: opens,
                 ..Default::default()
             }),
@@ -1185,7 +1185,7 @@ mod tests {
             kind: "Slack Channel".into(),
             name: name.map(str::to_string),
             preview: preview.map(str::to_string),
-            markdown_uuid: None,
+            document_uuid: None,
             places_below: false,
         }
     }

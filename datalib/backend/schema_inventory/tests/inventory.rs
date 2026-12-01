@@ -93,7 +93,7 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
             "every raw store",
             owned(datalib_etl::doltlite_raw::SHARED_DDL),
         ),
-        ("beeper/raw", owned(datalib_etl_beeper::ingest::ALL_DDL)),
+        ("beeper/raw", datalib_etl_beeper::ingest::full_ddl()),
         (
             "chatgpt/raw",
             datalib_etl_chatgpt::ingest::schema_raw::full_ddl(),
@@ -163,10 +163,7 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
             "codex/raw",
             datalib_etl_codex::ingest::schema_raw::full_ddl(),
         ),
-        (
-            "whatsapp/raw",
-            owned(datalib_etl_whatsapp::schema_raw::ALL_DDL),
-        ),
+        ("whatsapp/raw", datalib_etl_whatsapp::schema_raw::full_ddl()),
         (
             "yolink/raw",
             datalib_etl_yolink::ingest::schema_raw::full_ddl(),
@@ -187,7 +184,7 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
             "unified_grid_and_search_index/grid",
             portable(&[
                 datalib_schema::grid_rows::DDL,
-                datalib_schema::markdowns::DDL,
+                datalib_schema::documents::DDL,
                 datalib_schema::edges::DDL,
                 datalib_schema::problems::DDL,
                 datalib_schema::source_cursors::DDL,

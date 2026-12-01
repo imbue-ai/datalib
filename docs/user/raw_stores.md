@@ -1907,13 +1907,17 @@ with a listing of the app's `media/` folder.
 ### `beeper_media_files`
 
 One row per file copied out of the app's `media/` folder. A file the app
-later evicts keeps its row.
+later evicts keeps its row. It is the blob store's edge table for these
+files: a page links a cached file by its key,
+`/data/<group>/ingest/ref/beeper_media_files/<rel_path>`, whether or not
+it is held. Its size is `cas_objects.byte_len`.
 
 | column | what it holds |
 |---|---|
+| `id` | `<server>#<rel_path>` |
+| `server` | the first part of the path, the server or `localhost<bridge>` |
 | `rel_path` | the file's path under `media/`, `<server>/<media id>` |
 | `blake3` | the hash of its bytes, the key of its row in `blobs.sqlite`'s `cas_objects` |
-| `size_bytes` | its size in bytes |
 
 ## CardDAV, Fastmail, Google and `.vcf` contacts (`contacts`)
 
@@ -7176,8 +7180,7 @@ datalib-doltlite -readonly whatsapp/ingest/entities.doltlite_db \
 ```
 
 A row with `blake3` empty is an attachment whose file the backup's
-`Media/` did not hold, or a second file with the same bytes as one
-already registered (see `wa_media_files`).
+`Media/` did not hold.
 
 ### Is the copy complete?
 
@@ -7238,18 +7241,21 @@ whose `wa.db` will not read, leaves the rows as they were.
 
 ### `wa_media_files`
 
-One row per distinct file content found under the backup's `Media/`
-folder, refilled whole on each sync that has `Media/`. Folders whose
-name starts with a dot (WhatsApp's thumbnails and trash) are skipped.
-Two files with identical bytes share one row, under the path of the
-first one registered.
+One row per file found under the backup's `Media/` folder, refilled
+whole on each sync that has `Media/`. Folders whose name starts with a
+dot (WhatsApp's thumbnails and trash) are skipped. Two files with
+identical bytes are two rows over one blob. It is the blob store's edge
+table for these files: a page links a file by its key,
+`/data/<group>/ingest/ref/wa_media_files/<relative_path>`, whether or not
+it is held. Its size and type are `cas_objects.byte_len` and
+`cas_objects.content_type`.
 
 | column | what it holds |
 |---|---|
-| `blake3` | the blake3 hash of the bytes, lowercase hex: the key of the bytes in `blobs.sqlite`'s `cas_objects` |
+| `id` | `<folder>#<relative_path>` |
+| `folder` | the folder the file is in, `Media/WhatsApp Images` and the like |
 | `relative_path` | the file's path under the backup folder, starting `Media/`, exactly as `message_media.file_path` spells it |
-| `size_bytes` | its size in bytes |
-| `mime_type` | the type guessed from the file's extension (`image/jpeg`, `audio/ogg`, …); NULL for an extension not on the short list |
+| `blake3` | the blake3 hash of the bytes, lowercase hex: the key of the bytes in `blobs.sqlite`'s `cas_objects` |
 
 ## YoLink (`yolink`)
 

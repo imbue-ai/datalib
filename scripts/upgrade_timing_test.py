@@ -189,6 +189,20 @@ class ScreenSeconds(unittest.TestCase):
             screen_seconds(stamp, "2369-04-15T09:20:00+00:00", True, T0, at(1500)), 1200
         )
 
+    def test_a_job_kept_open_through_its_reruns_ends_the_screen_when_it_closes(self):
+        """A build whose upgrade is one job closes the job after its
+        request; the screen stands until then."""
+        self.assertEqual(
+            screen_seconds(
+                "2369-04-15T09:25:00+00:00",
+                "2369-04-15T09:20:00+00:00",
+                True,
+                T0,
+                at(1800),
+            ),
+            1500,
+        )
+
     def test_a_pass_that_asked_for_no_rerun_ends_the_screen_when_it_closes(self):
         self.assertEqual(
             screen_seconds("2369-04-15T09:01:00+00:00", None, False, T0, at(900)), 60

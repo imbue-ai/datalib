@@ -164,7 +164,7 @@ async function loadMatches() {
 }
 
 function lit(p: MapPoint): boolean {
-  return matches.value === null || matches.value.has(p.markdown_uuid);
+  return matches.value === null || matches.value.has(p.document_uuid);
 }
 
 let lastFinished: string | null | undefined;
@@ -338,7 +338,7 @@ function draw() {
     g.strokeStyle = color;
     g.stroke();
   };
-  const sel = selected.value ? pts.findIndex((p) => p.markdown_uuid === selected.value) : -1;
+  const sel = selected.value ? pts.findIndex((p) => p.document_uuid === selected.value) : -1;
   if (sel >= 0) ring(sel, css("--datalib-accent", "#2563eb"), 2);
   if (hovered.value >= 0) ring(hovered.value, css("--datalib-fg", "#1a1a1a"), 1.5);
 }
@@ -444,7 +444,7 @@ function hover(x: number, y: number) {
   if (i !== hovered.value) {
     hovered.value = i;
     schedule();
-    if (i >= 0) void loadPreview(points.value[i].markdown_uuid);
+    if (i >= 0) void loadPreview(points.value[i].document_uuid);
   }
   tip.value = i >= 0 ? { x, y } : null;
 }
@@ -462,16 +462,16 @@ function loadPreview(uuid: string) {
       previews.set(uuid, "");
     }
     const at = hovered.value >= 0 ? points.value[hovered.value] : null;
-    if (at?.markdown_uuid === uuid) preview.value = previews.get(uuid) ?? "";
+    if (at?.document_uuid === uuid) preview.value = previews.get(uuid) ?? "";
   }, 150);
 }
 
 function docSource(p: MapPoint): string {
-  return `documentView(${JSON.stringify(p.markdown_uuid)})`;
+  return `documentView(${JSON.stringify(p.document_uuid)})`;
 }
 
 function select(p: MapPoint) {
-  selected.value = p.markdown_uuid;
+  selected.value = p.document_uuid;
   saveState();
   schedule();
 }

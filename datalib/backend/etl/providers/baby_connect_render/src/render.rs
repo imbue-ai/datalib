@@ -194,17 +194,16 @@ pub fn build(
         .channel(Some(kid_name.clone()))
         .conversation_name(Some(title.clone()))
         .conversation_uuid(id.uuid.clone())
-        .entire_chat(format!("/chat/{}", id.uuid))
         .body(title.clone())
         .upstream_id(Some(id.natural_key.clone()))
         .upstream_entity_kind(Some(id.entity_kind.to_string()))
-        .markdown_uuid(Some(id.uuid.clone()))
+        .document_uuid(Some(id.uuid.clone()))
         .lineage(&Lineage::top())
         .build_or_record(source_id, &id.natural_key, RENDER_VERSION, &mut problems);
     rows.splice(0..0, doc_row);
     RenderedMarkdown {
-        content_hash: None,
-        markdown_uuid: id.uuid.clone(),
+        text_hash_blake3: None,
+        document_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         render_unit_key: Some(kid.to_string()),
@@ -226,7 +225,7 @@ fn front(id: &Identity, title: &str, kid: &str) -> Front {
         .name("title", title)
         .plain("provider", Provider::BabyConnect)
         .text("source_label", SOURCE_LABEL)
-        .plain("markdown_uuid", &id.uuid)
+        .plain("document_uuid", &id.uuid)
         .text("kid_id", kid)
 }
 
@@ -236,7 +235,7 @@ fn head(front: &Front, id: &Identity, title: &str, zone: Option<&NamedZone>) -> 
         &Title {
             text: title,
             suffix: None,
-            markdown_uuid: Some(&id.uuid),
+            document_uuid: Some(&id.uuid),
             source_url: None,
         }
         .render(),
@@ -342,11 +341,10 @@ impl Out<'_> {
             .conversation_name(Some(self.title.to_string()))
             .conversation_uuid(self.doc.uuid.clone())
             .message_index(Some(index))
-            .entire_chat(format!("/chat/{}", self.doc.uuid))
             .body(body)
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
-            .markdown_uuid(Some(self.doc.uuid.clone()))
+            .document_uuid(Some(self.doc.uuid.clone()))
             .lineage(&self.in_kid)
             .build_or_record(self.source_id, entry_id, RENDER_VERSION, &mut self.problems);
         self.rows.extend(built);
@@ -445,13 +443,13 @@ mod tests {
             panic!("{:?}", doc.data_nodes)
         };
         assert!(node.is_place && node.read_together, "{node:?}");
-        assert_eq!(node.uuid, doc.markdown_uuid);
+        assert_eq!(node.uuid, doc.document_uuid);
         assert_eq!(doc.render_unit_key.as_deref(), Some("11"));
         assert!(doc
             .rows
             .iter()
             .filter(|r| !r.is_document)
-            .all(|r| r.parent_uuid.as_deref() == Some(doc.markdown_uuid.as_str())));
+            .all(|r| r.parent_uuid.as_deref() == Some(doc.document_uuid.as_str())));
         let nursed = md.find("nursed").unwrap();
         let diary = md.find("grabbed").unwrap();
         assert!(nursed < diary, "{md}");

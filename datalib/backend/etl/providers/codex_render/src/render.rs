@@ -49,7 +49,8 @@ use datalib_sql::sql;
 /// v9: the project is emitted once, not copied into every thread.
 /// v10: an image in a prompt or a tool's output is drawn from the blob
 ///     store.
-pub const RENDER_VERSION: u32 = 10;
+/// v11: an image is linked by its key, held or not.
+pub const RENDER_VERSION: u32 = 11;
 
 /// Who the harness's own rows are by: its notes, a tool's result. A tool's
 /// name is not a person, and `from:` must not find it as one.
@@ -349,7 +350,7 @@ fn build_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: id.uuid,
+            document_uuid: id.uuid,
             // One document per thread, keyed on the thread's own id and
             // kind, so the row's backpointer is the chat's.
             source_ref: None,
@@ -1026,7 +1027,7 @@ mod tree_tests {
         session: &str,
         subagent: &str,
     ) {
-        let doc = |uuid: &str| docs.iter().find(|d| d.markdown_uuid == uuid).unwrap();
+        let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
         let s = |x: &str| x.to_string();
         // Each document carries its own node alone; the project is emitted
         // once, and the session is its own document.

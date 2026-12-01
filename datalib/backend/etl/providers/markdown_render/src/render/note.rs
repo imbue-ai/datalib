@@ -96,7 +96,7 @@ pub fn render_note(
         .name("title", &title)
         .plain("provider", PROVIDER)
         .text("source_label", SOURCE_LABEL)
-        .plain("markdown_uuid", &id.uuid)
+        .plain("document_uuid", &id.uuid)
         .text("source_path", &note.id)
         .text_if("modified_at", note.modified_at.as_deref())
         .text_if("source_url", url.as_deref());
@@ -105,7 +105,7 @@ pub fn render_note(
         &Title {
             text: &title,
             suffix: None,
-            markdown_uuid: Some(&id.uuid),
+            document_uuid: Some(&id.uuid),
             source_url: url.as_deref(),
         }
         .render(),
@@ -137,12 +137,11 @@ pub fn render_note(
         .modified_at(note.modified_at.clone())
         .conversation_name(Some(title.clone()))
         .conversation_uuid(id.uuid.clone())
-        .entire_chat(format!("/chat/{}", id.uuid))
         .body(format!("{title}\n{}", note.text))
         .source_url(url)
         .upstream_id(Some(id.natural_key.clone()))
         .upstream_entity_kind(Some(id.entity_kind.to_string()))
-        .markdown_uuid(Some(id.uuid.clone()))
+        .document_uuid(Some(id.uuid.clone()))
         .build_or_record(source_id, &note.id, RENDER_VERSION, &mut problems);
     let node = DataNodeRow::new(&id.uuid, &id.uuid, source_id, crate::kinds::NOTE)
         .named(Some(title))
@@ -150,8 +149,8 @@ pub fn render_note(
         .read_together();
 
     RenderedMarkdown {
-        content_hash: None,
-        markdown_uuid: id.uuid.clone(),
+        text_hash_blake3: None,
+        document_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         render_unit_key: Some(note.id.clone()),
@@ -229,7 +228,7 @@ mod tests {
         assert_eq!(md.rows.len(), 1);
         let row = &md.rows[0];
         assert!(row.is_document);
-        assert_eq!(row.uuid, md.markdown_uuid);
+        assert_eq!(row.uuid, md.document_uuid);
         assert_eq!(
             row.source_url.as_deref(),
             Some("file:///vault/Bridge/Warp%20core.md")
@@ -244,10 +243,10 @@ mod tests {
         let mut edited = note("log.md", "two");
         edited.modified_at = Some("2370-01-01T00:00:00Z".into());
         let b = render_note("notes", &edited, None);
-        assert_eq!(a.markdown_uuid, b.markdown_uuid);
+        assert_eq!(a.document_uuid, b.document_uuid);
         assert_ne!(
-            a.markdown_uuid,
-            render_note("notes", &note("Log.md", "one"), None).markdown_uuid
+            a.document_uuid,
+            render_note("notes", &note("Log.md", "one"), None).document_uuid
         );
     }
 

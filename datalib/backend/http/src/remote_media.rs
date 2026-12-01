@@ -59,7 +59,7 @@ pub fn status_of(refusal: &Refusal) -> StatusCode {
 // ── The policy: which row lets a URL load ────────────────────────────
 
 /// What the caller is loading for. A `document` row covers its
-/// `markdown_uuid`, a `source` row the source's id.
+/// `document_uuid`, a `source` row the source's id.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Context {
     #[serde(default)]
@@ -263,7 +263,7 @@ fn allow_columns() -> Vec<ColumnSpec> {
              host, or everything from one source.",
         ),
         ColumnSpec::new("key", "Key", ColumnType::Text)
-            .describe("The URL, the document's markdown uuid, the host, or the source's id."),
+            .describe("The URL, the document's document uuid, the host, or the source's id."),
         ColumnSpec::new("created_at_utc", "Allowed", ColumnType::Timestamp),
         ColumnSpec::new("allow_uuid", "Id", ColumnType::Text).hidden(),
     ]

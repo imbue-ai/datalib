@@ -1,5 +1,5 @@
 //! The embedded chunks: for each document a source's `embed` has cut, the
-//! rendering it cut (its content hash), and where each chunk falls with
+//! rendering and drawing it cut (its [`crate::IndexKey`]), and where each chunk falls with
 //! its prompt's hash. In the inference cache's file, beside the vectors
 //! those hashes key, so rebuilding the keyword index cuts nothing again. Its writers are the `embed` steps, one at a time under the
 //! `embedder` lock, and the `unified_grid_and_search_index` step's sweep,
@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use sqlx::sqlite::SqlitePool;
 
 use crate::chunk::Chunk;
-use crate::InferenceCache;
+use crate::{IndexKey, InferenceCache};
 use datalib_sql::{sql, Sql};
 
 /// The tables [`DDL`] makes, which a cache whose chunk shape moved drops.
@@ -21,8 +21,9 @@ pub(crate) const DDL: [&str; 3] = [
     "CREATE TABLE IF NOT EXISTS search_chunked (
         doc_id INTEGER PRIMARY KEY,
         source_id TEXT NOT NULL,
-        markdown_uuid TEXT NOT NULL UNIQUE,
-        content_hash TEXT NOT NULL
+        document_uuid TEXT NOT NULL UNIQUE,
+        text_hash_blake3 TEXT NOT NULL,
+        text_version INTEGER NOT NULL
     )",
     "CREATE INDEX IF NOT EXISTS search_chunked_by_source ON search_chunked (source_id)",
     "CREATE TABLE IF NOT EXISTS search_chunks (
@@ -42,22 +43,22 @@ const BATCH: usize = 5_000;
 
 pub(crate) const OWED_SQL: Sql = sql!(
     "search_index.chunks.list_unembedded_chunks",
-    "SELECT d.markdown_uuid, d.content_hash, \
+    "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
         c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
    FROM search_chunks c JOIN search_chunked d ON d.doc_id = c.doc_id \
   WHERE d.source_id = ?1 \
     AND NOT EXISTS (SELECT 1 FROM vectors v INDEXED BY vectors_keys \
                      WHERE v.model = ?2 AND v.hash = c.hash) \
-  ORDER BY d.markdown_uuid, c.seq"
+  ORDER BY d.document_uuid, c.seq"
 );
 
-/// One document's chunks as an `embed` cut them from the rendering
-/// `content_hash` names.
+/// One document's chunks as an `embed` cut them from the rendering and
+/// drawing `key` names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkedDoc {
     pub source_id: String,
-    pub markdown_uuid: String,
-    pub content_hash: String,
+    pub document_uuid: String,
+    pub key: IndexKey,
     pub chunks: Vec<FiledChunk>,
 }
 
@@ -72,8 +73,8 @@ impl ChunkedDoc {
     pub fn from_prompted(doc: &crate::IndexDoc, prompted: &[crate::chunk::Prompted]) -> ChunkedDoc {
         ChunkedDoc {
             source_id: doc.source_id.clone(),
-            markdown_uuid: doc.markdown_uuid.clone(),
-            content_hash: doc.content_hash.clone(),
+            document_uuid: doc.document_uuid.clone(),
+            key: doc.key.clone(),
             chunks: prompted
                 .iter()
                 .map(|p| FiledChunk {
@@ -86,19 +87,20 @@ impl ChunkedDoc {
 }
 
 impl InferenceCache {
-    /// `markdown_uuid → content_hash` for every document of `source_id`
-    /// that has been cut.
-    pub async fn chunked(&self, source_id: &str) -> Result<BTreeMap<String, String>> {
-        let rows: Vec<(String, String)> = sql!(
+    /// `document_uuid → key` for every document of `source_id` that has
+    /// been cut.
+    pub async fn chunked(&self, source_id: &str) -> Result<BTreeMap<String, IndexKey>> {
+        let rows: Vec<(String, String, u32)> = sql!(
             "search_index.chunks.list_cut_documents_of_source",
-            "SELECT markdown_uuid, content_hash FROM search_chunked WHERE source_id = ?"
+            "SELECT document_uuid, text_hash_blake3, text_version FROM search_chunked \
+              WHERE source_id = ?"
         )
         .query_as()
         .bind(source_id)
         .fetch_all(&self.pool)
         .await
         .context("read the documents cut into chunks")?;
-        Ok(rows.into_iter().collect())
+        Ok(rows.into_iter().map(keyed).collect())
     }
 
     /// Files `docs`, each replacing what was filed for it, in one
@@ -108,16 +110,20 @@ impl InferenceCache {
         for doc in docs {
             let doc_id: i64 = sql!(
                 "search_index.chunks.upsert_cut_document",
-                "INSERT INTO search_chunked (source_id, markdown_uuid, content_hash) \
-                 VALUES (?1, ?2, ?3) \
-                 ON CONFLICT (markdown_uuid) DO UPDATE \
-                   SET source_id = excluded.source_id, content_hash = excluded.content_hash \
+                "INSERT INTO search_chunked \
+                 (source_id, document_uuid, text_hash_blake3, text_version) \
+                 VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT (document_uuid) DO UPDATE \
+                   SET source_id = excluded.source_id, \
+                       text_hash_blake3 = excluded.text_hash_blake3, \
+                       text_version = excluded.text_version \
                  RETURNING doc_id"
             )
             .query_scalar()
             .bind(&doc.source_id)
-            .bind(&doc.markdown_uuid)
-            .bind(&doc.content_hash)
+            .bind(&doc.document_uuid)
+            .bind(&doc.key.text_hash_blake3)
+            .bind(doc.key.text_version)
             .fetch_one(&mut *tx)
             .await
             .context("file a cut document")?;
@@ -156,20 +162,20 @@ impl InferenceCache {
 
     /// Deletes the chunks filed for these documents, and their rows in
     /// `search_chunked`.
-    pub async fn delete_chunked(&self, markdown_uuids: &[String]) -> Result<()> {
-        for batch in markdown_uuids.chunks(BATCH) {
+    pub async fn delete_chunked(&self, document_uuids: &[String]) -> Result<()> {
+        for batch in document_uuids.chunks(BATCH) {
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let uuids = serde_json::to_string(batch)?;
             sql!(
                 "search_index.chunks.delete_chunks_of_forgotten",
                 "DELETE FROM search_chunks WHERE doc_id IN (SELECT doc_id FROM search_chunked \
-                  WHERE markdown_uuid IN (SELECT value FROM json_each(?)))"
+                  WHERE document_uuid IN (SELECT value FROM json_each(?)))"
             )
             .query()
             .bind(&uuids)
             .execute(&mut *tx)
             .await?;
-            sql!("search_index.chunks.delete_forgotten_documents", "DELETE FROM search_chunked WHERE markdown_uuid IN (SELECT value FROM json_each(?))").query()
+            sql!("search_index.chunks.delete_forgotten_documents", "DELETE FROM search_chunked WHERE document_uuid IN (SELECT value FROM json_each(?))").query()
             .bind(&uuids)
             .execute(&mut *tx)
             .await?;
@@ -183,7 +189,7 @@ impl InferenceCache {
     pub async fn keep_chunked_sources(&self, sources: &[String]) -> Result<usize> {
         let gone: Vec<String> = sql!(
             "search_index.chunks.list_cut_of_dropped_sources",
-            "SELECT markdown_uuid FROM search_chunked \
+            "SELECT document_uuid FROM search_chunked \
               WHERE source_id NOT IN (SELECT value FROM json_each(?))"
         )
         .query_scalar()
@@ -202,8 +208,9 @@ impl InferenceCache {
         &self,
         model: &str,
         source_id: &str,
-    ) -> Result<Vec<(String, String, FiledChunk)>> {
-        let rows: Vec<(String, String, i64, i64, i64, i64, String)> = OWED_SQL
+    ) -> Result<Vec<(String, IndexKey, FiledChunk)>> {
+        type Row = (String, String, u32, i64, i64, i64, i64, String);
+        let rows: Vec<Row> = OWED_SQL
             .query_as()
             .bind(source_id)
             .bind(model)
@@ -211,9 +218,15 @@ impl InferenceCache {
             .await
             .context("read the chunks owed a vector")?;
         rows.into_iter()
-            .map(|(uuid, content_hash, start, end, first, last, hash)| {
-                Ok((uuid, content_hash, filed(start, end, first, last, hash)?))
-            })
+            .map(
+                |(uuid, text_hash_blake3, text_version, start, end, first, last, hash)| {
+                    let key = IndexKey {
+                        text_hash_blake3,
+                        text_version,
+                    };
+                    Ok((uuid, key, filed(start, end, first, last, hash)?))
+                },
+            )
             .collect()
     }
 
@@ -288,30 +301,43 @@ pub(crate) fn filed(
     })
 }
 
-/// `markdown_uuid → content_hash` of every document cut into chunks: the
-/// rendering each was cut from.
-pub(crate) async fn read_cut(cache: &SqlitePool) -> Result<HashMap<String, String>> {
-    let rows: Vec<(String, String)> = sql!(
+/// `document_uuid → key` of every document cut into chunks: the rendering
+/// and drawing each was cut from.
+pub(crate) async fn read_cut(cache: &SqlitePool) -> Result<HashMap<String, IndexKey>> {
+    let rows: Vec<(String, String, u32)> = sql!(
         "search_index.chunks.list_cut_documents",
-        "SELECT markdown_uuid, content_hash FROM search_chunked"
+        "SELECT document_uuid, text_hash_blake3, text_version FROM search_chunked"
     )
     .query_as()
     .fetch_all(cache)
     .await
     .context("read the cut documents")?;
-    Ok(rows.into_iter().collect())
+    Ok(rows.into_iter().map(keyed).collect())
 }
 
-/// What a reader finds filed in the cache: `markdown_uuid → (content
-/// hash, its chunks in order)`, of `uuids` (every document when `None`).
+/// A `(document_uuid, text_hash_blake3, text_version)` row as the uuid and
+/// its key.
+fn keyed((uuid, text_hash_blake3, text_version): (String, String, u32)) -> (String, IndexKey) {
+    (
+        uuid,
+        IndexKey {
+            text_hash_blake3,
+            text_version,
+        },
+    )
+}
+
+/// What a reader finds filed in the cache: `document_uuid → (key, its
+/// chunks in order)`, of `uuids` (every document when `None`).
 pub(crate) async fn read_filed(
     cache: &SqlitePool,
     uuids: Option<&[String]>,
-) -> Result<BTreeMap<String, (String, Vec<FiledChunk>)>> {
-    let mut out: BTreeMap<String, (String, Vec<FiledChunk>)> = BTreeMap::new();
+) -> Result<BTreeMap<String, (IndexKey, Vec<FiledChunk>)>> {
+    let mut out: BTreeMap<String, (IndexKey, Vec<FiledChunk>)> = BTreeMap::new();
     type Row = (
         String,
         String,
+        u32,
         Option<i64>,
         Option<i64>,
         Option<i64>,
@@ -320,7 +346,7 @@ pub(crate) async fn read_filed(
     );
     let all = sql!(
         "search_index.chunks.read_all_filed_chunks",
-        "SELECT d.markdown_uuid, d.content_hash, \
+        "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
                       c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
                  FROM search_chunked d LEFT JOIN search_chunks c ON c.doc_id = d.doc_id \
                 ORDER BY d.doc_id, c.seq"
@@ -329,18 +355,22 @@ pub(crate) async fn read_filed(
     // reads every cut document whatever is asked.
     let asked = sql!(
         "search_index.chunks.read_filed_chunks_of_documents",
-        "SELECT d.markdown_uuid, d.content_hash, \
+        "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
                       c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
                  FROM json_each(?) j \
-                 JOIN search_chunked d ON d.markdown_uuid = j.value \
+                 JOIN search_chunked d ON d.document_uuid = j.value \
                  LEFT JOIN search_chunks c ON c.doc_id = d.doc_id \
                 ORDER BY d.doc_id, c.seq"
     );
     let mut add = |rows: Vec<Row>| -> Result<()> {
-        for (uuid, content_hash, start, end, first, last, hash) in rows {
-            let entry = out
-                .entry(uuid)
-                .or_insert_with(|| (content_hash, Vec::new()));
+        for (uuid, text_hash_blake3, text_version, start, end, first, last, hash) in rows {
+            let entry = out.entry(uuid).or_insert_with(|| {
+                let key = IndexKey {
+                    text_hash_blake3,
+                    text_version,
+                };
+                (key, Vec::new())
+            });
             if let (Some(s), Some(e), Some(f), Some(l), Some(h)) = (start, end, first, last, hash) {
                 entry.1.push(filed(s, e, f, l, h)?);
             }
@@ -379,8 +409,8 @@ mod tests {
     fn doc(source: &str, uuid: &str, hash: &str, sections: &[(Option<&str>, &str)]) -> IndexDoc {
         IndexDoc {
             source_id: source.into(),
-            markdown_uuid: uuid.into(),
-            content_hash: hash.into(),
+            document_uuid: uuid.into(),
+            key: IndexKey::drawn_now(hash),
             title: "Planning".into(),
             head: None,
             sections: sections
@@ -419,7 +449,7 @@ mod tests {
         (dir, cache)
     }
 
-    async fn filed(cache: &InferenceCache) -> BTreeMap<String, (String, Vec<FiledChunk>)> {
+    async fn filed(cache: &InferenceCache) -> BTreeMap<String, (IndexKey, Vec<FiledChunk>)> {
         read_filed(&cache.pool, None).await.unwrap()
     }
 
@@ -439,7 +469,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             filed(&cache).await,
-            BTreeMap::from([("d1".into(), ("h1".into(), first.chunks.clone()))])
+            BTreeMap::from([(
+                "d1".into(),
+                (IndexKey::drawn_now("h1"), first.chunks.clone())
+            )])
         );
         let changed = cut(&doc(
             "mail",
@@ -453,7 +486,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             cache.chunked("mail").await.unwrap(),
-            BTreeMap::from([("d1".to_string(), "h2".to_string())])
+            BTreeMap::from([("d1".to_string(), IndexKey::drawn_now("h2"))])
         );
         assert_eq!(
             filed(&cache).await["d1"].1,
@@ -480,7 +513,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             filed(&cache).await,
-            BTreeMap::from([("d2".into(), ("h1".into(), Vec::new()))])
+            BTreeMap::from([("d2".into(), (IndexKey::drawn_now("h1"), Vec::new()))])
         );
     }
 
@@ -527,9 +560,9 @@ mod tests {
             .await
             .unwrap();
         let owed = cache.owed_chunks(MODEL, "mail").await.unwrap();
-        let expected: Vec<(String, String, FiledChunk)> = filed_doc.chunks[1..]
+        let expected: Vec<(String, IndexKey, FiledChunk)> = filed_doc.chunks[1..]
             .iter()
-            .map(|c| ("d1".to_string(), "h1".to_string(), c.clone()))
+            .map(|c| ("d1".to_string(), IndexKey::drawn_now("h1"), c.clone()))
             .collect();
         assert_eq!(owed, expected);
         assert!(cache.owed_chunks(MODEL, "chat").await.unwrap().is_empty());

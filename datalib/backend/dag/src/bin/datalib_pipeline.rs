@@ -334,7 +334,7 @@ async fn main() -> Result<()> {
                 .map_err(|why| anyhow::anyhow!("{why}"))?
         }
     };
-    say_how_the_prepare_pass_went(&store).await?;
+    say_how_the_prepare_pass_went(&store, &graph, &data_root).await?;
 
     #[allow(clippy::disallowed_macros)]
     let code = match own {
@@ -470,25 +470,32 @@ async fn follow_or_lock(data_root: &Path, store: &Store, own: &Own) -> Result<Ta
     }
 }
 
-/// The steps the last prepare pass could not prepare, and those it found
-/// need to run again, one line each on stderr.
-async fn say_how_the_prepare_pass_went(store: &Store) -> Result<()> {
+/// The steps the last prepare pass could not prepare, one line each on
+/// stderr; and while the upgrade it began is not over and nothing re-runs
+/// what it marked, the command that finishes it.
+async fn say_how_the_prepare_pass_went(
+    store: &Store,
+    graph: &datalib_dag::Graph,
+    data_root: &Path,
+) -> Result<()> {
+    use datalib_dag::supervisor::{round::rerun_offer, serve::UPGRADE_REQUESTER, upgrade};
+    let Some(job) = store.latest_prepare_since("").await? else {
+        return Ok(());
+    };
     #[allow(clippy::disallowed_macros)]
-    {
-        if let Some(job) = store.latest_prepare_since("").await? {
-            for row in store.job_steps(&job.id).await? {
-                if let Some(error) = &row.error {
-                    eprintln!("datalib-pipeline: could not prepare {}: {error}", row.step);
-                }
-            }
+    for row in store.job_steps(&job.id).await? {
+        if let Some(error) = &row.error {
+            eprintln!("datalib-pipeline: could not prepare {}: {error}", row.step);
         }
-        for (step, rec) in store.load_state().await?.steps {
-            if rec.needs_rerun {
-                eprintln!(
-                    "datalib-pipeline: {step} needs to run again before it is up to date; sync it"
-                );
-            }
-        }
+    }
+    let open = store.open_requests().await?;
+    if job.closed.is_some() || open.iter().any(|r| r.opened_by == UPGRADE_REQUESTER) {
+        return Ok(());
+    }
+    let owed = rerun_offer(graph, &store.load_state().await?);
+    #[allow(clippy::disallowed_macros)]
+    if let Some(said) = upgrade::unfinished(data_root, &owed) {
+        eprintln!("datalib-pipeline: {said}");
     }
     Ok(())
 }

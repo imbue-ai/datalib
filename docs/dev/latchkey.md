@@ -316,6 +316,14 @@ renews must check the account it got before using it
   permission can. Behind a gateway (`LATCHKEY_GATEWAY` set), a step's
   sign-in hint points at the gateway instead of `latchkey auth browser`,
   which the gateway refuses.
+- A request that gets no answer within its timeout fails as
+  `HttpError::Timeout`, and leaves nothing running. The HTTP layer
+  SIGKILLs latchkey when it stops waiting, and also passes curl
+  `--max-time` with the same timeout: latchkey starts curl as a child
+  that a kill of latchkey does not reach, so curl ends by itself
+  instead of holding the connection, and the credential on its command
+  line, until the server answers. Both are in the step's process group,
+  so a step the runner stops takes them with it.
 - **latchkey's own message is shown and logged as it printed it.**
   Every error latchkey prints is one of its typed messages, and none
   repeats a header or token it was handed; curl runs with `-sS` and

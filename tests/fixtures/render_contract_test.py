@@ -639,7 +639,7 @@ class RenderContractTest(unittest.TestCase):
     # ── the render store, logically ─────────────────────────────────
 
     _DUMPED_TABLES = (
-        "markdowns",
+        "documents",
         "grid_rows",
         "edges",
         "problems",
@@ -783,7 +783,7 @@ class RenderContractTest(unittest.TestCase):
                 f"SELECT '#declared'; SELECT COUNT(*) FROM render_inputs "
                 f"WHERE input_table = '{table}'; "
                 f"SELECT '#render_units'; {render_units_sql}; "
-                f"SELECT '#documents'; SELECT COUNT(*) FROM markdowns "
+                f"SELECT '#documents'; SELECT COUNT(*) FROM documents "
                 f"WHERE render_unit_key IN ({render_units_sql}); "
                 "SELECT '#log'; SELECT message FROM dolt_log() ORDER BY date DESC LIMIT 1;",
             )

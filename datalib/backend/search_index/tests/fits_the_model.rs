@@ -88,8 +88,8 @@ fn every_chunk_of_dense_text_fits_the_model() {
         for (head, lead, body) in shapes {
             let doc = IndexDoc {
                 source_id: "engineering".into(),
-                markdown_uuid: "d".into(),
-                content_hash: "h".into(),
+                document_uuid: "d".into(),
+                key: datalib_search_index::IndexKey::drawn_now("h"),
                 title: format!("Warp core diagnostics ({kind})"),
                 head: head.map(str::to_string),
                 sections: vec![IndexSection {

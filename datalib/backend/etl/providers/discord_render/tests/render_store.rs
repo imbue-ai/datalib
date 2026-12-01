@@ -122,7 +122,7 @@ fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
         PageSize::DEFAULT,
         &Progress::noop(),
         &mut |md| {
-            docs.insert(md.markdown_uuid.clone(), md);
+            docs.insert(md.document_uuid.clone(), md);
             Ok(())
         },
         &mut |page| {

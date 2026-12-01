@@ -344,6 +344,30 @@ impl Open {
     }
 }
 
+/// What to compact once `closed` closes with `outcome`: when it is the
+/// upgrade's request and it finished, the steps it re-ran that take
+/// `--compact`. A full rewrite leaves the store's old version beside the
+/// new, and one library's render stores held 12.5 GB of them, which
+/// slowed every later read until a person freed the space.
+fn compacted_after(graph: &Graph, closed: &Open, outcome: RequestOutcome) -> Vec<String> {
+    let finished_upgrade =
+        closed.opened_by == super::serve::UPGRADE_REQUESTER && outcome == RequestOutcome::Done;
+    let Some(how) = JobKind::Compact.shrink().filter(|_| finished_upgrade) else {
+        return Vec::new();
+    };
+    closed
+        .roots
+        .iter()
+        .filter(|r| {
+            graph
+                .by_id
+                .get(*r)
+                .is_some_and(|&i| graph.steps[i].takes(how.verb()))
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether an upgrade is under way: the launch's prepare pass, or the
 /// request it opened to re-run what the pass could not bring up to date.
 /// Every other request waits for it (`dag/README.md` §"Upgrading a root").
@@ -476,6 +500,10 @@ impl Runner {
             Some(_) => self.plan_prepare(graph, store).await?,
             None => None,
         };
+        // The prepare job once its pass is over, while a step it marked
+        // `needs_rerun` has not run again: the upgrade is not over until
+        // then.
+        let mut upgrade: Option<String> = None;
 
         self.refresh(
             graph,
@@ -660,13 +688,28 @@ impl Runner {
                     }
                 }
                 if let Some(pass) = prepare.take_if(|p| p.is_over()) {
-                    store.close_job(&pass.job, None).await?;
-                    // A verb run from the command line does what it was
-                    // told and says what needs to run again; the app's
-                    // loop runs it.
-                    if !until_idle && self.open_the_reruns(graph, store, &state).await? {
-                        intent_reader.seen = None;
-                        continue;
+                    let reruns = rerun_offer(graph, &state);
+                    if reruns.is_empty() {
+                        store.close_job(&pass.job, None).await?;
+                    } else {
+                        upgrade = Some(pass.job.clone());
+                    }
+                    // The app's loop runs what the pass marked
+                    // `needs_rerun` without waiting for a person to ask:
+                    // nothing reads a store in another shape, and none of
+                    // those steps downloads. A verb run from the command
+                    // line does what it was told and says how to finish.
+                    let by = super::serve::UPGRADE_REQUESTER;
+                    if !reruns.is_empty() && !until_idle {
+                        if let Some(id) = store.open_reruns(&pass.job, &reruns, by).await? {
+                            tracing::info!(
+                                request = %id,
+                                steps = %reruns.join(", "),
+                                "supervisor: running the steps the prepare pass could not bring up to date"
+                            );
+                            intent_reader.seen = None;
+                            continue;
+                        }
                     }
                 }
             }
@@ -900,6 +943,29 @@ impl Runner {
                     }
                 };
                 store.close_request(&closed.id, outcome, step).await?;
+                let to_compact = compacted_after(graph, &closed, outcome);
+                if !to_compact.is_empty() {
+                    store
+                        .open_job(
+                            JobKind::Compact,
+                            &to_compact,
+                            super::serve::UPGRADE_REQUESTER,
+                        )
+                        .await?;
+                    // This loop's own write moves no data_version it sees.
+                    intent_reader.seen = None;
+                }
+            }
+            // A re-run that failed or was stopped leaves the upgrade open
+            // until a later sync runs the step, or it is turned off. A stop
+            // of the loop leaves it to the next loop's pass.
+            let rerunning = open
+                .iter()
+                .any(|o| o.opened_by == super::serve::UPGRADE_REQUESTER);
+            if let Some(job) = upgrade
+                .take_if(|_| !cancelled && !rerunning && rerun_offer(graph, &state).is_empty())
+            {
+                store.close_job(&job, None).await?;
             }
             if open.is_empty() && set.is_empty() {
                 // A config waiting on what just ended may bring requests
@@ -1155,35 +1221,6 @@ impl Runner {
                 .await?;
         }
         Ok(())
-    }
-
-    /// Run what the pass marked `needs_rerun`, without waiting for a
-    /// person to ask: nothing reads a store in another shape, so what those steps
-    /// wrote is not shown until they run, and none of them downloads. One
-    /// request, unless one this requester opened is still open. Whether it
-    /// opened one.
-    async fn open_the_reruns(
-        &self,
-        graph: &Graph,
-        store: &Store,
-        state: &LoopState,
-    ) -> Result<bool> {
-        use super::serve::UPGRADE_REQUESTER;
-        let roots = rerun_offer(graph, state);
-        if roots.is_empty() {
-            return Ok(false);
-        }
-        let open = store.open_requests().await?;
-        if open.iter().any(|r| r.opened_by == UPGRADE_REQUESTER) {
-            return Ok(false);
-        }
-        let id = store.open_request(&roots, UPGRADE_REQUESTER).await?;
-        tracing::info!(
-            request = %id,
-            steps = %roots.join(", "),
-            "supervisor: running the steps the prepare pass could not bring up to date"
-        );
-        Ok(true)
     }
 
     /// The run opened: its plan sent, its run id and "now" recorded as the

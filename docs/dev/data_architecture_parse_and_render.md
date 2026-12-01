@@ -76,9 +76,11 @@ The cross-provider contract is the **render store**: one doltlite
 database per source, at
 `<data_root>/<name>/render_markdown/indexed_markdown.doltlite_db`, holding
 
-  - `markdowns` — one row per rendered document: its `markdown_uuid`,
-    its `renderer_version` and the `render_unit_key` it was rendered
-    from. Nothing on it
+  - `documents` — one row per rendered document: what only the render
+    knows of it, its `document_uuid`, its `renderer_version` and the
+    `render_unit_key` it was rendered from. What the grid shows of a
+    document (its kind, title, times, provider, item count) is on its
+    document row in `grid_rows`, not here. Nothing on it
     is stamped per run — a re-render of an unchanged document writes
     an identical row. Its `front` is the document's front
     matter as its renderer handed it: facts in order
@@ -115,7 +117,7 @@ database per source, at
     from it (`search_index/src/text.rs`): each item as an envelope line
     (who, to whom, when), its labels and its body; a page, a document
     whose first piece is framed, as a line of the facts worth searching
-    for from its front matter (`markdowns.front`: the source, the kind,
+    for from its front matter (`documents.front`: the source, the kind,
     the calendar, the repository …), then each framed piece as the words
     a person reads, without its front matter, tags, link targets or
     escapes. The grid index does not copy it
@@ -141,12 +143,15 @@ database per source, at
 
 The human artifact is markdown with YAML frontmatter, spelled from the
 store; `datalib-step markdown` writes it out as `.md` files for whoever
-wants them. An attachment its source's blob store holds is linked there, at
-`/data/<group>/<function>/blob/<hash>`, which `datalib-http` answers
-([`blob_store/README.md`](../../datalib/backend/blob_store/README.md)).
-An email's attachments and inline images are MIME parts of the `.eml`
-its blob store holds, linked inside it at
-`/data/<group>/<function>/blob/<eml hash>/part/<part hash>`. A
+wants them. A file is linked by its key,
+`/data/<group>/<function>/ref/<edge table>/<ref>`, whether or not its
+source's blob store holds it yet, which `datalib-http` answers once it
+does ([`blob_store/README.md`](../../datalib/backend/blob_store/README.md)
+§"Keys"); a source not on keys yet links what its blob store holds at
+`/data/<group>/<function>/blob/<hash>`. An email's attachments and
+inline images are MIME parts of the `.eml` its blob store holds, linked
+inside it by the `.eml`'s key,
+`/data/<group>/<function>/ref/email_blobs/<blob id>/part/<part hash>`. A
 person's photo is linked in its source's blob store too
 ([`contacts.md`](contacts.md) §"Photos"), so nothing a page shows is
 written beside it.
@@ -184,7 +189,7 @@ somewhere downstream:
 - **A row cannot be unreadable.** A sidecar file could be malformed, and
   the two responses to that (skip it silently; abort the whole load)
   were both bad. There is no file to fail to parse.
-- **A document lands whole or not at all.** Its `markdowns` row, grid
+- **A document lands whole or not at all.** Its `documents` row, grid
   rows, edges and problems are written inside one SQL transaction, so a commit
   landing between two documents — a checkpoint, or the end of the run —
   never publishes a fraction of one.
@@ -201,7 +206,7 @@ It also simplifies [§4](#4-data-quality-rules)'s problem sink. Render's
 rows and the record of what was dropped or nulled getting them there
 live in one database with one writer, so they commit in one transaction
 and can never disagree about which run they came from. A document whose
-every row was dropped is stored as no document at all — no `markdowns`
+every row was dropped is stored as no document at all — no `documents`
 row, no sections — and its problem rows are the whole record of it.
 
 ### The markdown is in the store too
@@ -437,7 +442,7 @@ Backpointers and outlinks are first-class in the projection schema.
   back to the provider's API.
 - `source_url` — the canonical URL on the provider's web UI (e.g.
   `pull_request.html_url`), populated everywhere we can construct it.
-- `markdown_uuid` — the document the row belongs to, whose markdown
+- `document_uuid` — the document the row belongs to, whose markdown
   is kept in its source's render store under that id, and nowhere
   else. `source_id` is filled when the row is written, not by the
   renderer ([`grid_rows.md`](grid_rows.md) §"`source_id`").
@@ -857,7 +862,7 @@ Two tables in the render store, both written by the driver
   conversation can render as several documents (a session and each of
   its sub-agents' transcripts), and the inputs belong to the
   conversation.
-  `markdowns.render_unit_key` is the link back: the render unit each document
+  `documents.render_unit_key` is the link back: the render unit each document
   came from.
 
 A **render unit** is what a provider loads and renders together, and
@@ -887,7 +892,7 @@ render units the store says read that row were rendered.
 ### How a run decides what to render
 
 The driver reads the stored cursor and decides a plan. A renderer
-version bump (the tree holds `markdowns.renderer_version` values the
+version bump (the tree holds `documents.renderer_version` values the
 processors no longer declare) or a params change means **everything**;
 otherwise it diffs from the stored commit; with no cursor at all the
 provider reads its whole store, which is not the same as "everything"
@@ -933,8 +938,8 @@ change to doltlite, carries no diff, and is never seen by the index
 answer to a question the store already answers, and a worse one — an
 input hash that leaves out a value resolved at render time skips
 changed documents, and an output hash puts a per-run column on
-`markdowns`. The rule instead, pinned by
-`markdowns_carries_no_per_run_stamp` in `datalib_schema`: **nothing
+`documents`. The rule instead, pinned by
+`documents_carries_no_stamp_and_no_copy_of_its_row` in `datalib_schema`: **nothing
 per-run may be written into a row whose content did not change.**
 
 ### The sweep
@@ -1154,8 +1159,8 @@ its attachments, weighs them with `BlobBundle::sizes_many` (the blob
 store's `byte_len`, no bytes read), and `render_batched` loads and
 renders one batch at a time; `render_batched_at` reopens the raw store
 at the commit a parse read (`BlobsAt`) for a render whose parse has
-closed it. Beeper weighs its documents from what its parse recorded,
-and Notion loads its pages' bundles through `PageBlobs`. A person's
+closed it. Beeper weighs its documents from what its parse recorded.
+Notion loads no bytes: a page names each upload by its key. A person's
 photo is only ever a link, so no render loads one. A chat's bundle is never
 split, so one very large chat is still one batch. Only email's bundles
 hold bytes, its `.eml`s, which it renders from; everyone else's name the

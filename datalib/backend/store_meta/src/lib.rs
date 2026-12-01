@@ -178,15 +178,35 @@ pub struct Versions {
 /// Create the table if it is missing and bring every row up to what this
 /// build would write: `shape` is the store as its owner just made it.
 /// Returns whether any row changed, so an owner that commits can commit
-/// exactly when there is something to commit.
+/// exactly when there is something to commit. One transaction, taken for
+/// writing first: written a row at a time, a store could be read with its
+/// build but no `schema_version`, which reads as 0, and a process opening
+/// it while another made it ran every rung of its ladder again.
 pub async fn write(pool: &SqlitePool, kind: StoreKind, shape: &Shape) -> Result<bool> {
+    let mut tx = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .context("lock the store to write _datalib_meta")?;
+    let changed = write_in(&mut tx, kind, shape).await?;
+    tx.commit().await.context("commit _datalib_meta")?;
+    Ok(changed)
+}
+
+/// [`write`] on one connection, inside the transaction the caller holds:
+/// an owner that makes its tables in a transaction writes their shape in
+/// it too, so no other process finds the tables without it.
+pub async fn write_in(
+    conn: &mut sqlx::SqliteConnection,
+    kind: StoreKind,
+    shape: &Shape,
+) -> Result<bool> {
     // `DDL` stays plain text: a store's recorded shape is a hash over it.
     Sql::dynamic(sql_id!("store_meta.create_meta_table"), DDL)
         .query()
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .context("create _datalib_meta")?;
-    let doltlite_version = doltlite_version(pool).await;
+    let doltlite_version = doltlite_version(&mut *conn).await;
     let git_hash = datalib_runtime::build_id::git_hash().unwrap_or_else(|| UNKNOWN.to_string());
     let mut wanted: Vec<(Key, String)> = vec![
         (
@@ -206,7 +226,7 @@ pub async fn write(pool: &SqlitePool, kind: StoreKind, shape: &Shape) -> Result<
     if let Some(indexes) = &shape.indexes {
         wanted.push((Key::IndexHash, indexes.clone()));
     }
-    let current = rows(pool).await?;
+    let current = rows(&mut *conn).await?;
     let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
     let mut changed = false;
     for (key, value) in &wanted {
@@ -225,7 +245,7 @@ pub async fn write(pool: &SqlitePool, kind: StoreKind, shape: &Shape) -> Result<
         .bind(value)
         .bind(&now)
         .bind(&tz_offset)
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .with_context(|| format!("write _datalib_meta.{}", key.as_str()))?;
         changed = true;
@@ -237,7 +257,7 @@ pub async fn write(pool: &SqlitePool, kind: StoreKind, shape: &Shape) -> Result<
         )
         .query()
         .bind(Key::IndexHash.as_str())
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .context("clear _datalib_meta.index_hash")?;
         changed = true;
@@ -383,11 +403,12 @@ where
 }
 
 /// `dolt_version()` is a scalar function only doltlite has; stock SQLite
-/// errors on it, and that is the answer.
-async fn doltlite_version(pool: &SqlitePool) -> Option<String> {
+/// errors on it, and that is the answer. The error ends that statement
+/// alone, not the transaction it is in.
+async fn doltlite_version(conn: &mut sqlx::SqliteConnection) -> Option<String> {
     sql!("store_meta.read_doltlite_version", "SELECT dolt_version()")
         .query_scalar::<String>()
-        .fetch_one(pool)
+        .fetch_one(conn)
         .await
         .ok()
 }
@@ -398,7 +419,7 @@ mod tests {
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::str::FromStr;
 
-    use datalib_sql::test_sql;
+    use datalib_sql::{test_sql, test_sql_id};
     async fn pool(path: &std::path::Path) -> SqlitePool {
         let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
             .unwrap()
@@ -519,6 +540,39 @@ mod tests {
                 assert_eq!(before, now, "{k}: an unchanged row keeps its stamp");
             }
         }
+    }
+
+    /// Every row of one write lands, or none does. Written a row at a
+    /// time, a store could be read with its build but no `schema_version`,
+    /// which reads as 0: a process opening the supervisor store while
+    /// another made it ran every rung again, and failed with "duplicate
+    /// column name". A trigger stands in for that reader without a race.
+    #[tokio::test]
+    async fn the_rows_land_together_or_not_at_all() {
+        let td = tempfile::tempdir().unwrap();
+        let p = pool(&td.path().join("s.db")).await;
+        Sql::dynamic(test_sql_id!(), DDL)
+            .query()
+            .execute(&p)
+            .await
+            .unwrap();
+        test_sql!(
+            "CREATE TRIGGER refuse_version BEFORE INSERT ON _datalib_meta \
+             WHEN NEW.key = 'schema_version' \
+             BEGIN SELECT RAISE(ABORT, 'this test refuses the version'); END"
+        )
+        .query()
+        .execute(&p)
+        .await
+        .unwrap();
+        let err = write(&p, StoreKind::Raw, &Shape::of_tables("t".into()))
+            .await
+            .expect_err("the version row was refused");
+        assert!(
+            format!("{err:#}").contains("refuses the version"),
+            "{err:#}"
+        );
+        assert_eq!(read(&p).await.unwrap(), None, "no row of the write stands");
     }
 
     /// A store that keeps indexes apart records their hash and reads it

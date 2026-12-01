@@ -22,7 +22,8 @@ that shape is written down. The download side writes through it
   it, and `datalib-http` answers it with the row's bytes and type.
 - **A part of a stored email:**
   `/data/<group>/<function>/blob/<blake3>/part/<part blake3>`
-  ([`part_address`](src/lib.rs)) names one MIME part of the email
+  ([`part_address`](src/lib.rs)), or after the email's key
+  ([`ref_part_address`](src/lib.rs)), names one MIME part of the email
   stored under `<blake3>`: the part whose *decoded* bytes (after base64
   or quoted-printable, and for text, as UTF-8) hash to `<part blake3>`.
   The answer is those bytes, typed as the email types the part, with
@@ -48,6 +49,11 @@ that shape is written down. The download side writes through it
   that seal changed, and in the `--prepare` pass that brings a store to a
   new build, from all of them (`sync_refs`). No source lists its own. A
   key whose bytes are replaced under the same ref takes the new hash.
+  An edge that keys a third party's file by the URL it is fetched from
+  (an email's remote image) is named `<source>_remote_media`
+  ([`REMOTE_EDGE_SUFFIX`](src/lib.rs)): loading one tells its host who
+  read the document, so a page holds it back until a person lets the
+  source's download fetch it, rather than offering **Fetch this file**.
 
 A step written by anyone, in any language, that keeps a file of this
 shape in its tree has its attachments served with no change to

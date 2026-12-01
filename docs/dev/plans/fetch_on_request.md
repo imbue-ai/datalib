@@ -20,7 +20,25 @@ gone. Beeper, Garmin, WhatsApp and contacts keep their bytes outside a
 `CasEdgeRow` table, and Takeout's Chat and Gemini edges key a file by a
 name that repeats across chat groups, so those have no keys yet; they
 come with phase B. A chat render still loads its bundle, for sizes and
-for the "blob store lost it" problem.*
+for the "blob store lost it" problem. Phase C's email half is built
+(#2180): an email names each remote image by its key on
+`email_remote_media`, the page holds back a key on a `*_remote_media`
+edge until it is held, and **Load** opens a sync of the source's
+ingest; Notion's, Slack's, GitHub's and Claude Code's remote images
+still go through the proxy. Phase B's first half (B1) puts on keys what
+already sits in an edge table under a ref of its own: an email's parts
+(`email_blobs/<id>/part/<hash>`), Notion's uploads, whose render loads
+no bytes and no longer reads `notion_attachments`, and Claude Code's
+and Codex's images (`record_blobs`). B2 is what needs the raw store's
+shape to change first: Beeper's and WhatsApp's media (no edge table),
+Takeout's Chat, Gemini and Maps files and Drive's images (refs that
+repeat, or no edge), and every contact photo, CardDAV's, Google's and
+Beeper's, whose `Photo` type changes once for all three. B2 goes a
+source at a time. Beeper's attachments are first (#2186): rung 2 of its
+ladder makes `beeper_media_files` an edge table keyed by the path under
+`media/`, and an attachment names that key. WhatsApp's media are next
+(#2191): rung 1 of its ladder makes `wa_media_files` an edge table, one
+row per path under `Media/`, where it had been one row per hash.*
 
 ## The problem
 
@@ -109,7 +127,7 @@ indirection, so **the rendered bytes do not change when a fetch lands.**
 | **goes** | rendering a document again when a fetch lands: the `dolt_diff` branches over edge tables that only see `blake3` move |
 | **goes** | the placeholder written into a document: `span.file-missing`, its `data-ref`, `RenderProfile::fetch_on_request` |
 | **goes** | a render loading a bundle to turn a ref into a `/blob/<blake3>` address: chat-common's link step, Notion's slot rewrite, email's held-image rewrite |
-| **goes** | the server's remote-media proxy, its SHA-256 store, `/check` and `believed_context` (phase D) |
+| **goes** | the server's remote-media proxy, its SHA-256 store, `/check` and `believed_context` (phase E) |
 | **comes** | `refs (edge, ref, blake3)` in `blobs.sqlite`, and its writers |
 | **comes** | `GET …/ref/<edge table>/<ref>` |
 | **comes** | the viewer drawing a key that is not held |
@@ -148,7 +166,31 @@ Each phase is a PR.
   image as its key; #2159's re-render plumbing goes; #2162 is rebuilt.
   A source's own hosted images are fetched at ingest through latchkey
   (GitHub's attachments, Slack's), so none of them needs an allow row.
-- **D. The proxy goes.** Each email source's `--prepare` copies what
+- **D. A saved copy of a linked file.** A link (`<a href>`) in an email
+  keeps the sender's URL, and a click still goes to the web. The page
+  offers **Save a copy** on one link, which writes a `record` allow row
+  for its URL. The next download writes an edge for that URL (in
+  `email_linked_files`, say) and fetches it through
+  `datalib_remote_fetch`, which keeps documents (a PDF, plain text) as
+  well as media for this edge. The render writes the link's key beside
+  its URL (`data-key`), so the page can offer **Open saved copy** once
+  the key is held, and the document's bytes do not change when the copy
+  lands. Four rules make it safe and small:
+  1. **Only a link a person asked for is fetched.** No allow row covers
+     links by host, document or source: an email's links are often
+     click trackers or unsubscribe links, and a GET on one counts the
+     click or unsubscribes.
+  2. **Only a link a person asked for has an edge.** Listing every link
+     of every email up front would be about a million rows on one real
+     library, nearly all never asked for.
+  3. **A saved page is never served as a page.** HTML is kept as text or
+     served sandboxed, under the blob store's list of safe types.
+  4. **A sign-in page is not a copy.** A link behind a sign-in (a Google
+     Doc) answers a sign-in page; the fetch records a problem instead of
+     storing it.
+
+  Notion, Slack and GitHub can take the same edge and fetch later.
+- **E. The proxy goes.** Each email source's `--prepare` copies what
   `system/remote_media/` holds for its own URLs into its blob store, so
   an image the host has since deleted is not lost; then the route, its
   store and `/check` are removed.
@@ -175,5 +217,5 @@ inside code counts too.
 
 So **the proxy cannot go after email alone**: Notion, Claude Code,
 Google Drive, Slack and GitHub write remote references too. Phase C
-gives each of them keys, and phase D removes the proxy.
+gives each of them keys, and phase E removes the proxy.
 

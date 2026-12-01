@@ -281,8 +281,8 @@ pub fn render_all(
         let tree = tree::of(profile, cr, stanza);
         let rows = grid_rows::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
         on_doc_complete(RenderedMarkdown {
-            content_hash: None,
-            markdown_uuid: cr.uuid.clone(),
+            text_hash_blake3: None,
+            document_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),
             upstream_cursor: None,
             render_unit_key: Some(cr.row_id.clone()),

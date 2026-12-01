@@ -53,6 +53,19 @@ pub fn part_address(step: &str, message: &str, part: &str) -> String {
     format!("{}/part/{part}", address(step, message))
 }
 
+/// Where a page finds the MIME part whose decoded bytes hash to `part`,
+/// inside the message the key `(edge, ref)` holds in the blob store of
+/// `step`, held or not.
+pub fn ref_part_address(step: &str, edge: &str, r: &str, part: &str) -> String {
+    format!("{}/part/{part}", ref_address(step, edge, r))
+}
+
+/// The end of the name of an edge that keys a third party's file by the
+/// URL it is fetched from (`email_remote_media`). Loading one tells its
+/// host who read the document, so a page holds it back until a person
+/// lets the source's download fetch it (`ui/src/cards/blob_address.ts`).
+pub const REMOTE_EDGE_SUFFIX: &str = "_remote_media";
+
 /// Where a page finds what the key `(edge, ref)` holds in the blob store
 /// of `step`, held or not. The ref is percent-encoded into one segment.
 pub fn ref_address(step: &str, edge: &str, r: &str) -> String {
@@ -529,6 +542,57 @@ iVBORw0KGgo=\r\n\
         assert_eq!(text, message(Some("text/html; charset=utf-8"), html));
 
         assert_eq!(part_of(&eml, &blake3::hash(b"never").to_hex()), None);
+    }
+
+    /// A part is found inside the message a key holds, as a document
+    /// links an email's attachment; a key that holds nothing has no part.
+    #[tokio::test]
+    async fn a_part_is_read_inside_the_message_its_key_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(BLOBS_DB);
+        let hash = blake3::hash(EML).to_hex().to_string();
+        store_with(&path, &[(&hash, Some("message/rfc822"), EML)]).await;
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(SqliteConnectOptions::new().filename(&path))
+            .await
+            .unwrap();
+        Sql::ddl(test_sql_id!(), REFS_DDL)
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES ('email_blobs', 'M1', ?)")
+            .query()
+            .bind(&hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let png = b"\x89PNG\r\n\x1a\n";
+        let part = blake3::hash(png).to_hex().to_string();
+        assert_eq!(
+            read_ref(&path, "email_blobs", "M1", Some(&part))
+                .await
+                .unwrap(),
+            Some(message(Some("image/png"), png))
+        );
+        let never = blake3::hash(b"never").to_hex().to_string();
+        assert_eq!(
+            read_ref(&path, "email_blobs", "M1", Some(&never))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            read_ref(&path, "email_blobs", "M2", Some(&part))
+                .await
+                .unwrap(),
+            None
+        );
     }
 
     /// Base64 without its final `=` still decodes to every byte; mail-parser

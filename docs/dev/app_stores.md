@@ -14,7 +14,7 @@
                                                   a calendar's occurrences in a window of
                                                   days, one row each, replaced whole by each
                                                   run (`calendar_render/src/occurrences/`)
-<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   grid_rows / markdowns / edges / problems /
+<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   grid_rows / documents / edges / problems /
                                                   nodes and filings (the tree the rows sit in;
                                                   data_nodes is what each node's one owner says of it) /
                                                   contact_records, their handles and numbers, and
@@ -235,7 +235,7 @@ documents then link them (`etl/providers/email/INGEST.md`). The server
 asks it for every other source's remote media: the document view asks
 which of a
 document's references may load (`POST /api/remote_media/check`, with
-the document's `markdown_uuid` and source id, since a `document` or
+the document's `document_uuid` and source id, since a `document` or
 `source` row covers only what is loaded for it) and renders under the
 answer; and `GET /api/remote_media?url=…&document=…&source=…` refuses
 a URL no row covers before it fetches or serves anything. The server

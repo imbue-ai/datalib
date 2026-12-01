@@ -172,7 +172,7 @@ impl Emitted {
     /// The uuid it is stored under, a document's or a node's.
     pub fn owner(&self) -> &str {
         match self {
-            Emitted::Document(md) => &md.markdown_uuid,
+            Emitted::Document(md) => &md.document_uuid,
             Emitted::Node(n) => n.uuid(),
         }
     }
@@ -233,7 +233,7 @@ pub enum ReadScope {
     /// Only some rows were read — the changed ones. The report adds
     /// to what the store holds and clears nothing it does not name.
     Partial,
-    /// One document, by `markdown_uuid`, that this run could not
+    /// One document, by `document_uuid`, that this run could not
     /// produce at all — a conversion that failed. Replaces the
     /// document's rows, the way emitting it would; the run that does
     /// produce it clears them again.
@@ -279,15 +279,15 @@ impl Unparsed {
 /// two are one row when both are written.
 pub fn document_failed(
     source_id: &str,
-    markdown_uuid: &str,
+    document_uuid: &str,
     error: &str,
     render_version: Option<u32>,
 ) -> ProblemRow {
     ProblemRow::new(
         source_id,
         Stage::Render,
-        Scope::Markdown(markdown_uuid),
-        Some(markdown_uuid),
+        Scope::Markdown(document_uuid),
+        Some(document_uuid),
         Outcome::Dropped,
         Problem::record(Reason::RenderFailed, error),
         render_version,
@@ -544,12 +544,12 @@ impl<'a> RenderCtx<'a> {
     /// row like any other. `sample` is the error.
     pub fn report_document_failed(
         &self,
-        markdown_uuid: &str,
+        document_uuid: &str,
         error: &str,
         render_version: Option<u32>,
     ) -> Result<()> {
-        let row = document_failed(self.name, markdown_uuid, error, render_version);
-        self.report_entity_problems(&ReadScope::Document(markdown_uuid.to_string()), &[row])
+        let row = document_failed(self.name, document_uuid, error, render_version);
+        self.report_entity_problems(&ReadScope::Document(document_uuid.to_string()), &[row])
     }
 
     /// This run pinned `raw_commit` and rendered from it. The driver

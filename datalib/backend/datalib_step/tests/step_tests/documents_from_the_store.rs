@@ -21,10 +21,10 @@ fn the_store_spells_every_document() {
         let store = IndexedMarkdownStore::open_for_reading(&rendered, None)
             .unwrap()
             .unwrap();
-        for row in store.markdown_rows().unwrap() {
-            match store.document_text(&row.markdown_uuid).unwrap() {
+        for row in store.document_rows().unwrap() {
+            match store.document_text(&row.document_uuid).unwrap() {
                 Some(text) if !text.is_empty() => *spelled.entry(source.clone()).or_default() += 1,
-                _ => *unspelled.entry(row.provider.clone()).or_default() += 1,
+                _ => *unspelled.entry(source.clone()).or_default() += 1,
             }
         }
         store.close();
@@ -35,7 +35,7 @@ fn the_store_spells_every_document() {
     );
     // A photo's document is its row alone: the viewer draws the picture.
     assert!(
-        unspelled.keys().all(|p| p == "lightroom"),
+        unspelled.keys().all(|s| s == "tng_lightroom"),
         "documents the store cannot spell: {unspelled:?}"
     );
 }

@@ -81,10 +81,9 @@ fn chat_row_at(uuid: &str, source: &str, created_at: &str) -> GridRow {
         .account(Some("acct-a".to_string()))
         .conversation_name(Some("Test conv".to_string()))
         .conversation_uuid(uuid)
-        .entire_chat(format!("/chat/{uuid}"))
         .body("summary")
         .source_url(Some(format!("https://claude.ai/chat/{uuid}")))
-        .markdown_uuid(Some(uuid.to_string()))
+        .document_uuid(Some(uuid.to_string()))
         .build()
         .expect("a valid chat row");
     GridRow {
@@ -201,7 +200,7 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
 
     commit(&writer, "schema").await;
     // For Anthropic chats the rendered file is 1:1 with the
-    // conversation, so markdown_uuid == conversation_uuid here.
+    // conversation, so document_uuid == conversation_uuid here.
     let message = GridRow::builder()
         .uuid("m-1")
         .provider(Provider::Claude)
@@ -213,21 +212,19 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
         .conversation_name(Some("Test conv".to_string()))
         .conversation_uuid("c-1")
         .message_index(Some(0))
-        .entire_chat("/chat/c-1")
         .body("hello there")
-        .markdown_uuid(Some("c-1".to_string()))
+        .document_uuid(Some("c-1".to_string()))
         .build()
         .unwrap();
     insert_rows(&writer, &[chat_row("c-1", "chats"), message]).await;
     test_sql!(
-        "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title) \
-         VALUES ('c-1','test','claude','chat','test-v1','Test conv')"
+        "INSERT INTO documents (document_uuid, source_id, renderer_version) \
+         VALUES ('c-1','test','test-v1')"
     )
     .query()
     .execute(&writer)
     .await
-    .expect("insert markdown row");
+    .expect("insert a documents row");
     commit(&writer, "rows").await;
 
     let rows = repo.search(&parse_query(""), 100).await.unwrap();
@@ -559,7 +556,6 @@ async fn every_wire_field_survives_the_round_trip() {
         .conversation_name(Some("Captain's Log".to_string()))
         .conversation_uuid("row-1")
         .message_index(Some(0))
-        .entire_chat("/chat/row-1")
         .body("Stardate 47988.1")
         .source_url(Some("https://claude.ai/chat/row-1".to_string()))
         .git_sha(Some("abc123".to_string()))
@@ -568,7 +564,7 @@ async fn every_wire_field_survives_the_round_trip() {
         .upstream_account(Some("org-1701".to_string()))
         .notion_page_uuid(Some("page-1".to_string()))
         .notion_block_uuid(Some("block-1".to_string()))
-        .markdown_uuid(Some("row-1".to_string()))
+        .document_uuid(Some("row-1".to_string()))
         .byte_size(Some(4096))
         .item_count(Some(7))
         .image(Some("datalib:photo/row-1".to_string()))
@@ -1075,15 +1071,18 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     let repo = DoltRepo::open(root.clone()).await.unwrap();
     let writer = writer(&root).await;
     test_sql!(
-        "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title) \
-         VALUES ('md-1','slack','slack','thread','test-v1','Away team')"
+        "INSERT INTO documents (document_uuid, source_id, renderer_version) \
+         VALUES ('md-1','slack','test-v1')"
     )
     .query()
     .execute(&writer)
     .await
-    .expect("insert markdown row");
-    insert_rows(&writer, &[chat_row("md-1", "slack")]).await;
+    .expect("insert a documents row");
+    let document = GridRow {
+        conversation_name: Some("Away team".to_string()),
+        ..chat_row("md-1", "slack")
+    };
+    insert_rows(&writer, &[document]).await;
     let row = ProblemRow::new(
         "slack",
         Stage::GridRow,
@@ -1107,7 +1106,7 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
         all,
         vec![LocatedProblem {
             row: row.clone(),
-            markdown_uuid: Some("md-1".into()),
+            document_uuid: Some("md-1".into()),
             document_title: Some("Away team".into()),
         }]
     );
@@ -1156,9 +1155,8 @@ async fn an_entity_problem_is_located_at_its_items_document() {
         .kind(datalib_schema::kinds::Kind::new("Slack Message"))
         .source_label("Slack")
         .conversation_uuid("md-2")
-        .entire_chat("/chat/md-2")
         .body("a file")
-        .markdown_uuid(Some("md-2".to_string()))
+        .document_uuid(Some("md-2".to_string()))
         .build()
         .unwrap();
     insert_rows(&writer, &[chat_row("md-2", "slack"), message]).await;
@@ -1185,7 +1183,7 @@ async fn an_entity_problem_is_located_at_its_items_document() {
         .await
         .unwrap()
         .into_iter()
-        .map(|p| p.markdown_uuid)
+        .map(|p| p.document_uuid)
         .collect();
     assert_eq!(documents, [Some("md-2".to_string()), None]);
     assert_eq!(repo.document_problems("md-2").await.unwrap(), vec![located]);

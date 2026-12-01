@@ -144,7 +144,7 @@ struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
     /// Fixed "now" timestamp (RFC 3339), stamped wherever this step
-    /// type records times (raw bookkeeping, `markdowns.rendered_at_utc`).
+    /// type records times (raw bookkeeping, problem rows).
     /// Falls back to `$DATALIB_DAG_NOW` (the runner exports one
     /// value so the whole run agrees), then the local clock.
     #[arg(long, global = true)]

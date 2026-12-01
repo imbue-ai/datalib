@@ -27,7 +27,7 @@ pub fn preview(body: &str) -> String {
     out
 }
 
-pub fn content_hash(body: &str) -> String {
+pub fn body_hash_blake3(body: &str) -> String {
     blake3::hash(body.as_bytes()).to_hex().to_string()
 }
 
@@ -135,7 +135,6 @@ pub struct GridRowBuilder {
     conversation_name: Option<String>,
     conversation_uuid: String,
     message_index: Option<i64>,
-    entire_chat: String,
     body: String,
     source_url: Option<String>,
     git_sha: Option<String>,
@@ -144,7 +143,7 @@ pub struct GridRowBuilder {
     upstream_account: Option<String>,
     notion_page_uuid: Option<String>,
     notion_block_uuid: Option<String>,
-    markdown_uuid: Option<String>,
+    document_uuid: Option<String>,
     parent_uuid: Option<String>,
     sort_key: Option<String>,
     read_uuid: Option<String>,
@@ -196,7 +195,6 @@ impl GridRowBuilder {
     }
     req_setter!(source_label);
     req_setter!(conversation_uuid);
-    req_setter!(entire_chat);
     // The row's whole text. Not stored: `build` keeps its preview and hash.
     req_setter!(body);
 
@@ -231,7 +229,7 @@ impl GridRowBuilder {
     opt_setter!(upstream_account);
     opt_setter!(notion_page_uuid);
     opt_setter!(notion_block_uuid);
-    opt_setter!(markdown_uuid);
+    opt_setter!(document_uuid);
     opt_setter!(parent_uuid);
     opt_setter!(read_uuid);
     opt_setter!(place_uuid);
@@ -405,9 +403,8 @@ impl GridRowBuilder {
             read_uuid: self.read_uuid,
             place_uuid: self.place_uuid,
             message_index: self.message_index,
-            entire_chat: self.entire_chat,
             preview: preview(&self.body),
-            content_hash: content_hash(&self.body),
+            body_hash_blake3: body_hash_blake3(&self.body),
             source_id: None,
             source_url: self.source_url,
             git_sha: self.git_sha,
@@ -416,7 +413,7 @@ impl GridRowBuilder {
             upstream_account: self.upstream_account,
             notion_page_uuid: self.notion_page_uuid,
             notion_block_uuid: self.notion_block_uuid,
-            markdown_uuid: self.markdown_uuid,
+            document_uuid: self.document_uuid,
             byte_size: self.byte_size,
             item_count: self.item_count,
             // A renderer never sets these: a diff marks a finished row.
@@ -445,7 +442,6 @@ mod builder_tests {
             .kind(crate::kinds::Kind::new("Contact"))
             .source_label("LinkedIn")
             .conversation_uuid("c-1")
-            .entire_chat("/contact/u-1")
             .body("Jean-Luc Picard")
     }
 
@@ -516,7 +512,7 @@ mod builder_tests {
         let a = ok_builder().body(format!("{head} one")).build().unwrap();
         let b = ok_builder().body(format!("{head} two")).build().unwrap();
         assert_eq!(a.preview, b.preview);
-        assert_ne!(a.content_hash, b.content_hash);
+        assert_ne!(a.body_hash_blake3, b.body_hash_blake3);
     }
 
     #[test]

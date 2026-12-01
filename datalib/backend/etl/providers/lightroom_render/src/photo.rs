@@ -178,7 +178,7 @@ pub fn build(image: &ImageRow, ctx: &Context<'_>) -> Built {
 
 fn front(photo: &NormalizedPhoto, image: &ImageRow) -> Front {
     Front::new()
-        .plain("markdown_uuid", &photo.uuid)
+        .plain("document_uuid", &photo.uuid)
         .plain("source_id", &photo.source_id)
         .plain("provider", Provider::Lightroom)
         .plain("kind", photo.kind.as_str())
@@ -220,9 +220,8 @@ fn grid_row(
         .channel(photo.folder.clone())
         .conversation_name(Some(subject(photo)))
         .conversation_uuid(photo.uuid.clone())
-        .entire_chat(format!("/chat/{}", photo.uuid))
         .body(photo.caption.clone().unwrap_or_default())
-        .markdown_uuid(Some(photo.uuid.clone()))
+        .document_uuid(Some(photo.uuid.clone()))
         .upstream_id(Some(image.id_global.clone()))
         .upstream_entity_kind(Some(ENTITY_KIND.to_string()))
         .image(Some(datalib_uri::Name::photo(&photo.uuid).write()))

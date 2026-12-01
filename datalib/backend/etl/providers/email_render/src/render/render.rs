@@ -7,8 +7,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::ids;
 use super::parse::{EmailStore, EmailThreadRenderUnit, Shared};
 use anyhow::{Context, Result};
+use datalib_blob_store::ref_address;
 use datalib_contact_schema::NormalizedContact;
 use datalib_etl::blob_cas::{blake3_hex, BlobBundle, Described};
+use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::normalize::iso_to_ms;
 use datalib_etl_chat_common::people;
@@ -22,6 +24,7 @@ use datalib_etl_chat_common::TextFormat;
 use datalib_etl_email::ingest::db::{LoadedAttachment, LoadedEmail};
 use datalib_etl_email::ingest::labels;
 use datalib_etl_email::ingest::remote_refs;
+use datalib_etl_email::ingest::schema_raw::{EmlBlobRow, REMOTE_MEDIA};
 use datalib_etl_email::mailbox_labels::MailboxNode;
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::html::{
@@ -80,7 +83,10 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 ///     on one line.
 /// v26: every account and mailbox is emitted once, an empty one too, and a
 ///     thread carries its own node alone.
-pub const RENDER_VERSION: u32 = 26;
+/// v27: a remote image names its key, held or not, not its copy or the
+///     sender's host; a part is linked inside its `.eml` by the `.eml`'s
+///     key, not its hash.
+pub const RENDER_VERSION: u32 = 27;
 
 /// Which webmail to build each email's `↗` outlink for. Mirrors
 /// `datalib_etl_email_config::EmailOutlink`; `outlink_format` in this
@@ -428,7 +434,13 @@ fn render_page(
             None => batch.to_vec(),
         };
         for render_unit in batch {
-            let (chat, bundle) = build_chat(source_id, render_unit, lookups, outlink);
+            let (chat, bundle) = build_chat(
+                source_id,
+                renderer.blob_step(),
+                render_unit,
+                lookups,
+                outlink,
+            );
             renderer
                 .render_chat(&chat, &bundle)
                 .context("email chat-common render")?;
@@ -455,6 +467,7 @@ fn account_contact(source_id: &str, label: Option<&String>) -> Option<Normalized
 
 fn build_chat(
     source_id: &str,
+    blob_step: &str,
     render_unit: &EmailThreadRenderUnit,
     lookups: &Lookups,
     outlink: Option<OutlinkFormat>,
@@ -479,16 +492,12 @@ fn build_chat(
 
     // The parts each page links, inside the `.eml` that holds them.
     let mut render_bundle = BlobBundle::new();
-    // The remote images the store holds a copy of, URL to address.
-    let remote: HashMap<String, String> = render_unit
-        .remote
-        .iter()
-        .filter_map(|(url, _)| Some((url.to_string(), render_unit.remote.href_for(url)?)))
-        .collect();
     let mut items: Vec<NormalizedChatItem> = Vec::with_capacity(render_unit.emails.len());
 
     for em in &render_unit.emails {
         let eml = render_unit.blobs.get(&em.blob_id);
+        // A part is linked inside its `.eml`, by the `.eml`'s key.
+        let eml_key = (EmlBlobRow::TABLE, em.blob_id.as_str());
         let parsed_eml = eml
             .map(|b| ParsedEml::from_eml_bytes(b.bytes.as_deref().unwrap_or_default()))
             .unwrap_or_default();
@@ -521,7 +530,7 @@ fn build_chat(
                     content_type: a.content_type.clone(),
                 };
                 let name = a.name.as_deref().map(without_bidi_controls);
-                render_bundle.add_part(a.blob_id.clone(), eml, part, name);
+                render_bundle.add_part(a.blob_id.clone(), eml, eml_key, part, name);
             }
         }
 
@@ -537,7 +546,9 @@ fn build_chat(
                 byte_len: inline.bytes.len() as u64,
                 content_type: inline.content_type.clone(),
             };
-            if !eml.is_some_and(|eml| render_bundle.add_part(ref_id.clone(), eml, part, None)) {
+            if !eml
+                .is_some_and(|eml| render_bundle.add_part(ref_id.clone(), eml, eml_key, part, None))
+            {
                 continue;
             }
             match &inline.cid {
@@ -572,7 +583,7 @@ fn build_chat(
 
         // Body markdown (HTML → md, cid → the part's address), then fold
         // the quoted reply history.
-        let body = email_body_markdown(&parsed_eml, atts, &linked, &inline_cid_to_href, &remote)
+        let body = email_body_markdown(&parsed_eml, atts, &linked, &inline_cid_to_href, blob_step)
             .unwrap_or_default();
         let (fresh, quoted) = split_quoted(&body);
         // Only the fresh part: a quoted reply repeats the mentions of the
@@ -739,7 +750,7 @@ fn build_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: tuid,
+            document_uuid: tuid,
             source_ref: None,
             items,
         }],
@@ -1216,7 +1227,7 @@ fn email_body_markdown(
     attachments: &[LoadedAttachment],
     linked: &HashMap<String, String>,
     inline_cid_to_href: &HashMap<String, String>,
-    remote: &HashMap<String, String>,
+    blob_step: &str,
 ) -> Option<String> {
     let mut cid_to_blob = inline_cid_to_href.clone();
     for a in attachments {
@@ -1231,29 +1242,29 @@ fn email_body_markdown(
         .iter()
         .any(|p| matches!(p, BodyPart::Html(_)));
     if has_html {
-        let md = body_list_markdown(&parsed.html_body, &cid_to_blob, remote);
+        let md = body_list_markdown(&parsed.html_body, &cid_to_blob, blob_step);
         if !md.trim().is_empty() {
             return Some(md);
         }
     }
-    let md = body_list_markdown(&parsed.text_body, &cid_to_blob, remote);
+    let md = body_list_markdown(&parsed.text_body, &cid_to_blob, blob_step);
     (!md.trim().is_empty()).then_some(md)
 }
 
 /// Each part as markdown by its own kind: HTML through htmd after its
-/// `cid:` srcs point at the parts' addresses and its held remote images at
-/// their copies, plain text escaped; either without its preheader padding.
+/// `cid:` srcs point at the parts' addresses and its remote images at
+/// their keys, plain text escaped; either without its preheader padding.
 fn body_list_markdown(
     parts: &[BodyPart],
     cid_to_blob: &HashMap<String, String>,
-    remote: &HashMap<String, String>,
+    blob_step: &str,
 ) -> String {
     parts
         .iter()
         .map(|part| match part {
             BodyPart::Html(html) => html_markdown(&remote_refs::rewrite(
                 &rewrite_cid_srcs(html, cid_to_blob),
-                remote,
+                |url| ref_address(blob_step, REMOTE_MEDIA, url),
             )),
             BodyPart::Plain(text) => plain_body_markdown(text),
         })
@@ -1498,6 +1509,13 @@ fn autolink_bare_urls(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page holds a remote image back until it is held only when its
+    /// edge's name says it is a third party's.
+    #[test]
+    fn a_remote_image_is_keyed_under_a_third_partys_edge() {
+        assert!(REMOTE_MEDIA.ends_with(datalib_blob_store::REMOTE_EDGE_SUFFIX));
+    }
 
     /// A misspelled `only_render_labels` entry could render nothing, and
     /// only the log said why. The label a mailbox has is not reported, and

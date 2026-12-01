@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
     index = "grid_rows_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
     // Its last two columns are what a search narrowed to documents reads,
     // so it reads no row (`DOCUMENTS_INDEX` in unified_grid_and_search_index).
-    index = "grid_rows_by_is_document:is_document,touched_at_utc,uuid,source_id,markdown_uuid",
+    index = "grid_rows_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid",
     // `place:<cell>` and `near:<cell>` are ranges of this column
     // (datalib/backend/h3/README.md).
     index = "grid_rows_by_h3:h3",
@@ -114,7 +114,7 @@ pub struct GridRow {
     /// True on the one row per rendered markdown document that *is* that
     /// document — the thread, the conversation, the PR, the page, the PDF
     /// — and false on every row inside it. Every row carries a
-    /// `markdown_uuid`, so this is not "has a document": it is "opening
+    /// `document_uuid`, so this is not "has a document": it is "opening
     /// this row opens a whole document rather than a place in one". A
     /// Browse of a source starts on these rows (`is:document` in the
     /// search bar), and the render store refuses a document with any
@@ -209,9 +209,6 @@ pub struct GridRow {
     /// renders messages. Null for thread-level rows.
     #[col(sql = "INT")]
     pub message_index: Option<i64>,
-    /// Preview-pane path for the whole thread: `/chat/{conversation_uuid}`.
-    #[col(sql = "VARCHAR(255)")]
-    pub entire_chat: String,
     /// The start of the row's body as plain text on one line: what the grid's
     /// Contents column shows when there is no search term. Cut from the
     /// body the producer hands the builder (`GridRowBuilder::body`); the
@@ -222,7 +219,7 @@ pub struct GridRow {
     /// blake3 of the whole body, hex. A change past the preview still
     /// changes the row, so a diff and doltlite's own dedup both see it.
     #[col(sql = "VARCHAR(64)")]
-    pub content_hash: String,
+    pub body_hash_blake3: String,
     /// The id of the configured source the row is filed under: its
     /// group's directory under the data root, never the name a person gave
     /// it. Set when the row is written
@@ -245,7 +242,7 @@ pub struct GridRow {
     /// hash, so this is what lets a row be taken back to the provider.
     ///
     /// With `upstream_entity_kind`, `upstream_account`, `created_at_utc`
-    /// and the document's `markdowns.source_id` this is the whole
+    /// and the document's `documents.source_id` this is the whole
     /// `entity_id` recipe minus the provider, so
     /// `entity_id(provider, source_id, upstream_account, upstream_entity_kind, upstream_id, stamp) == uuid`
     /// holds by construction, with `stamp` the row's `created_at_utc` or
@@ -287,18 +284,19 @@ pub struct GridRow {
     /// or the block a discussion hangs off. Null for page-level rows.
     #[col(sql = "VARCHAR(96)")]
     pub notion_block_uuid: Option<String>,
-    /// FK into `markdowns`: every rendered document gets a row there, and
+    /// FK into `documents`: every rendered document gets a row there, and
     /// every grid row inside that document points at it. Many-to-one,
     /// because a provider may shard one conversation across documents
-    /// (beeper renders one per period). The addressing primitive behind `/api/chat/{uuid}`, and
-    /// what drives incremental re-render.
+    /// (beeper renders one per period). What a document is served by
+    /// (`/applet/unified_grid_and_search_index/chat/{document_uuid}`), and
+    /// what the index replaces and removes a document's rows by.
     ///
     /// NULL only on a row the grid index writes for a data node that no
     /// document has a row for (`etl/render/src/grid_index/nodes.rs`). A
     /// document's own rows must name it: the index refuses a document
     /// holding a row that does not (`grid_index::misfiled`).
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: Option<String>,
+    pub document_uuid: Option<String>,
     /// How many bytes the thing this row describes occupies. A file's
     /// size on disk, a store's size, a chat message's body in UTF-8, a
     /// conversation's messages summed. NULL when the row describes

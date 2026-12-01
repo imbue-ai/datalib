@@ -154,8 +154,8 @@ pub fn render_doc(source_id: &str, input: &DocInput<'_>, inputs: &Inputs) -> Ren
     }
 
     RenderedMarkdown {
-        content_hash: None,
-        markdown_uuid: file.id.uuid.clone(),
+        text_hash_blake3: None,
+        document_uuid: file.id.uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         render_unit_key: Some(file_id.to_string()),
@@ -335,7 +335,7 @@ impl FileFacts {
             .name("title", &self.title)
             .plain("provider", Provider::GoogleDrive)
             .text("source_label", SOURCE_LABEL)
-            .plain("markdown_uuid", &self.id.uuid)
+            .plain("document_uuid", &self.id.uuid)
             .text("file_id", &self.file_id)
             .text_if("created_at", self.created.as_deref())
             .text_if("modified_at", self.modified.as_deref())
@@ -348,7 +348,7 @@ impl FileFacts {
             &Title {
                 text: &self.title,
                 suffix: None,
-                markdown_uuid: Some(&self.id.uuid),
+                document_uuid: Some(&self.id.uuid),
                 source_url: self.url.as_deref(),
             }
             .render(),
@@ -382,12 +382,11 @@ impl FileFacts {
             .account(self.account())
             .conversation_name(Some(self.title.clone()))
             .conversation_uuid(self.id.uuid.clone())
-            .entire_chat(format!("/chat/{}", self.id.uuid))
             .body(format!("{}\n{text}", self.title))
             .source_url(self.url.clone())
             .upstream_id(Some(self.id.natural_key.clone()))
             .upstream_entity_kind(Some(self.id.entity_kind.to_string()))
-            .markdown_uuid(Some(self.id.uuid.clone()))
+            .document_uuid(Some(self.id.uuid.clone()))
             .lineage(at)
             .build_or_record(&self.source_id, &self.file_id, RENDER_VERSION, problems)
     }
@@ -429,12 +428,11 @@ fn comment_rows_of(
                 .conversation_name(Some(file.title.clone()))
                 .conversation_uuid(file.id.uuid.clone())
                 .message_index(Some(i as i64))
-                .entire_chat(format!("/chat/{}", file.id.uuid))
                 .body(body)
                 .source_url(url.clone())
                 .upstream_id(Some(m.id.natural_key.clone()))
                 .upstream_entity_kind(Some(m.id.entity_kind.to_string()))
-                .markdown_uuid(Some(file.id.uuid.clone()))
+                .document_uuid(Some(file.id.uuid.clone()))
                 .lineage(if i == 0 { in_file } else { in_thread })
                 .build_or_record(&file.source_id, &t.key, RENDER_VERSION, problems)
         })

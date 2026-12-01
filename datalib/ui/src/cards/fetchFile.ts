@@ -27,5 +27,16 @@ export function recordKey(source: string, ref: string): string {
 
 export async function fetchMissingFile(key: FileKey): Promise<void> {
   await allowRemote("record", recordKey(key.group, key.ref));
-  await openRequest([`${key.group}/${key.function}`]);
+  await fetchKeys([key.address]);
+}
+
+/** Opens one sync of the steps whose blob stores `addresses` name, so
+ *  each step's download fetches what an allow row now lets it. */
+export async function fetchKeys(addresses: string[]): Promise<void> {
+  const steps = new Set<string>();
+  for (const address of addresses) {
+    const key = keyAt(address);
+    if (key) steps.add(`${key.group}/${key.function}`);
+  }
+  if (steps.size > 0) await openRequest([...steps]);
 }
