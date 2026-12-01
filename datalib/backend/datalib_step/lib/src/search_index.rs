@@ -181,7 +181,7 @@ async fn keyword_pass(
         None => BTreeMap::new(),
         Some(store) => {
             let store = Arc::clone(store);
-            let rows = tokio::task::spawn_blocking(move || store.markdown_rows())
+            let rows = tokio::task::spawn_blocking(move || store.document_rows())
                 .await
                 .context("render store read panicked")??;
             rows.into_iter()
@@ -1348,7 +1348,7 @@ mod tests {
         .await
         .unwrap();
         for sql in [
-            test_sql!("ALTER TABLE markdowns DROP COLUMN content_hash"),
+            test_sql!("ALTER TABLE documents DROP COLUMN content_hash"),
             test_sql!(
                 "UPDATE _datalib_meta SET value = 'an-older-shape' WHERE key = 'schema_hash'"
             ),

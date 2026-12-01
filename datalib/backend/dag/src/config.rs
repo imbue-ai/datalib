@@ -631,7 +631,7 @@ fn reserved_dir(top: &str) -> Option<(&'static str, &'static str)> {
 
 /// One id segment: what a directory name may contain. Deliberately narrower
 /// than the filesystem allows — an id is a path component on every platform
-/// we ship to and appears inside `markdowns.md_path`, so the portable
+/// we ship to, so the portable
 /// filename character set plus `.` is all it needs to be.
 fn valid_id_segment(seg: &str) -> bool {
     !seg.is_empty()

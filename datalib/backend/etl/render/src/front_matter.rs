@@ -97,7 +97,7 @@ impl Front {
         out
     }
 
-    /// As `markdowns.front` stores it.
+    /// As `documents.front` stores it.
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("front matter always serializes")
     }

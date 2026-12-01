@@ -15,7 +15,7 @@ rust_library(
         "src/drawings.rs",
         "src/folds.rs",
         "src/search_terms.rs",
-        "src/markdowns.rs",
+        "src/documents.rs",
         "src/providers.rs",
         "src/source_cursors.rs",
         "src/render_cursor.rs",

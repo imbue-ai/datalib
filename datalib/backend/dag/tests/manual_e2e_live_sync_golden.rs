@@ -1375,7 +1375,7 @@ fn rendered_documents(dir: &Path) -> u64 {
     else {
         return 0;
     };
-    let rows = store.markdown_rows().expect("read the documents");
+    let rows = store.document_rows().expect("read the documents");
     store.close();
     rows.len() as u64
 }

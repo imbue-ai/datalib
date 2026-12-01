@@ -25,7 +25,7 @@ mod tree;
 /// itself ("Greek" / "English") so the UI's outgoing-destinations
 /// list reads as a human would expect. v11 puts the language into
 /// the chapter / section rows' `conversation_name` (and therefore
-/// the canonical `markdowns.title`) so "Thucydides 1.1 (Greek)" vs.
+/// the document row's title) so "Thucydides 1.1 (Greek)" vs.
 /// "Thucydides 1.1 (English)" stays distinguishable everywhere the
 /// title surfaces, not just in `kind`. v12 reduces the book doc to
 /// a pure navigation entry — empty body, no `## Chapters` table —

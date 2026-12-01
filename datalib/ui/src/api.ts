@@ -26,7 +26,7 @@ export type DiffStatus = "added" | "removed" | "modified" | "unchanged";
 export type SearchRow = {
   uuid: string;
   conversation_uuid: string;
-  // FK into the markdowns table: the rendered document the row is part
+  // FK into the documents table: the rendered document the row is part
   // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{markdown_uuid}` is
   // asked for when the user clicks a row in the preview pane.
   markdown_uuid: string | null;
@@ -310,7 +310,7 @@ export type ChatResponse = {
   errors?: string[];
 };
 
-// One rendered document (a `markdowns` row), as listed by the applet
+// One rendered document (its document row), as listed by the applet
 // for the document-picker card. `markdown_uuid` is the same UUID
 // `documentView(...)` / `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{uuid}` take.
 export type DocEntry = {

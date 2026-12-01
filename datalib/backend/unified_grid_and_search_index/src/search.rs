@@ -19,7 +19,7 @@ pub struct SearchRow {
     /// Stable per-row identifier; equals the `uuid` column of `grid_rows`.
     pub uuid: String,
     pub conversation_uuid: String,
-    /// FK into the `markdowns` table — addresses the rendered `.md`
+    /// FK into the `documents` table — addresses the rendered `.md`
     /// this row lives inside. The UI passes this to
     /// `/api/chat/{markdown_uuid}` when the user clicks the row.
     pub markdown_uuid: Option<String>,
@@ -119,7 +119,7 @@ pub struct SearchRow {
     /// index.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subject_ref: Vec<datalib_columns::Identity>,
-    /// The title of the document the row is in (`markdowns.title`), the
+    /// The title of the document the row is in (its document row's), the
     /// heading its page opens with. Read beside the row.
     #[serde(skip)]
     pub document_title: Option<String>,

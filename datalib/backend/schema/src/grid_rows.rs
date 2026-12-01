@@ -245,7 +245,7 @@ pub struct GridRow {
     /// hash, so this is what lets a row be taken back to the provider.
     ///
     /// With `upstream_entity_kind`, `upstream_account`, `created_at_utc`
-    /// and the document's `markdowns.source_id` this is the whole
+    /// and the document's `documents.source_id` this is the whole
     /// `entity_id` recipe minus the provider, so
     /// `entity_id(provider, source_id, upstream_account, upstream_entity_kind, upstream_id, stamp) == uuid`
     /// holds by construction, with `stamp` the row's `created_at_utc` or
@@ -287,7 +287,7 @@ pub struct GridRow {
     /// or the block a discussion hangs off. Null for page-level rows.
     #[col(sql = "VARCHAR(96)")]
     pub notion_block_uuid: Option<String>,
-    /// FK into `markdowns`: every rendered document gets a row there, and
+    /// FK into `documents`: every rendered document gets a row there, and
     /// every grid row inside that document points at it. Many-to-one,
     /// because a provider may shard one conversation across documents
     /// (beeper renders one per period). The addressing primitive behind `/api/chat/{uuid}`, and

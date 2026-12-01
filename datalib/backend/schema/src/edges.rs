@@ -30,7 +30,7 @@ pub struct EdgeRow {
     /// back to a destination.
     #[col(sql = "VARCHAR(96)")]
     pub edge_uuid: String,
-    /// FK into `markdowns.markdown_uuid` — the rendered document the
+    /// FK into `documents.markdown_uuid` — the rendered document the
     /// source anchor lives in. The Load step deletes-then-inserts edges
     /// keyed by this column when a markdown is re-rendered, so this
     /// column also drives cache invalidation.
@@ -43,7 +43,7 @@ pub struct EdgeRow {
     /// sub-section span the renderer wraps specifically for this edge).
     #[col(sql = "VARCHAR(96)")]
     pub src_anchor_uuid: Option<String>,
-    /// FK into `markdowns.markdown_uuid` — the rendered document the
+    /// FK into `documents.markdown_uuid` — the rendered document the
     /// destination anchor lives in. Cross-document edges have dst != src;
     /// same-document edges (allowed) have dst == src.
     #[col(sql = "VARCHAR(96)")]

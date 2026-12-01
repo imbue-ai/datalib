@@ -439,7 +439,7 @@ pub fn join(sections: &[Section]) -> String {
 }
 
 /// blake3 of the `.md` a list of sections spells, as hex:
-/// `markdowns.content_hash`.
+/// `documents.content_hash`.
 pub fn content_hash(sections: &[Section]) -> String {
     let mut hasher = blake3::Hasher::new();
     for s in sections {

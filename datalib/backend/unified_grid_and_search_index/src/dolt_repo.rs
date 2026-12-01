@@ -45,7 +45,7 @@ const DOCUMENT_ROWS_SQL: Sql = sql!(
 
 /// SQLite/doltlite-backed implementation of [`IndexRepo`].
 pub struct DoltRepo {
-    /// The grid index: `grid_rows`, `markdowns`, `edges`. The
+    /// The grid index: `grid_rows`, `documents`, `edges`. The
     /// `unified_grid_and_search_index` step is its only writer, and this handle cannot be
     /// a second one: it is opened `read_only`, and only once the file
     /// exists — a root that has never synced has none, and a reader must
@@ -122,7 +122,7 @@ struct At {
     tx: sqlx::Transaction<'static, sqlx::Sqlite>,
     commit: String,
     grid_rows: &'static str,
-    markdowns: &'static str,
+    documents: &'static str,
     edges: &'static str,
     problems: &'static str,
 }
@@ -803,7 +803,7 @@ impl DoltRepo {
             tx,
             commit,
             grid_rows: "grid_rows",
-            markdowns: "markdowns",
+            documents: "documents",
             edges: "edges",
             problems: "problems",
         }))
@@ -1264,7 +1264,7 @@ impl At {
             .collect())
     }
 
-    /// The title of each of `documents` that has one (`markdowns.title`).
+    /// The title of each of `documents` that has one: its document row's.
     async fn document_titles(
         &mut self,
         documents: &[String],
@@ -1277,10 +1277,12 @@ impl At {
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.read_document_titles"),
             format!(
-                "SELECT markdown_uuid, title FROM {} \
+                "SELECT markdown_uuid, conversation_name FROM {} \
+             INDEXED BY grid_rows_by_markdown \
              WHERE markdown_uuid IN (SELECT value FROM json_each(?)) \
-               AND title IS NOT NULL AND title != ''",
-                self.markdowns
+               AND is_document = 1 \
+               AND conversation_name IS NOT NULL AND conversation_name != ''",
+                self.grid_rows
             ),
         );
         // Audited: the table name is a literal; the uuids are one bound array.
@@ -1814,14 +1816,15 @@ impl IndexRepo for DoltRepo {
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_recent_documents"),
             format!(
-                "SELECT markdown_uuid, title, kind, provider, created_at \
+                "SELECT markdown_uuid, conversation_name AS title, kind, provider, created_at \
              FROM {} \
+             WHERE is_document = 1 \
              ORDER BY created_at IS NULL, created_at DESC \
              LIMIT ?",
-                at.markdowns
+                at.grid_rows
             ),
         );
-        // Audited: `at.markdowns` is a literal; the limit is bound.
+        // Audited: `at.grid_rows` is a literal; the limit is bound.
         let rows = match sql.query().bind(limit as i64).fetch_all(&mut *at.tx).await {
             Ok(rows) => rows,
             Err(e) => return Err(RepoError::Internal(e.to_string())),
@@ -2050,7 +2053,7 @@ impl IndexRepo for DoltRepo {
 
     async fn outgoing_edges(&self, markdown_uuid: &str) -> Result<Vec<EdgeRowOut>, RepoError> {
         // LEFT JOIN so that an edge with a dangling FK (destination no
-        // longer in `markdowns`) still surfaces — the UI can show the
+        // longer in `documents`) still surfaces — the UI can show the
         // raw uuid and the user at least learns the link exists.
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
@@ -2060,14 +2063,15 @@ impl IndexRepo for DoltRepo {
             format!(
                 "SELECT e.edge_uuid, e.src_markdown_uuid, e.src_anchor_uuid, \
                     e.dst_markdown_uuid, e.dst_anchor_uuid, e.label, e.kind, \
-                    m.title AS dst_title \
+                    m.conversation_name AS dst_title \
              FROM {} e \
-             LEFT JOIN {} m ON m.markdown_uuid = e.dst_markdown_uuid \
+             LEFT JOIN {} m INDEXED BY grid_rows_by_markdown \
+               ON m.markdown_uuid = e.dst_markdown_uuid AND m.is_document = 1 \
              WHERE e.src_markdown_uuid = ? AND e.kind = ?",
-                at.edges, at.markdowns
+                at.edges, at.grid_rows
             ),
         );
-        // Audited: `at.edges` and `at.markdowns` are literals; the uuid
+        // Audited: `at.edges` and `at.grid_rows` are literals; the uuid
         // and the kind are bound. The page draws links; a reply is not one.
         let rows = match sql
             .query()
@@ -2115,7 +2119,7 @@ impl IndexRepo for DoltRepo {
         let Some(mut at) = self.pinned().await? else {
             return Ok(out);
         };
-        // Audited: `at.markdowns` is a literal table name; the set is one
+        // Audited: `at.documents` is a literal table name; the set is one
         // bound JSON array.
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.find_document_stores"),
@@ -2123,7 +2127,7 @@ impl IndexRepo for DoltRepo {
                 "SELECT m.markdown_uuid, m.source_id, c.store_commit FROM {} m \
              JOIN source_cursors c ON c.source_id = m.source_id \
              WHERE m.markdown_uuid IN (SELECT value FROM json_each(?))",
-                at.markdowns
+                at.documents
             ),
         );
         let rows: Vec<(String, String, String)> = match sql
