@@ -89,10 +89,11 @@ what it draws goes in `extraCss`, since a page's styles do not reach
 into the element's shadow root, and `redraw()` draws every row again
 once what `renderLabel` reads has changed.
 
-Its colours default to VS Code's light theme, and each is a CSS
-variable a page can set on the element: `--vs-tree-fg`, `--vs-tree-bg`,
-`--vs-tree-hover`, `--vs-tree-focus` (the focus outline),
-`--vs-tree-focus-bg`, `--vs-tree-selected-bg`, `--vs-tree-selected-fg`,
+Its colours default to VS Code's light theme, except that the focused
+row is outlined and not filled, and each is a CSS variable a page can
+set on the element: `--vs-tree-fg`, `--vs-tree-bg`, `--vs-tree-hover`,
+`--vs-tree-focus` (the focus outline), `--vs-tree-drop-bg` (a row a
+drag would drop on), `--vs-tree-selected-bg`, `--vs-tree-selected-fg`,
 `--vs-tree-inactive-selected-bg`, `--vs-tree-guide`,
 `--vs-tree-guide-faint`, and `--vs-tree-font`.
 
@@ -155,6 +156,10 @@ test, then whatever in `src/vs-tree.js` leaned on it.
   that clears the focus, does not wait for it, then reveals the cleared
   focus: an uncaught `TypeError` once the focus is on a page's last
   row. The element handles PageUp and PageDown itself and waits.
+- `a_twistie_click_moves_the_focus` — a click on a row's twistie opens
+  or closes it and moves the focus to it, and leaves the selection where
+  it was. The element draws the focus as an outline only, so the focused
+  row is not taken for a second selection.
 
 ### What `<vs-tree>` does
 
@@ -185,6 +190,8 @@ test, then whatever in `src/vs-tree.js` leaned on it.
 - `a_row_drags_onto_a_folder` — a row dragged onto a row the page takes
   drops on calls `drop` with both nodes and the text the row carries; a
   row the page refuses takes nothing.
+- `focus_is_an_outline_only` — the focused row is outlined and not
+  filled; the selected row is filled.
 - `a_page_selects_a_node` — `select(node)` on a node deep in a wide
   level selects it, scrolls it into view and fires `select` with it.
 - `view_state_round_trips` — the open nodes, the selection and the
