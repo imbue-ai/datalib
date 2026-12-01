@@ -108,6 +108,9 @@ impl Event {
 #[derive(Debug, Clone)]
 pub struct Blob {
     pub slot: String,
+    /// Where the app caches the file under `media/`: its key on
+    /// `beeper_media_files`, held or not.
+    pub path: Option<String>,
     pub content_type: Option<String>,
     pub byte_len: Option<i64>,
     /// blake3 hex of the CAS object holding the bytes, when copied.
@@ -629,8 +632,9 @@ fn attachments(message: &Value, media: &MediaIndex, read: &Inputs) -> (Vec<Blob>
             problems.push(Problem::field("attachments.id", Reason::NoIdentity, &slot));
             continue;
         };
-        let blake3 = match media_path(&id) {
-            Some(path) => files.get(&path).cloned(),
+        let path = media_path(&id);
+        let blake3 = match &path {
+            Some(path) => files.get(path).cloned(),
             None => {
                 problems.push(Problem::field("attachments.id", Reason::UncoveredType, &id));
                 None
@@ -642,6 +646,7 @@ fn attachments(message: &Value, media: &MediaIndex, read: &Inputs) -> (Vec<Blob>
             .unwrap_or_default();
         blobs.push(Blob {
             slot,
+            path,
             content_type: stored_type.or_else(|| str_at(att, "/mimeType")),
             byte_len,
             blake3,
