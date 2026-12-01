@@ -12,8 +12,23 @@
 # compile and test time goes (docs/dev/ci.md § "The test job's shards").
 set -euo pipefail
 
-names=(providers fixtures etl rest)
+# `providers-a` is the first half of the providers by name, each with its
+# `_render` and `_config` crates, so a provider's crates compile in one
+# shard; `providers-b` is every other target under providers/.
+providers="$(dirname "$0")/../datalib/backend/etl/providers"
+mapfile -t stems < <(ls "${providers}" | sed -E 's/_(render|config)$//' | sort -u)
+first_half=()
+for stem in "${stems[@]:0:$(( ${#stems[@]} / 2 ))}"; do
+    for dir in "${providers}/${stem}" "${providers}/${stem}_render" "${providers}/${stem}_config"; do
+        if [[ -d "${dir}" ]]; then
+            first_half+=("//datalib/backend/etl/providers/$(basename "${dir}")/...")
+        fi
+    done
+done
+
+names=(providers-a providers-b fixtures etl rest)
 patterns=(
+    "${first_half[*]}"
     "//datalib/backend/etl/providers/..."
     "//tests/... //tools/..."
     "//datalib/backend/etl/... //datalib/backend/datalib_step/..."

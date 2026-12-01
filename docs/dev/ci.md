@@ -25,7 +25,7 @@ reference behind them.
   is fixed by a bump or a pnpm `overrides` entry in that tree's
   `pnpm-workspace.yaml`, held to the 7-day burn-in
   ([`first_time_dev.md`](first_time_dev.md) § "Version policy").
-- `bazel test //... (<shard>)` — four jobs, one runner each, that
+- `bazel test //... (<shard>)` — five jobs, one runner each, that
   together run
   `bazel test -c opt --config=release --config=ci --nostamp --jobs=16 -- //... -//datalib/ui:e2e_test`.
   `tools/ci_test_shard.sh <shard>` prints the target patterns of each
@@ -33,7 +33,7 @@ reference behind them.
   hygiene lint first and the "No crate built a second time for a tool"
   check (below) after; the `fixtures` shard stages
   `//datalib/backend:bin` as a downloadable tarball. `bazel-test-gate`
-  passes when all four do, and carries the check name the merge ruleset
+  passes when all five do, and carries the check name the merge ruleset
   requires, `bazel test //...`. Everything but a `main` push adds `--config=pr-tests`, which
   builds our own crates at opt-level 1 and leaves third-party crates and
   doltlite's C at 3 (see "Every `rust_test` is a whole test binary"
@@ -211,7 +211,7 @@ the job's own builder holds. `setup-buildx-action`, which would cache by
 default, is told not to.
 
 **What holds the write key.** `test.yml`'s jobs that run on a push to
-`main` (the four test shards, the three e2e parts and the musl build) compile
+`main` (the five test shards, the three e2e parts and the musl build) compile
 with it in `.bazelrc.user`, where any build script can read it. What
 that reaches, `main`'s CI and nothing that ships, is in
 [`security_posture.md`](security_posture.md) §"What a build script can

@@ -230,7 +230,7 @@ jobs:
       # their own diagnosis.
       fail-fast: false
       matrix:
-        shard: [providers, fixtures, etl, rest]
+        shard: [providers-a, providers-b, fixtures, etl, rest]
     # Only `main` may use this environment, and only it holds the release
     # org's key, so a workflow edited on a branch cannot name the key
     # (docs/dev/ci.md § "Two caches"). Everything else runs with no environment.
