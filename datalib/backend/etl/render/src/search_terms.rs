@@ -483,21 +483,19 @@ mod tests {
         let row = GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Claude)
-            .kind("Chat")
+            .kind(datalib_schema::kinds::Kind::new("Chat"))
             .source_label("Claude")
             .is_document(true)
             .created_at(Some("2026-01-01T09:00:00+00:00".to_string()))
             .conversation_uuid(uuid)
             .conversation_name(Some(title.to_string()))
             .author_handle(Some(handle.to_string()))
-            .entire_chat(format!("/chat/{uuid}"))
             .body("")
             .markdown_uuid(Some(uuid.to_string()))
             .build()
             .unwrap();
         RenderedMarkdown {
-            searchable: true,
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: uuid.to_string(),
             source_id: "enterprise".into(),
             upstream_cursor: None,

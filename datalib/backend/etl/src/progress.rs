@@ -359,7 +359,7 @@ mod tests {
     }
 
     // Regression: `FanOut` once implemented `inc`/`finish`/etc. but *not*
-    // `finish_and_clear`, so the orchestrator's end-of-run
+    // `finish_and_clear`, so a caller's end-of-run
     // `progress.finish_and_clear()` fell through to the empty default trait
     // method and never reached the wrapped indicatif bar. The outer bar was
     // never finished, so it stayed pinned at N/N with a forever-decaying

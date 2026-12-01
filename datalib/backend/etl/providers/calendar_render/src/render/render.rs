@@ -1,16 +1,17 @@
 //! The raw store's events into [`NormalizedEvent`]s, handed to the
 //! shared calendar renderer.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use datalib_etl::progress::Progress;
 use datalib_etl_calendar::ingest::db::{LoadedAccount, LoadedGoogleEvent};
 use datalib_etl_calendar_common::{
-    render_all as cc_render_all, CalendarRenderProfile, NormalizedEvent,
+    calendar_node, render_all as cc_render_all, CalendarRenderProfile, NormalizedEvent,
 };
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::inputs::{keys_reading, Input, RawRange, RenderUnit, RenderUnits};
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use super::parse::Parsed;
@@ -24,8 +25,10 @@ use super::{calendly, google, ics, ids};
 /// with an address became a chip; 9 when an event's row was placed at its
 /// start rather than its last edit; 10 when a Windows zone name or a
 /// `GMT-0700` `TZID` began to resolve; 11 when an iCalendar description
-/// written as HTML began to read as text.
-pub const RENDER_VERSION: u32 = 11;
+/// written as HTML began to read as text; 12 when each calendar was
+/// emitted once rather than copied into every event; 13 when an "Added"
+/// or "Last changed" the service wrote in `Z` kept it.
+pub const RENDER_VERSION: u32 = 13;
 
 /// A calendar as its events need it.
 #[derive(Debug, Clone)]
@@ -43,6 +46,54 @@ pub struct CalendarInfo {
 pub struct Rendered {
     pub render_units: RenderUnits,
     pub gone: Vec<String>,
+    /// Every calendar, each once: see [`containers`].
+    pub calendars: Vec<DataNodeRow>,
+}
+
+/// The render unit every calendar is emitted under. An event can name a
+/// calendar the listing lacks, so the event tables are read too.
+pub const CONTAINERS_RENDER_UNIT: &str = "calendars";
+pub const CONTAINERS_READ: &[&str] = &[
+    "accounts",
+    "calendars",
+    "ics_objects",
+    "google_events",
+    "calendly_events",
+];
+
+/// Every calendar the account lists, empty or not, as a calendar app
+/// lists them, and any calendar an event names that the listing lacks.
+fn containers(
+    parsed: &Parsed,
+    events: &[NormalizedEvent],
+    source_id: &str,
+    account: Option<String>,
+) -> Vec<DataNodeRow> {
+    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
+    let listed = parsed.calendars.iter().map(|c| {
+        let label = c.display_name.clone().unwrap_or_else(|| c.id.clone());
+        (ids::calendar(source_id, &c.id).uuid, label, c.id.clone())
+    });
+    let named = events.iter().map(|e| {
+        (
+            e.calendar_uuid.clone(),
+            e.calendar_label.clone(),
+            e.calendar_upstream_id.clone(),
+        )
+    });
+    for (uuid, label, upstream_id) in listed.chain(named) {
+        out.entry(uuid.clone()).or_insert_with(|| {
+            calendar_node(
+                source_id,
+                &uuid,
+                &label,
+                ids::KIND_CALENDAR,
+                &upstream_id,
+                account.clone(),
+            )
+        });
+    }
+    out.into_values().collect()
 }
 
 pub fn render_all(
@@ -78,6 +129,7 @@ pub fn render_all(
                 .map(|e| (e.event_uuid.as_str(), e.inputs.as_slice())),
         )
     });
+    let calendars = containers(parsed, &events, source_id, profile.account.clone());
     let render = range.narrow(forward.as_ref());
     let gone = gone_keys(render.as_ref(), &events, parsed);
     let mut render_units: RenderUnits = render
@@ -94,7 +146,11 @@ pub fn render_all(
     }
     let summary = cc_render_all(&profile, &events, source_id, progress, on_doc_complete)?;
     render_units.extend(summary.render_units);
-    Ok(Rendered { render_units, gone })
+    Ok(Rendered {
+        render_units,
+        gone,
+        calendars,
+    })
 }
 
 /// The keys asked for that no event mints. Every event row is read on
@@ -183,7 +239,7 @@ pub fn normalize_all(parsed: &Parsed, source_id: &str) -> Vec<NormalizedEvent> {
 
 /// The grid's Source column: the service a person recognizes, where the
 /// store says which one it is.
-fn source_label(account: Option<&LoadedAccount>) -> &'static str {
+pub fn source_label(account: Option<&LoadedAccount>) -> &'static str {
     let Some(a) = account else {
         return "Calendar";
     };
@@ -236,6 +292,32 @@ mod tests {
             }
         }
         parsed
+    }
+
+    /// Every calendar the account lists is emitted once, one with no event
+    /// too, and an event carries none of them.
+    #[test]
+    fn every_calendar_is_emitted_once_an_empty_one_too() {
+        let mut parsed = tng();
+        parsed.calendars.push(LoadedCalendar {
+            id: "Holodeck".into(),
+            display_name: Some("Holodeck".into()),
+            time_zone: None,
+        });
+        let events = normalize_all(&parsed, "tng_calendar");
+        let mut got: Vec<_> = containers(&parsed, &events, "tng_calendar", None)
+            .into_iter()
+            .map(|n| (n.name.clone(), n.parent_uuid.clone(), n.owns_itself()))
+            .collect();
+        got.sort();
+        let names: Vec<_> = parsed
+            .calendars
+            .iter()
+            .map(|c| (c.display_name.clone(), None, true))
+            .collect();
+        let mut want = names;
+        want.sort();
+        assert_eq!(got, want);
     }
 
     /// Nine events in the fixture become ten documents: the briefing's

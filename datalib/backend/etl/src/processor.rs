@@ -2,6 +2,9 @@
 //! source's download step takes. The render side's counterpart is
 //! `datalib_etl_render::processor`.
 
+use std::collections::HashSet;
+
+use app_schema::remote_media::allow::RemoteMediaAllowRow;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -11,10 +14,9 @@ use async_trait::async_trait;
 use crate::control::DownloadControl;
 use crate::download_metrics::DownloadMetrics;
 use crate::progress::Progress;
-use datalib_obs::diagnostics::Diagnostics;
 
-/// One config-driven, monitorable unit of work the orchestrator runs.
-/// Single method.
+/// One config-driven, monitorable unit of work the step's ingest driver
+/// (`datalib_step/lib/src/ingest.rs`) runs. Single method.
 #[async_trait]
 pub trait DataProcessor: Send + Sync {
     fn id(&self) -> &str;
@@ -39,23 +41,23 @@ pub trait DataProcessor: Send + Sync {
 }
 
 /// What a provider's `plan()` needs that is not part of its config: the
-/// source's orchestrator-owned identity. Everything else — the resolved paths,
-/// blob cap, event-tape flag, download give-up bound — it reads from
+/// source's id. Everything else — the resolved paths, blob cap,
+/// event-tape flag, download give-up bound — it reads from
 /// `config.common` (a resolved [`datalib_source_common::SourceCommon`]).
-/// Built once per source.
+/// `datalib-step`'s `dispatch::plan` builds it once per step.
 #[derive(Debug, Clone)]
 pub struct PlanContext {
-    /// `sources[].name` — the source's identity in the orchestrator's list
-    /// (used for processor IDs and labels). Orchestrator-owned; deliberately
-    /// NOT part of any provider's config schema.
+    /// The source's group id, taken from the step's id (used for processor
+    /// IDs and labels). Deliberately NOT part of any provider's config
+    /// schema.
     pub name: String,
 }
 
-/// Orchestrator-owned context handed to every [`DataProcessor::run`]. Carries
-/// only storage-agnostic concerns; anything about *how* a source persists
-/// stays inside the source.
+/// The context the step's ingest driver hands to every
+/// [`DataProcessor::run`]. Carries only storage-agnostic concerns;
+/// anything about *how* a source persists stays inside the source.
 pub struct RunCtx<'a> {
-    /// Source name (`sources[].name`).
+    /// The source's group id.
     pub name: &'a str,
     /// Workspace root — the parent of the `render_markdown/` tree render
     /// processors write into.
@@ -66,10 +68,11 @@ pub struct RunCtx<'a> {
     pub progress: &'a Progress,
     /// Cross-provider download knobs (the checkpoint cadence, the stop flag).
     pub control: &'a DownloadControl,
-    /// Per-source "what changed" counters + WARN/ERROR buffer — the ambient
-    /// observability the orchestrator installs as scopes.
+    /// Per-source "what changed" counters, which the ingest driver also
+    /// installs as the ambient scope (`download_metrics::scope`).
     metrics: Arc<DownloadMetrics>,
-    diagnostics: Arc<Diagnostics>,
+    /// What a person let load or fetch ([`RunCtx::with_allows`]).
+    allows: Arc<Vec<RemoteMediaAllowRow>>,
 }
 
 impl<'a> RunCtx<'a> {
@@ -81,7 +84,6 @@ impl<'a> RunCtx<'a> {
         progress: &'a Progress,
         control: &'a DownloadControl,
         metrics: Arc<DownloadMetrics>,
-        diagnostics: Arc<Diagnostics>,
     ) -> Self {
         Self {
             name,
@@ -90,8 +92,29 @@ impl<'a> RunCtx<'a> {
             progress,
             control,
             metrics,
-            diagnostics,
+            allows: Arc::default(),
         }
+    }
+
+    /// The rows `datalib-http` keeps of what a person let load or fetch
+    /// (`datalib_core::asked_for`), which
+    /// `app_schema::remote_media::covering` judges.
+    pub fn with_allows(mut self, rows: Arc<Vec<RemoteMediaAllowRow>>) -> Self {
+        self.allows = rows;
+        self
+    }
+
+    pub fn allows(&self) -> Arc<Vec<RemoteMediaAllowRow>> {
+        self.allows.clone()
+    }
+
+    /// The ids of the files a person asked this source to fetch despite
+    /// its size limit, as its download names each file.
+    pub fn files_asked_for(&self) -> Arc<HashSet<String>> {
+        Arc::new(app_schema::remote_media::files_asked_for(
+            &self.allows,
+            self.name,
+        ))
     }
 
     /// How often this run seals partial output.
@@ -101,7 +124,7 @@ impl<'a> RunCtx<'a> {
 
     /// Run a download against its doltlite store: `body` gets the
     /// [`Sealer`](crate::raw_store::Sealer) for its own batch boundaries
-    /// and returns the run's summary. The store, and `cas_pool` when the
+    /// and returns the run's summary. The store, and the blob CAS when the
     /// source keeps a blob CAS, are committed and closed on `Ok` and
     /// closed uncommitted on `Err`; see
     /// [`RawStoreSession::run`](crate::raw_store::RawStoreSession::run).
@@ -115,16 +138,12 @@ impl<'a> RunCtx<'a> {
         Fut: std::future::Future<Output = Result<String>>,
     {
         crate::raw_store::RawStoreSession::open(pool, cas_pool, self)
-            .await
+            .await?
             .run(body)
             .await
     }
 
     pub fn metrics(&self) -> Arc<DownloadMetrics> {
         self.metrics.clone()
-    }
-
-    pub fn diagnostics(&self) -> Arc<Diagnostics> {
-        self.diagnostics.clone()
     }
 }

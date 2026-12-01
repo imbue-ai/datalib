@@ -22,7 +22,7 @@ pub fn friends_profile(owner: &Owner) -> ContactRenderProfile {
     ContactRenderProfile {
         provider: Provider::Facebook,
         source_label: SOURCE_LABEL.to_string(),
-        contact_kind: "Contact".to_string(),
+        contact_kind: datalib_etl_contact_common::kinds::CONTACT,
         contact_entity_kind: ids::KIND_FRIEND,
         account: owner.account.clone(),
         render_version: RENDER_VERSION,

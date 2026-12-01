@@ -247,8 +247,7 @@ pub fn write_page(
     let rows = build_rows(&mut problems);
 
     on_doc_complete(RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: m_uuid.to_string(),
         source_id: source_id.to_string(),
         // Not the raw HEAD: it moves on every ingest, and a row whose
@@ -542,7 +541,7 @@ fn capitalize(word: &str) -> String {
 /// The page, read together, at the top of its source: its devices are
 /// rows in it, and it is the source's one document.
 fn page_node(profile: &PageProfile, source_id: &str, m_uuid: &str) -> DataNodeRow {
-    DataNodeRow::new(m_uuid, m_uuid, source_id, "Sensor Timeseries")
+    DataNodeRow::new(m_uuid, m_uuid, source_id, crate::kinds::SENSOR_TIMESERIES)
         .named(Some(profile.page_title(source_id)))
         .upstream(KIND_PAGE, source_id, None)
         .read_together()
@@ -574,7 +573,7 @@ fn build_grid_rows(
     let mut rows: Vec<GridRow> = GridRow::builder()
         .uuid(m_uuid.to_string())
         .provider(profile.provider)
-        .kind("Sensor Timeseries")
+        .kind(crate::kinds::SENSOR_TIMESERIES)
         .source_label(profile.source_label)
         .is_document(true)
         .item_count(Some(page.sample_count))
@@ -582,7 +581,6 @@ fn build_grid_rows(
         .modified_at(latest_ts_ms(page.series).and_then(iso))
         .conversation_name(Some(title.clone()))
         .conversation_uuid(m_uuid.to_string())
-        .entire_chat(format!("/chat/{m_uuid}"))
         .body(doc_text)
         .markdown_uuid(Some(m_uuid.to_string()))
         .upstream_id(Some(source_id.to_string()))
@@ -610,7 +608,7 @@ fn build_grid_rows(
             GridRow::builder()
                 .uuid(profile.device_uuid(source_id, &dev.key))
                 .provider(profile.provider)
-                .kind("Sensor Device")
+                .kind(crate::kinds::SENSOR_DEVICE)
                 .source_label(profile.source_label)
                 .created_at(when)
                 .author(Some(dev.name.clone()))
@@ -618,7 +616,6 @@ fn build_grid_rows(
                 .conversation_name(Some(title.clone()))
                 .conversation_uuid(m_uuid.to_string())
                 .message_index(Some(idx as i64))
-                .entire_chat(format!("/chat/{m_uuid}"))
                 .body(text)
                 .upstream_id(Some(dev.key.clone()))
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))

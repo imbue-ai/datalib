@@ -1,8 +1,14 @@
 // The Sources card's logic — the config it edits, the rows it shows,
 // the wizard, removal, the menu and the row actions. SourcesCard.ce.vue
 // owns only the template and the styles.
-import { computed, onMounted, onUnmounted, ref } from "vue";
-import { TOPIC_CONFIG_WRITTEN, type CardCtx } from "./types";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import {
+  TOPIC_CARD_REOPENED,
+  TOPIC_CONFIG_WRITTEN,
+  type CardCtx,
+  type CardReopenedPayload,
+} from "./types";
+import { takeSourcesAsk } from "./sourcesAsk";
 import {
   UNIFIED_GRID_AND_SEARCH_INDEX,
   installPackage,
@@ -125,7 +131,8 @@ is no pace to go by: <i>stalled</i> (nothing has moved for a minute),
 step reads in passes climbs as work arrives and falls to nothing when a pass ends,
 so its ETA holds steady through the climb rather than reading it as growth. A group shows no queue, since its steps
 count different things, and waits on its slowest step; a stall anywhere under it shows. Hover either for how it
-was reached. Once a row is at rest, its Status says what its last run saw waiting and did not get to — a sync
+was reached. A running step's Status ends with what the step says it is doing
+(<i>building the search indexes: 7 of 20 done</i>), which moves when its queue cannot. Once a row is at rest, its Status says what its last run saw waiting and did not get to — a sync
 stopped, given up or failed part way (<i>412 owed</i>); the next sync starts on it, and a group shows its
 first step that owes. The <b>chart button</b> in a row's Actions — or <b>Show sync dashboard</b> on its
 menu — opens the group's
@@ -431,8 +438,11 @@ export function useSourcesCard(ctx: CardCtx) {
   });
 
   let gridApi: TableGridApi<Row> | null = null;
+  let gridIsReady: () => void = () => {};
+  const gridReady = new Promise<void>((resolve) => (gridIsReady = resolve));
   function onGridReady(api: TableGridApi<Row>) {
     gridApi = api;
+    gridIsReady();
   }
 
   /// Commit only the newest answer, whatever order the answers arrive in.
@@ -512,9 +522,6 @@ export function useSourcesCard(ctx: CardCtx) {
       case "edit":
         if (first.editGroup) await openEdit(first.editGroup);
         return;
-      case "compare":
-        actions.openHistory([first], true);
-        return;
       case "rename":
         renaming = anchor.key;
         gridApi?.startEditing(anchor, "name");
@@ -525,6 +532,49 @@ export function useSourcesCard(ctx: CardCtx) {
       default:
         await actions.runMenuAction(action, targets);
     }
+  }
+
+  /// An entry another card handed over (`sourcesAsk.ts`): done here on its
+  /// row, as this card's own menu does it, once the rows and the grid are
+  /// there.
+  async function answerAsk() {
+    const ask = takeSourcesAsk();
+    if (!ask) return;
+    const row = rows.value.find((r) => r.kind === ask.kind && r.id === ask.id);
+    if (!row) {
+      say(false, `${ask.id} is no longer in the config.`);
+      return;
+    }
+    if (ask.action === "edit" && !row.editGroup) {
+      say(false, row.editBlocked ?? `${row.name.label} has no settings form.`);
+      return;
+    }
+    if (ask.action === "rename") {
+      await gridReady;
+      await nextTick();
+      await laidOut();
+    }
+    await runMenuAction(ask.action, [row], row);
+  }
+
+  /// Once this card is laid out at a size. A tab chosen just now is
+  /// measured in the next rendering step, and the grid's own measuring
+  /// then resets its active cell, closing an editor opened before it.
+  /// Resize observers are called in the order they were made, and the
+  /// grid's was made when it mounted, so by this one's call it is done.
+  function laidOut(): Promise<void> {
+    return new Promise((resolve) => {
+      const el = cardEl.value;
+      if (!el) return resolve();
+      const seen = new ResizeObserver((entries) => {
+        const box = entries[0]?.contentRect;
+        if (box && box.width > 0 && box.height > 0) {
+          seen.disconnect();
+          resolve();
+        }
+      });
+      seen.observe(el);
+    });
   }
 
   /// Write a group's new name, or drop the line when it is blank or is
@@ -1137,9 +1187,16 @@ export function useSourcesCard(ctx: CardCtx) {
     // this is the walk that produces the numbers on screen.
     await reloadAll(true);
     void refreshPackages();
+    await answerAsk();
+  });
+
+  /// Opened again while open, by a chip's Edit, Rename or Remove: do it.
+  const stopReopened = ctx.bus.subscribe(TOPIC_CARD_REOPENED, (payload) => {
+    if ((payload as CardReopenedPayload).cardId === ctx.cardId) void answerAsk();
   });
 
   onUnmounted(() => {
+    stopReopened();
     unsubscribe?.();
     unsubscribe = null;
     gridApi = null;

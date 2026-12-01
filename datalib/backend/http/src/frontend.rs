@@ -1,11 +1,11 @@
-//! The frontend store: every custom component the app can render.
+//! The frontend store: every custom component the app can render, each
+//! kept as `<blake3>.js` in its namespace. [`rekey_by_blake3`] renames the
+//! components builds before it named by sha256.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-
-use crate::sha256_hex;
 
 pub fn frontend_dir(data_root: &Path) -> PathBuf {
     datalib_core::layout::system_dir(data_root).join("frontend")
@@ -28,7 +28,7 @@ pub enum Meta {
         title: String,
         #[serde(default)]
         description: String,
-        /// sha256 of the component's bytes — the `<hash>.js` in this
+        /// blake3 of the component's bytes — the `<hash>.js` in this
         /// same namespace, and the last segment of its
         /// `/modules/<hash>` URL.
         component_hash: String,
@@ -180,9 +180,9 @@ impl FrontendStore {
                 // an unvalidated claim would let a stale build serve
                 // old code forever from a URL that promises to be
                 // immutable, and nothing downstream could detect it.
-                if !is_sha256_hex(stem) {
+                if !is_component_hash(stem) {
                     view.problems
-                        .push(format!("{fname}: not named by a sha256 digest, skipped"));
+                        .push(format!("{fname}: not named by a blake3 digest, skipped"));
                     continue;
                 }
                 let bytes = match std::fs::read(&path) {
@@ -192,7 +192,7 @@ impl FrontendStore {
                         continue;
                     }
                 };
-                let actual = sha256_hex(&bytes);
+                let actual = component_hash(&bytes);
                 if actual != stem {
                     view.problems
                         .push(format!("{fname}: contents hash to {actual}, skipped"));
@@ -247,7 +247,7 @@ impl FrontendStore {
     /// the value is used as a key, so a request path can never reach
     /// outside the store.
     pub fn read_component(&self, hash: &str) -> Option<Vec<u8>> {
-        if !is_sha256_hex(hash) {
+        if !is_component_hash(hash) {
             return None;
         }
         std::fs::read(self.content.get(hash)?).ok()
@@ -258,9 +258,15 @@ impl FrontendStore {
     }
 }
 
+/// The name a component's bytes are kept under: their blake3, in
+/// lowercase hex.
+pub fn component_hash(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
 /// Guard before a hash is used as a key or a path segment. Lowercase
 /// hex only, so a request path can never reach outside the store.
-pub fn is_sha256_hex(s: &str) -> bool {
+pub fn is_component_hash(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -280,6 +286,143 @@ pub fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }
 
+// Components named by sha256, from the builds before blake3
+
+/// A `<stem>.js` in a namespace, with both hashes of its bytes.
+#[derive(Debug, Clone)]
+pub struct FoundComponent {
+    pub stem: String,
+    pub sha256: String,
+    pub blake3: String,
+}
+
+/// What the rename does to one namespace.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ComponentRekey {
+    /// `(sha256, blake3)` for each component written by a build that named
+    /// components by sha256.
+    pub renamed: Vec<(String, String)>,
+    /// The `<name>.json` files whose `component_hash` names one of them.
+    pub metas: Vec<String>,
+}
+
+/// `metas` is each `<name>.json` and the `component_hash` it names, if
+/// any. A `.js` whose name is neither of its hashes is left for the scan
+/// to report.
+pub fn plan_rekey(js: &[FoundComponent], metas: &[(String, Option<String>)]) -> ComponentRekey {
+    let mut renamed: Vec<(String, String)> = js
+        .iter()
+        .filter(|c| c.stem == c.sha256 && c.stem != c.blake3)
+        .map(|c| (c.sha256.clone(), c.blake3.clone()))
+        .collect();
+    renamed.sort();
+    let old: BTreeSet<&str> = renamed.iter().map(|(o, _)| o.as_str()).collect();
+    let mut metas: Vec<String> = metas
+        .iter()
+        .filter(|(_, hash)| hash.as_deref().is_some_and(|h| old.contains(h)))
+        .map(|(name, _)| name.clone())
+        .collect();
+    metas.sort();
+    ComponentRekey { renamed, metas }
+}
+
+/// At boot, before anything scans the store: in every namespace, each
+/// component a build before blake3 named by its sha256 is written again
+/// under its blake3, each `<name>.json` naming it is rewritten to the new
+/// hash, and then the old file goes. A crash before the last step leaves
+/// the old file, which the next boot renames again and removes; a store
+/// with none is left as it is.
+pub fn rekey_by_blake3(data_root: &Path) {
+    let Ok(rd) = std::fs::read_dir(frontend_dir(data_root)) else {
+        return;
+    };
+    for ent in rd.flatten() {
+        let dir = ent.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        if let Err(e) = rekey_namespace(&dir) {
+            tracing::error!(
+                "frontend: could not rename the components in {} to their blake3: {e:#}",
+                dir.display()
+            );
+        }
+    }
+}
+
+#[allow(clippy::disallowed_types)] // reads the names a build before blake3 wrote
+fn rekey_namespace(dir: &Path) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use sha2::{Digest, Sha256};
+    let mut js: Vec<FoundComponent> = Vec::new();
+    let mut metas: Vec<(String, Option<String>)> = Vec::new();
+    for ent in std::fs::read_dir(dir).with_context(|| format!("list {}", dir.display()))? {
+        let path = ent?.path();
+        let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if let Some(stem) = fname.strip_suffix(".js") {
+            if !is_component_hash(stem) {
+                continue;
+            }
+            let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+            js.push(FoundComponent {
+                stem: stem.to_string(),
+                sha256: Sha256::digest(&bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect(),
+                blake3: component_hash(&bytes),
+            });
+        } else if let Some(name) = fname.strip_suffix(".json") {
+            let hash = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .and_then(|v| v.get("component_hash")?.as_str().map(str::to_string));
+            metas.push((name.to_string(), hash));
+        }
+    }
+    let plan = plan_rekey(&js, &metas);
+    if plan.renamed.is_empty() {
+        return Ok(());
+    }
+    for (old, new) in &plan.renamed {
+        let bytes = std::fs::read(dir.join(format!("{old}.js")))?;
+        datalib_runtime::atomic::write(&dir.join(format!("{new}.js")), &bytes)
+            .with_context(|| format!("write {new}.js"))?;
+    }
+    let new_of: BTreeMap<&str, &str> = plan
+        .renamed
+        .iter()
+        .map(|(o, n)| (o.as_str(), n.as_str()))
+        .collect();
+    for name in &plan.metas {
+        let path = dir.join(format!("{name}.json"));
+        let mut meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)
+            .with_context(|| format!("read {}", path.display()))?;
+        let old = meta["component_hash"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        meta["component_hash"] = serde_json::Value::from(new_of[old.as_str()]);
+        datalib_runtime::atomic::write(&path, serde_json::to_string_pretty(&meta)?.as_bytes())
+            .with_context(|| format!("write {}", path.display()))?;
+    }
+    for (old, _) in &plan.renamed {
+        std::fs::remove_file(dir.join(format!("{old}.js")))
+            .with_context(|| format!("remove {old}.js"))?;
+    }
+    tracing::warn!(
+        "frontend: renamed {} components in {} from their sha256 to their blake3, \
+         and rewrote {} that named them: {}",
+        plan.renamed.len(),
+        dir.display(),
+        plan.metas.len(),
+        plan.metas.join(", ")
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,7 +438,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let ns = frontend_dir(tmp.path()).join("user");
         let body = "export default () => () => {};";
-        let hash = sha256_hex(body.as_bytes());
+        let hash = component_hash(body.as_bytes());
         write(&ns, &format!("{hash}.js"), body);
         write(
             &ns,
@@ -372,7 +515,7 @@ mod tests {
         let store = FrontendStore::scan(tmp.path());
         let p = &store.namespaces["user"].problems;
         assert_eq!(p.len(), 1);
-        assert!(p[0].contains("sha256"), "{p:?}");
+        assert!(p[0].contains("blake3"), "{p:?}");
     }
 
     /// Metadata pointing at code that isn't there is a problem, not a
@@ -411,7 +554,7 @@ mod tests {
     fn identical_components_across_namespaces_share_one_address() {
         let tmp = tempfile::tempdir().unwrap();
         let body = "export default (id) => () => {};";
-        let hash = sha256_hex(body.as_bytes());
+        let hash = component_hash(body.as_bytes());
         for ns in ["slack_work", "slack_personal"] {
             let dir = frontend_dir(tmp.path()).join(ns);
             write(&dir, &format!("{hash}.js"), body);
@@ -449,5 +592,94 @@ mod tests {
         for bad in ["../../etc/passwd", "not-a-hash", &"A".repeat(64)] {
             assert!(store.read_component(bad).is_none(), "{bad}");
         }
+    }
+
+    #[allow(clippy::disallowed_types)] // writes a name a build before blake3 wrote
+    fn sha256_of(body: &str) -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(body.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    /// A saved component from a build that named components by sha256 is
+    /// not served by this one until the boot rename moves it; after it,
+    /// the component, its metadata and a tombstone pointing at it all
+    /// read cleanly, the old file is gone, and a second rename does
+    /// nothing.
+    #[test]
+    fn a_component_named_by_sha256_is_renamed_to_its_blake3_at_boot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ns = frontend_dir(tmp.path()).join(USER_NAMESPACE);
+        let body = "export default () => () => {};";
+        let old = sha256_of(body);
+        let new = blake3::hash(body.as_bytes()).to_hex().to_string();
+        write(&ns, &format!("{old}.js"), body);
+        write(
+            &ns,
+            "tetris.json",
+            &format!(r#"{{"title":"Tetris","component_hash":"{old}","component_args":[]}}"#),
+        );
+        write(&ns, "blocks.json", r#"{"renamed_to":"tetris"}"#);
+
+        let before = FrontendStore::scan(tmp.path());
+        assert!(
+            !before.namespaces["user"].entries.contains_key("tetris"),
+            "a sha256 name is not served: {:?}",
+            before.namespaces["user"].problems
+        );
+
+        rekey_by_blake3(tmp.path());
+        let store = FrontendStore::scan(tmp.path());
+        let user = &store.namespaces["user"];
+        assert!(user.problems.is_empty(), "{:?}", user.problems);
+        match &user.entries["tetris"] {
+            Meta::Component { component_hash, .. } => assert_eq!(component_hash, &new),
+            other => panic!("expected a component, got {other:?}"),
+        }
+        assert!(matches!(&user.entries["blocks"], Meta::Renamed { .. }));
+        assert_eq!(store.read_component(&new).unwrap(), body.as_bytes());
+        assert!(!ns.join(format!("{old}.js")).exists());
+
+        let names = |dir: &Path| {
+            let mut n: Vec<String> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            n.sort();
+            n
+        };
+        let after = names(&ns);
+        rekey_by_blake3(tmp.path());
+        assert_eq!(names(&ns), after);
+    }
+
+    /// Only a file named by the sha256 of its bytes moves, and only the
+    /// metadata naming one of those is rewritten.
+    #[test]
+    fn the_rename_plan_moves_only_what_a_sha256_build_wrote() {
+        let found = |stem: &str, sha256: &str, blake3: &str| FoundComponent {
+            stem: stem.into(),
+            sha256: sha256.into(),
+            blake3: blake3.into(),
+        };
+        let js = [
+            found("s1", "s1", "b1"),
+            found("b2", "s2", "b2"),
+            found("xx", "s3", "b3"),
+        ];
+        let metas = [
+            ("one".to_string(), Some("s1".to_string())),
+            ("two".to_string(), Some("b2".to_string())),
+            ("gone".to_string(), None),
+        ];
+        assert_eq!(
+            plan_rekey(&js, &metas),
+            ComponentRekey {
+                renamed: vec![("s1".into(), "b1".into())],
+                metas: vec!["one".into()],
+            }
+        );
     }
 }

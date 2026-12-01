@@ -104,6 +104,13 @@ pub const PROJECT_DOCS_PROJECT_INDEX_DDL: &str =
 pub const CONVERSATIONS_ORG_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_org ON conversations(org_uuid)";
 
+/// The project each conversation is in, read off its payload: the render
+/// lists them by seeks over this index alone (docs/dev/doltlite.md, "An
+/// expression index over a payload field").
+pub const CONVERSATIONS_BY_PROJECT_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS conversations_by_project \
+     ON conversations (json_extract(payload, '$.project.uuid'))";
+
 pub const CONVERSATIONS_UPDATED_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_updated ON conversations(updated_at)";
 
@@ -312,6 +319,7 @@ pub fn full_ddl() -> Vec<String> {
         ConversationRow::ddl(),
         CONVERSATIONS_ORG_INDEX_DDL.to_string(),
         CONVERSATIONS_UPDATED_INDEX_DDL.to_string(),
+        CONVERSATIONS_BY_PROJECT_INDEX_DDL.to_string(),
         CoworkSessionRow::ddl(),
         CoworkEventRow::ddl(),
     ];

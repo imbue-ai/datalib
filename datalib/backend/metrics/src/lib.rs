@@ -58,6 +58,14 @@ pub const CHECKPOINTS: &str = "checkpoints_total";
 /// column reads the pace off.
 pub const DEQUEUED: &str = "dequeued_total";
 
+/// The rows of one producer's output that a consumer's running process
+/// has read so far, labelled `from=<producer>` like the queue it drains:
+/// a gauge, since each process starts again from zero. A consumer that
+/// reads a large seal in one long process reports it as it goes, and the
+/// runner counts it against `queued{from=…}` and into [`DEQUEUED`], so
+/// the queue falls and the ETA has a pace while the process runs.
+pub const READ: &str = "read";
+
 /// How many times, in a step's last run, the step's process failed and
 /// the runner started it again because what the step reads moved: a
 /// gauge the runner reports as the step ends, zero included, so the next

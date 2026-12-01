@@ -38,9 +38,13 @@
   --datalib-chip-unlinked-bg: rgba(110, 110, 115, 0.16);
   --datalib-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 
-  /* States: what went right, what needs a person, what broke. */
+  /* States: what went right, what is waiting its turn, what needs a
+     person, what broke. Waiting is yellow, apart from the amber of
+     warn, so a queued step reads as the middle of a traffic light. */
   --datalib-ok: #1f7a3a;
   --datalib-ok-dot: #28a745;
+  --datalib-wait-fg: #6f5c00;
+  --datalib-wait-dot: #f2c500;
   --datalib-warn-fg: #8a5300;
   --datalib-warn-bg: #fff4db;
   --datalib-warn-border: #f0d59a;
@@ -142,6 +146,8 @@ a {
 
     --datalib-ok: #7fd39a;
     --datalib-ok-dot: #4cc47a;
+    --datalib-wait-fg: #f5dc5a;
+    --datalib-wait-dot: #f2d024;
     --datalib-warn-fg: #f3c66f;
     --datalib-warn-bg: #2e2615;
     --datalib-warn-border: #5a4620;
@@ -695,6 +701,21 @@ code.hljs {
   padding: 0.1rem 0.45rem;
   opacity: 0.8;
 }
+/* Let load, and waiting for the source's download to fetch it. */
+.chat-body .remote-media--waiting {
+  border-style: dotted;
+  cursor: progress;
+}
+/* A file the source knows of but does not hold. One named by its key
+   (`data-key`) offers to fetch it on a right-click. */
+.chat-body .file-missing {
+  color: var(--datalib-muted, #94a3b8);
+  font-style: italic;
+}
+.chat-body .file-missing[data-key] {
+  border-bottom: 1px dashed var(--datalib-border, #d8d8d8);
+  cursor: context-menu;
+}
 /* Attachment images arrive at their original resolution; without a
    cap a phone photo renders thousands of pixels wide inside the pane.
    Fit the column width and keep tall images from swallowing the whole
@@ -1130,6 +1151,37 @@ code.hljs {
   padding: 0 1rem;
 }
 
+/* A state's colour, one class per `Tone` (cards/dashboard.ts::statusTone):
+   the text in `color`, its dot in `--tone-dot`. Every place that colours
+   a step's or a source's state takes these, so a state reads the same on
+   every screen. */
+.tone-ok {
+  color: var(--datalib-ok);
+  --tone-dot: var(--datalib-ok-dot);
+}
+.tone-run {
+  color: var(--datalib-accent);
+  --tone-dot: var(--datalib-accent);
+}
+.tone-wait {
+  color: var(--datalib-wait-fg);
+  --tone-dot: var(--datalib-wait-dot);
+}
+.tone-warn {
+  color: var(--datalib-warn-fg);
+  --tone-dot: var(--datalib-warn-dot);
+}
+.tone-error {
+  color: var(--datalib-error-fg);
+  --tone-dot: var(--datalib-error-fg);
+  font-weight: 600;
+}
+.tone-muted {
+  color: var(--datalib-muted);
+  --tone-dot: var(--datalib-border);
+}
+
+
 /* A chip: a link the app resolves, drawn as the person it names
    (docs/dev/chips.md). Shared by the document frame and the
    grid's cells, so both draw the same chip; each includes this file
@@ -1180,6 +1232,17 @@ a.chip.handle-resolved,
 .handle-resolved {
   background: var(--datalib-chip-linked-bg, #d3e3fd);
   color: var(--datalib-chip-linked-fg, #0b2a5e);
+}
+/* `ChipLook.me`: the contact is you. Decoration, like the disc: a copy
+   carries the name and identifier. */
+.chip-me {
+  user-select: none;
+  flex-shrink: 0;
+  padding: 0 0.35em;
+  border-radius: 999px;
+  font-size: 0.75em;
+  background: var(--datalib-accent, #4f46e5);
+  color: #fff;
 }
 .handle-stale {
   opacity: 0.7;
@@ -1262,33 +1325,57 @@ time.date-chip {
 time.date-from-t0 {
   font-variant-numeric: tabular-nums;
 }
-/* A group or step chip: its pipeline glyph sits like a brand mark, and a
-   status worth noticing is a dot after the name (the words are on hover). */
+/* A group or step chip: its pipeline glyph sits like a brand mark, then
+   after the name its status, as the Status column draws it, in its tone
+   (tones.css), and its problem counts, as the Sources card's pills. The
+   words are on hover. */
 .handle-glyph {
   display: inline-flex;
   color: var(--datalib-muted, #94a3b8);
 }
-.entity-running::after,
-.entity-waiting::after,
-.entity-queued::after,
-.entity-failed::after,
-.entity-blocked::after,
-.entity-interrupted::after {
-  content: "";
-  width: 0.45em;
-  height: 0.45em;
+.chip-status {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  user-select: none;
+}
+.chip-status > svg {
+  width: 0.95em;
+  height: 0.95em;
+}
+.chip-spinner {
+  width: 0.7em;
+  height: 0.7em;
   border-radius: 50%;
-  background: var(--datalib-muted, #94a3b8);
+  border: 0.15em solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  animation: chip-spin 1s linear infinite;
 }
-.entity-running::after,
-.entity-waiting::after,
-.entity-queued::after {
-  background: var(--datalib-accent, #4f46e5);
+@keyframes chip-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
-.entity-failed::after,
-.entity-blocked::after,
-.entity-interrupted::after {
-  background: var(--datalib-log-error, #dc2626);
+@media (prefers-reduced-motion: reduce) {
+  .chip-spinner {
+    animation: none;
+  }
+}
+.chip-count {
+  flex-shrink: 0;
+  user-select: none;
+  padding: 0 0.35em;
+  border-radius: var(--datalib-radius, 4px);
+  font-size: 0.8em;
+  font-weight: 600;
+}
+.chip-count-error {
+  color: var(--datalib-error-fg);
+  background: var(--datalib-error-bg);
+}
+.chip-count-warning {
+  color: var(--datalib-warn-fg);
+  background: var(--datalib-warn-bg);
 }
 
 /* A conversation titled by several people (`peopleTitle`): one pill, their
@@ -1426,6 +1513,19 @@ time.date-from-t0 {
   flex: 0 0 auto;
   font-size: 0.7rem;
   color: var(--datalib-muted);
+}
+.problem-fold-button {
+  font: inherit;
+  font-size: 0.75rem;
+  padding: 0;
+  color: var(--datalib-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.problem-fold-button:hover {
+  color: inherit;
 }
 .problem-jump {
   color: inherit;

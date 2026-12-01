@@ -96,9 +96,9 @@ fn profile() -> RenderProfile {
         stamp_precision: STAMP_PRECISION,
         provider: Provider::AppleMessages,
         source_label: "Messages".to_string(),
-        chat_kind: "Messages Chat".to_string(),
-        message_kind: "Messages Message".to_string(),
-        reaction_kind: "Messages Tapback".to_string(),
+        chat_kind: crate::kinds::MESSAGES_CHAT,
+        message_kind: crate::kinds::MESSAGES_MESSAGE,
+        reaction_kind: crate::kinds::MESSAGES_TAPBACK,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
@@ -191,6 +191,7 @@ pub fn render(
         &profile(),
         &changed.chats,
         source_id,
+        &datalib_etl::blob_cas::step_of_tree(raw_dir),
         &HashMap::new(),
         progress,
         on_doc_complete,
@@ -349,6 +350,7 @@ async fn load(
                 byte_len: r.get::<Option<i64>, _>("total_bytes").filter(|n| *n > 0),
                 source_url: filename,
                 ref_id: None,
+                key: None,
             });
     }
 

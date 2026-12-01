@@ -15,7 +15,7 @@ use tracing::debug;
 use datalib_etl::progress::RunBar;
 use datalib_etl_web::http::{latchkey_curl, HttpError, HttpRequest, HttpService, LatchkeySettings};
 use datalib_etl_web::owed::{BatchError, Fetched, Fetcher, Listed, Outcome};
-use datalib_etl_web::owed_files::{self, File, Got, HeldFiles};
+use datalib_etl_web::owed_files::{self, File, Got, HeldFiles, SizeLimit};
 
 use super::api::{served, LATCHKEY_FILE_TIMEOUT};
 use super::db::{OwedFile, RawDb};
@@ -28,7 +28,7 @@ pub const FILE_BATCH: usize = 8;
 pub struct FileFetcher<'a> {
     pub db: &'a RawDb,
     pub latchkey: &'a LatchkeySettings,
-    pub blob_size_limit_bytes: Option<u64>,
+    pub size_limit: SizeLimit,
     /// `file_id → blake3` for every file whose bytes the CAS holds, under
     /// any message: a file's bytes never change, so one already hashed
     /// under one message is not fetched for another. Loaded once per
@@ -131,7 +131,7 @@ impl FileFetcher<'_> {
             }));
         }
         let size = owed.file.get("size").and_then(Value::as_u64);
-        if let Some(skipped) = owed_files::over_limit(size, self.blob_size_limit_bytes) {
+        if let Some(skipped) = owed_files::over_limit(size, self.size_limit.of(file_id)) {
             return Ok(skipped);
         }
         let req = HttpRequest::get(HttpService::Slack, url)

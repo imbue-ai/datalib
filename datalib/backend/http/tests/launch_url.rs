@@ -4,15 +4,14 @@
 //! process of the same user, including one a protected library's folder
 //! keeps out, and with the token that process needs no folder at all.
 
+mod server;
+
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
-const PATIENCE: Duration = Duration::from_secs(30);
-
-fn server(root: &Path) -> Command {
+fn server_command(root: &Path) -> Command {
     let bin = std::env::var_os("DATALIB_HTTP_BIN").expect("DATALIB_HTTP_BIN");
     let mut cmd = Command::new(bin);
     cmd.arg("--no-open")
@@ -26,17 +25,9 @@ fn server(root: &Path) -> Command {
 }
 
 fn wait_for_token_file(root: &Path) -> String {
-    let path = root.join("system/api-token");
-    let deadline = Instant::now() + PATIENCE;
-    loop {
-        if let Ok(token) = std::fs::read_to_string(&path) {
-            if !token.trim().is_empty() {
-                return token.trim().to_string();
-            }
-        }
-        assert!(Instant::now() < deadline, "no {}", path.display());
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    server::wait_for_file(&root.join("system/api-token"), "api token")
+        .trim()
+        .to_string()
 }
 
 /// Everything the server wrote to stderr, up to its death. The token file
@@ -65,7 +56,10 @@ fn stderr_of(mut child: Child) -> String {
 fn a_parent_gets_the_url_on_its_pipe_and_stderr_never_holds_the_token() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("lib");
-    let mut child = server(&root).arg("--url-stdout").spawn().expect("spawn");
+    let mut child = server_command(&root)
+        .arg("--url-stdout")
+        .spawn()
+        .expect("spawn");
 
     let stdout = child.stdout.take().expect("stdout");
     let (tx, rx) = mpsc::channel();
@@ -75,7 +69,7 @@ fn a_parent_gets_the_url_on_its_pipe_and_stderr_never_holds_the_token() {
         let _ = tx.send(line);
     });
     let line = rx
-        .recv_timeout(PATIENCE)
+        .recv_timeout(server::STARTUP)
         .expect("the server announced no URL on stdout");
     let (origin, in_url) = line
         .trim()
@@ -97,7 +91,7 @@ fn a_pinned_token_is_used_and_stays_off_a_supervised_stderr() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("lib");
     let pinned = "a-token-the-parent-chose";
-    let child = server(&root)
+    let child = server_command(&root)
         .env("DATALIB_TOKEN", pinned)
         .spawn()
         .expect("spawn");

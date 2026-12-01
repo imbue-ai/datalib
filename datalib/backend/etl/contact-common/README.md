@@ -70,7 +70,10 @@ card is read together inside its address book, a place, when the
 provider names one in `ContactDoc::address_book`: the `contacts` source
 does, keyed by its `addressbooks` row, which a rename keeps; LinkedIn's
 connections and Facebook's friends keep no list of their own, so their
-cards sit at the top of the source.
+cards sit at the top of the source. A container that owns itself is
+pointed at and not carried: the `contacts` source emits every address
+book it lists, empty ones too, and each category once, and a group's
+own card is that group's one node.
 
 A change to what this crate writes bumps the `RENDER_VERSION` of every
 provider that calls it: `contacts`, `linkedin` and `facebook`.

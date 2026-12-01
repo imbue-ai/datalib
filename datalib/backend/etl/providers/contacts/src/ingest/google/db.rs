@@ -204,7 +204,7 @@ impl RawDb {
     ) -> Result<Option<String>> {
         let rows: Vec<(String, String)> = sql!(
             "contacts.google.read_sync_token_and_labels",
-            "SELECT scope, last_seen_at_utc FROM sync_scope_state WHERE scope IN (?, ?)"
+            "SELECT scope, token FROM sync_scope_state WHERE scope IN (?, ?) AND token IS NOT NULL"
         )
         .query_as()
         .bind(token_scope(book))
@@ -226,9 +226,9 @@ impl RawDb {
         labels: Option<&str>,
     ) -> Result<()> {
         Self::delete_google_sync_token(tx, book).await?;
-        dr::upsert_scope_state(&mut **tx, &token_scope(book), token).await?;
+        dr::upsert_scope_token(&mut **tx, &token_scope(book), token).await?;
         if let Some(labels) = labels {
-            dr::upsert_scope_state(&mut **tx, &labels_scope(book), labels).await?;
+            dr::upsert_scope_token(&mut **tx, &labels_scope(book), labels).await?;
         }
         Ok(())
     }
@@ -246,7 +246,7 @@ impl RawDb {
         .bind(labels_scope(book))
         .execute(&mut **tx)
         .await
-        .context("forget the sync token")?;
+        .context("delete the sync token")?;
         Ok(())
     }
 

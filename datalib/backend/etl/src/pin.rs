@@ -121,9 +121,10 @@ mod reader_tests {
         )
         .await
         .unwrap();
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         test_sql!("INSERT INTO users VALUES ('u1', 'ann')")
             .query()
             .execute(&pool)
@@ -206,9 +207,10 @@ mod reader_tests {
         )
         .await
         .unwrap();
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         let dirty = test_sql!("SELECT count(*) FROM dolt_status");
         assert_eq!(
             count(&pool, dirty.clone()).await.unwrap(),
@@ -263,9 +265,10 @@ mod reader_tests {
         )
         .await
         .unwrap();
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
 
         for i in 0..8 {
             test_sql!("INSERT INTO entities VALUES (?, 'x')")
@@ -310,9 +313,10 @@ mod reader_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("newborn.doltlite_db");
         let pool = bare_store(&path).await;
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         assert!(
             datalib_pin::head(&pool).await.unwrap().is_some(),
             "precondition: the birth commit answers, which is why a hash \
@@ -335,9 +339,10 @@ mod reader_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("half.doltlite_db");
         let pool = bare_store(&path).await;
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         test_sql!("CREATE TABLE entities (id TEXT PRIMARY KEY, body TEXT)")
             .query()
             .execute(&pool)
@@ -370,9 +375,10 @@ mod reader_tests {
         )
         .await
         .unwrap();
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         assert!(carries_committed_schema(&pool).await);
         let reader = doltlite_raw::open_reader(&path, None)
             .await
@@ -401,9 +407,10 @@ mod reader_tests {
         )
         .await
         .unwrap();
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         test_sql!("INSERT INTO entities VALUES ('a')")
             .query()
             .execute(&pool)

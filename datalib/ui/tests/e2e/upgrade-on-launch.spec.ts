@@ -10,11 +10,19 @@
 import { test, expect, type Page } from "@playwright/test";
 
 type Upgrade = {
+  upgrading: boolean;
   migrating: boolean;
   settled: boolean;
   steps: { step: string; state: string; error: string | null }[];
   rerender: string[];
+  request: string | null;
 };
+
+// A card on screen (the pinned Manage, say) may still be reading the
+// config when a test ends; its stubbed answer then has no test to go to.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
 
 async function launchWith(page: Page, upgrade: Upgrade) {
   await page.route("**/api/config", async (route) => {
@@ -27,6 +35,7 @@ async function launchWith(page: Page, upgrade: Upgrade) {
 }
 
 const MIGRATING: Upgrade = {
+  upgrading: true,
   migrating: true,
   settled: false,
   steps: [
@@ -37,9 +46,11 @@ const MIGRATING: Upgrade = {
     { step: "ten-forward/ingest", state: "waiting", error: null },
   ],
   rerender: [],
+  request: null,
 };
 
 const MIGRATED: Upgrade = {
+  upgrading: true,
   migrating: false,
   settled: true,
   steps: [
@@ -55,6 +66,7 @@ const MIGRATED: Upgrade = {
     "ten-forward/render_markdown",
     "unified_grid_and_search_index/unified_grid_and_search_index",
   ],
+  request: null,
 };
 
 test("the pass puts the upgrade screen in front of the library, saying how each source is going", async ({
@@ -109,6 +121,7 @@ test("a step the pass could not ask turns the pill red, not a dialog, until dism
   page,
 }) => {
   await launchWith(page, {
+    upgrading: false,
     migrating: false,
     settled: true,
     steps: [
@@ -116,6 +129,7 @@ test("a step the pass could not ask turns the pill red, not a dialog, until dism
       { step: "holodeck-slack/ingest", state: "done", error: null },
     ],
     rerender: [],
+    request: null,
   });
   await expect(page.getByRole("searchbox", { name: "Search your data" })).toBeVisible();
   await expect(page.getByTestId("upgrading")).toHaveCount(0);

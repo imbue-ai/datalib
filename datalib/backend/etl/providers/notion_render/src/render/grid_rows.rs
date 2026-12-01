@@ -159,7 +159,7 @@ fn page_row(
     GridRow::builder()
         .uuid(id.uuid.clone())
         .provider(Provider::Notion)
-        .kind("Notion Page")
+        .kind(crate::kinds::NOTION_PAGE)
         .source_label("Notion")
         .is_document(true)
         .item_count(Some(1))
@@ -169,7 +169,6 @@ fn page_row(
         .author_handle(handle_str(user_handle(author_id, emails)))
         .conversation_name(Some(title.to_string()))
         .conversation_uuid(id.uuid.clone())
-        .entire_chat(format!("/chat/{}", id.uuid))
         .body(title.to_string())
         .source_url(Some(notion_url(&pid)))
         .upstream_id(Some(id.natural_key))
@@ -219,7 +218,7 @@ fn thread_rows(
         GridRow::builder()
             .uuid(thread.uuid.clone())
             .provider(Provider::Notion)
-            .kind("Notion Comment Thread")
+            .kind(crate::kinds::NOTION_COMMENT_THREAD)
             .source_label("Notion")
             .is_document(true)
             .item_count(Some(members_sorted.len() as i64))
@@ -246,7 +245,6 @@ fn thread_rows(
             .author_handle(handle_str(comment_author_handle(first, emails)))
             .conversation_name(Some(page_title.to_string()))
             .conversation_uuid(thread.uuid.clone())
-            .entire_chat(format!("/chat/{}", thread.uuid))
             .body(aggregated_text)
             .source_url(Some(thread_url.clone()))
             .upstream_id(Some(thread.natural_key.clone()))
@@ -268,7 +266,7 @@ fn thread_rows(
             GridRow::builder()
                 .uuid(id.uuid)
                 .provider(Provider::Notion)
-                .kind("Notion Comment")
+                .kind(crate::kinds::NOTION_COMMENT)
                 .source_label("Notion")
                 .item_count(Some(1))
                 .created_at(created_time.map(str::to_string))
@@ -283,7 +281,6 @@ fn thread_rows(
                 .conversation_name(Some(page_title.to_string()))
                 .conversation_uuid(thread.uuid.clone())
                 .message_index(Some(idx as i64))
-                .entire_chat(format!("/chat/{}", thread.uuid))
                 .body(comment_text_plain(c))
                 .source_url(Some(thread_url.clone()))
                 .upstream_id(Some(id.natural_key))
@@ -408,7 +405,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             page_title: title,
             inputs,
             rows,
-            data_nodes: at.data_nodes,
+            data_nodes: vec![at.own],
             problems,
         });
     }
@@ -461,7 +458,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
         let markdown_uuid = ids::discussion(stanza, disc_id).uuid;
         let created_time = page_created.get(page_id.as_str()).copied().flatten();
         let page_uuid = ids::page(stanza, &page_id, created_time).uuid;
-        let mut at = tree::page(
+        let at = tree::page(
             &markdown_uuid,
             stanza,
             &PageNode {
@@ -486,7 +483,6 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             inputs.lookup("users", &parsed.user_emails),
             &mut problems,
         );
-        at.data_nodes.push(thread_node);
         threads.push(ThreadDocument {
             markdown_uuid,
             discussion_uuid: disc_id.clone(),
@@ -495,7 +491,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             anchor_block_uuid: parent_block_id.clone(),
             inputs,
             rows,
-            data_nodes: at.data_nodes,
+            data_nodes: vec![thread_node],
             problems,
         });
     }
@@ -618,10 +614,11 @@ mod tests {
         assert_eq!(page_doc.data_nodes[0].uuid, page_uuid);
         assert_eq!(page_doc.rows[0].parent_uuid, None, "a top page");
         let t = &docs.threads[0];
-        let thread_node = t.data_nodes.last().unwrap();
+        let [thread_node] = &t.data_nodes[..] else {
+            panic!("a thread carries its own node alone: {:?}", t.data_nodes)
+        };
         assert_eq!(thread_node.uuid, t.markdown_uuid);
         assert_eq!(thread_node.parent_uuid.as_deref(), Some(page_uuid));
-        assert_eq!(t.data_nodes[0].uuid, page_uuid);
         assert_eq!(t.rows[0].parent_uuid.as_deref(), Some(page_uuid));
         assert_eq!(t.rows[0].read_uuid.as_deref(), Some(page_uuid));
         assert_eq!(

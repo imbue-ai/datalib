@@ -160,7 +160,7 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
   libraryTreeView: {
     title: "Library",
     description:
-      "Your library as a tree, like an editor's file panel: each source, its accounts, labels, channels and folders, and what each holds beside it.",
+      "Your library as a tree, like an editor's file panel: each source with its steps, accounts, labels, channels and folders; your applets; and Manage. What you pick is shown beside it.",
     icon: "book",
     gallery: "libraryTreeView()",
   },

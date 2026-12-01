@@ -271,15 +271,15 @@ fresh is the mirror?".
 
 ### `sync_scope_state`
 
-The download's own markers, one per scope it names. Despite the
-column's name, the value is not always a time: Gmail and JMAP keep
-their upstream change token here.
+The download's own markers, one per scope it names. A marker is one of
+two kinds, never both: upstream's own token, or a time Datalib took.
 
 | column | what it holds |
 |---|---|
 | `scope` | what the marker is for, in the download's own spelling |
-| `last_seen_at_utc` | the marker: a time, or an upstream token |
-| `tz_offset` | the offset, when the marker is a time |
+| `token` | upstream's value, exactly as given: a JMAP state, a Gmail history id, a Google sync token, the labels a book was listed under, a marker such as Garmin's `done` or its first day |
+| `last_seen_at_utc` | a time Datalib took, in UTC: when a listing was last read whole, or the earliest day a Gmail listing reached |
+| `tz_offset` | that time's offset |
 
 ### `ingested_files`
 
@@ -611,6 +611,29 @@ Where each email's `.eml` is in `blobs.sqlite`.
 | `email_id` | the `emails.id` |
 | `blob_id` | the `emails.blob_id` |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when the message was over the size limit |
+
+### `email_remote_media`
+
+Each image, video or background an email's HTML loads from another
+host, and its copy in `blobs.sqlite` once a person let it load. An
+image nobody let load stays here without bytes and is never fetched.
+
+| column | what it holds |
+|---|---|
+| `id` | `<email id>#<url>` |
+| `email_id` | the `emails.id` |
+| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
+
+### `email_remote_scans`
+
+Which `.eml` each email was read from for its remote images. An email
+whose stored `.eml` is not the one named here is read again.
+
+| column | what it holds |
+|---|---|
+| `email_id` | the `emails.id` |
+| `eml_blake3` | the `email_blobs.blake3` it was read from |
 
 ### `listed_messages`
 
@@ -1884,13 +1907,17 @@ with a listing of the app's `media/` folder.
 ### `beeper_media_files`
 
 One row per file copied out of the app's `media/` folder. A file the app
-later evicts keeps its row.
+later evicts keeps its row. It is the blob store's edge table for these
+files: a page links a cached file by its key,
+`/data/<group>/ingest/ref/beeper_media_files/<rel_path>`, whether or not
+it is held. Its size is `cas_objects.byte_len`.
 
 | column | what it holds |
 |---|---|
+| `id` | `<server>#<rel_path>` |
+| `server` | the first part of the path, the server or `localhost<bridge>` |
 | `rel_path` | the file's path under `media/`, `<server>/<media id>` |
 | `blake3` | the hash of its bytes, the key of its row in `blobs.sqlite`'s `cas_objects` |
-| `size_bytes` | its size in bytes |
 
 ## CardDAV, Fastmail, Google and `.vcf` contacts (`contacts`)
 
@@ -2683,6 +2710,13 @@ The store holds the session files Claude Code keeps on this machine.
 the structured result beside it as `toolUseResult`. The other kinds of
 line are not stored; `transcripts.payload` sums them up.
 
+**Images are not in the line.** Where Claude Code wrote an image's
+base64 — an `image` block's `source.data`, or `toolUseResult.file.base64`
+when a tool read an image file — the mirror keeps `datalib_ref` instead,
+and the bytes are in `blobs.sqlite`: look the ref up in `record_blobs`,
+then `cas_objects` on its `blake3`. An image whose base64 did not decode
+is kept in the line as written.
+
 **Which id is which:**
 
 | you have | it is in the mirror as |
@@ -2808,6 +2842,17 @@ One row per `user`, `assistant` or `system` line of a session file.
 | `payload` | the line as Claude Code wrote it; `payload ->> '$.type'` is its kind |
 | `transcript_id` | the `transcripts.id` of the file it is in |
 
+### `record_blobs`
+
+One row per image a line carried, its bytes in `blobs.sqlite`.
+
+| column | what it holds |
+|---|---|
+| `id` | `<transcript_id>#<ref_id>` |
+| `transcript_id` | the `transcripts.id` of the file the line is in |
+| `ref_id` | the `datalib_ref` the line names the image by: `<records.id>/image<n>`, the line's images counted in order from 0 |
+| `blake3` | the `cas_objects.blake3` holding the bytes |
+
 ## Codex (`codex`)
 
 The store holds the rollout files Codex keeps on this machine.
@@ -2819,6 +2864,15 @@ directory, the policies), `response_item` (what the model saw and said:
 `custom_tool_call`, `function_call_output`, …), `event_msg` (what the
 UI was told), `compacted`, and from 0.155 `world_state` and
 `token_usage_record`. Every line is kept.
+
+**Images are not in the line.** Where Codex wrote an image as a
+`data:…;base64,` URL — the `image_url` of an `input_image` item, in a
+prompt or in a tool's output, or an entry of a `user_message` event's
+`images` — the mirror keeps `{"datalib_ref": …, "media_type": …}`
+instead, and the bytes are in `blobs.sqlite`: look the ref up in
+`record_blobs`, then `cas_objects` on its `blake3`. An image whose
+base64 did not decode, or one Codex named by any other URL, is kept as
+written.
 
 **Which id is which:**
 
@@ -2943,6 +2997,17 @@ One row per line of a rollout, every kind of line.
 | `payload` | the line as Codex wrote it; `payload ->> '$.type'` is its kind, `payload ->> '$.payload.type'` an item's |
 | `transcript_id` | the thread it is in, a `transcripts.id` |
 | `line_no` | its line number in the file, counting from 1; the order to read a thread in |
+
+### `record_blobs`
+
+One row per image a line carried, its bytes in `blobs.sqlite`.
+
+| column | what it holds |
+|---|---|
+| `id` | `<transcript_id>#<ref_id>` |
+| `transcript_id` | the thread the line is in, a `transcripts.id` |
+| `ref_id` | the `datalib_ref` the line names the image by: `<records.id>/image<n>`, the line's images counted in order from 0 |
+| `blake3` | the `cas_objects.blake3` holding the bytes |
 
 ## Discord (`discord`)
 
@@ -6136,8 +6201,8 @@ One row per user a page, a people property or a comment names, read once.
 ### `tree`
 
 One row per page, database and block a page sits under, and per page
-itself. It is what the path above a page and the table of contents are
-built from.
+itself. It is what the path above a page and the Library tree's pages
+and databases are built from.
 
 | column | what it holds |
 |---|---|
@@ -6320,13 +6385,19 @@ This heading deliberately has no `(`perseus`)` code span: the check on
 
 ### Is the copy complete?
 
-Perseus keeps no store, so there are no `problems`, `sync_runs` or
-owed-record rows to read. The only signals are:
+Perseus keeps no store, so there are no `sync_runs` or owed-record
+rows to read. The signals are:
 
 1. **The ingest step's last run.** A run that did not download every
    file fails, naming each file that failed (`N of M perseus files did
    not download`). The app's Manage row and the step's logs show it.
-2. **The files on disk.** Every name in `files` (or in the default
+2. **Its `problems.sqlite`.** A file larger than 64 MiB is not
+   downloaded and does not fail the run: it is a warning row
+   (`over_size_limit`, scope `file:<path>`) in
+   `<data_root>/<group>/ingest/problems.sqlite`, a plain SQLite file,
+   and any earlier copy of it is kept. The row goes once the file
+   downloads.
+3. **The files on disk.** Every name in `files` (or in the default
    list) should be in `<data_root>/<group>/ingest/` under its base name.
    A file's modification time is when it was last downloaded.
 

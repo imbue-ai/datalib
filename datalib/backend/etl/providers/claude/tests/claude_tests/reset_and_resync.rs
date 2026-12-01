@@ -171,6 +171,7 @@ async fn a_reset_and_resync_preserves_data_tables() {
         datalib_etl::doltlite_raw::head_commit(db.pool())
             .await
             .unwrap()
+            .expect("this build links doltlite, so the first seal is a commit")
     };
     db.close().await;
     let s1 = s1.unwrap();
@@ -273,10 +274,8 @@ async fn a_reset_and_resync_preserves_data_tables() {
         }
     }
 
-    // Second commit + dolt_log assertion. Only meaningful when the
-    // build is actually linked against doltlite (stock libsqlite3
-    // returns NULL from dolt_commit).
-    if let Some(first_hash) = first_hash {
+    // Second commit + dolt_log assertion.
+    {
         configure_committer(&pool).await;
         let second_hash: Option<String> =
             datalib_etl::doltlite_raw::commit_run(&pool, "reset-test: second")
@@ -331,11 +330,6 @@ async fn a_reset_and_resync_preserves_data_tables() {
                 );
             }
         }
-    } else {
-        eprintln!(
-            "[reset_and_resync_test] dolt extensions not linked — \
-             skipped dolt_log assertions (data-equality already verified)"
-        );
     }
 }
 

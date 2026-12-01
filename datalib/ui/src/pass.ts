@@ -3,8 +3,10 @@
 // (§"Resets and purges"). Each becomes one `PassView`, which
 // `PassIndicator.vue` draws the same way whichever it is.
 
-import type { FreeSpace, PassRow, PassState, Upgrade } from "@/api";
+import type { FreeSpace, ManageRow, PassRow, PassState, Upgrade } from "@/api";
 import { formatBytes } from "@/config/bytes";
+import { quantityText } from "@/cards/cellRenderers";
+import { statusTone, type Tone } from "@/cards/dashboard";
 
 const INDEX_GROUP = "unified_grid_and_search_index";
 
@@ -21,6 +23,11 @@ export function stepSource(step: string): StepSource {
 /// name the config gives it.
 export function keepsItsName(group: string): boolean {
   return group === INDEX_GROUP;
+}
+
+/// A source's state in the pass as the colour a step's status reads in.
+export function passStateTone(state: PassState): Tone {
+  return state === "done" ? "ok" : statusTone(state);
 }
 
 const WORST: PassState[] = ["failed", "running", "waiting", "done"];
@@ -153,16 +160,46 @@ function rerunView(upgrade: Upgrade): PassView | null {
   };
 }
 
-/// Whether the library waits on the upgrade: while the launch's pass runs,
-/// and while any step it found in a shape this version does not read has
-/// not run again. Nothing reads such a store meanwhile.
+/// Whether the library waits on the upgrade: the server says so in one
+/// field, which stays true while the launch's pass runs, while the request
+/// it opened to re-run what it found in another shape is open, the index
+/// below them included, and while any such step has not run again.
+/// Nothing reads such a store meanwhile, and the index is incomplete until
+/// its one run after them is done.
 export function upgrading(upgrade: Upgrade): boolean {
-  return upgrade.migrating || upgrade.rerender.length > 0;
+  return upgrade.upgrading;
+}
+
+/// Each source with work left in the upgrade's request, as the Sources
+/// card's rows say it: its status, how much its running step has queued,
+/// and when the source is done at its recent pace.
+export function reRunRows(request: string, rows: ManageRow[]): PassViewRow[] {
+  const inIt = (r: ManageRow) => r.stop_request_ids.includes(request);
+  return rows
+    .filter((g) => g.kind === "group" && inIt(g))
+    .map((g) => {
+      const steps = rows.filter((s) => s.kind === "step" && s.group === g.id && inIt(s));
+      const running = steps.some((s) => s.status.key === "running");
+      const queued = steps.find((s) => s.queue.value);
+      const said = [
+        running ? "Re-running" : "Waiting",
+        queued && `${quantityText(queued.queue)} to go`,
+        quantityText(g.eta) && `${quantityText(g.eta)} left`,
+      ];
+      return {
+        ...stepSource(`${g.id}/`),
+        state: running ? "running" : "waiting",
+        error: null,
+        freed: null,
+        said: said.filter(Boolean).join(" · "),
+      };
+    });
 }
 
 /// What the upgrade screen says while [`upgrading`]: each source and how
-/// it stands, first in the pass, then in its re-run.
-export function upgradingView(upgrade: Upgrade): PassView {
+/// it stands, first in the pass, then in its re-run. `rows` are the
+/// Sources card's, once loaded.
+export function upgradingView(upgrade: Upgrade, rows: ManageRow[] | null): PassView {
   if (upgrade.migrating) {
     const all = sourceRows(upgrade.steps);
     return {
@@ -173,6 +210,21 @@ export function upgradingView(upgrade: Upgrade): PassView {
         "Each source is bringing what it stored up to date. Nothing is downloaded. " +
         "The library opens when every source is done.",
       rows: all.map((r) => ({ ...r, said: UPGRADE_SAID[r.state] })),
+      running: true,
+    };
+  }
+  if (upgrade.request !== null && rows !== null) {
+    const left = reRunRows(upgrade.request, rows);
+    return {
+      tone: "updating",
+      label: `Re-running ${sources(left.length)}`,
+      heading: "Updating your library for this version",
+      blurb:
+        "This version keeps these sources' data in a new shape, so each is being re-run " +
+        "from what is already downloaded, then the search index is built once over all of " +
+        "them. Nothing is downloaded, and syncs wait until it is done. The library opens " +
+        "when they are.",
+      rows: left,
       running: true,
     };
   }

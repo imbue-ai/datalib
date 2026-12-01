@@ -158,6 +158,25 @@ impl RawDb {
         }))
     }
 
+    /// Every folder a PDF is in, at any depth: the folders on the way to
+    /// each `pdf_paths` row, root-relative, each once, in order. A folder
+    /// with no PDF anywhere under it is none of the source's.
+    pub async fn folders(&self) -> Result<Vec<String>> {
+        let paths: Vec<String> = sql!("pdf.list_path_ids", "SELECT id FROM pdf_paths")
+            .query_scalar()
+            .fetch_all(self.pool())
+            .await
+            .context("read pdf_paths")?;
+        let mut out = std::collections::BTreeSet::new();
+        for path in &paths {
+            let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+            for depth in 1..parts.len() {
+                out.insert(parts[..depth].join("/"));
+            }
+        }
+        Ok(out.into_iter().collect())
+    }
+
     pub async fn write_batch(
         &self,
         docs: &[PdfDocumentRow],

@@ -263,6 +263,7 @@ mod tests {
             targets: targets.iter().map(|t| t.to_string()).collect(),
             opened_by: "ui".into(),
             closed: None,
+            request: None,
         };
         let collect = run_start(&[], &[wipe(JobKind::Collect, &[])]);
         assert_eq!(collect.kind, RunKind::Shrink);

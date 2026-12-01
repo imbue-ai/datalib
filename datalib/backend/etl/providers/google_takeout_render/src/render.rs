@@ -55,7 +55,8 @@ use datalib_sql::{sql_id, Sql};
 /// v12: a Chat message's stamps keep the zone its date was written in.
 /// v13: a Chat space, a Voice conversation and a feed are one document
 ///     each, under the chat's own uuid, rather than one per month or year.
-pub const RENDER_VERSION: u32 = 13;
+/// v14: a Chat message's "Edited" whose date names no zone is written `Z`.
+pub const RENDER_VERSION: u32 = 14;
 
 /// Projection for `BlobBundle::load_many` over the Voice CAS edge: the
 /// `ref_name` (attachment filename) is the bundle key; `content_type`
@@ -70,9 +71,9 @@ fn profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::GoogleTakeout,
         source_label: "Google Chat".to_string(),
-        chat_kind: "Google Chat".to_string(),
-        message_kind: "Google Chat Message".to_string(),
-        reaction_kind: "Google Chat Reaction".to_string(),
+        chat_kind: crate::kinds::GOOGLE_CHAT,
+        message_kind: crate::kinds::GOOGLE_CHAT_MESSAGE,
+        reaction_kind: crate::kinds::GOOGLE_CHAT_REACTION,
         chat_entity_kind: ids::KIND_SPACE,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -85,9 +86,9 @@ fn voice_profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::GoogleTakeout,
         source_label: "Google Voice".to_string(),
-        chat_kind: "Google Voice Conversation".to_string(),
-        message_kind: "Google Voice Message".to_string(),
-        reaction_kind: "Google Voice Reaction".to_string(),
+        chat_kind: crate::kinds::GOOGLE_VOICE_CONVERSATION,
+        message_kind: crate::kinds::GOOGLE_VOICE_MESSAGE,
+        reaction_kind: crate::kinds::GOOGLE_VOICE_REACTION,
         chat_entity_kind: ids::KIND_VOICE_CONVERSATION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -161,16 +162,27 @@ pub fn render(
     let Some(db) = block_on(RawDb::open_reader(&db_path, range.pin))? else {
         return Ok(RenderOutcome::default());
     };
-    let rendered = render_open(&db, source_id, progress, on_doc_complete, range, blob_bytes);
+    let blob_step = datalib_etl::blob_cas::step_of_store(&db_path);
+    let rendered = render_open(
+        &db,
+        source_id,
+        &blob_step,
+        progress,
+        on_doc_complete,
+        range,
+        blob_bytes,
+    );
     // Closed, not dropped: the next open of this store is a second
     // connection until this one is actually gone.
     block_on(db.close());
     rendered
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_open(
     db: &RawDb,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
     range: RawRange<'_>,
@@ -212,6 +224,7 @@ fn render_open(
         let mut renderer = ChatRenderer::new(
             profile,
             source_id,
+            blob_step,
             chats.iter().map(|c| c.render_units.len()).sum(),
             progress,
             &mut *on_doc_complete,
@@ -550,6 +563,9 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
             href: None,
             byte_len: None,
             source_url: None,
+            key: Some(datalib_etl_chat_common::FileKey::of::<VoiceAttachmentRow>(
+                &ref_name,
+            )),
             ref_id: Some(ref_name),
         })
         .collect();

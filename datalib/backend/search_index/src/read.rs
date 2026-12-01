@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::IndexKey;
 use anyhow::{bail, Context, Result};
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
@@ -22,8 +23,8 @@ pub struct Reader {
 
 /// Every document whose chunks were cut from the rendering the keyword
 /// index holds, by uuid, each with the chunks a model has a vector for.
-/// A document is built from its rendering (`content_hash`, which the
-/// sections and the chunks follow from) and its chunks' vectors (each a
+/// A document is built from its rendering and drawing (its
+/// [`crate::IndexKey`], which the sections and the chunks follow from) and its chunks' vectors (each a
 /// pure function of its chunk's hash), so a later read shares every
 /// document whose rendering has not moved and that had no chunk waiting
 /// for a vector, and builds only the rest, reading from the cache only
@@ -45,7 +46,7 @@ pub struct HeldDoc {
     /// One unit vector per chunk, laid end to end, in half precision
     /// ([`crate::half`]): half the memory of the f32 the cache stores.
     pub vectors: Vec<u16>,
-    content_hash: String,
+    key: IndexKey,
     /// Each chunk's hash, by its place in `chunks`.
     hashes: Vec<String>,
     /// The hashes of its chunks the cache had no vector for.
@@ -126,7 +127,8 @@ impl Held {
 
 const DOCUMENTS_OF_SOURCE: Sql = sql!(
     "search_index.read.list_documents_of_source",
-    "SELECT markdown_uuid, content_hash FROM search_documents WHERE source_id = ?"
+    "SELECT markdown_uuid, text_hash_blake3, text_version FROM search_documents \
+      WHERE source_id = ?"
 );
 
 /// What [`Reader::coverage_of`] reads: one source's documents, or every
@@ -137,7 +139,7 @@ pub(crate) fn held_documents_sql(source_id: Option<&str>) -> Sql {
         Some(_) => DOCUMENTS_OF_SOURCE,
         None => sql!(
             "search_index.read.list_every_document",
-            "SELECT markdown_uuid, content_hash FROM search_documents"
+            "SELECT markdown_uuid, text_hash_blake3, text_version FROM search_documents"
         ),
     }
 }
@@ -202,27 +204,27 @@ impl Reader {
         let other: Option<i64> = sql!(
             "search_index.read.find_doc_of_other_version",
             "SELECT 1 FROM search_documents \
-              WHERE source_id = ?1 AND content_hash NOT LIKE '%' || ?2 LIMIT 1"
+              WHERE source_id = ?1 AND text_version != ?2 LIMIT 1"
         )
         .query_scalar()
         .bind(source_id)
-        .bind(crate::text::key_suffix())
+        .bind(crate::text::INDEX_TEXT_VERSION)
         .fetch_optional(&self.index)
         .await
         .context("look for documents drawn by another version")?;
         Ok(other.is_some())
     }
 
-    /// `markdown_uuid → content_hash` for every document of `source_id`
-    /// the keyword index holds: what its `embed` cuts into chunks.
-    pub async fn documents_of(&self, source_id: &str) -> Result<BTreeMap<String, String>> {
-        let rows: Vec<(String, String)> = DOCUMENTS_OF_SOURCE
+    /// `markdown_uuid → key` for every document of `source_id` the keyword
+    /// index holds: what its `embed` cuts into chunks.
+    pub async fn documents_of(&self, source_id: &str) -> Result<BTreeMap<String, IndexKey>> {
+        let rows: Vec<KeyRow> = DOCUMENTS_OF_SOURCE
             .query_as()
             .bind(source_id)
             .fetch_all(&self.index)
             .await
             .context("read the indexed documents")?;
-        Ok(rows.into_iter().collect())
+        Ok(rows.into_iter().map(keyed).collect())
     }
 
     /// Whether `source_id`'s last keyword pass finished: until it does,
@@ -257,11 +259,11 @@ impl Reader {
     /// embedded: cut from the rendering the index holds, and every one of
     /// its chunks with a vector under `model`.
     pub async fn states(&self, model: &str, uuids: &[String]) -> Result<HashMap<String, bool>> {
-        let mut held: Vec<(String, String)> = Vec::new();
+        let mut held: Vec<(String, IndexKey)> = Vec::new();
         for batch in uuids.chunks(BATCH) {
-            let rows: Vec<(String, String)> = sql!(
+            let rows: Vec<KeyRow> = sql!(
                 "search_index.read.read_document_hashes",
-                "SELECT markdown_uuid, content_hash FROM search_documents \
+                "SELECT markdown_uuid, text_hash_blake3, text_version FROM search_documents \
                   WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
             )
             .query_as()
@@ -269,7 +271,7 @@ impl Reader {
             .fetch_all(&self.index)
             .await
             .context("read the documents")?;
-            held.extend(rows);
+            held.extend(rows.into_iter().map(keyed));
         }
         let asked: Vec<String> = held.iter().map(|(uuid, _)| uuid.clone()).collect();
         self.embedded(model, held, Some(&asked)).await
@@ -287,10 +289,13 @@ impl Reader {
         if let Some(source_id) = source_id {
             query = query.bind(source_id);
         }
-        let held: Vec<(String, String)> = query
+        let held: Vec<(String, IndexKey)> = query
             .fetch_all(&self.index)
             .await
-            .context("read the documents")?;
+            .context("read the documents")?
+            .into_iter()
+            .map(keyed)
+            .collect();
         let documents = held.len() as u64;
         let embedded = match source_id {
             None => self.embedded(model, held, None).await?,
@@ -305,12 +310,12 @@ impl Reader {
         ))
     }
 
-    /// Whether each of `held`, `(markdown_uuid, content_hash)`, is
-    /// embedded; `asked` narrows what is read of the cache.
+    /// Whether each of `held`, `(markdown_uuid, key)`, is embedded;
+    /// `asked` narrows what is read of the cache.
     async fn embedded(
         &self,
         model: &str,
-        held: Vec<(String, String)>,
+        held: Vec<(String, IndexKey)>,
         asked: Option<&[String]>,
     ) -> Result<HashMap<String, bool>> {
         let filed = match &self.cache {
@@ -326,10 +331,9 @@ impl Reader {
         let have = self.vectors_held(model, &hashes).await?;
         Ok(held
             .into_iter()
-            .map(|(uuid, content_hash)| {
+            .map(|(uuid, key)| {
                 let embedded = filed.get(&uuid).is_some_and(|(cut_from, chunks)| {
-                    *cut_from == content_hash
-                        && chunks.iter().all(|c| have.contains(c.hash.as_str()))
+                    *cut_from == key && chunks.iter().all(|c| have.contains(c.hash.as_str()))
                 });
                 (uuid, embedded)
             })
@@ -411,7 +415,8 @@ impl Reader {
         }
         let docs: Vec<DocRow> = sql!(
             "search_index.read.list_documents_with_ids",
-            "SELECT doc_id, markdown_uuid, source_id, content_hash FROM search_documents"
+            "SELECT doc_id, markdown_uuid, source_id, text_hash_blake3, text_version \
+               FROM search_documents"
         )
         .query_as()
         .fetch_all(&self.index)
@@ -419,9 +424,8 @@ impl Reader {
         .context("read the indexed documents")?;
         let cut = crate::chunked::read_cut(cache).await?;
         let unmoved = |row: &DocRow| {
-            let (_, uuid, source_id, content_hash) = row;
-            let d = before?.docs.get(uuid)?;
-            (d.source_id == *source_id && d.content_hash == *content_hash).then_some(d)
+            let d = before?.docs.get(&row.markdown_uuid)?;
+            (d.source_id == row.source_id && d.key == row.key()).then_some(d)
         };
         let mut held = Held {
             dim,
@@ -431,17 +435,17 @@ impl Reader {
         let mut waiting: Vec<(DocRow, &Arc<HeldDoc>)> = Vec::new();
         let mut listed = 0;
         for row in docs {
-            if cut.get(&row.1) != Some(&row.3) {
+            if cut.get(&row.markdown_uuid) != Some(&row.key()) {
                 continue;
             }
             listed += 1;
             match unmoved(&row) {
                 Some(d) if d.missing.is_empty() => {
-                    held.docs.insert(row.1, d.clone());
+                    held.docs.insert(row.markdown_uuid, d.clone());
                 }
                 Some(d) => waiting.push((row, d)),
                 None => {
-                    let earlier = before.and_then(|b| b.docs.get(&row.1));
+                    let earlier = before.and_then(|b| b.docs.get(&row.markdown_uuid));
                     build.push((row, earlier));
                 }
             }
@@ -456,7 +460,7 @@ impl Reader {
             if d.missing.iter().any(|h| arrived.contains(h)) {
                 build.push((row, Some(d)));
             } else {
-                held.docs.insert(row.1, d.clone());
+                held.docs.insert(row.markdown_uuid, d.clone());
             }
         }
         let built = build.len();
@@ -498,13 +502,13 @@ impl Reader {
         let mut filed = if whole {
             crate::chunked::read_filed(cache, None).await?
         } else {
-            let uuids: Vec<String> = rows.iter().map(|(_, uuid, ..)| uuid.clone()).collect();
+            let uuids: Vec<String> = rows.iter().map(|r| r.markdown_uuid.clone()).collect();
             crate::chunked::read_filed(cache, Some(&uuids)).await?
         };
         let mut building: Vec<Building> = Vec::with_capacity(rows.len());
         let mut filed_of: Vec<Vec<crate::FiledChunk>> = Vec::with_capacity(rows.len());
-        for (doc_id, markdown_uuid, source_id, content_hash) in rows {
-            let Some((_, chunks)) = filed.remove(markdown_uuid) else {
+        for row in rows {
+            let Some((_, chunks)) = filed.remove(&row.markdown_uuid) else {
                 continue;
             };
             let mut found = vec![Found::Not; chunks.len()];
@@ -517,12 +521,12 @@ impl Reader {
             }
             building.push(Building {
                 doc: HeldDoc {
-                    markdown_uuid: markdown_uuid.clone(),
-                    source_id: source_id.clone(),
-                    sections: sections_of.remove(doc_id).unwrap_or_default(),
+                    markdown_uuid: row.markdown_uuid.clone(),
+                    source_id: row.source_id.clone(),
+                    sections: sections_of.remove(&row.doc_id).unwrap_or_default(),
                     chunks: Vec::new(),
                     vectors,
-                    content_hash: content_hash.clone(),
+                    key: row.key(),
                     hashes: Vec::new(),
                     missing: Vec::new(),
                 },
@@ -599,7 +603,7 @@ impl Reader {
         docs: &[&DocRow],
         whole: bool,
     ) -> Result<HashMap<i64, Vec<Option<String>>>> {
-        let ids: HashSet<i64> = docs.iter().map(|(id, ..)| *id).collect();
+        let ids: HashSet<i64> = docs.iter().map(|r| r.doc_id).collect();
         let mut out: HashMap<i64, Vec<Option<String>>> = HashMap::new();
         let mut add = |rows: Vec<(i64, Option<String>)>| {
             for (doc, uuid) in rows.into_iter().filter(|(doc, _)| ids.contains(doc)) {
@@ -747,8 +751,38 @@ async fn vectors_by_key(
     Ok(())
 }
 
-/// `(doc_id, markdown_uuid, source_id, content_hash)`.
-type DocRow = (i64, String, String, String);
+/// A document the keyword index holds, as a reader builds it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct DocRow {
+    doc_id: i64,
+    markdown_uuid: String,
+    source_id: String,
+    text_hash_blake3: String,
+    text_version: u32,
+}
+
+impl DocRow {
+    fn key(&self) -> IndexKey {
+        IndexKey {
+            text_hash_blake3: self.text_hash_blake3.clone(),
+            text_version: self.text_version,
+        }
+    }
+}
+
+/// `(markdown_uuid, text_hash_blake3, text_version)`.
+type KeyRow = (String, String, u32);
+
+/// A [`KeyRow`] as the uuid and its key.
+fn keyed((uuid, text_hash_blake3, text_version): KeyRow) -> (String, IndexKey) {
+    (
+        uuid,
+        IndexKey {
+            text_hash_blake3,
+            text_version,
+        },
+    )
+}
 
 /// Scales `v` to unit length; false for a vector of zeros, which no query
 /// is near.
@@ -1007,7 +1041,7 @@ mod tests {
             sections: Vec::new(),
             chunks: vec![chunk; vectors.len() / 2],
             vectors: vectors.iter().map(|x| crate::half::from_f32(*x)).collect(),
-            content_hash: String::new(),
+            key: IndexKey::default(),
             hashes: Vec::new(),
             missing: Vec::new(),
         };

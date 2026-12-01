@@ -1,0 +1,29 @@
+/* A state's colour, one class per `Tone` (cards/dashboard.ts::statusTone):
+   the text in `color`, its dot in `--tone-dot`. Every place that colours
+   a step's or a source's state takes these, so a state reads the same on
+   every screen. */
+.tone-ok {
+  color: var(--datalib-ok);
+  --tone-dot: var(--datalib-ok-dot);
+}
+.tone-run {
+  color: var(--datalib-accent);
+  --tone-dot: var(--datalib-accent);
+}
+.tone-wait {
+  color: var(--datalib-wait-fg);
+  --tone-dot: var(--datalib-wait-dot);
+}
+.tone-warn {
+  color: var(--datalib-warn-fg);
+  --tone-dot: var(--datalib-warn-dot);
+}
+.tone-error {
+  color: var(--datalib-error-fg);
+  --tone-dot: var(--datalib-error-fg);
+  font-weight: 600;
+}
+.tone-muted {
+  color: var(--datalib-muted);
+  --tone-dot: var(--datalib-border);
+}

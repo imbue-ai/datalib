@@ -10,7 +10,7 @@ use serde_json::Value;
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{
     default_retryability, latchkey_curl_classified, HttpError, HttpRequest, HttpResponse,
-    HttpService, LatchkeySettings, Retryability,
+    HttpService, LatchkeySettings, Retryability, WhatFailed,
 };
 
 pub const BASE: &str = "https://discord.com/api/v9";
@@ -40,6 +40,10 @@ pub enum DiscordError {
     /// else this run asks will work.
     #[error("{0}")]
     Unauthorized(String),
+    /// latchkey sends nothing, for a reason signing in does not mend:
+    /// nothing else this run asks will work either.
+    #[error(transparent)]
+    Latchkey(HttpError),
     /// The shared retry guard gave up on the service.
     #[error("{0}")]
     GaveUp(String, Option<Upstream>),
@@ -60,7 +64,10 @@ pub enum DiscordError {
 impl DiscordError {
     /// Going on would only fail every request left.
     pub fn ends_the_run(&self) -> bool {
-        matches!(self, Self::Unauthorized(_) | Self::GaveUp(..))
+        matches!(
+            self,
+            Self::Unauthorized(_) | Self::Latchkey(_) | Self::GaveUp(..)
+        )
     }
 
     /// Asking again would be answered the same.
@@ -72,7 +79,7 @@ impl DiscordError {
         match self {
             Self::Unauthorized(_) => Some(Upstream::CredentialRefused),
             Self::GaveUp(_, why) => *why,
-            Self::Transport(e) => e.upstream(),
+            Self::Latchkey(e) | Self::Transport(e) => e.upstream(),
             Self::NoAccess(_) | Self::Gone(_) | Self::Permanent(_) => None,
         }
     }
@@ -198,16 +205,12 @@ fn body_retry_after(resp: &HttpResponse) -> Option<Duration> {
     (secs.is_finite() && secs > 0.0).then(|| Duration::from_secs_f64(secs.min(600.0)))
 }
 
-/// latchkey exits 1 when it will not send the request at all: no
-/// credential stored for `discord`. curl's own failures have codes of
-/// their own.
 fn transport_error(e: HttpError, url: &str) -> DiscordError {
-    match e {
-        HttpError::Curl { exit: 1, .. } | HttpError::Spawn { .. } => {
-            DiscordError::Unauthorized(format!("{url}: {e}. {}", sign_in()))
-        }
-        HttpError::GaveUp { .. } => DiscordError::GaveUp(e.to_string(), e.upstream()),
-        other => DiscordError::Transport(other),
+    match e.what_failed() {
+        WhatFailed::Credential => DiscordError::Unauthorized(format!("{url}: {e}. {}", sign_in())),
+        WhatFailed::Latchkey => DiscordError::Latchkey(e),
+        WhatFailed::Service => DiscordError::GaveUp(e.to_string(), e.upstream()),
+        WhatFailed::Request => DiscordError::Transport(e),
     }
 }
 
@@ -295,6 +298,28 @@ mod tests {
                 "{e}"
             );
         }
+    }
+
+    /// latchkey exits 1 when the keychain prompt for its encryption key
+    /// goes unanswered, and every exit 1 was read as a refused
+    /// credential: the person was told to sign in again, which changes
+    /// nothing. The run still ends, since no request can be sent.
+    #[test]
+    fn a_keychain_that_did_not_answer_is_not_a_sign_in() {
+        let e = transport_error(
+            HttpError::curl_exit(
+                HTTP_SERVICE,
+                "https://discord.com/api/v9/users/@me",
+                1,
+                "Error: Could not access the system keyring within 30 seconds \u{2014} it may be \
+                 locked or unavailable.",
+            ),
+            "https://discord.com/api/v9/users/@me",
+        );
+        assert!(e.ends_the_run(), "{e}");
+        assert_ne!(e.upstream(), Some(Upstream::CredentialRefused), "{e}");
+        assert!(!e.to_string().contains("latchkey auth browser"), "{e}");
+        assert!(e.to_string().contains("system keyring"), "{e}");
     }
 
     #[test]

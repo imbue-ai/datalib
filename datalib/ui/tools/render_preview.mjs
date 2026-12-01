@@ -75,6 +75,16 @@ function themeSwitchable(themeCss) {
   return `${themeCss.replace(media, "")}\n:root.preview-dark {${m[1]}}`;
 }
 
+/** A stylesheet with each `@import "./x.css";` it opens with replaced by
+ *  that file, as Vite inlines it for the app; a raw `@import` in the
+ *  page's one `<style>` would load nothing. */
+function withImports(rel) {
+  const path = join(uiRoot, rel);
+  return readFileSync(path, "utf8").replace(/^@import "(\.\/[^"]+\.css)";$/gm, (_, dep) =>
+    withImports(join(dirname(rel), dep)),
+  );
+}
+
 const css = [
   themeSwitchable(readFileSync(join(uiRoot, "src/theme.css"), "utf8")),
   readFileSync(
@@ -82,7 +92,7 @@ const css = [
     "utf8",
   ),
   readFileSync(join(uiRoot, "src/cards/documentBody.css"), "utf8"),
-  readFileSync(join(uiRoot, "src/cards/chip.css"), "utf8"),
+  withImports("src/cards/chip.css"),
   vueStyles("src/cards/DocCard.ce.vue"),
   vueStyles("src/cards/ChatBody.ce.vue"),
   // Preview-only chrome. The real pane is a resizable Miller column;

@@ -102,13 +102,19 @@ fn chat(
     }
 }
 
-fn chat_profile(provider: Provider, label: &str, thread: &str, message: &str) -> RenderProfile {
+fn chat_profile(
+    provider: Provider,
+    label: &str,
+    thread: &'static str,
+    message: &'static str,
+    reaction: &'static str,
+) -> RenderProfile {
     RenderProfile {
         provider,
         source_label: label.into(),
-        chat_kind: thread.into(),
-        message_kind: message.into(),
-        reaction_kind: format!("{label} Reaction"),
+        chat_kind: datalib_schema::kinds::Kind::new(thread),
+        message_kind: datalib_schema::kinds::Kind::new(message),
+        reaction_kind: datalib_schema::kinds::Kind::new(reaction),
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
@@ -310,18 +316,32 @@ fn cast_documents() -> Vec<RenderedMarkdown> {
     let none = HashMap::new();
     let progress = Progress::noop();
     datalib_etl_chat_common::render_all(
-        &chat_profile(Provider::Email, "Mail", "Email Thread", "Email"),
+        &chat_profile(
+            Provider::Email,
+            "Mail",
+            "Email Thread",
+            "Email",
+            "Mail Reaction",
+        ),
         &[riker_email()],
         "mail",
+        "mail/ingest",
         &none,
         &progress,
         &mut keep,
     )
     .unwrap();
     datalib_etl_chat_common::render_all(
-        &chat_profile(Provider::Slack, "Slack", "Slack Thread", "Slack Message"),
+        &chat_profile(
+            Provider::Slack,
+            "Slack",
+            "Slack Thread",
+            "Slack Message",
+            "Slack Reaction",
+        ),
         &[worf_slack(), worf_to_data()],
         "slack",
+        "slack/ingest",
         &none,
         &progress,
         &mut keep,
@@ -333,9 +353,11 @@ fn cast_documents() -> Vec<RenderedMarkdown> {
             "Messages",
             "Messages Chat",
             "Message",
+            "Messages Reaction",
         ),
         &[picard_text()],
         "messages",
+        "messages/ingest",
         &none,
         &progress,
         &mut keep,
@@ -347,7 +369,7 @@ fn cast_documents() -> Vec<RenderedMarkdown> {
         let profile = ContactRenderProfile {
             provider: Provider::Contacts,
             source_label: "Contacts".into(),
-            contact_kind: kind.into(),
+            contact_kind: datalib_schema::kinds::Kind::new(kind),
             contact_entity_kind: "contact",
             account: None,
             render_version: 1,
@@ -762,9 +784,16 @@ fn one_number_in_every_source() -> Vec<RenderedMarkdown> {
         "Make it so.",
     );
     datalib_etl_chat_common::render_all(
-        &chat_profile(Provider::SmsBackupRestore, "Texts", "SMS Thread", "SMS"),
+        &chat_profile(
+            Provider::SmsBackupRestore,
+            "Texts",
+            "SMS Thread",
+            "SMS",
+            "Texts Reaction",
+        ),
         &[chat("text-thread", "Jean-Luc Picard", None, text)],
         "texts",
+        "texts/ingest",
         &none,
         &progress,
         &mut keep,
@@ -785,9 +814,16 @@ fn one_number_in_every_source() -> Vec<RenderedMarkdown> {
         drawn: true,
     }];
     datalib_etl_chat_common::render_all(
-        &chat_profile(Provider::Whatsapp, "WhatsApp", "WhatsApp Chat", "WhatsApp"),
+        &chat_profile(
+            Provider::Whatsapp,
+            "WhatsApp",
+            "WhatsApp Chat",
+            "WhatsApp",
+            "WhatsApp Reaction",
+        ),
         &[chat("whatsapp-thread", "Jean-Luc Picard", None, to_him)],
         "whatsapp",
+        "whatsapp/ingest",
         &none,
         &progress,
         &mut keep,
@@ -801,7 +837,7 @@ fn one_number_in_every_source() -> Vec<RenderedMarkdown> {
     let profile = ContactRenderProfile {
         provider: Provider::Contacts,
         source_label: "Contacts".into(),
-        contact_kind: "Contact".into(),
+        contact_kind: datalib_schema::kinds::Kind::new("Contact"),
         contact_entity_kind: "contact",
         account: None,
         render_version: 1,

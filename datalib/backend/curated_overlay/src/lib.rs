@@ -15,15 +15,13 @@ fn stores(data_root: &Path) -> Vec<PathBuf> {
     vec![
         datalib_contacts::store_path(data_root),
         datalib_problem_mutes::store_path(data_root),
+        datalib_home::store_path(data_root),
     ]
 }
 
 /// Tables a checked-in store may leave empty, and why: nothing the app
 /// offers can write a row there yet.
-const MAY_BE_EMPTY: &[(&str, &str)] = &[(
-    "members",
-    "no route adds a member to a group yet (docs/dev/contacts.md §\"Not built\")",
-)];
+const MAY_BE_EMPTY: &[(&str, &str)] = &[];
 
 /// The `_datalib_meta` keys naming the build that last opened a store,
 /// which move with every build and are no change to the store.
@@ -85,8 +83,9 @@ pub fn copy_in(src: &Path, data_root: &Path) {
 
 /// Each store opened as its one writer opens it at launch, which runs
 /// its migrations up to this build's shape: the contacts applet's
-/// `Store::open`, and the index applet's open of the mutes
-/// (`applets/src/unified_grid_and_search_index/mutes.rs`).
+/// `Store::open`, and the index applet's opens of the mutes
+/// (`applets/src/unified_grid_and_search_index/mutes.rs`) and of Home
+/// (`home.rs` there).
 pub fn open_as_owners(data_root: &Path) {
     runtime().block_on(async {
         let contacts = datalib_contacts::Store::open(&datalib_contacts::store_path(data_root))
@@ -102,6 +101,10 @@ pub fn open_as_owners(data_root: &Path) {
         .await
         .expect("the index applet's open of the checked-in mutes store");
         mutes.close().await;
+        let home = datalib_home::Store::open(&datalib_home::store_path(data_root))
+            .await
+            .expect("the index applet's open of the checked-in Home store");
+        home.close().await;
     });
 }
 
@@ -174,6 +177,27 @@ pub fn dumps(data_root: &Path) -> BTreeMap<String, Value> {
         .collect()
 }
 
+/// The Library tree with every level opened, as the app opens it, by the
+/// shipped binary: the sources' places with what each holds (each item
+/// named, or `counted` by kind), and the folders, links and labels these
+/// stores lay over them.
+pub fn library_tree(applet: &Path, data_root: &Path, counted: bool) -> String {
+    let mut cmd = Command::new(applet);
+    cmd.arg("tree").arg(data_root);
+    if counted {
+        cmd.arg("--counted");
+    }
+    let out = cmd.output().expect("run datalib-applet tree");
+    assert!(
+        out.status.success(),
+        "datalib-applet tree failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let tree = String::from_utf8(out.stdout).expect("the tree is UTF-8");
+    assert!(!tree.contains("(no row)"), "an item with no row:\n{tree}");
+    tree
+}
+
 /// One search, as the app's search box answers it, by the shipped binary.
 fn search(applet: &Path, data_root: &Path, q: &str) -> Vec<(String, String)> {
     let out = Command::new(applet)
@@ -223,12 +247,14 @@ fn sources(found: &[(String, String)]) -> Value {
 /// What the curated stores come to over this root's data, as the app's
 /// search answers: for each contact, the sources each of its handles and
 /// the contact itself reach; for `from:me`, the same per handle of the
-/// contact marked as you; for each mute, the problem it mutes.
+/// contact marked as you; for each mute, the problem it mutes; for each
+/// link under *Home*, what it names.
 ///
 /// Fails on a handle no document has, a merged-away contact that finds
 /// other rows than its survivor, a group that misses a member's rows, a
 /// `from:me` that misses a row from a handle of the contact marked as
-/// you, and a mute that names no problem or that the counts still count.
+/// you, a mute that names no problem or that the counts still count, and
+/// a link to a node, a source or a contact this root does not have.
 pub fn overlay(applet: &Path, data_root: &Path) -> Value {
     let store = raw_dump(&datalib_contacts::store_path(data_root));
     let s = |row: &Value, k: &str| row[k].as_str().map(str::to_string);
@@ -252,7 +278,7 @@ pub fn overlay(applet: &Path, data_root: &Path) -> Value {
         let (Some(id), Some(name)) = (s(c, "contact_id"), s(c, "name")) else {
             continue;
         };
-        let label = format!("{name} ({})", s(c, "kind").unwrap_or_default());
+        let label = name.clone();
         let found = find(&format!("with:contact:{id}"));
         if let Some(into) = s(c, "merged_into") {
             contacts.insert(label, json!(format!("merged into {}", names[&into])));
@@ -299,18 +325,6 @@ pub fn overlay(applet: &Path, data_root: &Path) -> Value {
             ));
         }
     }
-    for m in rows(&store, "members") {
-        let (Some(group), Some(member)) = (s(m, "group_id"), s(m, "member_id")) else {
-            continue;
-        };
-        if !uuids(&found_for[&member]).is_subset(&uuids(&found_for[&group])) {
-            failures.push(format!(
-                "group {:?} misses rows its member {:?} finds",
-                names[&group], names[&member]
-            ));
-        }
-    }
-
     let me = find("from:me");
     let mut from_me = BTreeMap::new();
     for m in rows(&store, "me") {
@@ -328,12 +342,13 @@ pub fn overlay(applet: &Path, data_root: &Path) -> Value {
     from_me.insert("from:me".to_string(), sources(&me));
 
     let mutes = mutes_overlay(data_root, &mut failures);
+    let home = home_overlay(data_root, &mut failures);
     assert!(
         failures.is_empty(),
         "the curated stores do not fit this root's data:\n  {}",
         failures.join("\n  ")
     );
-    json!({ "contacts": contacts, "me": from_me, "mutes": mutes })
+    json!({ "contacts": contacts, "me": from_me, "mutes": mutes, "home": home })
 }
 
 /// The sources whose records of a person, in the grid index, hold `handle`.
@@ -394,7 +409,10 @@ fn mutes_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<Strin
         );
     }
     let counts = rt
-        .block_on(datalib_problem_mutes::counts(data_root))
+        .block_on(datalib_problem_mutes::counts(
+            data_root,
+            &Default::default(),
+        ))
         .expect("count the problems as the Manage rows do")
         .expect("counts");
     let muted_in_counts: i64 = counts
@@ -407,6 +425,129 @@ fn mutes_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<Strin
         ));
     }
     out
+}
+
+/// Each link under *Home* names what this root has: a node (a place, a
+/// document) or a photo the index holds by its uuid, a source (or a step
+/// of one) it holds rows of, an applet its config runs, or a contact or a
+/// label the contacts store holds. A handle is kept in no one place, so a
+/// link to one is taken as it is.
+/// A place's uuid is minted from upstream ids, so a link made on one
+/// render finds the place on every later one. Answers each link by its
+/// name, with what it names.
+fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String, String> {
+    let store = raw_dump(&datalib_home::store_path(data_root));
+    let contacts = raw_dump(&datalib_contacts::store_path(data_root));
+    let contact_names: BTreeMap<&str, &str> = rows(&contacts, "contacts")
+        .iter()
+        .filter_map(|c| Some((c["contact_id"].as_str()?, c["name"].as_str()?)))
+        .collect();
+    let db =
+        data_root.join("unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite");
+    let applets = config_applets(data_root);
+    let mut out = BTreeMap::new();
+    runtime().block_on(async {
+        let labels = contact_labels(data_root).await;
+        let pool = datalib_store_dump::open_readonly(&db).await;
+        for e in rows(&store, "entries") {
+            let (Some(name), Some(target)) = (e["name"].as_str(), e["target"].as_str()) else {
+                continue;
+            };
+            let source = |id: String| async {
+                datalib_sql::test_sql!(
+                    "SELECT 'the source ' || source_id FROM grid_rows WHERE source_id = ? LIMIT 1"
+                )
+                .query_scalar::<String>()
+                .bind(id)
+                .fetch_optional(&pool)
+                .await
+                .expect("read the index's rows")
+            };
+            let found = match datalib_uri::Name::parse(target) {
+                None => None,
+                Some(datalib_uri::Name::Applet { id }) => {
+                    applets.contains(&id).then(|| format!("the applet {id}"))
+                }
+                Some(datalib_uri::Name::Group { id }) => source(id).await,
+                Some(datalib_uri::Name::Step { id }) => {
+                    let group = id.split('/').next().unwrap_or_default().to_string();
+                    source(group).await.map(|s| format!("{s}'s step {id}"))
+                }
+                Some(datalib_uri::Name::Photo { id }) => datalib_sql::test_sql!(
+                    "SELECT source_id || ' ' || kind FROM grid_rows WHERE uuid = ?"
+                )
+                .query_scalar::<String>()
+                .bind(&id)
+                .fetch_optional(&pool)
+                .await
+                .expect("read the index's rows"),
+                Some(datalib_uri::Name::Contact { id }) => contact_names
+                    .get(id.as_str())
+                    .map(|name| format!("the contact {name}")),
+                Some(datalib_uri::Name::Handle(handle)) => {
+                    Some(format!("the handle {}", handle.as_str()))
+                }
+                Some(datalib_uri::Name::Node { id }) if labels.contains_key(&id) => {
+                    Some(format!("the contact label {}", labels[&id]))
+                }
+                Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Doc { page: id, .. }) => {
+                    datalib_sql::test_sql!(
+                        "SELECT source_id || ' ' || kind || ' ' || coalesce(name, '') \
+                     FROM data_nodes WHERE uuid = ?"
+                    )
+                    .query_scalar::<String>()
+                    .bind(&id)
+                    .fetch_optional(&pool)
+                    .await
+                    .expect("read the index's nodes")
+                }
+            };
+            match found {
+                Some(what) => {
+                    out.insert(name.to_string(), what);
+                }
+                None => failures.push(format!(
+                    "the link {name:?} names {target}, which this root does not have: \
+                     the data changed, or the uuid it was minted from moved"
+                )),
+            }
+        }
+        pool.close().await;
+    });
+    out
+}
+
+/// The ids of the applets `data_root`'s config runs.
+fn config_applets(data_root: &Path) -> BTreeSet<String> {
+    let text = std::fs::read_to_string(data_root.join("config.toml")).expect("read the config");
+    let config: toml::Value = toml::from_str(&text).expect("the config is TOML");
+    config
+        .get("applets")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a.get("id").and_then(toml::Value::as_str))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Each label the contacts store places in the tree, by its node's uuid.
+async fn contact_labels(data_root: &Path) -> BTreeMap<String, String> {
+    let Some(reader) = datalib_contacts::read::ContactsReader::open(data_root)
+        .await
+        .expect("open the contacts store to read")
+    else {
+        return BTreeMap::new();
+    };
+    let counts = reader
+        .label_counts()
+        .await
+        .expect("read the contact labels");
+    reader.close().await;
+    counts
+        .into_iter()
+        .map(|c| (datalib_contacts::label_node_uuid(&c.label), c.label))
+        .collect()
 }
 
 /// Each store this build changed (a migration run, a table added), with

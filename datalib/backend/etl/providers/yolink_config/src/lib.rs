@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `yolink` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name `YolinkConfig` without
+//! (serde + anyhow), so `datalib-step` can name `YolinkConfig` without
 //! linking the provider. `api`, the live per-device CSV mirror, is its
 //! one way in; the render (`yolink_render`) takes no knobs of its own.
 

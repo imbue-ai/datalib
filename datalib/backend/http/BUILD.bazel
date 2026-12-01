@@ -28,6 +28,7 @@ platform_transition_filegroup(
 rust_library(
     name = "datalib_http",
     srcs = [
+        "src/allowed_hosts.rs",
         "src/applet_memory.rs",
         "src/applets.rs",
         "src/auth.rs",
@@ -42,6 +43,7 @@ rust_library(
         "src/history.rs",
         "src/lib.rs",
         "src/library_bin.rs",
+        "src/library_id.rs",
         "src/lock.rs",
         "src/logging.rs",
         "src/loop_guard.rs",
@@ -85,7 +87,7 @@ rust_library(
     # desktop app's version. Must match [package].version in
     # datalib/backend/Cargo.toml; the
     # //datalib/backend:version_consistency_test asserts that.
-    version = "0.57.1",
+    version = "0.58.0",
     # The rust-embed proc macro reads `$DATALIB_UI_DIST` (env-var
     # interpolation via the `interpolate-folder-path` feature). We
     # point it at the hermetic Bazel-built dist (via `:ui_dist_host`,
@@ -115,7 +117,9 @@ rust_library(
         "//datalib/backend/app_schema:app_schema",
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/columns:datalib_columns",
+        "//datalib/backend/uri:datalib_uri",
         "//datalib/backend/log_filter:datalib_log_filter",
+        "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/metrics:datalib_metrics",
         "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/problem_mutes:datalib_problem_mutes",
@@ -136,8 +140,10 @@ rust_library(
         "//datalib/backend/sql_work:datalib_sql_work",
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uuid_text:datalib_uuid_text",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:axum",
+        "@datalib_crates//:blake3",
         "@datalib_crates//:chrono",
         "@datalib_crates//:futures",
         "@datalib_crates//:libc",
@@ -219,7 +225,9 @@ rust_test(
         "DATALIB_REMOTE_MEDIA_ALLOW_PRIVATE": "1",
     },
     deps = [
+        "//datalib/backend/app_schema:app_schema",
         ":datalib_http",
+        "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/core:datalib_core",
         "//datalib/backend/dag:datalib_dag",
@@ -233,6 +241,7 @@ rust_test(
         "//datalib/backend/schema:datalib_schema",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/sql_work:datalib_sql_work",
+        "//datalib/backend/step_problems:datalib_step_problems",
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/table:datalib_table",
         "//datalib/backend/time:datalib_time",
@@ -323,19 +332,6 @@ rust_test(
     ],
 )
 
-# Remote media ignores a proxy the environment names. Alone, because
-# the variables it sets would reach every test in a shared process.
-rust_test(
-    name = "remote_media_proxy_test",
-    size = "small",
-    srcs = ["tests/remote_media_proxy.rs"],
-    edition = "2021",
-    deps = [
-        ":datalib_http",
-        "@datalib_crates//:tokio",
-    ],
-)
-
 # Where a protected library's temp files go, and what clears them.
 rust_test(
     name = "protected_temp_test",
@@ -363,7 +359,10 @@ rust_test(
 rust_test(
     name = "launch_url_test",
     size = "small",
-    srcs = ["tests/launch_url.rs"],
+    srcs = [
+        "tests/launch_url.rs",
+        "tests/server/mod.rs",
+    ],
     crate_root = "tests/launch_url.rs",
     data = [
         ":datalib_http_bin",
@@ -435,5 +434,8 @@ rust_test(
     size = "small",
     crate = ":datalib_http_bin",
     edition = "2021",
-    deps = ["//datalib/backend/agent_docs:datalib_agent_docs"],
+    deps = [
+        "//datalib/backend/agent_docs:datalib_agent_docs",
+        "@datalib_crates//:tempfile",
+    ],
 )

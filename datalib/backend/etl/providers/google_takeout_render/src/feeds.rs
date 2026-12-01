@@ -9,6 +9,7 @@ use datalib_etl_chat_common::types::{
 };
 use datalib_etl_render::inputs::Inputs;
 use datalib_id::Identity;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::Problem;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -42,24 +43,57 @@ pub fn is_feed(chat_id: &str) -> bool {
 }
 
 pub fn profile(chat_id: &str) -> RenderProfile {
-    let (source_label, chat_kind, message_kind) = match chat_id {
-        GEMINI => ("Gemini", "Gemini Activity", "Gemini Prompt"),
-        YOUTUBE_HISTORY => ("YouTube", "YouTube History", "YouTube Watch"),
-        YOUTUBE_SUBSCRIPTIONS => ("YouTube", "YouTube Subscriptions", "YouTube Subscription"),
-        id if id.starts_with(SAVED_LIST) => {
-            ("Google Maps", "Google Maps List", "Google Maps Saved Item")
-        }
-        id if id.starts_with(MY_MAP) => ("My Maps", "My Maps Map", "My Maps Placemark"),
-        id if id.starts_with(PLAY_BOOK) => ("Play Books", "Play Books Book", "Play Books Entry"),
-        _ => ("Google Maps", "Google Maps Activity", "Google Maps Place"),
+    let (source_label, chat_kind, message_kind, reaction_kind) = match chat_id {
+        GEMINI => (
+            "Gemini",
+            crate::kinds::GEMINI_ACTIVITY,
+            crate::kinds::GEMINI_PROMPT,
+            crate::kinds::GEMINI_REACTION,
+        ),
+        YOUTUBE_HISTORY => (
+            "YouTube",
+            crate::kinds::YOUTUBE_HISTORY,
+            crate::kinds::YOUTUBE_WATCH,
+            crate::kinds::YOUTUBE_REACTION,
+        ),
+        YOUTUBE_SUBSCRIPTIONS => (
+            "YouTube",
+            crate::kinds::YOUTUBE_SUBSCRIPTIONS,
+            crate::kinds::YOUTUBE_SUBSCRIPTION,
+            crate::kinds::YOUTUBE_REACTION,
+        ),
+        id if id.starts_with(SAVED_LIST) => (
+            "Google Maps",
+            crate::kinds::GOOGLE_MAPS_LIST,
+            crate::kinds::GOOGLE_MAPS_SAVED_ITEM,
+            crate::kinds::GOOGLE_MAPS_REACTION,
+        ),
+        id if id.starts_with(MY_MAP) => (
+            "My Maps",
+            crate::kinds::MY_MAPS_MAP,
+            crate::kinds::MY_MAPS_PLACEMARK,
+            crate::kinds::MY_MAPS_REACTION,
+        ),
+        id if id.starts_with(PLAY_BOOK) => (
+            "Play Books",
+            crate::kinds::PLAY_BOOKS_BOOK,
+            crate::kinds::PLAY_BOOKS_ENTRY,
+            crate::kinds::PLAY_BOOKS_REACTION,
+        ),
+        _ => (
+            "Google Maps",
+            crate::kinds::GOOGLE_MAPS_ACTIVITY,
+            crate::kinds::GOOGLE_MAPS_PLACE,
+            crate::kinds::GOOGLE_MAPS_REACTION,
+        ),
     };
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::GoogleTakeout,
         source_label: source_label.to_string(),
-        chat_kind: chat_kind.to_string(),
-        message_kind: message_kind.to_string(),
-        reaction_kind: format!("{source_label} Reaction"),
+        chat_kind,
+        message_kind,
+        reaction_kind,
         chat_entity_kind: ids::KIND_FEED,
         render_version: crate::render::RENDER_VERSION,
         // Each feed builds its markdown itself, escaping what it quotes.
@@ -73,7 +107,7 @@ pub fn item(
     id: Identity,
     author: &str,
     date_ms: Option<i64>,
-    kind_label: &str,
+    kind_label: Kind,
     problems: Vec<Problem>,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
@@ -91,7 +125,7 @@ pub fn item(
         labels: Vec::new(),
         system_note: None,
         source_url: None,
-        kind_label: Some(kind_label.to_string()),
+        kind_label: Some(kind_label),
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside: false,
         branch: Vec::new(),
@@ -107,7 +141,7 @@ pub fn item(
 pub fn own_item(
     id: Identity,
     date_ms: Option<i64>,
-    kind_label: &str,
+    kind_label: Kind,
     problems: Vec<Problem>,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
@@ -123,7 +157,7 @@ pub fn note_item(source_id: &str, chat_id: &str, note: String) -> NormalizedChat
     NormalizedChatItem {
         kind: ItemKind::System,
         system_note: Some(note),
-        ..item(id, ME, None, "Note", Vec::new())
+        ..item(id, ME, None, crate::kinds::NOTE, Vec::new())
     }
 }
 
@@ -131,7 +165,10 @@ pub fn note_item(source_id: &str, chat_id: &str, note: String) -> NormalizedChat
 /// description — as its first entry, so it is searched with the rest.
 pub fn description_item(source_id: &str, chat_id: &str, text: String) -> NormalizedChatItem {
     let id = ids::feed_item(source_id, ids::KIND_FEED_NOTE, chat_id, None);
-    with_text(own_item(id, None, "Description", Vec::new()), Some(text))
+    with_text(
+        own_item(id, None, crate::kinds::DESCRIPTION, Vec::new()),
+        Some(text),
+    )
 }
 
 /// HTML someone wrote (a pin's description, Gemini's answer) as
@@ -172,6 +209,7 @@ pub fn attachment(ref_id: String, name: &str, file: &str) -> NormalizedAttachmen
         byte_len: None,
         source_url: None,
         ref_id: Some(ref_id),
+        key: None,
     }
 }
 

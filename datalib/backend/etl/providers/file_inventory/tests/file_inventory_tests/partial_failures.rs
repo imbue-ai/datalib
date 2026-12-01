@@ -111,16 +111,19 @@ async fn a_bad_options_file_costs_its_folder_only() {
 /// "unchanged, no children", so it read empty with no error until
 /// something in it changed.
 #[tokio::test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
 async fn a_folder_that_would_not_list_is_listed_again() {
     let env = Env::new().await;
     env.write("holodeck/program_picard.txt", "Dixon Hill");
     let holodeck = env.root.join("holodeck");
     set_mode(&holodeck, 0o000);
-    if fs::read_dir(&holodeck).is_ok() {
-        // Root lists through any mode; CI's container runs as root.
-        set_mode(&holodeck, 0o755);
-        return;
-    }
+    assert!(
+        fs::read_dir(&holodeck).is_err(),
+        "this user lists a mode-000 folder"
+    );
     env.scan(false).await;
     set_mode(&holodeck, 0o755);
     assert_eq!(env.problem_keys().await, ["record:dirs:holodeck"]);
@@ -137,6 +140,10 @@ async fn a_folder_that_would_not_list_is_listed_again() {
 /// rows stay as the last scan wrote them until it lists again, and a
 /// file that went from it meanwhile goes then.
 #[tokio::test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
 async fn a_folder_that_would_not_list_keeps_its_rows() {
     let env = Env::new().await;
     env.write("holodeck/program_picard.txt", "Dixon Hill");
@@ -150,10 +157,10 @@ async fn a_folder_that_would_not_list_keeps_its_rows() {
     env.write("holodeck/program_worf.txt", "Klingon calisthenics");
     let holodeck = env.root.join("holodeck");
     set_mode(&holodeck, 0o000);
-    if fs::read_dir(&holodeck).is_ok() {
-        set_mode(&holodeck, 0o755);
-        return;
-    }
+    assert!(
+        fs::read_dir(&holodeck).is_err(),
+        "this user lists a mode-000 folder"
+    );
     fs::remove_file(env.root.join("bridge/viewscreen.txt")).unwrap();
     env.scan(false).await;
     set_mode(&holodeck, 0o755);
@@ -183,6 +190,10 @@ async fn a_folder_that_would_not_list_keeps_its_rows() {
 /// A changed file that would not read lost its row; it keeps the row the
 /// last scan wrote until it reads.
 #[tokio::test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
 async fn a_file_that_would_not_read_keeps_its_row() {
     let env = Env::new().await;
     env.write("engineering/warp_core.txt", "dilithium");
@@ -191,10 +202,7 @@ async fn a_file_that_would_not_read_keeps_its_row() {
     env.write("engineering/warp_core.txt", "dilithium, recrystallized");
     let core = env.root.join("engineering/warp_core.txt");
     set_mode(&core, 0o000);
-    if fs::read(&core).is_ok() {
-        set_mode(&core, 0o644);
-        return;
-    }
+    assert!(fs::read(&core).is_err(), "this user reads a mode-000 file");
     env.scan(false).await;
     set_mode(&core, 0o644);
     assert_eq!(env.ids("files").await, ["engineering/warp_core.txt"]);
