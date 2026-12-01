@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use datalib_dag::supervisor::host::{job_reason, request_reason};
-use datalib_dag::supervisor::store::{JobRow, RequestRow, Store};
+use datalib_supervisor_store::store::{JobRow, RequestRow, Store};
 use serde::Serialize;
 
 /// One entry of the Runs list.

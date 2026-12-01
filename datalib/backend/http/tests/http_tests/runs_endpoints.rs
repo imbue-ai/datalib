@@ -5,10 +5,10 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use datalib_dag::supervisor::store::{RequestOutcome, Store};
 use datalib_http::router;
 use datalib_runs::{InvocationMetricRow, InvocationRow, LogRow, LoopWriter, Retention};
 use datalib_sql::test_sql;
+use datalib_supervisor_store::store::{RequestOutcome, Store};
 use std::path::Path;
 use tower::ServiceExt;
 

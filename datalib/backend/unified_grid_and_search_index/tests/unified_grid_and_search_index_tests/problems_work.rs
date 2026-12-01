@@ -270,9 +270,9 @@ async fn opening_a_document_opens_only_its_own_sources_stores() {
 
 /// The loop's record, saying `step` is running.
 async fn mark_running(root: &Path, step: &str) {
-    use datalib_dag::supervisor::record::{LoopState, StepRow};
-    use datalib_dag::supervisor::tick::StateKind;
-    let store = datalib_dag::supervisor::store::Store::open(root)
+    use datalib_supervisor_store::record::{LoopState, StepRow};
+    use datalib_supervisor_store::state::StateKind;
+    let store = datalib_supervisor_store::store::Store::open(root)
         .await
         .unwrap();
     let state = LoopState {

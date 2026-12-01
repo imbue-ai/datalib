@@ -82,12 +82,12 @@ pub fn counts_by_step(
 /// opening them (`datalib_problem_mutes::count_steps`). A report from an
 /// earlier invocation is not this one's.
 pub fn writing(
-    steps: &std::collections::BTreeMap<String, datalib_dag::supervisor::record::StepRow>,
+    steps: &std::collections::BTreeMap<String, datalib_supervisor_store::record::StepRow>,
     reported: &HashMap<String, ProblemCounts>,
 ) -> datalib_problem_mutes::Writing {
     steps
         .iter()
-        .filter(|(_, row)| row.state == Some(datalib_dag::supervisor::tick::StateKind::Running))
+        .filter(|(_, row)| row.state == Some(datalib_supervisor_store::state::StateKind::Running))
         .map(|(id, row)| {
             let running = row
                 .last_invocation

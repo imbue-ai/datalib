@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::run_state::RunState;
 use crate::step::{StepId, StepSpec};
+use datalib_supervisor_store::run_state::RunState;
 
 /// One event on the stream. `step` tags every event so the one stream
 /// the runner merges every step's events into stays attributable.
@@ -174,10 +174,10 @@ pub enum Event {
     /// reached ended for it, as its `request_steps` rows say.
     RequestEnd {
         request: String,
-        outcome: crate::supervisor::store::RequestOutcome,
+        outcome: datalib_supervisor_store::store::RequestOutcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failed_step: Option<StepId>,
-        steps: Vec<crate::supervisor::record::RequestStep>,
+        steps: Vec<datalib_supervisor_store::record::RequestStep>,
     },
 }
 

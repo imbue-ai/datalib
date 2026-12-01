@@ -624,7 +624,7 @@ impl DoltRepo {
     /// written, so no read here opens them. A record that will not read
     /// is said, and counts as none running.
     async fn writing(&self) -> std::collections::BTreeSet<String> {
-        datalib_dag::supervisor::record::running(&self.root)
+        datalib_supervisor_store::record::running(&self.root)
             .await
             .unwrap_or_else(|e| {
                 tracing::warn!(

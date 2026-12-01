@@ -8,9 +8,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use crate::run_state::RunState;
-use crate::supervisor::store::{JobKind, JobRow, RequestRow, Store};
 use datalib_config::DagConfig;
+use datalib_supervisor_store::run_state::RunState;
+use datalib_supervisor_store::store::{JobKind, JobRow, RequestRow, Store};
 
 /// The environment every step gets on top of the host's own, and the log
 /// filter it was built with. Each invocation's id and "now" go on top.
@@ -138,7 +138,7 @@ pub async fn take_over(store: &Store, data_root: &Path) -> Result<TakenOver> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::supervisor::record::InvocationRow;
+    use datalib_supervisor_store::record::InvocationRow;
 
     fn request(by: &str, roots: &[&str]) -> RequestRow {
         RequestRow {

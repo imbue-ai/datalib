@@ -39,6 +39,17 @@ pub enum Shrink {
 }
 
 impl Shrink {
+    /// The verb a compaction or a collection runs its steps with to give
+    /// back disk.
+    pub fn for_job(kind: datalib_supervisor_store::store::JobKind) -> Option<Shrink> {
+        use datalib_supervisor_store::store::JobKind;
+        match kind {
+            JobKind::Compact => Some(Shrink::Compact),
+            JobKind::Collect => Some(Shrink::Collect),
+            JobKind::Reset | JobKind::Purge | JobKind::Prepare => None,
+        }
+    }
+
     pub fn verb(self) -> datalib_config::Verb {
         match self {
             Shrink::Collect => datalib_config::Verb::Collect,
@@ -778,10 +789,10 @@ mod tests {
 
     use super::*;
     use crate::graph::Graph;
-    use crate::run_state::RunState;
     use crate::scheduler::Runner;
     use crate::step::{StepRun, StepSpec};
     use datalib_config::Verb;
+    use datalib_supervisor_store::run_state::RunState;
 
     #[derive(Default)]
     struct Recorder(Mutex<Vec<Event>>);
@@ -1309,7 +1320,7 @@ mod tests {
     /// How the loop's record says `step` last ended; `None` for one that
     /// never ran.
     async fn last_outcome(root: &std::path::Path, step: &str) -> Option<String> {
-        let record = crate::supervisor::record::saved_state(root).await;
+        let record = crate::supervisor::recorded::saved_state(root).await;
         Some(
             record
                 .steps
@@ -1323,7 +1334,7 @@ mod tests {
 
     /// The version the loop's record keeps for what `step` writes.
     async fn recorded_version(root: &std::path::Path, step: &str) -> String {
-        let record = crate::supervisor::record::saved_state(root).await;
+        let record = crate::supervisor::recorded::saved_state(root).await;
         record.steps[step].version.clone().expect("a version")
     }
 
@@ -2178,7 +2189,7 @@ mod tests {
         tokio::sync::watch::Sender<bool>,
         tokio::task::JoinHandle<anyhow::Result<()>>,
     ) {
-        use crate::supervisor::store::Store;
+        use datalib_supervisor_store::store::Store;
         let (stop, rx) = tokio::sync::watch::channel(false);
         let runner = Runner::new(root).stop_on(rx);
         let (graph, loop_root) = (g.clone(), root.to_path_buf());
@@ -2194,11 +2205,11 @@ mod tests {
     /// The newest prepare job but `before`, once `ready` holds of it; past
     /// the deadline, a failure naming `what`.
     async fn until_job(
-        store: &crate::supervisor::store::Store,
+        store: &datalib_supervisor_store::store::Store,
         before: Option<&str>,
         what: &str,
-        ready: impl Fn(&crate::supervisor::store::JobRow) -> bool,
-    ) -> crate::supervisor::store::JobRow {
+        ready: impl Fn(&datalib_supervisor_store::store::JobRow) -> bool,
+    ) -> datalib_supervisor_store::store::JobRow {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             let job = store.latest_prepare_since("").await.unwrap();
@@ -2217,7 +2228,7 @@ mod tests {
     /// over: the prepare job stays open until what the pass marked
     /// `needs_rerun` has run again.
     async fn launch_once(root: &std::path::Path, g: &Graph) {
-        use crate::supervisor::store::Store;
+        use datalib_supervisor_store::store::Store;
 
         let store = Store::open(root).await.unwrap();
         let before = store.latest_prepare_since("").await.unwrap().map(|j| j.id);
@@ -2291,7 +2302,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let g = an_upgrade_with_a_rerun();
         assert!(Runner::new(root.path()).run(&g).await.unwrap().all_ok());
-        let before = crate::supervisor::record::saved_state(root.path()).await;
+        let before = crate::supervisor::recorded::saved_state(root.path()).await;
 
         launch_once(root.path(), &g).await;
         let log = |id: &str| std::fs::read_to_string(root.path().join(id).join("log.txt")).unwrap();
@@ -2305,7 +2316,7 @@ mod tests {
             "run\nprepare\nrun\n",
             "re-run after the pass"
         );
-        let after = crate::supervisor::record::saved_state(root.path()).await;
+        let after = crate::supervisor::recorded::saved_state(root.path()).await;
         let raw = &after.steps["raw/ingest"];
         assert!(
             raw.version.as_deref().is_some_and(|v| v.ends_with(":v2")),
@@ -2330,8 +2341,8 @@ mod tests {
     /// job names no request and stays open.
     #[tokio::test]
     async fn a_pass_that_cannot_open_its_reruns_is_not_left_closed() {
-        use crate::supervisor::store::Store;
         use datalib_sql::test_sql;
+        use datalib_supervisor_store::store::Store;
 
         let root = tempfile::tempdir().unwrap();
         let g = an_upgrade_with_a_rerun();
@@ -2377,8 +2388,8 @@ mod tests {
     /// runs the step. The app's upgrade pill reads that one job.
     #[tokio::test]
     async fn the_upgrade_stays_open_until_what_it_marked_has_run_again() {
-        use crate::supervisor::store::RequestOutcome;
-        use crate::supervisor::store::Store;
+        use datalib_supervisor_store::store::RequestOutcome;
+        use datalib_supervisor_store::store::Store;
 
         let root = tempfile::tempdir().unwrap();
         let g = an_upgrade_with_a_rerun();
@@ -2426,7 +2437,7 @@ mod tests {
     /// the upgrade open, for the next loop; one that does ends it.
     #[tokio::test]
     async fn a_verb_ends_the_upgrade_only_if_it_runs_what_the_pass_marked() {
-        use crate::supervisor::store::Store;
+        use datalib_supervisor_store::store::Store;
 
         let root = tempfile::tempdir().unwrap();
         let g = Graph::build(vec![
@@ -2503,7 +2514,7 @@ mod tests {
             spec
         };
         let g = Graph::build(vec![refusing("a/out"), refusing("b/out")]).unwrap();
-        let store = crate::supervisor::store::Store::open(root.path())
+        let store = datalib_supervisor_store::store::Store::open(root.path())
             .await
             .unwrap();
         store.turn_off("b/out", "a person").await.unwrap();

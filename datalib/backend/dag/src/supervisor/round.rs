@@ -9,12 +9,8 @@ use anyhow::{Context, Result};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use super::announce::{Listener, CONFIG_CHANGED};
 use super::inputs;
 use super::loop_host::LoopHost;
-use super::pass::PassState;
-use super::record::{InvocationEnd, InvocationRow};
-use super::store::{JobKind, JobRow, RequestOutcome, Store};
 use super::tick::{
     tick, Attempt, Consumed, Facts, Intent, LockShape, Outcome, Request, RetryPolicy, Running, Seq,
     Shape, StepFacts, StepShape, StepState as Row, Tick, Wait,
@@ -26,7 +22,6 @@ use datalib_config::disk_floor::DiskFloor;
 use crate::disk_space::{self, LowDisk};
 use crate::events::{Event, PlannedStep, StepProgress};
 use crate::graph::Graph;
-use crate::run_state::RunState;
 use crate::scheduler::{
     apply_verb_outcome, fresh_version, invocation_env, invoke, mark_running, new_invocation_id,
     now_stamp, record_end, record_unrun, reported_version, ConsumerQueues, Ended, InvokeError,
@@ -34,8 +29,12 @@ use crate::scheduler::{
 };
 use crate::step::{FailureKind, StepCtx, StepError, StepId, StepOutcome, StopSignal};
 use crate::subprocess::Shrink;
-use crate::supervisor::record::{LoopState, RequestStep};
 use crate::version::UNKNOWN;
+use datalib_supervisor_store::announce::{Listener, CONFIG_CHANGED};
+use datalib_supervisor_store::pass::PassState;
+use datalib_supervisor_store::record::{InvocationEnd, InvocationRow, LoopState, RequestStep};
+use datalib_supervisor_store::run_state::RunState;
+use datalib_supervisor_store::store::{JobKind, JobRow, RequestOutcome, Store};
 
 /// How often an open round looks at the disk while the config sets a
 /// floor. Nothing announces a disk filling or being freed.
@@ -435,7 +434,7 @@ fn after_upgrade(graph: &Graph, closed: &Open, outcome: RequestOutcome) -> After
         .filter(|&i| outside(i) && graph.deps[i].iter().any(|&d| span[d]))
         .map(|i| graph.steps[i].id.to_string())
         .collect();
-    let compact = match JobKind::Compact.shrink() {
+    let compact = match crate::subprocess::Shrink::for_job(JobKind::Compact) {
         None => Vec::new(),
         Some(how) => closed
             .roots
@@ -2205,8 +2204,8 @@ fn record_deferred(graph: &Graph, state: &mut LoopState, deferred: &BTreeMap<Str
             .map(|(r, _)| r.clone())
             .collect();
         let waiting = !requests.is_empty();
-        st.state = waiting.then_some(super::tick::StateKind::Waiting);
-        st.waiting_for = waiting.then_some(super::tick::WaitKind::Config);
+        st.state = waiting.then_some(datalib_supervisor_store::state::StateKind::Waiting);
+        st.waiting_for = waiting.then_some(datalib_supervisor_store::state::WaitKind::Config);
         st.state_detail = waiting.then(|| {
             "waiting for the sync in progress to take on a config that has this step".to_string()
         });
@@ -2391,12 +2390,12 @@ mod tests {
 
     use super::*;
     use crate::step::{StepRun, StepSpec};
-    use crate::supervisor::record::StepRow;
     use crate::supervisor::reload::GraphSource;
-    use crate::supervisor::tick::{StateKind, WaitKind};
     use crate::EventSink;
-
     use datalib_sql::test_sql;
+    use datalib_supervisor_store::record::StepRow;
+    use datalib_supervisor_store::state::{StateKind, WaitKind};
+
     /// A purge's last stop before `remove_dir_all`. A Mac's disk ignores
     /// letter case, so `Gone` there is the folder `gone`; it is never
     /// deleted under a name that is not its own.
@@ -2682,7 +2681,7 @@ mod tests {
         assert_eq!(f.runs[0].load(Ordering::SeqCst), 0);
         assert_eq!(f.runs[1].load(Ordering::SeqCst), 1);
         assert_eq!(outcome(&other, &id).await, Some(Some(RequestOutcome::Done)));
-        let a = crate::supervisor::record::saved_state(f.root.path())
+        let a = crate::supervisor::recorded::saved_state(f.root.path())
             .await
             .steps["a/raw"]
             .clone();
@@ -2779,7 +2778,9 @@ mod tests {
 
     /// What the server does when its watch sees `config.toml` move.
     fn announce_config(root: &std::path::Path) {
-        use crate::supervisor::announce::{announce, listeners_dir, CONFIG_CHANGED, FROM_SERVER};
+        use datalib_supervisor_store::announce::{
+            announce, listeners_dir, CONFIG_CHANGED, FROM_SERVER,
+        };
         announce(&listeners_dir(root), FROM_SERVER, CONFIG_CHANGED);
     }
 
@@ -2996,7 +2997,7 @@ mod tests {
         running.await.unwrap().unwrap();
         assert_eq!(outcome(&other, &id).await, Some(Some(RequestOutcome::Done)));
         assert_eq!(t.runs(0), 2, "stopped once, then run to the end");
-        let a = crate::supervisor::record::saved_state(t.root.path()).await;
+        let a = crate::supervisor::recorded::saved_state(t.root.path()).await;
         assert_eq!(
             a.steps["a/raw"].waiting_for, None,
             "a step no longer waiting says it waits for nothing"
@@ -3102,7 +3103,7 @@ mod tests {
         .await;
         gates[0].store(true, Ordering::SeqCst);
         until("a to run again", || runs.load(Ordering::SeqCst) == 2).await;
-        let record = crate::supervisor::record::saved_state(root.path()).await;
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
         assert_eq!(record.steps["a/raw"].fingerprint, ran_with);
 
         gates[1].store(true, Ordering::SeqCst);
@@ -3111,7 +3112,7 @@ mod tests {
             outcome(&other, &first).await,
             Some(Some(RequestOutcome::Done))
         );
-        let record = crate::supervisor::record::saved_state(root.path()).await;
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
         assert_eq!(record.steps["a/raw"].fingerprint, edited);
     }
 
@@ -3174,7 +3175,7 @@ mod tests {
             1,
             "not pulled into a's sync"
         );
-        let record = crate::supervisor::record::saved_state(root.path()).await;
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
         let offer = rerun_offer(&graph, &record);
         assert_eq!(offer, ["b/render"]);
 
@@ -3185,7 +3186,7 @@ mod tests {
             .unwrap();
         assert_eq!(b_render.load(Ordering::SeqCst), 2);
         assert_eq!(b_raw.load(Ordering::SeqCst), 1, "its download did not run");
-        let record = crate::supervisor::record::saved_state(root.path()).await;
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
         assert!(rerun_offer(&graph, &record).is_empty());
         assert_eq!(
             record.steps["index/grid"].reads.get("b/render"),
@@ -3203,7 +3204,7 @@ mod tests {
     ) -> StepRow {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
-            let record = crate::supervisor::record::saved_state(root).await;
+            let record = crate::supervisor::recorded::saved_state(root).await;
             if let Some(st) = record.steps.get(step).filter(|st| ready(st)) {
                 return st.clone();
             }
@@ -3230,7 +3231,7 @@ mod tests {
         })
         .await;
         assert_eq!(a.requests, [id.as_str()]);
-        let b = crate::supervisor::record::saved_state(f.root.path())
+        let b = crate::supervisor::recorded::saved_state(f.root.path())
             .await
             .steps["b/raw"]
             .clone();
@@ -3239,7 +3240,7 @@ mod tests {
 
         f.go.store(true, Ordering::SeqCst);
         running.await.unwrap().unwrap();
-        let a = crate::supervisor::record::saved_state(f.root.path())
+        let a = crate::supervisor::recorded::saved_state(f.root.path())
             .await
             .steps["a/raw"]
             .clone();
@@ -3287,7 +3288,7 @@ mod tests {
         })
         .await;
         assert!(a.requests.is_empty(), "{:?}", a.requests);
-        let record = crate::supervisor::record::saved_state(root.path()).await;
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
         assert_eq!(record.steps["b/raw"].requests, [rb.as_str()]);
         assert_eq!(
             record.steps["index/all"].requests,
@@ -3370,7 +3371,7 @@ mod tests {
 
         let_go.store(true, Ordering::SeqCst);
         running.await.unwrap().unwrap();
-        let a = crate::supervisor::record::saved_state(root.path())
+        let a = crate::supervisor::recorded::saved_state(root.path())
             .await
             .steps["a/raw"]
             .clone();
@@ -3419,7 +3420,7 @@ mod tests {
     }
 
     async fn state_of(root: &std::path::Path, step: &str) -> StepRow {
-        let recorded = crate::supervisor::record::saved_state(root).await;
+        let recorded = crate::supervisor::recorded::saved_state(root).await;
         recorded.steps.get(step).cloned().unwrap_or_default()
     }
 
@@ -3630,7 +3631,7 @@ mod tests {
         let step_of = |step: &'static str| {
             let root = root.clone();
             async move {
-                crate::supervisor::record::saved_state(&root)
+                crate::supervisor::recorded::saved_state(&root)
                     .await
                     .steps
                     .get(step)
@@ -3695,13 +3696,12 @@ mod tests {
         f.go.store(true, Ordering::SeqCst);
         running.await.unwrap().unwrap();
         assert!(other.running_invocations().await.unwrap().is_empty());
-        let outcome: String = test_sql!("SELECT outcome FROM invocations WHERE id = ?")
-            .query_scalar()
-            .bind(&open[0].id)
-            .fetch_one(other.pool())
-            .await
-            .unwrap();
-        assert_eq!(outcome, "succeeded");
+        let invocations = other.invocations().await.unwrap();
+        let (_, end) = invocations
+            .iter()
+            .find(|(row, _)| row.id == open[0].id)
+            .expect("a's invocation");
+        assert_eq!(end.as_ref().unwrap().outcome, "succeeded");
     }
 
     /// With nothing asked of it the loop returns rather than waiting for a

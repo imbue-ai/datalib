@@ -12,15 +12,15 @@ use sqlx::Row;
 
 use serde::{Deserialize, Serialize};
 
-use super::store::{RequestOutcome, Store};
-use super::tick::{StateKind, WaitKind};
 use crate::run_state::RunState;
-use crate::step::{FailureKind, StepId};
+use crate::state::{StateKind, WaitKind};
+use crate::store::{RequestOutcome, Store};
 use datalib_sql::{sql, Sql};
+use datalib_step_protocol::FailureKind;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LoopState {
-    pub steps: BTreeMap<StepId, StepRow>,
+    pub steps: BTreeMap<String, StepRow>,
 }
 
 /// What a step did the last time a request reached it: "what happened,
@@ -153,7 +153,7 @@ pub async fn running(data_root: &std::path::Path) -> Result<std::collections::BT
 /// What a step read at its last success (`reads`, input path to
 /// version), under which definition, and what happened the last time a
 /// request reached it.
-pub(super) const STEPS: &str = "CREATE TABLE IF NOT EXISTS steps (
+pub(crate) const STEPS: &str = "CREATE TABLE IF NOT EXISTS steps (
         step TEXT PRIMARY KEY,
         succeeded INTEGER NOT NULL,
         fingerprint TEXT NOT NULL,
@@ -176,7 +176,7 @@ pub(super) const STEPS: &str = "CREATE TABLE IF NOT EXISTS steps (
         last_requests TEXT
     )";
 
-pub(super) const DDL: [&str; 4] = [
+pub(crate) const DDL: [&str; 4] = [
     STEPS,
     // The version each tree was last published at, by its path (a
     // step's tree is its id).
@@ -216,16 +216,16 @@ pub(super) const DDL: [&str; 4] = [
 
 /// `invocations` keeps every process the loop ever started; this finds
 /// the few still running without the rest.
-pub(super) const INDEXES: [&str; 1] =
+pub(crate) const INDEXES: [&str; 1] =
     ["CREATE INDEX IF NOT EXISTS invocations_open ON invocations (outcome, started_at_utc, id)"];
 
-pub(super) const CLOSE_ABANDONED_INVOCATIONS: Sql = sql!(
+pub(crate) const CLOSE_ABANDONED_INVOCATIONS: Sql = sql!(
     "dag.supervisor.close_abandoned_invocations",
     "UPDATE invocations INDEXED BY invocations_open \
      SET finished_at_utc = ?, outcome = ?, error = ? WHERE outcome IS NULL"
 );
 
-pub(super) const RUNNING_INVOCATIONS: Sql = sql!(
+pub(crate) const RUNNING_INVOCATIONS: Sql = sql!(
     "dag.supervisor.list_running_invocations",
     "SELECT id, step, started_at_utc FROM invocations INDEXED BY invocations_open \
      WHERE outcome IS NULL ORDER BY started_at_utc, id"
@@ -255,7 +255,7 @@ pub struct InvocationEnd {
 /// a line of `datalib-pipeline sync`'s report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestStep {
-    pub step: StepId,
+    pub step: String,
     pub outcome: RunState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<FailureKind>,
@@ -700,24 +700,6 @@ impl Store {
             })
             .collect()
     }
-}
-
-/// The loop's tables at `root`, as a test reads them back.
-#[cfg(test)]
-pub(crate) async fn saved_state(root: &std::path::Path) -> LoopState {
-    let store = Store::open(root).await.unwrap();
-    let record = store.load_state().await.unwrap();
-    store.close().await;
-    record
-}
-
-/// Write `next` over the loop's tables at `root`, as a test sets them up.
-#[cfg(test)]
-pub(crate) async fn record(root: &std::path::Path, next: &LoopState) {
-    let store = Store::open(root).await.unwrap();
-    let prev = store.load_state().await.unwrap();
-    store.save_state(&prev, next).await.unwrap();
-    store.close().await;
 }
 
 #[cfg(test)]

@@ -78,7 +78,7 @@ async fn boot(root: &Path, bin: &Path) -> AppState {
 
 /// A sync of `groups`' downloads, opened before the server is up.
 async fn sync_before_boot(root: &Path, groups: &[&str]) {
-    let supervisor_store = datalib_dag::supervisor::store::Store::open(root)
+    let supervisor_store = datalib_supervisor_store::store::Store::open(root)
         .await
         .unwrap();
     let roots: Vec<String> = groups.iter().map(|g| format!("{g}/ingest")).collect();
@@ -259,7 +259,7 @@ async fn the_steps_an_upgrade_re_ran_are_compacted_once_it_is_done() {
         at("sync b/render_markdown") < at("compact b/render_markdown"),
         "compacted only after its re-run: {lines:?}"
     );
-    let jobs = datalib_dag::supervisor::store::Store::open(&root)
+    let jobs = datalib_supervisor_store::store::Store::open(&root)
         .await
         .unwrap();
     let compacts: Vec<_> = jobs
@@ -267,7 +267,7 @@ async fn the_steps_an_upgrade_re_ran_are_compacted_once_it_is_done() {
         .await
         .unwrap()
         .into_iter()
-        .filter(|j| j.kind == Some(datalib_dag::supervisor::store::JobKind::Compact))
+        .filter(|j| j.kind == Some(datalib_supervisor_store::store::JobKind::Compact))
         .map(|j| j.targets)
         .collect();
     jobs.close().await;
@@ -368,7 +368,7 @@ async fn the_prepare_run_lists_every_step_it_will_prepare_from_the_start() {
 /// step ran at once, writing beside an upgrade that was rewriting stores.
 #[tokio::test]
 async fn a_sync_asked_for_during_the_pass_waits_for_the_upgrade() {
-    use datalib_dag::supervisor::tick::WaitKind;
+    use datalib_supervisor_store::state::WaitKind;
     let td = tempfile::tempdir().unwrap();
     let root = td.path().join("root");
     std::fs::create_dir_all(&root).unwrap();
@@ -386,7 +386,7 @@ async fn a_sync_asked_for_during_the_pass_waits_for_the_upgrade() {
     until_invoked(&root, "prepare a/ingest").await;
     assert_eq!(config(&state).await["upgrade"]["migrating"], true);
 
-    let supervisor_store = datalib_dag::supervisor::store::Store::open(&root)
+    let supervisor_store = datalib_supervisor_store::store::Store::open(&root)
         .await
         .unwrap();
     let id = supervisor_store

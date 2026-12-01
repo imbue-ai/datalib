@@ -5,10 +5,10 @@
 //! These values travel on several surfaces — `Event::InvocationEnd`,
 //! `Event::RequestEnd`'s steps, `steps.last_status`, `invocations.outcome`
 //! and `request_steps.outcome` in `system/supervisor.sqlite`
-//! (`supervisor/record.rs`), an older build's `run_steps.state`, and the
+//! (`record.rs`), an older build's `run_steps.state`, and the
 //! HTTP API — and every producer and consumer has to agree on the
 //! spelling. Naming them once is what keeps those copies from drifting
-//! apart. What a step is doing now is the tick's `StateKind`.
+//! apart. What a step is doing now is `StateKind` (`state.rs`).
 
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};

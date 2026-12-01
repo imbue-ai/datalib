@@ -17,13 +17,13 @@ use datalib_config::Verb;
 
 use crate::events::{Event, EventSink, NoopSink, StepProgress};
 use crate::graph::Graph;
-use crate::run_state::RunState;
 use crate::step::{
     ArtifactState, FailureKind, StepCtx, StepError, StepId, StepOutcome, StepRun, StepSpec,
     StopSignal,
 };
 use crate::subprocess::Shrink;
-use crate::supervisor::record::{LastInvocation, LoopState};
+use datalib_supervisor_store::record::{LastInvocation, LoopState};
+use datalib_supervisor_store::run_state::RunState;
 
 /// What the loop starts an invocation for: the open requests it serves,
 /// or the one job, and the `DATALIB_DAG_NOW` that gives it.
@@ -107,7 +107,7 @@ impl Runner {
             stop: None,
             stop_grace: crate::step::STOP_GRACE,
             reload: None,
-            backstop: crate::supervisor::announce::BACKSTOP,
+            backstop: datalib_supervisor_store::announce::BACKSTOP,
         }
     }
 
@@ -410,7 +410,7 @@ pub(crate) fn apply_verb_outcome(
     graph: &Graph,
     i: usize,
     outcome: &StepOutcome,
-    state: &mut crate::supervisor::record::LoopState,
+    state: &mut datalib_supervisor_store::record::LoopState,
 ) -> Result<()> {
     let version = reported_version(&graph.steps[i], &graph.fingerprints[i], &outcome.outputs)?;
     let entry = state.steps.entry(graph.steps[i].id.clone()).or_default();
@@ -1468,12 +1468,13 @@ mod tests {
                         }
                         let waits = || async {
                             let record =
-                                crate::supervisor::record::saved_state(&ctx.data_root).await;
+                                crate::supervisor::recorded::saved_state(&ctx.data_root).await;
                             record
                                 .steps
                                 .get("unified_grid_and_search_index/grid")
                                 .is_some_and(|s| {
-                                    s.state == Some(crate::supervisor::tick::StateKind::Waiting)
+                                    s.state
+                                        == Some(datalib_supervisor_store::state::StateKind::Waiting)
                                 })
                         };
                         while !waits().await && std::time::Instant::now() < deadline {
@@ -2216,7 +2217,7 @@ mod tests {
         // the second producer's finish arrived while the fan-in was busy
         // with the first's, and not starting at once is not the same as
         // dropping it.
-        let st = crate::supervisor::record::saved_state(root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(root.path()).await;
         let read = &st.steps["unified_grid_and_search_index/grid"].reads;
         for producer in ["slack/rendered_md", "email/rendered_md"] {
             assert!(
@@ -2370,9 +2371,9 @@ mod tests {
     /// Whether the loop's saved record says `step` is done for now: up to
     /// date, its last outcome `outcome`, and serving no request.
     async fn recorded_done(root: &std::path::Path, step: &str, outcome: &str) -> bool {
-        let record = crate::supervisor::record::saved_state(root).await;
+        let record = crate::supervisor::recorded::saved_state(root).await;
         record.steps.get(step).is_some_and(|s| {
-            s.state == Some(crate::supervisor::tick::StateKind::Fresh)
+            s.state == Some(datalib_supervisor_store::state::StateKind::Fresh)
                 && s.requests.is_empty()
                 && s.last_invocation
                     .as_ref()
@@ -2894,7 +2895,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let st = crate::supervisor::record::saved_state(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         for (step, invocation, now) in &started {
             assert_eq!(now, pinned, "{step}: a pinned now is every invocation's");
             let last = st.steps[step].last_invocation.as_ref().unwrap();
@@ -2916,7 +2917,7 @@ mod tests {
             let r = runner(fx.root.path()).pin_now(Some("2026-08-31T12:34:56+02:00".to_string()));
             assert!(r.run(&g).await.unwrap().all_ok());
             ids.push(
-                crate::supervisor::record::saved_state(fx.root.path())
+                crate::supervisor::recorded::saved_state(fx.root.path())
                     .await
                     .steps["slack/raw"]
                     .last_invocation
@@ -2936,7 +2937,7 @@ mod tests {
         let r = runner(fx.root.path());
         assert!(r.run(&g).await.unwrap().all_ok());
 
-        let st = crate::supervisor::record::saved_state(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let every: Vec<&str> = g.steps.iter().map(|s| s.id.as_str()).collect();
         for id in &every {
             let last = st.steps[*id]
@@ -2952,7 +2953,7 @@ mod tests {
         // a terminal state like any other — the loop's store says so
         // rather than leaving last run's state in place.
         assert!(r.run(&g).await.unwrap().all_ok());
-        let st = crate::supervisor::record::saved_state(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         assert_eq!(
             st.steps["slack/rendered_md"]
                 .last_invocation
@@ -2994,7 +2995,7 @@ mod tests {
         .unwrap();
         let _ = runner(fx.root.path()).run(&g).await.unwrap();
 
-        let st = crate::supervisor::record::saved_state(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let failed = st.steps["email/rendered_md"]
             .last_invocation
             .as_ref()
@@ -3056,7 +3057,7 @@ mod tests {
         let rep = r.run(&g).await.unwrap();
         assert!(!rep.all_ok(), "a stopped run is not a clean one");
 
-        let st = crate::supervisor::record::saved_state(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let stopped = st.steps["email/rendered_md"]
             .last_invocation
             .as_ref()
@@ -3068,7 +3069,7 @@ mod tests {
         // completes.
         let rep = r.run(&g).await.unwrap();
         assert!(rep.all_ok(), "{rep:#?}");
-        let st = crate::supervisor::record::saved_state(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         assert_eq!(
             st.steps["email/rendered_md"]
                 .last_invocation
@@ -3114,7 +3115,7 @@ mod tests {
         .unwrap();
         let r = runner(fx.root.path());
         r.run(&g).await.unwrap();
-        let mut st = crate::supervisor::record::saved_state(fx.root.path()).await;
+        let mut st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let good = st.steps.get_mut("email/rendered_md").unwrap();
         let succeeded_at = good.last_invocation.as_ref().unwrap().finished_at.clone();
         assert!(succeeded_at.is_some());
@@ -3123,14 +3124,14 @@ mod tests {
         // failure wrongly wrote would equal the real one. Back-date it.
         let succeeded_at = Some("2026-01-01T00:00:00+00:00".to_string());
         good.last_success_at = succeeded_at.clone();
-        crate::supervisor::record::record(fx.root.path(), &st).await;
+        crate::supervisor::recorded::record(fx.root.path(), &st).await;
 
         fails.store(true, std::sync::atomic::Ordering::SeqCst);
         // Moving the input is what makes the step run again rather than
         // skip as up to date.
         *fx.email_content.lock().unwrap() = "email v2".to_string();
         r.run(&g).await.unwrap();
-        let st = crate::supervisor::record::saved_state(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let after = &st.steps["email/rendered_md"];
         assert_eq!(after.last_invocation.as_ref().unwrap().status, "failed");
         assert_eq!(after.last_success_at, succeeded_at);
@@ -3252,9 +3253,9 @@ mod tests {
         // now is what a poller would see for as long as the step runs.
         let seen = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
-                let st = crate::supervisor::record::saved_state(root.path()).await;
+                let st = crate::supervisor::recorded::saved_state(root.path()).await;
                 if let Some(step) = st.steps.get("gate/raw") {
-                    if step.state == Some(crate::supervisor::tick::StateKind::Running) {
+                    if step.state == Some(datalib_supervisor_store::state::StateKind::Running) {
                         return (step.state, step.last_invocation.clone());
                     }
                 }
@@ -3264,7 +3265,10 @@ mod tests {
         .await
         .expect("a step in flight must be readable as running from the record");
 
-        assert_eq!(seen.0, Some(crate::supervisor::tick::StateKind::Running));
+        assert_eq!(
+            seen.0,
+            Some(datalib_supervisor_store::state::StateKind::Running)
+        );
         let last = seen
             .1
             .expect("a dispatched step has an open last_invocation");
@@ -3290,7 +3294,7 @@ mod tests {
         let r = runner(fx.root.path());
         assert!(r.run(&g).await.unwrap().all_ok());
 
-        let before = crate::supervisor::record::saved_state(fx.root.path())
+        let before = crate::supervisor::recorded::saved_state(fx.root.path())
             .await
             .steps["email/raw"]
             .last_invocation
@@ -3303,7 +3307,7 @@ mod tests {
         let rep = r2.run(&g).await.unwrap();
         assert!(rep.is_absent("email/raw"), "email/raw is in no request");
 
-        let st = crate::supervisor::record::saved_state(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let after = st.steps["email/raw"]
             .last_invocation
             .as_ref()
@@ -3329,7 +3333,7 @@ mod tests {
         let r = Subset(runner(fx.root.path()), &["slack/raw"]);
         assert!(r.run(&g).await.unwrap().all_ok());
 
-        let st = crate::supervisor::record::saved_state(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         assert!(
             st.steps
                 .get("email/raw")
@@ -3830,7 +3834,7 @@ mod tests {
         round.await.unwrap().unwrap();
 
         assert_eq!(runs.load(Ordering::SeqCst), 1);
-        let record = crate::supervisor::record::saved_state(root.path()).await;
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
         let last = record.steps["src/raw"].last_invocation.clone().unwrap();
         assert_eq!(
             (last.status.as_str(), last.failure),

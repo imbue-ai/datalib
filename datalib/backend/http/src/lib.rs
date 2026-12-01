@@ -21,7 +21,7 @@ use axum::{
     Router,
 };
 use datalib_core::repo::DynAppRepo;
-use datalib_dag::supervisor::store::RequestRow;
+use datalib_supervisor_store::store::RequestRow;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -1330,7 +1330,7 @@ fn now_utc() -> String {
 }
 
 /// A step's last outcome, from
-/// `datalib_dag::supervisor::record::LastInvocation`.
+/// `datalib_supervisor_store::record::LastInvocation`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DagStepRun {
     /// The sync it happened in — the first request its last invocation
@@ -1347,8 +1347,8 @@ pub struct DagStepRun {
     pub error: Option<String>,
 }
 
-impl From<&datalib_dag::supervisor::record::LastInvocation> for DagStepRun {
-    fn from(r: &datalib_dag::supervisor::record::LastInvocation) -> Self {
+impl From<&datalib_supervisor_store::record::LastInvocation> for DagStepRun {
+    fn from(r: &datalib_supervisor_store::record::LastInvocation) -> Self {
         DagStepRun {
             run_id: r.requests.first().cloned().unwrap_or_default(),
             invocation_id: r.invocation_id.clone(),
@@ -1398,7 +1398,7 @@ pub struct DagSnapshot {
     pub states: std::collections::BTreeMap<String, String>,
     /// step id → its row in the loop's `steps` table: its state now, what
     /// it did the last time a request reached it, when it last succeeded.
-    pub steps: std::collections::BTreeMap<String, datalib_dag::supervisor::record::StepRow>,
+    pub steps: std::collections::BTreeMap<String, datalib_supervisor_store::record::StepRow>,
     /// step id → what its newest invocation has reported.
     pub progress: std::collections::HashMap<String, DagStepProgress>,
     /// step id → what it last reported of its problems, and the streaming
@@ -1517,11 +1517,11 @@ pub async fn dag_snapshot(
 /// The loop's record, the requests open now (oldest first), and the
 /// newest closed one.
 async fn record_and_requests(
-    store: &datalib_dag::supervisor::store::Store,
+    store: &datalib_supervisor_store::store::Store,
 ) -> anyhow::Result<(
-    datalib_dag::supervisor::record::LoopState,
-    Vec<datalib_dag::supervisor::store::RequestRow>,
-    Option<datalib_dag::supervisor::store::RequestRow>,
+    datalib_supervisor_store::record::LoopState,
+    Vec<datalib_supervisor_store::store::RequestRow>,
+    Option<datalib_supervisor_store::store::RequestRow>,
 )> {
     let record = store.load_state().await?;
     let open = store.open_requests().await?;
@@ -1537,10 +1537,10 @@ async fn record_and_requests(
 /// its last outcome ended when that outcome was for one of them. A step
 /// none of them has reached has no entry.
 fn states_for(
-    record: &datalib_dag::supervisor::record::LoopState,
+    record: &datalib_supervisor_store::record::LoopState,
     requests: &BTreeSet<String>,
 ) -> std::collections::BTreeMap<String, String> {
-    use datalib_dag::supervisor::tick::StateKind;
+    use datalib_supervisor_store::state::StateKind;
     record
         .steps
         .iter()
@@ -1813,7 +1813,9 @@ fn internal(e: anyhow::Error) -> Refusal {
     (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"))
 }
 
-async fn supervisor_store(s: &AppState) -> Result<&datalib_dag::supervisor::store::Store, Refusal> {
+async fn supervisor_store(
+    s: &AppState,
+) -> Result<&datalib_supervisor_store::store::Store, Refusal> {
     s.sync.supervisor_store().await.map_err(internal)
 }
 
@@ -1851,7 +1853,7 @@ async fn request_open(
     let by = req.by.unwrap_or_else(|| "ui".to_string());
     let open = store.open_requests().await.map_err(internal)?;
     let mut listener =
-        datalib_dag::supervisor::announce::Listener::new(store, "POST /api/requests");
+        datalib_supervisor_store::announce::Listener::new(store, "POST /api/requests");
     let mut answer = Vec::new();
     let mut opened = Vec::new();
     for roots in by_group(&checked.graph, roots) {

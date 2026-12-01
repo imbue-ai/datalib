@@ -32,9 +32,9 @@ use datalib_columns::{
 };
 use datalib_config::written::{WrittenApplet, WrittenEntries, WrittenGroup, WrittenStep};
 use datalib_config::{Diagnostic, EntryKind, Severity};
-use datalib_dag::supervisor::record::StepRow;
-use datalib_dag::supervisor::store::RequestRow;
-use datalib_dag::supervisor::tick::StateKind;
+use datalib_supervisor_store::record::StepRow;
+use datalib_supervisor_store::state::StateKind;
+use datalib_supervisor_store::store::RequestRow;
 use serde::{Deserialize, Serialize};
 
 use crate::usage::OutputStorage;
@@ -1493,7 +1493,7 @@ impl RowCtx<'_> {
                             .states
                             .get(id)
                             .filter(|_| run_under_way)
-                            .and_then(|s| datalib_dag::RunState::parse(s)),
+                            .and_then(|s| datalib_supervisor_store::run_state::RunState::parse(s)),
                     )
                 })
                 .collect::<Vec<_>>(),
