@@ -446,7 +446,9 @@ third-party sites faked. It is `manual`, not part of the merge gate; run it with
 
 ## The downloaders against fake services
 
-`//datalib/backend/etl/fake_services:fake_services_tests` runs the real
+`//datalib/backend/etl/fake_services:fake_services_tests_*` (one crate,
+run as four targets with test-name filters, since its tests run one at a
+time within a process) run the real
 `slack`, `linear`, `email` (Gmail) and `calendar` (Google) downloads
 against the fake Slack, Linear and Google of
 [imbue-ai/fake-services](https://github.com/imbue-ai/fake-services),

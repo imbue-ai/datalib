@@ -12,8 +12,9 @@ use datalib_sql::test_sql;
 use serde_json::Value;
 use sqlx::{Connection, Row};
 
-/// Enough prompts to fill more than one of the command's groups.
-const PROMPTS: usize = 80;
+/// Enough prompts to fill more than one of the command's groups (64),
+/// and no more: each one is embedded on the CPU.
+const PROMPTS: usize = 65;
 
 fn runfile(var: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_else(|| panic!("{var} is set")))
@@ -25,17 +26,20 @@ fn cosine(a: &[f32], b: &[f32]) -> f64 {
     dot / (norm(a) * norm(b))
 }
 
-/// The fixture's first `PROMPTS` prompts, as `(hash, prompt)`.
+/// The fixture's `PROMPTS` shortest prompts, as `(hash, prompt)`: the
+/// embedding's cost grows with a prompt's length.
 fn fixture_prompts() -> Vec<(String, String)> {
-    std::fs::read_to_string(runfile("SEARCH_PROMPTS"))
+    let mut prompts: Vec<(String, String)> = std::fs::read_to_string(runfile("SEARCH_PROMPTS"))
         .unwrap()
         .lines()
-        .take(PROMPTS)
         .map(|line| {
             let (hash, prompt) = line.split_once('\t').unwrap();
             (hash.to_string(), serde_json::from_str(prompt).unwrap())
         })
-        .collect()
+        .collect();
+    prompts.sort_by_key(|(hash, prompt)| (prompt.len(), hash.clone()));
+    prompts.truncate(PROMPTS);
+    prompts
 }
 
 async fn cached_vector(cache: &mut sqlx::SqliteConnection, hash: &str) -> Vec<f32> {

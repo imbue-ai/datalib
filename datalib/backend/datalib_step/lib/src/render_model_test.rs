@@ -933,100 +933,110 @@ fn commits_of(world: &World) -> Vec<String> {
 /// real index reading the result. Seeds are fixed so a failure names one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn incremental_render_equals_cold_render_under_random_histories() {
+    let mut set = tokio::task::JoinSet::new();
     for seed in 1..=12u64 {
-        let td = tempfile::tempdir().unwrap();
-        let mut world = World::new(td.path()).await;
-        let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
-        let synth = SynthRender::new(world.raw_db.clone());
-        let mut params = Params { upper: false };
-        let mut before = BTreeMap::new();
+        set.spawn(one_random_history(seed));
+    }
+    while let Some(done) = set.join_next().await {
+        if let Err(e) = done {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+}
 
-        for run in 0..10 {
-            let ctx = format!("seed {seed} run {run}");
-            for _ in 0..(1 + rng.below(3)) {
-                let mutations = 1 + rng.below(5);
-                world.commit_wave(&mut rng, mutations).await;
-            }
-            if rng.chance(6) {
-                synth.version.fetch_add(1, Ordering::SeqCst);
-                world.history.push("  -- version bump".into());
-            }
-            if rng.chance(6) {
-                params = Params {
-                    upper: !params.upper,
-                };
-                *synth.params.lock().unwrap() = params;
-                world.history.push("  -- params changed".into());
-            }
-            world.history.push(format!("== run {run}"));
-            let after = expected(&world.model, params);
-            let seal_often = rng.chance(2);
-            let commits_before = commits_of(&world);
+async fn one_random_history(seed: u64) {
+    let td = tempfile::tempdir().unwrap();
+    let mut world = World::new(td.path()).await;
+    let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+    let synth = SynthRender::new(world.raw_db.clone());
+    let mut params = Params { upper: false };
+    let mut before = BTreeMap::new();
 
-            // Sometimes fail partway, then recover. The trip-wire counts
-            // documents the run actually renders, so an incremental run
-            // with fewer than that simply succeeds — it was then an
-            // ordinary run, and is checked as one below.
-            let mut succeeded = false;
-            if rng.chance(4) && !after.is_empty() {
-                synth
-                    .fail_after
-                    .store(rng.below(after.len()), Ordering::SeqCst);
-                let res = world.render(&synth, seal_often).await;
-                synth.fail_after.store(NEVER, Ordering::SeqCst);
-                succeeded = res.is_ok();
-                if !succeeded && !commits_of(&world).is_empty() {
-                    let (got, _, _) = render_store_at(&world.data_root, None);
-                    for (uuid, doc) in &got {
-                        let ok = before.get(uuid) == Some(doc) || after.get(uuid) == Some(doc);
-                        assert!(ok, "{ctx}: after a failed run, {uuid} is torn: {doc:?}");
-                    }
+    for run in 0..10 {
+        let ctx = format!("seed {seed} run {run}");
+        for _ in 0..(1 + rng.below(3)) {
+            let mutations = 1 + rng.below(5);
+            world.commit_wave(&mut rng, mutations).await;
+        }
+        if rng.chance(6) {
+            synth.version.fetch_add(1, Ordering::SeqCst);
+            world.history.push("  -- version bump".into());
+        }
+        if rng.chance(6) {
+            params = Params {
+                upper: !params.upper,
+            };
+            *synth.params.lock().unwrap() = params;
+            world.history.push("  -- params changed".into());
+        }
+        world.history.push(format!("== run {run}"));
+        let after = expected(&world.model, params);
+        let seal_often = rng.chance(2);
+        let commits_before = commits_of(&world);
+
+        // Sometimes fail partway, then recover. The trip-wire counts
+        // documents the run actually renders, so an incremental run
+        // with fewer than that simply succeeds — it was then an
+        // ordinary run, and is checked as one below.
+        let mut succeeded = false;
+        if rng.chance(4) && !after.is_empty() {
+            synth
+                .fail_after
+                .store(rng.below(after.len()), Ordering::SeqCst);
+            let res = world.render(&synth, seal_often).await;
+            synth.fail_after.store(NEVER, Ordering::SeqCst);
+            succeeded = res.is_ok();
+            if !succeeded && !commits_of(&world).is_empty() {
+                let (got, _, _) = render_store_at(&world.data_root, None);
+                for (uuid, doc) in &got {
+                    let ok = before.get(uuid) == Some(doc) || after.get(uuid) == Some(doc);
+                    assert!(ok, "{ctx}: after a failed run, {uuid} is torn: {doc:?}");
                 }
             }
-
-            if !succeeded {
-                world
-                    .render(&synth, seal_often)
-                    .await
-                    .unwrap_or_else(|e| panic!("{ctx}: {e:#}"));
-            }
-            assert_store_is(&world, &after, &ctx);
-            let new_commits: Vec<(String, String)> = log_of(&world)
-                .into_iter()
-                .filter(|(c, _)| !commits_before.contains(c))
-                .collect();
-            // A batch is SQL-committed only on its way into a dolt
-            // commit, so nothing is ever left for the next open to
-            // rescue — not even after the failed run above.
-            for (c, msg) in &new_commits {
-                assert!(
-                    !msg.starts_with("rescue:"),
-                    "{ctx}: commit {c} is a rescue — a batch was SQL-committed and never sealed"
-                );
-            }
-            assert_every_commit_is_truthful(&world, &new_commits, &before, &after, &ctx);
-            let (_, _, versions) = render_store_at(&world.data_root, None);
-            let v = synth.version.load(Ordering::SeqCst);
-            assert!(
-                versions.iter().all(|x| *x == v),
-                "{ctx}: documents at a version the renderer no longer declares: {versions:?}"
-            );
-
-            if rng.chance(2) {
-                world.index().await;
-                let got = index_docs(&world.index).await;
-                let d = diff(&after, &got);
-                assert!(d.is_empty(), "{ctx}: index ≠ render store:\n{d}");
-            }
-            before = after;
         }
-        world.index().await;
-        let got = index_docs(&world.index).await;
-        let want = expected(&world.model, params);
-        let d = diff(&want, &got);
-        assert!(d.is_empty(), "seed {seed}: final index ≠ cold render:\n{d}");
-        world.index.close().await;
+
+        if !succeeded {
+            world
+                .render(&synth, seal_often)
+                .await
+                .unwrap_or_else(|e| panic!("{ctx}: {e:#}"));
+        }
+        assert_store_is(&world, &after, &ctx);
+        let new_commits: Vec<(String, String)> = log_of(&world)
+            .into_iter()
+            .filter(|(c, _)| !commits_before.contains(c))
+            .collect();
+        // A batch is SQL-committed only on its way into a dolt
+        // commit, so nothing is ever left for the next open to
+        // rescue — not even after the failed run above.
+        for (c, msg) in &new_commits {
+            assert!(
+                !msg.starts_with("rescue:"),
+                "{ctx}: commit {c} is a rescue — a batch was SQL-committed and never sealed"
+            );
+        }
+        assert_every_commit_is_truthful(&world, &new_commits, &before, &after, &ctx);
+        let (_, _, versions) = render_store_at(&world.data_root, None);
+        let v = synth.version.load(Ordering::SeqCst);
+        assert!(
+            versions.iter().all(|x| *x == v),
+            "{ctx}: documents at a version the renderer no longer declares: {versions:?}"
+        );
+
+        if rng.chance(2) {
+            world.index().await;
+            let got = index_docs(&world.index).await;
+            let d = diff(&after, &got);
+            assert!(d.is_empty(), "{ctx}: index ≠ render store:\n{d}");
+        }
+        before = after;
     }
+    world.index().await;
+    let got = index_docs(&world.index).await;
+    let want = expected(&world.model, params);
+    let d = diff(&want, &got);
+    assert!(d.is_empty(), "seed {seed}: final index ≠ cold render:\n{d}");
+    world.index.close().await;
 }
 
 /// The point of `render_inputs`: a row every document reads but none

@@ -946,58 +946,98 @@ mod tests {
     /// release and the source type, instead of in someone's data root.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn every_recorded_raw_shape_migrates_to_this_build() {
-        let mut failures = Vec::new();
+        // One case per distinct (source type, shape); the first release
+        // that recorded a shape names it.
+        let mut cases: Vec<(String, String, Shape)> = Vec::new();
         for (release, shapes) in recorded(&shapes_dir()) {
             for (source_type, shape) in shapes {
                 if SourceType::parse(&source_type).is_none() {
-                    // A source type this build dropped has nothing to open it.
                     continue;
                 }
-                let (_fresh_dir, fresh_raw) = fresh(&source_type).await;
-                let want = columns_of(&entities_db(&fresh_raw)).await;
-                let dir = tempfile::tempdir().unwrap();
-                let raw = store_at(dir.path(), &shape, &release).await;
-                if let Err(e) = bring_raw_store_up_to_date(&source_type, "enterprise", &raw).await {
-                    failures.push(format!("{source_type} from {release}: {e:#}"));
-                    continue;
-                }
-                let got = columns_of(&entities_db(&raw)).await;
-                for (object, columns) in &want {
-                    if got.get(object) != Some(columns) {
-                        failures.push(format!(
-                            "{source_type} from {release}: {object} migrated to {:?}, this build \
-                             creates {columns:?}",
-                            got.get(object)
-                        ));
-                    }
-                }
-                for object in got.keys().filter(|o| !want.contains_key(*o)) {
-                    failures.push(format!(
-                        "{source_type} from {release}: {object} is left over; this build has none"
-                    ));
-                }
-                let (got, want) = (
-                    shape_of(&entities_db(&raw)).await,
-                    shape_of(&entities_db(&fresh_raw)).await,
-                );
-                if got.schema_hash != want.schema_hash {
-                    failures.push(format!(
-                        "{source_type} from {release}: recorded shape {}, this build's {}",
-                        got.schema_hash, want.schema_hash
-                    ));
-                }
-                if (got.schema_version, got.shared_schema_version)
-                    != (want.schema_version, want.shared_schema_version)
+                if !cases
+                    .iter()
+                    .any(|(t, _, s)| *t == source_type && *s == shape)
                 {
-                    failures.push(format!(
-                        "{source_type} from {release}: ladders at {:?}, this build's at {:?}",
-                        (got.schema_version, got.shared_schema_version),
-                        (want.schema_version, want.shared_schema_version)
-                    ));
+                    cases.push((source_type, release.clone(), shape));
                 }
             }
         }
+        let mut wants: BTreeMap<String, (BTreeMap<String, Vec<String>>, Shape)> = BTreeMap::new();
+        for (source_type, _, _) in &cases {
+            if !wants.contains_key(source_type) {
+                let (_dir, fresh_raw) = fresh(source_type).await;
+                let db = entities_db(&fresh_raw);
+                wants.insert(
+                    source_type.clone(),
+                    (columns_of(&db).await, shape_of(&db).await),
+                );
+            }
+        }
+        let wants = std::sync::Arc::new(wants);
+        let limit = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+        let mut set = tokio::task::JoinSet::new();
+        for (source_type, release, shape) in cases {
+            let (wants, limit) = (wants.clone(), limit.clone());
+            set.spawn(async move {
+                let _permit = limit.acquire_owned().await.unwrap();
+                let (want, want_shape) = &wants[&source_type];
+                migrated_shape_failures(&source_type, &release, &shape, want, want_shape).await
+            });
+        }
+        let mut failures = Vec::new();
+        while let Some(f) = set.join_next().await {
+            failures.extend(f.unwrap());
+        }
+        failures.sort();
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    async fn migrated_shape_failures(
+        source_type: &str,
+        release: &str,
+        shape: &Shape,
+        want: &BTreeMap<String, Vec<String>>,
+        want_shape: &Shape,
+    ) -> Vec<String> {
+        let mut failures = Vec::new();
+        let dir = tempfile::tempdir().unwrap();
+        let raw = store_at(dir.path(), shape, release).await;
+        if let Err(e) = bring_raw_store_up_to_date(source_type, "enterprise", &raw).await {
+            failures.push(format!("{source_type} from {release}: {e:#}"));
+            return failures;
+        }
+        let got = columns_of(&entities_db(&raw)).await;
+        for (object, columns) in want {
+            if got.get(object) != Some(columns) {
+                failures.push(format!(
+                    "{source_type} from {release}: {object} migrated to {:?}, this build \
+                     creates {columns:?}",
+                    got.get(object)
+                ));
+            }
+        }
+        for object in got.keys().filter(|o| !want.contains_key(*o)) {
+            failures.push(format!(
+                "{source_type} from {release}: {object} is left over; this build has none"
+            ));
+        }
+        let (got, want) = (shape_of(&entities_db(&raw)).await, want_shape);
+        if got.schema_hash != want.schema_hash {
+            failures.push(format!(
+                "{source_type} from {release}: recorded shape {}, this build's {}",
+                got.schema_hash, want.schema_hash
+            ));
+        }
+        if (got.schema_version, got.shared_schema_version)
+            != (want.schema_version, want.shared_schema_version)
+        {
+            failures.push(format!(
+                "{source_type} from {release}: ladders at {:?}, this build's at {:?}",
+                (got.schema_version, got.shared_schema_version),
+                (want.schema_version, want.shared_schema_version)
+            ));
+        }
+        failures
     }
 
     /// A contacts store every past release left holds cards whose photos

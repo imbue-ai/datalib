@@ -25,11 +25,16 @@ reference behind them.
   is fixed by a bump or a pnpm `overrides` entry in that tree's
   `pnpm-workspace.yaml`, held to the 7-day burn-in
   ([`first_time_dev.md`](first_time_dev.md) § "Version policy").
-- `bazel test //...` — the repo hygiene lint, then
-  `bazel test -c opt --config=release --config=ci --nostamp --jobs=16 -- //... -//datalib/ui:e2e_test`,
-  then the "No crate built a second time for a tool" check (below), then
-  a `bazel build //datalib/backend:bin` staged as a downloadable
-  tarball. Everything but a `main` push adds `--config=pr-tests`, which
+- `bazel test //... (<shard>)` — four jobs, one runner each, that
+  together run
+  `bazel test -c opt --config=release --config=ci --nostamp --jobs=16 -- //... -//datalib/ui:e2e_test`.
+  `tools/ci_test_shard.sh <shard>` prints the target patterns of each
+  (§"The test job's shards" below). The `rest` shard also runs the repo
+  hygiene lint first and the "No crate built a second time for a tool"
+  check (below) after; the `fixtures` shard stages
+  `//datalib/backend:bin` as a downloadable tarball. `bazel-test-gate`
+  passes when all four do, and carries the check name the merge ruleset
+  requires, `bazel test //...`. Everything but a `main` push adds `--config=pr-tests`, which
   builds our own crates at opt-level 1 and leaves third-party crates and
   doltlite's C at 3 (see "Every `rust_test` is a whole test binary"
   below); so a PR's tarball is not what a release ships.
@@ -46,9 +51,9 @@ reference behind them.
   timeout: whole, the suite took 600 to 850 s, and a slow runner timed
   it out two-thirds of the way through. `e2e-gate` passes when all three
   do, and carries the check name the merge ruleset requires, `bazel test
-  //datalib/ui:e2e_test`. The test job's pattern and the suite are
+  //datalib/ui:e2e_test`. The test shards' patterns and the suite are
   complements (`//...` less that label, and that label), so a new test
-  lands in the test job without anyone choosing. On a run where the
+  lands in a test shard without anyone choosing. On a run where the
   binaries the suite drives are not cached yet, every job compiles
   them; none waits for another.
 - `bazel build :dist (musl static)` — the fully static release leg,
@@ -206,7 +211,7 @@ the job's own builder holds. `setup-buildx-action`, which would cache by
 default, is told not to.
 
 **What holds the write key.** `test.yml`'s jobs that run on a push to
-`main` (the test job, the three e2e parts and the musl build) compile
+`main` (the four test shards, the three e2e parts and the musl build) compile
 with it in `.bazelrc.user`, where any build script can read it. What
 that reaches, `main`'s CI and nothing that ships, is in
 [`security_posture.md`](security_posture.md) §"What a build script can
