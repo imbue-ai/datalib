@@ -167,6 +167,12 @@
       "reach": "local"
     }
   ],
+  "granola": [
+    {
+      "path": "mcp",
+      "reach": "origin"
+    }
+  ],
   "lightroom": [
     {
       "path": "catalog",

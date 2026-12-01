@@ -1784,6 +1784,56 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
+# --- granola by `mcp` ---------------------------------------------------
+
+# Your Granola meeting notes over the MCP server Granola runs for AI
+# clients, signed in through latchkey's built-in `granola-mcp`, with every
+# option set.
+[[groups]]
+id = "granola"
+name = "Granola"
+type = "granola"
+
+[[steps]]
+id = "granola/ingest"
+command = "datalib-step run ingest granola"
+
+# When to give up on failed requests. The download retries and backs off
+# on its own; these only decide when to stop.
+[steps.params.common.download_params]
+maximum_time_without_progress_in_minutes = 30  # the default
+maximum_sequential_failed_requests = 50        # the default
+
+# Which stored latchkey account to use (`latchkey auth list`). Omit it to
+# use the only one.
+[steps.params.latchkey_settings]
+account = "picard@enterprise.test"
+
+# `since` copies only meetings on or after a day ("2024-01-01"), an RFC
+# 3339 instant, or an offset back from each sync ("-90d"). Your meetings and
+# the ones shared with you always come; `workspace_notes = true` copies the
+# notes your workspace made visible to everyone, too.
+[steps.params.mcp]
+since = "2024-01-01"
+workspace_notes = true
+
+# One document per meeting: its summary, your notes and the transcript.
+# No options.
+[[steps]]
+id = "granola/render_markdown"
+command = "datalib-step run render_markdown granola"
+inputs = ["granola/ingest"]
+reads = "pinned"
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "granola/embed"
+command = "datalib-step run embed granola"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
+
 # --- lightroom by `catalog` ---------------------------------------------
 
 # An Adobe Lightroom Classic catalog (the `.lrcat` file) mirrored table for

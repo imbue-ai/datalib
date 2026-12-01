@@ -104,6 +104,9 @@ pub enum HttpService {
     GoogleDrive,
     /// The People API, the `contacts` source's `google` mode.
     GooglePeople,
+    /// Granola's MCP server (`mcp.granola.ai/mcp`), reached through
+    /// latchkey's `granola-mcp`.
+    Granola,
     /// A JMAP server (Fastmail and friends), another `email` mode.
     Jmap,
     /// Linear's GraphQL API (`api.linear.app`).

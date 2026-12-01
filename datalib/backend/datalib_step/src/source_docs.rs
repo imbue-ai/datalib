@@ -63,6 +63,9 @@ pub fn source_docs(t: SourceType) -> SourceDocs {
         T::Email => {
             docs::<datalib_etl_email_config::EmailConfig>(datalib_etl_email_config::EXAMPLES)
         }
+        T::Granola => {
+            docs::<datalib_etl_granola_config::GranolaConfig>(datalib_etl_granola_config::EXAMPLES)
+        }
         T::Facebook => docs::<datalib_etl_facebook_config::FacebookConfig>(
             datalib_etl_facebook_config::EXAMPLES,
         ),
