@@ -45,7 +45,7 @@ Datalib does not impose a hierarchy a source does not have. A tree level says th
 A value becomes a node only when all three hold:
 
 1. **Upstream presents it as something you open**: a folder, a workspace, a channel, an inbox, a device.
-2. **Each thing is in exactly one of them.** A thing in several groupings at once is filed, not nested: an email thread is filed under each of its labels (`filings`), and none of them is its parent.
+2. **Each thing is in exactly one of them.** A thing in several groupings at once is labelled, not nested: an email thread carries each of its labels, and none of them is its parent. Today a source records that in `filings`; the Annotations applet's labels are to replace it (step 6, open question 8).
 3. **The nesting order is upstream's.** If the order could be swapped and still make sense, it is not containment.
 
 Two levels Datalib already makes pass the test: Slack's *DMs* (#2127), since Slack's own sidebar has a Direct messages section, and a calendar exception under its series (audit finding 8), since an exception belongs to one series.
@@ -126,6 +126,7 @@ Each step is one PR and useful alone. None migrates a raw store: each costs a re
 3. **Attributes become terms**: Garmin's activity type and watch. Independent of step 2.
 4. **The columns go**, once the path column (`library_tree.md` step 7, the other agent's) lands: renders stop writing them, the index drops them, the search keys become aliases, and the UI shows the path column.
 5. **Single-child auto-expand** in the Library card. UI only, any time; the other agent's area.
+6. **`filings` goes, replaced by labels** once the Annotations applet keeps labels (`annotations.md` step 2). Five renders write filings today: email (a thread's labels), Google Drive and PDF (a file in several folders), Lightroom (keywords and collections) and contacts (a group's members). Each writes the same row the applet writes for a person's filing, a thing under a label, into its own render store, since a source's labels stay the source's (`annotations.md` principle 6). The search and the tree read a source's labels and a person's through one reader, so `label:Work` finds both. Open question 8 is how.
 
 ## Open questions
 
@@ -136,3 +137,4 @@ Each step is one PR and useful alone. None migrates a raw store: each costs a re
 - [ ] **5. Are Beeper's accounts a level?** Each chat belongs to one bridged account. If Beeper's app shows one inbox across accounts with the account as a filter, the account is an attribute. To be checked against Beeper's app before step 2 touches Beeper.
 - [ ] **6. Does a reaction's row sit under its message?** The companion plan's open question 3. Today it sits under the document, and the message is named only inside `upstream_id`. Upstream shows a reaction on its message, and each reaction is on one message, so it passes this plan's test. Its own step if yes.
 - [x] **7. `org_uuid` in the UI.** Answered 2026-12-01: only the Org cell's tooltip reads it (`GridCard.ce.vue`). It goes with the column in step 4.
+- [ ] **8. One shape for a label, two writers.** A source's label (a Gmail label, a Lightroom keyword) is upstream's and is rebuilt on every render; a person's is kept in `datalib_curated/` and no render may touch it. Recommended: one row shape and one reader, written by the renders into their own stores and by the Annotations applet into its own, never one store for both. Decide with the Annotations plan, whose principle 6 says the same, before step 6.
