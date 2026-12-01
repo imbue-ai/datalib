@@ -452,8 +452,9 @@ those cards as a tab
 and puts the address back to `/`, since what is open is kept in the
 tree. A `/name/<kind>/<id>` address, a `datalib:` name's fixed address,
 opens the card the name opens the same way (`router/names.ts`,
-`datalib/backend/uri/README.md` § "The fixed address"). A `/chat/<uuid>` link — the shape every renderer writes into a
-document body — is routed to that document alone (`router/index.ts`).
+`datalib/backend/uri/README.md` § "The fixed address"). A `/chat/<uuid>`
+address, which a document had before it had a name and a person may
+have bookmarked, opens that document alone (`router/index.ts`).
 The browser's Back and Forward do not step through cards.
 
 ## How a card and its layout interact
@@ -591,7 +592,7 @@ besides components:
   whether the search index ranks its free text (`RowsSpec`). Persists
   `q`/`sel`/`cols` state.
 - `documentView(documentUuid?, sectionUuid?)` — renders one document
-  (`/applet/unified_grid_and_search_index/chat/{documentUuid}`), highlighting and scrolling to
+  (`/applet/unified_grid_and_search_index/doc/{documentUuid}`), highlighting and scrolling to
   `sectionUuid`. It reads a long document a page at a time, in the
   document's own order: the page around `sectionUuid`, else the first,
   then the page above or below as the reader nears that end, drawn

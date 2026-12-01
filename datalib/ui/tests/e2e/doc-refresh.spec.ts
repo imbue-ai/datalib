@@ -34,7 +34,7 @@ test("an index commit clears a problem the open document no longer has", async (
 
   const commit = await stubStream(page);
   let stale = true;
-  const chat = `/applet/unified_grid_and_search_index/chat/${pick!.document_uuid}`;
+  const chat = `/applet/unified_grid_and_search_index/doc/${pick!.document_uuid}`;
   await page.route(
     (url) => url.pathname === chat,
     async (route) => {

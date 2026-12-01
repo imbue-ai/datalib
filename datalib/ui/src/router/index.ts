@@ -1,17 +1,8 @@
-import { fetchHealth, fetchLibraryNode, fetchNode, healthSnapshot } from "@/api";
-import {
-  contactSubject,
-  documentSource,
-  librarySource,
-  nodeSource,
-  personSource,
-} from "@/cards/cardSources";
-import { writeNode } from "@/uri";
-import { chatUuidFromHref } from "@/cards/chatLink";
-import { ensureFrontend } from "@/cards/frontendRegistry";
-import { photoCardSource } from "@/cards/photos";
+import { fetchHealth, healthSnapshot } from "@/api";
+import { documentSource } from "@/cards/cardSources";
+import { cardOfName } from "@/router/cardOfName";
 import { encodeColumns } from "@/router/columns";
-import { linkOfPath, routeOfLink, type Named } from "@/router/names";
+import { linkOfPath, routeOfLink } from "@/router/names";
 import { pushToast } from "@/toasts";
 import { createRouter, createWebHistory } from "vue-router";
 
@@ -47,50 +38,17 @@ const router = createRouter({
   ],
 });
 
-// The link every renderer writes into a document body — `/chat/<uuid>`,
-// with or without a `#/` in front — is a page of its own: the document
-// alone. A plain click never gets here (the document card opens the
-// target beside itself); a new tab, a bookmark or a pasted link does.
-export function documentStack(documentUuid: string): string {
+// The address a document had before it had a name, `/chat/<uuid>` (with
+// or without a `#/` in front), which a person may have bookmarked or
+// pasted: the document alone. A page links another by its name now.
+const OLD_DOCUMENT_PATH = /^\/(?:#\/)?chat\/([^/?#]+)/;
+
+function documentStack(documentUuid: string): string {
   return stackOf(documentSource(documentUuid));
 }
 
 function stackOf(code: string): string {
   return encodeColumns([{ code, size: null, state: "" }]);
-}
-
-/// The card a name opens, as its chip's double-click opens it; null,
-/// having said why, when there is none here.
-async function cardOfName(named: Named): Promise<string | null> {
-  switch (named.kind) {
-    case "doc":
-      return documentSource(named.page, named.section);
-    case "node": {
-      const node = await fetchNode(named.id).catch(() => null);
-      if (node) {
-        return nodeSource({
-          node: writeNode(node.uuid),
-          name: node.name,
-          doc: node.document_uuid,
-        });
-      }
-      // A node the index does not hold may be one of the Library's own: a
-      // folder or link of Home, or a node Datalib makes, which open as
-      // the tree under them.
-      const own = await fetchLibraryNode(writeNode(named.id)).catch(() => null);
-      if (own) return librarySource({ root: writeNode(named.id), name: own.label });
-      pushToast(`This library has no node ${named.id}`);
-      return null;
-    }
-    case "contact":
-      return personSource(contactSubject(named.id));
-    case "photo": {
-      await ensureFrontend();
-      const source = photoCardSource(named.id);
-      if (!source) pushToast("No applet in this library shows photos");
-      return source;
-    }
-  }
 }
 
 /// A `/name/…` address opens what it names as a tab, and the address goes
@@ -109,7 +67,7 @@ async function stackOfName(link: string): Promise<string> {
 router.beforeEach((to) => {
   const link = linkOfPath(to.fullPath);
   if (link) return stackOfName(link);
-  const uuid = chatUuidFromHref(to.fullPath);
+  const uuid = OLD_DOCUMENT_PATH.exec(to.fullPath)?.[1];
   return uuid ? documentStack(uuid) : true;
 });
 

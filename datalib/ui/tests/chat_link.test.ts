@@ -1,7 +1,5 @@
 import { describe, it, expect } from "vitest";
 import {
-  chatSectionFromHref,
-  chatUuidFromHref,
   finishFrameClick,
   linkFromClick,
   linkOfButton,
@@ -49,17 +47,16 @@ function clickOn(
 
 describe("linkFromClick", () => {
   it("names the link as written, resolved, and how it was clicked", () => {
-    const link = linkFromClick(clickOn("/chat/abc-123"));
+    const link = linkFromClick(clickOn("datalib:doc/abc-123"));
     expect(link).toEqual({
-      href: "/chat/abc-123",
-      resolved: new URL("/chat/abc-123", document.baseURI).href,
+      href: "datalib:doc/abc-123",
+      resolved: "datalib:doc/abc-123",
       browserClick: false,
     });
-    expect(chatUuidFromHref(link!.href)).toBe("abc-123");
   });
 
   it("walks up to find an ancestor <a>", () => {
-    expect(linkFromClick(clickOn("/chat/u2", {}, true))?.href).toBe("/chat/u2");
+    expect(linkFromClick(clickOn("datalib:doc/u2", {}, true))?.href).toBe("datalib:doc/u2");
   });
 
   it("is null when the click isn't on a link with an href", () => {
@@ -69,9 +66,8 @@ describe("linkFromClick", () => {
     expect(linkFromClick({ target: null } as unknown as MouseEvent)).toBeNull();
   });
 
-  it("leaves a same-page anchor to the body, but not a hash /chat/ link", () => {
+  it("leaves a same-page anchor to the body", () => {
     expect(linkFromClick(clickOn("#section-2"))).toBeNull();
-    expect(linkFromClick(clickOn("#/chat/xyz-789"))?.href).toBe("#/chat/xyz-789");
   });
 
   it("keeps an off-site link, for the card to send to the browser", () => {
@@ -80,7 +76,7 @@ describe("linkFromClick", () => {
 
   it("says when a modifier or non-primary button asked for a new tab", () => {
     for (const opts of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
-      expect(linkFromClick(clickOn("/chat/u4", opts))?.browserClick).toBe(true);
+      expect(linkFromClick(clickOn("datalib:doc/u4", opts))?.browserClick).toBe(true);
     }
   });
 });
@@ -143,29 +139,6 @@ describe("finishFrameClick", () => {
 
   it("scrolls a same-page anchor itself rather than let the frame navigate", () => {
     expect(keptAfterClick(`<a id="t" href="#fn-1">1</a><p id="fn-1">note</p>`, "#t")).toBe(false);
-  });
-});
-
-describe("chatUuidFromHref", () => {
-  it("accepts the three shapes renderers emit", () => {
-    expect(chatUuidFromHref("/chat/abc")).toBe("abc");
-    expect(chatUuidFromHref("#/chat/abc")).toBe("abc");
-    expect(chatUuidFromHref("/#/chat/abc?x=1")).toBe("abc");
-  });
-  it("reads the document and the section out of a link to a section", () => {
-    for (const href of ["/chat/abc#sec-1", "#/chat/abc#sec-1", "/chat/abc?x=1#sec-1"]) {
-      expect(chatUuidFromHref(href)).toBe("abc");
-      expect(chatSectionFromHref(href)).toBe("sec-1");
-    }
-  });
-  it("finds no section in a link to a whole document or off the site", () => {
-    expect(chatSectionFromHref("/chat/abc")).toBeNull();
-    expect(chatSectionFromHref("/chat/abc?x=1")).toBeNull();
-    expect(chatSectionFromHref("https://claude.ai/chat/abc#sec-1")).toBeNull();
-  });
-  it("ignores a card stack and an off-site link", () => {
-    expect(chatUuidFromHref("/gridView()/documentView(%22abc%22)")).toBeNull();
-    expect(chatUuidFromHref("https://claude.ai/chat/abc")).toBeNull();
   });
 });
 
