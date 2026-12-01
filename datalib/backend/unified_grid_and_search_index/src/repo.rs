@@ -165,8 +165,8 @@ pub trait IndexRepo: Send + Sync {
 
     /// Fetch the per-markdown header data (title, account, channel, …)
     /// for the chat preview pane. Returns `Ok(None)` when no row
-    /// matches. `document_uuid` is the canonical addressing primitive
-    /// — the same UUID `/api/chat/{document_uuid}` takes.
+    /// matches. `document_uuid` is the document's id, the one its
+    /// `chat/{document_uuid}` route takes.
     async fn chat_meta(&self, document_uuid: &str) -> Result<Option<ChatMeta>, RepoError>;
 
     /// Where each of `document_uuids` is kept, keyed by
@@ -298,8 +298,8 @@ pub struct EdgeRowOut {
 
 /// One document, from its document row, for the document-picker card: just
 /// enough to render a pickable list (title, provenance, recency) and
-/// address the document (`document_uuid`, the same UUID
-/// `/api/chat/{document_uuid}` takes).
+/// address the document (`document_uuid`, the id its
+/// `chat/{document_uuid}` route takes).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DocRow {
     pub document_uuid: String,

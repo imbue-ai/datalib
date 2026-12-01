@@ -11,7 +11,7 @@ use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
 use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
 
-async fn document_markdowns(repo: &DoltRepo) -> BTreeSet<String> {
+async fn document_uuids_of(repo: &DoltRepo) -> BTreeSet<String> {
     repo.document_rows()
         .await
         .expect("document rows")
@@ -52,7 +52,7 @@ async fn every_embedded_document_has_one_unit_vector_and_a_grid_row() {
     let repo = DoltRepo::open(Arc::new(root.to_path_buf()))
         .await
         .expect("open the grid");
-    let grid = document_markdowns(&repo).await;
+    let grid = document_uuids_of(&repo).await;
     let orphans: Vec<&String> = ids.iter().filter(|id| !grid.contains(*id)).collect();
     assert!(
         orphans.is_empty(),

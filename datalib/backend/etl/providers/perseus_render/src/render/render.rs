@@ -39,8 +39,8 @@ fn render_synth_ts(ts: DateTime<Utc>) -> String {
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {
-    pub markdowns_total: usize,
-    pub markdowns_rendered: usize,
+    pub documents_total: usize,
+    pub documents_rendered: usize,
     pub rows_emitted: usize,
 }
 
@@ -97,7 +97,7 @@ pub fn render_all(
                 .sum::<usize>()
         })
         .sum();
-    summary.markdowns_total = total;
+    summary.documents_total = total;
     progress.set_length(Some(total as u64));
 
     for book in &parsed.books {
@@ -170,7 +170,7 @@ fn render_book(
     })
     .with_context(|| format!("on_doc_complete book {}", book.n))?;
 
-    summary.markdowns_rendered += 1;
+    summary.documents_rendered += 1;
     Ok(())
 }
 
@@ -252,7 +252,7 @@ fn render_chapter(
         )
     })?;
 
-    summary.markdowns_rendered += 1;
+    summary.documents_rendered += 1;
     Ok(())
 }
 

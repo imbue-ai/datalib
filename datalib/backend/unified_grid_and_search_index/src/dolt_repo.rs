@@ -39,7 +39,7 @@ use datalib_sql::{sql, sql_id, Sql};
 /// use, with the source each is from.
 const DOCUMENT_ROWS_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_rows_of_document",
-    "SELECT uuid, source_id FROM grid_rows INDEXED BY grid_rows_by_markdown \
+    "SELECT uuid, source_id FROM grid_rows INDEXED BY grid_rows_by_document \
      WHERE document_uuid = ?"
 );
 
@@ -1276,7 +1276,7 @@ impl At {
             sql_id!("unified_grid_and_search_index.read_document_titles"),
             format!(
                 "SELECT document_uuid, conversation_name FROM {} \
-             INDEXED BY grid_rows_by_markdown \
+             INDEXED BY grid_rows_by_document \
              WHERE document_uuid IN (SELECT value FROM json_each(?)) \
                AND is_document = 1 \
                AND conversation_name IS NOT NULL AND conversation_name != ''",
@@ -2063,7 +2063,7 @@ impl IndexRepo for DoltRepo {
                     e.dst_document_uuid, e.dst_anchor_uuid, e.label, e.kind, \
                     m.conversation_name AS dst_title \
              FROM {} e \
-             LEFT JOIN {} m INDEXED BY grid_rows_by_markdown \
+             LEFT JOIN {} m INDEXED BY grid_rows_by_document \
                ON m.document_uuid = e.dst_document_uuid AND m.is_document = 1 \
              WHERE e.src_document_uuid = ? AND e.kind = ?",
                 at.edges, at.grid_rows

@@ -339,23 +339,19 @@ impl Drop for WriteLockGuard<'_> {
     }
 }
 
-/// Per-rendered-markdown metadata: one row per `.md` file.
-///
-/// `document_uuid` is the canonical addressing primitive for rendered output.
-/// A sharded render (beeper writes one file per period) maps one upstream
-/// conversation to N rows, so `conversation_uuid` is not unique here.
+/// One row per document (`datalib_schema::documents`).
 pub const DOCUMENTS_DDL: &str = DOCUMENTS_TABLE_DDL[0].1;
 
 /// Stats emitted on every load run. Stable shape, so a web UI can poll or
 /// stream it without per-provider branches.
 #[derive(Debug, Default, Serialize)]
 pub struct GridIndexSummary {
-    pub markdowns_total: usize,
-    pub markdowns_loaded: usize,
+    pub documents_read: usize,
+    pub documents_loaded: usize,
     pub rows_inserted: usize,
     /// Documents dropped because the source that owned them stopped holding
     /// them. Only a cursor-driven run can be non-zero here.
-    pub markdowns_removed: usize,
+    pub documents_removed: usize,
     /// Search terms written for the rows this run changed.
     pub terms_written: usize,
     /// Sources whose load or removal changed so much of the index that
@@ -672,8 +668,8 @@ const HANDLES_BY_HANDLE: &str =
 /// whole table, and a full render is quadratic in the store's size.
 /// Apart from `GRID_ROWS_INDEXES`, which are the search bar's.
 pub(crate) const DOCUMENT_LOOKUP_INDEXES: &[&str] = &[
-    "CREATE INDEX IF NOT EXISTS grid_rows_by_markdown ON grid_rows (document_uuid)",
-    "CREATE INDEX IF NOT EXISTS edges_by_src_markdown ON edges (src_document_uuid)",
+    "CREATE INDEX IF NOT EXISTS grid_rows_by_document ON grid_rows (document_uuid)",
+    "CREATE INDEX IF NOT EXISTS edges_by_src_document ON edges (src_document_uuid)",
     HANDLES_BY_HANDLE,
     // The photos applet asks for one photo by its id.
     "CREATE INDEX IF NOT EXISTS source_photos_by_photo ON source_photos (photo_uuid)",
@@ -692,7 +688,7 @@ pub(crate) const AUTHORS_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_
 /// reads by it now: it is kept for a count of the documents search by
 /// meaning cannot reach, which no answer may wait for.
 const GRID_ROWS_BY_MARKDOWN_SOURCE: &str =
-    "CREATE INDEX IF NOT EXISTS grid_rows_by_markdown_source ON grid_rows (document_uuid, source_id)";
+    "CREATE INDEX IF NOT EXISTS grid_rows_by_document_source ON grid_rows (document_uuid, source_id)";
 
 /// The grid index's tables, and the terms' with their indexes, then the
 /// contacts' and the keyword index's.
@@ -1360,7 +1356,7 @@ async fn bump_generation(conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>) ->
 }
 
 /// Write the terms of what `write_lock` changed outside a pass — with
-/// [`apply_one`] and [`delete_markdowns`] outside a transaction, as tests
+/// [`apply_one`] and [`delete_documents`] outside a transaction, as tests
 /// and dev tools do — and raise the generation, so readers see it moved.
 pub async fn seal(write_lock: &WriteLock) -> Result<i64> {
     let mut guard = write_lock.acquire().await?;
@@ -1378,7 +1374,7 @@ pub async fn version(pool: &SqlitePool) -> Result<Option<String>> {
 }
 
 /// The index side of `documents.renderer_version` (`"<index>.<render>"`).
-/// Bump when the rendered `.md` layout changes for every provider at
+/// Bump when the rendered documents' layout changes for every provider at
 /// once: every document's version then differs from its store's.
 pub const RENDERER_VERSION: &str = "rust-v2";
 
@@ -1788,7 +1784,7 @@ pub async fn build_grid_index_for(
             let remade =
                 retire_source(&write_lock, source, indexed.get(source), held, &progress).await?;
             summary.search_indexes_remade += usize::from(remade);
-            summary.markdowns_removed += documents;
+            summary.documents_removed += documents;
             summary.seals += 1;
             tracing::info!(
                 source,
@@ -2176,12 +2172,12 @@ async fn apply_source(
             } => (Some((store, to_read, whole)), removed, head),
         };
         let (store, to_read, whole) = docs.expect("read above");
-        summary.markdowns_total += to_read.len();
+        summary.documents_read += to_read.len();
         let removed_remade = remove_documents(write_lock, stanza, &removed, held, progress)
             .await
             .with_context(|| format!("delete the documents {stanza} dropped"))?;
         took.remove_ms = laps.lap();
-        summary.markdowns_removed += removed.len();
+        summary.documents_removed += removed.len();
         // A whole read writes every document's people with the rest.
         let fill_contacts = contacts_owed && !whole;
         if fill_contacts {
@@ -2213,7 +2209,7 @@ async fn apply_source(
         )
         .await?;
         let Some(Loaded {
-            markdowns,
+            documents,
             rows,
             remade,
         }) = loaded
@@ -2223,7 +2219,7 @@ async fn apply_source(
         took.load_ms = laps.lap();
         let remade = remade || removed_remade;
         summary.search_indexes_remade += usize::from(remade);
-        summary.markdowns_loaded += markdowns;
+        summary.documents_loaded += documents;
         summary.rows_inserted += rows;
         let mut guard = write_lock.acquire().await?;
         let conn = guard.conn();
@@ -2267,7 +2263,7 @@ async fn apply_source(
                     store_tree: Some(store_tree),
                     indexed_at_utc: now.utc.clone(),
                     tz_offset: now.tz_offset.clone(),
-                    documents_applied: markdowns as i64,
+                    documents_applied: documents as i64,
                 },
             )
             .await?;
@@ -2369,9 +2365,9 @@ struct SealCounts {
 impl SealCounts {
     fn of(s: &GridIndexSummary) -> Self {
         Self {
-            read: s.markdowns_total,
-            loaded: s.markdowns_loaded,
-            removed: s.markdowns_removed,
+            read: s.documents_read,
+            loaded: s.documents_loaded,
+            removed: s.documents_removed,
             rows: s.rows_inserted,
         }
     }
@@ -2387,15 +2383,15 @@ impl SealCounts {
 
     fn message(self, source: &str) -> String {
         format!(
-            "datalib-step unified_grid_and_search_index: source={source} markdowns_read={} \
-             markdowns_loaded={} markdowns_removed={} rows_inserted={}",
+            "datalib-step unified_grid_and_search_index: source={source} documents_read={} \
+             documents_loaded={} documents_removed={} rows_inserted={}",
             self.read, self.loaded, self.removed, self.rows
         )
     }
 }
 
 struct Loaded {
-    markdowns: usize,
+    documents: usize,
     rows: usize,
     /// The search indexes were dropped partway, to be made again.
     remade: bool,
@@ -2433,7 +2429,7 @@ async fn remove_documents(
         document_uuids.len()
     ));
     let started = Instant::now();
-    delete_markdowns(write_lock, document_uuids).await?;
+    delete_documents(write_lock, document_uuids).await?;
     tracing::info!(
         source = %stanza,
         documents = document_uuids.len(),
@@ -2572,7 +2568,7 @@ async fn load_source(
         }
     }
     Ok(Some(Loaded {
-        markdowns: to_read.len(),
+        documents: to_read.len(),
         rows,
         remade,
     }))
@@ -2666,7 +2662,7 @@ async fn write_source_cursor(
 /// `apply_page` runs before re-inserting, without the insert. Called for
 /// the documents a source no longer has ([`remove_documents`]); without
 /// it a deleted conversation would stay in the grid.
-pub async fn delete_markdowns(write_lock: &WriteLock, document_uuids: &[String]) -> Result<()> {
+pub async fn delete_documents(write_lock: &WriteLock, document_uuids: &[String]) -> Result<()> {
     let mut guard = write_lock.acquire().await?;
     let removed = delete_document_rows(guard.conn(), write_lock.store(), document_uuids).await?;
     removed.note(write_lock);
@@ -3279,7 +3275,7 @@ mod write_lock_tests {
     }
 
     /// Per-call auto-commit mode: N parallel tasks through `apply_one`, each
-    /// writing K unique markdowns into one pool. `max_connections=8` so the
+    /// writing K unique documents into one pool. `max_connections=8` so the
     /// pool *could* hand out enough connections for the busy-timeout race;
     /// with the lock, only one writer runs at a time.
     ///
@@ -4064,7 +4060,7 @@ mod source_cursor_tests {
     //!
     //! Before the cursor, a steady-state re-index still *read* every document
     //! and dropped the unchanged ones. Nothing was written either way, so
-    //! "nothing was loaded" proves nothing. `markdowns_total`
+    //! "nothing was loaded" proves nothing. `documents_read`
     //! — documents actually read — is the field that separates the two, and
     //! every test here asserts on it.
 
@@ -4263,7 +4259,7 @@ mod source_cursor_tests {
         .await
         .unwrap();
         assert_eq!(index_row_count(&pool).await, 1, "only `kept`");
-        assert_eq!(s.markdowns_removed, 1);
+        assert_eq!(s.documents_removed, 1);
         let cursors = load_source_cursors(&pool).await.unwrap();
         assert!(!cursors.contains_key("dropped"), "{cursors:?}");
 
@@ -5114,7 +5110,7 @@ mod source_cursor_tests {
                     .await
                     .unwrap();
             assert_eq!(s.sources_unreadable, ["old"], "{change}");
-            assert_eq!(s.markdowns_total, 0, "{change}: nothing was read");
+            assert_eq!(s.documents_read, 0, "{change}: nothing was read");
             assert_eq!(rows_of(&pool, "old").await, ["md-1"], "{change}");
 
             // Its next render writes this build's shape, and it reads again.
@@ -5138,8 +5134,8 @@ mod source_cursor_tests {
     }
 
     /// The headline claim: a second run over an unchanged source reads
-    /// nothing at all. `markdowns_total == 0` is the whole assertion — the
-    /// old read-then-compare behaviour also reported `markdowns_loaded: 0`.
+    /// nothing at all. `documents_read == 0` is the whole assertion — the
+    /// old read-then-compare behaviour also reported `documents_loaded: 0`.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_unchanged_source_is_not_read_at_all_on_the_second_run() {
         let td = tempdir().unwrap();
@@ -5154,20 +5150,20 @@ mod source_cursor_tests {
         let first = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(first.markdowns_total, 2, "cold start reads the whole store");
-        assert_eq!(first.markdowns_loaded, 2);
+        assert_eq!(first.documents_read, 2, "cold start reads the whole store");
+        assert_eq!(first.documents_loaded, 2);
         assert_eq!(index_row_count(&pool).await, 2);
 
         let second = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
         assert_eq!(
-            second.markdowns_total, 0,
+            second.documents_read, 0,
             "nothing changed, so nothing should have been READ — a non-zero \
              count here means the cursor was ignored and the run fell back to \
              reading the whole store"
         );
-        assert_eq!(second.markdowns_loaded, 0);
+        assert_eq!(second.documents_loaded, 0);
         assert_eq!(index_row_count(&pool).await, 2, "and the rows are intact");
     }
 
@@ -5271,7 +5267,7 @@ mod source_cursor_tests {
                 .await
                 .unwrap();
         assert_eq!(
-            (filled.markdowns_total, filled.markdowns_loaded),
+            (filled.documents_read, filled.documents_loaded),
             (0, 0),
             "{filled:?}"
         );
@@ -5434,7 +5430,7 @@ mod source_cursor_tests {
             build_grid_index_for(&pool, root, &both, |_: &str| {}, None, &StopFlag::new())
                 .await
                 .unwrap();
-        assert_eq!(emptied.markdowns_removed, 19);
+        assert_eq!(emptied.documents_removed, 19);
         assert_eq!(emptied.search_indexes_remade, 1, "{emptied:?}");
         assert_eq!(missing_search_indexes(&pool).await, Vec::<&str>::new());
         assert_eq!(index_row_count(&pool).await, 2);
@@ -5449,7 +5445,7 @@ mod source_cursor_tests {
         )
         .await
         .unwrap();
-        assert_eq!(retired.markdowns_removed, 1);
+        assert_eq!(retired.documents_removed, 1);
         assert_eq!(retired.search_indexes_remade, 1, "{retired:?}");
         assert_eq!(missing_search_indexes(&pool).await, Vec::<&str>::new());
         assert_eq!(index_row_count(&pool).await, 1);
@@ -5495,7 +5491,7 @@ mod source_cursor_tests {
         )
         .await
         .unwrap();
-        assert_eq!(first.markdowns_loaded, 3, "a's three, and none of b's");
+        assert_eq!(first.documents_loaded, 3, "a's three, and none of b's");
         assert_eq!(
             sealed_cursors(&pool).await,
             vec!["a".to_string()],
@@ -5511,10 +5507,7 @@ mod source_cursor_tests {
             build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
                 .await
                 .unwrap();
-        assert_eq!(
-            second.markdowns_total, 3,
-            "b alone is read; a's cursor held"
-        );
+        assert_eq!(second.documents_read, 3, "b alone is read; a's cursor held");
         assert_eq!(index_row_count(&pool).await, 6);
         assert_eq!(
             sealed_cursors(&pool).await,
@@ -5546,7 +5539,7 @@ mod source_cursor_tests {
             .await
             .unwrap();
         assert_eq!(
-            summary.markdowns_total, 1,
+            summary.documents_read, 1,
             "only the committed document should have been read"
         );
         assert_eq!(
@@ -5648,7 +5641,7 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_total, 0, "the fold changed no document");
+        assert_eq!(s.documents_read, 0, "the fold changed no document");
         let after = load_source_cursors(&pool).await.unwrap()["src"].clone();
         assert_ne!(after.commit, before.commit);
         assert_eq!(after.tree, before.tree);
@@ -5657,7 +5650,7 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_total, 1, "one document read, not two");
+        assert_eq!(s.documents_read, 1, "one document read, not two");
     }
 
     /// Only what moved is read — the untouched document stays unread,
@@ -5681,8 +5674,8 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_total, 1, "one document read, not two");
-        assert_eq!(s.markdowns_loaded, 1);
+        assert_eq!(s.documents_read, 1, "one document read, not two");
+        assert_eq!(s.documents_loaded, 1);
 
         let preview: String = test_sql!("SELECT preview FROM grid_rows WHERE uuid = 'md-2'")
             .query_scalar()
@@ -5713,7 +5706,7 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_removed, 1, "the dropped document is reported");
+        assert_eq!(s.documents_removed, 1, "the dropped document is reported");
         assert_eq!(index_row_count(&pool).await, 1, "and its rows are gone");
         let left: String = test_sql!("SELECT uuid FROM grid_rows")
             .query_scalar()
@@ -5805,7 +5798,7 @@ mod source_cursor_tests {
             .await
             .unwrap();
         assert_eq!(
-            s.markdowns_total, 1,
+            s.documents_read, 1,
             "an unusable cursor must re-read the store, not skip it"
         );
         assert_eq!(index_row_count(&pool).await, 1);
@@ -5838,7 +5831,7 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_total, 2, "read whole");
+        assert_eq!(s.documents_read, 2, "read whole");
         assert!(first.terms_written > 0);
         assert_eq!(
             2 * s.terms_written,
@@ -5898,7 +5891,7 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_removed, 1, "the dropped document is reported");
+        assert_eq!(s.documents_removed, 1, "the dropped document is reported");
         let mut left: Vec<String> = test_sql!("SELECT uuid FROM grid_rows")
             .query_scalar()
             .fetch_all(&pool)

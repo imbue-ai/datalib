@@ -1,9 +1,9 @@
 // Directed edges between source and destination anchors. An anchor is
-// either a whole rendered markdown document (identified by
-// document_uuid) or a span inside one (identified by document_uuid +
+// either a whole document (identified by document_uuid) or a span inside
+// one (identified by document_uuid +
 // anchor_uuid, where anchor_uuid is the same value emitted by the
 // renderer as `data-section-uuid` on the wrapping element). Edges are
-// how datalib records discovered linkages between documents — e.g.
+// how Datalib records discovered linkages between documents — e.g.
 // URL-in-slack-message → notion-page, or first-word-of-greek-section ↔
 // first-word-of-english-section. The table is intentionally generic:
 // src and dst are symmetric in shape (both can be whole docs or spans).
@@ -24,16 +24,14 @@ pub struct EdgeRow {
     /// Stable identifier for one edge. Producers SHOULD derive it as a
     /// UUIDv5 over the canonical tuple (src_document_uuid,
     /// src_anchor_uuid, dst_document_uuid, dst_anchor_uuid, label) so
-    /// re-ingest is idempotent. The renderer bakes this value into the
-    /// source markdown body as `data-edge-id` on the wrapping span (when
-    /// src_anchor_uuid is set) so the UI's click handler can resolve it
-    /// back to a destination.
+    /// a re-render writes the same edge. The document card stamps it, as
+    /// `data-edge-id`, on the element its source anchor names (when
+    /// src_anchor_uuid is set), so a click resolves back to the edge.
     #[col(sql = "VARCHAR(96)")]
     pub edge_uuid: String,
     /// FK into `documents.document_uuid` — the rendered document the
-    /// source anchor lives in. The Load step deletes-then-inserts edges
-    /// keyed by this column when a markdown is re-rendered, so this
-    /// column also drives cache invalidation.
+    /// source anchor lives in. A re-render of that document replaces its
+    /// edges, found by this column.
     #[col(sql = "VARCHAR(96)")]
     pub src_document_uuid: String,
     /// Identifies the source anchor inside `src_document_uuid`. NULL

@@ -1222,7 +1222,7 @@ impl IndexedMarkdownStore {
             let (documents, items): (i64, i64) = sql!(
                 "etl.render.store.count_documents_and_items",
                 "SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) \
-                 FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_markdown \
+                 FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_document \
                    ON g.document_uuid = d.document_uuid AND g.is_document = 1"
             )
             .query_as()
@@ -1258,7 +1258,7 @@ impl IndexedMarkdownStore {
                 "SELECT d.*, g.conversation_name AS title, g.provider \
                  FROM json_each(?) \
                  CROSS JOIN documents d ON d.document_uuid = json_each.value \
-                 JOIN grid_rows g INDEXED BY grid_rows_by_markdown \
+                 JOIN grid_rows g INDEXED BY grid_rows_by_document \
                    ON g.document_uuid = d.document_uuid AND g.is_document = 1 \
                  ORDER BY d.document_uuid"
             )
@@ -3210,7 +3210,7 @@ mod tests {
                     test_sql!(
                         "CREATE TABLE markdowns (markdown_uuid VARCHAR(96) NOT NULL, \
                          source_id VARCHAR(64) NOT NULL, provider VARCHAR(32) NOT NULL, \
-                         kind VARCHAR(32) NOT NULL, title TEXT, PRIMARY KEY (document_uuid))"
+                         kind VARCHAR(32) NOT NULL, title TEXT, PRIMARY KEY (markdown_uuid))"
                     ),
                     test_sql!(
                         "INSERT INTO markdowns \

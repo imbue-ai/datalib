@@ -69,8 +69,8 @@ fn renders_all_books_chapters_and_editions() {
     let (summary, emitted) = render_fixture(&parsed);
 
     // 2 books + 4 chapters × 2 editions = 10 docs.
-    assert_eq!(summary.markdowns_total, 10);
-    assert_eq!(summary.markdowns_rendered, 10);
+    assert_eq!(summary.documents_total, 10);
+    assert_eq!(summary.documents_rendered, 10);
     assert_eq!(emitted.len(), 10);
     // One render unit for the whole tree, so the driver's sweep of what a
     // run did not emit reaches every document; and the files it names

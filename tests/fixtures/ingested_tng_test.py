@@ -883,7 +883,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             )
         )
 
-    def _cross_source_shared_markdowns(self) -> list[str]:
+    def _cross_source_shared_documents(self) -> list[str]:
         """`document_uuid`s claimed by more than one `source_id`.
 
         The failure this catches is silent by construction:
@@ -2180,7 +2180,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # No two sources may claim one markdown. This is the overlap
         # that used to erase a source's rows without an error.
         self.assertEqual(
-            self._cross_source_shared_markdowns(),
+            self._cross_source_shared_documents(),
             [],
             "a document_uuid claimed by two source_ids means one "
             "source's rows were silently overwritten",
@@ -2300,7 +2300,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # And the payoff: a steady-state run reads nothing out of those
         # stores at all.
         #
-        # `markdowns_read`, not `markdowns_loaded` — loaded was already
+        # `documents_read`, not `documents_loaded` — loaded was already
         # 0 before the cursors existed, because the fingerprint compare
         # happened *after* paying to read every document from every
         # store. Asserting on it would pass either way and prove

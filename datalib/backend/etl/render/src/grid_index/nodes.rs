@@ -48,7 +48,7 @@ pub(super) const WITHOUT_A_ROW: Sql = sql!(
     SELECT n.*, d.provider, d.source_label \
     FROM json_each(?) CROSS JOIN data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 \
        ON n.uuid = json_each.value \
-    LEFT JOIN grid_rows d INDEXED BY grid_rows_by_markdown \
+    LEFT JOIN grid_rows d INDEXED BY grid_rows_by_document \
        ON d.is_document = 1 AND d.document_uuid = n.owner_uuid \
     WHERE n.owner_uuid != n.uuid \
       AND NOT EXISTS (SELECT 1 FROM grid_rows g \

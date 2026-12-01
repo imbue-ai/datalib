@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 #[portable_table(table = "documents", primary_key = "document_uuid")]
 pub struct DocumentRow {
     /// Stable identifier for one rendered document. For providers
-    /// whose native id maps 1:1 to a rendered document (Anthropic
-    /// conversation_uuid, Notion page_id) we reuse it verbatim; for
+    /// whose native id maps 1:1 to a rendered document (a Claude
+    /// conversation's uuid, a Notion page's id) we reuse it verbatim; for
     /// sharded renders (Beeper per-period documents) or ts-keyed providers
     /// (Slack threads) we synthesize a UUIDv5 from the canonical tuple
     /// `grid_rows.uuid` uses. Must be deterministic so re-ingest is

@@ -450,7 +450,7 @@ A row names its document by `document_uuid`. The document's markdown is
 kept in its source's render store under that id, and nowhere else; the
 store refuses a document holding a row of another document (`misfiled`
 in `grid_index.rs`). A search hit names its document by that id and
-finds the document's rows through `grid_rows_by_markdown`.
+finds the document's rows through `grid_rows_by_document`.
 
 ### `byte_size`, `item_count`
 

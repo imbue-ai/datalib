@@ -223,7 +223,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: the readings that failed, for the page's banner; it reads every reading's sidecar."
 
 [[scan]]
-statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_markdown ON g.document_uuid = d.document_uuid AND g.is_document = 1"
+statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_document ON g.document_uuid = d.document_uuid AND g.is_document = 1"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Suspect: every seal of a render counts the whole store (`holdings`), so a full render of a large source reads all of `documents`, and each document's row by its index, once per checkpoint. The totals could be kept as documents are written."
 

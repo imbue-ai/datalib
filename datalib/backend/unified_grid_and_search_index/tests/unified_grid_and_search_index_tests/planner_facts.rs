@@ -174,7 +174,7 @@ async fn an_or_of_two_keys_beside_a_flag_reads_the_flags_index() {
 #[tokio::test]
 async fn two_sets_one_index_covers_are_tried_in_pairs() {
     let db = unranked().await;
-    let pairs = "SELECT document_uuid FROM grid_rows INDEXED BY grid_rows_by_markdown_source \
+    let pairs = "SELECT document_uuid FROM grid_rows INDEXED BY grid_rows_by_document_source \
          WHERE source_id = 'x' AND rowid IN (SELECT row_id FROM terms WHERE val_id = 1) \
          AND document_uuid IN (SELECT document_uuid FROM documents)";
     let plan = explain(&db, pairs, &[]).await;

@@ -1,4 +1,4 @@
-//! Cross-provider title block used at the top of every rendered `.md`.
+//! Cross-provider title block used at the top of every rendered document.
 
 use std::fmt::Write;
 
@@ -11,10 +11,9 @@ pub struct Title<'a> {
     /// Display text, plain. The heading is a raw HTML block, so it is
     /// escaped as text between tags.
     pub text: &'a str,
-    /// Stable id for the rendered markdown. The Vue side wires up a
-    /// "Copy page ID" button against this; omitted when `None`. For
-    /// every provider this is the same UUID that addresses
-    /// `/api/chat/{document_uuid}` — pass `document_uuid` directly.
+    /// The document's id, written on the heading as
+    /// `data-page-title-uuid`, from which the viewer makes its "Copy link
+    /// to this page" button; omitted when `None`.
     pub document_uuid: Option<&'a str>,
     /// A short scope marker appended after the text and never clamped —
     /// chat-common's `(2024-03)`. It is the part of a heading that says

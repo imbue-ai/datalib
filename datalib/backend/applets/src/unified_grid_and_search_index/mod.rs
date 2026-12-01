@@ -1389,7 +1389,7 @@ const INDEX_STATE_MAX_DOCS: usize = 2_000;
 
 #[derive(Debug, Deserialize)]
 pub struct IndexStateRequest {
-    /// The markdowns to report on. Duplicates are fine — they collapse.
+    /// The documents to report on. Duplicates are fine — they collapse.
     pub document_uuids: Vec<String>,
 }
 
@@ -1851,7 +1851,7 @@ async fn chat(
     // Synthesize page-level URLs for providers that don't carry one in
     // `source_url`. Claude/ChatGPT use the conversation UUID directly
     // in their public URL scheme — and for those providers
-    // document_uuid == conversation_uuid (one rendered file per chat),
+    // document_uuid == conversation_uuid (one document per chat),
     // so we can drop it straight in.
     let source_url = meta
         .source_url

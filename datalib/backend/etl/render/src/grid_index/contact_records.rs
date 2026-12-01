@@ -260,7 +260,7 @@ pub(crate) async fn sweep(conn: &mut SqliteConnection) -> Result<()> {
 mod tests {
     use super::*;
     use crate::grid_index::source_cursor_tests::doc;
-    use crate::grid_index::{apply_one, delete_markdowns, open_index, seal, WriteLock};
+    use crate::grid_index::{apply_one, delete_documents, open_index, seal, WriteLock};
     use datalib_contact_schema::{ContactHandle, ContactKind};
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
@@ -320,7 +320,7 @@ mod tests {
         seal(&lock).await.unwrap();
         assert_eq!(held(&pool).await, (2, 4, 2, 4));
 
-        delete_markdowns(&lock, &["md-a".into(), "md-b".into(), "md-d".into()])
+        delete_documents(&lock, &["md-a".into(), "md-b".into(), "md-d".into()])
             .await
             .unwrap();
         seal(&lock).await.unwrap();
@@ -338,7 +338,7 @@ mod tests {
             .unwrap();
         assert_eq!(names, ["William"]);
 
-        delete_markdowns(&lock, &["md-c".into()]).await.unwrap();
+        delete_documents(&lock, &["md-c".into()]).await.unwrap();
         seal(&lock).await.unwrap();
         assert_eq!(held(&pool).await, (0, 0, 0, 0));
         pool.close().await;

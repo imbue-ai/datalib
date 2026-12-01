@@ -287,8 +287,9 @@ pub struct GridRow {
     /// FK into `documents`: every rendered document gets a row there, and
     /// every grid row inside that document points at it. Many-to-one,
     /// because a provider may shard one conversation across documents
-    /// (beeper renders one per period). The addressing primitive behind `/api/chat/{uuid}`, and
-    /// what drives incremental re-render.
+    /// (beeper renders one per period). What a document is served by
+    /// (`/applet/unified_grid_and_search_index/chat/{document_uuid}`), and
+    /// what the index replaces and removes a document's rows by.
     ///
     /// NULL only on a row the grid index writes for a data node that no
     /// document has a row for (`etl/render/src/grid_index/nodes.rs`). A

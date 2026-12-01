@@ -136,7 +136,7 @@ async fn matching(s: &Index, q: &str, errors: &mut Vec<String>) -> HashSet<Strin
         s.repo.matching_documents(&parsed).await
     } else {
         match ranked_rows(s, &q, &parsed, FREE_TEXT_HITS).await {
-            Ok(rows) => Ok(markdowns(rows)),
+            Ok(rows) => Ok(documents_of(rows)),
             Err(e) => {
                 errors.push(format!("free-text search failed: {e}"));
                 Ok(HashSet::new())
@@ -149,7 +149,7 @@ async fn matching(s: &Index, q: &str, errors: &mut Vec<String>) -> HashSet<Strin
     })
 }
 
-fn markdowns(rows: Vec<SearchRow>) -> HashSet<String> {
+fn documents_of(rows: Vec<SearchRow>) -> HashSet<String> {
     rows.into_iter().filter_map(|r| r.document_uuid).collect()
 }
 
