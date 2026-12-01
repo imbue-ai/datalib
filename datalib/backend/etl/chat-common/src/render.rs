@@ -420,7 +420,7 @@ fn render_one(
     let reactions_rendered = doc.items.iter().map(|i| i.reactions.len()).sum();
 
     on_doc_complete(RenderedMarkdown {
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: doc.markdown_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
@@ -2474,7 +2474,7 @@ mod tests {
         let rows = rows_of(&profile, &chat);
         assert!(
             rows.iter()
-                .any(|r| r.content_hash == datalib_schema::grid_rows::content_hash(&typed)),
+                .any(|r| r.body_hash_blake3 == datalib_schema::grid_rows::body_hash_blake3(&typed)),
             "the grid's text is the text as typed"
         );
     }

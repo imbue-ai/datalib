@@ -1672,7 +1672,7 @@ mod tests {
             !run_prepare().await,
             "a grid in this build's shape, nothing searched yet"
         );
-        let put = |key: String| async {
+        let put = |key: datalib_search_index::IndexKey| async {
             let path = datalib_core::layout::grid_index_db(root.path());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let index = datalib_search_index::Index::open(&path).await.unwrap();
@@ -1680,7 +1680,7 @@ mod tests {
                 .put(&[datalib_search_index::IndexDoc {
                     source_id: "mail".into(),
                     markdown_uuid: "d".into(),
-                    content_hash: key,
+                    key,
                     title: "Ten Forward".into(),
                     head: None,
                     sections: Vec::new(),
@@ -1689,9 +1689,13 @@ mod tests {
                 .unwrap();
             index.close().await;
         };
-        put("h.t0".to_string()).await;
+        put(datalib_search_index::IndexKey {
+            text_hash_blake3: "h".into(),
+            text_version: 0,
+        })
+        .await;
         assert!(run_prepare().await, "drawn by an older version");
-        put(format!("h{}", datalib_search_index::text::key_suffix())).await;
+        put(datalib_search_index::IndexKey::drawn_now("h")).await;
         assert!(!run_prepare().await, "this build's version");
     }
 

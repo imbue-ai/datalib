@@ -152,7 +152,7 @@ fn render_book(
 
     summary.rows_emitted += rows.len();
     on_doc_complete(RenderedMarkdown {
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
@@ -229,7 +229,7 @@ fn render_chapter(
 
     summary.rows_emitted += rows.len();
     on_doc_complete(RenderedMarkdown {
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,

@@ -2111,7 +2111,7 @@ function changedColumns(row: Row | undefined): Set<string> {
   if (!names) return new Set();
   // The body is shown as Contents: its preview, or its hash when the
   // change is past the preview.
-  const asShown = (c: string) => (c === "preview" || c === "content_hash" ? "snippet" : c);
+  const asShown = (c: string) => (c === "preview" || c === "body_hash_blake3" ? "snippet" : c);
   return new Set(names.split("|").map(asShown));
 }
 

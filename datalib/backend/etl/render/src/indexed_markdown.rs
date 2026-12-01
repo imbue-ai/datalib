@@ -136,10 +136,12 @@ struct DocumentToIndex {
 /// What the search index files a document under: its render's hash and
 /// the drawing's version, so a change to either draws it again. `None` for
 /// a document its renderer handed without sections, which has no text kept.
-pub fn index_key(row: &datalib_schema::documents::DocumentRow) -> Option<String> {
-    row.content_hash
+pub fn index_key(
+    row: &datalib_schema::documents::DocumentRow,
+) -> Option<datalib_search_index::IndexKey> {
+    row.text_hash_blake3
         .as_ref()
-        .map(|h| format!("{h}{}", datalib_search_index::text::key_suffix()))
+        .map(datalib_search_index::IndexKey::drawn_now)
 }
 
 /// Replace what the store keeps of `md`'s sections, and how each is
@@ -1442,7 +1444,7 @@ impl IndexedMarkdownStore {
                      title,
                      provider,
                  }| {
-                    let content_hash = index_key(&row)?;
+                    let key = index_key(&row)?;
                     let pieces: Vec<_> = kept
                         .remove(&row.markdown_uuid)
                         .unwrap_or_default()
@@ -1453,7 +1455,7 @@ impl IndexedMarkdownStore {
                     Some(datalib_search_index::IndexDoc {
                         source_id: source_id.to_string(),
                         markdown_uuid: row.markdown_uuid,
-                        content_hash,
+                        key,
                         title: title.unwrap_or_default(),
                         head: datalib_search_index::text::head(&pieces, &facts),
                         sections: datalib_search_index::text::draw(&pieces, &facts),
@@ -2132,7 +2134,7 @@ impl IndexedMarkdownStore {
                     render_version,
                     rows,
                     sections: Vec::new(),
-                    content_hash: md.content_hash.clone(),
+                    text_hash_blake3: md.text_hash_blake3.clone(),
                     front: md
                         .front
                         .as_deref()
@@ -2432,7 +2434,7 @@ mod tests {
 
     fn doc_with(markdown_uuid: &str, _label: &str, problems: Vec<ProblemRow>) -> RenderedMarkdown {
         RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: markdown_uuid.to_string(),
             source_id: "src".into(),
             upstream_cursor: None,
