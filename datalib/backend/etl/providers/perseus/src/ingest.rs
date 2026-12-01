@@ -11,7 +11,8 @@ use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl_web::http::{latchkey_curl, HttpError, HttpRequest, HttpService};
 use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
-use datalib_step_problems::{Covered, Ended, StepFile};
+use datalib_step_problems::{Ended, StepFile};
+use datalib_step_protocol::Covered;
 
 /// `raw.githubusercontent.com` URL prefix for the canonical-greekLit
 /// `data/` tree. Subpaths in [`PerseusSync::files`] are appended

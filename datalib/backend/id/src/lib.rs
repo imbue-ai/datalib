@@ -92,6 +92,8 @@ pub enum IdNamespace {
     Gitlab,
     /// Drive's file ids, and the comment ids each file mints.
     GoogleDrive,
+    /// Granola's meeting ids (UUIDs it mints for each note).
+    Granola,
     GoogleTakeout,
     /// A Lightroom catalog's images, by the `id_global` it mints for each.
     Lightroom,
