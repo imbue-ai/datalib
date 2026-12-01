@@ -61,8 +61,7 @@ impl ProgressSink for IndicatifSink {
 impl Progress {
     /// Build a `Progress` that drives a live indicatif bar (attached to
     /// obs's shared `MultiProgress`) **and** a [`TracingSink`], fanned
-    /// out from one emission point — the same wiring the orchestrator
-    /// gives each source.
+    /// out from one emission point.
     pub fn indicatif(prefix: impl Into<String>) -> Progress {
         Self::indicatif_inner(prefix.into(), false)
     }

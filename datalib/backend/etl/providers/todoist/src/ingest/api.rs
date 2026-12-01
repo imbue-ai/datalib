@@ -9,7 +9,7 @@ use serde_json::Value;
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{
     default_retryability, latchkey_curl_classified, percent_encode, HttpError, HttpMethod,
-    HttpRequest, HttpResponse, HttpService, LatchkeySettings, Retryability,
+    HttpRequest, HttpResponse, HttpService, LatchkeySettings, Retryability, WhatFailed,
 };
 
 use super::schema_raw::SYNCED;
@@ -29,6 +29,10 @@ pub enum TodoistError {
     /// else this run asks will work.
     #[error("{0}")]
     Unauthorized(String),
+    /// latchkey sends nothing, for a reason signing in does not mend:
+    /// nothing else this run asks will work either.
+    #[error(transparent)]
+    Latchkey(HttpError),
     /// The shared retry guard gave up on the service.
     #[error("{0}")]
     GaveUp(String, Option<Upstream>),
@@ -43,14 +47,17 @@ pub enum TodoistError {
 impl TodoistError {
     /// Going on would only fail every request left.
     pub fn ends_the_run(&self) -> bool {
-        matches!(self, Self::Unauthorized(_) | Self::GaveUp(..))
+        matches!(
+            self,
+            Self::Unauthorized(_) | Self::Latchkey(_) | Self::GaveUp(..)
+        )
     }
 
     pub fn upstream(&self) -> Option<Upstream> {
         match self {
             Self::Unauthorized(_) => Some(Upstream::CredentialRefused),
             Self::GaveUp(_, why) => *why,
-            Self::Transport(e) => e.upstream(),
+            Self::Latchkey(e) | Self::Transport(e) => e.upstream(),
             Self::Permanent(_) => None,
         }
     }
@@ -136,16 +143,12 @@ fn body_retry_after(resp: &HttpResponse) -> Option<Duration> {
     Some(Duration::from_secs(secs.min(600)))
 }
 
-/// latchkey exits 1 when it will not send the request at all: no
-/// credential stored for `todoist`. curl's own failures have codes of
-/// their own.
 fn transport_error(e: HttpError, url: &str) -> TodoistError {
-    match e {
-        HttpError::Curl { exit: 1, .. } | HttpError::Spawn { .. } => {
-            TodoistError::Unauthorized(format!("{url}: {e}. {}", sign_in()))
-        }
-        HttpError::GaveUp { .. } => TodoistError::GaveUp(e.to_string(), e.upstream()),
-        other => TodoistError::Transport(other),
+    match e.what_failed() {
+        WhatFailed::Credential => TodoistError::Unauthorized(format!("{url}: {e}. {}", sign_in())),
+        WhatFailed::Latchkey => TodoistError::Latchkey(e),
+        WhatFailed::Service => TodoistError::GaveUp(e.to_string(), e.upstream()),
+        WhatFailed::Request => TodoistError::Transport(e),
     }
 }
 
@@ -235,7 +238,13 @@ mod tests {
             "{e}"
         );
         let missing = transport_error(
-            HttpError::curl_exit(HTTP_SERVICE, "u", 1, "No credentials found for todoist"),
+            HttpError::curl_exit(
+                HTTP_SERVICE,
+                "u",
+                1,
+                "Error: No credentials found for todoist.\nRun 'latchkey auth browser todoist' or \
+                 'latchkey auth set todoist' first.",
+            ),
             "u",
         );
         assert!(missing.ends_the_run());

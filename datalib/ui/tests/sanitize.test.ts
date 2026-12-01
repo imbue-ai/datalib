@@ -49,7 +49,9 @@ describe("sanitizeRenderedHtml", () => {
       `<a href="gopher://old.example/">x</a>` +
       `<h1 class="page-title" data-page-title-uuid="p1">Title</h1>` +
       `<table><tr><th>a</th><td>b</td></tr></table>` +
-      `<img src="${OWN}" alt="a" loading="lazy">`;
+      `<img src="${OWN}" alt="a" loading="lazy">` +
+      `<blockquote><p>q</p></blockquote><ol start="3"><li>l</li></ol><dl><dt>t</dt><dd>d</dd></dl>` +
+      `<p><sup>1</sup><sub>2</sub><s>3</s><u>4</u><small>5</small><b>6</b><i>7</i><br></p>`;
     const out = sanitizeRenderedHtml(md);
     for (const keep of [
       '<details open="">',
@@ -62,6 +64,10 @@ describe("sanitizeRenderedHtml", () => {
       'data-page-title-uuid="p1"',
       "<table>",
       'loading="lazy"',
+      "<blockquote>",
+      '<ol start="3">',
+      "<dl><dt>t</dt><dd>d</dd></dl>",
+      "<sup>1</sup><sub>2</sub><s>3</s><u>4</u><small>5</small><b>6</b><i>7</i><br>",
       // A chip link's two extra schemes and its title. Its marks come
       // from the renderer alone (below).
       'href="slack://user?team=T1&amp;id=U2"',
@@ -98,9 +104,120 @@ describe("sanitizeRenderedHtml", () => {
     }
   });
 
+  /// The sanitizer named what it refused, so a tag or an attribute no
+  /// renderer writes survived unless it was on that list.
+  it("drops what no renderer writes", () => {
+    const out = sanitizeRenderedHtml(
+      `<div class="msg"><form action="/api/config"><input name="q"><button>go</button>` +
+        `<select><option>a</option></select><textarea>t</textarea></form>` +
+        `<p onclick="x()" onmouseover="y()" tabindex="0" contenteditable="true" draggable="true" ` +
+        `role="button" aria-label="Captain Picard" data-anything="1" data-section-header="">p</p>` +
+        `<svg><foreignObject><div>inside</div></foreignObject><rect fill="red"/></svg>` +
+        `<math><mi>x</mi></math><dialog open>d</dialog><marquee>m</marquee>` +
+        `<object data="${OWN}"></object><embed src="${OWN}"><template><b>t</b></template>` +
+        `<iframe src="${OWN}"></iframe><style>h1{}</style><link rel="stylesheet" href="${OWN}">` +
+        `<meta http-equiv="refresh" content="0"><base href="https://evil.example/"></div>`,
+    );
+    const root = dom(out);
+    for (const tag of [
+      "form",
+      "input",
+      "button",
+      "select",
+      "option",
+      "textarea",
+      "svg",
+      "foreignObject",
+      "rect",
+      "math",
+      "mi",
+      "dialog",
+      "marquee",
+      "object",
+      "embed",
+      "template",
+      "iframe",
+      "style",
+      "link",
+      "meta",
+      "base",
+    ]) {
+      expect(root.getElementsByTagName(tag), tag).toHaveLength(0);
+    }
+    expect(root.querySelector("p")!.getAttributeNames()).toEqual([]);
+    // A dropped form's text stays; a dropped SVG goes with all it held.
+    expect(root.textContent).toContain("go");
+    expect(root.textContent).not.toContain("inside");
+  });
+
   it("keeps a chart's ids for the document view to draw", () => {
     const chart = `<div class="time-series-chart" data-time-series="a-1 b-2"></div>`;
     expect(sanitizeRenderedHtml(chart)).toBe(chart);
+  });
+
+  it("draws a file key not held as its name, and drops its player", () => {
+    const key = "/data/slack/ingest/ref/slack_attachments/F0DELTA";
+    const html =
+      `<p><img src="${key}" alt="shield"></p>` +
+      `<audio controls src="${key}"></audio><p><a href="${key}">shield.png</a> — 2 KiB</p>`;
+    const drawn = sanitize(html, { held: () => false });
+    expect(drawn.keys).toEqual([key, key, key]);
+    const root = document.createElement("div");
+    root.innerHTML = drawn.html;
+    expect(root.querySelector("img, audio, a")).toBeNull();
+    expect(Array.from(root.querySelectorAll("span.file-missing"), (s) => s.textContent)).toEqual([
+      "shield — not downloaded",
+      "shield.png — not downloaded",
+    ]);
+    const held = sanitize(html, { held: () => true });
+    expect(held.html).toContain(`<img src="${key}" alt="shield">`);
+  });
+
+  it("holds back a third party's image named by its key until the key is held", () => {
+    const url = "https://cdn.example/a.png";
+    const key = `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(url)}`;
+    const html = `<p><img src="${key}" alt="shield"></p>`;
+
+    const unheld = sanitize(html, { held: () => false });
+    expect(unheld.keys).toEqual([key]);
+    expect(unheld.remote).toEqual([
+      { url, host: "cdn.example", kind: "image", loaded: false, key },
+    ]);
+    const root = document.createElement("div");
+    root.innerHTML = unheld.html;
+    const img = root.querySelector("img")!;
+    expect(img.getAttribute("src")).toBeNull();
+    expect(img.getAttribute("data-remote-src")).toBe(url);
+    expect(img.classList.contains("remote-blocked")).toBe(true);
+    expect(img.classList.contains("remote-waiting")).toBe(false);
+    expect(root.querySelector("span.file-missing")).toBeNull();
+
+    const letLoad = sanitize(html, { held: () => false, accept: (u) => u === url });
+    expect(letLoad.html).toContain("remote-waiting");
+    expect(letLoad.html).not.toContain("/api/remote_media");
+
+    const held = sanitize(html, { held: () => true });
+    expect(held.html).toContain(`<img src="${key}" alt="shield">`);
+    expect(held.remote).toEqual([{ url, host: "cdn.example", kind: "image", loaded: true, key }]);
+  });
+
+  it("holds back a srcset of third parties' keys unless every one is held", () => {
+    const key = (u: string) =>
+      `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(`https://cdn.example/${u}`)}`;
+    const srcset = `${key("a1.png")} 1x, ${key("a2.png")} 2x`;
+    const html = `<img srcset="${srcset}">`;
+    const half = sanitize(html, { held: (k) => k === key("a1.png") });
+    expect(half.keys).toEqual([key("a1.png"), key("a2.png")]);
+    expect(half.html).toContain(
+      `data-remote-srcset="https://cdn.example/a1.png 1x, https://cdn.example/a2.png 2x"`,
+    );
+    expect(half.html).not.toContain(" srcset=");
+    expect(sanitize(html, { held: () => true }).html).toContain(`srcset="${srcset}"`);
+  });
+
+  it("drops a missing file's id a body writes itself", () => {
+    const missing = `<span class="file-missing" data-ref="F_DELTA_SHIELD" data-key="/data/a/ingest/ref/b/c">delta_shield.png</span>`;
+    expect(sanitize(missing).html).toBe(`<span class="file-missing">delta_shield.png</span>`);
   });
 });
 
@@ -174,7 +291,8 @@ describe("a body's links", () => {
         `<svg><a xlink:href="https://x.example/svg" target="_top"><text>s</text></a></svg>`,
     ).html;
     const targets = Array.from(dom(out).querySelectorAll("a"), (a) => a.getAttribute("target"));
-    expect(targets).toEqual(["_blank", null, null, null, null, null, null]);
+    expect(targets).toEqual(["_blank", null, null, null, null, null]);
+    expect(out).not.toContain("x.example/svg");
   });
 
   it("are never an image map or MathML", () => {
@@ -270,39 +388,73 @@ describe("a style's hidden references", () => {
   });
 });
 
-/// An SVG filter's image is a fetch like an `<img>`'s.
-describe("an SVG filter's image", () => {
-  it("is held like any other remote image, and loads nothing from our origin", () => {
-    const { html, remote } = renderDocument(
-      `<svg><filter id="f"><feImage href="https://track.example/a.png"/>` +
-        `<feImage xlink:href="/api/manage/rows?refresh=1"/></filter></svg>`,
+/// A message's box is the containing block of whatever it positions
+/// (`contain: paint` in `documentBody.css`), so a style that moves a block
+/// out of the text's flow could draw a fake author, time or chip over the
+/// message's own header.
+describe("a message's style", () => {
+  const MOVES = [
+    "position",
+    "top",
+    "left",
+    "right",
+    "bottom",
+    "inset",
+    "z-index",
+    "transform",
+    "translate",
+    "margin-top",
+    "float",
+    "display",
+    "vertical-align",
+    "--x",
+  ];
+
+  function kept(style: string): CSSStyleDeclaration {
+    const html = renderDocument(
+      `<div id="m-a" data-section-uuid="a" class="msg"><div style="${style}">Captain Picard</div></div>`,
+    ).html;
+    const decl = document.createElement("div").style;
+    decl.cssText = dom(html).querySelector("#m-a > div")!.getAttribute("style") ?? "";
+    return decl;
+  }
+
+  it("cannot move a block out of the text", () => {
+    const decl = kept(
+      "position:absolute; top:0; left:0; right:0; bottom:0; inset:0; z-index:9999; " +
+        "transform:translateY(-3em); translate:0 -3em; margin-top:-3em; float:left; " +
+        "display:block; vertical-align:3em; --x:1; color:red",
     );
-    const images = Array.from(dom(html).querySelectorAll("feImage"));
-    expect(images).toHaveLength(2);
-    for (const el of images) {
-      expect(el.getAttribute("href")).toBeNull();
-      expect(el.getAttribute("xlink:href")).toBeNull();
-    }
-    expect(remote.map((r) => r.url)).toEqual(["https://track.example/a.png"]);
+    for (const name of MOVES) expect(decl.getPropertyValue(name), name).toBe("");
+    expect(decl.getPropertyValue("color")).toBe("red");
+  });
+
+  it("keeps a table's alignment, which markdown writes as a style", () => {
+    const html = renderDocument("| a | b |\n|--:|:-:|\n| 1 | 2 |\n").html;
+    const cells = Array.from(dom(html).querySelectorAll("th, td"), (c) => {
+      const decl = document.createElement("div").style;
+      decl.cssText = c.getAttribute("style") ?? "";
+      return decl.getPropertyValue("text-align");
+    });
+    expect(cells).toEqual(["right", "center", "right", "center"]);
   });
 });
 
-/// An SVG attribute like `fill` reads as CSS, so a `url(…)` in it is a
-/// fetch, unless it names a part of the body itself.
-describe("an SVG shape's paint", () => {
-  it("names only a part of the body", () => {
-    const html = renderDocument(
-      `<svg><rect id="a" fill="url(#grad)" stroke="url('#g2')"/>` +
-        `<rect id="b" fill="url(/api/manage/rows?refresh=1#x)" filter="url(https://track.example/f.svg#f)"` +
-        ` mask="\\75 rl(/api/config#m)" stroke="red"/></svg>`,
-    ).html;
-    const root = dom(html);
-    const attrs = (id: string) => {
-      const el = root.querySelector(`#${id}`)!;
-      return Object.fromEntries(el.getAttributeNames().map((n) => [n, el.getAttribute(n)]));
-    };
-    expect(attrs("a")).toEqual({ id: "a", fill: "url(#grad)", stroke: "url('#g2')" });
-    expect(attrs("b")).toEqual({ id: "b", stroke: "red" });
+/// An SVG fetches through more attributes than HTML does (an image's
+/// `href`, a filter's `<feImage>`, a `url(…)` in `fill` or `mask`), and no
+/// renderer writes one.
+describe("an SVG", () => {
+  it("is dropped with all it holds, and loads nothing", () => {
+    const { html, remote } = renderDocument(
+      `<svg><filter id="f"><feImage href="https://track.example/a.png"/>` +
+        `<feImage xlink:href="/api/manage/rows?refresh=1"/></filter>` +
+        `<image href="https://track.example/i.png"/>` +
+        `<rect fill="url(/api/manage/rows?refresh=1#x)" mask="url(https://track.example/m.svg#m)"/>` +
+        `<text>Engage</text></svg>`,
+    );
+    expect(html).not.toMatch(/<(svg|filter|feImage|image|rect|text)\b/i);
+    expect(html).not.toMatch(/track\.example|\/api\/|Engage/);
+    expect(remote).toEqual([]);
   });
 });
 

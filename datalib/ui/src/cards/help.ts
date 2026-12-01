@@ -16,12 +16,14 @@ export function cardHelp(cardId: string): ComputedRef<string | null> {
   return computed(() => helps.get(cardId) ?? null);
 }
 
-/// Text going into help HTML. A value from a card's arguments came from
+/// Text going into HTML, between tags or in an attribute quoted either
+/// way: the UI's one escaper. A value from a card's arguments came from
 /// whoever wrote the link, so it goes in as text, never as markup.
 export function escapeHtml(s: string): string {
   return s
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }

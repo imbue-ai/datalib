@@ -18,8 +18,6 @@ expression: source.render()
   from: email:data@enterprise.starfleet.invalid
   author: Data
   upstream_id: c0000001-1701-4d00-8000-000000000002
-00000000-0000-85ee-bff7-b3a1f5972355  Notion Table of Contents
-  title: Notion TOC: Table-of-Contents (Datalib generated)
 00000000-0000-86d5-851e-a6d36ec0864a  Notion Comment Thread
   container: 0b75b842-ba60-8131-881b-f4b981d5c44a
   from: email:beverly.crusher@enterprise.starfleet.invalid

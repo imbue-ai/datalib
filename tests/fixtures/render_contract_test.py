@@ -639,7 +639,7 @@ class RenderContractTest(unittest.TestCase):
     # ── the render store, logically ─────────────────────────────────
 
     _DUMPED_TABLES = (
-        "markdowns",
+        "documents",
         "grid_rows",
         "edges",
         "problems",
@@ -680,9 +680,7 @@ class RenderContractTest(unittest.TestCase):
         """Every row the provider wrote to the render store, minus the
         volatile stamps — its documents among them, as `sections` and
         `drawings` — the content two renders of one raw store must
-        agree on. Datalib's own
-        storage report is left out: it carries a byte-count history, so
-        it is a function of the run, not of the raw store. One doltlite
+        agree on. One doltlite
         invocation for all the tables: spawning the shell is what this
         test's runtime is made of."""
         db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"
@@ -693,9 +691,8 @@ class RenderContractTest(unittest.TestCase):
                 keep = [c for c in cols if c not in _VOLATILE.get(t, ())]
                 if not keep:
                     continue
-                where = " WHERE provider <> 'datalib'" if "provider" in cols else ""
                 selects.append(
-                    f"SELECT '#{t}'; SELECT {', '.join(keep)} FROM {t}{where} "
+                    f"SELECT '#{t}'; SELECT {', '.join(keep)} FROM {t} "
                     f"ORDER BY {', '.join(keep)};"
                 )
             out = self._split_by_sentinel(self._rows(db, " ".join(selects)))
@@ -786,7 +783,7 @@ class RenderContractTest(unittest.TestCase):
                 f"SELECT '#declared'; SELECT COUNT(*) FROM render_inputs "
                 f"WHERE input_table = '{table}'; "
                 f"SELECT '#render_units'; {render_units_sql}; "
-                f"SELECT '#documents'; SELECT COUNT(*) FROM markdowns "
+                f"SELECT '#documents'; SELECT COUNT(*) FROM documents "
                 f"WHERE render_unit_key IN ({render_units_sql}); "
                 "SELECT '#log'; SELECT message FROM dolt_log() ORDER BY date DESC LIMIT 1;",
             )

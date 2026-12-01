@@ -6,7 +6,6 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use datalib_http::applets::AppletRegistry;
 use datalib_http::frontend::frontend_dir;
-use datalib_http::sha256_hex;
 use datalib_http::{router, AppState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,7 +40,7 @@ fn seed_user(root: &Path, name: &str, title: &str) -> String {
     let dir = frontend_dir(root).join("user");
     std::fs::create_dir_all(&dir).unwrap();
     let body = "export default () => (root, ctx) => () => {};\n";
-    let hash = sha256_hex(body.as_bytes());
+    let hash = datalib_http::frontend::component_hash(body.as_bytes());
     std::fs::write(dir.join(format!("{hash}.js")), body).unwrap();
     std::fs::write(
         dir.join(format!("{name}.json")),

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use datalib_columns::{Chip, ChipKind};
 use datalib_problem_mutes::{Counted, Counter, Tally};
-use datalib_problems::{CountedBy, Severity, METRIC};
+use datalib_problems::{Severity, METRIC};
 use datalib_runs::MetricValue;
 
 /// What one step last reported of itself, from the run store.
@@ -27,6 +27,9 @@ pub struct ProblemCounts {
     /// The invocation (or an older build's run) that count comes from, as
     /// a hover names it; empty when it never counted.
     pub reported_in: String,
+    /// The invocation that count comes from, when one did: what a running
+    /// step's count is matched against.
+    pub invocation_id: Option<String>,
     /// A streaming step's processes that failed and were started again in
     /// the last run that invoked the step, which reports only its last
     /// process.
@@ -63,31 +66,49 @@ pub fn counts_by_step(
             Severity::Warning => entry.warnings = m.value,
             Severity::Info => continue,
         }
-        // Both series come from one run; either names it.
+        // Both series come from one invocation; either names it.
         entry.reported_in = m.reported_in.to_string();
+        entry.invocation_id = match &m.reported_in {
+            datalib_runs::ReportedIn::Invocation(id) if !id.is_empty() => Some(id.clone()),
+            _ => None,
+        };
     }
     out
+}
+
+/// The steps the loop has running, each with what its running
+/// invocation has reported of its problems: their stores are being
+/// written, so the counts come from that report rather than from
+/// opening them (`datalib_problem_mutes::count_steps`). A report from an
+/// earlier invocation is not this one's.
+pub fn writing(
+    steps: &std::collections::BTreeMap<String, datalib_dag::supervisor::record::StepRow>,
+    reported: &HashMap<String, ProblemCounts>,
+) -> datalib_problem_mutes::Writing {
+    steps
+        .iter()
+        .filter(|(_, row)| row.state == Some(datalib_dag::supervisor::tick::StateKind::Running))
+        .map(|(id, row)| {
+            let running = row
+                .last_invocation
+                .as_ref()
+                .filter(|l| l.finished_at.is_none() && !l.invocation_id.is_empty())
+                .map(|l| l.invocation_id.as_str());
+            let this_invocation = reported
+                .get(id)
+                .filter(|r| running.is_some() && r.invocation_id.as_deref() == running)
+                .map(|r| Tally {
+                    errors: r.errors,
+                    warnings: r.warnings,
+                });
+            (id.clone(), this_invocation)
+        })
+        .collect()
 }
 
 /// The index rows counted by whose they are; `None` before there is an
 /// index, when nothing has been counted.
 pub type IndexCounts = Option<HashMap<Counter, Counted>>;
-
-/// Whose rows a step's count is, by its function: a source's download,
-/// render, time series and occurrences, and the grid index's own. Every
-/// other step writes no rows.
-fn counter_of(step: &str) -> Option<Counter> {
-    let (group, function) = step.rsplit_once('/')?;
-    let by = match function {
-        "ingest" => CountedBy::Download,
-        "render_markdown" => CountedBy::Render,
-        "render_time_series" => CountedBy::TimeSeries,
-        "render_occurrences" => CountedBy::Occurrences,
-        "unified_grid_and_search_index" => CountedBy::Index,
-        _ => return None,
-    };
-    Some(datalib_problem_mutes::counter_of(group, by))
-}
 
 /// What a step's row draws, gathered from the index and the run store.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -106,7 +127,7 @@ pub struct StepProblems {
 
 impl StepProblems {
     pub fn of(step: &str, reported: Option<&ProblemCounts>, index: &IndexCounts) -> Self {
-        let counter = counter_of(step);
+        let counter = datalib_problem_mutes::counter_of_step(step);
         let rows = match (&counter, index) {
             (Some(c), Some(index)) => Some(index.get(c).copied().unwrap_or_default()),
             _ => None,
@@ -281,6 +302,7 @@ pub fn config_warning_chips(diagnostics: &[datalib_dag::Diagnostic]) -> Vec<Chip
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_problems::CountedBy;
 
     fn sample(step: &str, labels: &str, value: i64, run: &str) -> MetricValue {
         MetricValue {

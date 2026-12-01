@@ -52,6 +52,11 @@ impl SourceRender for CodexRender {
         )
         .context("codex render")?;
 
+        datalib_etl_agent_sessions_render::emit_containers(
+            ctx,
+            &crate::render::profile(),
+            outcome.containers,
+        )?;
         ctx.finish(&[], outcome.new_head.as_deref())?;
         Ok(format!(
             "rendered={} skipped={}",

@@ -1,8 +1,8 @@
 # `grid_rows` — the union table behind the grid
 
 The grid shows one row per displayable thing in the mirror: a
-conversation, a message, a content block, a PR, a page, a channel, a
-storage measurement. Every source's render writes a denormalized
+conversation, a message, a content block, a PR, a page, a channel.
+Every source's render writes a denormalized
 projection of its records into one table, **`grid_rows`**, and the
 `unified_grid_and_search_index` applet reads it with one query and no
 per-provider branches.
@@ -35,7 +35,7 @@ is no codegen step. Each field carries:
 - `#[col(sql = "…")]` — the portable DDL type. Nullability is inferred
   from `Option<T>`.
 - `#[derived(name = "…", sql = "…")]` — a column computed at index time
-  (e.g. `created_at_utc` / `created_offset`, from `created_at`). Present
+  (e.g. `created_at_utc`, from `created_at`). Present
   in the DDL but absent from the struct.
 - a doc comment saying what the column *means*.
 
@@ -62,7 +62,7 @@ The `unified_grid_and_search_index` step (`build_grid_index` in
 `datalib/backend/etl/render/src/grid_index.rs`) copies the rows of
 those stores into the grid index. It asks each store for the `dolt_diff` between the
 commit the index last consumed (`source_cursors`) and the store's HEAD,
-applies each changed document's rows, and copies its `markdowns` row
+applies each changed document's rows, and copies its `documents` row
 across. It reads and writes them a page of 500 documents at a time
 (`LOAD_PAGE`), each table's rows in a few multi-row statements
 (`grid_index::apply_page`), so a source read whole costs memory for one
@@ -194,9 +194,14 @@ stamp, and the account each provider names are in
 ### `kind` and `source_label`
 
 `kind` is the display label for the Kind column ("LLM Thinking",
-"GitHub PR", "Notion Comment Thread") and may be reworded freely; it is
-not `upstream_entity_kind`, which the id depends on. `source_label` is
-the plain product name ("Claude", "Slack").
+"GitHub PR", "Notion Comment Thread"), which `kind:` matches; it is not
+`upstream_entity_kind`, which the id depends on. It is set from a
+`datalib_schema::kinds::Kind` constant, defined once by the crate that
+writes it: a source's own in its render crate's `kinds.rs`, a kind
+several sources write in the crate they share (AGENTS.md §"Name a closed
+set of strings"). The node of the same thing takes the same constant. A label is reworded in its
+one place, but a `kind:` search a person saved under the old label then
+finds nothing, so a rewording is a change to say so in. `source_label` is the plain product name ("Claude", "Slack").
 
 ### `is_document`
 
@@ -211,18 +216,36 @@ other than one fails the render (`document_row` in
 `etl/render/src/grid_index.rs`), so the flag is declared, never
 inferred. A Browse of a source opens on these rows (`is:document`).
 Several sources have more than one document kind: Claude's `Chat` and
-`Project`, Notion's `Notion Page`, `Notion Comment Thread` and `Notion
-Table of Contents`, LinkedIn's `Contact`, `LinkedIn Chat`, `LinkedIn
+`Project`, Notion's `Notion Page` and `Notion Comment Thread`, LinkedIn's `Contact`, `LinkedIn Chat`, `LinkedIn
 Post` and `LinkedIn Skills`.
 
 ### `created_at`, `modified_at` and `touched_at`
 
-All three are the record's own stamps, kept as the source wrote them,
-offset included; each gets a `_utc` twin and an offset column at index
-time. `touched_at_utc` is what the grid
-sorts on, newest first, and what `before:`/`after:` filter on; Touched
-is the one date column the grid shows by default (a calendar's Browse
-shows Created instead).
+All three are the record's own stamps, kept exactly as the source wrote
+them: with the offset of the clock they were written on
+(`2369-04-15T10:05:00+02:00`), or with `Z` where the source names no
+clock (AGENTS.md §"Timestamp convention"). Each has one twin, derived at
+index time:
+
+| column | holds | read for |
+|---|---|---|
+| `created_at` | the stamp as the source wrote it | showing the time |
+| `created_at_utc` | the same instant in UTC, at one width (`2369-04-15T08:05:00.000000Z`) | sorting and comparing |
+
+`modified_at` and `touched_at` are the same pair. Text order of a `_utc`
+column is time order across every source, so sorting, `before:` and
+`after:` read it. Showing a time reads the stamp itself: the viewer's "as
+written" clock (`ui/src/config/timeView.ts`) shows it on the clock it was
+written on, and a `Z` stamp on the reader's own clock. The `Z` that ends
+every `_utc` value says only that the column is in UTC.
+
+No offset is kept apart from the stamp. Split out, a `Z` stamp's offset
+would read `+00:00`, a clock that really was UTC, and lose that the clock
+is unknown.
+
+`touched_at_utc` is what the grid sorts on, newest first, and what
+`before:`/`after:` filter on; Touched is the one date column the grid
+shows by default (a calendar's Browse shows Created instead).
 
 - **A document row:** `created_at` is the earliest moment in the
   document and `modified_at` the latest. Through `chat-common` that is
@@ -243,8 +266,7 @@ shows Created instead).
 - A record with no stamp of its own (a vCard has no creation event)
   leaves `created_at` null.
 
-`markdowns.created_at` / `modified_at` are copies of the document
-row's, taken by the render store when it writes the document.
+A document's times are its document row's; nothing else keeps a copy.
 
 ### `account`, `org_uuid`, `org_name`
 
@@ -294,14 +316,53 @@ workspace and its channel) is its tree, below.
 ### `parent_uuid`, `sort_key`, `read_uuid`, `place_uuid`: where a row sits
 
 Every row sits in a tree of **containers**: the chat, thread, channel,
-page, calendar or label it lives in, each one row of the grid index's
-`nodes` table, by its uuid. Each `nodes` row is recomputed from what
-the documents say: each carries a `data_nodes` row for every container it sits in, the
-way it carries its contacts, so a channel has one there under every
-thread. A container's `nodes` row is taken from the document that holds
-its own grid row, else from the newest document that names it. Every
-reader reads `nodes`; `data_nodes` is kept so that when that document
-is deleted, the row can be taken from the next one.
+page, calendar, folder or label it lives in, each one row of the
+`data_nodes` table, by its uuid. A container is a **data node**, and a
+document is one kind of data node: one that has markdown. A render store
+holds its source's nodes, and the grid index every source's, each filed
+under its **owner** in `owner_uuid`:
+
+1. **A document owns its own node**: a thread, a chat, a page, a PDF, a
+   photo, under its own uuid.
+2. **A node a render emits on its own owns itself**
+   (`RenderCtx::emit_containers`, `emit_node`): a folder, a label, an
+   account, a Notion database. Its owner record is its `rendered_nodes`
+   row, as a document's is its `documents` row: which source and render
+   unit made it, under which version; and the provider and label its grid
+   row takes, which a document takes from its own row. Only the render
+   store keeps it: the index writes the node's grid row from it when it
+   applies the node, and keeps nothing else of it. Its render unit removes
+   it by not emitting it again, as a thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
+3. **A document carries no copy of a container above it.** A container
+   is emitted on its own, as above, or is a document of its own (a
+   Notion page, a Todoist project, a Claude project, a contact group's
+   card, a sub-agent's session), and a document carries its own node
+   alone, pointing at the one above it; chat-common and contact-common
+   carry no container that owns itself. A container known only from the
+   documents under it (a ChatGPT project, a Claude project the store
+   holds no row of) is listed through an expression index on the raw
+   table, which reads no payload.
+
+4. **A node has one owner.** A document may also hold a node that is no
+   document of its own (a Google Doc's comment), but no two owners tell
+   of one node: `data_nodes` is keyed by the node's uuid alone. Both a
+   render store and the index refuse a second owner, naming the node and
+   both owners (`grid_index/page.rs`); in the index, which holds every
+   source, that is two sources whose uuid recipe left the source out,
+   and it fails the index build. Writing a document replaces the node
+   that owns itself under its uuid, and emitting a node replaces the
+   document of its uuid, so a container that turns from one into the
+   other is never held twice.
+
+What a source emits is its own to say, and the choice follows what a
+person sees upstream. Email lists every account and mailbox, an empty
+one too, as a mail client does, and Lightroom every folder, keyword,
+person and collection its catalog lists, a smart collection among them
+holding nothing, since its catalog keeps its rules and not its members. PDF,
+Google Drive and Notion list only the folders, databases and pages their
+documents are in, at any depth: a PDF source mirrors the PDFs under a
+root, not every directory beside them, Drive keeps a folder deleted
+upstream, and Notion's `tree` names pages all over a workspace.
 
 `parent_uuid` is the container that holds the row. `sort_key` is how
 it sorts among that container's children: its `created_at` in UTC
@@ -312,9 +373,9 @@ first; the column is never null, because a page of places is read
 past a `(sort_key, uuid)` pair and a null in that comparison would put
 the place on no page. A container that is also a row of its document (a
 thread, a chat) takes that row's sort key unless its renderer gave it
-one. The applet's `GET /places/{uuid}` lists the places in a place in
-that order ([the route](../user/applets.md#places)), off `nodes_places`,
-which only the grid index has (`nodes::TREE_INDEXES`). No index finds the
+one. The Library tree's route lists the places in a place in that
+order ([the route](../user/applets.md#places)), off `data_nodes_places`,
+which only the grid index has (`data_nodes::TREE_INDEXES`). No index finds the
 rows whose parent a container is: a search finds them by their place or
 their conversation. A container is **read together** (what a
 search groups by and the viewer opens: a thread, a chat, a page) or a
@@ -333,28 +394,31 @@ filed under it, and its own document when it is one, off
 **Every container is a row.** Most are already a document's row: a
 thread or a chat is the document that holds its messages, under the
 same uuid. The rest (a Slack channel or workspace, an email label or
-account, a project, a calendar, an address book) are written by the
-`unified_grid_and_search_index` step from `nodes`, one row per
+account, a folder, a project, a calendar, an address book) are written
+by the `unified_grid_and_search_index` step from `data_nodes`, one row per
 container: its `kind`, its name as `conversation_name`, its place in the
 tree and its upstream id, and no author, time or text
-(`etl/render/src/grid_index/nodes.rs`).
-Such a row has no `markdown_uuid`, because no document owns it: it is
-kept while any document carries its container and deleted with the
-last. So a container's uuid opens a row like any other.
+(`etl/render/src/grid_index/nodes.rs`). A node that owns itself gets its
+row when the index applies it, with the `provider` and `source_label`
+its render store's `rendered_nodes` row gives; a node a document holds
+gets its owner's document row's. Such a row has no `markdown_uuid`,
+because it is no document's: it is kept while its node is, and deleted
+with it. So a container's uuid opens a row like any other.
 
-### `conversation_uuid`, `preview`, `content_hash`
+### `conversation_uuid`, `preview`, `body_hash_blake3`
 
 `conversation_uuid` is the conversation's id on every row in it, the
-conversation's own row included. A document that is part of a
-conversation, as a sub-agent's transcript is of its session, carries
-the session's.
+conversation's own row included. A sub-agent's transcript is a
+conversation of its own: it carries its own id, and sits in its
+session through `parent_uuid`.
 
 A producer hands the builder the row's whole text (`.body(…)`), and the
 builder keeps two things from it: `preview`, the first 240 characters
 of it as plain text on one line (`PREVIEW_CHARS`), which is the grid's
 Contents cell; and
-`content_hash`, blake3 of the whole body, so a change past the preview
-still changes the row. The body itself is not stored — the rendered
+`body_hash_blake3`, blake3 of the whole body, so a change past the
+preview still changes the row. (A document's own text, its sections end
+to end, has a hash of its own: `documents.text_hash_blake3`.) The body itself is not stored — the rendered
 markdown holds it, and the search index of that markdown is how free
 text finds it.
 
@@ -378,9 +442,7 @@ id, the directory under the data root, never the display name the
 config may also give it. A renderer does not set it. The one writer
 every document passes through (`grid_index::apply_page`, which
 `apply_one` calls with a page of one) files each row
-under the group whose render store holds its document, and a storage
-row (provider `datalib`) under `datalib`
-(`grid_rows::filed_under`). A document that names no source
+under the group whose render store holds its document. A document that names no source
 (`RenderedMarkdown::source_id` empty) is refused, and its render fails
 rather than filing rows under nothing. The `source:` filter compares it.
 
@@ -397,9 +459,6 @@ Two nullable measurements. What each one measures is decided per
 
 | provider.kind | `byte_size` | `item_count` |
 |---|---|---|
-| datalib.Source Size | bytes under `<name>/ingest` | files under it |
-| datalib.Store | the `.doltlite_db` file's size | — |
-| datalib.Table | — (see below) | rows in the table |
 | pdf.document | — | 1 |
 | markdown.Note | — | 1 |
 | any chat-common conversation row | the sum of its items' `byte_size` | its messages: what a person or an assistant said |
@@ -414,11 +473,8 @@ Two nullable measurements. What each one measures is decided per
 | baby_connect.Child (a child's month) | — | its entries; each entry row 1 |
 | a calendar event, a contact, a Notion page, a Perseus book or chapter | — | 1 |
 | lightroom.Photo, lightroom.Video | — | 1 |
-| notion.Notion Table of Contents | — | 0: a list of the source's pages adds nothing to its count |
 
-On a `datalib.*` row, `byte_size` is bytes on disk **as of the last
-render that rewrote the row** (see "Storage rows" below). On a
-chat-common row it is the message body and nothing else: not the
+On a chat-common row, `byte_size` is the message body and nothing else: not the
 attachments, whose sizes only some providers know, and not the raw
 payload. So a conversation's `byte_size` is exactly the sum of its item
 rows', and its `item_count` is how many of them were said: a tool call,
@@ -427,8 +483,7 @@ rows carry no count.
 
 **Every document row carries an `item_count`**; the render store
 refuses one that does not. It is what the Manage screen's Items column
-sums, through `markdowns.item_count` — a copy, like the document's
-stamps — so a new renderer has to decide what its documents count.
+sums, read from each document row, so a new renderer has to decide what its documents count.
 
 Bytes on disk and a byte length of content are different measurements,
 and one kind never mixes them: a producer that can only compute a
@@ -478,14 +533,6 @@ no markdown: the `photos` applet draws the photo from the
 card. The search index holds nothing for it, which is why a photo's
 caption is a `caption:` term.
 
-**A document can be in the grid and not in the search index.** One its
-renderer hands over with `RenderedMarkdown::searchable` false has its rows
-and opens like any other, and is stored with `markdowns.searchable` false,
-which the keyword index and the source's `embed` read. Use it for a document that only repeats what others say, so
-a free-text search does not return it and nothing embeds it: Notion's
-table of contents is the one. Its row is still found by its own
-columns.
-
 ### `supplied_terms`
 
 What a row answers to in search that its other columns do not say:
@@ -524,42 +571,3 @@ What may be a term:
 - **Never a message's text, nor its preview.** Words in the body are the
   keyword index's.
 
-## Storage rows: what a source weighs
-
-Every source's render ends by measuring its own raw store and emitting
-a handful of rows tagged `provider = "datalib"`, `source_label =
-"Storage"`, kinds `Source Size`, `Store` and `Table`. That gives a
-download-only source (`file_inventory`, `media`) a place in the grid at
-all. `source:datalib` is "show me what everything weighs". The code,
-with the reasons behind these rules in its header, is
-`datalib/backend/datalib_step/src/introspect.rs`.
-
-- **They are filed under `datalib`, not under the source they
-  measure**, so "what claude weighs" never lands beside the Claude
-  conversations. The report is a document in the measured source's
-  render store, the one store its render may write; which source it
-  describes is `markdowns.source_id`, the row's `conversation_name`
-  (`<source_id> storage`) and its `upstream_id` (the measured path). A
-  group configured with the literal id `datalib` would collide with
-  this.
-- **The grid holds the current value.** Each measurement is one row,
-  keyed on `(source, kind, measured path)`, which a re-render
-  overwrites. The series accumulates in `source_measurements`, a table
-  in the same render store, keyed `(subject, measured_at_utc)`.
-- **A `Table` row carries no byte size.** Doltlite shares chunks
-  between tables and between commits, so no honest per-table number
-  exists ([query plans](doltlite.md#query-plans-and-indexes)).
-- **Scope is `<name>/ingest`.** The render's own output is Datalib's,
-  and `system/disk_stats.sqlite` already tracks it per step.
-- **What re-renders the report is a count, never a byte.** A doltlite
-  store's size is not reproducible from identical inputs, and
-  bookkeeping rewrites chunks with no row added, so byte sizes are
-  reported but never compared (`introspect::counts_unchanged`), and
-  Datalib's own tables (`sync_runs`, `sync_scope_state`, every
-  `<table>_bookkeeping` sidecar) are left out of the report. Otherwise
-  every run would rewrite it.
-
-So read `byte_size` on a storage row as **how big the raw store was
-the last time this source's contents changed**, not as how big it is
-now. For bytes on their own cadence, `system/disk_stats.sqlite` keeps a
-per-step series in plain SQLite.

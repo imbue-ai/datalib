@@ -1,0 +1,31 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/container_answers.rs
+expression: out
+---
+# nodes, and the grid row each has
+owner_uuid="00000000-0000-81cd-9a3c-f96f5d70722f" uuid="00000000-0000-81cd-9a3c-f96f5d70722f" source_id="tng_pdfs" kind="Folder" name="holodeck" sort_key="" read_together=0 is_place=1 upstream_entity_kind="folder" upstream_id="holodeck" row_is_document=0 row_kind="Folder" row_provider="pdf" row_source_label="PDF" row_name="holodeck"
+owner_uuid="00000000-0000-84fc-b3dd-f6370166624a" uuid="00000000-0000-84fc-b3dd-f6370166624a" source_id="tng_pdfs" kind="Folder" name="stardate_41153" parent_uuid="00000000-0000-8df3-a741-486d52da5da5" sort_key="" read_together=0 is_place=1 place_uuid="00000000-0000-8df3-a741-486d52da5da5" upstream_entity_kind="folder" upstream_id="archive/2364/stardate_41153" row_is_document=0 row_kind="Folder" row_provider="pdf" row_source_label="PDF" row_name="stardate_41153" row_parent_uuid="00000000-0000-8df3-a741-486d52da5da5" row_place_uuid="00000000-0000-8df3-a741-486d52da5da5"
+owner_uuid="00000000-0000-88f8-b1ff-c893230dad95" uuid="00000000-0000-88f8-b1ff-c893230dad95" source_id="tng_pdfs" kind="Folder" name="archive" sort_key="" read_together=0 is_place=1 upstream_entity_kind="folder" upstream_id="archive" row_is_document=0 row_kind="Folder" row_provider="pdf" row_source_label="PDF" row_name="archive"
+owner_uuid="00000000-0000-8a13-8568-fa91d9598906" uuid="00000000-0000-8a13-8568-fa91d9598906" source_id="tng_pdfs" kind="PDF Document" name="Hull Integrity Survey" parent_uuid="00000000-0000-8f52-b89b-de803b47abaf" sort_key="" read_together=1 is_place=0 place_uuid="00000000-0000-8f52-b89b-de803b47abaf" upstream_entity_kind="document" upstream_id="c146e5d51cfec1548b1d6d39f72d4ad957b0da442d2ca1bdf6d14a7094c506a2" row_markdown_uuid="00000000-0000-8a13-8568-fa91d9598906" row_is_document=1 row_kind="PDF Document" row_provider="pdf" row_source_label="PDF" row_name="Hull Integrity Survey" row_parent_uuid="00000000-0000-8f52-b89b-de803b47abaf" row_place_uuid="00000000-0000-8f52-b89b-de803b47abaf"
+owner_uuid="00000000-0000-8ccc-b967-791c3561a091" uuid="00000000-0000-8ccc-b967-791c3561a091" source_id="tng_pdfs" kind="PDF Document" name="warp_core_manual.pdf" parent_uuid="00000000-0000-8f52-b89b-de803b47abaf" sort_key="" read_together=1 is_place=0 place_uuid="00000000-0000-8f52-b89b-de803b47abaf" upstream_entity_kind="document" upstream_id="c0a8fee85e97d71d110b7051d050937d464d84e1450557168c88371e2588bdbf" row_markdown_uuid="00000000-0000-8ccc-b967-791c3561a091" row_is_document=1 row_kind="PDF Document" row_provider="pdf" row_source_label="PDF" row_name="warp_core_manual.pdf" row_parent_uuid="00000000-0000-8f52-b89b-de803b47abaf" row_place_uuid="00000000-0000-8f52-b89b-de803b47abaf"
+owner_uuid="00000000-0000-8df3-a741-486d52da5da5" uuid="00000000-0000-8df3-a741-486d52da5da5" source_id="tng_pdfs" kind="Folder" name="2364" parent_uuid="00000000-0000-88f8-b1ff-c893230dad95" sort_key="" read_together=0 is_place=1 place_uuid="00000000-0000-88f8-b1ff-c893230dad95" upstream_entity_kind="folder" upstream_id="archive/2364" row_is_document=0 row_kind="Folder" row_provider="pdf" row_source_label="PDF" row_name="2364" row_parent_uuid="00000000-0000-88f8-b1ff-c893230dad95" row_place_uuid="00000000-0000-88f8-b1ff-c893230dad95"
+owner_uuid="00000000-0000-8f52-b89b-de803b47abaf" uuid="00000000-0000-8f52-b89b-de803b47abaf" source_id="tng_pdfs" kind="Folder" name="engineering" sort_key="" read_together=0 is_place=1 upstream_entity_kind="folder" upstream_id="engineering" row_is_document=0 row_kind="Folder" row_provider="pdf" row_source_label="PDF" row_name="engineering"
+owner_uuid="0b50f5ba-0c60-856f-8ff1-ea60e22c037d" uuid="0b50f5ba-0c60-856f-8ff1-ea60e22c037d" source_id="tng_pdfs" kind="PDF Document" name="Captain's Log" parent_uuid="00000000-0000-84fc-b3dd-f6370166624a" sort_key="2364-04-13T15:45:00.000000Z" read_together=1 is_place=0 place_uuid="00000000-0000-84fc-b3dd-f6370166624a" upstream_entity_kind="document" upstream_id="1f2acb7a29ff7b723d8221daf6cd54ea03df3f07970c5873ac8b9d4ed62465e4" row_markdown_uuid="0b50f5ba-0c60-856f-8ff1-ea60e22c037d" row_is_document=1 row_kind="PDF Document" row_provider="pdf" row_source_label="PDF" row_name="Captain's Log" row_parent_uuid="00000000-0000-84fc-b3dd-f6370166624a" row_place_uuid="00000000-0000-84fc-b3dd-f6370166624a"
+owner_uuid="0b50f5ba-0c60-8e25-aebf-920f19049521" uuid="0b50f5ba-0c60-8e25-aebf-920f19049521" source_id="tng_pdfs" kind="PDF Document" name="Captain's Log" sort_key="2364-04-13T15:45:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="document" upstream_id="ccb1d8c4482e582cd804d83709b854538c7e6be89a3cb19d4859a277735de545" row_markdown_uuid="0b50f5ba-0c60-8e25-aebf-920f19049521" row_is_document=1 row_kind="PDF Document" row_provider="pdf" row_source_label="PDF" row_name="Captain's Log"
+
+# The Library tree's places, level by level
+source:tng_pdfs
+  00000000-0000-81cd-9a3c-f96f5d70722f Some("holodeck") Folder sort_key="" markdown_uuid=None places_below=false
+  00000000-0000-88f8-b1ff-c893230dad95 Some("archive") Folder sort_key="" markdown_uuid=None places_below=true
+  00000000-0000-8f52-b89b-de803b47abaf Some("engineering") Folder sort_key="" markdown_uuid=None places_below=false
+00000000-0000-88f8-b1ff-c893230dad95
+  00000000-0000-8df3-a741-486d52da5da5 Some("2364") Folder sort_key="" markdown_uuid=None places_below=true
+00000000-0000-8df3-a741-486d52da5da5
+  00000000-0000-84fc-b3dd-f6370166624a Some("stardate_41153") Folder sort_key="" markdown_uuid=None places_below=false
+
+# at:<place>
+at:00000000-0000-81cd-9a3c-f96f5d70722f -> 
+at:00000000-0000-84fc-b3dd-f6370166624a -> 0b50f5ba-0c60-856f-8ff1-ea60e22c037d 0b50f5ba-0c60-8a87-b679-02b6594b484d
+at:00000000-0000-88f8-b1ff-c893230dad95 -> 00000000-0000-8df3-a741-486d52da5da5 0b50f5ba-0c60-856f-8ff1-ea60e22c037d 0b50f5ba-0c60-8a87-b679-02b6594b484d
+at:00000000-0000-8df3-a741-486d52da5da5 -> 00000000-0000-84fc-b3dd-f6370166624a
+at:00000000-0000-8f52-b89b-de803b47abaf -> 00000000-0000-8304-97dd-79bdf3daf5a9 00000000-0000-8a13-8568-fa91d9598906 00000000-0000-8ccc-b967-791c3561a091 00000000-0000-8d04-9829-adab9230b668

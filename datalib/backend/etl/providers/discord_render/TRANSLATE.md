@@ -16,6 +16,15 @@ group's. A message that changes renders its whole conversation again.
 A channel is two things: the place its conversation and its threads are
 in, and that conversation. They have an id each (`ids.rs`).
 
+Each server and channel is emitted once, owning itself
+(`RenderCtx::emit_containers`, [`grid_rows.md`](../../../../../docs/dev/grid_rows.md)
+§"`parent_uuid`, …"), under the render unit `servers and channels`,
+which reads `channels`, `guilds` and `messages` whole. Only those a
+stored message's conversation is in are emitted: the listing names every
+channel of every server the account can see, and the download walks the
+ones its config asks for. A conversation's document carries its own
+node alone, pointing at its channel.
+
 `org_name` is the server. Ids take no account: a snowflake is unique
 across the service, so two accounts that can read a message mirror one
 message.

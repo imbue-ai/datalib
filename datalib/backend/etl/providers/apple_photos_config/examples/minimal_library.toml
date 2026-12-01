@@ -14,8 +14,7 @@ command = "datalib-step run ingest apple_photos"
 path = "~/Pictures/Photos Library.photoslibrary"
 
 # Apple Photos renders no documents: query the raw store with
-# `datalib-doltlite`. This step writes the storage report every source
-# gets, which is what puts Apple Photos in the grid.
+# `datalib-doltlite`. This step counts its photos for the Manage screen.
 [[steps]]
 id = "apple_photos/render_markdown"
 command = "datalib-step run render_markdown apple_photos"

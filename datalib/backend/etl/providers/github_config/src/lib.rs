@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `github` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name `GithubConfig`
+//! (serde + anyhow), so `datalib-step` can name `GithubConfig`
 //! without linking the provider.
 
 use datalib_source_common::{not_negative, LatchkeySettings, SourceCommon};

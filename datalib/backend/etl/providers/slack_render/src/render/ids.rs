@@ -7,6 +7,7 @@ pub const ID_NAMESPACE: IdNamespace = IdNamespace::Slack;
 pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
 
 pub const KIND_WORKSPACE: &str = "workspace";
+pub const KIND_DMS: &str = "dms";
 pub const KIND_CHANNEL: &str = "channel";
 pub const KIND_THREAD: &str = "thread";
 pub const KIND_MESSAGE: &str = "message";
@@ -69,6 +70,12 @@ pub fn workspace(source_id: &str, team_id: &str) -> Identity {
         team_id.to_string(),
         None,
     )
+}
+
+/// The node every DM and group DM of a workspace sits under. Slack has no
+/// record for it, so it is keyed on the workspace.
+pub fn dms(source_id: &str, team_id: &str) -> Identity {
+    IDS.mint_in(source_id, team_id, KIND_DMS, team_id.to_string(), None)
 }
 
 pub fn channel(source_id: &str, team_id: &str, channel_id: &str) -> Identity {
@@ -149,6 +156,7 @@ mod tests {
     fn natural_key_regenerates_the_uuid() {
         for (team, got) in [
             ("T1", workspace("src", "T1")),
+            ("T1", dms("src", "T1")),
             ("T1", channel("src", "T1", "C1")),
             ("T1", thread("src", "T1", "C1", "1.1")),
             ("T1", message("src", "T1", "C1", "1.1")),

@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `file_inventory` source.
-//! Schema-only (serde + anyhow), so the orchestrator can name [`FileInventoryConfig`]
+//! Schema-only (serde + anyhow), so `datalib-step` can name [`FileInventoryConfig`]
 //! without linking the provider.
 
 use datalib_source_common::{LocalPath, SourceCommon};

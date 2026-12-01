@@ -342,11 +342,12 @@ async fn a_parent_moves_its_tree_row_only_when_renamed() {
     db.close().await;
 }
 
-/// The table of contents renders when `tree` moves and not otherwise, so
-/// it appears even on a store that had no page when it last rendered, and
-/// a run that only edited a page's body never names it by this scan.
+/// The databases and unmirrored pages are emitted again when `tree` moves
+/// and not otherwise, so they appear even on a store that had no page
+/// when it last rendered, and a run that only edited a page's body never
+/// names them by this scan.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_tree_change_names_the_table_of_contents_and_an_edit_does_not() {
+async fn a_tree_change_names_the_tree_and_an_edit_does_not() {
     let d = tempdir().unwrap();
     let f = d.path().join("notion.doltlite_db");
     let top = json!({"type": "workspace", "workspace": true});
@@ -363,7 +364,7 @@ async fn a_tree_change_names_the_table_of_contents_and_an_edit_does_not() {
     let edited = commit(&db, "A edited").await;
     db.close().await;
 
-    let toc = datalib_etl_notion_render::render::toc::RENDER_UNIT;
+    let toc = datalib_etl_notion_render::render::tree::RENDER_UNIT;
     let just_the_edit = parse_api_dir(&f, warm(&seeded, &none)).unwrap();
     assert_eq!(just_the_edit.render, Some(set(&[A])));
 

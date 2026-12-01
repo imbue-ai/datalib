@@ -191,7 +191,7 @@ async fn store_window(
     Ok(readings.len())
 }
 
-// ── orchestrator ────────────────────────────────────────────────────
+// ── fetch ───────────────────────────────────────────────────────────
 
 pub struct FetchOptions {
     /// The store this run writes into, opened and closed by the caller.

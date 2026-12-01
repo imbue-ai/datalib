@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `pdf` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name [`PdfConfig`] without
+//! (serde + anyhow), so `datalib-step` can name [`PdfConfig`] without
 //! linking the provider.
 
 use datalib_source_common::{byte_size, LocalPath, SourceCommon};

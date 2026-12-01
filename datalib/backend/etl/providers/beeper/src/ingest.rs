@@ -7,39 +7,138 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use datalib_etl::blob_cas::CasInsert;
+use datalib_etl::blob_cas::{CasEdgeRow, CasInsert};
 use datalib_etl::doltlite_raw::Migration;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::fswalk;
+use datalib_etl_macros::CasEdgeRow;
 use datalib_etl_sqlite_mirror::{mirror, MirrorOptions, MirrorStats};
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqliteConnection;
 
 pub const MEDIA_FILES: &str = "beeper_media_files";
 
-/// One row per file copied out of `media/`, by its path under it: the
-/// `mxc://` id an attachment names maps onto that path (render's
-/// `media_path`).
-const MEDIA_FILES_DDL: &str = "CREATE TABLE IF NOT EXISTS beeper_media_files (
-    rel_path TEXT PRIMARY KEY,
-    blake3 TEXT NOT NULL,
-    size_bytes INTEGER NOT NULL,
-    CHECK (length(blake3) = 64)
-)";
+/// One row per file copied out of `media/`, by its path under it,
+/// `<server>/<media id>`: the `mxc://` id an attachment names maps onto
+/// that path (render's `media_path`), and the path is the file's key.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "beeper_media_files")]
+pub struct MediaFileRow {
+    pub id: String,
+    pub server: String,
+    pub rel_path: String,
+    pub blake3: Option<String>,
+}
+
+impl MediaFileRow {
+    pub fn new(rel_path: &str, blake3: &str) -> Self {
+        let server = server_of(rel_path);
+        Self {
+            id: Self::id_of(rel_path),
+            server: server.to_string(),
+            rel_path: rel_path.to_string(),
+            blake3: Some(blake3.to_string()),
+        }
+    }
+
+    /// The row id of the cached file at `rel_path`: what a diff of the
+    /// table names it by.
+    pub fn id_of(rel_path: &str) -> String {
+        Self::pk_recipe(server_of(rel_path), rel_path)
+    }
+}
+
+/// The server a cached file's path names: what comes before its first
+/// `/`, or the whole path when it has none.
+fn server_of(rel_path: &str) -> &str {
+    rel_path
+        .split_once('/')
+        .map_or(rel_path, |(server, _)| server)
+}
 
 /// The tables this provider keeps beside the mirrored ones.
-pub const ALL_DDL: &[&str] = &[MEDIA_FILES_DDL];
+pub fn full_ddl() -> Vec<String> {
+    MediaFileRow::all_ddl()
+}
 
-datalib_etl::raw_db!(pub RawDb: CasEntityStore, ALL_DDL, LADDER);
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "the reshaped tables go: the store mirrors index.db",
-    apply: |conn| Box::pin(drop_reshaped_tables(conn)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "the reshaped tables go: the store mirrors index.db",
+        apply: |conn| Box::pin(drop_reshaped_tables(conn)),
+    },
+    Migration {
+        version: 2,
+        name: "beeper_media_files becomes an edge table keyed by path",
+        apply: |conn| Box::pin(media_files_become_edges(conn)),
+    },
+];
+
+/// `beeper_media_files` was `(rel_path, blake3, size_bytes)`; it becomes
+/// the edge shape every blob store's keys are filled from, keyed by the
+/// same path, its server the owning column. The size is the blob
+/// store's to know. A store that never copied a file, or one rung 1 just
+/// emptied, has no such table yet, and the open creates it.
+async fn media_files_become_edges(conn: &mut SqliteConnection) -> Result<()> {
+    let held: bool = sql!(
+        "beeper.migrate_media_files_exists",
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master
+                         WHERE type = 'table' AND name = 'beeper_media_files')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await
+    .context("look for beeper_media_files")?;
+    if !held {
+        return Ok(());
+    }
+    sql!(
+        "beeper.migrate_media_files_aside",
+        "ALTER TABLE beeper_media_files RENAME TO beeper_media_files_v1"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("set beeper_media_files aside")?;
+    for ddl in MediaFileRow::all_ddl() {
+        // Audited: the edge table's own DDL, built from literals.
+        Sql::ddl(sql_id!("beeper.migrate_media_files_create"), ddl)
+            .query()
+            .execute(&mut *conn)
+            .await
+            .context("create beeper_media_files as an edge table")?;
+    }
+    sql!(
+        "beeper.migrate_media_files_copy",
+        "INSERT INTO beeper_media_files (id, server, rel_path, blake3)
+         SELECT CASE WHEN instr(rel_path, '/') > 0
+                     THEN substr(rel_path, 1, instr(rel_path, '/') - 1)
+                     ELSE rel_path END || '#' || rel_path,
+                CASE WHEN instr(rel_path, '/') > 0
+                     THEN substr(rel_path, 1, instr(rel_path, '/') - 1)
+                     ELSE rel_path END,
+                rel_path, blake3
+           FROM beeper_media_files_v1"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("copy beeper_media_files into the edge shape")?;
+    sql!(
+        "beeper.migrate_media_files_drop",
+        "DROP TABLE beeper_media_files_v1"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("drop the old beeper_media_files")?;
+    Ok(())
+}
 
 /// An earlier build read `index.db` into tables of its own. The next run
 /// mirrors the cache whole, so they go rather than carry rows nothing
@@ -269,20 +368,93 @@ async fn store_media(db: &RawDb, files: Vec<(String, Vec<u8>)>) -> Result<usize>
         .await
         .context("put media files into the blob store")?;
     let mut tx = db.pool().begin().await.context("begin media files tx")?;
-    for (rel, bytes) in &files {
+    for (rel, _) in &files {
+        let row = MediaFileRow::new(rel, &keys[rel.as_str()]);
         sql!(
             "beeper.insert_media_file",
-            "INSERT OR IGNORE INTO beeper_media_files (rel_path, blake3, size_bytes) \
-             VALUES (?, ?, ?)"
+            "INSERT OR IGNORE INTO beeper_media_files (id, server, rel_path, blake3) \
+             VALUES (?, ?, ?, ?)"
         )
         .query()
-        .bind(rel)
-        .bind(&keys[rel.as_str()])
-        .bind(bytes.len() as i64)
+        .bind(&row.id)
+        .bind(&row.server)
+        .bind(&row.rel_path)
+        .bind(&row.blake3)
         .execute(&mut *tx)
         .await
         .context("insert beeper_media_files")?;
     }
     tx.commit().await.context("commit media files tx")?;
     Ok(files.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use datalib_etl::doltlite_raw as dr;
+    use datalib_sql::test_sql;
+
+    /// A store from before rung 2 keeps every cached file it held, keyed
+    /// by its path on the edge table with its server as the owner, as a
+    /// file copied now is.
+    #[tokio::test]
+    async fn the_second_rung_keys_each_cached_file_by_its_path() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("entities.doltlite_db");
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        {
+            let pool = dr::open(
+                &path,
+                &["CREATE TABLE IF NOT EXISTS beeper_media_files (
+                    rel_path TEXT PRIMARY KEY,
+                    blake3 TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    CHECK (length(blake3) = 64)
+                )"],
+            )
+            .await
+            .unwrap();
+            test_sql!(
+                "INSERT INTO beeper_media_files (rel_path, blake3, size_bytes)
+                 VALUES ('beeper.com/Enterprise', ?1, 3), ('localhostsignal', ?2, 5)"
+            )
+            .query()
+            .bind(&a)
+            .bind(&b)
+            .execute(&pool)
+            .await
+            .unwrap();
+            test_sql!("UPDATE _datalib_meta SET value = '1' WHERE key = 'schema_version'")
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+            dr::commit_run(&pool, "rung 1's rows").await.unwrap();
+            pool.close().await;
+        }
+
+        let db = RawDb::open(&path)
+            .await
+            .expect("the second rung carries it");
+        let rows: Vec<(String, String, String, Option<String>)> = test_sql!(
+            "SELECT id, server, rel_path, blake3 FROM beeper_media_files ORDER BY rel_path"
+        )
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        db.close().await;
+        let as_copied = |rel: &str, hash: &str| {
+            let r = MediaFileRow::new(rel, hash);
+            (r.id, r.server, r.rel_path, r.blake3)
+        };
+        assert_eq!(
+            rows,
+            [
+                as_copied("beeper.com/Enterprise", &a),
+                as_copied("localhostsignal", &b)
+            ]
+        );
+        assert_eq!(rows[0].0, "beeper.com#beeper.com/Enterprise");
+    }
 }

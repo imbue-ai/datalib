@@ -860,6 +860,13 @@
    ]
   },
   {
+   "id": "1FolderLogs42000",
+   "name": "Stardate 42000s",
+   "parents": [
+    "1FolderCaptainsLogs"
+   ]
+  },
+  {
    "id": "1FolderReadyRoom",
    "name": "Ready room",
    "parents": [

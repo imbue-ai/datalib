@@ -11,6 +11,7 @@ rust_binary(
     name = "render_hostile_samples",
     srcs = [
         "src/edges.rs",
+        "src/kinds.rs",
         "src/main.rs",
     ],
     compile_data = ["//datalib/backend/etl/text_edges:cases.toml"],

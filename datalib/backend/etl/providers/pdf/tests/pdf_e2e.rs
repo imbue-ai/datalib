@@ -167,11 +167,11 @@ async fn scan_dedups_by_content_and_records_scanned_docs() -> Result<()> {
     let h = Harness::new();
     let s = h.scan().await?;
 
-    // 8 .pdf files in the tree; readme.txt must not be among them.
-    assert_eq!(s.pdfs_seen, 8, "walker should find exactly the .pdf files");
+    // 9 .pdf files in the tree; readme.txt must not be among them.
+    assert_eq!(s.pdfs_seen, 9, "walker should find exactly the .pdf files");
 
-    // captains_log.pdf and archive/captains_log_copy.pdf are byte-identical,
-    // so the 8 paths collapse to 7 distinct contents — minus the corrupt
+    // captains_log.pdf and its two copies under archive/ are byte-identical,
+    // so the 9 paths collapse to 7 distinct contents — minus the corrupt
     // one, which fails to identify. 6 real documents, 4 of them
     // convertible (neither scanned blueprint is; the mixed hull survey
     // is, for its one text page).
@@ -200,7 +200,7 @@ async fn scan_dedups_by_content_and_records_scanned_docs() -> Result<()> {
     .fetch_one(db.pool())
     .await?
     .get("c");
-    assert_eq!(dupes, 2, "both copies should resolve to the same document");
+    assert_eq!(dupes, 3, "every copy should resolve to the same document");
 
     // The image-only pages are recorded, not silently dropped. Three
     // documents carry one: the blueprint, its retitled twin, and the
@@ -909,6 +909,38 @@ async fn a_document_no_path_names_goes() -> Result<()> {
         "archive/ still holds a copy of the log"
     );
     assert_eq!(after.len(), before.len() - 1);
+    Ok(())
+}
+
+/// The source's folders are the ones a PDF is in, at any depth: one that
+/// holds only PDFs that never render is one, one that holds no PDF or
+/// nothing at all is not, and one emptied of its PDFs goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_is_one_a_pdf_is_in() -> Result<()> {
+    let h = Harness::on_a_copy();
+    std::fs::create_dir_all(h.root.join("holodeck/programs/empty"))?;
+    std::fs::create_dir_all(h.root.join("sickbay"))?;
+    std::fs::write(h.root.join("sickbay/notes.txt"), b"not a PDF")?;
+    h.scan().await?;
+    let folders = || async {
+        let db = h.db().await;
+        let folders = db.folders().await;
+        db.close().await;
+        folders
+    };
+    assert_eq!(
+        folders().await?,
+        [
+            "archive",
+            "archive/2364",
+            "archive/2364/stardate_41153",
+            "engineering",
+            "holodeck",
+        ]
+    );
+    std::fs::remove_dir_all(h.root.join("engineering"))?;
+    h.scan().await?;
+    assert!(!folders().await?.contains(&"engineering".to_string()));
     Ok(())
 }
 

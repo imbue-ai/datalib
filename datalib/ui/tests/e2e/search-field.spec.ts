@@ -262,13 +262,15 @@ test("what was typed before the keys arrived gets its menu when they do", async 
     await keysMayLand;
     await route.continue();
   });
+  // The menu asks on a timer after a keystroke, and finding no keys shows
+  // nothing to wait for. So the page's clock is driven past that timer:
+  // the menu has asked before the keys land, however slow the machine.
+  await page.clock.install();
   await page.goto(GRID);
   await typeInto(field(page), "from:gemin");
   await expect(field(page)).toHaveAttribute("data-query", "from:gemin");
-  // Long enough for the menu to have asked and found no keys, which shows
-  // on nothing to wait for. Too short only means this test proves less: it
-  // cannot go red on a slow machine, since the keys are then there first.
-  await page.waitForTimeout(500);
+  await page.clock.runFor(1000);
+  await expect(menu(page)).toBeHidden();
   letKeysLand();
   await expect(menu(page).getByText("Gemini", { exact: true })).toBeVisible();
 });

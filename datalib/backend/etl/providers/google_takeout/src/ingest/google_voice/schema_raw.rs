@@ -2,7 +2,6 @@
 
 use datalib_etl::doltlite_raw::{WirePayload, WirePayloadRow};
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 fn voice_ns() -> Uuid {
@@ -15,17 +14,10 @@ pub fn ns_id(recipe: &str) -> String {
         .to_string()
 }
 
-pub fn sha8(s: &str) -> String {
-    let digest = Sha256::digest(s.as_bytes());
-    hex8(&digest)
-}
-
-fn hex8(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(8);
-    for b in bytes.iter().take(4) {
-        out.push_str(&format!("{b:02x}"));
-    }
-    out
+/// The first 8 hex characters of the blake3 of `s`: what tells apart two
+/// records a recipe's other parts leave alike.
+pub fn hash8(s: &str) -> String {
+    blake3::hash(s.as_bytes()).to_hex()[..8].to_string()
 }
 
 /// `voice_messages` — one row per text message OR call/voicemail event.
@@ -105,9 +97,7 @@ mod tests {
     }
 
     #[test]
-    fn sha8_is_8_hex() {
-        let h = sha8("hello");
-        assert_eq!(h.len(), 8);
-        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+    fn hash8_is_the_first_8_hex_of_blake3() {
+        assert_eq!(hash8(""), "af1349b9");
     }
 }

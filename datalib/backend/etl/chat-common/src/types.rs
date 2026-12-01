@@ -18,8 +18,9 @@ pub enum ItemKind {
 /// allowed (albums, multi-file messages).
 #[derive(Debug, Clone, Serialize)]
 pub struct NormalizedAttachment {
-    /// Where the markdown link / `<img src=…>` points: the bytes'
-    /// address in their source's blob store
+    /// Where the markdown link / `<img src=…>` points. The renderer sets
+    /// it: an attachment with a [`key`](Self::key) gets its key address,
+    /// and one without gets its bytes' address from the bundle
     /// (`/data/<group>/<function>/blob/<hash>`, or `…/part/<hash>` for a
     /// part of a stored email).
     pub href: Option<String>,
@@ -36,12 +37,33 @@ pub struct NormalizedAttachment {
     /// `source_url`). Surfaced when `href` is missing so a reader
     /// can still trace where the bytes were supposed to come from.
     pub source_url: Option<String>,
-    /// Upstream ref_id of the attachment bytes — the same key the
-    /// provider hands to its per-chat [`BlobBundle`] in `parse`. When
-    /// chat-common's renderer resolves it in the render unit's bundle it sets
-    /// `href` from there. Unknown ref_ids fall through to the
-    /// "(not yet fetched)" placeholder.
+    /// The id the provider hands its per-chat `BlobBundle` for this
+    /// attachment's bytes. The bundle says whether the blob store lost
+    /// them, and, for an attachment with no `key`, where they are.
     pub ref_id: Option<String>,
+    /// The CAS edge the download keeps for this file. The document names
+    /// the file by it, held or not, so the page stays the same when the
+    /// bytes land.
+    pub key: Option<FileKey>,
+}
+
+/// A file's key: the edge table the download records it in, and the
+/// value of that table's ref column, the source's own id for the file.
+/// Written as `datalib_blob_store::ref_address`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileKey {
+    pub edge: &'static str,
+    pub file: String,
+}
+
+impl FileKey {
+    /// `file`'s key in `E`'s edge table.
+    pub fn of<E: datalib_etl::blob_cas::CasEdgeRow>(file: impl Into<String>) -> Self {
+        Self {
+            edge: E::TABLE,
+            file: file.into(),
+        }
+    }
 }
 
 impl NormalizedAttachment {
@@ -220,7 +242,7 @@ pub struct NormalizedChatItem {
     /// `RenderProfile::message_kind`. `None` → use `message_kind` — the
     /// default for anything that doesn't set it. Grid-only; doesn't change
     /// the markdown layout.
-    pub kind_label: Option<String>,
+    pub kind_label: Option<datalib_schema::kinds::Kind>,
     /// What this item is upstream, for the message-level grid_row's
     /// backpointer columns. Every provider sets it; a `None` row cannot
     /// be taken back upstream and fails the fixture's round-trip check.
@@ -380,13 +402,16 @@ pub struct NormalizedChat {
     pub chat_uuid: String,
     /// The containers above the chat, top first: a Slack thread's
     /// workspace and channel. Each document of the chat carries them, with
-    /// its own `markdown_uuid`; their places in the tree are filled from
-    /// this order. Empty for a chat with nothing above it.
+    /// the document as its `owner_uuid`, but one that owns itself
+    /// (`DataNodeRow::owns_itself`), which the source emits on its own
+    /// and which only says where the chat sits. Their places in the tree are
+    /// filled from this order. Empty for a chat with nothing above it.
     pub containers: Vec<datalib_schema::data_nodes::DataNodeRow>,
     /// What the chat is filed under besides its containers: an email
     /// thread's labels. Each is a path of containers, top first (a nested
     /// label's parents, then the label); the chat is filed under the last.
-    /// Paths may share their top: one container, carried once.
+    /// Paths may share their top: one container, carried once, or not at
+    /// all when it owns itself, as above.
     pub filed_under: Vec<Vec<datalib_schema::data_nodes::DataNodeRow>>,
     /// Human-readable label that goes into the chat-level grid_row's
     /// `conversation_name` (and the page title when `title` is unset).

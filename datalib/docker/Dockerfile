@@ -29,7 +29,9 @@
 # roots them at /).
 #
 # plus `demo/` (the TNG library's archive, its config and the curated
-# stores, which datalib/docker/stage_demo.sh copies in).
+# stores, which datalib/docker/stage_demo.sh copies in), and
+# `gemma-NOTICE`, third-party/embedding_models/NOTICE, which goes beside
+# the embedding model.
 # `scripts/build_docker.sh` stages all of it locally; the docker-image job
 # in `release.yml` stages its architecture's assets and the library from
 # that run's artifacts.
@@ -220,6 +222,12 @@ USER datalib
 # rebuilt image with the same pins lands the same bytes, and search by
 # meaning works with nothing fetched.
 RUN datalib-step pull-models && ls -lh /root/.cache/qmd/models
+
+# The model is Google's EmbeddingGemma, under the Gemma Terms of Use,
+# which require every copy passed on to come with this NOTICE file
+# (third-party/embedding_models/NOTICE; the tarball's `licenses/gemma/`
+# holds the same text).
+COPY --chmod=0644 gemma-NOTICE /root/.cache/qmd/models/NOTICE
 
 # Nothing is fetched at run time: what the image ships is all it runs.
 # Every first-use fetch datalib makes (the embedding model, the Node

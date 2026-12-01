@@ -30,7 +30,7 @@ pub struct EdgeRow {
     /// back to a destination.
     #[col(sql = "VARCHAR(96)")]
     pub edge_uuid: String,
-    /// FK into `markdowns.markdown_uuid` — the rendered document the
+    /// FK into `documents.markdown_uuid` — the rendered document the
     /// source anchor lives in. The Load step deletes-then-inserts edges
     /// keyed by this column when a markdown is re-rendered, so this
     /// column also drives cache invalidation.
@@ -43,7 +43,7 @@ pub struct EdgeRow {
     /// sub-section span the renderer wraps specifically for this edge).
     #[col(sql = "VARCHAR(96)")]
     pub src_anchor_uuid: Option<String>,
-    /// FK into `markdowns.markdown_uuid` — the rendered document the
+    /// FK into `documents.markdown_uuid` — the rendered document the
     /// destination anchor lives in. Cross-document edges have dst != src;
     /// same-document edges (allowed) have dst == src.
     #[col(sql = "VARCHAR(96)")]
@@ -66,10 +66,16 @@ pub struct EdgeRow {
     pub kind: i64,
 }
 
+/// The words beside `edges.kind`'s numbers, in the grid index alone: one
+/// row per [`EdgeKind`], written from the enum each time the index opens.
+pub const EDGE_KINDS_DDL: &str =
+    "CREATE TABLE IF NOT EXISTS edge_kinds (kind INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)";
+
 /// What an edge means. Stored as a number, since an index holds one per
 /// reply: each variant's number is fixed and never reused, and a number
 /// this build does not know parses to `None`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr, strum::VariantArray)]
+#[strum(serialize_all = "snake_case")]
 pub enum EdgeKind {
     /// A link a renderer drew between two places: an edition's chapter
     /// to its counterpart, a sentence to its translation.
@@ -82,6 +88,11 @@ pub enum EdgeKind {
 impl EdgeKind {
     pub fn as_i64(self) -> i64 {
         self as i64
+    }
+
+    /// The word for it, as the grid index's `edge_kinds` spells it.
+    pub fn name(self) -> &'static str {
+        self.into()
     }
 
     pub fn parse(n: i64) -> Option<Self> {

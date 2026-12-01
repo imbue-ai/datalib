@@ -305,6 +305,7 @@ fn render_loaded(
     };
     let projection = |_: &NormalizedChat| MEDIA_PROJECTION;
     let blobs = ChatBlobs::new(db.pool(), db.cas(), &projection);
+    let blob_step = datalib_etl::blob_cas::step_of_tree(source.raw_dir);
     for (profile, chats) in [
         (posts_profile(), &loaded.posts),
         (albums_profile(), &loaded.albums),
@@ -315,6 +316,7 @@ fn render_loaded(
         let mut renderer = ChatRenderer::new(
             &profile,
             source.name,
+            &blob_step,
             chats.iter().map(|c| c.render_units.len()).sum(),
             progress,
             &mut *on_doc,

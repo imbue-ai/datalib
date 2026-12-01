@@ -8,9 +8,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use datalib_contact_schema::{ContactKind, NormalizedContact, Photo};
+use datalib_etl_beeper::ingest::MediaFileRow;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedDoc, NormalizedReaction, OrphanReactions, UpstreamRef,
+    AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem, NormalizedDoc, NormalizedReaction, OrphanReactions, UpstreamRef,
 };
 use datalib_etl_chat_common::RenderProfile;
 use datalib_etl_chat_common::TextFormat;
@@ -101,9 +102,9 @@ pub fn profile_for(network: &str) -> RenderProfile {
         // that came through this provider, or `LIKE '%:Signal'` to grab
         // Signal regardless of which extractor delivered it.
         source_label: format!("Beeper:{label}"),
-        chat_kind: format!("{label} Chat"),
-        message_kind: format!("{label} Message"),
-        reaction_kind: format!("{label} Reaction"),
+        chat_kind: crate::kinds::chat(network),
+        message_kind: crate::kinds::message(network, "TEXT"),
+        reaction_kind: crate::kinds::reaction(network),
         chat_entity_kind: ids::KIND_ROOM,
         // Beeper is the one source whose upstream stamps are meaningful
         // below the second, and its `created_at` has always said so.
@@ -257,7 +258,7 @@ fn to_item(
             labels: Vec::new(),
             system_note: Some(hidden_summary(m)),
             source_url: None,
-            kind_label: Some(kind_for_message(&room.network, &m.event_type)),
+            kind_label: Some(crate::kinds::message(&room.network, &m.event_type)),
             source_ref: Some(UpstreamRef::new(ids::KIND_EVENT, m.native_event_id.clone())),
             is_aside: false,
             branch: Vec::new(),
@@ -288,7 +289,7 @@ fn to_item(
         labels: Vec::new(),
         system_note: None,
         source_url: None,
-        kind_label: Some(kind_for_message(&room.network, &m.event_type)),
+        kind_label: Some(crate::kinds::message(&room.network, &m.event_type)),
         source_ref: Some(UpstreamRef::new(ids::KIND_EVENT, m.native_event_id.clone())),
         is_aside: false,
         branch: Vec::new(),
@@ -332,6 +333,7 @@ fn to_attachment(m: &Event, b: &Blob) -> NormalizedAttachment {
         byte_len: b.byte_len,
         source_url: None,
         ref_id: b.blake3.clone(),
+        key: b.path.as_deref().map(FileKey::of::<MediaFileRow>),
     }
 }
 
@@ -370,23 +372,6 @@ fn hidden_summary(m: &Event) -> String {
     match m.text_content.as_deref().filter(|s| !s.is_empty()) {
         Some(t) => format!("{kind}: {t}"),
         None => kind,
-    }
-}
-
-pub fn kind_for_message(network: &str, ev_type: &str) -> String {
-    let label = network_label(network);
-    match ev_type {
-        "TEXT" | "NOTICE" => format!("{label} Message"),
-        "IMAGE" => format!("{label} Image"),
-        "VIDEO" => format!("{label} Video"),
-        "FILE" => format!("{label} File"),
-        "AUDIO" | "VOICE" => format!("{label} Audio"),
-        "MEMBERSHIP" => format!("{label} Membership"),
-        // Distinct `Hidden` kind so consumers can filter cheaply
-        // (downstream sees `kind = "Signal Hidden"` etc.). Same pattern
-        // as MEMBERSHIP — taxonomy parity matters for search facets.
-        "HIDDEN" => format!("{label} Hidden"),
-        other => format!("{label} {other}"),
     }
 }
 

@@ -1,7 +1,7 @@
 //! The download `DataProcessor` for the `gitlab` source, planned when
 //! `api` is present; the render one is in `gitlab_render`. The source
-//! owns its raw store (open/commit/checkpoint); the orchestrator only
-//! drives `run`.
+//! owns its raw store (open/commit/checkpoint); the step's ingest driver
+//! (`datalib_step/lib/src/ingest.rs`) only calls `run`.
 
 use std::path::PathBuf;
 use std::time::Duration;

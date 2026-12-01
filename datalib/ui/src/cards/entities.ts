@@ -6,11 +6,13 @@
 // uses.
 
 import type { ManageRow, StatusView } from "@/api";
+import { formatRelative } from "@/config/timeFormat";
 import { changed, subscribeLive, type RootEvent } from "@/live";
 import { pushToast } from "@/toasts";
 import { entityFromUri } from "./chipLinks";
 import { drawChip, type ChipLook } from "./contacts";
 import { logSource, sourceSource } from "./cardSources";
+import { countOf, statusTone } from "./dashboard";
 import { Resolver } from "./resolver";
 
 /** `datalib_http::manage::EntityView`, hand-kept: a group or a step as
@@ -48,35 +50,66 @@ export function movesEntities(e: RootEvent): boolean {
   return changed(e, "manage.rows") || e.kind === "config_changed";
 }
 
+/// How often, at most, a burst of `manage.rows` frames asks again. During
+/// a sync those frames come about once a second, and each answer of
+/// `/api/entities` reads every step's problems.
+export const REVALIDATE_EVERY_MS = 5000;
+
+/** `run` now, then at most once per `everyMs` however often it is called,
+ *  with one more call at the end of a window that was asked for, so the
+ *  last change is never dropped. */
+export function throttled(run: () => void, everyMs: number): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let owed = false;
+  const windowEnds = () => {
+    timer = null;
+    if (owed) {
+      owed = false;
+      run();
+      timer = setTimeout(windowEnds, everyMs);
+    }
+  };
+  return () => {
+    if (timer) {
+      owed = true;
+      return;
+    }
+    run();
+    timer = setTimeout(windowEnds, everyMs);
+  };
+}
+
 /// A status moves on its own while a sync runs, so the answers held are
-/// asked again on every frame that can have moved one. Subscribed on the
-/// first question, for the life of the page: the toolbar keeps the one
-/// live connection open regardless.
+/// asked again on the frames that can have moved one: a config change at
+/// once, the Manage rows moving at most every `REVALIDATE_EVERY_MS`.
+/// Subscribed on the first question, for the life of the page: the
+/// toolbar keeps the one live connection open regardless.
 let following = false;
 function followLive() {
   if (following) return;
   following = true;
+  const rowsMoved = throttled(() => entities.revalidate(), REVALIDATE_EVERY_MS);
   subscribeLive({
     root: (e) => {
-      if (movesEntities(e)) entities.revalidate();
+      if (!movesEntities(e)) return;
+      if (e.kind === "config_changed") entities.revalidate();
+      else rowsMoved();
     },
     resync: () => entities.revalidate(),
   });
 }
 
-/// The status words worth a mark on the chip itself; the rest are on hover.
-const LOUD = new Set(["running", "waiting", "queued", "failed", "blocked", "interrupted"]);
-
 /** Where a chip is drawn changes what it needs to say. `keepShown`
  *  keeps the producer's text where the context already names the rest —
  *  a step drawn under its group reads "Download", not "Work Slack ·
  *  Download" — and leaves the whole name to the hover. `quiet` drops the
- *  status dot where a status sits right beside the chip. */
+ *  status mark and the problem counts where both sit right beside the
+ *  chip. */
 export type EntityContext = { keepShown?: boolean; quiet?: boolean };
 
 /** How a group or step chip looks: the name the config gives it now (or,
  *  until the answer lands, the one the producer sent), the mark of its
- *  type or its phase, and a status worth noticing. */
+ *  type or its phase, then its status and its problem counts. */
 export function entityLook(
   uri: string,
   shown: string,
@@ -92,18 +125,21 @@ export function entityLook(
   // screen reader hears what the eye reads off the mark.
   const kind = entity?.kind === "step" ? "step" : "source";
   const what = view?.detail ? `${view.detail} ${kind}` : kind;
-  const look = {
+  const marked = quiet ? undefined : status;
+  const counts = quiet ? [] : problemCounts(view);
+  const said = [text, what, ...(status ? [status.label] : []), ...counts.map(countOf)];
+  const look: ChipLook = {
     text,
-    ariaLabel: status ? `${text}, ${what}, ${status.label}` : `${text}, ${what}`,
-    classes: [
-      "handle-chip",
-      "entity-chip",
-      ...(status && !quiet && LOUD.has(status.key) ? [`entity-${status.key}`] : []),
-    ],
+    ariaLabel: said.join(", "),
+    classes: ["handle-chip", "entity-chip", ...(marked ? [`entity-${marked.key}`] : [])],
     initial: null,
     icon: view?.icon ?? fallbackIcon,
     photo: null,
     title: "",
+    ...(marked
+      ? { status: { key: marked.key, label: marked.label, tone: statusTone(marked.key) } }
+      : {}),
+    ...(counts.length ? { counts: counts.map((c) => ({ kind: c.kind, text: c.text })) } : {}),
   };
   return { ...look, title: entityTitle(uri, { text: name }, view) };
 }
@@ -118,11 +154,19 @@ export function entityTitle(
   const lines = [`${look.text} (${id})`];
   if (view?.detail) lines.push(view.detail);
   if (view?.status) {
-    lines.push(
-      view.status.detail ? `${view.status.label}: ${view.status.detail}` : view.status.label,
-    );
+    const { label, detail, at } = view.status;
+    const since = at ? ` ${formatRelative(at, Date.now())}` : "";
+    lines.push(detail ? `${label}${since}: ${detail}` : `${label}${since}`);
   }
+  const counts = problemCounts(view);
+  if (counts.length) lines.push(`Problems: ${counts.map(countOf).join(", ")}`);
   return lines.join("\n");
+}
+
+/** The errors and warnings its row counts, less the muted ones: what the
+ *  Sources card draws as red and amber pills after the name. */
+function problemCounts(view: EntityView | undefined): ManageRow["problems"] {
+  return (view?.row?.problems ?? []).filter((c) => c.kind === "error" || c.kind === "warning");
 }
 
 /** A chip as copied text: its name and its URI, so a paste loses neither. */

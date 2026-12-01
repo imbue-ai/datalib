@@ -8,21 +8,27 @@ Slack Workspace "USS Enterprise NCC-1701-D"  00000000-0000-8061-863d-6a106f5441b
       Slack Message  0b7698fa-7fc0-89d7-af94-d89a1724367f
       Slack Reaction  0b7698fc-0660-8600-bd5c-0f3bd86e511a
       Slack Message  0b7698fc-0660-889a-8ed4-b5b9b5c39786
-  Slack DM "@Lt. Cmdr. Data"  00000000-0000-8474-ae81-1caa997aa888 [place]
-    Slack Thread "@Lt. Cmdr. Data"  00000000-0000-89a0-9bd6-7e928c9b2396 [read]
-      Slack Message  0b7698ff-1b70-8b07-b467-aa4ec3751924
-      Slack Reaction  0b7698ff-1b70-8f75-a07f-0a2448f23b31
   Slack Channel "#engineering"  00000000-0000-8560-a345-34ddcbee305d [place]
     Slack Thread "#engineering"  00000000-0000-84dc-9287-55606902e25c [read]
       Slack Message  0b7698f8-35d0-8d5d-ba67-8fae742572ae
     Slack Thread "#engineering"  00000000-0000-81d7-a9c9-0ee77752a4e6 [read]
       Slack Message  0b7698f8-f920-898c-8557-00e23e5954e1
-  Slack DM "@William T. Riker, Worf"  00000000-0000-882c-9e90-663d2972a8f2 [place]
-    Slack Thread "@William T. Riker, Worf"  00000000-0000-8d9c-9316-43944fcd9e60 [read]
-      Slack Message  0b7698ff-1f58-8154-ac8f-29f1f51d27f8
-      Slack Reaction  0b7698ff-1f58-8e45-9a6b-1cb756b8a2d4
-    Slack Thread "@William T. Riker, Worf"  00000000-0000-80d6-b5a5-2617d0679dab [read]
-      Slack Message  0b7698ff-2340-8846-8c6a-4796fd32ae08
+  Slack DMs "DMs"  00000000-0000-871b-8ecd-e61be4bcba78 [place]
+    Slack DM "@Lt. Cmdr. Data"  00000000-0000-8474-ae81-1caa997aa888 [place]
+      Slack Thread "@Lt. Cmdr. Data"  00000000-0000-89a0-9bd6-7e928c9b2396 [read]
+        Slack Message  0b7698ff-1b70-8b07-b467-aa4ec3751924
+        Slack Reaction  0b7698ff-1b70-8f75-a07f-0a2448f23b31
+    Slack DM "@William T. Riker, Worf"  00000000-0000-882c-9e90-663d2972a8f2 [place]
+      Slack Thread "@William T. Riker, Worf"  00000000-0000-8d9c-9316-43944fcd9e60 [read]
+        Slack Message  0b7698ff-1f58-8154-ac8f-29f1f51d27f8
+        Slack Reaction  0b7698ff-1f58-8e45-9a6b-1cb756b8a2d4
+      Slack Thread "@William T. Riker, Worf"  00000000-0000-80d6-b5a5-2617d0679dab [read]
+        Slack Message  0b7698ff-2340-8846-8c6a-4796fd32ae08
+    Slack DM "@William T. Riker"  00000000-0000-8fc7-bae2-ec74d61c9bb8 [place]
+      Slack Thread "@William T. Riker"  00000000-0000-8630-8d5e-f4aae259bc1c [read]
+        Slack Message  0b7698ff-13a0-808c-b7ce-cea9b1aeadd7
+      Slack Thread "@William T. Riker"  00000000-0000-8ac1-a181-7b8e737cbd85 [read]
+        Slack Message  0b7698ff-1788-803e-99f1-66c2a1e051e2
   Slack Channel "#bridge"  00000000-0000-8f60-ba32-16c7cfd5d914 [place]
     Slack Thread "#bridge"  00000000-0000-84d6-b1f0-0b22f0528e5c [read]
       Slack Message  0b7698f2-dea0-84c2-a732-f51e3d0eed12
@@ -41,8 +47,3 @@ Slack Workspace "USS Enterprise NCC-1701-D"  00000000-0000-8061-863d-6a106f5441b
       Slack Message  0b7698fd-8d00-84ad-8dc9-0a79dbe69904
     Slack Thread "#bridge"  00000000-0000-8119-8c96-61dfdcca24d4 [read]
       Slack Message  0b769903-a780-8b46-b987-b030e43d4ae0
-  Slack DM "@William T. Riker"  00000000-0000-8fc7-bae2-ec74d61c9bb8 [place]
-    Slack Thread "@William T. Riker"  00000000-0000-8630-8d5e-f4aae259bc1c [read]
-      Slack Message  0b7698ff-13a0-808c-b7ce-cea9b1aeadd7
-    Slack Thread "@William T. Riker"  00000000-0000-8ac1-a181-7b8e737cbd85 [read]
-      Slack Message  0b7698ff-1788-803e-99f1-66c2a1e051e2

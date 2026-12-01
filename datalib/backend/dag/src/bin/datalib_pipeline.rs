@@ -353,29 +353,13 @@ async fn main() -> Result<()> {
                 .map_err(|why| anyhow::anyhow!("{why}"))?
         }
     };
-    say_how_the_prepare_pass_went(&store).await?;
+    say_how_the_prepare_pass_went(&store, &graph, &data_root).await?;
 
     #[allow(clippy::disallowed_macros)]
     let code = match own {
         Own::Request(own) => {
             for s in report.iter().flat_map(|r| &r.steps) {
                 println!("{}", s.line());
-            }
-            // A dropped config entry is reported here as well as before
-            // the run, because the per-step report is the thing a person
-            // actually reads at the end — and an entry that was dropped
-            // has no row in it, so silence would read as "everything ran".
-            if dropped_entries > 0 {
-                println!(
-                    "\n{dropped_entries} config entr{} dropped and did not run; \
-                     see the diagnostics above, or run `datalib-pipeline check {}`",
-                    if dropped_entries == 1 {
-                        "y was"
-                    } else {
-                        "ies were"
-                    },
-                    config_path.display()
-                );
             }
             // Still open only when the loop was stopped under it: a
             // request nobody is waiting on must not be left for the next
@@ -389,7 +373,7 @@ async fn main() -> Result<()> {
                     Some(RequestOutcome::Stopped)
                 }
             };
-            exit_code(outcome, dropped_entries)
+            exit_code(outcome)
         }
         Own::Job(id) => {
             let error = match store.job(&id).await?.and_then(|j| j.closed) {
@@ -412,8 +396,26 @@ async fn main() -> Result<()> {
             }
         }
     };
+    // A dropped config entry is reported here as well as before the run,
+    // because the report above is the thing a person actually reads at
+    // the end, and an entry that was dropped has no row in it: silence
+    // would read as "everything ran", and a script checking the exit code
+    // would hear the same.
+    #[allow(clippy::disallowed_macros)]
+    if dropped_entries > 0 {
+        println!(
+            "\n{dropped_entries} config entr{} dropped and did not run; \
+             see the diagnostics above, or run `datalib-pipeline check {}`",
+            if dropped_entries == 1 {
+                "y was"
+            } else {
+                "ies were"
+            },
+            config_path.display()
+        );
+    }
     store.close().await;
-    std::process::exit(code);
+    std::process::exit(with_dropped(code, dropped_entries));
 }
 
 /// Who opens the jobs a `datalib-pipeline` verb writes.
@@ -487,25 +489,32 @@ async fn follow_or_lock(data_root: &Path, store: &Store, own: &Own) -> Result<Ta
     }
 }
 
-/// The steps the last prepare pass could not prepare, and those it found
-/// need to run again, one line each on stderr.
-async fn say_how_the_prepare_pass_went(store: &Store) -> Result<()> {
+/// The steps the last prepare pass could not prepare, one line each on
+/// stderr; and while the upgrade it began is not over and nothing re-runs
+/// what it marked, the command that finishes it.
+async fn say_how_the_prepare_pass_went(
+    store: &Store,
+    graph: &datalib_dag::Graph,
+    data_root: &Path,
+) -> Result<()> {
+    use datalib_dag::supervisor::{round::rerun_offer, serve::UPGRADE_REQUESTER, upgrade};
+    let Some(job) = store.latest_prepare_since("").await? else {
+        return Ok(());
+    };
     #[allow(clippy::disallowed_macros)]
-    {
-        if let Some(job) = store.latest_prepare_since("").await? {
-            for row in store.job_steps(&job.id).await? {
-                if let Some(error) = &row.error {
-                    eprintln!("datalib-pipeline: could not prepare {}: {error}", row.step);
-                }
-            }
+    for row in store.job_steps(&job.id).await? {
+        if let Some(error) = &row.error {
+            eprintln!("datalib-pipeline: could not prepare {}: {error}", row.step);
         }
-        for (step, rec) in store.load_state().await?.steps {
-            if rec.needs_rerun {
-                eprintln!(
-                    "datalib-pipeline: {step} needs to run again before it is up to date; sync it"
-                );
-            }
-        }
+    }
+    let open = store.open_requests().await?;
+    if job.closed.is_some() || open.iter().any(|r| r.opened_by == UPGRADE_REQUESTER) {
+        return Ok(());
+    }
+    let owed = rerun_offer(graph, &store.load_state().await?);
+    #[allow(clippy::disallowed_macros)]
+    if let Some(said) = upgrade::unfinished(data_root, &owed) {
+        eprintln!("datalib-pipeline: {said}");
     }
     Ok(())
 }
@@ -611,11 +620,20 @@ fn tree_bytes(dir: &Path) -> u64 {
         .sum()
 }
 
-fn exit_code(outcome: Option<RequestOutcome>, dropped_entries: usize) -> i32 {
+fn exit_code(outcome: Option<RequestOutcome>) -> i32 {
     match outcome {
-        Some(RequestOutcome::Done) if dropped_entries == 0 => 0,
+        Some(RequestOutcome::Done) => 0,
         Some(RequestOutcome::Stopped) => 130,
         _ => 2,
+    }
+}
+
+/// A verb that did everything else it was asked still exits 2 when a
+/// config entry was dropped: part of what the config names never ran.
+fn with_dropped(code: i32, dropped_entries: usize) -> i32 {
+    match (code, dropped_entries) {
+        (0, 1..) => 2,
+        _ => code,
     }
 }
 

@@ -1,7 +1,7 @@
 //! Doltlite-aware parse: the shared rows up front, then the threads a
 //! page at a time, their attachment bytes a batch at a time.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -28,7 +28,7 @@ use datalib_etl_slack::ingest::shapes::{
 };
 
 use super::{ts_to_iso, Channel, Message, User, Workspace};
-use datalib_sql::sql;
+use datalib_sql::{sql, Sql};
 
 /// SQL projection that maps a Slack `file_id` to its CAS blake3.
 /// Used by [`BlobBundle::load_many`] for a batch of threads.
@@ -38,6 +38,24 @@ const ATTACHMENTS_PROJECTION_SQL: &str = "
       FROM slack_attachments
      WHERE file_id IN ({placeholders}) AND blake3 IS NOT NULL
      GROUP BY file_id";
+
+/// Each channel, found by a seek past the one before it, with the team
+/// its first message names: a run walks one workspace, so every message of
+/// a channel names the same one.
+const CONVERSATIONS_SQL: Sql = sql!(
+    "slack_render.list_conversations",
+    "
+    WITH RECURSIVE c(id) AS (
+        SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel_ts
+        UNION ALL
+        SELECT (SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel_ts
+                 WHERE channel_id > c.id)
+          FROM c WHERE c.id IS NOT NULL)
+    SELECT (SELECT team_id FROM messages INDEXED BY messages_by_channel_ts
+             WHERE channel_id = c.id LIMIT 1),
+           id
+      FROM c WHERE id IS NOT NULL"
+);
 
 const THREAD_KEY: KeyColumn = KeyColumn {
     table: "messages",
@@ -112,6 +130,13 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// The team a message that names none is in: the login's.
+    pub fn team_id(&self) -> &str {
+        self.workspace
+            .as_ref()
+            .map_or("unknown", |w| w.team_id.as_str())
+    }
+
     /// What the grid's Account column shows: the login `auth.test`
     /// named, resolved through its own `users` row — email, else real
     /// name, else handle, else the bare user id. `None` when the store
@@ -143,6 +168,8 @@ pub struct ParsedSlack {
 pub struct SlackStore {
     reader: Reader,
     cas: Option<blob_cas::BlobCas>,
+    /// The step whose tree this store is in, which holds its files.
+    pub blob_step: String,
     pub shared: Shared,
     pub scan: ScanResult,
     /// Threads this run will look at: every one on a full walk, the
@@ -187,10 +214,30 @@ impl SlackStore {
         })
     }
 
+    /// Each `(team, channel)` a stored message is in, the team as a
+    /// thread's messages name it.
+    pub fn conversations(&self) -> Result<BTreeSet<(String, String)>> {
+        let rows: Vec<(String, String)> =
+            block_on(CONVERSATIONS_SQL.query_as().fetch_all(self.reader.pool()))
+                .context("list the channels messages are in")?;
+        let team_id = self.shared.team_id();
+        Ok(rows
+            .into_iter()
+            .map(|(team, channel)| {
+                let team = if team.is_empty() {
+                    team_id.to_string()
+                } else {
+                    team
+                };
+                (team, channel)
+            })
+            .collect())
+    }
+
     /// Messages, in thread order, grouped into their threads.
     fn group(&self, messages: Vec<LoadedMessageWithThread>) -> Vec<SlackThreadRenderUnit> {
         let workspace = self.shared.workspace.as_ref();
-        let team_id = workspace.map_or("unknown", |w| w.team_id.as_str());
+        let team_id = self.shared.team_id();
         let mut by_thread: BTreeMap<String, (Vec<Message>, Inputs)> = BTreeMap::new();
         for m in messages {
             let (msgs, inputs) = by_thread.entry(m.thread_root_uuid.clone()).or_default();
@@ -312,6 +359,7 @@ async fn open_async(
     Ok(Some(SlackStore {
         reader,
         cas,
+        blob_step: blob_cas::step_of_store(db_path),
         shared: Shared {
             workspace,
             users,

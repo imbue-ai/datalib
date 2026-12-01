@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `claude` source. Schema-only
-//! (serde + anyhow), so the orchestrator and `http` can name
+//! (serde + anyhow), so `datalib-step` can name
 //! `ClaudeConfig` without linking the provider.
 
 pub use datalib_source_common::WhenDeletedUpstream;

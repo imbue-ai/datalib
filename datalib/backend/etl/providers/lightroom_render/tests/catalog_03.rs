@@ -268,30 +268,32 @@ async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
     assert!(hesse.problems.is_empty());
 }
 
-/// Every folder a photo sits in is keyed by the catalog's id for it, which
-/// a rename keeps. Catalog 03 keeps its photos in their root folders, so
-/// this checks the roots; a level below one is read in `read.rs`'s tests.
+/// Every folder the catalog lists is keyed by the catalog's id for it,
+/// which a rename keeps, and every photo sits in one of them. Catalog 03
+/// keeps its photos in their root folders, so this checks the roots; a
+/// level below one is read in `tree.rs`'s tests.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_folder_is_keyed_by_its_catalog_id() {
     let catalog = load().await;
-    let mut levels = 0;
-    for image in catalog.images.values() {
-        let folders: Vec<_> = tree::of("lr", image, None)
-            .data_nodes
-            .into_iter()
-            .filter(|n| n.kind == "Lightroom folder")
-            .collect();
-        assert!(!folders.is_empty(), "{} sits in no folder", image.base_name);
-        for f in folders {
-            let table = f.upstream_entity_kind.as_deref();
-            assert!(
-                matches!(table, Some(tree::ROOT_FOLDER_TABLE | tree::FOLDER_TABLE)),
-                "{:?} in {:?} is keyed by its path",
-                f.name,
-                image.folder
-            );
-            levels += 1;
-        }
+    let folders: Vec<_> = tree::containers("lr", &catalog.containers, None)
+        .into_iter()
+        .filter(|n| n.kind == "Lightroom folder")
+        .collect();
+    assert!(!folders.is_empty(), "the catalog lists folders");
+    for f in &folders {
+        let table = f.upstream_entity_kind.as_deref();
+        assert!(
+            matches!(table, Some(tree::ROOT_FOLDER_TABLE | tree::FOLDER_TABLE)),
+            "{:?} is keyed by its path",
+            f.name,
+        );
     }
-    assert_eq!(levels, catalog.images.len(), "each photo sits in its root");
+    for image in catalog.images.values() {
+        let at = tree::of("lr", image, None).photo.parent_uuid;
+        assert!(
+            folders.iter().any(|f| Some(&f.uuid) == at.as_ref()),
+            "{} sits in no listed folder",
+            image.base_name
+        );
+    }
 }

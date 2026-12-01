@@ -214,7 +214,7 @@ async fn first_ingest_lands_every_table_and_row() -> Result<()> {
     }
     assert_eq!(
         stats.rows,
-        4 + 4 + 2 + 2 + 6 + 5 + 5 + 5 + 4 + 2 + 2 + 4 + 11 + 5 + 10 + 2 + 1 + 1 + 4 + 2 + 1,
+        4 + 4 + 2 + 2 + 6 + 6 + 5 + 5 + 4 + 3 + 2 + 4 + 12 + 5 + 10 + 2 + 1 + 1 + 4 + 2 + 1,
         "total rows mirrored"
     );
     pool.close().await;
@@ -903,7 +903,7 @@ async fn source_dropping_a_column_is_mirrored() -> Result<()> {
     assert!(cols.contains(&"pathFromRoot".to_string()));
     assert_eq!(
         scalar_i64(&pool, "SELECT COUNT(*) FROM AgLibraryFolder").await,
-        2,
+        3,
         "the rows are re-copied under the new shape"
     );
     pool.close().await;

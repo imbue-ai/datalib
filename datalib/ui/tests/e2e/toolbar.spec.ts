@@ -114,7 +114,7 @@ test.describe("toolbar", () => {
 
   // A source's sync dashboard is one tab, however it is opened again: from
   // the Dashboard a second time, or from a step's chip in the Sources
-  // table, which shows that step's section of the tab already open.
+  // table (under Manage), which shows that step's section of the tab already open.
   test("a source's sync dashboard opens once, and a step's chip goes to its section", async ({
     page,
   }) => {
@@ -137,8 +137,9 @@ test.describe("toolbar", () => {
     await expect(dash).toBeVisible();
     await expect(tabLabels(page)).toHaveCount(tabs);
 
+    // Manage, pinned, shows the Sources table.
     await tabLabels(page)
-      .filter({ hasText: /^Sources$/ })
+      .filter({ hasText: /^Manage$/ })
       .click();
     await expandGroup(page, group);
     const stepChip = page
@@ -168,7 +169,7 @@ test.describe("toolbar", () => {
       timeout: SEARCH_TIMEOUT,
     });
     await expect(shownTabName(page)).toHaveText("Search: warp");
-    await expect(tabLabels(page)).toHaveCount(5);
+    await expect(tabLabels(page)).toHaveCount(PINNED.length + 1);
     await expect(searchBox(page)).toHaveAttribute("data-query", "warp");
 
     // On one, what is typed waits for Enter, and then changes that tab.
@@ -186,7 +187,7 @@ test.describe("toolbar", () => {
     await expect(warp.locator(".grid-wrap")).toHaveAttribute("data-shown-query", "warp core", {
       timeout: SEARCH_TIMEOUT,
     });
-    await expect(tabLabels(page), "changing a search adds no tab").toHaveCount(5);
+    await expect(tabLabels(page), "changing a search adds no tab").toHaveCount(PINNED.length + 1);
 
     // ⌘Enter keeps it and opens another.
     await typeInto(searchBox(page), "tea");
@@ -194,12 +195,12 @@ test.describe("toolbar", () => {
     const tea = cardOf(page, 'searchView({"q":"tea"})');
     await expect(tea).toBeVisible();
     await expect(shownTabName(page)).toHaveText("Search: tea");
-    await expect(tabLabels(page)).toHaveCount(6);
+    await expect(tabLabels(page)).toHaveCount(PINNED.length + 2);
 
     // The box is the box of the tab on screen, and empty on any other.
     await tabLabels(page).first().click();
     await expect(searchBox(page)).toHaveAttribute("data-query", "");
-    await tabLabels(page).nth(4).click();
+    await tabLabels(page).nth(PINNED.length).click();
     await expect(searchBox(page)).toHaveAttribute("data-query", "warp core");
     // A search from elsewhere left the pinned Search tab as it was.
     await tabLabels(page).nth(1).click();
@@ -267,7 +268,7 @@ test.describe("toolbar", () => {
     await expect(cardOf(page, "logView()")).toHaveCount(1);
 
     await page.getByRole("button", { name: "Logs" }).click();
-    await expect(tabLabels(page)).toHaveCount(5);
+    await expect(tabLabels(page)).toHaveCount(PINNED.length + 1);
     await expect(cardOf(page, "logView()")).toHaveCount(1);
   });
 

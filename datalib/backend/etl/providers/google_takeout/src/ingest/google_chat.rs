@@ -316,36 +316,28 @@ fn attached_export_names(msg: &Value) -> impl Iterator<Item = &str> {
         .filter(move |name| seen.insert(*name))
 }
 
-/// Google truncates long on-disk names while keeping the full name in the
-/// JSON, so the name is resolved by prefix rather than joined (issue #64).
 fn attach(acc: &mut CasEdgeAccumulator, group_dir: &Path, owning: &str, export_name: &str) {
-    let resolved = match attachment_path::resolve(group_dir, export_name) {
-        attachment_path::Resolved::Exact(p) | attachment_path::Resolved::Truncated(p) => p,
+    let shown = super::shape::shape_name(export_name);
+    let resolved = match attachment_path::resolve(group_dir, export_name, "json") {
+        attachment_path::Resolved::Found(p) => p,
         attachment_path::Resolved::Missing => {
-            acc.add_skipped(
-                owning,
-                export_name,
-                Reason::NotFound,
-                format!(
-                    "{} is not in the export",
-                    super::shape::shape_name(export_name)
-                ),
-            );
+            let detail = format!("{shown} is not in the export");
+            acc.add_skipped(owning, export_name, Reason::NotFound, detail);
+            return;
+        }
+        attachment_path::Resolved::Ambiguous(n) => {
+            let detail = format!("{shown} could be any of {n} files in the export");
+            acc.add_skipped(owning, export_name, Reason::NotFound, detail);
             return;
         }
     };
     match std::fs::read(&resolved) {
         Ok(bytes) => {
-            // Truncation keeps the extension, so the resolved name says
-            // what the bytes are.
+            // The file on disk has the extension, where the name may not.
             let ct = guess_content_type(&resolved);
             acc.add_fetched(owning, export_name, bytes, ct);
         }
-        Err(e) => acc.add_failed(
-            owning,
-            export_name,
-            format!("read {}: {e}", super::shape::shape_name(export_name)),
-        ),
+        Err(e) => acc.add_failed(owning, export_name, format!("read {shown}: {e}")),
     }
 }
 

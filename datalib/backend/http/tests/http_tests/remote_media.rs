@@ -10,8 +10,8 @@ use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
 use axum::Router;
 use datalib_core::app_store::AppStore;
-use datalib_http::remote_media::{fetch, Refusal, RemotePolicy};
 use datalib_http::{router, ApiToken, AppState};
+use datalib_remote_fetch::{fetch, Refusal, RemotePolicy, MAX_BYTES};
 use futures::StreamExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -76,7 +76,9 @@ const LOCAL: RemotePolicy = RemotePolicy {
 #[tokio::test]
 async fn an_image_comes_back_as_its_bytes_and_bare_media_type() {
     let (base, _) = stand_in_remote().await;
-    let got = fetch(&format!("{base}/pic.png"), &LOCAL).await.unwrap();
+    let got = fetch(&format!("{base}/pic.png"), &LOCAL, MAX_BYTES)
+        .await
+        .unwrap();
     assert_eq!(got.content_type, "image/png");
     assert_eq!(got.body, PNG);
 }
@@ -84,10 +86,15 @@ async fn an_image_comes_back_as_its_bytes_and_bare_media_type() {
 #[tokio::test]
 async fn a_redirect_is_followed_and_a_loop_is_not() {
     let (base, _) = stand_in_remote().await;
-    let got = fetch(&format!("{base}/moved"), &LOCAL).await.unwrap();
+    let got = fetch(&format!("{base}/moved"), &LOCAL, MAX_BYTES)
+        .await
+        .unwrap();
     assert_eq!(got.content_type, "image/png");
     assert_eq!(
-        fetch(&format!("{base}/loop"), &LOCAL).await.err().unwrap(),
+        fetch(&format!("{base}/loop"), &LOCAL, MAX_BYTES)
+            .await
+            .err()
+            .unwrap(),
         Refusal::TooManyRedirects
     );
 }
@@ -96,21 +103,21 @@ async fn a_redirect_is_followed_and_a_loop_is_not() {
 async fn anything_but_media_is_refused() {
     let (base, _) = stand_in_remote().await;
     assert_eq!(
-        fetch(&format!("{base}/page.html"), &LOCAL)
+        fetch(&format!("{base}/page.html"), &LOCAL, MAX_BYTES)
             .await
             .err()
             .unwrap(),
         Refusal::NotMedia("text/html".into())
     );
     assert_eq!(
-        fetch(&format!("{base}/missing.png"), &LOCAL)
+        fetch(&format!("{base}/missing.png"), &LOCAL, MAX_BYTES)
             .await
             .err()
             .unwrap(),
         Refusal::UpstreamStatus(404)
     );
     assert_eq!(
-        fetch(&format!("{base}/huge.png"), &LOCAL)
+        fetch(&format!("{base}/huge.png"), &LOCAL, MAX_BYTES)
             .await
             .err()
             .unwrap(),
@@ -124,7 +131,9 @@ async fn anything_but_media_is_refused() {
 #[tokio::test]
 async fn an_svg_is_served_sandboxed() {
     let (base, _) = stand_in_remote().await;
-    let got = fetch(&format!("{base}/logo.svg"), &LOCAL).await.unwrap();
+    let got = fetch(&format!("{base}/logo.svg"), &LOCAL, MAX_BYTES)
+        .await
+        .unwrap();
     let resp = datalib_http::remote_media::response(&got.content_type, got.body);
     assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/svg+xml");
     assert!(resp.headers()[header::CONTENT_SECURITY_POLICY]
@@ -457,6 +466,42 @@ async fn allows_are_posted_listed_and_deleted() {
     assert_eq!(rows[0]["scope"], "source");
 }
 
+/// A `record` allow is what a source's ingest step reads as a file to
+/// fetch despite its size limit: posted here, it reaches that step's
+/// reader and no other source's. A key that names no source and file is
+/// refused.
+#[tokio::test]
+async fn a_record_allow_reaches_its_sources_ingest() {
+    let (root, app) = app().await;
+    let (status, _, body) = call(
+        &app,
+        post_json(
+            "/api/remote_media/allow",
+            r#"{"scope":"record","key":"slack-enterprise/F_DELTA_SHIELD"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    for bad in ["F_DELTA_SHIELD", "slack-enterprise/", "/F_DELTA_SHIELD"] {
+        let body = format!(r#"{{"scope":"record","key":"{bad}"}}"#);
+        let (status, _, _) = call(&app, post_json("/api/remote_media/allow", &body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    let rows = datalib_core::asked_for::allow_rows(&root).await.unwrap();
+    let asked = |source: &str| app_schema::remote_media::files_asked_for(&rows, source);
+    assert_eq!(
+        asked("slack-enterprise"),
+        std::collections::HashSet::from(["F_DELTA_SHIELD".to_string()])
+    );
+    assert!(asked("discord-holodeck").is_empty());
+}
+
 fn get_req(path: &str) -> Request<Body> {
     Request::get(path).body(Body::empty()).unwrap()
 }
@@ -493,6 +538,7 @@ async fn app() -> (PathBuf, axum::Router) {
         )),
         api_token: ApiToken::from_value(TOKEN, root.as_path()),
         frame_ancestors: Default::default(),
+        allowed_hosts: Default::default(),
     };
     ((*root).clone(), router(state))
 }

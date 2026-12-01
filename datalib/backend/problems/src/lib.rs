@@ -188,10 +188,12 @@ pub const BY_SCOPE_INDEX_DDL: &str =
 /// render store it could not read. Every other row in the index is a copy.
 pub const INDEX_OWN_SCOPE_KEY: &str = "render_store";
 
-/// The `problems` table's shape: the top of the framework's shared ladder
-/// (`datalib_etl::doltlite_raw::SHARED_LADDER`), which every store holding
-/// the table records as its `shared_schema_version`. A reader of a store's
-/// problems reads them only from a store at this version.
+/// The `problems` table's shape: the rung of the framework's shared ladder
+/// (`datalib_etl::doltlite_raw::SHARED_LADDER`) that gave it this build's
+/// shape. Every store holding the table records how far up that ladder it
+/// is as its `shared_schema_version`, and a reader of a store's problems
+/// reads them only from a store at this rung or above. A later rung that
+/// changes `problems` moves this to its own number.
 pub const SHAPE_VERSION: u32 = 1;
 
 /// Which step's Manage count a row in the grid index is in: each step
@@ -439,7 +441,7 @@ pub struct ProblemRow {
     #[col(sql = "VARCHAR(36)", search = "problem", alias = "problem_uuid")]
     pub problem_uuid: String,
     /// The id of the source that produced this, matching
-    /// `markdowns.source_id`.
+    /// `documents.source_id`.
     #[col(sql = "VARCHAR(64)", search = "source", alias = "source_id")]
     pub source_id: String,
     #[col(sql = "VARCHAR(16)", enum, search)]

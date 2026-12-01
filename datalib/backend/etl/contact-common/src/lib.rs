@@ -2,6 +2,7 @@
 //! a document: its markdown page and grid row, for every source about
 //! people (vCards, LinkedIn connections, Facebook friends).
 
+pub mod kinds;
 pub mod render;
 pub mod samples;
 pub mod types;
