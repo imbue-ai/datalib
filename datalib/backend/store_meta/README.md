@@ -9,8 +9,10 @@ it reads a row.
 reads around a table, a column or an index an older build left out.
 Before anything reads, the launch's prepare pass brings each store to
 this build's shape, or marks its step as needing a rerun, which the
-loop then runs while the app shows an upgrade screen. AGENTS.md §"No
-fallbacks, no workarounds: one way to do it" is the rule this serves.
+loop then runs while the app's pill says the upgrade is on. AGENTS.md
+§"No fallbacks, no workarounds: one way to do it" is the rule this
+serves, and §"While an upgrade runs, the app may show less" is what it
+costs.
 
 ## What a store records
 
