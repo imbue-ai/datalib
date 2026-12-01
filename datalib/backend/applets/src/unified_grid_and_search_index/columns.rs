@@ -15,7 +15,6 @@ use datalib_columns::{
 use datalib_handle::{Handle, HandleKind};
 use datalib_query::table::{Column, FreeText, SearchTable};
 use datalib_schema::grid_rows::{GridRow, GridRowColumn};
-use datalib_unified_grid_and_search_index::db::datalib_source_id;
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::search::{SearchRow, SubjectPerson};
 use datalib_unified_grid_and_search_index::terms_keys::TERMS_KEYS;
@@ -143,7 +142,7 @@ pub fn rows_spec() -> RowsSpec {
     RowsSpec {
         row_key: G::Uuid.as_str(),
         document: DocumentLink {
-            fields: &["markdown_uuid", "uuid"],
+            fields: &["document_uuid", "uuid"],
             anchor: "uuid",
             link: Some("link"),
         },
@@ -311,8 +310,7 @@ fn declared() -> Vec<ColumnSpec> {
         ColumnSpec::new("source_ref", "Source", ColumnType::Identity).describe(
             "The configured source this row came from, led by the mark of the service it \
              mirrors — its id is its directory under the data root; the cell shows the name \
-             config.toml gives it. Datalib's own rows, like a source's storage report, say \
-             Datalib rather than the source they describe.",
+             config.toml gives it.",
         ),
         // Second, so what a row says is on screen at any width.
         ColumnSpec::new("snippet", "Contents", ColumnType::Text),
@@ -382,8 +380,8 @@ fn declared() -> Vec<ColumnSpec> {
         ColumnSpec::new("byte_size", "Size", ColumnType::Bytes).hidden(),
         ColumnSpec::new("item_count", "Items", ColumnType::Count)
             .describe(
-                "What is being counted depends on the row's Type: rows for a Table, files \
-                 for a Source Size, pages for a PDF.",
+                "What is being counted depends on the row's Type: messages for a chat, \
+                 pages for a PDF.",
             )
             .hidden(),
         // Set only on a diff group's rows; a real source's rows carry
@@ -407,9 +405,9 @@ pub const UNTITLED_DOCUMENT: &str = "Untitled document";
 /// A document as its chip: its title, led by the mark of the source it
 /// came from, named by its `datalib:doc` URI so the viewer draws, opens
 /// and copies it as a document (docs/dev/chips.md §"A document").
-pub fn document_identity(markdown_uuid: &str, title: Option<&str>, source: &Identity) -> Identity {
+pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Identity) -> Identity {
     Identity {
-        id: markdown_uuid.to_string(),
+        id: document_uuid.to_string(),
         label: title
             .map(str::trim)
             .filter(|t| !t.is_empty())
@@ -417,7 +415,7 @@ pub fn document_identity(markdown_uuid: &str, title: Option<&str>, source: &Iden
             .to_string(),
         icon: source.icon.clone(),
         detail: Some(source.label.clone()),
-        entity: Some(datalib_uri::Name::doc(markdown_uuid, None).write()),
+        entity: Some(datalib_uri::Name::doc(document_uuid, None).write()),
     }
 }
 
@@ -552,6 +550,17 @@ impl Sources {
             .filter(move |id| id.split('/').next() == Some(group))
     }
 
+    /// Whether `id` is a source, as `source_ids` counts one.
+    pub fn is_source(&self, id: &str) -> bool {
+        self.source_ids().any(|s| s == id)
+    }
+
+    /// The source whose data node under *Data* is `uuid`.
+    pub fn source_of_data(&self, uuid: &str) -> Option<&str> {
+        self.source_ids()
+            .find(|id| datalib_uri::library::source_data_uuid(id) == uuid)
+    }
+
     /// Whether the config has a `[[groups]]` entry `id`.
     pub fn has_group(&self, id: &str) -> bool {
         self.order.iter().any(|g| g == id)
@@ -585,7 +594,7 @@ impl Sources {
             row.contact_page.as_deref(),
         );
         row.document_ref = row
-            .markdown_uuid
+            .document_uuid
             .as_deref()
             .map(|doc| document_identity(doc, row.document_title.as_deref(), &source));
         row.subject_ref = subject_identities(
@@ -602,19 +611,8 @@ impl Sources {
 
     /// The source as the grid shows it: the name the config gives the
     /// group, or its id when the config does not name it, led by its
-    /// type's mark with the type's label on hover. Datalib's own rows —
-    /// each source's storage report — are filed under datalib rather
-    /// than under the source they measure.
+    /// type's mark with the type's label on hover.
     pub fn identity(&self, source_id: &str) -> Identity {
-        if source_id == datalib_source_id() {
-            return Identity {
-                id: source_id.to_string(),
-                label: "Datalib".to_string(),
-                icon: Some("system".to_string()),
-                detail: Some("Datalib's own row, not a source's data".to_string()),
-                entity: None,
-            };
-        }
         let group = self.groups.get(source_id);
         let r#type = group.and_then(|g| {
             g.r#type
@@ -891,7 +889,7 @@ mod tests {
         let mut row = SearchRow {
             uuid: "u".into(),
             conversation_uuid: "c".into(),
-            markdown_uuid: Some("m".into()),
+            document_uuid: Some("m".into()),
             message_index: Some(0),
             snippet: "s".into(),
             sender: "who".into(),
@@ -904,7 +902,6 @@ mod tests {
             account: "a".into(),
             org_uuid: "o".into(),
             org_name: "Org".into(),
-            entire_chat: "/chat/c".into(),
             source: "Slack".into(),
             provider: "slack".into(),
             source_ref: None,
@@ -946,14 +943,13 @@ mod tests {
         const NOT_A_COLUMN: &[&str] = &[
             "uuid",
             "conversation_uuid",
-            "markdown_uuid",
+            "document_uuid",
             "message_index",
             "sender",
             "author",
             "author_handle",
             "contact",
             "author_term",
-            "entire_chat",
             "source",
             "provider",
             "source_id",
@@ -1052,13 +1048,6 @@ account = "x"
         assert_eq!(
             (s.label.as_str(), s.icon.as_deref(), s.detail.as_deref()),
             ("old-slack", Some("slack"), Some("Slack"))
-        );
-        let mut d = row("datalib", "Datalib", "datalib");
-        sources.resolve(&mut d);
-        let d = d.source_ref.unwrap();
-        assert_eq!(
-            (d.label.as_str(), d.icon.as_deref()),
-            ("Datalib", Some("system"))
         );
     }
 }

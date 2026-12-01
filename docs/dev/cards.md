@@ -324,8 +324,8 @@ receiver. It carries no structural operations. The topics:
 
 - `edge.hover` (`TOPIC_EDGE_HOVER`): a document card publishes the
   destination of the edge under the cursor
-  (`{ markdownUuid, sectionUuid } | null`), and every document card
-  subscribes, matching `markdownUuid` against its own doc to put a
+  (`{ documentUuid, sectionUuid } | null`), and every document card
+  subscribes, matching `documentUuid` against its own doc to put a
   transient highlight on the target span.
 - `config.written` (`TOPIC_CONFIG_WRITTEN`): a card just wrote
   `config.toml`; `configView` reloads.
@@ -590,8 +590,8 @@ besides components:
   answer says which field names a row, which document a row opens and
   whether the search index ranks its free text (`RowsSpec`). Persists
   `q`/`sel`/`cols` state.
-- `documentView(markdownUuid?, sectionUuid?)` — renders one document
-  (`/applet/unified_grid_and_search_index/chat/{markdownUuid}`), highlighting and scrolling to
+- `documentView(documentUuid?, sectionUuid?)` — renders one document
+  (`/applet/unified_grid_and_search_index/chat/{documentUuid}`), highlighting and scrolling to
   `sectionUuid`. It reads a long document a page at a time, in the
   document's own order: the page around `sectionUuid`, else the first,
   then the page above or below as the reader nears that end, drawn
@@ -787,17 +787,17 @@ besides components:
   answer of `GET /applet/unified_grid_and_search_index/library/children`
   (`docs/user/applets.md` § "The Library tree"), read when it is opened;
   what a level holds and its order are that route's, and the card only
-  draws them (`library.ts::treeNode`). The top level is *Sources*,
-  *Applets*, *Home* and *Manage*, and the tree opens on *Sources* the
-  first time (`library.ts::FIRST_OPEN`). *Sources* holds
-  the configured sources in the config's order; under each are its
-  steps, then its places: an account, a label, a workspace, a channel, a
-  folder, a page, a chat, each a level of places. A thread or a message
+  draws them (`library.ts::treeNode`). The top level is *Data*,
+  *Applets*, *Home* and *Manage*, and the tree opens on *Data* the
+  first time (`library.ts::FIRST_OPEN`). *Data* holds
+  each configured source's data in the config's order, drawn as the
+  source's chip; under each are its places: an account, a label, a
+  workspace, a channel, a folder, a page, a chat, each a level of places. A thread or a message
   is no place, so it is not in the tree. *Applets* holds *Contacts*,
   with each label your contacts carry under it as a node the contacts
   applet places, and *Time series*, where the config runs their
-  applets. *Manage* holds *Sources* (the Sources
-  table), *Comparisons* (the `diff` groups), *Indexes* (the groups with
+  applets. *Manage* holds *Sources* (its pane the Sources
+  table, under it each source's group and under that its steps), *Comparisons* (the `diff` groups), *Indexes* (the groups with
   no type that run a step), *Applets* (every applet the config runs),
   *Packages* and *config.toml*. *Home* holds the person's folders and
   the links in them (`docs/user/applets.md` § "Home"): a link draws as
@@ -813,7 +813,11 @@ besides components:
   *Home* or a folder in it moves Home's own folders and links there and
   links anything else (`library.ts::dropOn`, through `<vs-tree>`'s
   `dragAndDrop`). After a change, and on a `curated` live frame, the card
-  reads *Home* again. `root` is a node's `datalib:` name, a source's
+  reads *Home* again. On an `index_changed` or `config_changed` frame,
+  and after the live stream reconnects, it reads every open level again,
+  one read at a time and keeping what is open, so a source's places
+  appear as the index step fills them (`<vs-tree>`'s `refresh()`).
+  `root` is a node's `datalib:` name, a source's
   (`datalib:group/<id>`) or a node's (`datalib:node/<uuid>`), and the
   tree is then what is under that node, opening on the node's own card;
   `name` is the card's title (`library.ts::libraryCardProps`). *Pin to
@@ -839,14 +843,15 @@ besides components:
   whole Library when it lives outside a rooted card's root. A node that holds nothing has no arrow,
   and "Loading…" stands in for the tree until its top answers. A group
   and a step are their chips (`docs/dev/chips.md`), a step named as the
-  Sources table names it rather than as "<group> · <step>"; a place is
+  Sources table names it rather than as "<group> · <step>"; a source's
+  data is its group's chip, with its status and menu; a place is
   its node's chip; the rest are their words. Chips are drawn into the
   tree's own shadow root through its `renderLabel` and `extraCss`.
   Picking a node shows its card beside the tree (`library.ts::paneSource`),
   drawn in a shadow root of its own as the Search card draws its
   preview, so it lands there whatever layout holds the card: a place
-  its `nodeView`, a group its `sourceView`, a step that card's Sync tab
-  at its section, *Contacts* or a label `contactsView` held to it, an
+  its `nodeView`, a source's data its `sourceView` on the documents, a
+  group that card's Sync tab, a step that tab at its section, *Contacts* or a label `contactsView` held to it, an
   applet its screen (`cardSources.ts::appletBrowseSource`), *Manage ›
   Sources* `sourcesView()`, *Packages* `sourcesView({ packages: true })`,
   *config.toml* `configView()`, a link what it names. A node that only

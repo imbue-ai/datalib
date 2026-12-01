@@ -22,7 +22,7 @@ pub mod hints;
 pub mod index_steps;
 pub mod index_text;
 pub mod ingest;
-pub mod introspect;
+pub mod items;
 pub mod markdown;
 pub mod modal;
 pub mod planned_source;

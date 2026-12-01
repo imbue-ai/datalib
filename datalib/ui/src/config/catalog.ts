@@ -176,10 +176,9 @@ export type CatalogEntry = {
   /// False → in the picker for completeness, but no form exists yet.
   wizard: boolean;
   /// False for a download-only provider, whose render step writes no
-  /// documents: only the storage report, which is all that puts such a
-  /// source in the grid. It always gets
-  /// that step, and the wizard offers no choice to render and no search
-  /// steps, since there is no markdown to search.
+  /// documents and only counts the source's items for the Manage screen.
+  /// It always gets that step, and the wizard offers no choice to render
+  /// and no search steps, since there is no markdown to search.
   rendersDocuments?: boolean;
   /// The latchkey service name, when the source needs credentials. The
   /// wizard shows its account row only while the params the form
@@ -2702,8 +2701,8 @@ export const CATALOG: CatalogEntry[] = [
         label: "Folder",
         help:
           "Records the path, kind, size and content hash of everything in this folder and the " +
-          "folders inside it. Files are not turned into pages: this source appears in Datalib " +
-          "as a storage report.",
+          "folders inside it. Files are not turned into pages: the Manage screen shows how " +
+          "many this source holds.",
       },
       {
         kind: "bool",

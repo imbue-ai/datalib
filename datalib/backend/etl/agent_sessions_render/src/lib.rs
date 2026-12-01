@@ -9,10 +9,11 @@ mod paged;
 pub use paged::{render_paged, titles, PagedOutcome, ReadClock, SessionRender};
 
 use datalib_etl::blob_cas::extension_for_content_type;
+use datalib_etl_agent_sessions::blobs::RecordBlobRow;
 use datalib_etl_chat_common::normalize::json_pretty_sorted;
 use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
+    AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
 };
 use datalib_etl_render::html::{escape_text, md_code_block};
 use datalib_etl_render::processor::{Containers, RenderCtx};
@@ -59,7 +60,7 @@ pub const TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL: &str = "
 ";
 
 /// `it`, with `images` attached: each a `(ref, media type)` the download
-/// filed an image's bytes under in the blob store.
+/// filed an image's bytes under in the blob store, linked by its key.
 pub fn with_images<'a>(
     mut it: NormalizedChatItem,
     images: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
@@ -79,6 +80,7 @@ pub fn with_images<'a>(
                 byte_len: None,
                 source_url: None,
                 ref_id: Some(ref_id.to_string()),
+                key: Some(FileKey::of::<RecordBlobRow>(ref_id)),
             }
         })
         .collect();

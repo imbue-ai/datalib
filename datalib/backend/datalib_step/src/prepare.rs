@@ -523,10 +523,47 @@ pub(crate) async fn require_raw_shape(raw_db: &Path, source_type: &str) -> Resul
     datalib_store_meta::require(raw_db, step.as_deref(), meta.as_ref(), &want)
 }
 
-/// The source's own migration, then its older problems named.
+/// The source's own migration, then its older problems named, then the
+/// keys of what it holds.
 async fn bring_raw_store_up_to_date(source_type: &str, group: &str, tree: &Path) -> Result<()> {
     crate::dispatch::migrate(source_type, tree).await?;
-    adopt_sourceless_problems(group, tree).await
+    adopt_sourceless_problems(group, tree).await?;
+    fill_keys(tree).await
+}
+
+/// Fills the blob store's `refs` from every edge of the raw store that
+/// holds its bytes, a page at a time, so a document naming one of what an
+/// older build stored finds it, and a seal whose keys did not land is
+/// made whole. A source with no blob store has no keys.
+async fn fill_keys(tree: &Path) -> Result<()> {
+    let cas_path = datalib_etl::blob_cas::cas_path_for(&entities_db(tree));
+    if !cas_path.is_file() {
+        return Ok(());
+    }
+    let raw = datalib_etl::doltlite_raw::open_bare(&entities_db(tree)).await?;
+    let cas = match datalib_etl::blob_cas::BlobCas::open(&cas_path).await {
+        Ok(cas) => cas,
+        Err(e) => {
+            raw.close().await;
+            return Err(e);
+        }
+    };
+    let filled = async {
+        let edges = datalib_etl::blob_cas::edges_of(&raw).await?;
+        datalib_etl::blob_cas::sync_refs(
+            &raw,
+            cas.pool(),
+            &edges,
+            datalib_etl::blob_cas::Since::Everything,
+        )
+        .await
+    }
+    .await;
+    cas.close().await;
+    raw.close().await;
+    let n = filled.with_context(|| format!("fill the keys of {}", cas_path.display()))?;
+    tracing::debug!(keys = n, "prepare: filled the blob store's keys");
+    Ok(())
 }
 
 /// Name the source on the problems an older build wrote naming none, so
@@ -805,20 +842,25 @@ mod tests {
     /// Insert a row whose every column holds a value of its declared type.
     /// A column named for a stamp holds one; other text is `{}`, which
     /// passes a JSON check, and on a second try 64 hex digits, which pass
-    /// a hash-length check.
+    /// a hash-length check. A third try leaves every nullable column but
+    /// a stamp null, for a check that one of two columns is empty
+    /// (`sync_scope_state`'s token or time).
     async fn one_row(pool: &sqlx::SqlitePool, table: &str) {
-        let columns: Vec<(String, String)> =
-            test_sql!("SELECT name, upper(type) FROM pragma_table_info(?) ORDER BY cid")
-                .query_as()
-                .bind(table)
-                .fetch_all(pool)
-                .await
-                .unwrap();
+        let columns: Vec<(String, String, bool)> = test_sql!(
+            "SELECT name, upper(type), \"notnull\" = 1 OR pk > 0 \
+             FROM pragma_table_info(?) ORDER BY cid"
+        )
+        .query_as()
+        .bind(table)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        let hex = format!("'{}'", "a".repeat(64));
         let mut last_error = None;
-        for text in ["'{}'", &format!("'{}'", "a".repeat(64))] {
+        for (text, nulls) in [("'{}'", false), (hex.as_str(), false), ("'{}'", true)] {
             let values: Vec<String> = columns
                 .iter()
-                .map(|(name, ty)| match ty.as_str() {
+                .map(|(name, ty, required)| match ty.as_str() {
                     _ if name.ends_with("_at") || name.ends_with("_utc") => {
                         "'2024-03-20T18:28:51Z'".to_string()
                     }
@@ -826,11 +868,12 @@ mod tests {
                     t if t.contains("REAL") || t.contains("FLOA") || t.contains("DOUB") => {
                         "1.5".to_string()
                     }
+                    _ if nulls && !required => "NULL".to_string(),
                     t if t.contains("BLOB") => "x'00'".to_string(),
                     _ => text.to_string(),
                 })
                 .collect();
-            let names: Vec<String> = columns.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+            let names: Vec<String> = columns.iter().map(|(n, _, _)| format!("\"{n}\"")).collect();
             let sql = Sql::dynamic(
                 test_sql_id!(),
                 format!(
@@ -1090,6 +1133,54 @@ mod tests {
         pool.close().await;
     }
 
+    /// What an older build stored has no keys; the prepare pass that brings
+    /// its store to this build fills them from the edges that hold their
+    /// bytes, so a document naming one finds it before the next download.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn prepare_fills_the_keys_of_what_an_older_build_stored() {
+        let root = tempfile::tempdir().unwrap();
+        let tree = root.path().join("mail/ingest");
+        crate::dispatch::migrate("email", &tree).await.unwrap();
+        let cas_path = datalib_etl::blob_cas::cas_path_for(&entities_db(&tree));
+        // Written as a download writes, but with no keys: an older build's.
+        let db = datalib_etl_email::ingest::RawDb::open(&entities_db(&tree))
+            .await
+            .unwrap();
+        let eml = db
+            .cas()
+            .put(
+                b"Subject: Away team\r\n\r\nMake it so.",
+                Some("message/rfc822"),
+            )
+            .await
+            .unwrap();
+        let mut edge = datalib_etl_email::ingest::schema_raw::EmlBlobRow::new("e1", "b1");
+        edge.blake3 = Some(eml);
+        let mut tx = db.pool().begin().await.unwrap();
+        datalib_etl_email::ingest::db::write_eml_edges_in_tx(&mut tx, &[edge])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "an older build stored an email")
+            .await
+            .unwrap();
+        db.close().await;
+        let read = || datalib_blob_store::read_ref(&cas_path, "email_blobs", "b1", None);
+        assert_eq!(
+            read().await.unwrap(),
+            None,
+            "no key before the prepare pass"
+        );
+
+        super::bring_raw_store_up_to_date("email", "mail", &tree)
+            .await
+            .unwrap();
+        assert_eq!(
+            read().await.unwrap().map(|s| s.content_type),
+            Some(Some("message/rfc822".to_string()))
+        );
+    }
+
     /// A render reads a raw store only in this build's shape: one this
     /// build opened passes on that alone, one another build wrote in the
     /// same shape passes on the comparison, and one in another shape is
@@ -1318,7 +1409,7 @@ mod tests {
         .unwrap();
         let db = datalib_etl_render::indexed_markdown::path_for(&tree);
         let pool = plain_pool(&db).await;
-        test_sql!("DROP INDEX markdowns_by_render_unit")
+        test_sql!("DROP INDEX documents_by_render_unit")
             .query()
             .execute(&pool)
             .await
@@ -1346,7 +1437,7 @@ mod tests {
         let pool = plain_pool(&db).await;
         let made: i64 = test_sql!(
             "SELECT count(*) FROM sqlite_master WHERE type = 'index' \
-             AND name = 'markdowns_by_render_unit'"
+             AND name = 'documents_by_render_unit'"
         )
         .query_scalar()
         .fetch_one(&pool)
@@ -1581,15 +1672,15 @@ mod tests {
             !run_prepare().await,
             "a grid in this build's shape, nothing searched yet"
         );
-        let put = |key: String| async {
+        let put = |key: datalib_search_index::IndexKey| async {
             let path = datalib_core::layout::grid_index_db(root.path());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let index = datalib_search_index::Index::open(&path).await.unwrap();
             index
                 .put(&[datalib_search_index::IndexDoc {
                     source_id: "mail".into(),
-                    markdown_uuid: "d".into(),
-                    content_hash: key,
+                    document_uuid: "d".into(),
+                    key,
                     title: "Ten Forward".into(),
                     head: None,
                     sections: Vec::new(),
@@ -1598,9 +1689,13 @@ mod tests {
                 .unwrap();
             index.close().await;
         };
-        put("h.t0".to_string()).await;
+        put(datalib_search_index::IndexKey {
+            text_hash_blake3: "h".into(),
+            text_version: 0,
+        })
+        .await;
         assert!(run_prepare().await, "drawn by an older version");
-        put(format!("h{}", datalib_search_index::text::key_suffix())).await;
+        put(datalib_search_index::IndexKey::drawn_now("h")).await;
         assert!(!run_prepare().await, "this build's version");
     }
 

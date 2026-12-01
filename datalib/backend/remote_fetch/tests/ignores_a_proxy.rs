@@ -4,7 +4,7 @@
 //! answer the proxy with a private one. Its own binary, because the
 //! proxy variables it sets would reach every test sharing the process.
 
-use datalib_http::remote_media::{fetch, RemotePolicy};
+use datalib_remote_fetch::{fetch, RemotePolicy, MAX_BYTES};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -44,6 +44,7 @@ async fn a_proxy_in_the_environment_is_not_used() {
         &RemotePolicy {
             allow_private: true,
         },
+        MAX_BYTES,
     )
     .await
     .unwrap();

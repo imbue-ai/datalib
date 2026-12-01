@@ -115,7 +115,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
         );
     }
     let doc = &emitted[0];
-    assert_eq!(doc.markdown_uuid, document_uuid(SOURCE));
+    assert_eq!(doc.document_uuid, document_uuid(SOURCE));
     assert_eq!(doc.rows.len(), 2, "1 page row + 1 device row");
     let page_row = doc.rows.iter().find(|r| r.kind == "Garmin Weight").unwrap();
     assert_eq!(page_row.author.as_deref(), Some("Jean-Luc Picard"));
@@ -156,7 +156,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     let sleep = join(
         &emitted
             .iter()
-            .find(|d| d.markdown_uuid == metric_page_uuid(SOURCE, Family::Sleep))
+            .find(|d| d.document_uuid == metric_page_uuid(SOURCE, Family::Sleep))
             .unwrap()
             .sections,
     );
@@ -195,7 +195,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
 
     let log = emitted
         .iter()
-        .find(|d| d.markdown_uuid == daily_log_uuid(SOURCE))
+        .find(|d| d.document_uuid == daily_log_uuid(SOURCE))
         .unwrap();
     let days: Vec<&str> = log
         .rows
@@ -235,7 +235,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
         run_row.preview
     );
     assert_eq!(
-        run.markdown_uuid,
+        run.document_uuid,
         activity_uuid(SOURCE, "17010413001", Some(12600081000000))
     );
     let run_md = join(&run.sections);
@@ -244,7 +244,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
 
     let records = emitted
         .iter()
-        .find(|d| d.markdown_uuid == listings_uuid(SOURCE))
+        .find(|d| d.document_uuid == listings_uuid(SOURCE))
         .unwrap();
     let kinds: Vec<&str> = records.rows.iter().map(|r| r.kind.as_str()).collect();
     assert_eq!(

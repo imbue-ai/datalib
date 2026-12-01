@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run python
 """What keying a render store's rows by their document costs and saves on
 a store larger than the page cache: the same rows under the key
-`grid_rows` has now and under `(markdown_uuid, uuid)`. The dated results
+`grid_rows` has now and under `(document_uuid, uuid)`. The dated results
 are in `hack/doltlite_key_by_document/README.md`; the write-up is
 `docs/dev/doltlite.md` § "What a write costs".
 
@@ -10,9 +10,9 @@ are in `hack/doltlite_key_by_document/README.md`; the write-up is
 
 The three layouts:
 
-- **by_row**: `PRIMARY KEY (uuid)` and an index on `markdown_uuid`, as
+- **by_row**: `PRIMARY KEY (uuid)` and an index on `document_uuid`, as
   `grid_rows` is today.
-- **by_document**: `PRIMARY KEY (markdown_uuid, uuid)` and a unique
+- **by_document**: `PRIMARY KEY (document_uuid, uuid)` and a unique
   index on `uuid`, which the render's `ON CONFLICT (uuid)` upsert needs.
 - **by_document_no_uuid_index**: the same key, no index, and the upsert
   conflicting on the key: what the render would do if it found a row
@@ -27,7 +27,7 @@ pages evicted from the page cache first:
 
 - **read**: every row of `K` random documents, by document;
 - **re-render**: the render's write for those documents, in one
-  transaction: `DELETE ... WHERE markdown_uuid = ? AND uuid NOT IN (...)`
+  transaction: `DELETE ... WHERE document_uuid = ? AND uuid NOT IN (...)`
   and then each row's upsert `ON CONFLICT (uuid)` with a changed payload,
   then a `dolt_commit`. Reported with how much the file grew.
 """
@@ -50,21 +50,21 @@ BUILD_BATCH = 20_000
 REPEATS = 3
 
 DOC_KEYED = (
-    "CREATE TABLE g (markdown_uuid TEXT NOT NULL, uuid TEXT NOT NULL, body TEXT, "
-    "PRIMARY KEY (markdown_uuid, uuid))"
+    "CREATE TABLE g (document_uuid TEXT NOT NULL, uuid TEXT NOT NULL, body TEXT, "
+    "PRIMARY KEY (document_uuid, uuid))"
 )
 
 # Each layout's DDL and the conflict target its upsert names.
 LAYOUTS = {
     "by_row": (
         [
-            "CREATE TABLE g (uuid TEXT PRIMARY KEY, markdown_uuid TEXT NOT NULL, body TEXT)",
-            "CREATE INDEX g_by_markdown ON g (markdown_uuid)",
+            "CREATE TABLE g (uuid TEXT PRIMARY KEY, document_uuid TEXT NOT NULL, body TEXT)",
+            "CREATE INDEX g_by_markdown ON g (document_uuid)",
         ],
         "uuid",
     ),
     "by_document": ([DOC_KEYED, "CREATE UNIQUE INDEX g_by_uuid ON g (uuid)"], "uuid"),
-    "by_document_no_uuid_index": ([DOC_KEYED], "markdown_uuid, uuid"),
+    "by_document_no_uuid_index": ([DOC_KEYED], "document_uuid, uuid"),
 }
 
 
@@ -145,7 +145,7 @@ def build(path, ddl, docs):
         )
         run(
             path,
-            f"BEGIN; INSERT INTO g (uuid, markdown_uuid, body) VALUES {values}; COMMIT;\n",
+            f"BEGIN; INSERT INTO g (uuid, document_uuid, body) VALUES {values}; COMMIT;\n",
         )
     run(path, "SELECT dolt_commit('-Am', 'build'); SELECT dolt_gc();\n")
 
@@ -167,14 +167,14 @@ def rerender_sql(picked, target):
     for d, us in picked:
         keep = "[" + ",".join(f'"{u}"' for u in us) + "]"
         write.append(
-            f"DELETE FROM g WHERE markdown_uuid = {sql_str(d)} "
+            f"DELETE FROM g WHERE document_uuid = {sql_str(d)} "
             f"AND uuid NOT IN (SELECT value FROM json_each('{keep}')) RETURNING uuid;"
         )
         for u in us:
             write.append(
-                f"INSERT INTO g (uuid, markdown_uuid, body) VALUES ({sql_str(u)}, {sql_str(d)}, "
+                f"INSERT INTO g (uuid, document_uuid, body) VALUES ({sql_str(u)}, {sql_str(d)}, "
                 f"hex(randomblob({PAYLOAD // 2}))) ON CONFLICT ({target}) DO UPDATE SET "
-                f"body = excluded.body WHERE g.markdown_uuid IS excluded.markdown_uuid;"
+                f"body = excluded.body WHERE g.document_uuid IS excluded.document_uuid;"
             )
     return "\n".join(write)
 
@@ -186,7 +186,7 @@ def main():
     n_rows = sum(len(r) for _, r in docs)
     picked = random.Random(11).sample(docs, min(K, n_docs))
     ids = "[" + ",".join(f'"{d}"' for d, _ in picked) + "]"
-    read = f"SELECT count(*), sum(length(body)) FROM g WHERE markdown_uuid IN (SELECT value FROM json_each('{ids}'));\n"
+    read = f"SELECT count(*), sum(length(body)) FROM g WHERE document_uuid IN (SELECT value FROM json_each('{ids}'));\n"
     print(f"{n_docs} documents, {n_rows} rows of ~{PAYLOAD} bytes; K = {K} documents")
     paths, steps = {}, {}
     for name, (ddl, target) in LAYOUTS.items():

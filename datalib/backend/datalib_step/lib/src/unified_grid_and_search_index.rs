@@ -96,6 +96,18 @@ impl IndexProgress for Loading<'_> {
                 .metric(datalib_metrics::READ, &[("from", &from)], documents as i64);
         }
     }
+
+    /// Said where the Sources card shows it, and counted, so a row whose
+    /// queue stands still while the indexes are made reads as working,
+    /// not stalled.
+    fn search_indexes_built(&self, built: usize, of: usize) {
+        self.progress
+            .set_message(&datalib_etl_render::grid_index::building_search_indexes(
+                built, of,
+            ));
+        self.progress
+            .metric("search_indexes_built", &[], built as i64);
+    }
 }
 
 /// The step. It needs no embedding model: its keyword pass is SQLite's
@@ -149,9 +161,9 @@ async fn run_unboxed(
         // `read` is the one that says whether the cursors are working:
         // it is how many documents were pulled out of the per-source
         // stores at all, and on a steady-state run it should be 0.
-        read = summary.markdowns_total,
-        loaded = summary.markdowns_loaded,
-        removed = summary.markdowns_removed,
+        read = summary.documents_read,
+        loaded = summary.documents_loaded,
+        removed = summary.documents_removed,
         rows = summary.rows_inserted,
         "the index is built"
     );
@@ -159,9 +171,9 @@ async fn run_unboxed(
     // What this pass did, not a running total: the next pass reports
     // its own, so each is a gauge, and its name says which pass.
     for (name, n) in [
-        ("last_pass_markdowns_read", summary.markdowns_total),
-        ("last_pass_markdowns_loaded", summary.markdowns_loaded),
-        ("last_pass_markdowns_removed", summary.markdowns_removed),
+        ("last_pass_documents_read", summary.documents_read),
+        ("last_pass_documents_loaded", summary.documents_loaded),
+        ("last_pass_documents_removed", summary.documents_removed),
         ("last_pass_rows_inserted", summary.rows_inserted),
         ("last_pass_search_terms_written", summary.terms_written),
         (

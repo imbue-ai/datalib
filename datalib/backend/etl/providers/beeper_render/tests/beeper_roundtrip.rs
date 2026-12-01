@@ -82,6 +82,30 @@ impl Fixture {
         Ok((summary, docs))
     }
 
+    /// Where a page finds the cached file at `rel` under `media/`.
+    fn key(&self, rel: &str) -> String {
+        let step = datalib_etl::blob_cas::step_of_store(&dr::db_path_for(&self.raw));
+        datalib_blob_store::ref_address(&step, ingest::MEDIA_FILES, rel)
+    }
+
+    /// Whether the key of the cached file at `rel` resolves, with the
+    /// blob store's keys filled as the next `--prepare` fills them: this
+    /// fixture commits without a seal.
+    async fn holds(&self, rel: &str) -> Result<bool> {
+        use datalib_etl::blob_cas::{cas_path_for, edges_of, sync_refs, BlobCas, Since};
+        let db_path = dr::db_path_for(&self.raw);
+        let raw = dr::open_bare(&db_path).await?;
+        let cas = BlobCas::open(&cas_path_for(&db_path)).await?;
+        let edges = edges_of(&raw).await?;
+        sync_refs(&raw, cas.pool(), &edges, Since::Everything).await?;
+        cas.close().await;
+        raw.close().await;
+        let read =
+            datalib_blob_store::read_ref(&cas_path_for(&db_path), ingest::MEDIA_FILES, rel, None)
+                .await?;
+        Ok(read.is_some())
+    }
+
     async fn problems(&self) -> Result<Vec<(String, String)>> {
         let db = RawDb::open(&dr::db_path_for(&self.raw)).await?;
         let rows = test_sql!("SELECT scope_key, severity FROM problems ORDER BY scope_key")
@@ -175,7 +199,7 @@ async fn each_room_renders_one_document() -> Result<()> {
         .filter(|d| d.rows.iter().any(|r| r.uuid == room_uuid))
         .collect();
     assert_eq!(data_docs.len(), 1);
-    assert_eq!(data_docs[0].markdown_uuid, room_uuid);
+    assert_eq!(data_docs[0].document_uuid, room_uuid);
     let months: std::collections::BTreeSet<_> = data_docs[0]
         .rows
         .iter()
@@ -332,21 +356,29 @@ async fn a_reindexed_cache_commits_nothing() -> Result<()> {
 }
 
 /// A file the app caches after a run is copied by the next one, and the
-/// attachment that named it gets its bytes.
+/// attachment that named it gets its bytes. The attachment is linked by
+/// its key, its path under `media/`, before the file is held and after.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_cached_later_is_copied_by_the_next_run() -> Result<()> {
     let fx = Fixture::new();
     let schematic = fx.beeper.join(SCHEMATIC);
     let kept = fx._dir.path().join("TNGART01");
+    let rel = SCHEMATIC.strip_prefix("media/").unwrap();
+    let key = fx.key(rel);
     std::fs::rename(&schematic, &kept)?;
     fx.ingest().await?;
     assert_eq!(fx.render()?.0.blobs_materialized, 1);
     let march = md_of(&fx.render()?.1, "Signal", DATA_ROOM);
     assert!(march.contains("iconian-schematic.png"), "{march}");
+    assert!(march.contains(&key), "linked by its key: {march}");
+    assert!(!fx.holds(rel).await?, "not held yet");
 
     std::fs::rename(&kept, &schematic)?;
     assert!(fx.ingest().await?.is_some());
     assert_eq!(fx.render()?.0.blobs_materialized, 2);
+    let march = md_of(&fx.render()?.1, "Signal", DATA_ROOM);
+    assert!(march.contains(&key), "linked by the same key: {march}");
+    assert!(fx.holds(rel).await?, "and the key resolves");
     Ok(())
 }
 

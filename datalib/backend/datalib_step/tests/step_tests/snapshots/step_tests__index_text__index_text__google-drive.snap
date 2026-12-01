@@ -79,26 +79,3 @@ Dilithium matrix realigned. *Do not* vent the plasma.
 # Holodeck
 
 Program 3 needs a safety interlock.
-
-=== google-drive 00000000-0000-8a71-9138-d94e886d12d7 google-drive storage
---- chunk 0
-title: google-drive storage | text: Source: google-drive
-
-# google-drive — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `google-drive/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `google-drive/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `google-drive/ingest/blobs.sqlite#cas_objects` |  | 4 rows | `00000000` |
-| Store | ingest | `google-drive/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `google-drive/ingest/entities.doltlite_db#capture_parts` |  | 4 rows | `00000000` |
-| Table | ingest | `google-drive/ingest/entities.doltlite_db#captures` |  | 3 rows | `00000000` |
-| Table | ingest | `google-drive/ingest/entities.doltlite_db#comments` |  | 3 rows | `00000000` |
-| Table | ingest | `google-drive/ingest/entities.doltlite_db#drives` |  | 1 row | `00000000` |
-| Table | ingest | `google-drive/ingest/entities.doltlite_db#file_parents` |  | 3 rows | `00000000` |
-| Table | ingest | `google-drive/ingest/entities.doltlite_db#files` |  | 3 rows | `00000000` |
-| Table | ingest | `google-drive/ingest/entities.doltlite_db#folders` |  | 8 rows | `00000000` |
-| Table | ingest | `google-drive/ingest/entities.doltlite_db#revision_exports` |  | 0 rows | `00000000` |
-| Table | ingest | `google-drive/ingest/entities.doltlite_db#revisions` |  | 1 row | `00000000` |

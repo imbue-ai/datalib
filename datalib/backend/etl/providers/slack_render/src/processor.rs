@@ -89,8 +89,14 @@ impl SourceRender for SlackRender {
                     .collect())
             })?;
             let mut on_doc = |md| ctx.emit_doc(md);
-            let summary = render_all(&parsed, ctx.name, ctx.progress, &mut on_doc)
-                .context("slack render_all")?;
+            let summary = render_all(
+                &parsed,
+                ctx.name,
+                &datalib_etl::blob_cas::step_of_tree(raw_path),
+                ctx.progress,
+                &mut on_doc,
+            )
+            .context("slack render_all")?;
             ctx.declare_render_units(&summary.render_units)?;
             return Ok("rendered".into());
         };

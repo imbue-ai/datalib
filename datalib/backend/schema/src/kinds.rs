@@ -4,7 +4,7 @@
 // own in its render crate's `kinds.rs`, one several sources write (an AI
 // chat's `LLM Response`, a `Contact`) in the crate they share. A row and
 // the node of the same thing take the one constant, so they cannot spell
-// it two ways, and a document's `markdowns.kind` is its own row's.
+// it two ways.
 
 /// A kind of row or data node: see the file header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

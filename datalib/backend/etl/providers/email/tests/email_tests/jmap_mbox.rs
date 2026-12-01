@@ -98,7 +98,7 @@ fn enterprise() -> mbox::MboxAccountConfig {
     }
 }
 
-async fn fetch_into_tmp(mbox_path: PathBuf) -> (tempfile::TempDir, PathBuf) {
+pub(crate) async fn fetch_into_tmp(mbox_path: PathBuf) -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let db_path = tmp.path().join("e.doltlite_db");
     let db = RawDb::open(&db_path).await.unwrap();
@@ -390,7 +390,7 @@ async fn render_only_labels_filters_to_thread_subset() {
     let (docs, pages) = render_paged(&store, one_a_page);
     store.close();
 
-    let rendered: HashSet<String> = docs.iter().map(|d| d.markdown_uuid.clone()).collect();
+    let rendered: HashSet<String> = docs.iter().map(|d| d.document_uuid.clone()).collect();
     assert_eq!(rendered, expected, "rendered exactly the Sent threads");
     let excluded: HashSet<String> = pages
         .iter()
@@ -439,7 +439,7 @@ async fn star_trek_mbox_renders_through_render_all() {
         .flat_map(|p| p.rendered.render_units.iter().map(|b| b.key.clone()))
         .collect();
     declared.sort();
-    let mut emitted: Vec<String> = docs.iter().map(|d| d.markdown_uuid.clone()).collect();
+    let mut emitted: Vec<String> = docs.iter().map(|d| d.document_uuid.clone()).collect();
     emitted.sort();
     assert_eq!(
         declared, emitted,
@@ -449,11 +449,11 @@ async fn star_trek_mbox_renders_through_render_all() {
     // One rendered document per thread.
     assert_eq!(docs.len(), 6);
 
-    // Each thread's page, found by its markdown_uuid (= thread_uuid).
+    // Each thread's page, found by its document_uuid (= thread_uuid).
     let page_for = |tuid: &str| -> String {
         let doc = docs
             .iter()
-            .find(|d| d.markdown_uuid == tuid)
+            .find(|d| d.document_uuid == tuid)
             .unwrap_or_else(|| panic!("no rendered doc for {tuid}"));
         join(&doc.sections)
     };
@@ -568,7 +568,7 @@ async fn an_email_keeps_the_offset_its_date_was_written_in() {
     let stamps: Vec<_> = doc
         .rows
         .iter()
-        .filter(|r| r.uuid != doc.markdown_uuid)
+        .filter(|r| r.uuid != doc.document_uuid)
         .filter_map(|r| r.created_at.as_deref())
         .collect();
     assert_eq!(stamps, ["2026-01-05T09:00:00+01:00"]);

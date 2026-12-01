@@ -152,7 +152,7 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         let troi_handles: Vec<Option<&str>> = doc_of("Deanna Troi")
             .rows
             .iter()
-            .filter(|r| r.uuid != doc_of("Deanna Troi").markdown_uuid)
+            .filter(|r| r.uuid != doc_of("Deanna Troi").document_uuid)
             .map(|r| r.author_handle.as_deref())
             .collect();
         assert_eq!(
@@ -164,7 +164,7 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         let participants: Vec<String> = geordi
             .rows
             .iter()
-            .find(|r| r.uuid == geordi.markdown_uuid)
+            .find(|r| r.uuid == geordi.document_uuid)
             .unwrap()
             .supplied_terms()
             .unwrap()
@@ -200,10 +200,10 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
             "gif MMS caption"
         );
 
-        // Attachments linked in the blob store (image, audio, gif).
+        // Attachments linked by their keys (image, audio, gif).
         assert!(
-            all_md.contains("/blob/"),
-            "attachments linked at their blob-store addresses"
+            all_md.contains("/ref/sms_attachments/"),
+            "attachments linked by their keys in the blob store"
         );
         assert!(!all_md.contains("blobs/"), "nothing copied beside a page");
         assert!(

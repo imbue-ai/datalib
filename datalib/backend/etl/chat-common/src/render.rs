@@ -65,7 +65,7 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// header over a run of one person's messages, reactions as pills.
 /// v28: an attachment the source does not hold is one `span.file-missing`,
 /// naming the file by `data-ref` where its source fetches one on request.
-pub const LAYOUT_VERSION: u32 = 28;
+pub const LAYOUT_VERSION: u32 = 29;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -159,11 +159,6 @@ pub struct RenderProfile {
     pub text_format: TextFormat,
     /// How its documents are laid out for reading.
     pub layout: Layout,
-    /// Whether the source's download fetches one file a person asks for,
-    /// despite its size limit (`datalib_core::asked_for`). Where it does,
-    /// an attachment it does not hold names its file by `data-ref`, which
-    /// the document view offers to fetch.
-    pub fetch_on_request: bool,
 }
 
 /// How a provider's documents are laid out for reading
@@ -204,12 +199,20 @@ pub fn render_all(
     profile: &RenderProfile,
     chats: &[NormalizedChat],
     source_id: &str,
+    blob_step: &str,
     blobs_by_chat: &HashMap<String, BlobBundle>,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
 ) -> Result<RenderSummary> {
     let docs_total = chats.iter().map(|c| c.render_units.len()).sum();
-    let mut renderer = ChatRenderer::new(profile, source_id, docs_total, progress, on_doc_complete);
+    let mut renderer = ChatRenderer::new(
+        profile,
+        source_id,
+        blob_step,
+        docs_total,
+        progress,
+        on_doc_complete,
+    );
     let empty_bundle = BlobBundle::default();
     for chat in chats {
         let bundle = blobs_by_chat.get(&chat.id).unwrap_or(&empty_bundle);
@@ -225,16 +228,25 @@ pub fn render_all(
 pub struct ChatRenderer<'a> {
     profile: &'a RenderProfile,
     source_id: &'a str,
+    blob_step: &'a str,
     progress: &'a Progress,
     on_doc_complete: &'a mut dyn FnMut(RenderedMarkdown) -> Result<()>,
     summary: RenderSummary,
 }
 
 impl<'a> ChatRenderer<'a> {
+    pub fn blob_step(&self) -> &'a str {
+        self.blob_step
+    }
+
     /// `docs_total` is set as the progress bar's total straight away.
+    /// `blob_step` is the step whose blob store holds the chats' files,
+    /// the one whose raw store they were read from
+    /// ([`datalib_etl::blob_cas::step_of_tree`]).
     pub fn new(
         profile: &'a RenderProfile,
         source_id: &'a str,
+        blob_step: &'a str,
         docs_total: usize,
         progress: &'a Progress,
         on_doc_complete: &'a mut dyn FnMut(RenderedMarkdown) -> Result<()>,
@@ -243,6 +255,7 @@ impl<'a> ChatRenderer<'a> {
         Self {
             profile,
             source_id,
+            blob_step,
             progress,
             on_doc_complete,
             summary: RenderSummary {
@@ -264,7 +277,10 @@ impl<'a> ChatRenderer<'a> {
                 &shown,
                 doc,
                 self.source_id,
-                bundle,
+                &Files {
+                    step: self.blob_step,
+                    bundle,
+                },
                 &mut *self.on_doc_complete,
             )?;
             self.summary.docs_rendered += 1;
@@ -376,12 +392,12 @@ fn render_one(
     chat: &NormalizedChat,
     doc: &NormalizedDoc,
     source_id: &str,
-    blobs: &BlobBundle,
+    files: &Files<'_>,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
 ) -> Result<(usize, usize)> {
-    // Point each attachment at its bytes. Mutates a local copy of `doc` —
+    // Point each attachment at its file. Mutates a local copy of `doc` —
     // the same chat may be re-rendered into another render unit later.
-    let mut resolved_doc = link_attachments(doc, blobs);
+    let mut resolved_doc = link_attachments(doc, files);
     the_account_as_me(&mut resolved_doc);
     doc_names_shown(&mut resolved_doc);
     let doc = &resolved_doc;
@@ -393,7 +409,7 @@ fn render_one(
     let mut rows = build_grid_rows(profile, chat, doc, &chat_title, source_id, &mut problems);
     put_supplied_terms(chat, doc, &mut rows);
     let tree = tree_of(profile, chat, doc, source_id);
-    place_rows(&mut rows, &doc.markdown_uuid, &tree);
+    place_rows(&mut rows, &doc.document_uuid, &tree);
     let edges = reply_edges(doc);
 
     let items_rendered = doc
@@ -404,8 +420,8 @@ fn render_one(
     let reactions_rendered = doc.items.iter().map(|i| i.reactions.len()).sum();
 
     on_doc_complete(RenderedMarkdown {
-        content_hash: None,
-        markdown_uuid: doc.markdown_uuid.clone(),
+        text_hash_blake3: None,
+        document_uuid: doc.document_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         render_unit_key: Some(chat.chat_uuid.clone()),
@@ -428,26 +444,38 @@ fn render_one(
         photos: Vec::new(),
         problems,
     })
-    .with_context(|| format!("on_doc_complete {}", doc.markdown_uuid))?;
+    .with_context(|| format!("on_doc_complete {}", doc.document_uuid))?;
 
     Ok((items_rendered, reactions_rendered))
 }
 
-/// Set each attachment's `href` from the bundle: its address in the
-/// source's blob store.
-fn link_attachments(doc: &NormalizedDoc, blobs: &BlobBundle) -> NormalizedDoc {
+/// Where a document's files are: the step whose blob store holds them,
+/// and what that store holds of this chat's.
+struct Files<'a> {
+    step: &'a str,
+    bundle: &'a BlobBundle,
+}
+
+/// Set each attachment's `href`: its key address where it has a key,
+/// which is the same whether or not the bytes are held, else its bytes'
+/// address from the bundle. A size the provider does not know is the
+/// held bytes'.
+fn link_attachments(doc: &NormalizedDoc, files: &Files<'_>) -> NormalizedDoc {
+    let blobs = files.bundle;
     let mut out = doc.clone();
     report_missing_bytes(&mut out, blobs);
     for item in &mut out.items {
         for att in &mut item.attachments {
-            let Some(ref_id) = att.ref_id.as_deref() else {
-                continue;
-            };
-            if let Some(href) = blobs.href_for(ref_id) {
+            let held = att.ref_id.as_deref().and_then(|r| Some((r, blobs.get(r)?)));
+            if let Some(key) = &att.key {
+                att.href = Some(datalib_blob_store::ref_address(
+                    files.step, key.edge, &key.file,
+                ));
+            } else if let Some(href) = held.and_then(|(ref_id, _)| blobs.href_for(ref_id)) {
                 att.href = Some(href);
-                if att.byte_len.is_none() {
-                    att.byte_len = blobs.get(ref_id).map(|b| b.byte_len as i64);
-                }
+            }
+            if att.byte_len.is_none() {
+                att.byte_len = held.map(|(_, blob)| blob.byte_len as i64);
             }
         }
     }
@@ -488,7 +516,7 @@ fn front(
         .plain("provider", profile.provider)
         .text("source_label", &profile.source_label)
         .plain("chat_uuid", &chat.chat_uuid)
-        .plain("markdown_uuid", &doc.markdown_uuid)
+        .plain("document_uuid", &doc.document_uuid)
         .text("display", &chat.display)
         .text_if("account", chat.account.as_deref())
         .text_if("project", chat.project.as_deref())
@@ -508,7 +536,7 @@ fn render_markdown(
         &Title {
             text: chat_title,
             suffix: None,
-            markdown_uuid: Some(&doc.markdown_uuid),
+            document_uuid: Some(&doc.document_uuid),
             // Public per-chat URL when the provider has one (LinkedIn
             // post, Slack permalink, …); None for backup-based providers.
             source_url: chat.source_url.as_deref(),
@@ -733,7 +761,7 @@ fn render_item(
             attached.push_str("*[attachment metadata missing]*\n");
         }
         for att in &item.attachments {
-            render_attachment(&mut attached, att, profile.fetch_on_request);
+            render_attachment(&mut attached, att);
         }
     }
     let body = [without_blank_edges(&said), attached.trim()]
@@ -815,11 +843,7 @@ fn addressed(recipients: &[crate::types::Recipient]) -> Vec<Addressee> {
         .collect()
 }
 
-fn render_attachment(
-    s: &mut String,
-    att: &crate::types::NormalizedAttachment,
-    fetch_on_request: bool,
-) {
+fn render_attachment(s: &mut String, att: &crate::types::NormalizedAttachment) {
     let name = att
         .file_name
         .clone()
@@ -892,8 +916,7 @@ fn render_attachment(
             ));
         }
         None => {
-            let data_ref = att.ref_id.as_deref().filter(|_| fetch_on_request);
-            let missing = missing_file(&name, &format!("{size}, not downloaded"), data_ref);
+            let missing = missing_file(&name, &format!("{size}, not downloaded"));
             s.push_str(&format!("{kind_marker} {missing}\n"));
             if let Some(url) = &att.source_url {
                 s.push_str(&format!("*(source: {})*\n", escape_md_inline(url)));
@@ -925,7 +948,7 @@ fn tree_of(
     doc: &NormalizedDoc,
     source_id: &str,
 ) -> Tree {
-    let md = &doc.markdown_uuid;
+    let md = &doc.document_uuid;
     let mut data_nodes = Vec::with_capacity(chat.containers.len() + 2);
     let mut at = Lineage::top();
     for container in &chat.containers {
@@ -1016,9 +1039,9 @@ fn filed(chat: &NormalizedChat, md: &str, data_nodes: &mut Vec<DataNodeRow>) -> 
 
 /// The document's own row where the document sits; every other row, a
 /// message or a reaction, inside it.
-fn place_rows(rows: &mut [GridRow], markdown_uuid: &str, tree: &Tree) {
+fn place_rows(rows: &mut [GridRow], document_uuid: &str, tree: &Tree) {
     for row in rows {
-        let at = if row.uuid == markdown_uuid {
+        let at = if row.uuid == document_uuid {
             &tree.document
         } else {
             &tree.inside
@@ -1032,7 +1055,7 @@ fn place_rows(rows: &mut [GridRow], markdown_uuid: &str, tree: &Tree) {
 /// A reply edge from each item that answers another in this document. One
 /// whose target is not here keeps only what its body says.
 fn reply_edges(doc: &NormalizedDoc) -> Vec<EdgeRow> {
-    let md = &doc.markdown_uuid;
+    let md = &doc.document_uuid;
     let held: std::collections::HashSet<&str> =
         doc.items.iter().map(|i| i.message_uuid.as_str()).collect();
     doc.items
@@ -1042,9 +1065,9 @@ fn reply_edges(doc: &NormalizedDoc) -> Vec<EdgeRow> {
             Some(EdgeRow {
                 kind: EdgeKind::ReplyTo.as_i64(),
                 edge_uuid: datalib_id::edge_id(md, Some(&item.message_uuid), md, Some(to), None),
-                src_markdown_uuid: md.clone(),
+                src_document_uuid: md.clone(),
                 src_anchor_uuid: Some(item.message_uuid.clone()),
-                dst_markdown_uuid: md.clone(),
+                dst_document_uuid: md.clone(),
                 dst_anchor_uuid: Some(to.to_string()),
                 label: None,
             })
@@ -1091,12 +1114,11 @@ fn build_grid_rows(
             .max_by_key(|(ms, _)| *ms),
     );
     let conversation_name = Some(chat.display.clone());
-    let entire_chat = format!("/chat/{}", doc.markdown_uuid);
     let bodies: Vec<String> = doc.items.iter().map(message_body).collect();
 
     rows.extend(
         GridRow::builder()
-            .uuid(doc.markdown_uuid.clone())
+            .uuid(doc.document_uuid.clone())
             .provider(profile.provider)
             .kind(profile.chat_kind)
             .source_label(profile.source_label.clone())
@@ -1112,7 +1134,6 @@ fn build_grid_rows(
             .project(chat.project.clone())
             .conversation_name(conversation_name.clone())
             .conversation_uuid(chat.chat_uuid.clone())
-            .entire_chat(entire_chat.clone())
             // What was said: no system events, none of the asides — a
             // tool call, a harness's injected preamble — and no version of
             // the conversation the account left; the page folds those away.
@@ -1138,10 +1159,10 @@ fn build_grid_rows(
                 None => profile.chat_entity_kind.to_string(),
             }))
             .upstream_account(chat.upstream_account.clone())
-            .markdown_uuid(Some(doc.markdown_uuid.clone()))
+            .document_uuid(Some(doc.document_uuid.clone()))
             .build_or_record(
                 source_id,
-                &doc.markdown_uuid,
+                &doc.document_uuid,
                 profile.render_version,
                 problems,
             ),
@@ -1157,7 +1178,7 @@ fn build_grid_rows(
             ProblemRow::new(
                 source_id,
                 Stage::Parse,
-                Scope::Markdown(&doc.markdown_uuid),
+                Scope::Markdown(&doc.document_uuid),
                 Some(&item.message_uuid),
                 Outcome::Nulled,
                 p.clone(),
@@ -1196,7 +1217,6 @@ fn build_grid_rows(
                 .conversation_name(conversation_name.clone())
                 .conversation_uuid(chat.chat_uuid.clone())
                 .message_index(Some(idx as i64))
-                .entire_chat(entire_chat.clone())
                 .body(text)
                 // Per-message linkout wins; fall back to an attachment's URL.
                 .source_url(
@@ -1204,10 +1224,10 @@ fn build_grid_rows(
                         .clone()
                         .or_else(|| item.attachments.iter().find_map(|a| a.source_url.clone())),
                 )
-                .markdown_uuid(Some(doc.markdown_uuid.clone()))
+                .document_uuid(Some(doc.document_uuid.clone()))
                 .build_or_record(
                     source_id,
-                    &doc.markdown_uuid,
+                    &doc.document_uuid,
                     profile.render_version,
                     problems,
                 ),
@@ -1219,7 +1239,6 @@ fn build_grid_rows(
                 doc,
                 r,
                 &conversation_name,
-                &entire_chat,
                 source_id,
                 problems,
             ));
@@ -1233,7 +1252,6 @@ fn build_grid_rows(
                 doc,
                 r,
                 &conversation_name,
-                &entire_chat,
                 source_id,
                 problems,
             ));
@@ -1258,7 +1276,7 @@ fn put_supplied_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [Gr
         .map(|i| (i.message_uuid.as_str(), i))
         .collect();
     for row in rows.iter_mut() {
-        if row.uuid == doc.markdown_uuid {
+        if row.uuid == doc.document_uuid {
             let took_part = participants
                 .iter()
                 .map(|value| SearchTerm::new(SearchTermKind::Participant, value.clone()));
@@ -1370,7 +1388,6 @@ fn reaction_row(
     doc: &NormalizedDoc,
     r: &crate::types::NormalizedReaction,
     conversation_name: &Option<String>,
-    entire_chat: &str,
     source_id: &str,
     problems: &mut Vec<ProblemRow>,
 ) -> Option<GridRow> {
@@ -1396,12 +1413,11 @@ fn reaction_row(
         .project(chat.project.clone())
         .conversation_name(conversation_name.clone())
         .conversation_uuid(chat.chat_uuid.clone())
-        .entire_chat(entire_chat.to_string())
         .body(r.emoji.clone())
-        .markdown_uuid(Some(doc.markdown_uuid.clone()))
+        .document_uuid(Some(doc.document_uuid.clone()))
         .build_or_record(
             source_id,
-            &doc.markdown_uuid,
+            &doc.document_uuid,
             profile.render_version,
             problems,
         )
@@ -1515,7 +1531,7 @@ mod tests {
             org_uuid: None,
             org_name: None,
             render_units: vec![NormalizedDoc {
-                markdown_uuid: "22222222-2222-2222-2222-222222222222".to_string(),
+                document_uuid: "22222222-2222-2222-2222-222222222222".to_string(),
                 source_ref: None,
                 orphan_reactions: Vec::new(),
                 items: vec![NormalizedChatItem {
@@ -1557,7 +1573,7 @@ mod tests {
     }
 
     fn whole(mut chat: NormalizedChat) -> NormalizedChat {
-        chat.render_units[0].markdown_uuid = chat.chat_uuid.clone();
+        chat.render_units[0].document_uuid = chat.chat_uuid.clone();
         chat
     }
 
@@ -1572,13 +1588,13 @@ mod tests {
             panic!("{:?}", tree.data_nodes)
         };
         assert_eq!(node.uuid, chat.chat_uuid);
-        assert_eq!(node.owner_uuid, doc.markdown_uuid);
+        assert_eq!(node.owner_uuid, doc.document_uuid);
         assert!(node.read_together && node.is_place, "{node:?}");
         assert_eq!(node.parent_uuid, None);
         assert_eq!(node.upstream_id.as_deref(), Some("bridge-crew@g.us"));
 
         let mut rows = rows_of(&test_profile(), &chat);
-        place_rows(&mut rows, &doc.markdown_uuid, &tree);
+        place_rows(&mut rows, &doc.document_uuid, &tree);
         let chat_id = Some(chat.chat_uuid.clone());
         for row in &rows {
             if row.uuid == chat.chat_uuid {
@@ -1633,7 +1649,7 @@ mod tests {
         assert!(tree
             .data_nodes
             .iter()
-            .all(|n| n.owner_uuid == doc.markdown_uuid));
+            .all(|n| n.owner_uuid == doc.document_uuid));
         assert_eq!(tree.inside.place_uuid.as_deref(), Some("channel"));
         assert_eq!(
             tree.inside.read_uuid.as_deref(),
@@ -1649,7 +1665,7 @@ mod tests {
         let doc = &chat.render_units[0];
         let tree = tree_of(&test_profile(), &chat, doc, "src");
         let part = tree.data_nodes.last().unwrap();
-        assert_eq!(part.uuid, doc.markdown_uuid);
+        assert_eq!(part.uuid, doc.document_uuid);
         assert_eq!(part.parent_uuid.as_deref(), Some(chat.chat_uuid.as_str()));
         assert!(part.read_together);
         assert_eq!(
@@ -1658,7 +1674,7 @@ mod tests {
         );
         assert_eq!(
             tree.inside.read_uuid.as_deref(),
-            Some(doc.markdown_uuid.as_str())
+            Some(doc.document_uuid.as_str())
         );
         assert_eq!(
             tree.inside.place_uuid.as_deref(),
@@ -1731,6 +1747,7 @@ mod tests {
             &test_profile(),
             &[chat],
             "test",
+            "test/ingest",
             &HashMap::new(),
             &Progress::noop(),
             &mut |doc| {
@@ -1776,6 +1793,7 @@ mod tests {
             &test_profile(),
             &[chat],
             "test",
+            "test/ingest",
             &HashMap::new(),
             &Progress::noop(),
             &mut |doc| {
@@ -1786,7 +1804,7 @@ mod tests {
         .unwrap();
         let doc = &docs[0];
         let uuids: Vec<_> = doc.data_nodes.iter().map(|n| n.uuid.as_str()).collect();
-        assert_eq!(uuids, [doc.markdown_uuid.as_str()], "its own node alone");
+        assert_eq!(uuids, [doc.document_uuid.as_str()], "its own node alone");
         assert_eq!(doc.data_nodes[0].parent_uuid.as_deref(), Some("account"));
         assert_eq!(doc.data_nodes[0].place_uuid.as_deref(), Some("account"));
         let unders: Vec<_> = doc.filings.iter().map(|f| f.under_uuid.as_str()).collect();
@@ -1816,7 +1834,7 @@ mod tests {
             edge.dst_anchor_uuid.as_deref(),
             Some("33333333-3333-3333-3333-333333333333")
         );
-        assert_eq!(edge.src_markdown_uuid, edge.dst_markdown_uuid);
+        assert_eq!(edge.src_document_uuid, edge.dst_document_uuid);
     }
 
     /// An email's To and Cc reach the search by handle, and its labels as
@@ -1838,6 +1856,7 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: None,
+            key: None,
         }];
         let md = join(&render_markdown(
             &profile,
@@ -1870,6 +1889,7 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: None,
+            key: None,
         }];
         item.recipients = vec![
             crate::types::Recipient {
@@ -2077,7 +2097,7 @@ mod tests {
         assert_eq!(p.stage, Stage::GridRow);
         assert_eq!(p.source_id, "test_source");
         assert_eq!(
-            p.scope_key, chat.render_units[0].markdown_uuid,
+            p.scope_key, chat.render_units[0].document_uuid,
             "swept with the document it belongs to"
         );
         assert_eq!(p.scope_kind, ScopeKind::Markdown);
@@ -2127,7 +2147,7 @@ mod tests {
         assert_eq!(p.reason, Reason::CoercionFailed);
         assert_eq!(p.field.as_deref(), Some("created_at"));
         assert_eq!(p.sample, "stardate 47988.1");
-        assert_eq!(p.scope_key, chat.render_units[0].markdown_uuid);
+        assert_eq!(p.scope_key, chat.render_units[0].document_uuid);
         assert_eq!(
             p.item_uuid.as_deref(),
             Some(chat.render_units[0].items[0].message_uuid.as_str())
@@ -2248,7 +2268,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let chat = mk_chat();
         let md = join(&render_markdown(
@@ -2318,12 +2337,14 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: None,
+            key: None,
         }];
         let mut docs = Vec::new();
         render_all(
             &test_profile(),
             &[chat],
             "test",
+            "test/ingest",
             &HashMap::new(),
             &Progress::noop(),
             &mut |doc| {
@@ -2398,6 +2419,7 @@ mod tests {
             byte_len: None,
             source_url: Some(MARKUP.to_string()),
             ref_id: None,
+            key: None,
         }];
         let mut system = chat.render_units[0].items[0].clone();
         system.message_uuid = "77777777-7777-7777-7777-777777777777".to_string();
@@ -2445,7 +2467,7 @@ mod tests {
         let rows = rows_of(&profile, &chat);
         assert!(
             rows.iter()
-                .any(|r| r.content_hash == datalib_schema::grid_rows::content_hash(&typed)),
+                .any(|r| r.body_hash_blake3 == datalib_schema::grid_rows::body_hash_blake3(&typed)),
             "the grid's text is the text as typed"
         );
     }
@@ -2790,6 +2812,7 @@ mod tests {
                 byte_len: Some(384),
                 source_url: Some("https://example/vscapture".to_string()),
                 ref_id: None,
+                key: None,
             }],
             ..chat.render_units[0].items[0].clone()
         };
@@ -2804,7 +2827,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let md = join(&render_markdown(
             &profile,
@@ -2816,11 +2838,11 @@ mod tests {
         assert!(md.contains("https://example/vscapture"));
     }
 
-    /// Where the source fetches one file on request, an attachment it does
-    /// not hold names its file, for the document view to offer; elsewhere
-    /// it names nothing, since asking would fetch nothing.
+    /// An attachment with a key is linked at its key address whether or
+    /// not its bytes are held, so the page does not change when they
+    /// land; its source's own id for the file is percent-encoded there.
     #[test]
-    fn a_missing_attachment_names_its_file_only_where_it_can_be_fetched() {
+    fn an_attachment_with_a_key_is_linked_at_it_held_or_not() {
         let mut chat = mk_chat();
         chat.render_units[0].items[0].kind = ItemKind::Attachment;
         chat.render_units[0].items[0].attachments = vec![NormalizedAttachment {
@@ -2829,33 +2851,39 @@ mod tests {
             mime_type: Some("application/pdf".to_string()),
             byte_len: Some(52 << 20),
             source_url: None,
-            ref_id: Some("F\"07".to_string()),
+            ref_id: Some("F\"07/x".to_string()),
+            key: Some(crate::types::FileKey {
+                edge: "test_attachments",
+                file: "F\"07/x".to_string(),
+            }),
         }];
-        let draw = |fetch_on_request: bool| {
-            let profile = RenderProfile {
-                fetch_on_request,
-                ..test_profile()
-            };
-            join(&render_markdown(
-                &profile,
-                &chat,
+        let draw = |blobs: &BlobBundle| {
+            let doc = link_attachments(
                 &chat.render_units[0],
-                "Test",
-            ))
+                &Files {
+                    step: "enterprise/ingest",
+                    bundle: blobs,
+                },
+            );
+            join(&render_markdown(&test_profile(), &chat, &doc, "Test"))
         };
-        let fetchable = draw(true);
+        let not_held = draw(&BlobBundle::default());
         assert!(
-            fetchable.contains(
-                "📎 <span class=\"file-missing\" data-ref=\"F&quot;07\">warp-core-schematic.pdf — 52.0 MiB, not downloaded</span>"
+            not_held.contains(
+                "📎 [warp-core-schematic.pdf](/data/enterprise/ingest/ref/test_attachments/F%2207%2Fx) — 52.0 MiB"
             ),
-            "{fetchable}"
+            "{not_held}"
         );
-        let elsewhere = draw(false);
-        assert!(
-            elsewhere.contains("<span class=\"file-missing\">warp"),
-            "{elsewhere}"
+        assert!(!not_held.contains("file-missing"), "{not_held}");
+
+        let mut held = BlobBundle::default();
+        held.add_stored_with_bytes(
+            "F\"07/x",
+            "enterprise/ingest",
+            vec![0; 2048],
+            Some("application/pdf".into()),
         );
-        assert!(!elsewhere.contains("data-ref"), "{elsewhere}");
+        assert_eq!(draw(&held), not_held);
     }
 
     /// An attachment whose stored bytes the blob store has lost is a
@@ -2870,10 +2898,17 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: Some("scan-1".to_string()),
+            key: None,
         }];
         let mut blobs = BlobBundle::default();
         blobs.mark_missing("scan-1");
-        let doc = link_attachments(&chat.render_units[0], &blobs);
+        let doc = link_attachments(
+            &chat.render_units[0],
+            &Files {
+                step: "enterprise/ingest",
+                bundle: &blobs,
+            },
+        );
 
         let problems = &doc.items[0].problems;
         assert_eq!(problems.len(), 1, "{problems:?}");
@@ -2946,6 +2981,7 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: Some("schematic".to_string()),
+            key: None,
         }];
         let mut blobs = BlobBundle::default();
         blobs.add_stored_with_bytes(
@@ -2954,7 +2990,13 @@ mod tests {
             vec![0; 2048],
             Some("application/pdf".into()),
         );
-        let doc = link_attachments(&chat.render_units[0], &blobs);
+        let doc = link_attachments(
+            &chat.render_units[0],
+            &Files {
+                step: "enterprise/ingest",
+                bundle: &blobs,
+            },
+        );
 
         assert_eq!(doc.items[0].attachments[0].byte_len, Some(2048));
         assert!(doc.items[0].attachments[0].href.is_some());
@@ -2972,6 +3014,7 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: Some("schematic".to_string()),
+            key: None,
         }];
         let hash = "ab".repeat(32);
         let mut blobs = BlobBundle::default();
@@ -2985,7 +3028,13 @@ mod tests {
             },
             None,
         );
-        let doc = link_attachments(&chat.render_units[0], &blobs);
+        let doc = link_attachments(
+            &chat.render_units[0],
+            &Files {
+                step: "enterprise/ingest",
+                bundle: &blobs,
+            },
+        );
 
         let att = &doc.items[0].attachments[0];
         assert_eq!(
@@ -3008,7 +3057,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.source_url = Some("https://example.com/post/42".to_string());
@@ -3049,7 +3097,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         let mut next = chat.render_units[0].items[0].clone();
@@ -3095,7 +3142,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.render_units[0].items[0].source_url = Some("https://slack.example/p123".to_string());
@@ -3137,7 +3183,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.render_units[0].items[0].kind_label = Some(Kind::new("LLM Response"));
@@ -3160,7 +3205,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         }
     }
 
@@ -3299,7 +3343,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.org_uuid = Some("org-123".to_string());

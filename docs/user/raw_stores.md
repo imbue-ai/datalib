@@ -271,15 +271,15 @@ fresh is the mirror?".
 
 ### `sync_scope_state`
 
-The download's own markers, one per scope it names. Despite the
-column's name, the value is not always a time: Gmail and JMAP keep
-their upstream change token here.
+The download's own markers, one per scope it names. A marker is one of
+two kinds, never both: upstream's own token, or a time Datalib took.
 
 | column | what it holds |
 |---|---|
 | `scope` | what the marker is for, in the download's own spelling |
-| `last_seen_at_utc` | the marker: a time, or an upstream token |
-| `tz_offset` | the offset, when the marker is a time |
+| `token` | upstream's value, exactly as given: a JMAP state, a Gmail history id, a Google sync token, the labels a book was listed under, a marker such as Garmin's `done` or its first day |
+| `last_seen_at_utc` | a time Datalib took, in UTC: when a listing was last read whole, or the earliest day a Gmail listing reached |
+| `tz_offset` | that time's offset |
 
 ### `ingested_files`
 
@@ -611,6 +611,29 @@ Where each email's `.eml` is in `blobs.sqlite`.
 | `email_id` | the `emails.id` |
 | `blob_id` | the `emails.blob_id` |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when the message was over the size limit |
+
+### `email_remote_media`
+
+Each image, video or background an email's HTML loads from another
+host, and its copy in `blobs.sqlite` once a person let it load. An
+image nobody let load stays here without bytes and is never fetched.
+
+| column | what it holds |
+|---|---|
+| `id` | `<email id>#<url>` |
+| `email_id` | the `emails.id` |
+| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
+
+### `email_remote_scans`
+
+Which `.eml` each email was read from for its remote images. An email
+whose stored `.eml` is not the one named here is read again.
+
+| column | what it holds |
+|---|---|
+| `email_id` | the `emails.id` |
+| `eml_blake3` | the `email_blobs.blake3` it was read from |
 
 ### `listed_messages`
 
@@ -1884,13 +1907,17 @@ with a listing of the app's `media/` folder.
 ### `beeper_media_files`
 
 One row per file copied out of the app's `media/` folder. A file the app
-later evicts keeps its row.
+later evicts keeps its row. It is the blob store's edge table for these
+files: a page links a cached file by its key,
+`/data/<group>/ingest/ref/beeper_media_files/<rel_path>`, whether or not
+it is held. Its size is `cas_objects.byte_len`.
 
 | column | what it holds |
 |---|---|
+| `id` | `<server>#<rel_path>` |
+| `server` | the first part of the path, the server or `localhost<bridge>` |
 | `rel_path` | the file's path under `media/`, `<server>/<media id>` |
 | `blake3` | the hash of its bytes, the key of its row in `blobs.sqlite`'s `cas_objects` |
-| `size_bytes` | its size in bytes |
 
 ## CardDAV, Fastmail, Google and `.vcf` contacts (`contacts`)
 
@@ -7079,8 +7106,7 @@ datalib-doltlite -readonly whatsapp/ingest/entities.doltlite_db \
 ```
 
 A row with `blake3` empty is an attachment whose file the backup's
-`Media/` did not hold, or a second file with the same bytes as one
-already registered (see `wa_media_files`).
+`Media/` did not hold.
 
 ### Is the copy complete?
 
@@ -7141,18 +7167,21 @@ whose `wa.db` will not read, leaves the rows as they were.
 
 ### `wa_media_files`
 
-One row per distinct file content found under the backup's `Media/`
-folder, refilled whole on each sync that has `Media/`. Folders whose
-name starts with a dot (WhatsApp's thumbnails and trash) are skipped.
-Two files with identical bytes share one row, under the path of the
-first one registered.
+One row per file found under the backup's `Media/` folder, refilled
+whole on each sync that has `Media/`. Folders whose name starts with a
+dot (WhatsApp's thumbnails and trash) are skipped. Two files with
+identical bytes are two rows over one blob. It is the blob store's edge
+table for these files: a page links a file by its key,
+`/data/<group>/ingest/ref/wa_media_files/<relative_path>`, whether or not
+it is held. Its size and type are `cas_objects.byte_len` and
+`cas_objects.content_type`.
 
 | column | what it holds |
 |---|---|
-| `blake3` | the blake3 hash of the bytes, lowercase hex: the key of the bytes in `blobs.sqlite`'s `cas_objects` |
+| `id` | `<folder>#<relative_path>` |
+| `folder` | the folder the file is in, `Media/WhatsApp Images` and the like |
 | `relative_path` | the file's path under the backup folder, starting `Media/`, exactly as `message_media.file_path` spells it |
-| `size_bytes` | its size in bytes |
-| `mime_type` | the type guessed from the file's extension (`image/jpeg`, `audio/ogg`, …); NULL for an extension not on the short list |
+| `blake3` | the blake3 hash of the bytes, lowercase hex: the key of the bytes in `blobs.sqlite`'s `cas_objects` |
 
 ## YoLink (`yolink`)
 

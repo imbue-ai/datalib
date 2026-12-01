@@ -126,13 +126,10 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    dr::upsert_scope_state(
-        &pool,
-        "claude:sweep:project_docs:p-bridge",
-        "2369-02-01T00:00:00Z",
-    )
-    .await
-    .unwrap();
+    let swept = datalib_time::parse_strict("2369-02-01T00:00:00Z").unwrap();
+    dr::upsert_scope_stamp(&pool, "claude:sweep:project_docs:p-bridge", &swept)
+        .await
+        .unwrap();
     dr::commit_run(&pool, "an earlier build").await.unwrap();
     pool.close().await;
 

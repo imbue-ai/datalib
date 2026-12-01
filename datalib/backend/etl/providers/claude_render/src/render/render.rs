@@ -91,7 +91,6 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
-        fetch_on_request: false,
     }
 }
 
@@ -118,7 +117,6 @@ fn project_profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
-        fetch_on_request: false,
     }
 }
 
@@ -141,6 +139,7 @@ impl Default for RenderOptions {
 pub fn render_all(
     parsed: &ParsedExport,
     source_id: &str,
+    blob_step: &str,
     options: RenderOptions,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
@@ -179,6 +178,7 @@ pub fn render_all(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        blob_step,
         chats.iter().map(|c| c.render_units.len()).sum(),
         progress,
         &mut *on_doc_complete,
@@ -212,6 +212,7 @@ pub fn render_all(
             &project_profile(),
             &project_chats,
             source_id,
+            blob_step,
             &no_blobs,
             progress,
             on_doc_complete,
@@ -345,7 +346,6 @@ fn build_chat(
                     .and_then(Value::as_str);
                 body_parts.push(render_extracted_attachment(name.unwrap_or(""), extracted));
             } else if let Some(id) = id {
-                // Downloadable file → chat-common materializes via ref_id.
                 norm_atts.push(NormalizedAttachment {
                     href: None,
                     file_name: name.map(str::to_string),
@@ -353,6 +353,9 @@ fn build_chat(
                     byte_len: None,
                     source_url: None,
                     ref_id: Some(id.to_string()),
+                    key: Some(datalib_etl_chat_common::FileKey::of::<
+                        datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow,
+                    >(id)),
                 });
             }
         }
@@ -524,7 +527,7 @@ fn build_chat(
         org_name: conv.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: chat_uuid,
+            document_uuid: chat_uuid,
             source_ref: None,
             items,
         }],
@@ -709,7 +712,7 @@ fn build_project_page(
         org_name: project.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: page_uuid,
+            document_uuid: page_uuid,
             source_ref: None,
             items,
         }],
@@ -1582,6 +1585,7 @@ mod tree_tests {
         render_all(
             &parsed,
             "cl",
+            "cl/ingest",
             RenderOptions::default(),
             &Progress::noop(),
             &mut |d| {
@@ -1592,7 +1596,7 @@ mod tree_tests {
         )
         .unwrap();
         let project = ids::project("cl", "p1").uuid;
-        let doc = |uuid: &str| docs.iter().find(|d| d.markdown_uuid == uuid).unwrap();
+        let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
         let roles = |n: &DataNodeRow| (n.parent_uuid.clone(), n.read_together, n.is_place);
 
         let page = doc(&project);

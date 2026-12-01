@@ -18,7 +18,7 @@ pub mod media {
 }
 
 /// What an allow row covers. Its `key` is the thing named: the URL,
-/// the document's `markdown_uuid`, the host, the source's id, or for a
+/// the document's `document_uuid`, the host, the source's id, or for a
 /// `record`, [`record_key`].
 #[derive(
     Debug,
@@ -66,6 +66,50 @@ impl AllowScope {
     pub fn parse(s: &str) -> Option<Self> {
         s.parse().ok()
     }
+}
+
+/// What a reference is loaded for: its URL, its host as a `host` row
+/// names one (`datalib_remote_fetch::host_key`), and the document and the
+/// source it is in, where the caller knows them.
+#[derive(Debug, Clone, Copy)]
+pub struct Loading<'a> {
+    pub url: &'a str,
+    pub host: &'a str,
+    pub document: Option<&'a str>,
+    pub source: Option<&'a str>,
+}
+
+/// The row that lets `what` load, widest first, so the answer names the
+/// broadest reason; `None` where no row does. The one judge: the app
+/// server's route asks it, and so does a download that owes what a person
+/// let load.
+pub fn covering<'a>(
+    rows: &'a [allow::RemoteMediaAllowRow],
+    what: &Loading<'_>,
+) -> Option<&'a allow::RemoteMediaAllowRow> {
+    let scoped = |scope: AllowScope, key: Option<&str>| {
+        let key = key.filter(|k| !k.is_empty())?;
+        rows.iter()
+            .find(|r| AllowScope::parse(&r.scope) == Some(scope) && r.key == key)
+    };
+    scoped(AllowScope::Source, what.source)
+        .or_else(|| scoped(AllowScope::Document, what.document))
+        .or_else(|| scoped(AllowScope::Host, Some(what.host)))
+        .or_else(|| scoped(AllowScope::Url, Some(what.url)))
+}
+
+/// The ids of the files `source_id` was asked to fetch despite its size
+/// limit: its `record` rows.
+pub fn files_asked_for(
+    rows: &[allow::RemoteMediaAllowRow],
+    source_id: &str,
+) -> std::collections::HashSet<String> {
+    rows.iter()
+        .filter(|r| AllowScope::parse(&r.scope) == Some(AllowScope::Record))
+        .filter_map(|r| parse_record_key(&r.key))
+        .filter(|(source, _)| *source == source_id)
+        .map(|(_, ref_id)| ref_id.to_string())
+        .collect()
 }
 
 /// Every table of the store, for its DDL and its schema hash.

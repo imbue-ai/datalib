@@ -1,8 +1,12 @@
 // Loading a document's remote images (issue #648, second half): a
 // click records an allow row — one URL, one host, this document, this
-// source — the body re-renders with those references proxied through
-// `/api/remote_media`, the rows survive a reload and can be deleted
-// from the banner. Writes the allow store, so it runs on its own root.
+// source — and the rows survive a reload and can be deleted from the
+// banner. An email names each image by its key, so a click also starts
+// the email source's download, and the image loads from the source's own
+// blob store once that has fetched it; the download is stood in for
+// here. A body that names a remote URL instead goes through the
+// server's `/api/remote_media`. Writes the allow store, so it runs on its
+// own root.
 
 import { test, expect, type Page } from "@playwright/test";
 import { createServer } from "node:http";
@@ -31,7 +35,7 @@ function isRemoteHost(url: string): boolean {
   }
 }
 
-type EmailRow = { uuid: string; kind: string; conversation_name: string; markdown_uuid: string };
+type EmailRow = { uuid: string; kind: string; conversation_name: string; document_uuid: string };
 
 async function marketingEmail(page: Page): Promise<EmailRow> {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=1000");
@@ -45,17 +49,17 @@ async function marketingEmail(page: Page): Promise<EmailRow> {
 }
 
 async function marketingEmailUuid(page: Page): Promise<string> {
-  return (await marketingEmail(page)).markdown_uuid;
+  return (await marketingEmail(page)).document_uuid;
 }
 
-/// Opens the fixture's Risa marketing email; returns its markdown uuid.
+/// Opens the fixture's Risa marketing email; returns its document uuid.
 async function openMarketingEmail(page: Page): Promise<string> {
   const email = await marketingEmail(page);
   await page.goto(EVERY_ROW);
   await expect(page.locator(SEARCH_ROWS).first()).toBeVisible({ timeout: 15_000 });
   await openRowByUuid(page, email.uuid);
   await expect(docBody(page)).toBeVisible();
-  return email.markdown_uuid;
+  return email.document_uuid;
 }
 
 /// This spec's tests share a root, and each starts from no rows.
@@ -74,88 +78,118 @@ async function allowRows(page: Page): Promise<{ scope: string; key: string }[]> 
   return rows.map(({ scope, key }) => ({ scope, key }));
 }
 
-test("a click records an allow, which loads, persists and can be forgotten", async ({ page }) => {
+/// The email's images by the URL each key names, and the requests that
+/// reached the source's blob store or asked for a sync, with the source's
+/// download stood in for: a URL in `landed` is one it has fetched.
+async function standInDownload(page: Page) {
+  const landed = new Set<string>();
+  const syncs: string[][] = [];
+  const keyUrl = (address: string) =>
+    decodeURIComponent(new URL(address, "http://x").pathname.split("/").pop() ?? "");
+  await page.route("**/api/data/held", async (route) => {
+    const { addresses } = route.request().postDataJSON() as { addresses: string[] };
+    const held = addresses.filter(
+      (a) => a.includes("/ref/email_remote_media/") && landed.has(keyUrl(a)),
+    );
+    await route.fulfill({ json: { held } });
+  });
+  await page.route("**/data/*/*/ref/email_remote_media/**", async (route) => {
+    const url = keyUrl(route.request().url());
+    if (landed.has(url)) await route.fulfill({ status: 200, contentType: "image/png", body: PNG });
+    else await route.fulfill({ status: 404, body: "not held" });
+  });
+  await page.route("**/api/requests", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    syncs.push((route.request().postDataJSON() as { roots: string[] }).roots);
+    await route.fulfill({ json: [] });
+  });
+  return { landed, syncs };
+}
+
+test("a click records an allow and starts the download; a fetched image loads from the source", async ({
+  page,
+}) => {
   const remoteRequests: string[] = [];
+  const proxied: string[] = [];
   page.on("request", (req) => {
     if (isRemoteHost(req.url())) remoteRequests.push(req.url());
+    if (new URL(req.url()).pathname === "/api/remote_media") proxied.push(req.url());
   });
-  const proxied: string[] = [];
-  const contexts = new Set<string>();
-  await page.route("**/api/remote_media?**", async (route) => {
-    const params = new URL(route.request().url()).searchParams;
-    proxied.push(params.get("url") ?? "");
-    contexts.add(`${params.get("document")}|${params.get("source")}`);
-    await route.fulfill({ status: 200, contentType: "image/png", body: PNG });
-  });
-  const md = await openMarketingEmail(page);
+  const { landed, syncs } = await standInDownload(page);
+  await openMarketingEmail(page);
 
   const banner = page.locator(".chat-preview .remote-banner");
   const chips = docBody(page).locator("button.remote-media");
-  const loaded = docBody(page).locator('img[src^="/api/remote_media?url="]');
+  const waiting = docBody(page).locator("button.remote-media--waiting");
+  const loaded = docBody(page).locator('img[src*="/ref/email_remote_media/"]');
   const rules = banner.locator(".remote-rule");
   await expect(chips).toHaveCount(2);
   expect(await allowRows(page)).toEqual([]);
 
-  // One placeholder → a `url` row; only that image loads.
+  // One placeholder → a `url` row and a sync of the email source's
+  // download; the image waits for it.
   await chips.nth(1).click();
-  await expect(chips).toHaveCount(1);
-  await expect(loaded).toHaveCount(1);
+  await expect(waiting).toHaveCount(1);
+  await expect(chips).toHaveCount(2);
+  await expect(loaded).toHaveCount(0);
   await expect(banner).toContainText("1 remote image not loaded");
   await expect(rules).toHaveText([new RegExp(PIXEL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))]);
   expect(await allowRows(page)).toEqual([{ scope: "url", key: PIXEL }]);
-  expect(proxied).toEqual([PIXEL]);
+  expect(syncs).toEqual([["tng_email/ingest"]]);
 
-  // A host chip → a `host` row; the rest loads, and the banner names
-  // both rules.
+  // The download fetched it; the next decision finds its key held.
+  landed.add(PIXEL);
   await banner.locator("button.remote-host", { hasText: "risa.tourism" }).click();
-  await expect(chips).toHaveCount(0);
-  await expect(loaded).toHaveCount(2);
-  await expect(banner).toContainText("Remote images loaded.");
-  await expect(rules).toHaveCount(2);
+  await expect(loaded).toHaveCount(1);
+  await expect(chips).toHaveCount(1);
+  await expect(waiting).toHaveCount(1);
+  await expect(banner).toContainText("1 remote image let load");
   await expect(rules.filter({ hasText: "everything on risa.tourism" })).toHaveCount(1);
-  expect(proxied).toEqual([PIXEL, HERO]);
 
-  // The bytes came back through this origin and drew something.
-  const hero = docBody(page).locator(`img[alt="Temtibi Lagoon at sunset"]`);
-  await expect.poll(() => hero.evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(1);
-
-  // A fresh page reads the rows and renders the images loaded from
-  // the start: no placeholder is ever drawn.
+  // Once both are held, a fresh page draws them loaded from the start.
+  landed.add(HERO);
   await openMarketingEmail(page);
   await expect(loaded).toHaveCount(2);
   await expect(chips).toHaveCount(0);
+  await expect(banner).toContainText("Remote images loaded.");
+  const hero = docBody(page).locator(`img[alt="Temtibi Lagoon at sunset"]`);
+  await expect.poll(() => hero.evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(1);
 
-  // Deleting a rule holds its images back again.
+  // A rule is forgotten from the banner. What the source holds is its
+  // own copy, and still shows.
   await rules.filter({ hasText: "everything on risa.tourism" }).locator("button").click();
-  await expect(chips).toHaveCount(1);
-  await expect(chips.first().locator(".remote-media-host")).toHaveText("risa.tourism");
   await rules.first().locator("button").click();
-  await expect(chips).toHaveCount(2);
   expect(await allowRows(page)).toEqual([]);
+  await expect(loaded).toHaveCount(2);
 
-  // The source-wide switch, and the document-wide one.
+  // With nothing held, the source-wide switch and the document-wide one
+  // each let both load and start the download.
+  landed.clear();
+  await openMarketingEmail(page);
+  await expect(chips).toHaveCount(2);
   await banner.getByRole("button", { name: "Always for tng_email" }).click();
-  await expect(chips).toHaveCount(0);
+  await expect(waiting).toHaveCount(2);
   await expect(rules).toHaveText(["everything from tng_email ✕"]);
   expect(await allowRows(page)).toEqual([{ scope: "source", key: "tng_email" }]);
   await rules.first().locator("button").click();
-  await expect(chips).toHaveCount(2);
+  await expect(waiting).toHaveCount(0);
 
   await banner.getByRole("button", { name: "Load all" }).click();
-  await expect(chips).toHaveCount(0);
+  await expect(waiting).toHaveCount(2);
   await expect(rules).toHaveText(["everything in this document ✕"]);
   const [doc] = await allowRows(page);
   expect(doc.scope).toBe("document");
   await rules.first().locator("button").click();
   await expect(chips).toHaveCount(2);
+  expect(syncs.length).toBeGreaterThanOrEqual(4);
+  expect(new Set(syncs.flat())).toEqual(new Set(["tng_email/ingest"]));
 
   // The rules are a table like any other.
   await banner.getByRole("link", { name: "all rules" }).click();
   await expect(page.locator(".tg-grid").last()).toBeVisible();
 
-  // Every load said what it was for, which is what lets the server
-  // judge a `document` or `source` row.
-  expect([...contexts]).toEqual([`${md}|tng_email`]);
+  // Nothing went through the proxy, and nothing reached the sender.
+  expect(proxied).toEqual([]);
   expect(remoteRequests).toEqual([]);
 });
 

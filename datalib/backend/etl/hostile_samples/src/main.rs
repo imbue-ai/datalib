@@ -180,7 +180,7 @@ fn header_and_title() -> Vec<Document> {
     let title = Title {
         text: &text,
         suffix: Some(&suffix),
-        markdown_uuid: Some("00000000-0000-8000-8000-000000000001"),
+        document_uuid: Some("00000000-0000-8000-8000-000000000001"),
         source_url: None,
     }
     .render();
@@ -201,7 +201,7 @@ fn header_and_title() -> Vec<Document> {
 /// Each document as `(name, markdown)`, named by its family and uuid.
 fn named(docs: Vec<RenderedMarkdown>, family: &str) -> Vec<(String, String)> {
     docs.into_iter()
-        .map(|d| (format!("{family}: {}", d.markdown_uuid), join(&d.sections)))
+        .map(|d| (format!("{family}: {}", d.document_uuid), join(&d.sections)))
         .collect()
 }
 
@@ -218,7 +218,6 @@ fn chat_common() -> Result<Vec<Document>> {
         render_version: 1,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Conversation,
-        fetch_on_request: false,
     };
     let item = |uuid: &str, author: String, text: Option<String>| NormalizedChatItem {
         reply_to: None,
@@ -262,6 +261,7 @@ fn chat_common() -> Result<Vec<Document>> {
         byte_len: Some(1701),
         source_url: url,
         ref_id: None,
+        key: None,
     };
 
     let mut said = item(
@@ -313,7 +313,7 @@ fn chat_common() -> Result<Vec<Document>> {
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
+            document_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
             source_ref: None,
             items: vec![said, system, files],
             orphan_reactions: vec![OrphanReactions {
@@ -331,6 +331,7 @@ fn chat_common() -> Result<Vec<Document>> {
         &profile,
         &[chat],
         "hostile",
+        "hostile/ingest",
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {

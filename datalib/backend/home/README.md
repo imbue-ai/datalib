@@ -1,6 +1,6 @@
 # Home: a person's folders and links in the Library tree
 
-The Library tree's top is *Sources*, *Applets*, *Home* and *Manage*.
+The Library tree's top is *Data*, *Applets*, *Home* and *Manage*.
 Everything but *Home* is Datalib's: what is in it comes from the config,
 the index and the contacts store, and a person cannot put anything there.
 *Home* is the person's, the way a home directory is a user's: it holds
@@ -10,14 +10,15 @@ What it holds is kept like a directory:
 
 - **a folder**, with a name, holding folders and links;
 - **a link**, naming anything with a name that `datalib_uri::Name`
-  reads: a source (`datalib:group/<id>`), a step (`datalib:step/<id>`),
-  an applet (`datalib:applet/<id>`), a node (`datalib:node/<uuid>`: a
-  place, an area of the tree, a contact label, or a folder of *Home*), a
+  reads: a source's group (`datalib:group/<id>`), a step
+  (`datalib:step/<id>`), an applet (`datalib:applet/<id>`), a node
+  (`datalib:node/<uuid>`: a source's data, a place, an area of the tree,
+  a contact label, or a folder of *Home*), a
   document (`datalib:doc/…`), a photo, a contact
   (`datalib:contact/<uuid>`) or a handle, by its chip's link
   (`mailto:…`, `tel:…`).
 
-A source stays in *Sources*; putting it in a folder puts a link to it
+A source stays in *Data*; putting it in a folder puts a link to it
 there. Removing a folder removes the folders and links in it, never what a
 link names. A link whose target is gone (a source removed from the
 config, a place no longer rendered) stays, with the name its target had
@@ -44,7 +45,7 @@ or re-download touches it.
 
 Its one writer and reader is the `unified_grid_and_search_index` applet
 (`applets/src/unified_grid_and_search_index/home.rs`), which also answers
-the tree route, so a level of *Home* and a level of *Sources* come from
+the tree route, so a level of *Home* and a level of *Data* come from
 one place. Its routes are in `docs/user/applets.md` § "Home". The TNG
 fixture checks a store in (`tests/fixtures/curated/`), so every change
 that moves its shape carries a library's folders forward

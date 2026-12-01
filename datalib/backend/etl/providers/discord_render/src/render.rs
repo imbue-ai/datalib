@@ -12,10 +12,10 @@ use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, NormalizedReaction, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_paged, Page, PageEnd, PagedChats, TextFormat};
+use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats, TextFormat};
 use datalib_etl_discord::ingest::db::files_of;
 use datalib_etl_discord::ingest::schema_raw::{
-    is_webhook, CHANNELS, GUILDS, MESSAGES, ROLES, USERS,
+    is_webhook, DiscordAttachmentRow, CHANNELS, GUILDS, MESSAGES, ROLES, USERS,
 };
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::html::{escape_md_inline, md_quote};
@@ -58,7 +58,6 @@ pub fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: true,
     }
 }
 
@@ -82,6 +81,7 @@ pub fn render_store(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        &store.blob_step,
         store.conversations,
         progress,
         on_doc_complete,
@@ -194,7 +194,7 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         org_name: guild_name,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: conversation.uuid,
+            document_uuid: conversation.uuid,
             source_ref: None,
             items: c.messages.iter().map(|m| b.item(m)).collect(),
         }],
@@ -540,6 +540,7 @@ fn attachment(file: &Value) -> NormalizedAttachment {
         // Discord's link is signed and runs out in a day.
         source_url: None,
         ref_id: text(file, "id").map(String::from),
+        key: text(file, "id").map(FileKey::of::<DiscordAttachmentRow>),
     }
 }
 

@@ -32,7 +32,9 @@ use crate::store::{flag, str_of, uid_of, Store};
 ///     included.
 /// v4: a project carries its own node alone; the projects above it are
 ///     their own documents.
-pub const RENDER_VERSION: u32 = 4;
+/// v5: a due date, a deadline or a "completed" Todoist wrote in `Z` keeps
+///     it.
+pub const RENDER_VERSION: u32 = 5;
 
 pub const SOURCE_LABEL: &str = "Todoist";
 
@@ -369,18 +371,17 @@ pub fn build(
         .account(facts.account.clone())
         .conversation_name(Some(facts.name.clone()))
         .conversation_uuid(facts.id.uuid.clone())
-        .entire_chat(format!("/chat/{}", facts.id.uuid))
         .body(body)
         .source_url(Some(facts.url.clone()))
         .upstream_id(Some(facts.id.natural_key.clone()))
         .upstream_entity_kind(Some(facts.id.entity_kind.to_string()))
-        .markdown_uuid(Some(facts.id.uuid.clone()))
+        .document_uuid(Some(facts.id.uuid.clone()))
         .lineage(&above)
         .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems);
     rows.splice(0..0, doc_row);
     RenderedMarkdown {
-        content_hash: None,
-        markdown_uuid: facts.id.uuid.clone(),
+        text_hash_blake3: None,
+        document_uuid: facts.id.uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         render_unit_key: Some(project_id.to_string()),
@@ -542,7 +543,7 @@ fn front(facts: &ProjectFacts, project: Option<&Value>) -> Front {
         .name("title", &facts.name)
         .plain("provider", Provider::Todoist)
         .text("source_label", SOURCE_LABEL)
-        .plain("markdown_uuid", &facts.id.uuid)
+        .plain("document_uuid", &facts.id.uuid)
         .text("project_id", &facts.project_id);
     for k in ["created_at", "updated_at"] {
         front = front.text_if(k, project.and_then(|p| str_of(p, k)));
@@ -556,7 +557,7 @@ fn head(facts: &ProjectFacts, project: Option<&Value>) -> String {
         &Title {
             text: &facts.name,
             suffix: None,
-            markdown_uuid: Some(&facts.id.uuid),
+            document_uuid: Some(&facts.id.uuid),
             source_url: Some(&facts.url),
         }
         .render(),
@@ -682,12 +683,11 @@ impl Out<'_, '_, '_> {
             .conversation_name(Some(self.facts.name.clone()))
             .conversation_uuid(self.facts.id.uuid.clone())
             .message_index(Some(index))
-            .entire_chat(format!("/chat/{}", self.facts.id.uuid))
             .body(body)
             .source_url(Some(task_url(t.id)))
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
-            .markdown_uuid(Some(self.facts.id.uuid.clone()))
+            .document_uuid(Some(self.facts.id.uuid.clone()))
             .lineage(&self.task_at(t))
             .sort_key((t.order() != i64::MAX).then(|| order_key(t.order())))
             .build_or_record(
@@ -858,7 +858,6 @@ impl Out<'_, '_, '_> {
             .conversation_name(Some(self.facts.name.clone()))
             .conversation_uuid(self.facts.id.uuid.clone())
             .message_index(Some(index))
-            .entire_chat(format!("/chat/{}", self.facts.id.uuid))
             .body(body)
             .source_url(Some(match str_of(n, "item_id") {
                 Some(task) => task_url(task),
@@ -866,7 +865,7 @@ impl Out<'_, '_, '_> {
             }))
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
-            .markdown_uuid(Some(self.facts.id.uuid.clone()))
+            .document_uuid(Some(self.facts.id.uuid.clone()))
             .lineage(&at)
             .build_or_record(
                 &self.facts.source_id,

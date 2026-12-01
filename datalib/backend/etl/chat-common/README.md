@@ -376,17 +376,24 @@ so markup that gets past the sanitizer still cannot run.
 straight into a document's frame. The UI's own code still reaches into
 the frame, so the `data-section-uuid` wrappers still work.
 
-An attachment the source does not hold is drawn as
-`<span class="file-missing">name — size, not downloaded</span>`, by
-`datalib_etl_render::html::missing_file`, which Notion's render uses for
-an upload it does not hold. Where
-the source's download fetches one file a person asks for despite its
-size limit (`RenderProfile::fetch_on_request`: Slack and Discord), the
-span carries `data-ref="<file id>"`, and the document's right-click menu
-offers **Fetch this file** (`ui/src/cards/fetchFile.ts`). That writes a
-`record` allow row naming the source and the file, which the source's
-next ingest run reads (`datalib_core::asked_for`), and opens a sync from
-that ingest.
+An attachment with a `key` (`NormalizedAttachment::key`, the CAS edge
+its download records it in) is linked at its key address,
+`datalib_blob_store::ref_address(<step>, <edge table>, <ref>)`, whether
+or not its bytes are held, so the document does not change when they
+land. `<step>` is the step whose raw store the render read, which every
+caller passes to `ChatRenderer::new` (`blob_cas::step_of_tree`). The
+page asks `POST /api/data/held` which keys a body names hold bytes and
+draws the rest as `<span class="file-missing" data-key="…">name — not
+downloaded</span>`; its right-click menu offers **Fetch this file**
+(`ui/src/cards/fetchFile.ts`). That writes a `record` allow row naming
+the key's group and ref, which the source's next ingest run reads
+(`datalib_core::asked_for`), and opens a sync from the key's step.
+
+An attachment with no key (Beeper's, WhatsApp's, Takeout's Chat and
+Gemini files) is linked at its bytes' hash address when the bundle
+holds them, and otherwise drawn as `<span class="file-missing">name —
+size, not downloaded</span>` by `datalib_etl_render::html::missing_file`,
+which Notion's render also uses for an upload it does not hold.
 
 No `<iframe>` survives the sanitizer, and the frame's policy frames
 nothing. Every attachment at its `/data/…` address, whatever type it

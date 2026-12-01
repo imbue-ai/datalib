@@ -62,7 +62,9 @@ pub(crate) async fn open(path: &Path, ddl: &[&str], wait: Duration) -> Result<Sq
 /// touched (`datalib_store_meta::guard`). Tables in another shape, or a file
 /// that records none, lose every table; indexes in another shape lose the
 /// `remade` tables, which are made again from what the rest hold. `ddl`
-/// then makes whatever is missing.
+/// then makes whatever is missing, and the shape is recorded in the same
+/// commit: apart, a step opening the file between them found tables with
+/// no shape and emptied it.
 pub(crate) async fn keep_in_shape(
     pool: &SqlitePool,
     path: &Path,
@@ -101,8 +103,8 @@ pub(crate) async fn keep_in_shape(
             .execute(&mut *tx)
             .await?;
     }
+    datalib_store_meta::write_in(&mut tx, kind, shape).await?;
     tx.commit().await?;
-    datalib_store_meta::write(pool, kind, shape).await?;
     Ok(())
 }
 

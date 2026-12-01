@@ -1,10 +1,11 @@
 // What the toolbar's pill says about a pass over the steps: the launch's
-// migrate pass (dag/README.md §"Upgrading a root") or freeing disk space
+// upgrade (dag/README.md §"Upgrading a root") or freeing disk space
 // (§"Resets and purges"). Each becomes one `PassView`, which
 // `PassIndicator.vue` draws the same way whichever it is.
 
-import type { FreeSpace, PassRow, PassState, Upgrade } from "@/api";
+import type { FreeSpace, ManageRow, PassRow, PassState, Upgrade } from "@/api";
 import { formatBytes } from "@/config/bytes";
+import { quantityText } from "@/cards/cellRenderers";
 import { statusTone, type Tone } from "@/cards/dashboard";
 
 const INDEX_GROUP = "unified_grid_and_search_index";
@@ -101,24 +102,47 @@ const UPGRADE_SAID: Record<PassState, string> = {
   failed: "Could not update",
 };
 
-export function upgradeView(upgrade: Upgrade, dismissed: boolean): PassView | null {
+/// The chip for the launch's upgrade. The app stays open throughout, so
+/// the chip is where it is seen: the pass, then the re-runs it opened
+/// with how far each source has got (`rows` are the Sources card's, once
+/// loaded), then a source it could not update or a re-run left owed.
+export function upgradeView(
+  upgrade: Upgrade,
+  rows: ManageRow[] | null,
+  dismissed: boolean,
+): PassView | null {
   const all = sourceRows(upgrade.steps);
   const said = (r: SourceRow): PassViewRow => ({ ...r, said: UPGRADE_SAID[r.state] });
   if (upgrade.migrating) {
     return {
       tone: "updating",
       label: `Updating data · ${finished(all)} of ${all.length}`,
-      heading: "Updating your data for this version",
+      heading: "Updating your library for this version",
       blurb:
-        "Each source is bringing what it stored up to date. Syncing waits until this is done, " +
-        "and a source's documents show once it is. Nothing is downloaded while it runs.",
+        "Each source is bringing what it stored up to date. Nothing is downloaded, and " +
+        "syncs wait until it is done. Until then, what you see may be incomplete.",
       rows: all.map(said),
+      running: true,
+    };
+  }
+  if (upgrade.upgrading && upgrade.request !== null) {
+    const left = rows !== null ? reRunRows(upgrade.request, rows) : rerunning(upgrade);
+    return {
+      tone: "updating",
+      label: `Updating · re-running ${sources(left.length)}`,
+      heading: "Updating your library for this version",
+      blurb:
+        "This version keeps these sources' data in a new shape, so each is being re-run " +
+        "from what is already downloaded, then the search index is built once over all of " +
+        "them. Until they are done, their documents are missing and search may be " +
+        "incomplete. Nothing is downloaded, and syncs wait until it is done.",
+      rows: left,
       running: true,
     };
   }
   const failed = all.filter((r) => r.state === "failed");
   if (dismissed) return null;
-  if (failed.length === 0) return rerunView(upgrade);
+  if (failed.length === 0) return upgrade.upgrading ? rerunView(upgrade) : null;
   const ok = all.length - failed.length;
   return {
     tone: "failed",
@@ -133,9 +157,28 @@ export function upgradeView(upgrade: Upgrade, dismissed: boolean): PassView | nu
   };
 }
 
-/// The steps the pass found in a shape this version does not read, until
-/// they run again: what this version shows nothing of meanwhile, and the
-/// offer to run them.
+/// Whether the app may be showing less than the library holds: the
+/// upgrade is on and its pass found a step to run again, whose store
+/// nothing reads until it has. Not while the pass alone runs, which every
+/// launch does, usually for a few seconds, mostly finding nothing to do.
+export function missingData(upgrade: Upgrade): boolean {
+  return upgrade.upgrading && !upgrade.migrating;
+}
+
+/// The re-run's sources before the Sources card's rows are loaded.
+function rerunning(upgrade: Upgrade): PassViewRow[] {
+  return rerenderSources(upgrade).map((s) => ({
+    ...s,
+    state: "running",
+    error: null,
+    freed: null,
+    said: "Re-running…",
+  }));
+}
+
+/// The steps the pass found in a shape this version does not read, once
+/// nothing is re-running them (a re-run failed or was stopped): what this
+/// version shows nothing of meanwhile, and the offer to run them.
 function rerunView(upgrade: Upgrade): PassView | null {
   const behind = rerenderSources(upgrade);
   if (behind.length === 0) return null;
@@ -159,47 +202,30 @@ function rerunView(upgrade: Upgrade): PassView | null {
   };
 }
 
-/// Whether the library waits on the upgrade: while the launch's pass runs,
-/// and while any step it found in a shape this version does not read has
-/// not run again. Nothing reads such a store meanwhile.
-export function upgrading(upgrade: Upgrade): boolean {
-  return upgrade.migrating || upgrade.rerender.length > 0;
-}
-
-/// What the upgrade screen says while [`upgrading`]: each source and how
-/// it stands, first in the pass, then in its re-run.
-export function upgradingView(upgrade: Upgrade): PassView {
-  if (upgrade.migrating) {
-    const all = sourceRows(upgrade.steps);
-    return {
-      tone: "updating",
-      label: `Updating data · ${finished(all)} of ${all.length}`,
-      heading: "Updating your library for this version",
-      blurb:
-        "Each source is bringing what it stored up to date. Nothing is downloaded. " +
-        "The library opens when every source is done.",
-      rows: all.map((r) => ({ ...r, said: UPGRADE_SAID[r.state] })),
-      running: true,
-    };
-  }
-  const behind = rerenderSources(upgrade);
-  return {
-    tone: "updating",
-    label: `Re-running ${sources(behind.length)}`,
-    heading: "Updating your library for this version",
-    blurb:
-      "This version keeps these sources' data in a new shape and reads only that shape, " +
-      "so each is being re-run from what is already downloaded. Nothing is downloaded. " +
-      "The library opens when they are done.",
-    rows: behind.map((s) => ({
-      ...s,
-      state: "running",
-      error: null,
-      freed: null,
-      said: "Re-running…",
-    })),
-    running: true,
-  };
+/// Each source with work left in the upgrade's request, as the Sources
+/// card's rows say it: its status, how much its running step has queued,
+/// and when the source is done at its recent pace.
+export function reRunRows(request: string, rows: ManageRow[]): PassViewRow[] {
+  const inIt = (r: ManageRow) => r.stop_request_ids.includes(request);
+  return rows
+    .filter((g) => g.kind === "group" && inIt(g))
+    .map((g) => {
+      const steps = rows.filter((s) => s.kind === "step" && s.group === g.id && inIt(s));
+      const running = steps.some((s) => s.status.key === "running");
+      const queued = steps.find((s) => s.queue.value);
+      const said = [
+        running ? "Re-running" : "Waiting",
+        queued && `${quantityText(queued.queue)} to go`,
+        quantityText(g.eta) && `${quantityText(g.eta)} left`,
+      ];
+      return {
+        ...stepSource(`${g.id}/`),
+        state: running ? "running" : "waiting",
+        error: null,
+        freed: null,
+        said: said.filter(Boolean).join(" · "),
+      };
+    });
 }
 
 const FREE_SAID: Record<PassState, string> = {

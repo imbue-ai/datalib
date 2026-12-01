@@ -382,9 +382,8 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
                 .kind(datalib_schema::kinds::Kind::new("Synth"))
                 .source_label("Synth")
                 .conversation_uuid(id)
-                .entire_chat(format!("/chat/{id}"))
                 .body(text)
-                .markdown_uuid(Some(id.to_string()))
+                .document_uuid(Some(id.to_string()))
                 // The synthetic document's first row stands for it.
                 .is_document(*uuid == doc.rows[0].0)
                 .item_count(Some(1))
@@ -398,16 +397,16 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
         .map(|(edge_uuid, dst)| EdgeRow {
             kind: datalib_schema::edges::EdgeKind::Link.as_i64(),
             edge_uuid: edge_uuid.clone(),
-            src_markdown_uuid: id.to_string(),
+            src_document_uuid: id.to_string(),
             src_anchor_uuid: None,
-            dst_markdown_uuid: dst.clone(),
+            dst_document_uuid: dst.clone(),
             dst_anchor_uuid: None,
             label: Some("mentions".into()),
         })
         .collect();
     RenderedMarkdown {
-        content_hash: None,
-        markdown_uuid: id.to_string(),
+        text_hash_blake3: None,
+        document_uuid: id.to_string(),
         source_id: SOURCE.into(),
         upstream_cursor: None,
         render_unit_key: Some(id.to_string()),
@@ -637,11 +636,11 @@ fn docs_of(rendered: &[RenderedMarkdown]) -> BTreeMap<String, Doc> {
             let mut edges: Vec<(String, String)> = md
                 .edges
                 .iter()
-                .map(|e| (e.edge_uuid.clone(), e.dst_markdown_uuid.clone()))
+                .map(|e| (e.edge_uuid.clone(), e.dst_document_uuid.clone()))
                 .collect();
             edges.sort();
             (
-                md.markdown_uuid.clone(),
+                md.document_uuid.clone(),
                 Doc {
                     content: String::new(),
                     rows,
@@ -674,7 +673,7 @@ fn try_render_store_at(data_root: &Path, commit: Option<&str>) -> Option<StoreVi
 }
 
 async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
-    let mds = test_sql!("SELECT markdown_uuid FROM markdowns WHERE source_id = ?")
+    let mds = test_sql!("SELECT document_uuid FROM documents WHERE source_id = ?")
         .query()
         .bind(SOURCE)
         .fetch_all(pool)
@@ -684,7 +683,7 @@ async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
     for md in mds {
         let uuid: String = md.try_get(0).unwrap();
         let mut rows: Vec<(String, String)> =
-            test_sql!("SELECT uuid, preview FROM grid_rows WHERE markdown_uuid = ?")
+            test_sql!("SELECT uuid, preview FROM grid_rows WHERE document_uuid = ?")
                 .query()
                 .bind(&uuid)
                 .fetch_all(pool)
@@ -695,7 +694,7 @@ async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
                 .collect();
         rows.sort();
         let mut edges: Vec<(String, String)> =
-            test_sql!("SELECT edge_uuid, dst_markdown_uuid FROM edges WHERE src_markdown_uuid = ?")
+            test_sql!("SELECT edge_uuid, dst_document_uuid FROM edges WHERE src_document_uuid = ?")
                 .query()
                 .bind(&uuid)
                 .fetch_all(pool)
@@ -827,7 +826,6 @@ impl World {
                 Default::default()
             },
             page_size: datalib_etl_render::pages::PageSize::DEFAULT,
-            storage: None,
             raw_db: Some(self.raw_db.clone()),
             progress: Progress::noop(),
         };

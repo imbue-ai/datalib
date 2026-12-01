@@ -40,7 +40,6 @@ pub fn sample_profile() -> RenderProfile {
         render_version: 1,
         text_format: TextFormat::Markdown,
         layout: crate::render::Layout::Conversation,
-        fetch_on_request: false,
     }
 }
 
@@ -62,10 +61,11 @@ pub fn write_samples(out_dir: &Path) -> Result<Vec<String>> {
         &sample_profile(),
         &sample_chats(),
         "samples",
+        "samples/ingest",
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {
-            let path = out_dir.join(format!("{}.md", doc.markdown_uuid));
+            let path = out_dir.join(format!("{}.md", doc.document_uuid));
             std::fs::write(&path, join(&doc.sections))?;
             paths.push(path.to_string_lossy().into_owned());
             Ok(())
@@ -131,7 +131,7 @@ fn chat(id: &str, display: &str, items: Vec<NormalizedChatItem>) -> NormalizedCh
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: id.to_string(),
+            document_uuid: id.to_string(),
             source_ref: None,
             items,
             orphan_reactions: Vec::new(),
@@ -253,6 +253,7 @@ fn group_chat() -> NormalizedChat {
             byte_len: Some(184_320),
             source_url: Some("https://example.invalid/blob/readout".to_string()),
             ref_id: None,
+            key: None,
         }],
         ..text("s2-data", "Data", T0 + 3_600_000, "")
     };

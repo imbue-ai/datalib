@@ -4,9 +4,9 @@
 //! made for it.
 
 use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_schema::data_nodes::PLACE_INDEX;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
-use datalib_schema::nodes::PLACE_INDEX;
 use datalib_unified_grid_and_search_index::at_node::{Arms, FACTS_SQL};
 use datalib_unified_grid_and_search_index::dolt_repo::{listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::query::parse_query;
@@ -56,7 +56,7 @@ fn documents() -> Vec<RenderedMarkdown> {
     let mut t2 = thread_in(WS, BRIDGE, T2, 2);
     let mut t3 = thread_in(WS, OPS, T3, 3);
     for t in [&mut t2, &mut t3] {
-        let md = t.markdown_uuid.clone();
+        let md = t.document_uuid.clone();
         t.filings.push(FilingRow::new(&md, &md, LBL));
     }
     let mut photo = page_under(PHOTO, None, 6);

@@ -418,7 +418,11 @@ ingest driver only logs the reach.
 The rules sit in `datalib/backend/dag/src/config.rs` (`accept_groups`,
 `accept_steps`, `accept_programs`, `accept_applets`) and `graph.rs`;
 `diagnostics.rs` explains the severities. A bad entry is dropped and
-the rest of the file runs.
+the rest of the file runs. The app shows a dropped entry on its Sources
+row. A `datalib-pipeline` verb that runs the loop (`sync`, `reset`,
+`free-disk-space`) prints why before it starts, does the rest, ends by
+saying how many entries were dropped, and exits 2, so a script reading
+the exit code learns that part of the config never ran.
 
 | the entry | is dropped when |
 |---|---|
@@ -607,8 +611,9 @@ Render fields and everything no section of the form names go under
 Advanced options. Editing renames the group in place and rewrites both
 steps where the first of them stood; a source missing one of its two
 steps gets it back on save. A download-only source (Linear, media,
-Lightroom, Apple Photos) still gets its render step: it renders no documents, only
-the source's storage report, which is what puts the source in the grid.
+Lightroom, Apple Photos) still gets its render step: it renders no documents, and
+counts the source's items for the Manage screen and carries the
+download's problems into the index.
 Its form offers no Rendering section.
 
 The screen lists groups, and the steps under each, in file order. So

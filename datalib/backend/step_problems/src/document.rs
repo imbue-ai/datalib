@@ -31,7 +31,7 @@ pub struct OfDocument {
 /// The most rows one document's banner carries.
 pub const MAX_ROWS: usize = 10_000;
 
-/// The problems of the document `markdown_uuid`, whose rows are `items`
+/// The problems of the document `document_uuid`, whose rows are `items`
 /// and whose source is `source_id`: the rows about the document itself,
 /// and the entity rows about one of its items. A download's problem names
 /// only its raw record, and reaches an item through a render store's
@@ -41,7 +41,7 @@ pub const MAX_ROWS: usize = 10_000;
 pub async fn of_document(
     data_root: &Path,
     source_id: &str,
-    markdown_uuid: &str,
+    document_uuid: &str,
     items: &[String],
     writing: &BTreeSet<String>,
 ) -> OfDocument {
@@ -101,10 +101,10 @@ pub async fn of_document(
     let items_json = serde_json::to_string(items).expect("strings encode");
     let mut rows: Vec<ProblemRow> = held
         .into_iter()
-        .filter(|r| is_about(r, markdown_uuid, &wanted, &linked))
+        .filter(|r| is_about(r, document_uuid, &wanted, &linked))
         .collect();
     for (file, pool, kind) in open {
-        let read = rows_of(&pool, &file, kind, markdown_uuid, &items_json, &keys).await;
+        let read = rows_of(&pool, &file, kind, document_uuid, &items_json, &keys).await;
         pool.close().await;
         match read {
             Ok(found) => rows.extend(found),
@@ -116,7 +116,7 @@ pub async fn of_document(
             row.item_uuid = linked.get(&row.scope_key).cloned();
         }
     }
-    rows.retain(|r| is_about(r, markdown_uuid, &wanted, &linked));
+    rows.retain(|r| is_about(r, document_uuid, &wanted, &linked));
     rows.sort_by(|a, b| {
         b.changed_at_utc
             .cmp(&a.changed_at_utc)
@@ -138,12 +138,12 @@ fn is_linkable(row: &ProblemRow) -> bool {
 /// that item was rendered from.
 fn is_about(
     row: &ProblemRow,
-    markdown_uuid: &str,
+    document_uuid: &str,
     items: &HashSet<&str>,
     linked: &HashMap<String, String>,
 ) -> bool {
     match row.scope_kind {
-        ScopeKind::Markdown => row.scope_key == markdown_uuid,
+        ScopeKind::Markdown => row.scope_key == document_uuid,
         ScopeKind::Entity => match &row.item_uuid {
             Some(item) => items.contains(item.as_str()),
             None => is_linkable(row) && linked.contains_key(&row.scope_key),
@@ -184,7 +184,7 @@ async fn rows_of(
     pool: &SqlitePool,
     file: &Path,
     kind: StoreKind,
-    markdown_uuid: &str,
+    document_uuid: &str,
     items: &str,
     keys: &str,
 ) -> Result<Vec<ProblemRow>> {
@@ -198,7 +198,7 @@ async fn rows_of(
         )
         .query()
         .bind(ScopeKind::Markdown.as_str())
-        .bind(markdown_uuid)
+        .bind(document_uuid)
         .bind(ScopeKind::Entity.as_str())
         .bind(items)
         .bind(keys)
@@ -209,7 +209,7 @@ async fn rows_of(
         let mut rows = DOCUMENT_ROWS
             .query()
             .bind(ScopeKind::Markdown.as_str())
-            .bind(markdown_uuid)
+            .bind(document_uuid)
             .fetch_all(pool)
             .await?;
         if keys != "[]" {

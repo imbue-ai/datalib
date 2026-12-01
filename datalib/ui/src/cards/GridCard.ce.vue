@@ -473,14 +473,14 @@ function indexFlag(v: boolean | null | undefined): string {
 // The index state for a row's document, or undefined before the first
 // /index_state response lands.
 function docIndexState(row: Row | null | undefined): DocIndexState | undefined {
-  if (!row?.markdown_uuid) return undefined;
-  return indexState.value.get(row.markdown_uuid);
+  if (!row?.document_uuid) return undefined;
+  return indexState.value.get(row.document_uuid);
 }
 
 function indexFlagTooltip(row: Row | null | undefined, which: "indexed" | "embedded"): string {
   if (!row) return "";
-  if (!row.markdown_uuid) return "This row has no rendered document.";
-  const st = indexState.value.get(row.markdown_uuid);
+  if (!row.document_uuid) return "This row has no rendered document.";
+  const st = indexState.value.get(row.document_uuid);
   if (!st) return "Checking the search index…";
   if (st.note) return st.note;
   const v = which === "indexed" ? st.indexed : st.embedded;
@@ -1609,7 +1609,7 @@ watch(frontendManifest, () => vueGrid?.slickGrid.invalidate());
 const extraColumns: Column[] = [
   {
     id: "search_indexed",
-    field: "markdown_uuid",
+    field: "document_uuid",
     name: "Indexed",
     hidden: true,
     toolTip: "Whether this row's rendered document is in the keyword index, at its current content",
@@ -1622,7 +1622,7 @@ const extraColumns: Column[] = [
   },
   {
     id: "search_embedded",
-    field: "markdown_uuid",
+    field: "document_uuid",
     name: "Embedded",
     hidden: true,
     toolTip:
@@ -1836,7 +1836,7 @@ const countSuffix = (n: number) => (n === 1 ? "" : ` (${n})`);
 /// of an address book.
 const cardsAmong = (m: MenuScope) =>
   hasContactsApp()
-    ? m.targets.filter((r) => r.contact_ref && rowKey(r) === r.markdown_uuid).map(rowKey)
+    ? m.targets.filter((r) => r.contact_ref && rowKey(r) === r.document_uuid).map(rowKey)
     : [];
 
 async function addCards(m: MenuScope) {
@@ -2111,7 +2111,7 @@ function changedColumns(row: Row | undefined): Set<string> {
   if (!names) return new Set();
   // The body is shown as Contents: its preview, or its hash when the
   // change is past the preview.
-  const asShown = (c: string) => (c === "preview" || c === "content_hash" ? "snippet" : c);
+  const asShown = (c: string) => (c === "preview" || c === "body_hash_blake3" ? "snippet" : c);
   return new Set(names.split("|").map(asShown));
 }
 

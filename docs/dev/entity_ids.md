@@ -4,7 +4,7 @@ Every searchable thing in Datalib carries an id. That one string is
 doing more jobs than it looks like:
 
 - the **primary key** of `grid_rows`;
-- for chat/thread/page rows, the **`markdown_uuid`** of the rendered
+- for chat/thread/page rows, the **`document_uuid`** of the rendered
   document, and its **`conversation_uuid`**;
 - the **`data-section-uuid` anchor** the renderer bakes into the
   markdown body, which the UI scrolls to and highlights;
@@ -32,7 +32,7 @@ let id = Identity::mint(
     composite_key(&[channel_id, ts]),    // the upstream's own key
     Some(date_ms),                       // the row's `created_at`, or None
 );
-// id.uuid          → grid_rows.uuid / markdown_uuid / the anchor
+// id.uuid          → grid_rows.uuid / document_uuid / the anchor
 // id.natural_key   → grid_rows.upstream_id
 // id.entity_kind   → grid_rows.upstream_entity_kind
 // the account      → grid_rows.upstream_account
@@ -54,7 +54,7 @@ it rendered. What is bought is that two sources over overlapping data
 account it came from — just work, as two sets of rows, with nothing to
 refuse and nothing to merge. Finding the same upstream thing across two
 sources is a query over the backpointer columns, not something the id
-does. Which source a row came from is `markdowns.source_id`.
+does. Which source a row came from is `documents.source_id`.
 
 ### The layout: the stamp first, then the hash
 
@@ -91,7 +91,7 @@ URL. Documents are also
 rewritten every sync their chat is touched, wherever their first message
 fell, so a time prefix buys them no adjacency — clustering at the left
 edge does. The same goes for a page Datalib composes (a source's
-timeseries, a storage report) and for a device row whose stamp is its
+timeseries) and for a device row whose stamp is its
 latest reading. What carries a stamp is the record with a stamp of its
 own: a message, a comment, a PR, a page Notion dated, a PDF whose Info
 dictionary dated it.
@@ -141,11 +141,8 @@ driver named) keeps a map from id to key, as beeper's parse does.
 
 ### Rows Datalib itself mints
 
-Two kinds of row are about a source's data without being it:
+One kind of row is about a source's data without being it:
 
-- a source's **storage report** (`datalib_step::introspect`) takes
-  `IdNamespace::Datalib` under the source's own group id, so it can
-  never collide with the rows it measures;
 - a **diff group's** rows are the source's own render, run under the
   diff group's name (`datalib_step::render_diff`). The source
   component of every id is then the diff group's, so the diff's rows
@@ -190,7 +187,7 @@ from:
 | `upstream_entity_kind` | The `entity_kind` component — the upstream's vocabulary |
 | `upstream_account` | The account the record itself names; NULL when it names none. Not `account`, which is the login the mirror was fetched under |
 
-Together with `provider` (its own column), `markdowns.source_id` (the
+Together with `provider` (its own column), `documents.source_id` (the
 source) and `created_at_utc` (the stamp) that is the entire recipe, so
 `entity_id(provider, source_id, upstream_account, upstream_entity_kind,
 upstream_id, stamp_of(uuid)) == uuid` holds by construction, with

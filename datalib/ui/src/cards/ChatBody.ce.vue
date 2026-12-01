@@ -92,9 +92,9 @@ const props = defineProps<{
    * source and destination is visually obvious across columns.
    */
   hoverAnchorUuid?: string | null;
-  /** The markdown_uuid of the body we're rendering: the page a 🔗
+  /** The document_uuid of the body we're rendering: the page a 🔗
    *  button's link names. */
-  markdownUuid?: string | null;
+  documentUuid?: string | null;
   /** The document's title, written into a 🔗 link for a person to read. */
   docTitle?: string | null;
   /**
@@ -105,6 +105,12 @@ const props = defineProps<{
   remoteAccept?: (url: string) => boolean;
   /** What this body is, for the server's answer (`remoteMedia.ts`). */
   remoteContext?: RemoteContext;
+  /**
+   * Which file keys the body names hold bytes: the server's answer. One
+   * that does not is drawn as not downloaded. A new function re-renders
+   * the body under the new answer.
+   */
+  keyHeld?: (address: string) => boolean;
   /** The source this document came from: a person card opened from one
    *  of its chips leads with that source's record. */
   sourceId?: string | null;
@@ -150,13 +156,18 @@ const body = frameBody;
 /// about remote media, and the remote references they carry.
 let drawnNodes: readonly BodyNode[] = [];
 let drawnAccept: RemoteAccept | undefined;
+let drawnHeld: ((address: string) => boolean) | undefined;
 let drawnRemote: RemoteRef[] = [];
 let frameStops: (() => void)[] = [];
 
 type RemoteAccept = ((url: string) => boolean) | undefined;
 
 function render(nodes: readonly BodyNode[]) {
-  return renderDocument(nodes, { accept: props.remoteAccept, context: props.remoteContext });
+  return renderDocument(nodes, {
+    accept: props.remoteAccept,
+    context: props.remoteContext,
+    held: props.keyHeld,
+  });
 }
 
 // A re-render that only let an image through must not scroll the
@@ -312,10 +323,10 @@ async function onCopyClick(ev: MouseEvent) {
   if (!btn) return;
   ev.preventDefault();
   ev.stopPropagation();
-  const markdownUuid = props.markdownUuid;
-  if (!btn.dataset.uuid || !markdownUuid) return;
+  const documentUuid = props.documentUuid;
+  if (!btn.dataset.uuid || !documentUuid) return;
   try {
-    await navigator.clipboard.writeText(linkOfButton(btn, markdownUuid, props.docTitle ?? ""));
+    await navigator.clipboard.writeText(linkOfButton(btn, documentUuid, props.docTitle ?? ""));
     const prev = btn.textContent;
     btn.textContent = "✓";
     btn.classList.add("copied");
@@ -382,7 +393,7 @@ function onBodyMouseOver(ev: MouseEvent) {
   const edge = (props.outgoingEdges ?? []).find((e) => e.edge_uuid === el.dataset.edgeId);
   if (!edge) return;
   emit("hover-edge", {
-    md: edge.dst_markdown_uuid,
+    md: edge.dst_document_uuid,
     anchor: edge.dst_anchor_uuid || null,
   });
 }
@@ -452,7 +463,7 @@ function topOnScreen(el: HTMLElement): { node: Element; top: number } | null {
 /// reader does not move; anew otherwise.
 function draw(el: HTMLElement): "new" | "grew" | "same" {
   const g =
-    drawnAccept === props.remoteAccept
+    drawnAccept === props.remoteAccept && drawnHeld === props.keyHeld
       ? growth(drawnNodes, props.pieces)
       : { kind: "new" as const };
   if (g.kind === "new") {
@@ -469,6 +480,7 @@ function draw(el: HTMLElement): "new" | "grew" | "same" {
   }
   drawnNodes = props.pieces;
   drawnAccept = props.remoteAccept;
+  drawnHeld = props.keyHeld;
   if (g.kind !== "same") emit("remote-media", drawnRemote);
   return g.kind;
 }
@@ -570,11 +582,11 @@ function onFrameLoad() {
   on("mouseout", onBodyMouseOut);
   on("scroll", askNearEnds);
   on("copy", (ev) => {
-    const markdownUuid = props.markdownUuid;
+    const documentUuid = props.documentUuid;
     const title = props.docTitle ?? "";
     copyWithHandles(ev, doc.body, (f) => {
       const dates = rewriteDatesForCopy(f);
-      const links = markdownUuid ? rewriteLinkButtonsForCopy(f, markdownUuid, title) : false;
+      const links = documentUuid ? rewriteLinkButtonsForCopy(f, documentUuid, title) : false;
       return dates || links;
     });
   });
@@ -584,21 +596,21 @@ function onFrameLoad() {
     emit("frame-contextmenu", ev, { win, dx: r.left, dy: r.top });
   });
   frameStops.push(mirrorDensity(doc), forwardAppKeys(doc));
-  doc.documentElement.dataset.markdownUuid = props.markdownUuid ?? "";
+  doc.documentElement.dataset.documentUuid = props.documentUuid ?? "";
   frameBody.value = doc.body;
   bodyChanged = true;
   paint();
 }
 onBeforeUnmount(releaseFrame);
 watch(
-  () => props.markdownUuid,
+  () => props.documentUuid,
   (uuid) => {
     const doc = frameBody.value?.ownerDocument;
-    if (doc) doc.documentElement.dataset.markdownUuid = uuid ?? "";
+    if (doc) doc.documentElement.dataset.documentUuid = uuid ?? "";
   },
 );
 
-watch([() => props.pieces, () => props.remoteAccept], async () => {
+watch([() => props.pieces, () => props.remoteAccept, () => props.keyHeld], async () => {
   await nextTick();
   paint();
 });

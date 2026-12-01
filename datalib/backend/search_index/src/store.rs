@@ -15,7 +15,7 @@ use anyhow::{Context, Result};
 use sqlx::sqlite::SqlitePool;
 use sqlx::SqliteConnection;
 
-use crate::IndexDoc;
+use crate::{IndexDoc, IndexKey};
 use datalib_sql::{sql, sql_id};
 use sqlx::Row;
 
@@ -30,8 +30,9 @@ pub const DDL: [&str; 6] = [
     "CREATE TABLE IF NOT EXISTS search_documents (
         doc_id INTEGER PRIMARY KEY,
         source_id TEXT NOT NULL,
-        markdown_uuid TEXT NOT NULL UNIQUE,
-        content_hash TEXT NOT NULL,
+        document_uuid TEXT NOT NULL UNIQUE,
+        text_hash_blake3 TEXT NOT NULL,
+        text_version INTEGER NOT NULL,
         conversation INTEGER NOT NULL
     )",
     "CREATE INDEX IF NOT EXISTS search_documents_by_source ON search_documents (source_id)",
@@ -62,9 +63,18 @@ pub const DDL: [&str; 6] = [
     // finished at, so a pass whose source has not moved reads nothing.
     "CREATE TABLE IF NOT EXISTS search_sources (
         source_id TEXT PRIMARY KEY,
-        read_at TEXT NOT NULL
+        read_at TEXT NOT NULL,
+        text_version INTEGER NOT NULL
     )",
 ];
+
+/// Where a source's keyword pass read: the render store's commit, and the
+/// text version it drew every document with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadAt {
+    pub commit: String,
+    pub text_version: u32,
+}
 
 /// How long a write waits for the file. The grid index's step holds it
 /// for one source's load at a time: seconds when a sync changes a few
@@ -109,18 +119,30 @@ impl Index {
         self.pool.close().await;
     }
 
-    /// `markdown_uuid → content_hash` for every document of `source_id`.
-    pub async fn indexed(&self, source_id: &str) -> Result<BTreeMap<String, String>> {
-        let rows: Vec<(String, String)> = sql!(
+    /// `document_uuid → key` for every document of `source_id`.
+    pub async fn indexed(&self, source_id: &str) -> Result<BTreeMap<String, IndexKey>> {
+        let rows: Vec<(String, String, u32)> = sql!(
             "search_index.store.list_documents_of_source",
-            "SELECT markdown_uuid, content_hash FROM search_documents WHERE source_id = ?"
+            "SELECT document_uuid, text_hash_blake3, text_version FROM search_documents \
+              WHERE source_id = ?"
         )
         .query_as()
         .bind(source_id)
         .fetch_all(&self.pool)
         .await
         .context("read the indexed documents")?;
-        Ok(rows.into_iter().collect())
+        Ok(rows
+            .into_iter()
+            .map(|(uuid, text_hash_blake3, text_version)| {
+                (
+                    uuid,
+                    IndexKey {
+                        text_hash_blake3,
+                        text_version,
+                    },
+                )
+            })
+            .collect())
     }
 
     /// Indexes `docs`, committing after about [`PUT_BYTES`] of their text
@@ -153,13 +175,13 @@ impl Index {
         Ok(())
     }
 
-    pub async fn remove(&self, markdown_uuids: &[String]) -> Result<()> {
-        for batch in markdown_uuids.chunks(REMOVE_BATCH) {
+    pub async fn remove(&self, document_uuids: &[String]) -> Result<()> {
+        for batch in document_uuids.chunks(REMOVE_BATCH) {
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let ids: Vec<i64> = sql!(
                 "search_index.store.find_doc_ids_to_remove",
                 "SELECT doc_id FROM search_documents \
-                  WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+                  WHERE document_uuid IN (SELECT value FROM json_each(?))"
             )
             .query_scalar()
             .bind(serde_json::to_string(batch)?)
@@ -186,7 +208,7 @@ impl Index {
     pub async fn keep_sources(&self, sources: &[String]) -> Result<usize> {
         let gone: Vec<String> = sql!(
             "search_index.store.list_documents_of_dropped_sources",
-            "SELECT markdown_uuid FROM search_documents \
+            "SELECT document_uuid FROM search_documents \
               WHERE source_id NOT IN (SELECT value FROM json_each(?))"
         )
         .query_scalar()
@@ -210,31 +232,38 @@ impl Index {
 
     /// What `source_id`'s last finished keyword pass read, as
     /// [`Index::set_read_at`] wrote it; `None` before its first.
-    pub async fn read_at(&self, source_id: &str) -> Result<Option<String>> {
-        sql!(
+    pub async fn read_at(&self, source_id: &str) -> Result<Option<ReadAt>> {
+        let row: Option<(String, u32)> = sql!(
             "search_index.store.read_pass_position",
-            "SELECT read_at FROM search_sources WHERE source_id = ?"
+            "SELECT read_at, text_version FROM search_sources WHERE source_id = ?"
         )
-        .query_scalar()
+        .query_as()
         .bind(source_id)
         .fetch_optional(&self.pool)
         .await
-        .context("read where the source's keyword pass last read")
+        .context("read where the source's keyword pass last read")?;
+        Ok(row.map(|(commit, text_version)| ReadAt {
+            commit,
+            text_version,
+        }))
     }
 
     /// Records that `source_id`'s documents are in line with what it read
     /// at `read_at`; `None` forgets it, so the next pass reads it whole.
-    pub async fn set_read_at(&self, source_id: &str, read_at: Option<&str>) -> Result<()> {
+    pub async fn set_read_at(&self, source_id: &str, read_at: Option<&ReadAt>) -> Result<()> {
         let done = match read_at {
             Some(at) => {
                 sql!(
                     "search_index.store.upsert_pass_position",
-                    "INSERT INTO search_sources (source_id, read_at) VALUES (?1, ?2) \
-                 ON CONFLICT (source_id) DO UPDATE SET read_at = excluded.read_at"
+                    "INSERT INTO search_sources (source_id, read_at, text_version) \
+                     VALUES (?1, ?2, ?3) \
+                 ON CONFLICT (source_id) DO UPDATE \
+                   SET read_at = excluded.read_at, text_version = excluded.text_version"
                 )
                 .query()
                 .bind(source_id)
-                .bind(at)
+                .bind(&at.commit)
+                .bind(at.text_version)
                 .execute(&self.pool)
                 .await
             }
@@ -264,33 +293,40 @@ impl Index {
 /// replaced under the id it had, a new one gets one. `false` when every
 /// one was already held as it is.
 async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<bool> {
-    let held: BTreeMap<String, (i64, String, String)> = sql!(
+    let held: BTreeMap<String, (i64, String, IndexKey)> = sql!(
         "search_index.store.find_documents_of_batch",
-        "SELECT markdown_uuid, doc_id, source_id, content_hash FROM search_documents \
-          WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "SELECT document_uuid, doc_id, source_id, text_hash_blake3, text_version \
+           FROM search_documents \
+          WHERE document_uuid IN (SELECT value FROM json_each(?))"
     )
-    .query_as::<(String, i64, String, String)>()
+    .query_as::<(String, i64, String, String, u32)>()
     .bind(serde_json::to_string(
         &docs
             .iter()
-            .map(|d| d.markdown_uuid.as_str())
+            .map(|d| d.document_uuid.as_str())
             .collect::<Vec<_>>(),
     )?)
     .fetch_all(&mut *conn)
     .await?
     .into_iter()
-    .map(|(uuid, id, source, hash)| (uuid, (id, source, hash)))
+    .map(|(uuid, id, source, text_hash_blake3, text_version)| {
+        let key = IndexKey {
+            text_hash_blake3,
+            text_version,
+        };
+        (uuid, (id, source, key))
+    })
     .collect();
     // The last of a document named twice is the one indexed.
     let mut last: BTreeMap<&str, &IndexDoc> = BTreeMap::new();
     for doc in docs {
-        last.insert(&doc.markdown_uuid, doc);
+        last.insert(&doc.document_uuid, doc);
     }
     let owed: Vec<&IndexDoc> = last
         .into_values()
         .filter(|d| {
-            held.get(&d.markdown_uuid)
-                .is_none_or(|(_, source, hash)| *source != d.source_id || *hash != d.content_hash)
+            held.get(&d.document_uuid)
+                .is_none_or(|(_, source, key)| *source != d.source_id || *key != d.key)
         })
         .collect();
     if owed.is_empty() {
@@ -298,22 +334,25 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     }
     let replaced: Vec<i64> = owed
         .iter()
-        .filter_map(|d| held.get(&d.markdown_uuid).map(|(id, _, _)| *id))
+        .filter_map(|d| held.get(&d.document_uuid).map(|(id, _, _)| *id))
         .collect();
     clear(conn, &replaced).await?;
     let ids: BTreeMap<String, i64> = datalib_sql::values::fetch(
         conn,
         sql_id!("search_index.store.upsert_documents"),
-        "INSERT INTO search_documents (source_id, markdown_uuid, content_hash, conversation)",
-        4,
-        "ON CONFLICT (markdown_uuid) DO UPDATE SET source_id = excluded.source_id, \
-         content_hash = excluded.content_hash, conversation = excluded.conversation \
-         RETURNING markdown_uuid, doc_id",
+        "INSERT INTO search_documents \
+         (source_id, document_uuid, text_hash_blake3, text_version, conversation)",
+        5,
+        "ON CONFLICT (document_uuid) DO UPDATE SET source_id = excluded.source_id, \
+         text_hash_blake3 = excluded.text_hash_blake3, \
+         text_version = excluded.text_version, conversation = excluded.conversation \
+         RETURNING document_uuid, doc_id",
         &owed,
         |q, d| {
             q.bind(&d.source_id)
-                .bind(&d.markdown_uuid)
-                .bind(&d.content_hash)
+                .bind(&d.document_uuid)
+                .bind(&d.key.text_hash_blake3)
+                .bind(d.key.text_version)
                 .bind(d.is_conversation())
         },
     )
@@ -324,8 +363,8 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     let mut sections: Vec<Placed> = Vec::new();
     for doc in &owed {
         let doc_id = *ids
-            .get(&doc.markdown_uuid)
-            .with_context(|| format!("no id for document {}", doc.markdown_uuid))?;
+            .get(&doc.document_uuid)
+            .with_context(|| format!("no id for document {}", doc.document_uuid))?;
         let mut at = 0i64;
         for (seq, section) in doc.sections_or_one().iter().enumerate() {
             let end = at + section.text.len() as i64;

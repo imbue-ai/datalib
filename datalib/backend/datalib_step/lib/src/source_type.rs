@@ -160,9 +160,8 @@ impl SourceType {
     }
 
     /// The raw table whose rows are this source's items, for a type
-    /// that renders no documents to count them in. The storage report
-    /// already counts every table, so the number costs nothing. `None`
-    /// for a type whose documents count their own items.
+    /// that renders no documents to count them in (`items::count`).
+    /// `None` for a type whose documents count their own items.
     pub const fn item_table(self) -> Option<&'static str> {
         match self {
             SourceType::FileInventory => Some("files"),

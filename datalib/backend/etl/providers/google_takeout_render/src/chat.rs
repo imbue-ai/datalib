@@ -389,7 +389,7 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: chat_id.uuid,
+            document_uuid: chat_id.uuid,
             source_ref: None,
             items,
         }],
@@ -925,6 +925,7 @@ fn files(
             byte_len: None,
             source_url: None,
             ref_id: Some(ChatAttachmentRow::pk_recipe(ctx.message_id, export)),
+            key: None,
         });
     }
     out

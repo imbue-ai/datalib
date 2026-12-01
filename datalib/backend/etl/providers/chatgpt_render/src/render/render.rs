@@ -83,7 +83,6 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
-        fetch_on_request: false,
     }
 }
 
@@ -92,6 +91,7 @@ fn profile() -> RenderProfile {
 pub fn render_all(
     parsed: &ParsedChatGPTApi,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
     blob_bytes: u64,
@@ -123,6 +123,7 @@ pub fn render_all(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        blob_step,
         chats.iter().map(|c| c.render_units.len()).sum(),
         progress,
         on_doc_complete,
@@ -296,7 +297,7 @@ fn build_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: chat_uuid,
+            document_uuid: chat_uuid,
             source_ref: None,
             items,
         }],
@@ -484,6 +485,9 @@ fn att_to_norm(a: &OAAttachmentRef) -> NormalizedAttachment {
         byte_len: None,
         source_url: None,
         ref_id: Some(a.file_id.clone()),
+        key: Some(datalib_etl_chat_common::FileKey::of::<
+            datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow,
+        >(&a.file_id)),
     }
 }
 
@@ -660,6 +664,7 @@ mod tree_tests {
         render_all(
             &parsed,
             "gpt",
+            "gpt/ingest",
             &Progress::noop(),
             &mut |d| {
                 docs.push(d);
@@ -671,7 +676,7 @@ mod tree_tests {
         let tree = |c: &str| {
             let doc = docs
                 .iter()
-                .find(|d| d.markdown_uuid == ids::conversation("gpt", c).uuid)
+                .find(|d| d.document_uuid == ids::conversation("gpt", c).uuid)
                 .unwrap();
             doc.data_nodes
                 .iter()

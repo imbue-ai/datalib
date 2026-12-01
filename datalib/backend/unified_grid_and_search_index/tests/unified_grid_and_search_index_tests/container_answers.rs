@@ -46,23 +46,24 @@ fn line(row: &sqlx::sqlite::SqliteRow) -> String {
 async fn answers(index: &Path, prefix: &str) {
     let root = library(index);
     let pool = open_readonly(&datalib_core::layout::grid_index_db(&root)).await;
-    let sources: Vec<String> = test_sql!("SELECT DISTINCT source_id FROM nodes ORDER BY source_id")
-        .query_scalar()
-        .fetch_all(&pool)
-        .await
-        .expect("list the sources with nodes");
+    let sources: Vec<String> =
+        test_sql!("SELECT DISTINCT source_id FROM data_nodes ORDER BY source_id")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .expect("list the sources with nodes");
     assert!(!sources.is_empty(), "the index holds nodes");
     let repo = DoltRepo::open(root.clone()).await.expect("open the repo");
     for source in sources {
         let mut out = String::new();
         writeln!(out, "# nodes, and the grid row each has").unwrap();
         let nodes = test_sql!(
-            "SELECT n.*, g.markdown_uuid AS row_markdown_uuid, g.is_document AS row_is_document, \
+            "SELECT n.*, g.document_uuid AS row_document_uuid, g.is_document AS row_is_document, \
                     g.kind AS row_kind, g.provider AS row_provider, \
                     g.source_label AS row_source_label, g.conversation_name AS row_name, \
                     g.parent_uuid AS row_parent_uuid, g.place_uuid AS row_place_uuid, \
                     g.read_uuid AS row_read_uuid \
-               FROM nodes n LEFT JOIN grid_rows g ON g.uuid = n.uuid \
+               FROM data_nodes n LEFT JOIN grid_rows g ON g.uuid = n.uuid \
               WHERE n.source_id = ? ORDER BY n.uuid"
         )
         .query()
@@ -99,8 +100,8 @@ async fn answers(index: &Path, prefix: &str) {
             for p in &page.places {
                 writeln!(
                     out,
-                    "  {} {:?} {} sort_key={:?} markdown_uuid={:?} places_below={}",
-                    p.uuid, p.name, p.kind, p.sort_key, p.markdown_uuid, p.places_below
+                    "  {} {:?} {} sort_key={:?} document_uuid={:?} places_below={}",
+                    p.uuid, p.name, p.kind, p.sort_key, p.document_uuid, p.places_below
                 )
                 .unwrap();
             }

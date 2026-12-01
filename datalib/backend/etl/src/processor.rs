@@ -3,6 +3,8 @@
 //! `datalib_etl_render::processor`.
 
 use std::collections::HashSet;
+
+use app_schema::remote_media::allow::RemoteMediaAllowRow;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -69,9 +71,8 @@ pub struct RunCtx<'a> {
     /// Per-source "what changed" counters, which the ingest driver also
     /// installs as the ambient scope (`download_metrics::scope`).
     metrics: Arc<DownloadMetrics>,
-    /// The ids of the files a person asked this source to fetch despite
-    /// its size limit ([`RunCtx::with_files_asked_for`]).
-    files_asked_for: Arc<HashSet<String>>,
+    /// What a person let load or fetch ([`RunCtx::with_allows`]).
+    allows: Arc<Vec<RemoteMediaAllowRow>>,
 }
 
 impl<'a> RunCtx<'a> {
@@ -91,20 +92,29 @@ impl<'a> RunCtx<'a> {
             progress,
             control,
             metrics,
-            files_asked_for: Arc::default(),
+            allows: Arc::default(),
         }
     }
 
-    /// The files a person asked for, by the id the source's download
-    /// names each file by: the `record` rows `datalib-http` wrote for this
-    /// source (`datalib_core::asked_for`).
-    pub fn with_files_asked_for(mut self, files: HashSet<String>) -> Self {
-        self.files_asked_for = Arc::new(files);
+    /// The rows `datalib-http` keeps of what a person let load or fetch
+    /// (`datalib_core::asked_for`), which
+    /// `app_schema::remote_media::covering` judges.
+    pub fn with_allows(mut self, rows: Arc<Vec<RemoteMediaAllowRow>>) -> Self {
+        self.allows = rows;
         self
     }
 
+    pub fn allows(&self) -> Arc<Vec<RemoteMediaAllowRow>> {
+        self.allows.clone()
+    }
+
+    /// The ids of the files a person asked this source to fetch despite
+    /// its size limit, as its download names each file.
     pub fn files_asked_for(&self) -> Arc<HashSet<String>> {
-        self.files_asked_for.clone()
+        Arc::new(app_schema::remote_media::files_asked_for(
+            &self.allows,
+            self.name,
+        ))
     }
 
     /// How often this run seals partial output.
@@ -114,7 +124,7 @@ impl<'a> RunCtx<'a> {
 
     /// Run a download against its doltlite store: `body` gets the
     /// [`Sealer`](crate::raw_store::Sealer) for its own batch boundaries
-    /// and returns the run's summary. The store, and `cas_pool` when the
+    /// and returns the run's summary. The store, and the blob CAS when the
     /// source keeps a blob CAS, are committed and closed on `Ok` and
     /// closed uncommitted on `Err`; see
     /// [`RawStoreSession::run`](crate::raw_store::RawStoreSession::run).
@@ -128,7 +138,7 @@ impl<'a> RunCtx<'a> {
         Fut: std::future::Future<Output = Result<String>>,
     {
         crate::raw_store::RawStoreSession::open(pool, cas_pool, self)
-            .await
+            .await?
             .run(body)
             .await
     }

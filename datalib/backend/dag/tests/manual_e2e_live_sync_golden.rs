@@ -57,35 +57,8 @@ fn scrub_presigned(s: &str) -> String {
     out
 }
 
-/// Blank the `Size` cell of a storage table row (`| 658.4 KiB |`): a
-/// store's size on disk wobbles run-to-run at equal row counts, which is
-/// why `source_measurements.bytes` is redacted too. The row's `Count`
-/// cell (`16 rows`, `4 files`) is the signal and stays.
-fn scrub_sizes(s: &str) -> String {
-    const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB", "TiB"];
-    let is_size = |cell: &str| {
-        let cell = cell.trim();
-        UNITS.iter().any(|u| {
-            cell.strip_suffix(u)
-                .is_some_and(|n| !n.is_empty() && n.trim_end().parse::<f64>().is_ok())
-        })
-    };
-    s.lines()
-        .map(|line| {
-            if !line.starts_with('|') || !line.split('|').any(is_size) {
-                return line.to_string();
-            }
-            line.split('|')
-                .map(|cell| if is_size(cell) { " <size> " } else { cell })
-                .collect::<Vec<_>>()
-                .join("|")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn normalize_str(s: &str) -> String {
-    scrub_sizes(&scrub_presigned(&norm_data_root(s)))
+    scrub_presigned(&norm_data_root(s))
 }
 
 /// Redact dolt `commit=<hash>` substrings embedded in a human-readable string.
@@ -232,17 +205,6 @@ fn is_github_repo_object(map: &serde_json::Map<String, Value>) -> bool {
     map.contains_key("full_name") && map.contains_key("default_branch")
 }
 
-/// A `grid_rows` row of the storage page whose `byte_size` is a store's
-/// size on disk — the same number `source_measurements.bytes` and the
-/// page's `Size` cell carry, redacted for the same reason. A row of any
-/// other kind keeps its `byte_size`: there it measures the content.
-fn is_storage_row(map: &serde_json::Map<String, Value>) -> bool {
-    matches!(
-        map.get("kind").and_then(Value::as_str),
-        Some("Source Size") | Some("Store")
-    )
-}
-
 /// Per-TABLE volatile columns: `(table, keys)` redacted only in rows of that
 /// table. Applied in [`redact_row`], which knows the table name for
 /// certain — no shape-sniffing required.
@@ -251,10 +213,6 @@ const TABLE_VOLATILE_KEYS: &[(&str, &[&str])] = &[
     // clock, and the `git_hash` row (redacted below, by key) is a new
     // commit on every bake. The versions and the schema hash stay.
     ("_datalib_meta", &["written_at_utc"]),
-    // A store's size on disk wobbles run-to-run at equal row counts
-    // (page layout, chunk ordering), the same way the extract-metrics
-    // `bytes_*` did; `items` carries the signal.
-    ("source_measurements", &["bytes"]),
 ];
 
 /// Stores dumped as one row count per table instead of row by row. A
@@ -688,18 +646,6 @@ fn manual_e2e_live_sync_golden() {
         assert_snapshot!("search_terms", search_terms(&data_root));
     });
 
-    // The Library tree with every level opened, and how many threads,
-    // documents and photos of each kind each place holds, held or filed:
-    // where each source's records sit, as a person browsing finds them
-    // (`library_tree.rs` in the index crate; the TNG golden names them).
-    insta::with_settings!({
-        snapshot_path => snap_base().join("unified_grid_and_search_index").display().to_string(),
-        prepend_module_to_snapshot => false,
-        description => "the Library tree, every level opened, and how many items of each kind each place holds",
-    }, {
-        assert_snapshot!("library_tree", library_tree(&data_root));
-    });
-
     // Every calendar's occurrences, one a line, and each calendar
     // mirrored whole beside what the service lists for the same days
     // (`manual_e2e_occurrences.rs`).
@@ -756,6 +702,22 @@ fn manual_e2e_live_sync_golden() {
         }, {
             assert_json_snapshot!("overlay", overlay_before);
         });
+    });
+
+    // The Library tree with every level opened, as the app opens it, and
+    // how many threads, documents and photos of each kind each place
+    // holds, held or filed: where each source's records sit, and the
+    // folders, links and labels laid over them (`datalib-applet tree`;
+    // the TNG golden names the items).
+    insta::with_settings!({
+        snapshot_path => snap_base().join("unified_grid_and_search_index").display().to_string(),
+        prepend_module_to_snapshot => false,
+        description => "the Library tree, every level opened, and how many items of each kind each place holds",
+    }, {
+        assert_snapshot!(
+            "library_tree",
+            datalib_curated_overlay::library_tree(&bin_dir().join("datalib-applet"), &data_root, true)
+        );
     });
 
     // ── Second run: incrementality check ──────────────────────────────
@@ -1413,7 +1375,7 @@ fn rendered_documents(dir: &Path) -> u64 {
     else {
         return 0;
     };
-    let rows = store.markdown_rows().expect("read the documents");
+    let rows = store.document_rows().expect("read the documents");
     store.close();
     rows.len() as u64
 }
@@ -1490,25 +1452,6 @@ async fn latest_sync_run(path: &Path) -> Value {
     serde_json::json!({
         "status": status,
         "summary": summary,
-    })
-}
-
-/// The Library tree over `data_root`'s grid index, every level opened, each
-/// place's items counted by kind.
-fn library_tree(data_root: &Path) -> String {
-    use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
-    use datalib_unified_grid_and_search_index::library_tree::{text, Contents};
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("build tokio runtime for the tree read");
-    rt.block_on(async {
-        let repo = DoltRepo::open(std::sync::Arc::new(data_root.to_path_buf()))
-            .await
-            .expect("open the grid index");
-        text(&repo, Contents::Counted)
-            .await
-            .expect("read the Library tree")
     })
 }
 
@@ -2034,11 +1977,9 @@ fn strip_volatile(v: &mut Value) {
     match v {
         Value::Object(map) => {
             let repo = is_github_repo_object(map);
-            let storage = is_storage_row(map);
             for (k, child) in map.iter_mut() {
                 if VOLATILE_KEYS.contains(&k.as_str())
                     || (repo && REPO_VOLATILE_KEYS.contains(&k.as_str()))
-                    || (storage && k == "byte_size")
                 {
                     *child = Value::String(REDACTED.into());
                     continue;

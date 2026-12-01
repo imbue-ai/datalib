@@ -15,8 +15,8 @@ The `unified_grid_and_search_index` applet serves the documents, and
 [the applets](applets.md) says how to call one:
 
 - `GET /applet/unified_grid_and_search_index/search?q=…` finds them. Each row
-  names its document by `markdown_uuid`.
-- `GET /applet/unified_grid_and_search_index/chat/{markdown_uuid}` answers one,
+  names its document by `document_uuid`.
+- `GET /applet/unified_grid_and_search_index/chat/{document_uuid}` answers one,
   as JSON. `body` is the markdown, without its front matter; beside it
   are what the index knows of the document (`name`, `created_at`,
   `source_url`, `problems`, its links to other documents). Add
@@ -158,8 +158,8 @@ handles into one contact of their own; the
 <span class="time-range"><time datetime="2026-09-18T19:00:00-07:00" …>…</time> – <time datetime="2026-09-18T22:00:00-07:00" …>…</time></span>
 ```
 
-- An **instant** is RFC 3339 with an explicit offset, to the second.
-  `+00:00` is a clock that really read UTC; `Z` means the clock is
+- An **instant** is RFC 3339 to the second, ending in an offset or in
+  `Z`. `+00:00` is a clock that really read UTC; `Z` means the clock is
   unknown (below).
 - A **day** is `YYYY-MM-DD`: the same day wherever it is read, so never
   convert it to an instant.
@@ -186,56 +186,79 @@ nearest thing to its sender's clock that the source has:
 **`Z` says the clock is unknown.** In RFC 9557, which updated RFC
 3339, `Z` means "the instant in UTC is known, the local offset is not",
 and `+00:00` means the time really was on UTC's clock. (RFC 3339 spelled
-the first `-00:00`; read that the same way.) A message's time is written
-with `Z` when its source records only an instant: a Slack message (an
+the first `-00:00`; read that the same way.) A time is written with `Z`
+when its source records only an instant: a Slack message (an
 author's profile names where they are now, not where they were when
 they wrote it), a Discord message (its id holds the instant), a phone
 backup's milliseconds (SMS, iMessage, Signal), a
 service stamping its own UTC (a Drive, Todoist, Notion, GitHub or
-GitLab comment). Show such a
-time on your reader's own clock rather than as UTC; Datalib's viewer
-does that under "as written". Any parser reads it as the same instant.
-
-Other stamps in a page (an event's time, a page's "Last changed") are
-written with an explicit offset, so a service's `Z` there still comes
-out as `+00:00`.
+GitLab comment). That holds for every `<time>` on a page, not only a
+message's: a calendar event's "Added" and "Last changed", a Todoist
+task's "completed", a post's "Edited", a sensor's first and last
+reading. Show such a time on your reader's own clock rather than as
+UTC; Datalib's viewer does that under "as written". Any parser reads it
+as the same instant.
 
 A message with no time at all reads `<span class="msg-ts">(no timestamp)</span>`
 rather than a made-up one.
 
 ## Attachments and images
 
-An attachment, an inline image or a photo the mirror holds is linked at
-an address on Datalib's own server:
+An attachment, an inline image or a photo is linked at an address on
+Datalib's own server. A chat attachment, an email's attachment or
+image, a Notion upload and an image in a Claude Code or Codex session
+are linked by their key, which names the file the way its source does,
+whether or not the mirror holds it yet:
 
 ```markdown
-[briefing.pdf](/data/gmail/ingest/blob/<blake3>/part/<blake3>)
-![](/data/notion/ingest/blob/<blake3>)
+📎 [warp_core.pdf](/data/slack/ingest/ref/slack_attachments/F0123) — 52.0 MiB
+![](/data/gmail/ingest/ref/email_remote_media/https%3A%2F%2Frisa.tourism%2Flagoon.jpg)
+[briefing.pdf](/data/gmail/ingest/ref/email_blobs/<blob id>/part/<blake3>)
+![shot](/data/notion/ingest/ref/notion_attachments/https%3A%2F%2Fprod-files-secure…%2Fshot.png)
 ```
 
+`/data/<group>/<function>/ref/<edge table>/<ref>` is a key: the table
+the source's download records the file in, and the source's own id for
+the file, percent-encoded into one segment. It answers the file's bytes
+once the download holds them and 404 until then, so the document never
+changes when a file arrives; ask again rather than caching a 404. `POST
+/api/data/held` with `{"addresses": [...]}` answers `{"held": [...]}`,
+the ones of those addresses that hold bytes now. `…/part/<hash>` after
+an email's key is one part of the email kept whole: the part whose
+decoded bytes hash to `<hash>`.
+
 `/data/<group>/<function>/blob/<hash>` is a file the source's download
-kept, by the hash of its bytes; `…/part/<hash>` is one part of an email
-kept whole. Both are paths on `datalib-http`'s origin, behind the same
+kept, by the hash of its bytes, as the sources not yet on keys link
+theirs; `…/part/<hash>` after it is one part of an email kept whole. All three are paths on `datalib-http`'s origin, behind the same
 API token as the applets (`Authorization: Bearer …`). The answer never
 changes, so cache it for good. The server sends a type outside its
 short list of safe ones as `application/octet-stream`, sends every file
 but a PDF under a policy that runs no script, and answers an unknown
-address with 404.
+address with 404. A hash address's answer never changes; a key's can,
+once, when its file arrives.
 
-A file the source knows of but does not hold is not a link. It is
-drawn as `<span class="file-missing">name — why</span>`, such as
-`delta_shield.png — 52.0 MiB, not downloaded`. Where the source fetches
-one file a person asks for despite its size limit, the span also carries
-`data-ref="<file id>"`, the id the source names the file by.
+A file the source knows of, has no key for and does not hold is not a
+link. It is drawn as `<span class="file-missing">name — why</span>`,
+such as `holodeck.mov — 3.0 GiB, not downloaded`. Datalib's viewer draws
+a key that is not held the same way, and its right-click menu offers to
+fetch the file: the source's next download fetches it despite its size
+limit, where the source fetches one file on request (Slack, Discord).
+
+A key whose table's name ends in `_remote_media` is a third party's
+image, and its ref is the URL its sender wrote. The download fetches it
+only after a person lets it load (one image, a host, a document or the
+whole source), since loading it tells its host who read the document.
+Datalib's viewer holds such an image back, naming its host, until its
+key is held; a reader of the raw document can take the URL from the
+ref, at the same cost.
 
 Any other link in a body is what the source wrote, and points wherever
-its sender pointed it. Datalib's viewer loads no remote image until its
-reader asks.
+its sender pointed it. Datalib's viewer loads no other remote image
+until its reader asks.
 
 ## Other links Datalib writes
 
-A document about the library itself (the storage report) and the app's
-own grids name a source group as `datalib:group/<id>` and a step as
+The app's own grids name a source group as `datalib:group/<id>` and a step as
 `datalib:step/<group>/<function>`; the contacts app names one of its
 contacts as `datalib:contact/<id>`. Each is the same link shape as a
 person's. A viewer that does not know one should show its text and not

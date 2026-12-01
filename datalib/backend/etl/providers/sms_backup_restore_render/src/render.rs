@@ -16,7 +16,7 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, Recipient, RecipientRole, UpstreamRef,
 };
 use datalib_etl_chat_common::unread::{is_unread, Marks, ReadMark};
-use datalib_etl_chat_common::{render_changed_batched, ChatBlobs, RenderTarget};
+use datalib_etl_chat_common::{render_changed_batched, ChatBlobs, FileKey, RenderTarget};
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use serde_json::Value;
@@ -70,7 +70,6 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: false,
     }
 }
 
@@ -103,6 +102,7 @@ pub fn render(
         blob_bytes,
         RenderTarget {
             source_id,
+            blob_step: &datalib_etl::blob_cas::step_of_store(&db_path),
             progress,
             on_doc_complete,
         },
@@ -289,7 +289,7 @@ fn build_chats(
         }];
         let conversation = ids::conversation(source_id, &id);
         let whole = NormalizedDoc {
-            markdown_uuid: conversation.uuid.clone(),
+            document_uuid: conversation.uuid.clone(),
             source_ref: None,
             items,
             orphan_reactions: Vec::new(),
@@ -439,6 +439,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                         href: None,
                         byte_len: None,
                         source_url: None,
+                        key: Some(FileKey::of::<SmsAttachmentRow>(&ref_name)),
                         ref_id: Some(ref_name),
                     }
                 })
@@ -630,7 +631,7 @@ mod tests {
             "one document, not one a month"
         );
         let doc = &chats[0].render_units[0];
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         assert!(doc.source_ref.is_none(), "the chat's own backpointer");
         let natives: Vec<_> = doc
             .items

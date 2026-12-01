@@ -40,6 +40,19 @@ fn the_tng_curated_stores_fit_the_tng_root() {
         "materialize_tng_root failed: {}",
         String::from_utf8_lossy(&made.stderr)
     );
+    // The contacts app, which places the labels the checked-in store holds
+    // in the Library tree. The shared TNG library runs none, so the e2e
+    // suite can show a library without it; its contacts spec adds it the
+    // same way.
+    let mut config = std::fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("config.toml"))
+        .expect("open the TNG config");
+    std::io::Write::write_all(
+        &mut config,
+        b"\n[[applets]]\nid = \"datalib_contacts\"\ncommand = \"datalib-applet datalib_contacts\"\n",
+    )
+    .expect("add the contacts app to the TNG config");
 
     // A directory has no runfiles entry; one store in it does.
     let src = runfile(&format!(
@@ -65,6 +78,10 @@ fn the_tng_curated_stores_fit_the_tng_root() {
         });
     }
     insta::assert_json_snapshot!("overlay", overlay);
+    // The TNG library's tree, every item named: the live bake writes the
+    // same tree for a real library, counted.
+    let tree = datalib_curated_overlay::library_tree(&env_runfile("APPLET_RLOC"), &root, false);
+    insta::assert_snapshot!("library_tree", tree);
 
     let changed = datalib_curated_overlay::changed_by_this_build(&root, &src);
     if updating() {

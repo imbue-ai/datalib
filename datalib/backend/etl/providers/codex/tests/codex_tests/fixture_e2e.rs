@@ -35,6 +35,21 @@ async fn count(pool: &sqlx::SqlitePool, sql: Sql) -> i64 {
     sql.query_scalar().fetch_one(pool).await.unwrap()
 }
 
+/// The hashes of the files `md` links by their `record_blobs` key, each
+/// looked up in the edges the download wrote.
+fn linked_blobs(
+    md: &str,
+    blob_of: &std::collections::HashMap<String, String>,
+) -> std::collections::BTreeSet<String> {
+    md.split("](")
+        .skip(1)
+        .filter_map(|rest| rest.split(')').next())
+        .filter_map(datalib_blob_store::parse_ref_address)
+        .filter(|key| key.edge == "record_blobs")
+        .filter_map(|key| blob_of.get(&key.r).cloned())
+        .collect()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_tng_fixture_ingests_and_renders() {
     let td = tempfile::tempdir().unwrap();
@@ -70,6 +85,14 @@ async fn the_tng_fixture_ingests_and_renders() {
     let pool = db.pool();
     let png = datalib_etl::blob_cas::blake3_hex(b"\x89PNG\r\n\x1a\n");
     let gif = datalib_etl::blob_cas::blake3_hex(b"GIF89a");
+    let blob_of: std::collections::HashMap<String, String> =
+        test_sql!("SELECT ref_id, blake3 FROM record_blobs")
+            .query_as()
+            .fetch_all(pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
     let edges: Vec<(String, String, String)> = test_sql!(
         "SELECT transcript_id, substr(ref_id, instr(ref_id, '/') + 1), blake3 \
          FROM record_blobs ORDER BY transcript_id, ref_id"
@@ -309,9 +332,10 @@ async fn the_tng_fixture_ingests_and_renders() {
     let t3 = by_title("Audit the warp core containment logs");
     let md = join(&t3.sections);
     assert!(md.contains("Tool result: view_image"), "{md}");
-    assert!(
-        md.contains(&format!("/blob/{gif})")),
-        "the picture view_image returned is drawn from the blob store: {md}"
+    assert_eq!(
+        linked_blobs(&md, &blob_of),
+        [gif.clone()].into(),
+        "the picture view_image returned is linked by its key: {md}"
     );
     assert!(md.contains("Tool call: exec"), "{md}");
     assert!(md.contains("tools.exec_command"));
@@ -349,10 +373,12 @@ async fn the_tng_fixture_ingests_and_renders() {
     let t2 = by_title("Why does the replicator return cold Earl Grey");
     let md = join(&t2.sections);
     assert!(md.contains("Tool result: shell (error)"));
-    assert!(
-        md.contains(&format!("/blob/{png})")),
-        "the screenshot is drawn from the blob store: {md}"
+    assert_eq!(
+        linked_blobs(&md, &blob_of),
+        [png.clone()].into(),
+        "the screenshot is linked by its key: {md}"
     );
+    assert!(!md.contains("/blob/"), "{md}");
     assert!(!md.contains("not shown"), "{md}");
     assert!(md.contains("gpt-5.2-codex"));
     assert!(md.contains("context compacted"), "{md}");

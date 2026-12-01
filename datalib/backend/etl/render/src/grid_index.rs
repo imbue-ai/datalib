@@ -27,16 +27,16 @@ use datalib_etl::doltlite_raw::StoreKind;
 use datalib_etl::stop::StopFlag;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::data_nodes::{
-    DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL,
+    DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL, PLACE_INDEX,
+    TREE_INDEXES,
 };
-use datalib_schema::edges::{EdgeRow, DDL as EDGES_DDL};
+use datalib_schema::documents::DDL as DOCUMENTS_TABLE_DDL;
+use datalib_schema::edges::{EdgeKind, EdgeRow, DDL as EDGES_DDL, EDGE_KINDS_DDL};
 use datalib_schema::filings::{FilingRow, DDL as FILINGS_DDL};
 use datalib_schema::grid_rows::{GridRow, DDL as GRID_ROWS_DDL, INDEXES as GRID_ROWS_INDEXES};
-use datalib_schema::markdowns::DDL as MARKDOWNS_TABLE_DDL;
-use datalib_schema::nodes::{DDL as NODES_DDL, PLACE_INDEX, TREE_INDEXES};
 use datalib_schema::problems::{ProblemRow, Severity, DDL as PROBLEMS_DDL};
 use datalib_schema::providers::Provider;
-use datalib_schema::rendered_nodes::{RenderedNodeRow, DDL as RENDERED_NODES_DDL};
+use datalib_schema::rendered_nodes::RenderedNodeRow;
 use datalib_schema::search_terms::{TERMS_DDL, TERMS_SHAPE};
 use datalib_schema::source_cursors::{SourceCursorRow, DDL as SOURCE_CURSORS_DDL};
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
@@ -200,15 +200,15 @@ impl WriteLock {
         })
     }
 
-    fn note_written(&self, markdown_uuid: &str) {
+    fn note_written(&self, document_uuid: &str) {
         self.written
             .lock()
             .unwrap()
-            .insert(markdown_uuid.to_string());
+            .insert(document_uuid.to_string());
     }
 
-    fn written_this_run(&self, markdown_uuid: &str) -> bool {
-        self.written.lock().unwrap().contains(markdown_uuid)
+    fn written_this_run(&self, document_uuid: &str) -> bool {
+        self.written.lock().unwrap().contains(document_uuid)
     }
 
     fn store(&self) -> Store {
@@ -339,23 +339,19 @@ impl Drop for WriteLockGuard<'_> {
     }
 }
 
-/// Per-rendered-markdown metadata: one row per `.md` file.
-///
-/// `markdown_uuid` is the canonical addressing primitive for rendered output.
-/// A sharded render (beeper writes one file per period) maps one upstream
-/// conversation to N rows, so `conversation_uuid` is not unique here.
-pub const MARKDOWNS_DDL: &str = MARKDOWNS_TABLE_DDL[0].1;
+/// One row per document (`datalib_schema::documents`).
+pub const DOCUMENTS_DDL: &str = DOCUMENTS_TABLE_DDL[0].1;
 
 /// Stats emitted on every load run. Stable shape, so a web UI can poll or
 /// stream it without per-provider branches.
 #[derive(Debug, Default, Serialize)]
 pub struct GridIndexSummary {
-    pub markdowns_total: usize,
-    pub markdowns_loaded: usize,
+    pub documents_read: usize,
+    pub documents_loaded: usize,
     pub rows_inserted: usize,
     /// Documents dropped because the source that owned them stopped holding
     /// them. Only a cursor-driven run can be non-zero here.
-    pub markdowns_removed: usize,
+    pub documents_removed: usize,
     /// Search terms written for the rows this run changed.
     pub terms_written: usize,
     /// Sources whose load or removal changed so much of the index that
@@ -672,8 +668,8 @@ const HANDLES_BY_HANDLE: &str =
 /// whole table, and a full render is quadratic in the store's size.
 /// Apart from `GRID_ROWS_INDEXES`, which are the search bar's.
 pub(crate) const DOCUMENT_LOOKUP_INDEXES: &[&str] = &[
-    "CREATE INDEX IF NOT EXISTS grid_rows_by_markdown ON grid_rows (markdown_uuid)",
-    "CREATE INDEX IF NOT EXISTS edges_by_src_markdown ON edges (src_markdown_uuid)",
+    "CREATE INDEX IF NOT EXISTS grid_rows_by_document ON grid_rows (document_uuid)",
+    "CREATE INDEX IF NOT EXISTS edges_by_src_document ON edges (src_document_uuid)",
     HANDLES_BY_HANDLE,
     // The photos applet asks for one photo by its id.
     "CREATE INDEX IF NOT EXISTS source_photos_by_photo ON source_photos (photo_uuid)",
@@ -686,13 +682,13 @@ pub(crate) const DOCUMENT_LOOKUP_INDEXES: &[&str] = &[
 /// rather than every row's text (#1803). Only the index's, and never
 /// dropped for a remake, since the queries name it.
 pub(crate) const AUTHORS_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_author \
-     ON grid_rows (author_handle, source_id, markdown_uuid, created_at_utc, author)";
+     ON grid_rows (author_handle, source_id, document_uuid, created_at_utc, author)";
 
 /// For listing a source's documents from an index alone. No statement
 /// reads by it now: it is kept for a count of the documents search by
 /// meaning cannot reach, which no answer may wait for.
 const GRID_ROWS_BY_MARKDOWN_SOURCE: &str =
-    "CREATE INDEX IF NOT EXISTS grid_rows_by_markdown_source ON grid_rows (markdown_uuid, source_id)";
+    "CREATE INDEX IF NOT EXISTS grid_rows_by_document_source ON grid_rows (document_uuid, source_id)";
 
 /// The grid index's tables, and the terms' with their indexes, then the
 /// contacts' and the keyword index's.
@@ -707,12 +703,11 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
     GRID_ROWS_DDL
         .iter()
         .map(|(_table, ddl)| *ddl)
-        .chain(std::iter::once(MARKDOWNS_DDL))
+        .chain(std::iter::once(DOCUMENTS_DDL))
         .chain(EDGES_DDL.iter().map(|(_table, ddl)| *ddl))
+        .chain(std::iter::once(EDGE_KINDS_DDL))
         .chain(DATA_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
-        .chain(NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(FILINGS_DDL.iter().map(|(_table, ddl)| *ddl))
-        .chain(RENDERED_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_PHOTOS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(PROBLEMS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_CURSORS_DDL.iter().map(|(_table, ddl)| *ddl))
@@ -736,7 +731,41 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<()> {
             .await
             .with_context(|| format!("create: {ddl}"))?;
     }
+    write_kind_names(conn).await?;
     planner_ranks::load(conn).await
+}
+
+/// The words beside the numbers `edges.kind` and `terms.kind` store, one
+/// row per variant of [`EdgeKind`] and `SearchTermKind`, so a person
+/// reading the index can join a number to what it means. Written from
+/// the enums on every open: a variant added is in the table at once.
+async fn write_kind_names(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    use strum::VariantArray;
+    for kind in EdgeKind::VARIANTS {
+        sql!(
+            "etl.render.grid.write_edge_kind_name",
+            "INSERT OR REPLACE INTO edge_kinds (kind, name) VALUES (?, ?)"
+        )
+        .query()
+        .bind(kind.as_i64())
+        .bind(kind.name())
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("write the name of edge kind {}", kind.name()))?;
+    }
+    for kind in datalib_schema::search_terms::SearchTermKind::VARIANTS {
+        sql!(
+            "etl.render.grid.write_term_kind_name",
+            "INSERT OR REPLACE INTO term_kinds (kind, name) VALUES (?, ?)"
+        )
+        .query()
+        .bind(i64::from(kind.code()))
+        .bind(kind.as_str())
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("write the name of term kind {}", kind.as_str()))?;
+    }
+    Ok(())
 }
 
 /// Drop each index of the file that this build does not make: one it
@@ -803,14 +832,20 @@ async fn drop_search_indexes(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     Ok(())
 }
 
-async fn create_search_indexes(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+async fn create_search_indexes(
+    conn: &mut sqlx::SqliteConnection,
+    progress: &impl IndexProgress,
+) -> Result<()> {
     planner_ranks::write(conn).await?;
-    for ddl in read_indexes() {
-        Sql::dynamic(sql_id!("etl.render.grid.create_read_index"), ddl)
+    let ddls: Vec<_> = read_indexes().collect();
+    progress.search_indexes_built(0, ddls.len());
+    for (built, ddl) in ddls.iter().enumerate() {
+        Sql::dynamic(sql_id!("etl.render.grid.create_read_index"), *ddl)
             .query()
             .execute(&mut *conn)
             .await
             .with_context(|| format!("create index: {ddl}"))?;
+        progress.search_indexes_built(built + 1, ddls.len());
     }
     planner_ranks::load(conn).await
 }
@@ -864,28 +899,28 @@ impl RemakeProbe {
             .await
     }
 
-    /// Drop the search indexes if removing `markdown_uuids` takes enough
+    /// Drop the search indexes if removing `document_uuids` takes enough
     /// of the index's rows; whether it did. Removals are counted exactly,
     /// not projected: their rows are already in the index.
     async fn decide_removal(
         &self,
         write_lock: &WriteLock,
-        markdown_uuids: &[String],
+        document_uuids: &[String],
     ) -> Result<bool> {
         let rows: i64 = {
             let mut guard = write_lock.acquire().await?;
             sql!(
                 "etl.render.grid.count_rows_of_documents",
                 "SELECT count(*) FROM grid_rows \
-                 WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+                 WHERE document_uuid IN (SELECT value FROM json_each(?))"
             )
             .query_scalar()
-            .bind(serde_json::to_string(markdown_uuids)?)
+            .bind(serde_json::to_string(document_uuids)?)
             .fetch_one(&mut **guard.conn())
             .await
             .context("count the rows a removal takes")?
         };
-        let removing = markdown_uuids.len();
+        let removing = document_uuids.len();
         if !remakes_search_indexes(rows.max(0) as usize, removing, removing, self.held_rows) {
             return Ok(false);
         }
@@ -1027,24 +1062,20 @@ pub async fn open_for_reading(db_path: &Path) -> Result<Option<SqlitePool>> {
 /// one local read of them, where altering it in place would leave a new
 /// column empty in the rows the cursors never revisit. Its cursors are its
 /// own tables and go with it, so the step's next pass reads every source
-/// whole for that part alone. When every part moved the file is deleted
+/// whole for that part alone, into a compacted copy of what was kept
+/// ([`empty_and_compact`]). When every part moved the file is deleted
 /// instead, which is quicker than dropping each table.
 pub async fn open_index(db_path: &Path) -> Result<SqlitePool> {
     if let Some(dir) = db_path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let refill = refill_of(db_path).await?;
-    if refill == Refill::Whole {
-        remove_index_files(db_path)?;
+    match refill_of(db_path).await? {
+        Refill::Whole => remove_index_files(db_path)?,
+        Refill::Parts(parts) => empty_and_compact(db_path, &parts).await?,
+        Refill::Nothing => {}
     }
     let pool = connect(db_path).await?;
-    let made = async {
-        if let Refill::Parts(parts) = &refill {
-            empty_parts(&pool, parts).await?;
-        }
-        set_up(&pool).await
-    }
-    .await;
+    let made = set_up(&pool).await;
     match made {
         Ok(()) => Ok(pool),
         Err(e) => {
@@ -1091,6 +1122,10 @@ fn remove_index_files(db_path: &Path) -> Result<()> {
         file = %db_path.display(),
         "the grid index was written in another shape; deleting it to build it again"
     );
+    delete_index_files(db_path)
+}
+
+fn delete_index_files(db_path: &Path) -> Result<()> {
     // The log first: a log left beside a new file would be replayed into it.
     for suffix in ["-wal", "-shm", ""] {
         let mut path = db_path.as_os_str().to_owned();
@@ -1104,6 +1139,71 @@ fn remove_index_files(db_path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Empties `parts`, then copies what is left to a new file and puts it in
+/// the old one's place. Dropping leaves the parts' pages on the free list,
+/// all through the file, and the step's refill took them back in that
+/// order: every later scan of a refilled table, and each of the read
+/// indexes made over one, read the disk at random, about thirteen times
+/// slower on a 5.7 GB index. The copy holds only what was kept, so the
+/// refill writes in order at its end.
+async fn empty_and_compact(db_path: &Path, parts: &[Part]) -> Result<()> {
+    rewrite_compacted(db_path, parts).await
+}
+
+/// Rewrites the index into a new file holding what it holds now, each
+/// table in order and nothing on the free list, and puts it in the old
+/// one's place: the free-space pass's `--compact` and `--collect`. Passes
+/// that wrote a table piecemeal leave its pages through the file, and
+/// every later scan of it reads the disk at random.
+pub async fn compact(db_path: &Path) -> Result<()> {
+    rewrite_compacted(db_path, &[]).await
+}
+
+/// Opens the index as its owner, empties `parts`, copies the file with
+/// `VACUUM INTO` and puts the copy in its place. A reader with the old
+/// file open reads it until it notices the new one, as after
+/// [`Refill::Whole`].
+async fn rewrite_compacted(db_path: &Path, parts: &[Part]) -> Result<()> {
+    let copy = compacted_path(db_path);
+    // A copy a rewrite stopped part way left behind.
+    match fs::remove_file(&copy) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| format!("delete {}", copy.display()))
+        }
+        _ => {}
+    }
+    let pool = connect(db_path).await?;
+    let copied = async {
+        if !parts.is_empty() {
+            empty_parts(&pool, parts).await?;
+        }
+        let started = Instant::now();
+        sql!("etl.render.grid.copy_compacted", "VACUUM INTO ?")
+            .query()
+            .bind(copy.to_string_lossy().into_owned())
+            .execute(&pool)
+            .await
+            .with_context(|| format!("copy the grid index to {}", copy.display()))?;
+        tracing::info!(
+            took_ms = started.elapsed().as_millis() as u64,
+            "copied the grid index to a compacted file"
+        );
+        anyhow::Ok(())
+    }
+    .await;
+    close_index(pool).await?;
+    copied?;
+    delete_index_files(db_path)?;
+    fs::rename(&copy, db_path)
+        .with_context(|| format!("put {} in place of the grid index", copy.display()))
+}
+
+fn compacted_path(db_path: &Path) -> PathBuf {
+    let mut path = db_path.as_os_str().to_owned();
+    path.push(".compacted");
+    PathBuf::from(path)
 }
 
 /// Drops every table of `parts`, an older build's included, in one
@@ -1256,7 +1356,7 @@ async fn bump_generation(conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>) ->
 }
 
 /// Write the terms of what `write_lock` changed outside a pass — with
-/// [`apply_one`] and [`delete_markdowns`] outside a transaction, as tests
+/// [`apply_one`] and [`delete_documents`] outside a transaction, as tests
 /// and dev tools do — and raise the generation, so readers see it moved.
 pub async fn seal(write_lock: &WriteLock) -> Result<i64> {
     let mut guard = write_lock.acquire().await?;
@@ -1273,22 +1373,21 @@ pub async fn version(pool: &SqlitePool) -> Result<Option<String>> {
         .context("read the grid index's generation")
 }
 
-/// The index side of `markdowns.renderer_version` (`"<index>.<render>"`).
-/// Bump when the rendered `.md` layout changes for every provider at
-/// once: every document's version then differs from its store's. v2:
-/// `markdowns.kind` is the document's own kind, as its row's.
+/// The index side of `documents.renderer_version` (`"<index>.<render>"`).
+/// Bump when the rendered documents' layout changes for every provider at
+/// once: every document's version then differs from its store's.
 pub const RENDERER_VERSION: &str = "rust-v2";
 
 /// One document as handed from render to the render store and the index.
 #[derive(Debug, Clone)]
 pub struct RenderedMarkdown {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// User-facing config name (e.g. `tiny-slack`), falling back to the
     /// provider string.
     pub source_id: String,
     /// The source's own mark of the version this document was rendered
     /// from (a calendar event's or a contact's `modified_at`), stored in
-    /// the `markdowns` row's `upstream_cursor` column. Nothing reads it
+    /// the `documents` row's `upstream_cursor` column. Nothing reads it
     /// to decide whether a document changed. `None` when the provider has
     /// no such mark.
     pub upstream_cursor: Option<String>,
@@ -1305,13 +1404,13 @@ pub struct RenderedMarkdown {
     /// concatenated they are the document's markdown. Empty when read
     /// back from the store for indexing.
     pub sections: Vec<Section>,
-    /// The `content_hash` the store holds for this document, when it is
+    /// The `text_hash_blake3` the store holds for this document, when it is
     /// read back; `None` from a renderer, whose sections give it.
-    pub content_hash: Option<String>,
+    pub text_hash_blake3: Option<String>,
     /// Its front matter as facts: what its first section draws, kept as
-    /// data (`markdowns.front`).
+    /// data (`documents.front`).
     pub front: crate::front_matter::Front,
-    /// Outgoing edges (`src_markdown_uuid == markdown_uuid`). Empty for
+    /// Outgoing edges (`src_document_uuid == document_uuid`). Empty for
     /// renderers that don't emit edges; the DELETE still runs, so stale rows
     /// from a previous render get cleaned up.
     pub edges: Vec<EdgeRow>,
@@ -1409,16 +1508,16 @@ fn misfiled(md: &RenderedMarkdown) -> Option<String> {
         return Some(format!(
             "document {} names no source: its renderer must set \
              `RenderedMarkdown::source_id` to its group's id",
-            md.markdown_uuid
+            md.document_uuid
         ));
     }
     md.rows
         .iter()
-        .find(|r| r.markdown_uuid.as_deref() != Some(md.markdown_uuid.as_str()))
+        .find(|r| r.document_uuid.as_deref() != Some(md.document_uuid.as_str()))
         .map(|r| {
             format!(
                 "row {} of document {} names {:?} as its document",
-                r.uuid, md.markdown_uuid, r.markdown_uuid
+                r.uuid, md.document_uuid, r.document_uuid
             )
         })
 }
@@ -1471,6 +1570,15 @@ pub fn discover_sources(out_dir: &Path) -> Vec<String> {
 pub trait IndexProgress {
     fn message(&self, msg: &str);
     fn loaded(&self, _source: &str, _documents: usize) {}
+    /// `built` of the `of` search indexes are made: on a large index each
+    /// takes up to a minute, and no document moves meanwhile.
+    fn search_indexes_built(&self, built: usize, of: usize) {
+        self.message(&building_search_indexes(built, of));
+    }
+}
+
+pub fn building_search_indexes(built: usize, of: usize) -> String {
+    format!("building the search indexes: {built} of {of} done")
 }
 
 impl<F: Fn(&str)> IndexProgress for F {
@@ -1527,7 +1635,7 @@ pub async fn build_grid_index_for(
     // connection wide.
     let cursors = load_source_cursors(pool).await?;
     let contact_cursors = contact_records::cursors(pool).await?;
-    let indexed = load_markdown_uuids_by_source(pool).await?;
+    let indexed = load_document_uuids_by_source(pool).await?;
     let now = run_stamp(now_override);
     // A pass stopped before the end leaves them to the next open, whose
     // `init_schema` makes them.
@@ -1676,7 +1784,7 @@ pub async fn build_grid_index_for(
             let remade =
                 retire_source(&write_lock, source, indexed.get(source), held, &progress).await?;
             summary.search_indexes_remade += usize::from(remade);
-            summary.markdowns_removed += documents;
+            summary.documents_removed += documents;
             summary.seals += 1;
             tracing::info!(
                 source,
@@ -1687,7 +1795,7 @@ pub async fn build_grid_index_for(
     }
     if building && !stop.requested() {
         let started = Instant::now();
-        create_search_indexes(&mut *pool.acquire().await?).await?;
+        create_search_indexes(&mut *pool.acquire().await?, &progress).await?;
         record_shape(pool, &shape()).await?;
         tracing::info!(
             took_ms = started.elapsed().as_millis() as u64,
@@ -1734,7 +1842,7 @@ async fn retire_source(
             .await
             .with_context(|| format!("drop {source}'s nodes"))?;
         if remade {
-            create_search_indexes(conn).await?;
+            create_search_indexes(conn, progress).await?;
         }
         crate::search_terms::write_rows(conn, &write_lock.take_changed()).await?;
         clear_source_problems(conn, source).await?;
@@ -2064,12 +2172,12 @@ async fn apply_source(
             } => (Some((store, to_read, whole)), removed, head),
         };
         let (store, to_read, whole) = docs.expect("read above");
-        summary.markdowns_total += to_read.len();
+        summary.documents_read += to_read.len();
         let removed_remade = remove_documents(write_lock, stanza, &removed, held, progress)
             .await
             .with_context(|| format!("delete the documents {stanza} dropped"))?;
         took.remove_ms = laps.lap();
-        summary.markdowns_removed += removed.len();
+        summary.documents_removed += removed.len();
         // A whole read writes every document's people with the rest.
         let fill_contacts = contacts_owed && !whole;
         if fill_contacts {
@@ -2101,7 +2209,7 @@ async fn apply_source(
         )
         .await?;
         let Some(Loaded {
-            markdowns,
+            documents,
             rows,
             remade,
         }) = loaded
@@ -2111,27 +2219,26 @@ async fn apply_source(
         took.load_ms = laps.lap();
         let remade = remade || removed_remade;
         summary.search_indexes_remade += usize::from(remade);
-        summary.markdowns_loaded += markdowns;
+        summary.documents_loaded += documents;
         summary.rows_inserted += rows;
         let mut guard = write_lock.acquire().await?;
         let conn = guard.conn();
         if !to_read.is_empty() || !removed.is_empty() {
             let rewritten = nodes::rewrite_touched(conn, write_lock)
                 .await
-                .with_context(|| format!("rewrite the nodes rows {stanza} touched"))?;
+                .with_context(|| format!("rewrite the rows of the nodes {stanza} touched"))?;
             tracing::debug!(
                 source = %stanza,
                 touched = rewritten.touched,
-                changed = rewritten.changed,
                 rows_kept = rewritten.rows_kept,
                 rows_dropped = rewritten.rows_dropped,
-                "nodes rewritten"
+                "node rows rewritten"
             );
         }
         took.nodes_ms = laps.lap();
         if remade {
             let started = Instant::now();
-            create_search_indexes(conn).await?;
+            create_search_indexes(conn, progress).await?;
             tracing::info!(
                 source = %stanza,
                 took_ms = started.elapsed().as_millis() as u64,
@@ -2156,7 +2263,7 @@ async fn apply_source(
                     store_tree: Some(store_tree),
                     indexed_at_utc: now.utc.clone(),
                     tz_offset: now.tz_offset.clone(),
-                    documents_applied: markdowns as i64,
+                    documents_applied: documents as i64,
                 },
             )
             .await?;
@@ -2258,9 +2365,9 @@ struct SealCounts {
 impl SealCounts {
     fn of(s: &GridIndexSummary) -> Self {
         Self {
-            read: s.markdowns_total,
-            loaded: s.markdowns_loaded,
-            removed: s.markdowns_removed,
+            read: s.documents_read,
+            loaded: s.documents_loaded,
+            removed: s.documents_removed,
             rows: s.rows_inserted,
         }
     }
@@ -2276,15 +2383,15 @@ impl SealCounts {
 
     fn message(self, source: &str) -> String {
         format!(
-            "datalib-step unified_grid_and_search_index: source={source} markdowns_read={} \
-             markdowns_loaded={} markdowns_removed={} rows_inserted={}",
+            "datalib-step unified_grid_and_search_index: source={source} documents_read={} \
+             documents_loaded={} documents_removed={} rows_inserted={}",
             self.read, self.loaded, self.removed, self.rows
         )
     }
 }
 
 struct Loaded {
-    markdowns: usize,
+    documents: usize,
     rows: usize,
     /// The search indexes were dropped partway, to be made again.
     remade: bool,
@@ -2299,33 +2406,33 @@ struct Loaded {
 async fn remove_documents(
     write_lock: &WriteLock,
     stanza: &str,
-    markdown_uuids: &[String],
+    document_uuids: &[String],
     held: Option<usize>,
     progress: &impl IndexProgress,
 ) -> Result<bool> {
-    if markdown_uuids.is_empty() {
+    if document_uuids.is_empty() {
         return Ok(false);
     }
     // Too few documents to hold a sixteenth of the index are not worth
     // measuring.
     let remade = match held {
-        Some(held) if markdown_uuids.len() * 16 >= held => {
+        Some(held) if document_uuids.len() * 16 >= held => {
             RemakeProbe::start(write_lock)
                 .await?
-                .decide_removal(write_lock, markdown_uuids)
+                .decide_removal(write_lock, document_uuids)
                 .await?
         }
         _ => false,
     };
     progress.message(&format!(
         "{stanza}: removing {} document(s)",
-        markdown_uuids.len()
+        document_uuids.len()
     ));
     let started = Instant::now();
-    delete_markdowns(write_lock, markdown_uuids).await?;
+    delete_documents(write_lock, document_uuids).await?;
     tracing::info!(
         source = %stanza,
-        documents = markdown_uuids.len(),
+        documents = document_uuids.len(),
         took_ms = started.elapsed().as_millis() as u64,
         "removed the documents this source no longer has"
     );
@@ -2461,33 +2568,37 @@ async fn load_source(
         }
     }
     Ok(Some(Loaded {
-        markdowns: to_read.len(),
+        documents: to_read.len(),
         rows,
         remade,
     }))
 }
 
-/// Every document the index holds, read once a pass: the work grows with
-/// the whole index, not with what changed.
+/// Every document and every node that owns itself the index holds, read
+/// once a pass: the work grows with the whole index, not with what
+/// changed. A document's own node owns itself too, so a node is read here
+/// only when it is no document.
 const INDEXED_DOCUMENTS: Sql = sql!(
     "etl.render.grid.list_documents_by_source",
-    "SELECT source_id, markdown_uuid FROM markdowns \
-     UNION ALL SELECT source_id, uuid AS markdown_uuid FROM rendered_nodes"
+    "SELECT source_id, document_uuid FROM documents \
+     UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM data_nodes n \
+      WHERE n.owner_uuid = n.uuid \
+        AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.document_uuid = n.uuid)"
 );
 
-async fn load_markdown_uuids_by_source(
+async fn load_document_uuids_by_source(
     pool: &SqlitePool,
 ) -> Result<HashMap<String, HashSet<String>>> {
     let rows = INDEXED_DOCUMENTS
         .query()
         .fetch_all(pool)
         .await
-        .context("load_markdown_uuids_by_source")?;
+        .context("load_document_uuids_by_source")?;
     let mut out: HashMap<String, HashSet<String>> = HashMap::new();
     for r in rows {
         out.entry(r.try_get("source_id")?)
             .or_default()
-            .insert(r.try_get("markdown_uuid")?);
+            .insert(r.try_get("document_uuid")?);
     }
     Ok(out)
 }
@@ -2551,9 +2662,9 @@ async fn write_source_cursor(
 /// `apply_page` runs before re-inserting, without the insert. Called for
 /// the documents a source no longer has ([`remove_documents`]); without
 /// it a deleted conversation would stay in the grid.
-pub async fn delete_markdowns(write_lock: &WriteLock, markdown_uuids: &[String]) -> Result<()> {
+pub async fn delete_documents(write_lock: &WriteLock, document_uuids: &[String]) -> Result<()> {
     let mut guard = write_lock.acquire().await?;
-    let removed = delete_document_rows(guard.conn(), write_lock.store(), markdown_uuids).await?;
+    let removed = delete_document_rows(guard.conn(), write_lock.store(), document_uuids).await?;
     removed.note(write_lock);
     Ok(())
 }
@@ -2564,7 +2675,7 @@ pub async fn delete_markdowns(write_lock: &WriteLock, markdown_uuids: &[String])
 /// thousands of them.
 pub(crate) const DELETE_DOCUMENT_GRID_ROWS: Sql = sql!(
     "etl.render.grid.delete_grid_rows_of_documents",
-    "DELETE FROM grid_rows WHERE markdown_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
+    "DELETE FROM grid_rows WHERE document_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
 );
 const DELETE_DOCUMENT_NODES: Sql = sql!(
     "etl.render.grid.delete_nodes_of_documents",
@@ -2574,7 +2685,7 @@ const DELETE_DOCUMENT_NODES: Sql = sql!(
 pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
     sql!(
         "etl.render.grid.delete_edges_of_documents",
-        "DELETE FROM edges WHERE src_markdown_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM edges WHERE src_document_uuid IN (SELECT value FROM json_each(?))"
     ),
     sql!(
         "etl.render.grid.delete_filings_of_documents",
@@ -2582,32 +2693,36 @@ pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
     ),
     sql!(
         "etl.render.grid.delete_photos_of_documents",
-        "DELETE FROM source_photos WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM source_photos WHERE document_uuid IN (SELECT value FROM json_each(?))"
     ),
     sql!(
-        "etl.render.grid.delete_markdowns_of_documents",
-        "DELETE FROM markdowns WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
-    ),
-    sql!(
-        "etl.render.grid.delete_rendered_nodes",
-        "DELETE FROM rendered_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
+        "etl.render.grid.delete_documents_rows",
+        "DELETE FROM documents WHERE document_uuid IN (SELECT value FROM json_each(?))"
     ),
 ];
+
+/// What removes the owner record of a node that owns itself, which only a
+/// render store keeps: the index writes such a node's grid row when it
+/// applies the node, and keeps nothing else of it.
+const RENDER_NODE_DELETES: &[Sql] = &[sql!(
+    "etl.render.store.delete_rendered_nodes",
+    "DELETE FROM rendered_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
+)];
 
 const RENDER_CONTACT_DELETES: &[Sql] = &[
     sql!(
         "etl.render.store.delete_contacts_of_documents",
-        "DELETE FROM source_contacts WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM source_contacts WHERE document_uuid IN (SELECT value FROM json_each(?))"
     ),
     sql!(
         "etl.render.store.delete_contact_handles_of_documents",
         "DELETE FROM source_contact_handles \
-                     WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+                     WHERE document_uuid IN (SELECT value FROM json_each(?))"
     ),
 ];
 const INDEX_CONTACT_DELETES: &[Sql] = &[sql!(
     "etl.render.grid.delete_contacts_of_documents",
-    "DELETE FROM document_contacts WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+    "DELETE FROM document_contacts WHERE document_uuid IN (SELECT value FROM json_each(?))"
 )];
 
 impl Store {
@@ -2617,6 +2732,15 @@ impl Store {
         match self {
             Store::Render => RENDER_CONTACT_DELETES,
             Store::Index => INDEX_CONTACT_DELETES,
+        }
+    }
+
+    /// What removes the owner records of a set of nodes that own
+    /// themselves, beside their `data_nodes` rows.
+    pub(crate) fn delete_node_owners(self) -> &'static [Sql] {
+        match self {
+            Store::Render => RENDER_NODE_DELETES,
+            Store::Index => &[],
         }
     }
 }
@@ -2638,19 +2762,19 @@ impl Removed {
 }
 
 /// The rows the documents own: their grid rows, their outgoing edges and
-/// their `markdowns` rows; and of a node that owns itself, its
-/// `rendered_nodes` row, since an owner's uuid is a document's or a
-/// node's, never both. Not their `problems`, which say why a document
+/// their `documents` rows; and of a node that owns itself, its
+/// `rendered_nodes` row in a render store, since an owner's uuid is a
+/// document's or a node's, never both. Not their `problems`, which say why a document
 /// is the way it is and outlive one that ends with nothing.
 pub(crate) async fn delete_document_rows(
     conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
     store: Store,
-    markdown_uuids: &[String],
+    document_uuids: &[String],
 ) -> Result<Removed> {
-    if markdown_uuids.is_empty() {
+    if document_uuids.is_empty() {
         return Ok(Removed::default());
     }
-    let set = serde_json::to_string(markdown_uuids)?;
+    let set = serde_json::to_string(document_uuids)?;
     let mut returned = [Vec::new(), Vec::new()];
     for (sql, into) in [DELETE_DOCUMENT_GRID_ROWS, DELETE_DOCUMENT_NODES]
         .into_iter()
@@ -2661,14 +2785,18 @@ pub(crate) async fn delete_document_rows(
             .bind(&set)
             .fetch_all(&mut **conn)
             .await
-            .with_context(|| format!("delete {} document(s): {sql}", markdown_uuids.len()))?;
+            .with_context(|| format!("delete {} document(s): {sql}", document_uuids.len()))?;
     }
-    for sql in DELETE_DOCUMENTS.iter().chain(store.delete_contacts()) {
+    for sql in DELETE_DOCUMENTS
+        .iter()
+        .chain(store.delete_contacts())
+        .chain(store.delete_node_owners())
+    {
         sql.query()
             .bind(&set)
             .execute(&mut **conn)
             .await
-            .with_context(|| format!("delete {} document(s): {sql}", markdown_uuids.len()))?;
+            .with_context(|| format!("delete {} document(s): {sql}", document_uuids.len()))?;
     }
     let [rows, nodes] = returned;
     Ok(Removed { rows, nodes })
@@ -2678,17 +2806,17 @@ pub(crate) async fn delete_document_rows(
 /// renderer having said so with `is_document`. Anything but exactly one
 /// is a renderer bug, and a bug here is one the grid cannot show, so it
 /// fails the render rather than guessing which row was meant.
-fn document_row<'a>(rows: &'a [GridRow], markdown_uuid: &str) -> Result<&'a GridRow> {
+fn document_row<'a>(rows: &'a [GridRow], document_uuid: &str) -> Result<&'a GridRow> {
     let mut documents = rows.iter().filter(|r| r.is_document);
     let (first, second) = (documents.next(), documents.next());
     match (first, second) {
         (Some(row), None) => Ok(row),
         (None, _) => bail!(
-            "document {markdown_uuid}: none of its {} rows is marked is_document",
+            "document {document_uuid}: none of its {} rows is marked is_document",
             rows.len()
         ),
         (Some(a), Some(b)) => bail!(
-            "document {markdown_uuid}: rows {} and {} are both marked is_document",
+            "document {document_uuid}: rows {} and {} are both marked is_document",
             a.uuid,
             b.uuid
         ),
@@ -2737,6 +2865,49 @@ fn uuids_one_way(row: &GridRow) -> std::borrow::Cow<'_, GridRow> {
 }
 
 /// Fails unless SQLite plans every one of `statements` through an index.
+#[cfg(test)]
+mod kind_names_tests {
+    use super::*;
+    use datalib_sql::test_sql;
+    use strum::VariantArray;
+
+    /// `edge_kinds` and `term_kinds` hold every variant of their enum, by
+    /// the number the index stores and the enum's own word, and nothing
+    /// else: a reader joining a number to its word gets the build's.
+    #[tokio::test]
+    async fn the_index_names_every_edge_and_term_kind_as_its_enum_does() {
+        let td = tempfile::tempdir().unwrap();
+        let pool = open_index(&td.path().join("db.sqlite"))
+            .await
+            .expect("open_index");
+        let read = |sql: Sql| {
+            let pool = pool.clone();
+            async move {
+                sql.query_as::<(i64, String)>()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        let edges = read(test_sql!("SELECT kind, name FROM edge_kinds ORDER BY kind")).await;
+        let want: Vec<(i64, String)> = EdgeKind::VARIANTS
+            .iter()
+            .map(|k| (k.as_i64(), k.name().to_string()))
+            .collect();
+        assert_eq!(edges, want);
+        assert_eq!(edges[1], (1, "reply_to".to_string()));
+        let terms = read(test_sql!("SELECT kind, name FROM term_kinds ORDER BY kind")).await;
+        let mut want: Vec<(i64, String)> = datalib_schema::search_terms::SearchTermKind::VARIANTS
+            .iter()
+            .map(|k| (i64::from(k.code()), k.as_str().to_string()))
+            .collect();
+        want.sort();
+        assert_eq!(terms, want);
+        assert!(terms.contains(&(3, "from".to_string())), "{terms:?}");
+        pool.close().await;
+    }
+}
+
 #[cfg(test)]
 pub(crate) async fn assert_searched_by_index(pool: &SqlitePool, statements: &[Sql]) {
     for sql in statements {
@@ -2802,6 +2973,7 @@ mod open_index_tests {
         let mut statements = vec![DELETE_DOCUMENT_GRID_ROWS, DELETE_DOCUMENT_NODES];
         statements.extend_from_slice(DELETE_DOCUMENTS);
         statements.extend_from_slice(Store::Index.delete_contacts());
+        statements.extend_from_slice(Store::Index.delete_node_owners());
         assert_searched_by_index(&pool, &statements).await;
         pool.close().await;
     }
@@ -2821,16 +2993,7 @@ mod open_index_tests {
             .await
             .expect("drop the read indexes");
         drop(conn);
-        assert_searched_by_index(
-            &pool,
-            &[
-                nodes::WRITE_FROM_OWNER.clone(),
-                nodes::UNCARRIED,
-                nodes::ORPHANED,
-                nodes::WITHOUT_A_ROW,
-            ],
-        )
-        .await;
+        assert_searched_by_index(&pool, &[nodes::ORPHANED, nodes::WITHOUT_A_ROW]).await;
         pool.close().await;
     }
 
@@ -2864,7 +3027,7 @@ mod insert_round_trip_tests {
     //! reports success, which is how `org_uuid` / `org_name` shipped. So every
     //! column gets a distinct sentinel and nothing may read back NULL.
     use super::*;
-    use datalib_schema::grid_rows::{content_hash, GridRow};
+    use datalib_schema::grid_rows::{body_hash_blake3, GridRow};
     use datalib_schema::providers::Provider;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use sqlx::{Column, Row, ValueRef};
@@ -2903,9 +3066,8 @@ mod insert_round_trip_tests {
             read_uuid: Some("read-everything".into()),
             place_uuid: Some("place-everything".into()),
             message_index: Some(3),
-            entire_chat: "/chat/conv-1701".into(),
             preview: "Tea. Earl Grey. Hot.".into(),
-            content_hash: content_hash("Tea. Earl Grey. Hot."),
+            body_hash_blake3: body_hash_blake3("Tea. Earl Grey. Hot."),
             source_id: Some("claude_web".into()),
             source_url: Some("https://claude.ai/chat/conv-1701".into()),
             git_sha: Some("0123456789abcdef".into()),
@@ -2914,7 +3076,7 @@ mod insert_round_trip_tests {
             upstream_account: Some("claude.ai".into()),
             notion_page_uuid: Some("notion-page-1701".into()),
             notion_block_uuid: Some("notion-block-1701".into()),
-            markdown_uuid: Some("md-1701".into()),
+            document_uuid: Some("md-1701".into()),
             byte_size: Some(4_096),
             item_count: Some(17),
             diff_status: Some("modified".into()),
@@ -3003,7 +3165,7 @@ mod write_lock_tests {
     //! and the losers time out. No artificial sleeps — the contention is real,
     //! from the same code path production uses.
     use super::*;
-    use datalib_schema::grid_rows::{content_hash, GridRow};
+    use datalib_schema::grid_rows::{body_hash_blake3, GridRow};
     use datalib_schema::providers::Provider;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::str::FromStr;
@@ -3041,9 +3203,8 @@ mod write_lock_tests {
             read_uuid: None,
             place_uuid: None,
             message_index: None,
-            entire_chat: format!("/chat/{uuid}"),
             preview: format!("body for {uuid}"),
-            content_hash: content_hash(&format!("body for {uuid}")),
+            body_hash_blake3: body_hash_blake3(&format!("body for {uuid}")),
             source_id: Some("test".into()),
             source_url: None,
             git_sha: None,
@@ -3052,7 +3213,7 @@ mod write_lock_tests {
             upstream_account: None,
             notion_page_uuid: None,
             notion_block_uuid: None,
-            markdown_uuid: Some(uuid.clone()),
+            document_uuid: Some(uuid.clone()),
             byte_size: None,
             item_count: None,
             diff_status: None,
@@ -3064,8 +3225,8 @@ mod write_lock_tests {
             h3: None,
         };
         RenderedMarkdown {
-            content_hash: None,
-            markdown_uuid: uuid.clone(),
+            text_hash_blake3: None,
+            document_uuid: uuid.clone(),
             source_id: "test".into(),
             upstream_cursor: None,
             render_unit_key: None,
@@ -3114,7 +3275,7 @@ mod write_lock_tests {
     }
 
     /// Per-call auto-commit mode: N parallel tasks through `apply_one`, each
-    /// writing K unique markdowns into one pool. `max_connections=8` so the
+    /// writing K unique documents into one pool. `max_connections=8` so the
     /// pool *could* hand out enough connections for the busy-timeout race;
     /// with the lock, only one writer runs at a time.
     ///
@@ -3144,13 +3305,13 @@ mod write_lock_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM markdowns")
+        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM documents")
             .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(grid_n as usize, TOTAL, "grid_rows row count");
-        assert_eq!(md_n as usize, TOTAL, "markdowns row count");
+        assert_eq!(md_n as usize, TOTAL, "documents row count");
 
         let m = write_lock.metrics();
         assert_eq!(m.acquisitions as usize, TOTAL, "acquisitions");
@@ -3206,13 +3367,13 @@ mod write_lock_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM markdowns")
+        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM documents")
             .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(grid_n as usize, TOTAL, "grid_rows row count after COMMIT");
-        assert_eq!(md_n as usize, TOTAL, "markdowns row count after COMMIT");
+        assert_eq!(md_n as usize, TOTAL, "documents row count after COMMIT");
 
         let m = write_lock.metrics();
         assert_eq!(m.acquisitions as usize, TOTAL, "acquisitions");
@@ -3250,12 +3411,12 @@ mod write_lock_tests {
     }
 
     /// A document re-rendered with every row rejected keeps no
-    /// `markdowns` row: before this, the old render's title, timestamps
+    /// `documents` row: before this, the old render's title, timestamps
     /// and `render_unit_key` outlived the rows they described. Found by the
     /// contract harness on a gitlab merge request re-keyed under another
     /// render unit whose rows all failed `created_at`.
     #[tokio::test]
-    async fn a_document_re_rendered_with_no_rows_loses_its_markdowns_row() {
+    async fn a_document_re_rendered_with_no_rows_loses_its_documents_row() {
         let dir = tempdir().unwrap();
         let pool = open_pool(&dir.path().join("empty.doltlite_db"), 2).await;
         super::init_schema(&pool).await.expect("init_schema");
@@ -3272,15 +3433,15 @@ mod write_lock_tests {
         assert_eq!(inserted, 0);
 
         let render_units: Vec<Option<String>> =
-            test_sql!("SELECT render_unit_key FROM markdowns WHERE markdown_uuid = ?")
+            test_sql!("SELECT render_unit_key FROM documents WHERE document_uuid = ?")
                 .query_scalar()
-                .bind(&md.markdown_uuid)
+                .bind(&md.document_uuid)
                 .fetch_all(&pool)
                 .await
                 .unwrap();
         assert!(
             render_units.is_empty(),
-            "no markdowns row, old render unit or new: {render_units:?}"
+            "no documents row, old render unit or new: {render_units:?}"
         );
         let grid_n: i64 = test_sql!("SELECT COUNT(*) FROM grid_rows")
             .query_scalar()
@@ -3324,8 +3485,8 @@ mod shape_tests {
     async fn holding_one_document(db: &Path) -> SqlitePool {
         let pool = open_index(db).await.unwrap();
         test_sql!(
-            "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind) \
-             VALUES ('md-1', 'claude_web', 'claude', 'Chat')"
+            "INSERT INTO documents (document_uuid, source_id) \
+             VALUES ('md-1', 'claude_web')"
         )
         .query()
         .execute(&pool)
@@ -3335,7 +3496,7 @@ mod shape_tests {
     }
 
     async fn documents(pool: &SqlitePool) -> i64 {
-        test_sql!("SELECT count(*) FROM markdowns")
+        test_sql!("SELECT count(*) FROM documents")
             .query_scalar()
             .fetch_one(pool)
             .await
@@ -3398,11 +3559,18 @@ mod shape_tests {
         crate::grid_index::close_index(pool).await.unwrap();
     }
 
+    fn read_at_c1() -> datalib_search_index::ReadAt {
+        datalib_search_index::ReadAt {
+            commit: "c1".into(),
+            text_version: datalib_search_index::text::INDEX_TEXT_VERSION,
+        }
+    }
+
     fn search_doc(uuid: &str) -> datalib_search_index::IndexDoc {
         datalib_search_index::IndexDoc {
             source_id: "claude_web".into(),
-            markdown_uuid: uuid.into(),
-            content_hash: format!("hash-{uuid}"),
+            document_uuid: uuid.into(),
+            key: datalib_search_index::IndexKey::drawn_now(format!("hash-{uuid}")),
             title: "Ten Forward".into(),
             head: None,
             sections: vec![datalib_search_index::IndexSection {
@@ -3541,6 +3709,24 @@ mod shape_tests {
         assert!(keyword_documents(&db).await.is_empty());
     }
 
+    /// What an emptied part's tables held is not left on the free list for
+    /// the refill to take back scattered: on a real index that made every
+    /// read index built over the refilled rows read the disk at random.
+    async fn assert_compacted(pool: &SqlitePool) {
+        let free: i64 = test_sql!("PRAGMA freelist_count")
+            .query_scalar()
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(free, 0, "the emptied part's pages are still in the file");
+        let auto_vacuum: i64 = test_sql!("PRAGMA auto_vacuum")
+            .query_scalar()
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(auto_vacuum, 2, "the copy lost incremental vacuum");
+    }
+
     /// Records each of `keys` (`schema_hash` and a suffix) as another
     /// build's: what a file looks like to a build that changed those parts'
     /// tables.
@@ -3580,17 +3766,20 @@ mod shape_tests {
         let db = dir.path().join("db.sqlite");
         let pool = holding_one_document(&db).await;
         let search = datalib_search_index::Index::open(&db).await.unwrap();
-        search.put(&[search_doc("md-1")]).await.unwrap();
-        search.set_read_at("claude_web", Some("c1")).await.unwrap();
+        let many: Vec<_> = (0..2000).map(|i| search_doc(&format!("md-{i}"))).collect();
+        search.put(&many).await.unwrap();
+        search
+            .set_read_at("claude_web", Some(&read_at_c1()))
+            .await
+            .unwrap();
         search.close().await;
         let before = generation(&pool).await;
         recorded_by_another_build(&pool, &["", ".keywords"]).await;
         crate::grid_index::close_index(pool).await.unwrap();
-        let kept = inode(&db);
 
         let pool = open_index(&db).await.unwrap();
-        assert_eq!(inode(&db), kept, "the file was replaced");
         assert_eq!(documents(&pool).await, 1, "the grid's rows went");
+        assert_compacted(&pool).await;
         assert_eq!(generation(&pool).await, before + 1);
         let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
         assert_eq!(meta.shape(), crate::grid_index::shape());
@@ -3609,6 +3798,17 @@ mod shape_tests {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
         let pool = holding_one_document(&db).await;
+        // Enough rows that dropping them frees more pages than making the
+        // tables again takes back.
+        test_sql!(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
+             INSERT INTO documents (document_uuid, source_id) \
+             SELECT 'md-many-' || i || hex(randomblob(48)), 'claude_web' FROM n"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
         test_sql!(
             "INSERT INTO source_cursors (source_id, store_commit, indexed_at_utc, documents_applied) \
              VALUES ('claude_web', 'c1', '2026-11-26T00:00:00Z', 1)"
@@ -3619,7 +3819,10 @@ mod shape_tests {
         .unwrap();
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         search.put(&[search_doc("md-1")]).await.unwrap();
-        search.set_read_at("claude_web", Some("c1")).await.unwrap();
+        search
+            .set_read_at("claude_web", Some(&read_at_c1()))
+            .await
+            .unwrap();
         search.close().await;
         recorded_by_another_build(&pool, &["", ".grid"]).await;
         crate::grid_index::close_index(pool).await.unwrap();
@@ -3635,12 +3838,13 @@ mod shape_tests {
             cursors, 0,
             "a cursor kept would read nothing into the new grid"
         );
+        assert_compacted(&pool).await;
         crate::grid_index::close_index(pool).await.unwrap();
         assert_eq!(keyword_documents(&db).await, ["md-1"]);
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         assert_eq!(
-            search.read_at("claude_web").await.unwrap().as_deref(),
-            Some("c1")
+            search.read_at("claude_web").await.unwrap(),
+            Some(read_at_c1())
         );
         search.close().await;
     }
@@ -3707,7 +3911,7 @@ mod shape_tests {
         lock.begin_transaction().await.unwrap();
         {
             let mut guard = lock.acquire().await.unwrap();
-            let n: i64 = test_sql!("SELECT count(*) FROM markdowns")
+            let n: i64 = test_sql!("SELECT count(*) FROM documents")
                 .query_scalar()
                 .fetch_one(&mut **guard.conn())
                 .await
@@ -3726,7 +3930,7 @@ mod shape_tests {
             );
             {
                 let mut guard = lock.acquire().await.unwrap();
-                test_sql!("DELETE FROM markdowns")
+                test_sql!("DELETE FROM documents")
                     .query()
                     .execute(&mut **guard.conn())
                     .await
@@ -3825,6 +4029,29 @@ mod remake_tests {
         assert!(remakes_search_indexes(6_000, 3_000, 60_000, 800_000));
         assert!(remakes_search_indexes(2, 1, 4, 4));
     }
+
+    /// Making the search indexes over an 800k-row index took several
+    /// minutes and reported nothing, so the step's row stood still and
+    /// read as stuck. Each one made is reported, the last saying all are.
+    #[tokio::test]
+    async fn each_search_index_made_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = super::open_index(&dir.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        let said = std::sync::Mutex::new(Vec::new());
+        let progress = |m: &str| said.lock().unwrap().push(m.to_string());
+        super::create_search_indexes(&mut pool.acquire().await.unwrap(), &progress)
+            .await
+            .unwrap();
+        super::close_index(pool).await.unwrap();
+
+        let made = super::read_indexes().count();
+        let said = said.into_inner().unwrap();
+        assert_eq!(said.len(), made + 1, "{said:?}");
+        assert_eq!(said[0], super::building_search_indexes(0, made));
+        assert_eq!(said[made], super::building_search_indexes(made, made));
+    }
 }
 
 #[cfg(test)]
@@ -3833,7 +4060,7 @@ mod source_cursor_tests {
     //!
     //! Before the cursor, a steady-state re-index still *read* every document
     //! and dropped the unchanged ones. Nothing was written either way, so
-    //! "nothing was loaded" proves nothing. `markdowns_total`
+    //! "nothing was loaded" proves nothing. `documents_read`
     //! — documents actually read — is the field that separates the two, and
     //! every test here asserts on it.
 
@@ -3866,17 +4093,16 @@ mod source_cursor_tests {
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
             .conversation_uuid(uuid)
-            .entire_chat(format!("/chat/{uuid}"))
             .body(text)
-            .markdown_uuid(Some(uuid.to_string()))
+            .document_uuid(Some(uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))
             .is_document(true)
             .item_count(Some(1))
             .build()
             .unwrap();
         RenderedMarkdown {
-            content_hash: None,
-            markdown_uuid: uuid.to_string(),
+            text_hash_blake3: None,
+            document_uuid: uuid.to_string(),
             source_id: source.to_string(),
             // Fingerprint follows the text, the way a renderer's does.
             upstream_cursor: None,
@@ -3910,7 +4136,7 @@ mod source_cursor_tests {
         assert!(why.contains("names no source"), "{why}");
 
         let mut stray = good.clone();
-        stray.rows[0].markdown_uuid = Some("d-2".to_string());
+        stray.rows[0].document_uuid = Some("d-2".to_string());
         let why = misfiled(&stray).expect("refused");
         assert!(why.contains("as its document"), "{why}");
     }
@@ -3994,7 +4220,7 @@ mod source_cursor_tests {
             .await
             .unwrap();
         let hash: Option<String> =
-            test_sql!("SELECT content_hash FROM markdowns WHERE markdown_uuid = 'md-s'")
+            test_sql!("SELECT text_hash_blake3 FROM documents WHERE document_uuid = 'md-s'")
                 .query_scalar()
                 .fetch_one(&pool)
                 .await
@@ -4033,7 +4259,7 @@ mod source_cursor_tests {
         .await
         .unwrap();
         assert_eq!(index_row_count(&pool).await, 1, "only `kept`");
-        assert_eq!(s.markdowns_removed, 1);
+        assert_eq!(s.documents_removed, 1);
         let cursors = load_source_cursors(&pool).await.unwrap();
         assert!(!cursors.contains_key("dropped"), "{cursors:?}");
 
@@ -4319,7 +4545,7 @@ mod source_cursor_tests {
 
     async fn rows_of(pool: &SqlitePool, source: &str) -> Vec<String> {
         test_sql!(
-            "SELECT g.uuid FROM grid_rows g JOIN markdowns m USING (markdown_uuid) \
+            "SELECT g.uuid FROM grid_rows g JOIN documents m USING (document_uuid) \
               WHERE m.source_id = ? ORDER BY g.uuid"
         )
         .query_scalar()
@@ -4419,7 +4645,7 @@ mod source_cursor_tests {
         let node_rows = || async {
             test_sql!(
                 "SELECT uuid, kind, conversation_name, parent_uuid, source_id FROM grid_rows \
-                 WHERE markdown_uuid IS NULL ORDER BY uuid"
+                 WHERE document_uuid IS NULL ORDER BY uuid"
             )
             .query_as::<(
                 String,
@@ -4505,7 +4731,7 @@ mod source_cursor_tests {
             format!("{err:#}").contains("node shared is told of by both a and b"),
             "{err:#}"
         );
-        let indexed: Vec<String> = test_sql!("SELECT markdown_uuid FROM markdowns ORDER BY 1")
+        let indexed: Vec<String> = test_sql!("SELECT document_uuid FROM documents ORDER BY 1")
             .query_scalar()
             .fetch_all(&pool)
             .await
@@ -4575,7 +4801,7 @@ mod source_cursor_tests {
         let node_rows = || async {
             test_sql!(
                 "SELECT uuid, provider, source_label, conversation_name, parent_uuid \
-                 FROM grid_rows WHERE markdown_uuid IS NULL ORDER BY uuid"
+                 FROM grid_rows WHERE document_uuid IS NULL ORDER BY uuid"
             )
             .query_as::<(String, String, String, Option<String>, Option<String>)>()
             .fetch_all(&pool)
@@ -4628,8 +4854,8 @@ mod source_cursor_tests {
 
     /// What an index says of every node and of the rows written for them.
     async fn nodes_and_their_rows(pool: &SqlitePool) -> Vec<String> {
-        let nodes: Vec<datalib_schema::nodes::NodeRow> =
-            test_sql!("SELECT * FROM nodes ORDER BY uuid")
+        let nodes: Vec<datalib_schema::data_nodes::DataNodeRow> =
+            test_sql!("SELECT * FROM data_nodes ORDER BY uuid")
                 .query_as()
                 .fetch_all(pool)
                 .await
@@ -4643,7 +4869,7 @@ mod source_cursor_tests {
             Option<String>,
         );
         let rows: Vec<Row> = test_sql!(
-            "SELECT uuid, kind, conversation_name, parent_uuid, sort_key, markdown_uuid \
+            "SELECT uuid, kind, conversation_name, parent_uuid, sort_key, document_uuid \
              FROM grid_rows ORDER BY uuid"
         )
         .query_as()
@@ -4721,7 +4947,7 @@ mod source_cursor_tests {
         let name_of = |uuid: &'static str| {
             let pool = pool.clone();
             async move {
-                test_sql!("SELECT name FROM nodes WHERE uuid = ?")
+                test_sql!("SELECT name FROM data_nodes WHERE uuid = ?")
                     .query_scalar::<String>()
                     .bind(uuid)
                     .fetch_optional(&pool)
@@ -4884,7 +5110,7 @@ mod source_cursor_tests {
                     .await
                     .unwrap();
             assert_eq!(s.sources_unreadable, ["old"], "{change}");
-            assert_eq!(s.markdowns_total, 0, "{change}: nothing was read");
+            assert_eq!(s.documents_read, 0, "{change}: nothing was read");
             assert_eq!(rows_of(&pool, "old").await, ["md-1"], "{change}");
 
             // Its next render writes this build's shape, and it reads again.
@@ -4908,8 +5134,8 @@ mod source_cursor_tests {
     }
 
     /// The headline claim: a second run over an unchanged source reads
-    /// nothing at all. `markdowns_total == 0` is the whole assertion — the
-    /// old read-then-compare behaviour also reported `markdowns_loaded: 0`.
+    /// nothing at all. `documents_read == 0` is the whole assertion — the
+    /// old read-then-compare behaviour also reported `documents_loaded: 0`.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_unchanged_source_is_not_read_at_all_on_the_second_run() {
         let td = tempdir().unwrap();
@@ -4924,20 +5150,20 @@ mod source_cursor_tests {
         let first = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(first.markdowns_total, 2, "cold start reads the whole store");
-        assert_eq!(first.markdowns_loaded, 2);
+        assert_eq!(first.documents_read, 2, "cold start reads the whole store");
+        assert_eq!(first.documents_loaded, 2);
         assert_eq!(index_row_count(&pool).await, 2);
 
         let second = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
         assert_eq!(
-            second.markdowns_total, 0,
+            second.documents_read, 0,
             "nothing changed, so nothing should have been READ — a non-zero \
              count here means the cursor was ignored and the run fell back to \
              reading the whole store"
         );
-        assert_eq!(second.markdowns_loaded, 0);
+        assert_eq!(second.documents_loaded, 0);
         assert_eq!(index_row_count(&pool).await, 2, "and the rows are intact");
     }
 
@@ -4992,7 +5218,7 @@ mod source_cursor_tests {
     /// Each document's people as the grid index holds them.
     async fn people(pool: &SqlitePool) -> Vec<(String, String)> {
         test_sql!(
-            "SELECT d.markdown_uuid, r.contact_json FROM document_contacts d \
+            "SELECT d.document_uuid, r.contact_json FROM document_contacts d \
              JOIN contact_records r USING (record_id) ORDER BY 1, 2"
         )
         .query_as()
@@ -5041,7 +5267,7 @@ mod source_cursor_tests {
                 .await
                 .unwrap();
         assert_eq!(
-            (filled.markdowns_total, filled.markdowns_loaded),
+            (filled.documents_read, filled.documents_loaded),
             (0, 0),
             "{filled:?}"
         );
@@ -5196,7 +5422,7 @@ mod source_cursor_tests {
         assert_eq!(index_row_count(&pool).await, 21);
 
         let store = IndexedMarkdownStore::open(&rendered_root(root, "big")).unwrap();
-        let gone: Vec<String> = many.iter().map(|d| d.markdown_uuid.clone()).collect();
+        let gone: Vec<String> = many.iter().map(|d| d.document_uuid.clone()).collect();
         store.remove_documents(&gone[..19]).unwrap();
         store.commit("test: most of big is gone").unwrap();
         store.close();
@@ -5204,7 +5430,7 @@ mod source_cursor_tests {
             build_grid_index_for(&pool, root, &both, |_: &str| {}, None, &StopFlag::new())
                 .await
                 .unwrap();
-        assert_eq!(emptied.markdowns_removed, 19);
+        assert_eq!(emptied.documents_removed, 19);
         assert_eq!(emptied.search_indexes_remade, 1, "{emptied:?}");
         assert_eq!(missing_search_indexes(&pool).await, Vec::<&str>::new());
         assert_eq!(index_row_count(&pool).await, 2);
@@ -5219,7 +5445,7 @@ mod source_cursor_tests {
         )
         .await
         .unwrap();
-        assert_eq!(retired.markdowns_removed, 1);
+        assert_eq!(retired.documents_removed, 1);
         assert_eq!(retired.search_indexes_remade, 1, "{retired:?}");
         assert_eq!(missing_search_indexes(&pool).await, Vec::<&str>::new());
         assert_eq!(index_row_count(&pool).await, 1);
@@ -5265,7 +5491,7 @@ mod source_cursor_tests {
         )
         .await
         .unwrap();
-        assert_eq!(first.markdowns_loaded, 3, "a's three, and none of b's");
+        assert_eq!(first.documents_loaded, 3, "a's three, and none of b's");
         assert_eq!(
             sealed_cursors(&pool).await,
             vec!["a".to_string()],
@@ -5281,10 +5507,7 @@ mod source_cursor_tests {
             build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
                 .await
                 .unwrap();
-        assert_eq!(
-            second.markdowns_total, 3,
-            "b alone is read; a's cursor held"
-        );
+        assert_eq!(second.documents_read, 3, "b alone is read; a's cursor held");
         assert_eq!(index_row_count(&pool).await, 6);
         assert_eq!(
             sealed_cursors(&pool).await,
@@ -5316,7 +5539,7 @@ mod source_cursor_tests {
             .await
             .unwrap();
         assert_eq!(
-            summary.markdowns_total, 1,
+            summary.documents_read, 1,
             "only the committed document should have been read"
         );
         assert_eq!(
@@ -5418,7 +5641,7 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_total, 0, "the fold changed no document");
+        assert_eq!(s.documents_read, 0, "the fold changed no document");
         let after = load_source_cursors(&pool).await.unwrap()["src"].clone();
         assert_ne!(after.commit, before.commit);
         assert_eq!(after.tree, before.tree);
@@ -5427,7 +5650,7 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_total, 1, "one document read, not two");
+        assert_eq!(s.documents_read, 1, "one document read, not two");
     }
 
     /// Only what moved is read — the untouched document stays unread,
@@ -5451,8 +5674,8 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_total, 1, "one document read, not two");
-        assert_eq!(s.markdowns_loaded, 1);
+        assert_eq!(s.documents_read, 1, "one document read, not two");
+        assert_eq!(s.documents_loaded, 1);
 
         let preview: String = test_sql!("SELECT preview FROM grid_rows WHERE uuid = 'md-2'")
             .query_scalar()
@@ -5483,7 +5706,7 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_removed, 1, "the dropped document is reported");
+        assert_eq!(s.documents_removed, 1, "the dropped document is reported");
         assert_eq!(index_row_count(&pool).await, 1, "and its rows are gone");
         let left: String = test_sql!("SELECT uuid FROM grid_rows")
             .query_scalar()
@@ -5575,7 +5798,7 @@ mod source_cursor_tests {
             .await
             .unwrap();
         assert_eq!(
-            s.markdowns_total, 1,
+            s.documents_read, 1,
             "an unusable cursor must re-read the store, not skip it"
         );
         assert_eq!(index_row_count(&pool).await, 1);
@@ -5608,7 +5831,7 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_total, 2, "read whole");
+        assert_eq!(s.documents_read, 2, "read whole");
         assert!(first.terms_written > 0);
         assert_eq!(
             2 * s.terms_written,
@@ -5668,7 +5891,7 @@ mod source_cursor_tests {
         let s = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
-        assert_eq!(s.markdowns_removed, 1, "the dropped document is reported");
+        assert_eq!(s.documents_removed, 1, "the dropped document is reported");
         let mut left: Vec<String> = test_sql!("SELECT uuid FROM grid_rows")
             .query_scalar()
             .fetch_all(&pool)
@@ -5708,7 +5931,7 @@ mod source_cursor_tests {
             .await
             .expect("a store whose row moved still reads whole");
         let moved: (String, Option<String>) =
-            test_sql!("SELECT markdown_uuid, supplied_terms FROM grid_rows WHERE uuid = 'msg-u'")
+            test_sql!("SELECT document_uuid, supplied_terms FROM grid_rows WHERE uuid = 'msg-u'")
                 .query_as()
                 .fetch_one(&pool)
                 .await
@@ -5898,7 +6121,7 @@ mod work_tests {
         assert!(
             alone
                 .keys()
-                .any(|(sql, _)| sql == super::nodes::WRITE_FROM_OWNER.as_str()),
+                .any(|(sql, _)| sql == super::nodes::WITHOUT_A_ROW.as_str()),
             "the pass settles no nodes; this test checks nothing: {:#?}",
             alone.keys()
         );

@@ -16,8 +16,8 @@ use datalib_unified_grid_and_search_index::search_index::HeldVectors;
 fn doc(source: &str, uuid: &str, messages: &[(&str, &str)]) -> IndexDoc {
     IndexDoc {
         source_id: source.into(),
-        markdown_uuid: uuid.into(),
-        content_hash: format!("h-{uuid}"),
+        document_uuid: uuid.into(),
+        key: datalib_search_index::IndexKey::drawn_now(format!("h-{uuid}")),
         title: uuid.into(),
         head: None,
         sections: messages
@@ -161,8 +161,8 @@ async fn a_chunk_of_text_that_is_no_rows_is_its_documents_row() {
     let root = tmp.path();
     let page = IndexDoc {
         source_id: "drive".into(),
-        markdown_uuid: "page".into(),
-        content_hash: "h-page".into(),
+        document_uuid: "page".into(),
+        key: datalib_search_index::IndexKey::drawn_now("h-page"),
         title: "page".into(),
         head: None,
         sections: [(None, "the warp core design"), (Some("c1"), "a comment")]
@@ -210,8 +210,8 @@ async fn a_filtered_meaning_search_ranks_by_the_kept_messages() {
     let root = tmp.path();
     let thread = IndexDoc {
         source_id: "mail".into(),
-        markdown_uuid: "thread".into(),
-        content_hash: "h-thread".into(),
+        document_uuid: "thread".into(),
+        key: datalib_search_index::IndexKey::drawn_now("h-thread"),
         title: "thread".into(),
         head: None,
         sections: ["m1", "m2"]

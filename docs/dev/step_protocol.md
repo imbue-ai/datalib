@@ -677,8 +677,9 @@ step decides, and says which of these it did in its outcome line:
   so what reads the output is stale.
 * **needs a rerun** — what it wrote is in a shape it cannot reach in
   place: add `"needs_rerun": true` to the outcome. The runner keeps the
-  step due until it next succeeds, and opens one request for every such
-  step once the launch's prepare pass is over.
+  step due until it next succeeds, opens one request for every such
+  step once the launch's prepare pass is over, and keeps the upgrade
+  open until each has run again or been turned off.
 * **refused** — what it wrote is in a shape this program cannot use,
   such as a newer build's: exit non-zero with `"failure":"incompatible"`
   and say why on stderr. The runner turns the step off, as turned off
@@ -832,9 +833,11 @@ reads: it folds the history into one commit and collects. The store's
 version is its tree, which the fold keeps, so nothing runs again. A raw
 store's history is the record of what upstream once held, and a
 time-series store's commits are what its index points at, so those are
-only collected. The grid index is plain SQLite, so neither verb touches
-it. Either verb refuses a store bigger than the disk's free space, since
-gc writes the compacted store before it drops the old one.
+only collected. The grid index is plain SQLite with no history: either
+verb copies it with `VACUUM INTO` and puts the copy in its place, so its
+tables are in order again and the pages its passes freed go back to the
+disk. Either verb refuses a store bigger than the disk's free space,
+since each writes the compacted store before it drops the old one.
 
 ## Signals: graceful cancellation (optional)
 

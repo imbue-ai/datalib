@@ -398,6 +398,50 @@ are reachable by mail-parsing the bytes at render time, so we don't download
 them into separate CAS entries during ingest. Both mbox and JMAP store *only
 the `.eml`*.
 
+### A remote image a person let load is a copy in the CAS
+
+An email's HTML can load images from its sender's host, and loading one
+tells that host the email was read. The viewer loads none until a person
+lets it, by a row in the app's allow store (`docs/dev/app_stores.md`
+§"Remote media"). Every run, whatever the method, ends with one pass
+(`ingest/remote_images.rs`):
+
+1. **List.** Each email whose `.eml` is held and has not been read for
+   them is read once: every `src`, `srcset` candidate, `poster` and
+   `background` its HTML parts load from another host
+   (`ingest/remote_refs.rs`) becomes an edge in `email_remote_media`
+   keyed by its URL, without bytes. `email_remote_scans` keeps which
+   `.eml` each email was read from, so a replaced `.eml` is read again.
+2. **Fetch what a person let load.** An edge without bytes whose URL an
+   allow row covers (the URL, its host, the email's thread's document, or
+   this source: `app_schema::remote_media::covering`) is owed, and is
+   fetched through `datalib_remote_fetch`. That fetch reaches only public
+   addresses, keeps only an image, video or audio answer, and holds it to
+   `common.blob_size_limit_bytes` and 50 MiB. Its bytes go into this
+   source's CAS like any other file, and the same URL under another email
+   is not fetched again.
+
+An answer that no later run would change (a 404 or 410, not media, a
+private address, too many redirects) deletes the edge, and the email is
+not read for it again. A failure that might pass is owed again next run.
+An image nobody let load is listed and never fetched.
+
+Render points every reference at its key,
+`/data/<group>/<function>/ref/email_remote_media/<url>`
+(`remote_refs::rewrite`, beside the `cid:` rewrite), whether or not the
+store holds it, so a thread's bytes do not change when an image lands
+and nothing renders again. The edge's key resolves once the image is
+held. Until then the viewer holds the image back, as it does any remote
+reference, and a person's **Load** writes the allow row and starts a
+sync of this source's ingest step, which fetches it. The edge's name
+ends in `_remote_media`, which is how the viewer tells a third party's
+image from a file of the source's own
+(`datalib/backend/blob_store/README.md` §"Keys").
+
+The tables came with ladder rung 11, which creates them so that a new
+table does not clear the mailbox's cursors. The first run after it reads
+every held `.eml` once.
+
 ### `emails` carries the envelope as `payload`
 
 `EmailRow` is payload-shaped like every other entity table: the `id`/`payload`

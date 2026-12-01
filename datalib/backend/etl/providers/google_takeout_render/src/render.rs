@@ -55,7 +55,8 @@ use datalib_sql::{sql_id, Sql};
 /// v12: a Chat message's stamps keep the zone its date was written in.
 /// v13: a Chat space, a Voice conversation and a feed are one document
 ///     each, under the chat's own uuid, rather than one per month or year.
-pub const RENDER_VERSION: u32 = 13;
+/// v14: a Chat message's "Edited" whose date names no zone is written `Z`.
+pub const RENDER_VERSION: u32 = 14;
 
 /// Projection for `BlobBundle::load_many` over the Voice CAS edge: the
 /// `ref_name` (attachment filename) is the bundle key; `content_type`
@@ -77,7 +78,6 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: false,
     }
 }
 
@@ -93,7 +93,6 @@ fn voice_profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: false,
     }
 }
 
@@ -163,16 +162,27 @@ pub fn render(
     let Some(db) = block_on(RawDb::open_reader(&db_path, range.pin))? else {
         return Ok(RenderOutcome::default());
     };
-    let rendered = render_open(&db, source_id, progress, on_doc_complete, range, blob_bytes);
+    let blob_step = datalib_etl::blob_cas::step_of_store(&db_path);
+    let rendered = render_open(
+        &db,
+        source_id,
+        &blob_step,
+        progress,
+        on_doc_complete,
+        range,
+        blob_bytes,
+    );
     // Closed, not dropped: the next open of this store is a second
     // connection until this one is actually gone.
     block_on(db.close());
     rendered
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_open(
     db: &RawDb,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
     range: RawRange<'_>,
@@ -214,6 +224,7 @@ fn render_open(
         let mut renderer = ChatRenderer::new(
             profile,
             source_id,
+            blob_step,
             chats.iter().map(|c| c.render_units.len()).sum(),
             progress,
             &mut *on_doc_complete,
@@ -523,7 +534,7 @@ fn build_voice_chats(source_id: &str, messages: &[(String, Value)]) -> Vec<Norma
             org_name: None,
             render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
-                markdown_uuid: conversation.uuid,
+                document_uuid: conversation.uuid,
                 source_ref: None,
                 items,
             }],
@@ -552,6 +563,9 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
             href: None,
             byte_len: None,
             source_url: None,
+            key: Some(datalib_etl_chat_common::FileKey::of::<VoiceAttachmentRow>(
+                &ref_name,
+            )),
             ref_id: Some(ref_name),
         })
         .collect();
@@ -845,7 +859,7 @@ mod tests {
         let [doc] = chat.render_units.as_slice() else {
             panic!("one document: {:?}", chat.render_units)
         };
-        assert_eq!(doc.markdown_uuid, chat.chat_uuid);
+        assert_eq!(doc.document_uuid, chat.chat_uuid);
         assert!(doc.source_ref.is_none());
         let texts: Vec<_> = doc.items.iter().map(|i| i.text.as_deref()).collect();
         assert_eq!(texts, [Some("Feb."), Some("March.")]);
@@ -938,7 +952,7 @@ mod tests {
         let [doc] = chats[0].render_units.as_slice() else {
             panic!("one document: {:?}", chats[0].render_units)
         };
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         assert_eq!(doc.items.len(), 2);
         // is_me → "Me".
         assert_eq!(doc.items[1].author_display, "Me");

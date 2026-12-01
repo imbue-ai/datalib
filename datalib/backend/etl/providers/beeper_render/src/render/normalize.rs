@@ -8,9 +8,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use datalib_contact_schema::{ContactKind, NormalizedContact, Photo};
+use datalib_etl_beeper::ingest::MediaFileRow;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedDoc, NormalizedReaction, OrphanReactions, UpstreamRef,
+    AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem, NormalizedDoc, NormalizedReaction, OrphanReactions, UpstreamRef,
 };
 use datalib_etl_chat_common::RenderProfile;
 use datalib_etl_chat_common::TextFormat;
@@ -36,7 +37,7 @@ pub struct NetworkChats {
 /// `problems` row on that document rather than a skip nobody sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unrendered {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub why: String,
 }
 
@@ -55,7 +56,7 @@ pub fn to_networks(
         // on its document, and the rest of the run goes on.
         let Some(room) = parsed.rooms.get(&doc.room_uuid) else {
             unrendered.push(Unrendered {
-                markdown_uuid: ids::room(source_id, &doc.room_uuid).uuid,
+                document_uuid: ids::room(source_id, &doc.room_uuid).uuid,
                 why: format!(
                     "its events name room {}, which the parse did not read",
                     doc.room_uuid
@@ -111,7 +112,6 @@ pub fn profile_for(network: &str) -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: false,
     }
 }
 
@@ -203,7 +203,7 @@ fn to_chat(
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: ids::room(source_id, &room.native_room_id).uuid,
+            document_uuid: ids::room(source_id, &room.native_room_id).uuid,
             source_ref: None,
             items,
             orphan_reactions,
@@ -333,6 +333,7 @@ fn to_attachment(m: &Event, b: &Blob) -> NormalizedAttachment {
         byte_len: b.byte_len,
         source_url: None,
         ref_id: b.blake3.clone(),
+        key: b.path.as_deref().map(FileKey::of::<MediaFileRow>),
     }
 }
 
@@ -430,7 +431,7 @@ mod tests {
         assert_eq!(networks[0].chats.len(), 1);
         assert_eq!(unrendered.len(), 1);
         assert_eq!(
-            unrendered[0].markdown_uuid,
+            unrendered[0].document_uuid,
             ids::room("beeper", "!enterprise:beeper.local").uuid
         );
     }

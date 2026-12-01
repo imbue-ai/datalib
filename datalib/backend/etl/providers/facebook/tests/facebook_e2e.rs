@@ -205,11 +205,11 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             .filter(|d| d.rows.iter().any(|r| r.kind == "Facebook Comment"))
             .collect();
         let [comments_doc] = comments.as_slice() else {
-            let uuids: Vec<_> = comments.iter().map(|d| &d.markdown_uuid).collect();
+            let uuids: Vec<_> = comments.iter().map(|d| &d.document_uuid).collect();
             panic!("two months of comments are one document: {uuids:?}")
         };
         assert!(
-            comments_doc.rows.iter().all(|r| r.conversation_uuid == comments_doc.markdown_uuid),
+            comments_doc.rows.iter().all(|r| r.conversation_uuid == comments_doc.document_uuid),
             "the document is the feed's own"
         );
         let md = join(&comments_doc.sections);
@@ -274,7 +274,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         assert!(md.find("Engage.") < md.find("Now."), "the older first: {md}");
         assert!(riker.rows.iter().any(|r| r.kind == "Facebook Reaction"));
         assert!(
-            riker.rows.iter().all(|r| r.conversation_uuid == riker.markdown_uuid),
+            riker.rows.iter().all(|r| r.conversation_uuid == riker.document_uuid),
             "the document is the conversation's own"
         );
 
@@ -286,7 +286,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             .iter()
             .find(|p| p.field.as_deref() == Some("call_duration"))
             .unwrap_or_else(|| panic!("the unread field is a problem: {:?}", riker.problems));
-        assert_eq!(call.scope_key, riker.markdown_uuid);
+        assert_eq!(call.scope_key, riker.document_uuid);
         assert_eq!(call.sample, "int");
         assert_eq!(call.path.as_deref(), Some("/message/call_duration"));
         let section = call.item_uuid.as_deref().expect("a message's own section");
@@ -443,7 +443,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         // Every document declares the rows it read, so a change to any of
         // them renders it again; every one includes the profile row.
         for d in &docs {
-            assert!(d.render_unit_key.is_some(), "{} has a render unit", d.markdown_uuid);
+            assert!(d.render_unit_key.is_some(), "{} has a render unit", d.document_uuid);
         }
         Ok::<(), anyhow::Error>(())
     })?;

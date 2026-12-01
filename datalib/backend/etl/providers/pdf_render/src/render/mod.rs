@@ -324,8 +324,8 @@ fn render_one(
     let node = grid_rows::document_node(source_id, &meta, &folders.at);
 
     RenderedMarkdown {
-        content_hash: None,
-        markdown_uuid: doc_uuid.to_string(),
+        text_hash_blake3: None,
+        document_uuid: doc_uuid.to_string(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         // The render unit is the raw row, not the document: the id carries a

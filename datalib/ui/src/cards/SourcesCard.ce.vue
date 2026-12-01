@@ -99,7 +99,9 @@ function quantityPart(cls: string, q: Quantity, counted: string): HTMLElement {
 /// with work queued goes on to say how much and when it is done:
 /// "Running · 2 minutes ago · 1,204 to go · 3m left"; a row at rest whose
 /// last run left work undone says how much: "Stopped · 1 hour ago · 412
-/// owed". The mark carries
+/// owed". A running step ends with what it says it is doing, which is
+/// the one thing that moves while a long phase counts nothing: "building
+/// the search indexes: 7 of 20 done". The mark carries
 /// the word for assistive tech (`role="img"`), and the cell keeps the
 /// shared `tg-status*` classes the tests read it by.
 function statusCell(s: StatusView | null, row: Row | undefined): HTMLElement {
@@ -130,6 +132,12 @@ function statusCell(s: StatusView | null, row: Row | undefined): HTMLElement {
   }
   if (row && quantityText(row.eta)) wrap.appendChild(quantityPart("sx-eta", row.eta, "left"));
   if (row && quantityText(row.owed)) wrap.appendChild(quantityPart("sx-owed", row.owed, "owed"));
+  if (row?.kind === "step" && s.key === "running" && s.detail) {
+    const doing = document.createElement("span");
+    doing.className = "sx-doing";
+    doing.textContent = s.detail;
+    wrap.appendChild(doing);
+  }
   return wrap;
 }
 

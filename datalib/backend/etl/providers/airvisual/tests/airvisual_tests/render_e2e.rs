@@ -144,7 +144,7 @@ async fn renders_one_plot_per_quantity_with_data_then_skips_until_data_lands() {
     let (emitted, cursor) = render_once(&raw_path, None);
     assert_eq!(emitted.len(), 1, "the whole store renders as one document");
     let doc = &emitted[0];
-    assert_eq!(doc.markdown_uuid, document_uuid(STANZA));
+    assert_eq!(doc.document_uuid, document_uuid(STANZA));
     assert_eq!(doc.rows.len(), 3, "1 page row + 2 device rows");
     assert!(
         doc.rows.iter().all(|r| r.provider == "airvisual"),

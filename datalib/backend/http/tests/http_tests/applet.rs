@@ -38,9 +38,8 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             .author(author.map(str::to_string))
             .message_index(index)
             .conversation_uuid(md)
-            .entire_chat(format!("/chat/{md}"))
             .body(text)
-            .markdown_uuid(Some(md.to_string()))
+            .document_uuid(Some(md.to_string()))
             .build()
             .unwrap()
     };
@@ -60,8 +59,8 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     let store = IndexedMarkdownStore::open(tree).unwrap();
     store
         .put_document(&RenderedMarkdown {
-            content_hash: None,
-            markdown_uuid: md.to_string(),
+            text_hash_blake3: None,
+            document_uuid: md.to_string(),
             source_id: "slack".into(),
             upstream_cursor: None,
             render_unit_key: None,

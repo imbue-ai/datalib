@@ -3,8 +3,7 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: out
 ---
 # nodes, and the grid row each has
-uuid="00000000-0000-882b-9a1a-116060d6a7ed" source_id="yolink" kind="Source Size" name="yolink storage" sort_key="2369-04-15T00:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="tree" upstream_id="yolink/ingest" row_markdown_uuid="00000000-0000-882b-9a1a-116060d6a7ed" row_is_document=1 row_kind="Source Size" row_provider="datalib" row_source_label="Storage" row_name="yolink storage"
-uuid="00000000-0000-8bfa-9046-e6e84f594bf2" source_id="yolink" kind="Sensor Timeseries" name="YoLink sensors — yolink" sort_key="2369-04-14T00:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="timeseries" upstream_id="yolink" row_markdown_uuid="00000000-0000-8bfa-9046-e6e84f594bf2" row_is_document=1 row_kind="Sensor Timeseries" row_provider="yolink" row_source_label="YoLink" row_name="YoLink sensors — yolink"
+owner_uuid="00000000-0000-8bfa-9046-e6e84f594bf2" uuid="00000000-0000-8bfa-9046-e6e84f594bf2" source_id="yolink" kind="Sensor Timeseries" name="YoLink sensors — yolink" sort_key="2369-04-14T00:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="timeseries" upstream_id="yolink" row_document_uuid="00000000-0000-8bfa-9046-e6e84f594bf2" row_is_document=1 row_kind="Sensor Timeseries" row_provider="yolink" row_source_label="YoLink" row_name="YoLink sensors — yolink"
 
 # The Library tree's places, level by level
 source:yolink

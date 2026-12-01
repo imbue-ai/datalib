@@ -90,8 +90,8 @@ async fn index(root: &Path, photos: &[NormalizedPhoto]) {
             .unwrap();
         test_sql!(
             "INSERT INTO grid_rows (uuid, provider, kind, source_label, conversation_uuid, \
-     sort_key, entire_chat, preview, content_hash, is_document, touched_at_utc) \
-     VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, ?1, '', '', '', 0, ?2)"
+     sort_key, preview, body_hash_blake3, is_document, touched_at_utc) \
+     VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, ?1, '', '', 0, ?2)"
         )
         .query()
         .bind(&p.uuid)

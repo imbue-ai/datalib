@@ -1039,15 +1039,57 @@ mod live {
             })?)
         };
         cmd.args(request_args(req, &body_path));
+        let t0 = std::time::Instant::now();
+        let proc = run(cmd, req).await?;
+        let duration_ms = t0.elapsed().as_millis() as u64;
+
+        if !proc.status.success() {
+            let stderr = String::from_utf8_lossy(&proc.stderr);
+            let exit = proc.status.code().unwrap_or(-1);
+            if req.bypass_latchkey && past_the_cap(exit, &stderr) {
+                return Err(too_large(req, req.max_bytes));
+            }
+            return Err(HttpError::curl_exit(req.service, &req.url, exit, &stderr));
+        }
+
+        let header_dump = String::from_utf8_lossy(&proc.stdout).into_owned();
+        let (status, headers) =
+            parse_header_block(&header_dump).ok_or_else(|| HttpError::Malformed {
+                service: req.service,
+                url: ShownUrl::of(req),
+                // Not the dump itself: its headers can set a cookie.
+                message: "no HTTP status line in curl's header dump".to_string(),
+            })?;
+        let body = std::fs::read(&body_path).map_err(|e| HttpError::Malformed {
+            service: req.service,
+            url: ShownUrl::of(req),
+            message: format!("read body tempfile: {e}"),
+        })?;
+
+        Ok(HttpResponse {
+            status,
+            headers,
+            body,
+            duration_ms,
+        })
+    }
+
+    async fn run(
+        mut cmd: tokio::process::Command,
+        req: &HttpRequest,
+    ) -> Result<std::process::Output, HttpError> {
         let writes_body_to_stdin = req.body.is_some();
         if writes_body_to_stdin {
             cmd.stdin(Stdio::piped());
         }
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
+        // Reaches latchkey, not the curl it started: that one stops at
+        // its own `--max-time`. Both stay in the step's process group,
+        // which the runner signals to stop a step.
+        cmd.kill_on_drop(true);
 
         let timeout_ms = req.timeout.as_millis() as u64;
-        let t0 = std::time::Instant::now();
         let proc_result = tokio::time::timeout(req.timeout, async {
             let mut child = cmd.spawn().map_err(|e| HttpError::Spawn {
                 service: req.service,
@@ -1082,46 +1124,23 @@ mod live {
             url: ShownUrl::of(req),
             timeout_ms,
         })?;
-        let proc = proc_result?;
-        let duration_ms = t0.elapsed().as_millis() as u64;
-
-        if !proc.status.success() {
-            let stderr = String::from_utf8_lossy(&proc.stderr);
-            let exit = proc.status.code().unwrap_or(-1);
-            if req.bypass_latchkey && past_the_cap(exit, &stderr) {
-                return Err(too_large(req, req.max_bytes));
-            }
-            return Err(HttpError::curl_exit(req.service, &req.url, exit, &stderr));
-        }
-
-        let header_dump = String::from_utf8_lossy(&proc.stdout).into_owned();
-        let (status, headers) =
-            parse_header_block(&header_dump).ok_or_else(|| HttpError::Malformed {
-                service: req.service,
-                url: ShownUrl::of(req),
-                // Not the dump itself: its headers can set a cookie.
-                message: "no HTTP status line in curl's header dump".to_string(),
-            })?;
-        let body = std::fs::read(&body_path).map_err(|e| HttpError::Malformed {
-            service: req.service,
-            url: ShownUrl::of(req),
-            message: format!("read body tempfile: {e}"),
-        })?;
-
-        Ok(HttpResponse {
-            status,
-            headers,
-            body,
-            duration_ms,
-        })
+        proc_result
     }
 
     /// What curl is told after the program that runs it: the same on
     /// both paths. `--globoff`, because a URL upstream wrote can hold
     /// `[1-9]` or `{a,b}`, which curl would otherwise send as many
-    /// requests, none of them the URL latchkey checked.
+    /// requests, none of them the URL latchkey checked. `--max-time`,
+    /// the request's timeout rounded up to whole seconds, because
+    /// latchkey's curl outlives the kill of latchkey in `run`.
     pub(super) fn request_args(req: &HttpRequest, body_path: &Path) -> Vec<OsString> {
-        let mut args: Vec<OsString> = vec!["-sS".into(), "--globoff".into()];
+        let max_time = req.timeout.as_secs() + u64::from(req.timeout.subsec_nanos() > 0);
+        let mut args: Vec<OsString> = vec![
+            "-sS".into(),
+            "--globoff".into(),
+            "--max-time".into(),
+            max_time.max(1).to_string().into(),
+        ];
         // -D - dumps the response header block to stdout so we can
         // parse every header. -o <path> writes the body to a tempfile
         // so headers and body are cleanly separated (no need to split
@@ -1351,6 +1370,70 @@ mod live {
             let mut guarded = curl();
             let _curl_home = without_curlrc(&mut guarded).unwrap();
             assert_eq!(stdout(guarded.output().await.unwrap()), "");
+        }
+
+        /// A request the server never answered was given up on at its
+        /// timeout, but latchkey and the curl it started kept running,
+        /// curl holding the connection open: one such pair lived an hour.
+        /// The stand-in for latchkey starts curl as its child, in the
+        /// same process group, as latchkey's `spawnSync` does.
+        #[tokio::test]
+        async fn a_request_given_up_on_leaves_nothing_running() {
+            use tokio::io::AsyncReadExt;
+
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/never-answered", listener.local_addr().unwrap());
+            let req =
+                HttpRequest::get(HttpService::Notion, url).timeout(Duration::from_millis(500));
+            let dir = tempfile::tempdir().unwrap();
+            let pids = dir.path().join("pid");
+            let mut latchkey = tokio::process::Command::new("/bin/sh");
+            latchkey
+                .arg("-c")
+                .arg(r#"echo $$ > "$0.latchkey"; "$@" & echo $! > "$0.curl"; wait $!"#)
+                .arg(&pids)
+                .arg("curl")
+                .args(request_args(&req, &dir.path().join("body")));
+
+            let accepted = tokio::spawn(async move { listener.accept().await.unwrap().0 });
+            match run(latchkey, &req).await {
+                Err(HttpError::Timeout { .. }) => {}
+                other => panic!("expected the request to time out, got {other:?}"),
+            }
+            let mut connection = accepted.await.unwrap();
+            let pid = |of: &str| -> libc::pid_t {
+                let file = pids.with_extension(of);
+                std::fs::read_to_string(&file)
+                    .unwrap_or_else(|e| panic!("{}: {e}", file.display()))
+                    .trim()
+                    .parse()
+                    .unwrap()
+            };
+            let (latchkey, curl) = (pid("latchkey"), pid("curl"));
+            assert_ne!(latchkey, curl);
+
+            let mut rest = Vec::new();
+            let closed =
+                tokio::time::timeout(Duration::from_secs(20), connection.read_to_end(&mut rest))
+                    .await;
+            assert!(
+                closed.is_ok(),
+                "curl {curl} still held the connection 20s after the request timed out"
+            );
+
+            // Safety: kill(2) with the null signal sends nothing.
+            let alive = |pid: libc::pid_t| unsafe { libc::kill(pid, 0) == 0 };
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while alive(latchkey) || alive(curl) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "still running 20s after the request timed out: latchkey {latchkey} \
+                     alive={}, curl {curl} alive={}",
+                    alive(latchkey),
+                    alive(curl),
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
         }
 
         #[test]

@@ -119,7 +119,7 @@ async fn warming_reads_what_the_first_searches_would_wait_for() {
 }
 
 /// An index an upgrade is about to build again is not a failure: the app
-/// shows its upgrade screen, and warming waits for the step to finish.
+/// says an upgrade is on, and warming waits for the step to finish.
 #[tokio::test]
 async fn warming_waits_for_an_index_in_another_shape() {
     let root = fixture_root();
@@ -257,15 +257,15 @@ async fn the_map_matches_the_documents_the_grid_finds() {
         .await
         .0;
     assert!(matched.errors.is_empty(), "{:?}", matched.errors);
-    assert!(!matched.markdown_uuids.is_empty());
+    assert!(!matched.document_uuids.is_empty());
 
     let grid = search(&s, QUERY, None, 1_000, None).await;
     let found: HashSet<&str> = grid
         .rows
         .iter()
-        .filter_map(|row| row.markdown_uuid.as_deref())
+        .filter_map(|row| row.document_uuid.as_deref())
         .collect();
-    for doc in &matched.markdown_uuids {
+    for doc in &matched.document_uuids {
         assert!(
             found.contains(doc.as_str()),
             "{doc} is lit on the map but not in the grid"
@@ -300,7 +300,7 @@ async fn the_map_matches_structured_terms_without_a_search_index() {
     };
     let matched = map::matches_handler(State(s), Query(params)).await.0;
     assert!(matched.errors.is_empty(), "{:?}", matched.errors);
-    assert!(!matched.markdown_uuids.is_empty());
+    assert!(!matched.document_uuids.is_empty());
 }
 
 /// A root no sync has built a search index for answers its filters, a
@@ -342,7 +342,7 @@ async fn free_text_without_a_search_index_says_it_is_not_built() {
     let matched = map::matches_handler(State(s.clone()), Query(params))
         .await
         .0;
-    assert!(matched.markdown_uuids.is_empty());
+    assert!(matched.document_uuids.is_empty());
     assert_eq!(matched.errors.len(), 1, "{:?}", matched.errors);
 }
 
@@ -399,7 +399,7 @@ async fn an_address_finds_the_emails_it_received_and_a_label_its_emails() {
     let labelled: HashSet<String> = labelled
         .rows
         .iter()
-        .filter_map(|row| row.markdown_uuid.clone())
+        .filter_map(|row| row.document_uuid.clone())
         .collect();
     assert!(
         !labelled.is_empty(),
@@ -450,12 +450,12 @@ async fn the_words_find_an_item_by_its_labels() {
     let found = tests::search_part(&s, "patrol", tests::Part::Words, 0, 1_000).await;
     assert!(
         found.rows.iter().any(|r| r.source_id == "google-takeout"
-            && r.markdown_uuid.as_deref() == Some("00000000-0000-8911-b4f4-e7022a921136")),
+            && r.document_uuid.as_deref() == Some("00000000-0000-8911-b4f4-e7022a921136")),
         "{:?}",
         found
             .rows
             .iter()
-            .map(|r| (&r.source_id, &r.markdown_uuid))
+            .map(|r| (&r.source_id, &r.document_uuid))
             .collect::<Vec<_>>()
     );
 }
@@ -487,9 +487,9 @@ async fn a_hit_lands_on_the_message_that_says_it() {
     // A Meaning hit is a chunk, and lands on the first message it covers:
     // in this short task, the prompt that opens it.
     let meaning = tests::search_part(&s, "the crew list first", tests::Part::Meaning, 0, 10).await;
-    let task = &words.rows[0].markdown_uuid;
+    let task = &words.rows[0].document_uuid;
     assert_eq!(
-        meaning.rows.first().map(|r| &r.markdown_uuid),
+        meaning.rows.first().map(|r| &r.document_uuid),
         Some(task),
         "{:?}",
         rows(&meaning)
@@ -634,7 +634,7 @@ async fn documents_holding(
                          JOIN search_sections s ON s.section_id = f.rowid \
                         WHERE search_fts MATCH ?1 GROUP BY s.doc_id), \
               pieces AS (SELECT doc_id, count(*) AS n FROM search_sections GROUP BY doc_id) \
-         SELECT d.markdown_uuid FROM hold JOIN pieces USING (doc_id) \
+         SELECT d.document_uuid FROM hold JOIN pieces USING (doc_id) \
            JOIN search_documents d USING (doc_id) \
           WHERE NOT ?2 OR hold.n = pieces.n"
     )
@@ -652,7 +652,7 @@ fn documents_of(r: &SearchResponse) -> HashSet<String> {
     r.rows
         .iter()
         .map(|row| {
-            row.markdown_uuid
+            row.document_uuid
                 .clone()
                 .expect("a ranked row is in a document")
         })

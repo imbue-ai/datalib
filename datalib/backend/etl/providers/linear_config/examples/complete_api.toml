@@ -27,8 +27,8 @@ account = "enterprise"
 teams = ["ENG"]                 # by key (any case) or by name
 projects = ["Warp core refit"]  # by name, as Linear shows it
 
-# Nothing renders as documents; this step writes the storage report that
-# puts the source in the grid and counts its issues.
+# Nothing renders as documents; this step counts its issues for the
+# Manage screen.
 [[steps]]
 id = "linear/render_markdown"
 command = "datalib-step run render_markdown linear"

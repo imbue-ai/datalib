@@ -41,14 +41,16 @@ sync_runs
     summary
 sync_scope_state
     scope
+    token
     last_seen_at_utc
     tz_offset
 
 == beeper/raw ==
 beeper_media_files
+    id
+    server
     rel_path
     blake3
-    size_bytes
 
 == chatgpt/raw ==
 chatgpt_attachments
@@ -521,6 +523,23 @@ email_mailboxes
     id
     email_id
     mailbox_id
+email_remote_media
+    id
+    email_id
+    url
+    blake3
+email_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+email_remote_scans
+    email_id
+    eml_blake3
 emails
     id
     payload
@@ -1776,10 +1795,10 @@ wa_db_contacts
     jid
     rows
 wa_media_files
-    blake3
+    id
+    folder
     relative_path
-    size_bytes
-    mime_type
+    blake3
 
 == yolink/raw ==
 coverage
@@ -1973,11 +1992,19 @@ media_blobs_bookkeeping
     held_version
 
 == unified_grid_and_search_index/grid ==
+documents
+    document_uuid
+    source_id
+    upstream_cursor
+    renderer_version
+    render_unit_key
+    text_hash_blake3
+    front
 edges
     edge_uuid
-    src_markdown_uuid
+    src_document_uuid
     src_anchor_uuid
-    dst_markdown_uuid
+    dst_document_uuid
     dst_anchor_uuid
     label
     kind
@@ -1988,13 +2015,10 @@ grid_rows
     source_label
     created_at
     created_at_utc
-    created_offset
     modified_at
     modified_at_utc
-    modified_offset
     touched_at
     touched_at_utc
-    touched_offset
     is_document
     author
     author_handle
@@ -2013,9 +2037,8 @@ grid_rows
     read_uuid
     place_uuid
     message_index
-    entire_chat
     preview
-    content_hash
+    body_hash_blake3
     source_id
     source_url
     git_sha
@@ -2024,7 +2047,7 @@ grid_rows
     upstream_account
     notion_page_uuid
     notion_block_uuid
-    markdown_uuid
+    document_uuid
     byte_size
     item_count
     diff_status
@@ -2034,20 +2057,6 @@ grid_rows
     latitude
     longitude
     h3
-markdowns
-    markdown_uuid
-    source_id
-    provider
-    kind
-    title
-    created_at
-    modified_at
-    item_count
-    upstream_cursor
-    renderer_version
-    render_unit_key
-    content_hash
-    front
 problems
     problem_uuid
     source_id
@@ -2086,15 +2095,8 @@ source_cursors
     indexed_at_utc
     tz_offset
     documents_applied
-source_measurements
-    subject
-    kind
-    measured_at_utc
-    tz_offset
-    bytes
-    items
 source_photos
-    markdown_uuid
+    document_uuid
     photo_uuid
     source_id
     photo_json

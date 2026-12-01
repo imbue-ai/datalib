@@ -306,6 +306,8 @@ fn routes(state: AppState) -> Router {
         )
         .route("/api/remote_media/fetched", get(remote_media::list_media))
         .route("/api/remote_media/check", post(remote_media::check))
+        // Which keys a document names hold bytes (data.rs).
+        .route("/api/data/held", post(data::post_held))
         // Component code, addressed by content. Flat across every
         // namespace, so byte-identical components resolve to one URL
         // and the browser evaluates them once. See frontend.rs.
@@ -887,7 +889,7 @@ pub struct ConfigResponse {
     pub latchkey_cli: String,
     /// The launch's upgrade: the steps the loop runs `--prepare` for, and
     /// the ones whose `--prepare` reported `needs_rerun`, which the loop
-    /// runs and the page waits on.
+    /// runs before the upgrade is over.
     pub upgrade: UpgradeView,
     /// The newest "Free up disk space" since this server started, while
     /// it runs and after: how each step it runs with `--compact` or

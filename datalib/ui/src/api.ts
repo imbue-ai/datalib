@@ -26,10 +26,10 @@ export type DiffStatus = "added" | "removed" | "modified" | "unchanged";
 export type SearchRow = {
   uuid: string;
   conversation_uuid: string;
-  // FK into the markdowns table: the rendered document the row is part
-  // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{markdown_uuid}` is
+  // FK into the documents table: the rendered document the row is part
+  // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{document_uuid}` is
   // asked for when the user clicks a row in the preview pane.
-  markdown_uuid: string | null;
+  document_uuid: string | null;
   message_index: number | null;
   snippet: string;
   sender: string;
@@ -57,7 +57,6 @@ export type SearchRow = {
   org_uuid: string;
   // Human-readable org name (from /api/organizations). Empty when missing.
   org_name: string;
-  entire_chat: string;
   // The provider's human label ("Slack") — a property of the source
   // *type*. Two Slack workspaces both say "Slack"; source_id is what
   // separates them.
@@ -214,9 +213,9 @@ export type SearchResponse = RowsResponse<SearchRow> & { query_echo: QueryEcho }
 // corresponding side is the whole document.
 export type EdgeOut = {
   edge_uuid: string;
-  src_markdown_uuid: string;
+  src_document_uuid: string;
   src_anchor_uuid: string | null;
-  dst_markdown_uuid: string;
+  dst_document_uuid: string;
   dst_anchor_uuid: string | null;
   label: string | null;
   dst_title: string | null;
@@ -276,7 +275,7 @@ export type BodyFold = { fold: string; summary: string; pieces: BodyNode[] };
 export type BodyNode = BodyPiece | BodyFold;
 
 export type ChatResponse = {
-  markdown_uuid: string;
+  document_uuid: string;
   name: string | null;
   account: string | null;
   project: string | null;
@@ -310,11 +309,11 @@ export type ChatResponse = {
   errors?: string[];
 };
 
-// One rendered document (a `markdowns` row), as listed by the applet
-// for the document-picker card. `markdown_uuid` is the same UUID
+// One rendered document (its document row), as listed by the applet
+// for the document-picker card. `document_uuid` is the same UUID
 // `documentView(...)` / `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{uuid}` take.
 export type DocEntry = {
-  markdown_uuid: string;
+  document_uuid: string;
   title: string | null;
   kind: string;
   provider: string;
@@ -334,7 +333,7 @@ export type AllowScope = "url" | "document" | "host" | "source" | "record";
 export type RemoteAllow = {
   allow_uuid: string;
   scope: AllowScope;
-  /// The URL, the document's markdown uuid, the host, or the source's id.
+  /// The URL, the document's document uuid, the host, or the source's id.
   key: string;
   created_at_utc: string;
   tz_offset: string | null;
@@ -362,6 +361,21 @@ function remoteContextParams(ctx: RemoteContext): string {
 /// reach no remote host itself (`cards/remoteMedia.ts`).
 export function remoteMediaUrl(url: string, ctx: RemoteContext): string {
   return `/api/remote_media?url=${encodeURIComponent(url)}${remoteContextParams(ctx)}`;
+}
+
+/// Which of the file keys a body names hold bytes in their source's blob
+/// store, by address (`datalib/backend/blob_store/README.md`).
+export async function checkKeys(addresses: string[], signal?: AbortSignal): Promise<Set<string>> {
+  if (addresses.length === 0) return new Set();
+  const r = await fetch("/api/data/held", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ addresses }),
+    signal,
+  });
+  if (!r.ok) throw new Error(`POST /api/data/held → ${r.status}: ${await r.text()}`);
+  const { held } = (await r.json()) as { held: string[] };
+  return new Set(held);
 }
 
 /// Which of `urls` a row lets load for `ctx`, each with its row. A
@@ -428,7 +442,7 @@ export type TreeNodeAbout = {
   kind: string;
   name: string | null;
   /// The document it is, or null for a node that is none.
-  markdown_uuid: string | null;
+  document_uuid: string | null;
 };
 
 /// The node `uuid` names; an `ApiError` with status 404 when the index
@@ -453,6 +467,9 @@ export type LibraryChild = {
   doc?: string;
   /// A source's mark, by its icon name.
   mark?: string;
+  /// The source whose data this node is, or a link names: drawn as that
+  /// source's group, which lives under Manage › Sources.
+  source?: string;
   /// A folder or a link a person keeps under Home.
   home?: boolean;
   /// What a link names, a `datalib:` name.
@@ -551,7 +568,7 @@ export async function removeHomeEntry(uuid: string): Promise<number> {
 export const EMBEDDING_MAP_STEP = "unified_grid_and_search_index/embedding_map";
 
 export type MapPoint = {
-  markdown_uuid: string;
+  document_uuid: string;
   x: number;
   y: number;
   title: string;
@@ -591,12 +608,12 @@ export async function fetchEmbeddingMap(signal?: AbortSignal): Promise<Embedding
 /// The documents a filter matches, in the grid's search-bar grammar.
 export async function fetchMapMatches(q: string, signal?: AbortSignal): Promise<Set<string>> {
   const params = new URLSearchParams({ q });
-  const r = await getJson<{ markdown_uuids: string[]; errors?: string[] }>(
+  const r = await getJson<{ document_uuids: string[]; errors?: string[] }>(
     `${UNIFIED_GRID_AND_SEARCH_INDEX}/embedding_map/matches?${params.toString()}`,
     signal,
   );
   for (const e of r.errors ?? []) pushToast(e);
-  return new Set(r.markdown_uuids);
+  return new Set(r.document_uuids);
 }
 
 // --- search index state ----------------------------------------------------
@@ -613,7 +630,7 @@ export type IndexStateResponse = {
   // index.sqlite, so every document is legitimately un-indexed.
   index_present: boolean;
   summary: { documents: number; embedded: number };
-  // markdown_uuid → state. Every requested uuid appears.
+  // document_uuid → state. Every requested uuid appears.
   docs: Record<string, DocIndexState>;
   errors?: string[];
 };
@@ -622,13 +639,13 @@ export type IndexStateResponse = {
 // because the uuid list is as long as the grid's result set; the
 // backend dedupes and caps it.
 export async function fetchIndexState(
-  markdownUuids: string[],
+  documentUuids: string[],
   signal?: AbortSignal,
 ): Promise<IndexStateResponse> {
   const r = await fetch(`${UNIFIED_GRID_AND_SEARCH_INDEX}/index_state`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ markdown_uuids: markdownUuids }),
+    body: JSON.stringify({ document_uuids: documentUuids }),
     signal,
   });
   if (!r.ok) {
@@ -910,7 +927,7 @@ export async function fetchGroups<Row = SearchRow>(
 export type ChatPage = { limit: number; at?: string; before?: number; after?: number };
 
 export function fetchChat(
-  markdownUuid: string,
+  documentUuid: string,
   page?: ChatPage,
   signal?: AbortSignal,
 ): Promise<ChatResponse> {
@@ -923,15 +940,15 @@ export function fetchChat(
     if (page.after !== undefined) q.set("after", String(page.after));
   }
   return getJson<ChatResponse>(
-    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(markdownUuid)}?${q}`,
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(documentUuid)}?${q}`,
     signal,
   );
 }
 
 /// A document's markdown whole, as one string.
-export async function fetchChatBody(markdownUuid: string, signal?: AbortSignal): Promise<string> {
+export async function fetchChatBody(documentUuid: string, signal?: AbortSignal): Promise<string> {
   const doc = await getJson<{ body?: string }>(
-    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(markdownUuid)}`,
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(documentUuid)}`,
     signal,
   );
   return doc.body ?? "";
@@ -1018,6 +1035,11 @@ export type PassRow = {
 };
 
 export type Upgrade = {
+  // The upgrade is not over: the prepare pass runs, or a step it marked
+  // `needs_rerun` has not run again (or been turned off), or the request
+  // re-running them is still open. What the app shows may be incomplete
+  // meanwhile; the upgrade pill says so.
+  upgrading: boolean;
   // The prepare pass is running: a step it has not reached, and what
   // reads one, waits for it.
   migrating: boolean;
@@ -1029,6 +1051,9 @@ export type Upgrade = {
   // The steps whose `--prepare` run reported `needs_rerun`: the roots of
   // the re-render the app offers. Empty while migrating.
   rerender: string[];
+  // The request the server opened to re-run them, while it is open. It
+  // reaches the index below them, and every other sync waits for it.
+  request: string | null;
 };
 
 /// Mirrors `supervisor::FreeSpace` (dag/README.md §"Resets and purges").

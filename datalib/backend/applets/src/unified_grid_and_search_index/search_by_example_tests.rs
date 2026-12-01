@@ -92,7 +92,7 @@ fn chat(
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: uuid.into(),
+            document_uuid: uuid.into(),
             source_ref: None,
             items: vec![item],
             orphan_reactions: Vec::new(),
@@ -120,7 +120,6 @@ fn chat_profile(
         render_version: 1,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Conversation,
-        fetch_on_request: false,
     }
 }
 
@@ -326,6 +325,7 @@ fn cast_documents() -> Vec<RenderedMarkdown> {
         ),
         &[riker_email()],
         "mail",
+        "mail/ingest",
         &none,
         &progress,
         &mut keep,
@@ -341,6 +341,7 @@ fn cast_documents() -> Vec<RenderedMarkdown> {
         ),
         &[worf_slack(), worf_to_data()],
         "slack",
+        "slack/ingest",
         &none,
         &progress,
         &mut keep,
@@ -356,6 +357,7 @@ fn cast_documents() -> Vec<RenderedMarkdown> {
         ),
         &[picard_text()],
         "messages",
+        "messages/ingest",
         &none,
         &progress,
         &mut keep,
@@ -753,7 +755,7 @@ async fn a_row_links_to_its_page_at_the_row() {
     let r = search(&s, "with:troi", None, 50, None).await;
     let link_of = |uuid: &str| {
         let row = r.rows.iter().find(|row| row.uuid == uuid).unwrap();
-        (row.markdown_uuid.clone().unwrap(), row.link.clone())
+        (row.document_uuid.clone().unwrap(), row.link.clone())
     };
     let (page, link) = link_of("riker-email");
     assert_eq!(link, Some(format!("datalib:doc/{page}#riker-email")));
@@ -791,6 +793,7 @@ fn one_number_in_every_source() -> Vec<RenderedMarkdown> {
         ),
         &[chat("text-thread", "Jean-Luc Picard", None, text)],
         "texts",
+        "texts/ingest",
         &none,
         &progress,
         &mut keep,
@@ -820,6 +823,7 @@ fn one_number_in_every_source() -> Vec<RenderedMarkdown> {
         ),
         &[chat("whatsapp-thread", "Jean-Luc Picard", None, to_him)],
         "whatsapp",
+        "whatsapp/ingest",
         &none,
         &progress,
         &mut keep,

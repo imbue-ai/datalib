@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 #[portable_table(table = "source_cursors", primary_key = "source_id")]
 pub struct SourceCursorRow {
     /// The source's id — its group, the same value
-    /// `markdowns.source_id` carries.
+    /// `documents.source_id` carries.
     #[col(sql = "VARCHAR(64)")]
     pub source_id: String,
     /// The render store's `dolt_log()` HEAD at the moment the index

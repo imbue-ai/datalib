@@ -179,7 +179,7 @@ pub struct SearchTermSource {
     pub row_id: i64,
     pub uuid: String,
     pub conversation_uuid: String,
-    pub markdown_uuid: Option<String>,
+    pub document_uuid: Option<String>,
     pub notion_page_uuid: Option<String>,
     pub upstream_id: Option<String>,
     pub author_handle: Option<String>,
@@ -192,14 +192,14 @@ pub struct SearchTermSource {
 
 impl SearchTermSource {
     /// The `SELECT` list that reads one from `grid_rows`.
-    pub const COLUMNS: &'static str = "rowid AS row_id, uuid, conversation_uuid, markdown_uuid, \
+    pub const COLUMNS: &'static str = "rowid AS row_id, uuid, conversation_uuid, document_uuid, \
          notion_page_uuid, upstream_id, author_handle, conversation_name, author, channel, \
          account, supplied_terms";
 
     /// The document the row is inside, when it is not the document's own
     /// row.
     fn inside(&self) -> Option<&str> {
-        self.markdown_uuid
+        self.document_uuid
             .as_deref()
             .filter(|document| *document != self.uuid)
     }
@@ -267,7 +267,7 @@ pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
     let inside = row.inside();
     let containers = [
         Some(row.conversation_uuid.as_str()),
-        row.markdown_uuid.as_deref(),
+        row.document_uuid.as_deref(),
         row.notion_page_uuid.as_deref(),
     ];
     let names = [row.channel.as_deref(), row.account.as_deref()];
@@ -329,6 +329,9 @@ pub const TERMS_SHAPE: &str = "11";
 /// (FTS5)"), and `vals_tri` by every run of three characters, so a value
 /// holding a bare word is looked up rather than read from every value.
 pub const TERMS_DDL: &[&str] = &[
+    // The words beside `terms.kind`'s numbers: one row per
+    // [`SearchTermKind`], written from the enum each time the index opens.
+    "CREATE TABLE IF NOT EXISTS term_kinds (kind INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)",
     "CREATE TABLE IF NOT EXISTS rows (row_id INTEGER PRIMARY KEY, \
      uuid TEXT NOT NULL UNIQUE, doc_row_id INTEGER, is_document INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS rows_by_doc ON rows (doc_row_id)",
@@ -361,7 +364,7 @@ mod tests {
         SearchTermSource {
             uuid: "m-1".into(),
             conversation_uuid: "c-1".into(),
-            markdown_uuid: Some("c-1".into()),
+            document_uuid: Some("c-1".into()),
             author_handle: Some("email:ann@example.com".into()),
             conversation_name: Some("Away team roster".into()),
             author: Some("Ann".into()),

@@ -27,12 +27,12 @@ test("a long problems list folds past its first lines", async ({ page }) => {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=1000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { uuid: string; markdown_uuid: string | null; message_index: number | null }[];
+    rows: { uuid: string; document_uuid: string | null; message_index: number | null }[];
   };
-  const pick = rows.find((r) => r.message_index != null && r.markdown_uuid);
+  const pick = rows.find((r) => r.message_index != null && r.document_uuid);
   expect(pick, "the fixture has a message row").toBeDefined();
 
-  const chat = `/applet/unified_grid_and_search_index/chat/${pick!.markdown_uuid}`;
+  const chat = `/applet/unified_grid_and_search_index/chat/${pick!.document_uuid}`;
   await page.route(
     (url) => url.pathname === chat,
     async (route) => {
@@ -47,7 +47,7 @@ test("a long problems list folds past its first lines", async ({ page }) => {
   await page.goto(EVERY_ROW);
   await expect(page.locator(SEARCH_ROWS).first()).toBeVisible({ timeout: 15_000 });
   await openRowByUuid(page, pick!.uuid);
-  const card = page.locator(`.chat-preview[data-markdown-uuid="${pick!.markdown_uuid}"]`);
+  const card = page.locator(`.chat-preview[data-document-uuid="${pick!.document_uuid}"]`);
   await expect(docBody(card)).toBeVisible();
 
   const lines = card.locator(".problems [data-problem-uuid]");
