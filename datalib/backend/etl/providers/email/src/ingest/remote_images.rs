@@ -145,7 +145,7 @@ async fn list(db: &RawDb) -> Result<usize> {
         }
         let mut tx = db.pool().begin().await?;
         for (email_id, blake3, urls) in &found {
-            remote_media::list::<RemoteMediaRow>(&mut tx, email_id, urls).await?;
+            remote_media::list::<RemoteMediaRow>(&mut tx, email_id, urls, true).await?;
             sql!(
                 "email.remote_images.mark_read",
                 "INSERT INTO email_remote_scans (email_id, eml_blake3) VALUES (?, ?)

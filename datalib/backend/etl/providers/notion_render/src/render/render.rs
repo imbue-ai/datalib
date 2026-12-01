@@ -61,7 +61,8 @@ use datalib_etl_notion::ingest::schema_raw::TreeKind;
 ///      not its unsigned slot.
 /// v21: a date mention Notion wrote in `Z` keeps it.
 /// v22: an upload is linked by its key, held or not.
-pub const RENDER_VERSION: u32 = 22;
+/// v23: so is a remote image or video the body loads.
+pub const RENDER_VERSION: u32 = 23;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }

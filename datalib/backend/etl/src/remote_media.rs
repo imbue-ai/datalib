@@ -12,13 +12,14 @@
 //!
 //! A link (`<a href>`, `[text](url)`) loads nothing and is not one.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
 use datalib_sql::{sql_id, Sql};
 use regex::Regex;
-use sqlx::SqliteConnection;
+use sqlx::{Sqlite, SqliteConnection, Transaction};
 
 use crate::blob_cas::CasEdgeRow;
 
@@ -131,51 +132,36 @@ pub fn urls(kind: Text, text: &str) -> Vec<String> {
     out
 }
 
-/// `text` with every reference pointing at `address(url)` instead of its
-/// host.
-pub fn rewrite(kind: Text, text: &str, address: impl Fn(&str) -> String) -> String {
+/// `text` with each reference pointing at `address(url)` instead of its
+/// host; one `address` gives `None` for is left as it is.
+pub fn rewrite(kind: Text, text: &str, address: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     for (range, url) in found(kind, text) {
-        out.push_str(&text[at..range.start]);
-        out.push_str(&address(&url));
-        at = range.end;
+        if let Some(to) = address(&url) {
+            out.push_str(&text[at..range.start]);
+            out.push_str(&to);
+            at = range.end;
+        }
     }
     out.push_str(&text[at..]);
     out
 }
 
-/// Makes `E`'s edges of `owner` the `urls` its texts load: one listed
-/// for each that is new, without bytes, and the edge of one they no
-/// longer load deleted. Called where a source writes a text, in its
-/// transaction.
+/// Lists `urls`, what `owner`'s texts load, as `E`'s edges: one without
+/// bytes for each that is new. When `whole`, they are everything `owner`
+/// loads, and the edge of one they no longer name is deleted. Called
+/// where a source writes a text, in its transaction.
 pub async fn list<E: CasEdgeRow>(
-    conn: &mut SqliteConnection,
+    tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     urls: &[String],
+    whole: bool,
 ) -> Result<()> {
-    // Audited: the table and columns are `E`'s, `&'static str` literals of
-    // its derive; the values are bound.
-    Sql::dynamic(
-        sql_id!("etl.remote_media.delete_dropped"),
-        format!(
-            "DELETE FROM {t} WHERE {o} = ? AND {r} NOT IN (SELECT value FROM json_each(?))",
-            t = E::TABLE,
-            o = E::OWNING_COLUMN,
-            r = E::REF_COLUMN,
-        ),
-    )
-    .query()
-    .bind(owner)
-    .bind(serde_json::to_string(urls)?)
-    .execute(&mut *conn)
-    .await
-    .with_context(|| {
-        format!(
-            "drop the references {owner} no longer holds from {}",
-            E::TABLE
-        )
-    })?;
+    if whole {
+        let keep: HashSet<String> = urls.iter().map(|url| E::pk_recipe(owner, url)).collect();
+        crate::prune::prune_scope_in_tx(tx, E::TABLE, &[(E::OWNING_COLUMN, owner)], &keep).await?;
+    }
     for url in urls {
         Sql::dynamic(
             sql_id!("etl.remote_media.insert"),
@@ -191,7 +177,7 @@ pub async fn list<E: CasEdgeRow>(
         .bind(E::pk_recipe(owner, url))
         .bind(owner)
         .bind(url)
-        .execute(&mut *conn)
+        .execute(&mut **tx)
         .await
         .with_context(|| format!("list {url} of {owner} in {}", E::TABLE))?;
     }
@@ -263,14 +249,15 @@ mod tests {
     }
 
     /// Every reference points at its address, wherever and however it is
-    /// written; a link, a `cid:` part and text are left alone.
+    /// written, but one its caller leaves; a link, a `cid:` part and text
+    /// are left alone.
     #[test]
     fn every_reference_points_at_its_address() {
         let out = rewrite(Text::Markdown, BODY, |url| {
-            format!("/key/{}", url.rsplit('/').next().unwrap())
+            (!url.ends_with("a.png")).then(|| format!("/key/{}", url.rsplit('/').next().unwrap()))
         });
         for written in [
-            r#"<img src="/key/a.png" alt="a">"#,
+            r#"<img src="https://cdn.example/a.png" alt="a">"#,
             r#"<img alt=b src='/key/b.png?x=1&y=2'>"#,
             "<img src=/key/c.png>",
             r#"srcset="/key/d1.png 1x, /key/d2.png 2x""#,

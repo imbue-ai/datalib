@@ -13,9 +13,11 @@
 
 pub mod db;
 mod fetchers;
+pub mod ids;
 mod listing;
 pub mod markdown;
 pub mod official;
+pub mod remote_media;
 pub mod schema_raw;
 pub mod scope;
 pub mod slots;

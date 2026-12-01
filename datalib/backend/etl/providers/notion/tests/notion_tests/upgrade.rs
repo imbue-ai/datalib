@@ -3,7 +3,8 @@
 //! under this build holding everything it held, owing exactly what it
 //! had not fetched, and with the mark gone: rung 1 of
 //! `schema_raw::LADDER`. Rung 2 then gives each page it held its row in
-//! `tree`. Rung 3 is in `holes.rs`.
+//! `tree`. Rung 3 is in `holes.rs`. Rung 4 lists each held body's
+//! remote media.
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr};
@@ -77,7 +78,9 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
     test_sql!("INSERT INTO page_markdown (id, markdown, source_last_edited_time) VALUES (?, ?, ?)")
         .query()
         .bind(BRIDGE)
-        .bind("Captain's log.\n")
+        .bind(format!(
+            "Captain's log.\n![viewscreen](https://cdn.example/viewscreen.png) ![a]({SLOT_A})\n"
+        ))
         .bind(EDITED)
         .execute(&pool)
         .await
@@ -276,7 +279,18 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
             test_sql!("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
         )
         .await,
-        ["3"]
+        [datalib_etl_notion::ingest::schema_raw::LADDER
+            .len()
+            .to_string()]
+    );
+    assert_eq!(
+        strings(
+            pool,
+            test_sql!("SELECT page_id || ' ' || url FROM notion_remote_media WHERE blake3 IS NULL")
+        )
+        .await,
+        [format!("{BRIDGE} https://cdn.example/viewscreen.png")],
+        "rung 4 lists the remote media of each body held, not its uploads"
     );
     assert_eq!(
         strings(

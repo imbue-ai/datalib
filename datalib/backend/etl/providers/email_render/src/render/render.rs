@@ -1265,7 +1265,7 @@ fn body_list_markdown(
             BodyPart::Html(html) => html_markdown(&remote_media::rewrite(
                 Text::Html,
                 &rewrite_cid_srcs(html, cid_to_blob),
-                |url| ref_address(blob_step, REMOTE_MEDIA, url),
+                |url| Some(ref_address(blob_step, REMOTE_MEDIA, url)),
             )),
             BodyPart::Plain(text) => plain_body_markdown(text),
         })
