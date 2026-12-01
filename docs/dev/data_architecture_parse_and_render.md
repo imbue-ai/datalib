@@ -979,7 +979,8 @@ in the same transaction as the cursor (`seal_run`), and it has two halves:
   render unit the run never looked at says nothing about its documents, so
   a narrowed run cannot delete its own steady state.
 - **Whole store, on a full walk only.** A *full walk* is a run that
-  rendered everything (version or params changed) **and** in which
+  rendered everything (version or params changed, or the raw store no
+  longer holds the commit the cursor names) **and** in which
   every processor reported the raw commit it read
   (`RenderCtx::consumed`). Then a document the walk did not produce —
   a uuid minted by the old recipe — is gone, except the documents of a render unit the table above
@@ -1022,7 +1023,10 @@ removes.
    downstream of its ingest. A reset of the render store itself
    (`--reset <source>/render_markdown`) empties its tables, the
    `render_cursor` table among them, and its documents, so the next
-   render is a first run.
+   render is a first run. A step whose program does not list the
+   `--reset` verb is reset by deleting its tree instead, so its next
+   run writes a new raw store, which holds none of the old commits
+   (case 3).
 
 3. **A store with tables but no commit.** Download ran but nothing
    was committed — a test that bypasses the runner. `pin::head`
@@ -1030,8 +1034,10 @@ removes.
    nothing and reports no consumed commit, the cursor stays and
    nothing is swept. Have the test commit after download. Two
    neighbours look similar and are not: a cursor the store cannot
-   resolve (someone replaced the file by hand) is a `warn` every run
-   and a render of everything, and a `render_unit_query` naming a table or
+   resolve (the file was replaced, by hand or by a reset that deleted
+   the tree) is a full walk — the reverse lookup finds the commit gone,
+   the run renders everything and sweeps what it did not produce, and
+   records a cursor the new store holds — and a `render_unit_query` naming a table or
    column the store does not have is an **error**, not a cold start —
    cold-starting past it would re-render everything on every run and
    never say why.

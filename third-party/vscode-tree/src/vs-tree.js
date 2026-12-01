@@ -20,10 +20,12 @@ const ROW_HEIGHT = 22;
 
 // VS Code's light theme for a tree, each colour a CSS variable a page can
 // set; the defaults upstream are its dark one. Upstream writes each value
-// into its CSS as it is, so a `var()` works wherever a colour does.
+// into its CSS as it is, so a `var()` works wherever a colour does. The
+// focus is an outline and no fill: a click on a twistie focuses a row
+// that is not selected, and a filled one reads as a second selection.
 const THEMED = {
   ...unthemedListStyles,
-  listFocusBackground: 'var(--vs-tree-focus-bg, #e8f0fe)',
+  listFocusBackground: undefined,
   listFocusForeground: 'var(--vs-tree-fg, #1f2328)',
   listActiveSelectionBackground: 'var(--vs-tree-selected-bg, #0060c0)',
   listActiveSelectionForeground: 'var(--vs-tree-selected-fg, #ffffff)',
@@ -35,7 +37,7 @@ const THEMED = {
   listInactiveSelectionBackground: 'var(--vs-tree-inactive-selected-bg, #e4e6f1)',
   listInactiveSelectionIconForeground: undefined,
   listHoverBackground: 'var(--vs-tree-hover, #f0f0f0)',
-  listDropOverBackground: 'var(--vs-tree-focus-bg, #d6ebff)',
+  listDropOverBackground: 'var(--vs-tree-drop-bg, #d6ebff)',
   treeIndentGuidesStroke: 'var(--vs-tree-guide, #a9a9a9)',
   treeInactiveIndentGuidesStroke: 'var(--vs-tree-guide-faint, #a9a9a966)',
 };
