@@ -1114,7 +1114,6 @@ fn build_grid_rows(
             .max_by_key(|(ms, _)| *ms),
     );
     let conversation_name = Some(chat.display.clone());
-    let entire_chat = format!("/chat/{}", doc.markdown_uuid);
     let bodies: Vec<String> = doc.items.iter().map(message_body).collect();
 
     rows.extend(
@@ -1135,7 +1134,6 @@ fn build_grid_rows(
             .project(chat.project.clone())
             .conversation_name(conversation_name.clone())
             .conversation_uuid(chat.chat_uuid.clone())
-            .entire_chat(entire_chat.clone())
             // What was said: no system events, none of the asides — a
             // tool call, a harness's injected preamble — and no version of
             // the conversation the account left; the page folds those away.
@@ -1219,7 +1217,6 @@ fn build_grid_rows(
                 .conversation_name(conversation_name.clone())
                 .conversation_uuid(chat.chat_uuid.clone())
                 .message_index(Some(idx as i64))
-                .entire_chat(entire_chat.clone())
                 .body(text)
                 // Per-message linkout wins; fall back to an attachment's URL.
                 .source_url(
@@ -1242,7 +1239,6 @@ fn build_grid_rows(
                 doc,
                 r,
                 &conversation_name,
-                &entire_chat,
                 source_id,
                 problems,
             ));
@@ -1256,7 +1252,6 @@ fn build_grid_rows(
                 doc,
                 r,
                 &conversation_name,
-                &entire_chat,
                 source_id,
                 problems,
             ));
@@ -1393,7 +1388,6 @@ fn reaction_row(
     doc: &NormalizedDoc,
     r: &crate::types::NormalizedReaction,
     conversation_name: &Option<String>,
-    entire_chat: &str,
     source_id: &str,
     problems: &mut Vec<ProblemRow>,
 ) -> Option<GridRow> {
@@ -1419,7 +1413,6 @@ fn reaction_row(
         .project(chat.project.clone())
         .conversation_name(conversation_name.clone())
         .conversation_uuid(chat.chat_uuid.clone())
-        .entire_chat(entire_chat.to_string())
         .body(r.emoji.clone())
         .markdown_uuid(Some(doc.markdown_uuid.clone()))
         .build_or_record(

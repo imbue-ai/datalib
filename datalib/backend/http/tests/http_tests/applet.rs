@@ -38,7 +38,6 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             .author(author.map(str::to_string))
             .message_index(index)
             .conversation_uuid(md)
-            .entire_chat(format!("/chat/{md}"))
             .body(text)
             .markdown_uuid(Some(md.to_string()))
             .build()

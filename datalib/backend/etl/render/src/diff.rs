@@ -504,7 +504,6 @@ mod tests {
             .kind(datalib_schema::kinds::Kind::new("Message"))
             .source_label("Test")
             .conversation_uuid("chat")
-            .entire_chat("/chat/chat")
             .body(text)
             .author(Some(author.to_string()))
             .build()

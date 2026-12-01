@@ -135,7 +135,6 @@ pub struct GridRowBuilder {
     conversation_name: Option<String>,
     conversation_uuid: String,
     message_index: Option<i64>,
-    entire_chat: String,
     body: String,
     source_url: Option<String>,
     git_sha: Option<String>,
@@ -196,7 +195,6 @@ impl GridRowBuilder {
     }
     req_setter!(source_label);
     req_setter!(conversation_uuid);
-    req_setter!(entire_chat);
     // The row's whole text. Not stored: `build` keeps its preview and hash.
     req_setter!(body);
 
@@ -405,7 +403,6 @@ impl GridRowBuilder {
             read_uuid: self.read_uuid,
             place_uuid: self.place_uuid,
             message_index: self.message_index,
-            entire_chat: self.entire_chat,
             preview: preview(&self.body),
             body_hash_blake3: body_hash_blake3(&self.body),
             source_id: None,
@@ -445,7 +442,6 @@ mod builder_tests {
             .kind(crate::kinds::Kind::new("Contact"))
             .source_label("LinkedIn")
             .conversation_uuid("c-1")
-            .entire_chat("/contact/u-1")
             .body("Jean-Luc Picard")
     }
 

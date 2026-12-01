@@ -371,7 +371,6 @@ pub fn build(
         .account(facts.account.clone())
         .conversation_name(Some(facts.name.clone()))
         .conversation_uuid(facts.id.uuid.clone())
-        .entire_chat(format!("/chat/{}", facts.id.uuid))
         .body(body)
         .source_url(Some(facts.url.clone()))
         .upstream_id(Some(facts.id.natural_key.clone()))
@@ -684,7 +683,6 @@ impl Out<'_, '_, '_> {
             .conversation_name(Some(self.facts.name.clone()))
             .conversation_uuid(self.facts.id.uuid.clone())
             .message_index(Some(index))
-            .entire_chat(format!("/chat/{}", self.facts.id.uuid))
             .body(body)
             .source_url(Some(task_url(t.id)))
             .upstream_id(Some(id.natural_key.clone()))
@@ -860,7 +858,6 @@ impl Out<'_, '_, '_> {
             .conversation_name(Some(self.facts.name.clone()))
             .conversation_uuid(self.facts.id.uuid.clone())
             .message_index(Some(index))
-            .entire_chat(format!("/chat/{}", self.facts.id.uuid))
             .body(body)
             .source_url(Some(match str_of(n, "item_id") {
                 Some(task) => task_url(task),

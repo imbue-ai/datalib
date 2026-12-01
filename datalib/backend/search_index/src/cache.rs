@@ -342,6 +342,49 @@ mod tests {
         s.to_string()
     }
 
+    /// The tables and the shape they were made in are one commit. Apart,
+    /// a second step opening the file between them found tables with no
+    /// shape recorded and emptied the file. Refusing the shape stands in
+    /// for that step without a race: the open fails, and leaves no table.
+    #[tokio::test]
+    async fn the_tables_and_their_shape_are_written_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        let pool = crate::file::open(&path, &[], WAIT).await.unwrap();
+        Sql::dynamic(test_sql_id!(), datalib_store_meta::DDL)
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        test_sql!(
+            "CREATE TRIGGER refuse_shape BEFORE INSERT ON _datalib_meta \
+             WHEN NEW.key = 'schema_hash' \
+             BEGIN SELECT RAISE(ABORT, 'this test refuses the shape'); END"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let err = InferenceCache::open(&path).await.err().expect("refused");
+        assert!(format!("{err:#}").contains("refuses the shape"), "{err:#}");
+        let pool = crate::file::open(&path, &[], WAIT).await.unwrap();
+        let tables: Vec<String> = test_sql!(
+            "SELECT name FROM sqlite_master WHERE type = 'table' \
+             AND name NOT LIKE 'sqlite_%' AND name <> '_datalib_meta'"
+        )
+        .query_scalar()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        assert!(
+            tables.is_empty(),
+            "tables with no shape recorded: {tables:?}"
+        );
+    }
+
     #[tokio::test]
     async fn a_vector_is_found_under_its_model_and_hash_only() {
         let (_dir, cache) = open().await;
