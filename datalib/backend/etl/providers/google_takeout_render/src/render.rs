@@ -56,7 +56,9 @@ use datalib_sql::{sql_id, Sql};
 /// v13: a Chat space, a Voice conversation and a feed are one document
 ///     each, under the chat's own uuid, rather than one per month or year.
 /// v14: a Chat message's "Edited" whose date names no zone is written `Z`.
-pub const RENDER_VERSION: u32 = 14;
+/// v15: a Chat, Gemini or Maps photo's file is linked by its key, held or
+///      not.
+pub const RENDER_VERSION: u32 = 15;
 
 /// Projection for `BlobBundle::load_many` over the Voice CAS edge: the
 /// `ref_name` (attachment filename) is the bundle key; `content_type`
@@ -96,23 +98,27 @@ fn voice_profile() -> RenderProfile {
     }
 }
 
-/// A Chat attachment edge's row id is the bundle key.
+/// A Chat attachment edge's row id is the bundle key; its name is its
+/// ref less the message it is under.
 const CHAT_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
-            NULL AS content_type, export_name AS upstream_name \
+            NULL AS content_type, \
+            substr(attachment, length(message_id) + 2) AS upstream_name \
      FROM chat_attachments \
      WHERE id IN ({placeholders}) AND blake3 IS NOT NULL";
 
-/// The Gemini attachment edge's row id is the bundle key.
+/// The Gemini attachment edge's row id is the bundle key; its name is
+/// its ref less the activity it is under.
 const GEMINI_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
-            NULL AS content_type, filename AS upstream_name \
+            NULL AS content_type, \
+            substr(attachment, length(activity_id) + 2) AS upstream_name \
      FROM gemini_attachments \
      WHERE id IN ({placeholders}) AND blake3 IS NOT NULL";
 
-/// A Maps photo row holds its own bytes' key; its id is the bundle key.
-const MAPS_PHOTO_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
-            NULL AS content_type, id AS upstream_name \
-     FROM maps_photos \
-     WHERE id IN ({placeholders}) AND blake3 IS NOT NULL";
+/// A Maps photo's media is its edge's; the photo's id is the bundle key.
+const MAPS_PHOTO_BLOB_PROJECTION: &str = "SELECT photo_id AS ref_id, blake3, \
+            NULL AS content_type, file AS upstream_name \
+     FROM maps_photo_files \
+     WHERE photo_id IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// Every row one pass reads off the store. Attachment bytes are not
 /// among them: render reads those a batch of chats at a time.
@@ -434,6 +440,9 @@ async fn scan_diff(
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
                     SELECT 'feed:maps' FROM dolt_diff_maps_photos
+                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                    UNION
+                    SELECT 'feed:maps' FROM dolt_diff_maps_photo_files
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
                     SELECT 'feed:saved_list:' || coalesce(to_file, from_file)

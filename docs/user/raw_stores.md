@@ -4519,11 +4519,11 @@ it is keyed by gets a new id.
 | a Chat space or DM's id (`AAAA…`) | the last word of `chat_groups.id` (`Space AAAA…`, `DM …`), and the first part of each of its `chat_messages.id` |
 | a Chat export folder name (`Google Chat/Groups/<name>`) | `chat_groups.id`, `chat_messages.group_id` |
 | a Chat user folder (`Google Chat/Users/User <id>`) | `chat_users.id` |
-| a Chat attachment's `export_name` | `chat_attachments.export_name`; the row's `id` is `<message id>#<export_name>` |
+| a Chat attachment's `export_name` | `chat_attachments.attachment` is `<message id>/<export_name>`; the row's `id` is `<message id>#<attachment>` |
 | a Voice phone number | `voice_messages.conversation_key` for a one-to-one conversation |
 | a YouTube video id (`watch?v=<id>`) | `youtube_watch_history.video_id` |
 | a YouTube channel id (`UC…`) | `youtube_watch_history.channel_id`, `youtube_subscriptions.id` |
-| a Maps photo's file name in `Maps/Photos and videos/` | `maps_photos.id` |
+| a Maps photo's file name in `Maps/Photos and videos/` | `maps_photos.id`, and `maps_photo_files.file` for its media |
 | a Saved list, My Maps map or Play Books page | `maps_saved_lists.file`, `my_maps_placemarks.file`, `play_books_annotations.file`, its path under `Takeout/` |
 
 **Who is "me".** Chat: the address in `chat_users`' `user_info.json`.
@@ -4559,7 +4559,7 @@ A Chat message's attachments with their bytes' size:
 ```sh
 datalib-doltlite -readonly google_takeout/ingest/entities.doltlite_db \
   "ATTACH 'file:google_takeout/ingest/blobs.sqlite?mode=ro' AS cas;
-   SELECT a.export_name, c.content_type, c.byte_len
+   SELECT a.attachment, c.content_type, c.byte_len
      FROM chat_attachments a JOIN cas.cas_objects c ON c.blake3 = a.blake3
     WHERE a.message_id = 'TNG-BRIDGE/T1/T1'"
 ```
@@ -4616,7 +4616,9 @@ run status to read. Check three things.
    ```sql
    SELECT 'chat' AS feed, count(*) FROM chat_attachments WHERE blake3 IS NULL
    UNION ALL SELECT 'gemini', count(*) FROM gemini_attachments WHERE blake3 IS NULL
-   UNION ALL SELECT 'maps_photos', count(*) FROM maps_photos WHERE blake3 IS NULL;
+   UNION ALL SELECT 'maps_photos', count(*) FROM maps_photos p
+              WHERE NOT EXISTS (SELECT 1 FROM maps_photo_files f
+                                 WHERE f.photo_id = p.id AND f.blake3 IS NOT NULL);
    ```
 
    A Voice attachment that is missing has no row at all; it shows only
@@ -4668,13 +4670,15 @@ One Chat message, from its space's `messages.json`.
 
 ### `chat_attachments`
 
-One file a Chat message names, its earlier versions included.
+One file a Chat message names, its earlier versions included. A page
+links the file by its key, `…/ref/chat_attachments/<attachment>`,
+whether or not it is held.
 
 | column | what it holds |
 |---|---|
-| `id` | `<message id>#<export_name>` |
+| `id` | `<message id>#<attachment>` |
 | `message_id` | the message, `chat_messages.id` |
-| `export_name` | the file's name as `attached_files[].export_name` gives it |
+| `attachment` | `<message id>/<export_name>`, the file's name as `attached_files[].export_name` gives it under the message that names it, since two groups' files can share a name |
 | `blake3` | the key of its bytes in `blobs.sqlite`; NULL when the export does not hold the file or it would not read |
 
 ### `gemini_activity`
@@ -4693,9 +4697,9 @@ One file a Gemini entry names: an attached file, a generated image, or a preview
 
 | column | what it holds |
 |---|---|
-| `id` | `<activity id>#<filename>` |
+| `id` | `<activity id>#<attachment>` |
 | `activity_id` | the entry, `gemini_activity.id` |
-| `filename` | the file's name in `My Activity/Gemini Apps/` |
+| `attachment` | `<activity id>/<filename>`, the file's name in `My Activity/Gemini Apps/` under the entry that names it, since a later export can give the name to another file |
 | `blake3` | the key of its bytes in `blobs.sqlite`; NULL when the export does not hold it or it would not read |
 
 ### `maps_photos`
@@ -4707,6 +4711,17 @@ One photo or video the account added to a Maps place, from `Maps/Photos and vide
 | `id` | the media's file name (its sidecar's name less `.json`) |
 | `payload` | the sidecar JSON: `title`, `description`, `creationTime`, `photoTakenTime`, `geoData`, `geoDataExif`, `imageViews` |
 | `when_ts` | `creationTime.timestamp` as written |
+
+### `maps_photo_files`
+
+A Maps photo's media. A page links it by its key,
+`…/ref/maps_photo_files/<file>`, whether or not it is held.
+
+| column | what it holds |
+|---|---|
+| `id` | `<file>#<file>` |
+| `photo_id` | the photo, `maps_photos.id` |
+| `file` | the media's file name in `Maps/Photos and videos/`, the same as `photo_id` |
 | `blake3` | the key of the media's bytes in `blobs.sqlite`; NULL when the media is missing or would not read |
 
 ### `maps_reviews`

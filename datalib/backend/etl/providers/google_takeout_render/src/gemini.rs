@@ -2,9 +2,8 @@
 //! Gemini's response. The files a prompt attached are the prompt
 //! item's attachments, the images Gemini drew the response item's.
 
-use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::bulk::BulkUpsertable;
-use datalib_etl_chat_common::types::{NormalizedAttachment, NormalizedChat};
+use datalib_etl_chat_common::types::{FileKey, NormalizedAttachment, NormalizedChat};
 use datalib_etl_google_takeout::ingest::schema_raw::{GeminiActivityRow, GeminiAttachmentRow};
 use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::Inputs;
@@ -81,7 +80,7 @@ pub fn attachment_ids(row: &Row) -> Vec<String> {
     files(&row.payload, "attachedFiles")
         .map(|(file, _)| file)
         .chain(generated_images(&row.payload))
-        .map(|file| GeminiAttachmentRow::pk_recipe(&row.id, file))
+        .map(|file| GeminiAttachmentRow::edge_id(&row.id, file))
         .collect()
 }
 
@@ -109,9 +108,10 @@ fn generated_images(payload: &Value) -> impl Iterator<Item = &str> {
 
 fn attachment(activity_id: &str, file: &str, name: &str) -> NormalizedAttachment {
     feeds::attachment(
-        GeminiAttachmentRow::pk_recipe(activity_id, file),
+        GeminiAttachmentRow::edge_id(activity_id, file),
         name,
         file,
+        FileKey::of::<GeminiAttachmentRow>(GeminiAttachmentRow::attachment(activity_id, file)),
     )
 }
 
@@ -183,10 +183,15 @@ mod tests {
         );
         assert_eq!(
             prompt.attachments[0].ref_id,
-            Some(GeminiAttachmentRow::pk_recipe(
-                "a1",
-                "Prime Directive-17.txt"
-            ))
+            Some(GeminiAttachmentRow::edge_id("a1", "Prime Directive-17.txt"))
+        );
+        assert_eq!(
+            prompt.attachments[0].key,
+            Some(FileKey {
+                edge: "gemini_attachments",
+                file: "a1/Prime Directive-17.txt".to_string()
+            }),
+            "linked by its key, its activity and its name"
         );
         assert_eq!(response.author_display, "Gemini");
         let md = response.text.as_deref().unwrap();
