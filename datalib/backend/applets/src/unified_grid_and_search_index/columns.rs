@@ -15,7 +15,6 @@ use datalib_columns::{
 use datalib_handle::{Handle, HandleKind};
 use datalib_query::table::{Column, FreeText, SearchTable};
 use datalib_schema::grid_rows::{GridRow, GridRowColumn};
-use datalib_unified_grid_and_search_index::db::datalib_source_id;
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::search::{SearchRow, SubjectPerson};
 use datalib_unified_grid_and_search_index::terms_keys::TERMS_KEYS;
@@ -311,8 +310,7 @@ fn declared() -> Vec<ColumnSpec> {
         ColumnSpec::new("source_ref", "Source", ColumnType::Identity).describe(
             "The configured source this row came from, led by the mark of the service it \
              mirrors — its id is its directory under the data root; the cell shows the name \
-             config.toml gives it. Datalib's own rows, like a source's storage report, say \
-             Datalib rather than the source they describe.",
+             config.toml gives it.",
         ),
         // Second, so what a row says is on screen at any width.
         ColumnSpec::new("snippet", "Contents", ColumnType::Text),
@@ -382,8 +380,8 @@ fn declared() -> Vec<ColumnSpec> {
         ColumnSpec::new("byte_size", "Size", ColumnType::Bytes).hidden(),
         ColumnSpec::new("item_count", "Items", ColumnType::Count)
             .describe(
-                "What is being counted depends on the row's Type: rows for a Table, files \
-                 for a Source Size, pages for a PDF.",
+                "What is being counted depends on the row's Type: messages for a chat, \
+                 pages for a PDF.",
             )
             .hidden(),
         // Set only on a diff group's rows; a real source's rows carry
@@ -613,19 +611,8 @@ impl Sources {
 
     /// The source as the grid shows it: the name the config gives the
     /// group, or its id when the config does not name it, led by its
-    /// type's mark with the type's label on hover. Datalib's own rows —
-    /// each source's storage report — are filed under datalib rather
-    /// than under the source they measure.
+    /// type's mark with the type's label on hover.
     pub fn identity(&self, source_id: &str) -> Identity {
-        if source_id == datalib_source_id() {
-            return Identity {
-                id: source_id.to_string(),
-                label: "Datalib".to_string(),
-                icon: Some("system".to_string()),
-                detail: Some("Datalib's own row, not a source's data".to_string()),
-                entity: None,
-            };
-        }
         let group = self.groups.get(source_id);
         let r#type = group.and_then(|g| {
             g.r#type
@@ -1063,13 +1050,6 @@ account = "x"
         assert_eq!(
             (s.label.as_str(), s.icon.as_deref(), s.detail.as_deref()),
             ("old-slack", Some("slack"), Some("Slack"))
-        );
-        let mut d = row("datalib", "Datalib", "datalib");
-        sources.resolve(&mut d);
-        let d = d.source_ref.unwrap();
-        assert_eq!(
-            (d.label.as_str(), d.icon.as_deref()),
-            ("Datalib", Some("system"))
         );
     }
 }

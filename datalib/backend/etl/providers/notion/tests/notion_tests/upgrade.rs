@@ -143,7 +143,8 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
             .unwrap();
     }
     tx.commit().await.unwrap();
-    dr::upsert_scope_state(&pool, "workspace", EDITED)
+    let edited = datalib_time::parse_strict(EDITED).unwrap();
+    dr::upsert_scope_stamp(&pool, "workspace", &edited)
         .await
         .unwrap();
     // The table an older build declared, and its record.

@@ -39,13 +39,19 @@
 // that still does.
 //
 // A reference to our own origin is a request too, sent with the
-// person's cookie, so it loads only if it is an attachment's blob-store
-// address (`blobAddress`). Anything else on this origin, a relative
-// reference included, is dropped.
+// person's cookie, so it loads only if it is a file's address in a
+// source's blob store (`blobAddress`). Anything else on this origin, a
+// relative reference included, is dropped. A file's key is named whether
+// or not the file is held; one the caller's `held` says is not is drawn
+// as its name, not downloaded, for the document view to offer to fetch
+// (`fetchFile.ts`). A third party's file named by its key (`isThirdParty`)
+// is the exception: it is a remote reference held back until it is held,
+// shown by the URL its key names, as the remote references below are.
 import DOMPurify from "dompurify";
-import { blobAddress } from "./blob_address";
+import { blobAddress, isThirdParty, keyAt } from "./blob_address";
 import {
   blockAttribute,
+  WAITING_CLASS,
   hostOf,
   isRemoteUrl,
   kindOf,
@@ -68,6 +74,9 @@ export type SanitizeOptions = {
   /** What the body is, sent along with each load so the server can
    *  judge a `document` or `source` row. */
   context?: RemoteContext;
+  /** Which file keys hold bytes — the server's answer, asked
+   *  beforehand. Absent: every key is drawn as written. */
+  held?: (address: string) => boolean;
 };
 
 export type Sanitized = {
@@ -76,6 +85,8 @@ export type Sanitized = {
    *  through: in document order, but for a body rendered in sections,
    *  whose frame's come first. */
   remote: RemoteRef[];
+  /** Every file key the body names, as written, in document order. */
+  keys: string[];
 };
 
 // DOMPurify's hooks are global and synchronous, so the options and the
@@ -83,6 +94,8 @@ export type Sanitized = {
 let accept: (url: string) => boolean = () => false;
 let context: RemoteContext = NO_CONTEXT;
 let found: RemoteRef[] = [];
+let foundKeys: string[] = [];
+let held: ((address: string) => boolean) | null = null;
 let chipMark: string | null = null;
 
 const CHIP_MARK = "data-chip-mark";
@@ -185,10 +198,6 @@ const ATTRS = [
   "data-section-uuid",
   "data-page-title-uuid",
   "data-time-series",
-  // A missing file's id, on the `span.file-missing` a render writes
-  // (`fetchFile.ts`). One a sender forges asks the source's own download
-  // for a file id; it fetches only a file it already owes.
-  "data-ref",
   // Kept only on a link this render signed (`keepOnlyRenderedChips`).
   CHIP_MARK,
   ...CHIP_ATTRS,
@@ -225,8 +234,26 @@ function toProxy(url: string): string {
   return proxied(url, context);
 }
 
-function record(url: string, node: Node, attr: string, loaded: boolean): void {
-  found.push({ url, host: hostOf(url), kind: kindOf(node.nodeName, attr), loaded });
+function record(url: string, node: Node, attr: string, loaded: boolean, key?: string): void {
+  found.push({ url, host: hostOf(url), kind: kindOf(node.nodeName, attr), loaded, key });
+}
+
+/** The keys `value` names: itself, or each candidate of a srcset. */
+function keysIn(attr: string, value: string): string[] {
+  if (attr !== "srcset") return keyAt(value) ? [value] : [];
+  return rewriteSrcset(
+    value,
+    (u) => u,
+    (u) => keyAt(u) !== null,
+  ).remote;
+}
+
+/** The attribute as its sender wrote it: each third party's key as the
+ *  URL it names. */
+function asSent(attr: string, value: string): string {
+  const url = (address: string) => keyAt(address)?.ref ?? address;
+  if (attr !== "srcset") return url(value);
+  return rewriteSrcset(value, url, (u) => keyAt(u) !== null).srcset;
 }
 
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
@@ -239,12 +266,27 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   }
   keepOnlyRenderedChips(el);
   keepStyleProperties(el);
+  // A link loads nothing, so it is not among the loading attributes; a
+  // link to a file key is still a key the body names.
+  const href = el.getAttribute("href");
+  if (href !== null && blobAddress(href) === href && keyAt(href)) foundKeys.push(href);
   for (const attr of LOADING_ATTRIBUTES) {
     const raw = el.getAttribute(attr);
     if (raw === null) continue;
     const value = ownPass(el, attr, raw);
     if (value === null) continue;
-    if (attr === "srcset") {
+    const keys = keysIn(attr, value);
+    foundKeys.push(...keys);
+    const remoteKeys = keys.filter((k) => isThirdParty(keyAt(k)!));
+    if (remoteKeys.length > 0) {
+      // All or nothing, as below.
+      const all = remoteKeys.every((k) => held?.(k) ?? false);
+      for (const k of remoteKeys) record(keyAt(k)!.ref, node, attr, all, k);
+      if (all) continue;
+      if (remoteKeys.some((k) => accept(keyAt(k)!.ref))) el.classList.add(WAITING_CLASS);
+      el.setAttribute(attr, asSent(attr, value));
+      blockAttribute(el, attr, null);
+    } else if (attr === "srcset") {
       // All or nothing: a srcset half held would still name a host.
       const { remote } = rewriteSrcset(value, (u) => u);
       if (remote.length === 0) continue;
@@ -310,6 +352,7 @@ function ownPass(el: Element, attr: string, value: string): string | null {
 
 export function sanitizeRenderedHtml(html: string, options: SanitizeOptions = {}): Sanitized {
   accept = options.accept ?? (() => false);
+  held = options.held ?? null;
   context = options.context ?? NO_CONTEXT;
   chipMark = options.chipMark ?? null;
   found = [];
@@ -332,7 +375,36 @@ export function sanitizeRenderedHtml(html: string, options: SanitizeOptions = {}
     ALLOW_ARIA_ATTR: false,
   });
   const remote = found;
+  const keys = foundKeys;
   found = [];
+  foundKeys = [];
   chipMark = null;
-  return { html: clean, remote };
+  const isHeld = held;
+  held = null;
+  const unheld = isHeld ? keys.filter((k) => !isHeld(k)) : [];
+  return { html: unheld.length ? drawnUnheld(clean, new Set(unheld)) : clean, remote, keys };
+}
+
+/// `clean` with each element naming a key in `unheld` drawn as the file's
+/// name, not downloaded: an image by its alt text, a link by its text. A
+/// player goes, since the link the render writes below it names the file.
+/// Parsed in a template, whose content is inert: nothing in it loads.
+function drawnUnheld(clean: string, unheld: Set<string>): string {
+  const t = document.createElement("template");
+  t.innerHTML = clean;
+  for (const el of Array.from(t.content.querySelectorAll("img, a, audio, video"))) {
+    const address = el.getAttribute(el.localName === "a" ? "href" : "src");
+    if (address === null || !unheld.has(address)) continue;
+    if (el.localName === "audio" || el.localName === "video") {
+      el.remove();
+      continue;
+    }
+    const name = (el.localName === "img" ? el.getAttribute("alt") : el.textContent) || "file";
+    const missing = document.createElement("span");
+    missing.className = "file-missing";
+    missing.dataset.key = address;
+    missing.textContent = `${name} — not downloaded`;
+    el.replaceWith(missing);
+  }
+  return t.innerHTML;
 }

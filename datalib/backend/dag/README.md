@@ -345,7 +345,13 @@ is nothing to do. What the process reports is one of four things:
    reaches everything below those steps, the index included, and a
    step at or below one still marked `needs_rerun` waits for its inputs
    to settle (rule 6), so the index runs once, over every finished
-   render, rather than over each render's first seals.
+   render, rather than over each render's first seals. Once that request is
+   done, the loop opens a compaction (§"Resets and purges") of the
+   steps it re-ran that take `--compact`, by `upgrade`: a full rewrite
+   leaves the store's old version beside the new, which slows every
+   later read until it goes. The compaction is a job of its own, not
+   part of the upgrade: the upgrade's job closes as it opens, and the
+   library reads as usual while it runs.
 4. **Refused** (`failure: incompatible`). What the step wrote is in a
    shape its program cannot use, such as a newer build's. The runner
    turns the step off, as turned off by `the runner, because the step

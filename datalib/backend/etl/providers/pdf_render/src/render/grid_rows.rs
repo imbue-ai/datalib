@@ -5,7 +5,7 @@ use std::path::Path;
 use datalib_id::{composite_key, IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
-use datalib_schema::grid_rows::{content_hash, preview, GridRow};
+use datalib_schema::grid_rows::{body_hash_blake3, preview, GridRow};
 use datalib_schema::providers::Provider;
 use datalib_time::record_stamp_ms;
 
@@ -259,7 +259,7 @@ pub fn rows_for_document(
         message_index: None,
         entire_chat: format!("/chat/{doc_uuid}"),
         preview: preview(&doc_body),
-        content_hash: content_hash(&doc_body),
+        body_hash_blake3: body_hash_blake3(&doc_body),
         source_id: None,
         source_url: source_url.clone(),
         git_sha: None,
@@ -318,7 +318,7 @@ pub fn rows_for_document(
             message_index: Some(i64::from(*number)),
             entire_chat: format!("/chat/{doc_uuid}"),
             preview: preview(text),
-            content_hash: content_hash(text),
+            body_hash_blake3: body_hash_blake3(text),
             source_id: None,
             source_url: source_url.clone(),
             git_sha: None,

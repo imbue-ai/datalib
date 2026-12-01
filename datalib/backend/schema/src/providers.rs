@@ -47,12 +47,6 @@ pub enum Provider {
     Codex,
     /// Address books: Google, CardDAV (Fastmail, iCloud, …) or `.vcf` files.
     Contacts,
-    /// Not an upstream provider: datalib describing a source's own
-    /// mirror. The per-source storage report is tagged this way rather
-    /// than with the source's provider, so a measurement never lands in
-    /// the same render unit as the data it measures.
-    /// See `datalib_step::introspect`.
-    Datalib,
     /// Discord: the channels, threads and direct messages an account reads.
     Discord,
     /// All three download modes — JMAP, Gmail API, mbox — write this
@@ -114,7 +108,6 @@ impl Provider {
             Provider::ClaudeCode => "Claude Code",
             Provider::Codex => "Codex",
             Provider::Contacts => "Contacts",
-            Provider::Datalib => "datalib",
             Provider::Discord => "Discord",
             Provider::Email => "Email",
             Provider::Facebook => "Facebook",

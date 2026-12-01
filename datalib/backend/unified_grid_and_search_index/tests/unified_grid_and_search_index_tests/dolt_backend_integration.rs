@@ -220,14 +220,13 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
         .unwrap();
     insert_rows(&writer, &[chat_row("c-1", "chats"), message]).await;
     test_sql!(
-        "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title) \
-         VALUES ('c-1','test','claude','chat','test-v1','Test conv')"
+        "INSERT INTO documents (markdown_uuid, source_id, renderer_version) \
+         VALUES ('c-1','test','test-v1')"
     )
     .query()
     .execute(&writer)
     .await
-    .expect("insert markdown row");
+    .expect("insert a documents row");
     commit(&writer, "rows").await;
 
     let rows = repo.search(&parse_query(""), 100).await.unwrap();
@@ -518,72 +517,6 @@ async fn a_repo_opened_before_the_first_commit_reads_after_it() {
     commit(&writer, "first pass").await;
     let rows = repo.search(&parse_query(""), 100).await.unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
-
-    drop(repo);
-    let _ = std::fs::remove_file(&db_path);
-}
-
-/// A source's storage report is written into that source's own render
-/// store, and filed under `datalib` there (`grid_rows::filed_under`), so
-/// `source:` has to answer `datalib` for it and the measured source's own
-/// name has to leave it out. Checked against a real store, through the
-/// column the writer fills and the SQL filter that reads it.
-#[tokio::test]
-async fn storage_rows_are_filed_under_datalib_not_the_measured_source() {
-    let db_path = unique_db_path();
-    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
-    let repo = DoltRepo::open(root.clone()).await.expect("open doltlite");
-    let writer = writer(&root).await;
-
-    commit(&writer, "schema").await;
-    // Both rows sit under `claude-work/render_markdown/`: the chat is
-    // that source's data, the measurement is datalib describing it.
-    let storage = GridRow::builder()
-        .uuid("s-1")
-        .provider(Provider::Datalib)
-        .kind(datalib_schema::kinds::Kind::new("Store"))
-        .source_label("Storage")
-        .created_at(Some("2026-04-01T10:00:00+00:00".to_string()))
-        .account(Some("claude-work".to_string()))
-        .conversation_uuid("s-1")
-        .entire_chat("/chat/s-1")
-        .body("claude-work/ingest/entities.doltlite_db")
-        .markdown_uuid(Some("s-1".to_string()))
-        .build()
-        .unwrap();
-    let storage = GridRow {
-        source_id: Some(datalib_schema::grid_rows::filed_under(
-            &storage.provider,
-            "claude-work",
-        )),
-        ..storage
-    };
-    insert_rows(&writer, &[chat_row("c-1", "claude-work"), storage]).await;
-    commit(&writer, "rows").await;
-
-    let all = repo.search(&parse_query(""), 100).await.unwrap();
-    assert_eq!(all.len(), 2, "{all:?}");
-    let storage = all.iter().find(|r| r.uuid == "s-1").expect("storage row");
-    assert_eq!(storage.source_id, "datalib");
-
-    let measured = repo
-        .search(&parse_query("source:claude-work"), 100)
-        .await
-        .unwrap();
-    assert_eq!(
-        measured.iter().map(|r| &r.uuid).collect::<Vec<_>>(),
-        vec!["c-1"],
-        "the measured source's name must not pull in what measures it"
-    );
-
-    let datalibs = repo
-        .search(&parse_query("source:datalib"), 100)
-        .await
-        .unwrap();
-    assert_eq!(
-        datalibs.iter().map(|r| &r.uuid).collect::<Vec<_>>(),
-        vec!["s-1"]
-    );
 
     drop(repo);
     let _ = std::fs::remove_file(&db_path);
@@ -1141,15 +1074,18 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     let repo = DoltRepo::open(root.clone()).await.unwrap();
     let writer = writer(&root).await;
     test_sql!(
-        "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title) \
-         VALUES ('md-1','slack','slack','thread','test-v1','Away team')"
+        "INSERT INTO documents (markdown_uuid, source_id, renderer_version) \
+         VALUES ('md-1','slack','test-v1')"
     )
     .query()
     .execute(&writer)
     .await
-    .expect("insert markdown row");
-    insert_rows(&writer, &[chat_row("md-1", "slack")]).await;
+    .expect("insert a documents row");
+    let document = GridRow {
+        conversation_name: Some("Away team".to_string()),
+        ..chat_row("md-1", "slack")
+    };
+    insert_rows(&writer, &[document]).await;
     let row = ProblemRow::new(
         "slack",
         Stage::GridRow,

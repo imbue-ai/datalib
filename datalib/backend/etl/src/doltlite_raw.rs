@@ -257,14 +257,19 @@ pub const SYNC_RUNS_DDL: &str = "CREATE TABLE IF NOT EXISTS sync_runs (
     summary TEXT NULL
 )";
 
-/// Per-scope incremental-sync cursor, for providers (github, gitlab) whose
-/// discovery is keyed by a search scope. `last_seen_at_utc` is a
-/// provider-chosen timestamp, stored in UTC and compared back against the
-/// configured refresh window when the next run picks its `since` floor.
+/// What a download keeps between runs under one scope key, one of two
+/// kinds and never both:
+/// - `token`: upstream's own value, kept exactly as given — a JMAP state,
+///   a Gmail history id, a Google sync token, a label selection, a
+///   marker such as Garmin's `done` ([`upsert_scope_token`]);
+/// - `last_seen_at_utc` with `tz_offset`: a time Datalib took, such as
+///   when a listing was last swept ([`upsert_scope_stamp`]).
 pub const SYNC_SCOPE_STATE_DDL: &str = "CREATE TABLE IF NOT EXISTS sync_scope_state (
     scope TEXT PRIMARY KEY,
-    last_seen_at_utc TEXT NOT NULL,
-    tz_offset TEXT NULL
+    token TEXT NULL,
+    last_seen_at_utc TEXT NULL,
+    tz_offset TEXT NULL,
+    CHECK ((token IS NULL) <> (last_seen_at_utc IS NULL))
 )";
 
 /// DDL every provider gets for free, appended inside [`open`].
@@ -288,36 +293,95 @@ pub const SHARED_LOOKUP_INDEXES: &[&str] = &[datalib_problems::BY_SCOPE_INDEX_DD
 /// owner's ladder, and records how many it has had in
 /// `_datalib_meta.shared_schema_version`. A rung checks the
 /// shape it changes, since a store may not hold the table.
-pub const SHARED_LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "problems.last_seen_at_utc becomes changed_at_utc",
-    apply: |conn| {
-        Box::pin(async move {
-            let old: bool = sql!(
-                "etl.doltlite_raw.has_problems_last_seen_column",
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('problems') \
+pub const SHARED_LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "problems.last_seen_at_utc becomes changed_at_utc",
+        apply: |conn| {
+            Box::pin(async move {
+                let old: bool = sql!(
+                    "etl.doltlite_raw.has_problems_last_seen_column",
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('problems') \
                  WHERE name = 'last_seen_at_utc')"
-            )
-            .query_scalar()
-            .fetch_one(&mut *conn)
-            .await?;
-            if old {
-                sql!(
-                    "etl.doltlite_raw.migrate_problems_last_seen_to_changed",
-                    "ALTER TABLE problems RENAME COLUMN last_seen_at_utc TO changed_at_utc"
                 )
-                .query()
-                .execute(&mut *conn)
+                .query_scalar()
+                .fetch_one(&mut *conn)
                 .await?;
-            }
-            Ok(())
-        })
+                if old {
+                    sql!(
+                        "etl.doltlite_raw.migrate_problems_last_seen_to_changed",
+                        "ALTER TABLE problems RENAME COLUMN last_seen_at_utc TO changed_at_utc"
+                    )
+                    .query()
+                    .execute(&mut *conn)
+                    .await?;
+                }
+                Ok(())
+            })
+        },
     },
-}];
+    Migration {
+        version: 2,
+        name: "sync_scope_state keeps a token apart from a time",
+        apply: |conn| {
+            Box::pin(async move {
+                let old: bool = sql!(
+                    "etl.doltlite_raw.has_scope_state_without_token",
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+                     WHERE type = 'table' AND name = 'sync_scope_state') \
+                     AND NOT EXISTS(SELECT 1 FROM pragma_table_info('sync_scope_state') \
+                     WHERE name = 'token')"
+                )
+                .query_scalar()
+                .fetch_one(&mut *conn)
+                .await?;
+                if old {
+                    run_statements(&mut *conn, &SCOPE_TOKENS_APART).await?;
+                }
+                Ok(())
+            })
+        },
+    },
+];
 
-// What a reader of a store's problems requires: the ladder's top, which is
-// its length, since its rungs are dense from 1.
-const _: () = assert!(SHARED_LADDER.len() as u32 == datalib_problems::SHAPE_VERSION);
+/// Rung 2. `sync_scope_state.last_seen_at_utc` held both kinds of value,
+/// written by one function that split a time into UTC and offset and kept
+/// anything else as written with no offset. So `tz_offset` is null on
+/// exactly the rows that hold upstream's token, and they move to `token`.
+const SCOPE_TOKENS_APART: [Statement; 4] = [
+    Statement {
+        what: "a sync_scope_state with a column for tokens",
+        sql: "CREATE TABLE sync_scope_state_split (
+    scope TEXT PRIMARY KEY,
+    token TEXT NULL,
+    last_seen_at_utc TEXT NULL,
+    tz_offset TEXT NULL,
+    CHECK ((token IS NULL) <> (last_seen_at_utc IS NULL))
+)",
+    },
+    Statement {
+        what: "copying each token to it as a token and each time as a time",
+        sql: "INSERT INTO sync_scope_state_split (scope, token, last_seen_at_utc, tz_offset)
+     SELECT scope,
+            CASE WHEN tz_offset IS NULL THEN last_seen_at_utc END,
+            CASE WHEN tz_offset IS NOT NULL THEN last_seen_at_utc END,
+            tz_offset
+     FROM sync_scope_state ORDER BY scope",
+    },
+    Statement {
+        what: "dropping the old sync_scope_state",
+        sql: "DROP TABLE sync_scope_state",
+    },
+    Statement {
+        what: "naming the new table sync_scope_state",
+        sql: "ALTER TABLE sync_scope_state_split RENAME TO sync_scope_state",
+    },
+];
+
+// What a reader of a store's problems requires: the rung that gave
+// `problems` this build's shape. A later rung that leaves `problems` alone
+// leaves it readable, so the ladder may run past it.
+const _: () = assert!(SHARED_LADDER.len() as u32 >= datalib_problems::SHAPE_VERSION);
 
 /// Shared tables no build declares any more. A store that still has one
 /// drops it on open, after its ladder (a rung may read it one last time),
@@ -3569,30 +3633,68 @@ pub async fn load_payloads_with_id(pool: &SqlitePool, table: &str) -> Result<Vec
 
 // ── sync_scope_state ────────────────────────────────────────────────
 
-/// `last_seen_at` is whatever offset-bearing stamp the provider chose;
-/// the row keeps it as UTC with the offset beside it. A value that is
-/// not a stamp at all (email keeps its opaque JMAP state tokens and
-/// Gmail history ids here) is kept as written, with no offset.
-pub async fn upsert_scope_state<'e>(
+/// Keep a time Datalib took under `scope`, in UTC with its offset beside
+/// it (AGENTS.md §"Timestamp convention").
+pub async fn upsert_scope_stamp<'e>(
     db: impl sqlx::SqliteExecutor<'e>,
     scope: &str,
-    last_seen_at: &str,
+    at: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    let stamp = datalib_time::split_stamp(last_seen_at);
+    let (utc, tz_offset) = at.to_utc_and_offset();
     sql!(
-        "etl.doltlite_raw.upsert_scope_last_seen",
-        "INSERT INTO sync_scope_state (scope, last_seen_at_utc, tz_offset) VALUES (?, ?, ?)
-         ON CONFLICT(scope) DO UPDATE SET last_seen_at_utc = excluded.last_seen_at_utc,
-            tz_offset = excluded.tz_offset"
+        "etl.doltlite_raw.upsert_scope_stamp",
+        "INSERT INTO sync_scope_state (scope, token, last_seen_at_utc, tz_offset) \
+         VALUES (?, NULL, ?, ?) \
+         ON CONFLICT(scope) DO UPDATE SET token = NULL, \
+            last_seen_at_utc = excluded.last_seen_at_utc, tz_offset = excluded.tz_offset"
     )
     .query()
     .bind(scope)
-    .bind(&stamp.utc)
-    .bind(&stamp.tz_offset)
+    .bind(&utc)
+    .bind(&tz_offset)
     .execute(db)
     .await
     .with_context(|| format!("upsert sync_scope_state {scope}"))?;
     Ok(())
+}
+
+/// Keep upstream's own value under `scope`, exactly as given: a delta
+/// token, a selection, a marker. It is never read as a time.
+pub async fn upsert_scope_token<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    scope: &str,
+    token: &str,
+) -> Result<()> {
+    sql!(
+        "etl.doltlite_raw.upsert_scope_token",
+        "INSERT INTO sync_scope_state (scope, token, last_seen_at_utc, tz_offset) \
+         VALUES (?, ?, NULL, NULL) \
+         ON CONFLICT(scope) DO UPDATE SET token = excluded.token, \
+            last_seen_at_utc = NULL, tz_offset = NULL"
+    )
+    .query()
+    .bind(scope)
+    .bind(token)
+    .execute(db)
+    .await
+    .with_context(|| format!("upsert sync_scope_state {scope}"))?;
+    Ok(())
+}
+
+/// The token kept under `scope`, if one is.
+pub async fn scope_token<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    scope: &str,
+) -> Result<Option<String>> {
+    sql!(
+        "etl.doltlite_raw.read_scope_token",
+        "SELECT token FROM sync_scope_state WHERE scope = ? AND token IS NOT NULL"
+    )
+    .query_scalar()
+    .bind(scope)
+    .fetch_optional(db)
+    .await
+    .with_context(|| format!("read the token of {scope}"))
 }
 
 #[cfg(test)]
@@ -5051,6 +5153,110 @@ mod tests {
         pool.close().await;
     }
 
+    /// Rung 2: a store whose `sync_scope_state` kept a token and a time in
+    /// one column opens with each in its own. A token is the row with no
+    /// offset, as the one writer left it; a time keeps its offset.
+    #[tokio::test]
+    async fn the_shared_ladder_keeps_a_scope_token_apart_from_a_time() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        {
+            let pool = open(&p, &[]).await.unwrap();
+            for sql in [
+                test_sql!("DROP TABLE sync_scope_state"),
+                test_sql!(
+                    "CREATE TABLE sync_scope_state (scope TEXT PRIMARY KEY, \
+                     last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+                ),
+                test_sql!(
+                    "INSERT INTO sync_scope_state VALUES \
+                     ('jmap:A1:state:Email', 'state-7', NULL), \
+                     ('garmin:shared_hash_repair:garmin_activity_files', 'done', NULL), \
+                     ('slack:sweep:users', '2369-04-15T00:00:00.000000+02:00', '+02:00')"
+                ),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '1' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                sql.query().execute(&pool).await.unwrap();
+            }
+            commit_run(&pool, "an earlier build").await.unwrap();
+            pool.close().await;
+        }
+
+        let pool = open(&p, &[]).await.expect("the rung carries the store");
+        type Row = (String, Option<String>, Option<String>, Option<String>);
+        let rows: Vec<Row> = test_sql!(
+            "SELECT scope, token, last_seen_at_utc, tz_offset FROM sync_scope_state ORDER BY scope"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let owned = |s: &str| Some(s.to_string());
+        assert_eq!(
+            rows,
+            [
+                (
+                    "garmin:shared_hash_repair:garmin_activity_files".to_string(),
+                    owned("done"),
+                    None,
+                    None
+                ),
+                (
+                    "jmap:A1:state:Email".to_string(),
+                    owned("state-7"),
+                    None,
+                    None
+                ),
+                (
+                    "slack:sweep:users".to_string(),
+                    None,
+                    owned("2369-04-15T00:00:00.000000+02:00"),
+                    owned("+02:00")
+                ),
+            ]
+        );
+        assert_eq!(
+            scope_token(&pool, "jmap:A1:state:Email")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("state-7")
+        );
+        assert_eq!(scope_token(&pool, "slack:sweep:users").await.unwrap(), None);
+        let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
+        assert_eq!(meta.shared_schema_version, 2);
+        pool.close().await;
+    }
+
+    /// A row is one kind or the other: writing a token over a time clears
+    /// the time, and the table refuses a row with both or neither.
+    #[tokio::test]
+    async fn a_scope_holds_a_token_or_a_time_never_both() {
+        let d = tempdir().unwrap();
+        let pool = open(&d.path().join("raw.doltlite_db"), &[]).await.unwrap();
+        let at = datalib_time::parse_strict("2369-04-15T09:00:00+02:00").unwrap();
+        upsert_scope_stamp(&pool, "s", &at).await.unwrap();
+        upsert_scope_token(&pool, "s", "t-1").await.unwrap();
+        let row: (Option<String>, Option<String>, Option<String>) =
+            test_sql!("SELECT token, last_seen_at_utc, tz_offset FROM sync_scope_state")
+                .query_as()
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(row, (Some("t-1".to_string()), None, None));
+        for both_or_neither in [
+            test_sql!(
+                "INSERT INTO sync_scope_state VALUES ('x', 't', '2369-04-15T07:00:00+00:00', '+02:00')"
+            ),
+            test_sql!("INSERT INTO sync_scope_state VALUES ('y', NULL, NULL, NULL)"),
+        ] {
+            assert!(both_or_neither.query().execute(&pool).await.is_err());
+        }
+        pool.close().await;
+    }
+
     /// A store from before the shared ladder holds `problems` with
     /// `last_seen_at_utc`. Without the rung a raw store would refuse to
     /// open and a render store would rebuild the table empty; with it,
@@ -5099,7 +5305,11 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{name}: {e:#}"));
             assert_eq!(changed, "2364-04-02T00:00:00Z", "{name}");
             let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
-            assert_eq!(meta.shared_schema_version, 1, "{name}");
+            assert_eq!(
+                meta.shared_schema_version,
+                datalib_store_meta::ladder::top(SHARED_LADDER),
+                "{name}"
+            );
             let messages: Vec<String> = test_sql!("SELECT message FROM dolt_log()")
                 .query_scalar()
                 .fetch_all(&pool)
@@ -5465,7 +5675,8 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        upsert_scope_state(&pool, "widgets/walk", "2026-09-18T10:00:00+00:00")
+        let at = datalib_time::parse_strict("2026-09-18T10:00:00+00:00").unwrap();
+        upsert_scope_stamp(&pool, "widgets/walk", &at)
             .await
             .unwrap();
         test_sql!("INSERT INTO ingested_files (scope, rel_path, blake3, size_bytes, last_finished_at_utc) \

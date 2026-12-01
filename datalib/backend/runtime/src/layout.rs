@@ -134,7 +134,7 @@ pub fn index_step_dir(data_root: &Path) -> PathBuf {
 }
 
 /// `data_root/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`: the
-/// grid_rows/markdowns/edges index. Resolved from `data_root` alone by
+/// grid_rows/documents/edges index. Resolved from `data_root` alone by
 /// both the step that writes it and the applet that reads it, so this
 /// helper is the contract between them.
 pub fn grid_index_db(data_root: &Path) -> PathBuf {

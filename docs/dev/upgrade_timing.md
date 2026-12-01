@@ -81,7 +81,8 @@ What `run` does, in order:
    running, and this has held for 15 seconds (the upgrade's request
    opens just after the pass closes, so one quiet moment is not the
    end). It gives up after `--timeout-min` (six hours) and reports what
-   ran, marked not complete.
+   ran, marked not complete. Ctrl-C (SIGINT to the script) does the
+   same at once: on a busy machine, stop it and run it again later.
 7. Stops the server (SIGTERM), measures the clone again and writes
    `report.txt` and `report.json` in `<out>`.
 

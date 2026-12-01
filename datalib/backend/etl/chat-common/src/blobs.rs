@@ -188,6 +188,7 @@ pub fn render_changed_batched(
     let mut renderer = ChatRenderer::new(
         profile,
         target.source_id,
+        target.blob_step,
         docs_total,
         target.progress,
         target.on_doc_complete,

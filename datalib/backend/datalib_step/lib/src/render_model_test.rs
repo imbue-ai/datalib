@@ -406,7 +406,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
         })
         .collect();
     RenderedMarkdown {
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: id.to_string(),
         source_id: SOURCE.into(),
         upstream_cursor: None,
@@ -674,7 +674,7 @@ fn try_render_store_at(data_root: &Path, commit: Option<&str>) -> Option<StoreVi
 }
 
 async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
-    let mds = test_sql!("SELECT markdown_uuid FROM markdowns WHERE source_id = ?")
+    let mds = test_sql!("SELECT markdown_uuid FROM documents WHERE source_id = ?")
         .query()
         .bind(SOURCE)
         .fetch_all(pool)
@@ -827,7 +827,6 @@ impl World {
                 Default::default()
             },
             page_size: datalib_etl_render::pages::PageSize::DEFAULT,
-            storage: None,
             raw_db: Some(self.raw_db.clone()),
             progress: Progress::noop(),
         };

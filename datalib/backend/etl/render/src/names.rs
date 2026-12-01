@@ -60,7 +60,7 @@ pub(crate) fn cleaned(md: &RenderedMarkdown) -> Cow<'_, RenderedMarkdown> {
         render_version: md.render_version,
         rows,
         sections: md.sections.clone(),
-        content_hash: md.content_hash.clone(),
+        text_hash_blake3: md.text_hash_blake3.clone(),
         front: md.front.clone(),
         edges,
         contacts,
@@ -247,7 +247,7 @@ mod tests {
             rows: vec![row],
             sections: Vec::new(),
             front: Default::default(),
-            content_hash: None,
+            text_hash_blake3: None,
             edges: Vec::new(),
             contacts: Vec::new(),
             data_nodes: Vec::new(),
@@ -407,8 +407,8 @@ mod tests {
         assert_eq!(got.contacts[0].names, ["Q", "q@continuum.test"]);
     }
 
-    /// A storage report and a diff group's documents are written straight
-    /// to the store, never through `emit_doc`, and kept their controls.
+    /// A diff group's documents are written straight to the store, never
+    /// through `emit_doc`, and kept their controls.
     #[test]
     fn a_document_written_straight_to_the_store_is_cleaned_too() {
         let r = row().author(format!("Pic{RLO}ard")).build().unwrap();
@@ -556,7 +556,7 @@ mod tests {
             "place_uuid",
             "entire_chat",
             "preview",
-            "content_hash",
+            "body_hash_blake3",
             "source_id",
             "source_url",
             "git_sha",

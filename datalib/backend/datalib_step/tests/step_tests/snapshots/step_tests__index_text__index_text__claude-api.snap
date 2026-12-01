@@ -280,7 +280,7 @@ title: Tricorder Image Diagnostic | text: Me — Tue 15 Apr 2369 08:30
 
 What's wrong with this medical-tricorder readout?
 
-🖼 tricorder-readout.png — size unknown, not downloaded
+tricorder-readout.png
 
 
 --- chunk 1
@@ -423,30 +423,6 @@ title: Senior staff roster | text: claude-opus-5-5 — Mon 14 Apr 2369 09:03
 
 Added Lieutenant Worf as chief of security. The roster now lists five officers.
 
-
-=== claude-api 00000000-0000-8bd9-b6c0-1c0e35f193d1 claude-api storage
---- chunk 0
-title: claude-api storage | text: Source: claude-api
-
-# claude-api — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `claude-api/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `claude-api/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `claude-api/ingest/blobs.sqlite#cas_objects` |  | 4 rows | `00000000` |
-| Table | ingest | `claude-api/ingest/blobs.sqlite#refs` |  | 5 rows | `00000000` |
-| Store | ingest | `claude-api/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `claude-api/ingest/entities.doltlite_db#claude_attachments` |  | 6 rows | `00000000` |
-| Table | ingest | `claude-api/ingest/entities.doltlite_db#conversations` |  | 6 rows | `00000000` |
-| Table | ingest | `claude-api/ingest/entities.doltlite_db#cowork_events` |  | 16 rows | `00000000` |
-| Table | ingest | `claude-api/ingest/entities.doltlite_db#cowork_sessions` |  | 1 row | `00000000` |
-| Table | ingest | `claude-api/ingest/entities.doltlite_db#orgs` |  | 1 row | `00000000` |
-| Table | ingest | `claude-api/ingest/entities.doltlite_db#project_docs` |  | 3 rows | `00000000` |
-| Table | ingest | `claude-api/ingest/entities.doltlite_db#project_docs_listings` |  | 2 rows | `00000000` |
-| Table | ingest | `claude-api/ingest/entities.doltlite_db#projects` |  | 2 rows | `00000000` |
-| Table | ingest | `claude-api/ingest/entities.doltlite_db#users` |  | 1 row | `00000000` |
 
 === claude-api 00000000-0000-8c06-8231-9340b6e3de70 Holodeck Malfunction Report
 --- chunk 0

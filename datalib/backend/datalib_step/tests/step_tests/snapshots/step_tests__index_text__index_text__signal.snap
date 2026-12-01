@@ -23,28 +23,6 @@ Make it so.
 delta-shield.png
 
 
-=== signal 00000000-0000-8364-9834-5ee3a255888f signal storage
---- chunk 0
-title: signal storage | text: Source: signal
-
-# signal — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `signal/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `signal/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `signal/ingest/blobs.sqlite#cas_objects` |  | 1 row | `00000000` |
-| Table | ingest | `signal/ingest/blobs.sqlite#refs` |  | 1 row | `00000000` |
-| Store | ingest | `signal/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#account` |  | 0 rows | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#chat_item_attachments` |  | 1 row | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#chat_items` |  | 13 rows | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#chats` |  | 2 rows | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#ingested_backups` |  | 2 rows | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#read_marks` |  | 10 rows | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#recipients` |  | 11 rows | `00000000` |
-
 === signal 00000000-0000-8dcb-b58e-bf4dc9fb57a8 Bridge Crew
 --- chunk 0
 title: Bridge Crew | text: Data Soong <+17015550102> — Sat 11 Apr 2364 00:02

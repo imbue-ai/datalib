@@ -44,7 +44,6 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Conversation,
-        fetch_on_request: false,
     }
 }
 
@@ -111,6 +110,7 @@ pub fn render_posts(
         &profile(),
         &chats,
         source_id,
+        &datalib_etl::blob_cas::step_of_tree(raw_dir),
         &blobs,
         progress,
         on_doc_complete,
@@ -368,6 +368,7 @@ fn linkout(url: &str) -> Vec<NormalizedAttachment> {
             byte_len: None,
             source_url: Some(u.to_string()),
             ref_id: None,
+            key: None,
         }],
         None => Vec::new(),
     }

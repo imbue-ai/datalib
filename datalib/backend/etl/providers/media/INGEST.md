@@ -455,8 +455,8 @@ its item stays. The rows stay in earlier commits. Pinned by
 
 ## Known gaps
 
-- **No render side**, so no file appears in the grid; the source's only
-  grid rows are the storage report every source gets. See above.
+- **No render side**, so no file appears in the grid; the Manage screen
+  counts its files. See above.
 - **No Matroska, Ogg, GIF or WebP payload recipe.** Recognized and
   recorded; `payload_blake3` is NULL.
 - **No video frame-accurate duration for AVI** beyond

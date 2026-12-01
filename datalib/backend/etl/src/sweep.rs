@@ -51,7 +51,7 @@ impl Sweeps {
         key: &str,
         now: &IsoOffsetTimestamp,
     ) -> Result<()> {
-        crate::doltlite_raw::upsert_scope_state(db, &self.scope(key), &now.to_rfc3339()).await
+        crate::doltlite_raw::upsert_scope_stamp(db, &self.scope(key), now).await
     }
 
     pub async fn delete_marker<'e>(&self, db: impl SqliteExecutor<'e>, key: &str) -> Result<()> {

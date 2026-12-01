@@ -77,6 +77,7 @@ async fn renders_tng_fixture() {
     render_all(
         &parsed,
         "claude_export",
+        "claude_export/ingest",
         Default::default(),
         &datalib_etl::progress::Progress::noop(),
         &mut |doc| {

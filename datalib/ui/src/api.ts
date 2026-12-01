@@ -26,7 +26,7 @@ export type DiffStatus = "added" | "removed" | "modified" | "unchanged";
 export type SearchRow = {
   uuid: string;
   conversation_uuid: string;
-  // FK into the markdowns table: the rendered document the row is part
+  // FK into the documents table: the rendered document the row is part
   // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{markdown_uuid}` is
   // asked for when the user clicks a row in the preview pane.
   markdown_uuid: string | null;
@@ -310,7 +310,7 @@ export type ChatResponse = {
   errors?: string[];
 };
 
-// One rendered document (a `markdowns` row), as listed by the applet
+// One rendered document (its document row), as listed by the applet
 // for the document-picker card. `markdown_uuid` is the same UUID
 // `documentView(...)` / `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{uuid}` take.
 export type DocEntry = {
@@ -362,6 +362,21 @@ function remoteContextParams(ctx: RemoteContext): string {
 /// reach no remote host itself (`cards/remoteMedia.ts`).
 export function remoteMediaUrl(url: string, ctx: RemoteContext): string {
   return `/api/remote_media?url=${encodeURIComponent(url)}${remoteContextParams(ctx)}`;
+}
+
+/// Which of the file keys a body names hold bytes in their source's blob
+/// store, by address (`datalib/backend/blob_store/README.md`).
+export async function checkKeys(addresses: string[], signal?: AbortSignal): Promise<Set<string>> {
+  if (addresses.length === 0) return new Set();
+  const r = await fetch("/api/data/held", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ addresses }),
+    signal,
+  });
+  if (!r.ok) throw new Error(`POST /api/data/held → ${r.status}: ${await r.text()}`);
+  const { held } = (await r.json()) as { held: string[] };
+  return new Set(held);
 }
 
 /// Which of `urls` a row lets load for `ctx`, each with its row. A

@@ -65,7 +65,7 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// header over a run of one person's messages, reactions as pills.
 /// v28: an attachment the source does not hold is one `span.file-missing`,
 /// naming the file by `data-ref` where its source fetches one on request.
-pub const LAYOUT_VERSION: u32 = 28;
+pub const LAYOUT_VERSION: u32 = 29;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -159,11 +159,6 @@ pub struct RenderProfile {
     pub text_format: TextFormat,
     /// How its documents are laid out for reading.
     pub layout: Layout,
-    /// Whether the source's download fetches one file a person asks for,
-    /// despite its size limit (`datalib_core::asked_for`). Where it does,
-    /// an attachment it does not hold names its file by `data-ref`, which
-    /// the document view offers to fetch.
-    pub fetch_on_request: bool,
 }
 
 /// How a provider's documents are laid out for reading
@@ -204,12 +199,20 @@ pub fn render_all(
     profile: &RenderProfile,
     chats: &[NormalizedChat],
     source_id: &str,
+    blob_step: &str,
     blobs_by_chat: &HashMap<String, BlobBundle>,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
 ) -> Result<RenderSummary> {
     let docs_total = chats.iter().map(|c| c.render_units.len()).sum();
-    let mut renderer = ChatRenderer::new(profile, source_id, docs_total, progress, on_doc_complete);
+    let mut renderer = ChatRenderer::new(
+        profile,
+        source_id,
+        blob_step,
+        docs_total,
+        progress,
+        on_doc_complete,
+    );
     let empty_bundle = BlobBundle::default();
     for chat in chats {
         let bundle = blobs_by_chat.get(&chat.id).unwrap_or(&empty_bundle);
@@ -225,16 +228,25 @@ pub fn render_all(
 pub struct ChatRenderer<'a> {
     profile: &'a RenderProfile,
     source_id: &'a str,
+    blob_step: &'a str,
     progress: &'a Progress,
     on_doc_complete: &'a mut dyn FnMut(RenderedMarkdown) -> Result<()>,
     summary: RenderSummary,
 }
 
 impl<'a> ChatRenderer<'a> {
+    pub fn blob_step(&self) -> &'a str {
+        self.blob_step
+    }
+
     /// `docs_total` is set as the progress bar's total straight away.
+    /// `blob_step` is the step whose blob store holds the chats' files,
+    /// the one whose raw store they were read from
+    /// ([`datalib_etl::blob_cas::step_of_tree`]).
     pub fn new(
         profile: &'a RenderProfile,
         source_id: &'a str,
+        blob_step: &'a str,
         docs_total: usize,
         progress: &'a Progress,
         on_doc_complete: &'a mut dyn FnMut(RenderedMarkdown) -> Result<()>,
@@ -243,6 +255,7 @@ impl<'a> ChatRenderer<'a> {
         Self {
             profile,
             source_id,
+            blob_step,
             progress,
             on_doc_complete,
             summary: RenderSummary {
@@ -264,7 +277,10 @@ impl<'a> ChatRenderer<'a> {
                 &shown,
                 doc,
                 self.source_id,
-                bundle,
+                &Files {
+                    step: self.blob_step,
+                    bundle,
+                },
                 &mut *self.on_doc_complete,
             )?;
             self.summary.docs_rendered += 1;
@@ -376,12 +392,12 @@ fn render_one(
     chat: &NormalizedChat,
     doc: &NormalizedDoc,
     source_id: &str,
-    blobs: &BlobBundle,
+    files: &Files<'_>,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
 ) -> Result<(usize, usize)> {
-    // Point each attachment at its bytes. Mutates a local copy of `doc` —
+    // Point each attachment at its file. Mutates a local copy of `doc` —
     // the same chat may be re-rendered into another render unit later.
-    let mut resolved_doc = link_attachments(doc, blobs);
+    let mut resolved_doc = link_attachments(doc, files);
     the_account_as_me(&mut resolved_doc);
     doc_names_shown(&mut resolved_doc);
     let doc = &resolved_doc;
@@ -404,7 +420,7 @@ fn render_one(
     let reactions_rendered = doc.items.iter().map(|i| i.reactions.len()).sum();
 
     on_doc_complete(RenderedMarkdown {
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: doc.markdown_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
@@ -433,21 +449,33 @@ fn render_one(
     Ok((items_rendered, reactions_rendered))
 }
 
-/// Set each attachment's `href` from the bundle: its address in the
-/// source's blob store.
-fn link_attachments(doc: &NormalizedDoc, blobs: &BlobBundle) -> NormalizedDoc {
+/// Where a document's files are: the step whose blob store holds them,
+/// and what that store holds of this chat's.
+struct Files<'a> {
+    step: &'a str,
+    bundle: &'a BlobBundle,
+}
+
+/// Set each attachment's `href`: its key address where it has a key,
+/// which is the same whether or not the bytes are held, else its bytes'
+/// address from the bundle. A size the provider does not know is the
+/// held bytes'.
+fn link_attachments(doc: &NormalizedDoc, files: &Files<'_>) -> NormalizedDoc {
+    let blobs = files.bundle;
     let mut out = doc.clone();
     report_missing_bytes(&mut out, blobs);
     for item in &mut out.items {
         for att in &mut item.attachments {
-            let Some(ref_id) = att.ref_id.as_deref() else {
-                continue;
-            };
-            if let Some(href) = blobs.href_for(ref_id) {
+            let held = att.ref_id.as_deref().and_then(|r| Some((r, blobs.get(r)?)));
+            if let Some(key) = &att.key {
+                att.href = Some(datalib_blob_store::ref_address(
+                    files.step, key.edge, &key.file,
+                ));
+            } else if let Some(href) = held.and_then(|(ref_id, _)| blobs.href_for(ref_id)) {
                 att.href = Some(href);
-                if att.byte_len.is_none() {
-                    att.byte_len = blobs.get(ref_id).map(|b| b.byte_len as i64);
-                }
+            }
+            if att.byte_len.is_none() {
+                att.byte_len = held.map(|(_, blob)| blob.byte_len as i64);
             }
         }
     }
@@ -733,7 +761,7 @@ fn render_item(
             attached.push_str("*[attachment metadata missing]*\n");
         }
         for att in &item.attachments {
-            render_attachment(&mut attached, att, profile.fetch_on_request);
+            render_attachment(&mut attached, att);
         }
     }
     let body = [without_blank_edges(&said), attached.trim()]
@@ -815,11 +843,7 @@ fn addressed(recipients: &[crate::types::Recipient]) -> Vec<Addressee> {
         .collect()
 }
 
-fn render_attachment(
-    s: &mut String,
-    att: &crate::types::NormalizedAttachment,
-    fetch_on_request: bool,
-) {
+fn render_attachment(s: &mut String, att: &crate::types::NormalizedAttachment) {
     let name = att
         .file_name
         .clone()
@@ -892,8 +916,7 @@ fn render_attachment(
             ));
         }
         None => {
-            let data_ref = att.ref_id.as_deref().filter(|_| fetch_on_request);
-            let missing = missing_file(&name, &format!("{size}, not downloaded"), data_ref);
+            let missing = missing_file(&name, &format!("{size}, not downloaded"));
             s.push_str(&format!("{kind_marker} {missing}\n"));
             if let Some(url) = &att.source_url {
                 s.push_str(&format!("*(source: {})*\n", escape_md_inline(url)));
@@ -1731,6 +1754,7 @@ mod tests {
             &test_profile(),
             &[chat],
             "test",
+            "test/ingest",
             &HashMap::new(),
             &Progress::noop(),
             &mut |doc| {
@@ -1776,6 +1800,7 @@ mod tests {
             &test_profile(),
             &[chat],
             "test",
+            "test/ingest",
             &HashMap::new(),
             &Progress::noop(),
             &mut |doc| {
@@ -1838,6 +1863,7 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: None,
+            key: None,
         }];
         let md = join(&render_markdown(
             &profile,
@@ -1870,6 +1896,7 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: None,
+            key: None,
         }];
         item.recipients = vec![
             crate::types::Recipient {
@@ -2248,7 +2275,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let chat = mk_chat();
         let md = join(&render_markdown(
@@ -2318,12 +2344,14 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: None,
+            key: None,
         }];
         let mut docs = Vec::new();
         render_all(
             &test_profile(),
             &[chat],
             "test",
+            "test/ingest",
             &HashMap::new(),
             &Progress::noop(),
             &mut |doc| {
@@ -2398,6 +2426,7 @@ mod tests {
             byte_len: None,
             source_url: Some(MARKUP.to_string()),
             ref_id: None,
+            key: None,
         }];
         let mut system = chat.render_units[0].items[0].clone();
         system.message_uuid = "77777777-7777-7777-7777-777777777777".to_string();
@@ -2445,7 +2474,7 @@ mod tests {
         let rows = rows_of(&profile, &chat);
         assert!(
             rows.iter()
-                .any(|r| r.content_hash == datalib_schema::grid_rows::content_hash(&typed)),
+                .any(|r| r.body_hash_blake3 == datalib_schema::grid_rows::body_hash_blake3(&typed)),
             "the grid's text is the text as typed"
         );
     }
@@ -2790,6 +2819,7 @@ mod tests {
                 byte_len: Some(384),
                 source_url: Some("https://example/vscapture".to_string()),
                 ref_id: None,
+                key: None,
             }],
             ..chat.render_units[0].items[0].clone()
         };
@@ -2804,7 +2834,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let md = join(&render_markdown(
             &profile,
@@ -2816,11 +2845,11 @@ mod tests {
         assert!(md.contains("https://example/vscapture"));
     }
 
-    /// Where the source fetches one file on request, an attachment it does
-    /// not hold names its file, for the document view to offer; elsewhere
-    /// it names nothing, since asking would fetch nothing.
+    /// An attachment with a key is linked at its key address whether or
+    /// not its bytes are held, so the page does not change when they
+    /// land; its source's own id for the file is percent-encoded there.
     #[test]
-    fn a_missing_attachment_names_its_file_only_where_it_can_be_fetched() {
+    fn an_attachment_with_a_key_is_linked_at_it_held_or_not() {
         let mut chat = mk_chat();
         chat.render_units[0].items[0].kind = ItemKind::Attachment;
         chat.render_units[0].items[0].attachments = vec![NormalizedAttachment {
@@ -2829,33 +2858,39 @@ mod tests {
             mime_type: Some("application/pdf".to_string()),
             byte_len: Some(52 << 20),
             source_url: None,
-            ref_id: Some("F\"07".to_string()),
+            ref_id: Some("F\"07/x".to_string()),
+            key: Some(crate::types::FileKey {
+                edge: "test_attachments",
+                file: "F\"07/x".to_string(),
+            }),
         }];
-        let draw = |fetch_on_request: bool| {
-            let profile = RenderProfile {
-                fetch_on_request,
-                ..test_profile()
-            };
-            join(&render_markdown(
-                &profile,
-                &chat,
+        let draw = |blobs: &BlobBundle| {
+            let doc = link_attachments(
                 &chat.render_units[0],
-                "Test",
-            ))
+                &Files {
+                    step: "enterprise/ingest",
+                    bundle: blobs,
+                },
+            );
+            join(&render_markdown(&test_profile(), &chat, &doc, "Test"))
         };
-        let fetchable = draw(true);
+        let not_held = draw(&BlobBundle::default());
         assert!(
-            fetchable.contains(
-                "📎 <span class=\"file-missing\" data-ref=\"F&quot;07\">warp-core-schematic.pdf — 52.0 MiB, not downloaded</span>"
+            not_held.contains(
+                "📎 [warp-core-schematic.pdf](/data/enterprise/ingest/ref/test_attachments/F%2207%2Fx) — 52.0 MiB"
             ),
-            "{fetchable}"
+            "{not_held}"
         );
-        let elsewhere = draw(false);
-        assert!(
-            elsewhere.contains("<span class=\"file-missing\">warp"),
-            "{elsewhere}"
+        assert!(!not_held.contains("file-missing"), "{not_held}");
+
+        let mut held = BlobBundle::default();
+        held.add_stored_with_bytes(
+            "F\"07/x",
+            "enterprise/ingest",
+            vec![0; 2048],
+            Some("application/pdf".into()),
         );
-        assert!(!elsewhere.contains("data-ref"), "{elsewhere}");
+        assert_eq!(draw(&held), not_held);
     }
 
     /// An attachment whose stored bytes the blob store has lost is a
@@ -2870,10 +2905,17 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: Some("scan-1".to_string()),
+            key: None,
         }];
         let mut blobs = BlobBundle::default();
         blobs.mark_missing("scan-1");
-        let doc = link_attachments(&chat.render_units[0], &blobs);
+        let doc = link_attachments(
+            &chat.render_units[0],
+            &Files {
+                step: "enterprise/ingest",
+                bundle: &blobs,
+            },
+        );
 
         let problems = &doc.items[0].problems;
         assert_eq!(problems.len(), 1, "{problems:?}");
@@ -2946,6 +2988,7 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: Some("schematic".to_string()),
+            key: None,
         }];
         let mut blobs = BlobBundle::default();
         blobs.add_stored_with_bytes(
@@ -2954,7 +2997,13 @@ mod tests {
             vec![0; 2048],
             Some("application/pdf".into()),
         );
-        let doc = link_attachments(&chat.render_units[0], &blobs);
+        let doc = link_attachments(
+            &chat.render_units[0],
+            &Files {
+                step: "enterprise/ingest",
+                bundle: &blobs,
+            },
+        );
 
         assert_eq!(doc.items[0].attachments[0].byte_len, Some(2048));
         assert!(doc.items[0].attachments[0].href.is_some());
@@ -2972,6 +3021,7 @@ mod tests {
             byte_len: None,
             source_url: None,
             ref_id: Some("schematic".to_string()),
+            key: None,
         }];
         let hash = "ab".repeat(32);
         let mut blobs = BlobBundle::default();
@@ -2985,7 +3035,13 @@ mod tests {
             },
             None,
         );
-        let doc = link_attachments(&chat.render_units[0], &blobs);
+        let doc = link_attachments(
+            &chat.render_units[0],
+            &Files {
+                step: "enterprise/ingest",
+                bundle: &blobs,
+            },
+        );
 
         let att = &doc.items[0].attachments[0];
         assert_eq!(
@@ -3008,7 +3064,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.source_url = Some("https://example.com/post/42".to_string());
@@ -3049,7 +3104,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         let mut next = chat.render_units[0].items[0].clone();
@@ -3095,7 +3149,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.render_units[0].items[0].source_url = Some("https://slack.example/p123".to_string());
@@ -3137,7 +3190,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.render_units[0].items[0].kind_label = Some(Kind::new("LLM Response"));
@@ -3160,7 +3212,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         }
     }
 
@@ -3299,7 +3350,6 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
-            fetch_on_request: false,
         };
         let mut chat = mk_chat();
         chat.org_uuid = Some("org-123".to_string());

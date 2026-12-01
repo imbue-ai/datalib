@@ -22,10 +22,9 @@ use datalib_contact_schema::NormalizedContact;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
+use datalib_schema::documents::DDL as DOCUMENTS_DDL;
 use datalib_schema::edges::DDL as EDGES_DDL;
 use datalib_schema::grid_rows::DDL as GRID_ROWS_DDL;
-use datalib_schema::markdowns::DDL as MARKDOWNS_DDL;
-use datalib_schema::measurements::{SourceMeasurementRow, DDL as MEASUREMENTS_DDL};
 use datalib_schema::problems::{
     ProblemRow, Reason, ScopeKind, Severity, Stage, DDL as PROBLEMS_DDL,
 };
@@ -124,13 +123,25 @@ impl KeptSection {
     }
 }
 
+/// A document as the search index takes it: its `documents` row, and the
+/// title and provider its document row shows.
+#[derive(sqlx::FromRow)]
+struct DocumentToIndex {
+    #[sqlx(flatten)]
+    row: datalib_schema::documents::DocumentRow,
+    title: Option<String>,
+    provider: String,
+}
+
 /// What the search index files a document under: its render's hash and
 /// the drawing's version, so a change to either draws it again. `None` for
 /// a document its renderer handed without sections, which has no text kept.
-pub fn index_key(row: &datalib_schema::markdowns::MarkdownRow) -> Option<String> {
-    row.content_hash
+pub fn index_key(
+    row: &datalib_schema::documents::DocumentRow,
+) -> Option<datalib_search_index::IndexKey> {
+    row.text_hash_blake3
         .as_ref()
-        .map(|h| format!("{h}{}", datalib_search_index::text::key_suffix()))
+        .map(datalib_search_index::IndexKey::drawn_now)
 }
 
 /// Replace what the store keeps of `md`'s sections, and how each is
@@ -327,7 +338,7 @@ pub const ENTITY_ITEMS_DDL: &[(&str, &str)] = &[(
 pub(crate) fn store_tables() -> impl Iterator<Item = (&'static str, &'static str)> {
     GRID_ROWS_DDL
         .iter()
-        .chain(MARKDOWNS_DDL.iter())
+        .chain(DOCUMENTS_DDL.iter())
         .chain(EDGES_DDL.iter())
         .chain(datalib_schema::data_nodes::DDL.iter())
         .chain(datalib_schema::filings::DDL.iter())
@@ -340,7 +351,6 @@ pub(crate) fn store_tables() -> impl Iterator<Item = (&'static str, &'static str
         .chain(SOURCE_PHOTOS_DDL.iter())
         .chain(PROBLEMS_DDL.iter())
         .chain(ENTITY_ITEMS_DDL.iter())
-        .chain(MEASUREMENTS_DDL.iter())
         .chain(RENDER_CURSOR_DDL.iter())
         .chain(RENDER_INPUTS_DDL.iter())
         .copied()
@@ -356,7 +366,7 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
         .chain([
             datalib_schema::problems::BY_SCOPE_INDEX_DDL,
             // The render asks it at every checkpoint (`documents_for_render_units`).
-            "CREATE INDEX IF NOT EXISTS markdowns_by_render_unit ON markdowns (render_unit_key)",
+            "CREATE INDEX IF NOT EXISTS documents_by_render_unit ON documents (render_unit_key)",
             datalib_schema::rendered_nodes::BY_RENDER_UNIT_INDEX,
             datalib_schema::data_nodes::BY_OWNER_INDEX,
             // Every render pass asks it once per download problem.
@@ -377,7 +387,7 @@ const GRID_ROW_BY_UPSTREAM: Sql = sql!(
 const DOCUMENTS_FOR_RENDER_UNITS: Sql = sql!(
     "etl.render.store.list_owners_of_render_units",
     "SELECT render_unit_key, markdown_uuid \
-     FROM markdowns INDEXED BY markdowns_by_render_unit \
+     FROM documents INDEXED BY documents_by_render_unit \
      WHERE render_unit_key IN (SELECT value FROM json_each(?1)) \
      UNION ALL \
      SELECT render_unit_key, uuid \
@@ -501,13 +511,112 @@ impl IndexedMarkdownStore {
             datalib_etl::doltlite_raw::StoreKind::Render,
         ))
         .with_context(|| format!("open indexed markdown store {}", path.display()))?;
-        Ok(Self {
+        let store = Self {
             write_lock: WriteLock::new(pool.clone()),
             pool,
             path,
             now: datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_secs(),
             pin: None,
-        })
+        };
+        store.carry_the_markdowns_table()?;
+        store.retire_the_storage_report()?;
+        Ok(store)
+    }
+
+    /// A store an earlier build wrote keeps its documents in `markdowns`,
+    /// which this build calls `documents` and gives fewer columns. The
+    /// first open copies each document's id and source into `documents`
+    /// and drops `markdowns`, in one commit. The new shape re-renders the
+    /// whole source, which writes the rest of each row again, and the
+    /// sweep after it finds the documents the walk no longer produces,
+    /// which it could not if their rows had gone with the old table.
+    fn carry_the_markdowns_table(&self) -> Result<()> {
+        let carried = blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            let held: bool = sql!(
+                "etl.render.store.has_markdowns_table",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+                 WHERE type = 'table' AND name = 'markdowns')"
+            )
+            .query_scalar()
+            .fetch_one(&mut **guard.conn())
+            .await
+            .context("look for an earlier build's markdowns table")?;
+            if !held {
+                return anyhow::Ok(false);
+            }
+            for statement in [
+                sql!(
+                    "etl.render.store.carry_markdowns_into_documents",
+                    "INSERT OR IGNORE INTO documents (markdown_uuid, source_id) \
+                     SELECT markdown_uuid, source_id FROM markdowns"
+                ),
+                sql!("etl.render.store.drop_markdowns", "DROP TABLE markdowns"),
+            ] {
+                statement
+                    .query()
+                    .execute(&mut **guard.conn())
+                    .await
+                    .context("carry an earlier build's markdowns into documents")?;
+            }
+            anyhow::Ok(true)
+        })?;
+        if carried {
+            self.commit("carry markdowns into documents")?;
+        }
+        Ok(())
+    }
+
+    /// A store an earlier build wrote holds a storage report: its
+    /// `source_measurements` table, and the "Source Size" document that
+    /// showed it. This build writes neither, so the first open removes
+    /// both, in one commit; the index drops the report's rows as it
+    /// reads that commit. A source that renders nothing walks no
+    /// documents, so no sweep would ever reach its report.
+    fn retire_the_storage_report(&self) -> Result<()> {
+        let reports: Option<Vec<String>> = blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            let held: bool = sql!(
+                "etl.render.store.has_source_measurements",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+                 WHERE type = 'table' AND name = 'source_measurements')"
+            )
+            .query_scalar()
+            .fetch_one(&mut **guard.conn())
+            .await
+            .context("look for an earlier build's storage report")?;
+            if !held {
+                return anyhow::Ok(None);
+            }
+            let reports: Vec<String> = sql!(
+                "etl.render.store.list_storage_reports",
+                "SELECT markdown_uuid FROM grid_rows \
+                 WHERE is_document = 1 AND kind = 'Source Size'"
+            )
+            .query_scalar()
+            .fetch_all(&mut **guard.conn())
+            .await
+            .context("list an earlier build's storage reports")?;
+            anyhow::Ok(Some(reports))
+        })?;
+        let Some(reports) = reports else {
+            return Ok(());
+        };
+        self.remove_documents(&reports)?;
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            sql!(
+                "etl.render.store.drop_source_measurements",
+                "DROP TABLE source_measurements"
+            )
+            .query()
+            .execute(&mut **guard.conn())
+            .await
+            .context("drop an earlier build's source_measurements")?;
+            anyhow::Ok(())
+        })?;
+        self.commit("retire the storage report")?;
+        Ok(())
     }
 
     /// Open somebody else's render store to read it.
@@ -576,12 +685,6 @@ impl IndexedMarkdownStore {
 
     /// The renderer versions the provider's own documents carry.
     ///
-    /// The storage report is excluded: datalib renders it, not any of
-    /// the source's processors, so measuring its version against what
-    /// they declare would fail every source — and counting it as
-    /// "declared" would blunt the check for the documents it exists to
-    /// guard.
-    ///
     /// So is a document a run kept although it could not render it
     /// again (its problem says so): it carries the version that last
     /// rendered it, and counting that would fail every run, or walk the
@@ -590,15 +693,14 @@ impl IndexedMarkdownStore {
         blocking(async {
             let rows = sql!(
                 "etl.render.store.list_renderer_versions",
-                "SELECT DISTINCT renderer_version FROM markdowns \
-                 WHERE renderer_version IS NOT NULL AND kind <> ? \
+                "SELECT DISTINCT renderer_version FROM documents \
+                 WHERE renderer_version IS NOT NULL \
                    AND markdown_uuid NOT IN ( \
                        SELECT scope_key FROM problems \
                         WHERE scope_kind = ? AND stage = ? AND reason IN (?, ?)) \
                  UNION SELECT renderer_version FROM rendered_nodes"
             )
             .query()
-            .bind(datalib_schema::measurements::SOURCE_SIZE.label())
             .bind(ScopeKind::Markdown.as_str())
             .bind(Stage::Render.as_str())
             .bind(Reason::RenderFailed.as_str())
@@ -1046,37 +1148,13 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// The newest `items` sample per subject in `source_measurements`:
-    /// what the storage report compares its counts against to decide
-    /// whether anything moved.
-    pub fn latest_items(&self) -> Result<HashMap<String, Option<i64>>> {
-        blocking(async {
-            let mut guard = self.write_lock.acquire().await?;
-            let rows = sql!(
-                "etl.render.store.read_latest_item_counts",
-                "SELECT subject, items FROM source_measurements m \
-                  WHERE measured_at_utc = (SELECT MAX(measured_at_utc) FROM source_measurements \
-                                            WHERE subject = m.subject)"
-            )
-            .query()
-            .fetch_all(&mut **guard.conn())
-            .await
-            .context("read latest measurements")?;
-            let mut out = HashMap::with_capacity(rows.len());
-            for r in rows {
-                out.insert(r.try_get::<String, _>(0)?, r.try_get::<Option<i64>, _>(1)?);
-            }
-            Ok(out)
-        })
-    }
-
     /// The renderer version a stored document carries, if it is there.
     pub fn document_version(&self, markdown_uuid: &str) -> Result<Option<u32>> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
             let v: Option<Option<String>> = sql!(
                 "etl.render.store.read_document_version",
-                "SELECT renderer_version FROM markdowns WHERE markdown_uuid = ?"
+                "SELECT renderer_version FROM documents WHERE markdown_uuid = ?"
             )
             .query_scalar()
             .bind(markdown_uuid)
@@ -1133,25 +1211,21 @@ impl IndexedMarkdownStore {
     }
 
     /// How many documents this store holds and how many items they
-    /// count between them, `except` one — the storage report, which
-    /// datalib writes about the source rather than out of it, and which
-    /// would otherwise make a source that renders nothing read as
-    /// holding one thing.
+    /// count between them.
     ///
     /// Whole store, not this run: the number is what the source has,
     /// and an incremental render touches a handful of documents out of
     /// a hundred thousand.
-    pub fn holdings(&self, except: Option<&str>) -> Result<Holdings> {
+    pub fn holdings(&self) -> Result<Holdings> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
             let (documents, items): (i64, i64) = sql!(
                 "etl.render.store.count_documents_and_items",
-                "SELECT COUNT(*), COALESCE(SUM(item_count), 0) FROM markdowns \
-                 WHERE ? IS NULL OR markdown_uuid <> ?"
+                "SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) \
+                 FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_markdown \
+                   ON g.markdown_uuid = d.markdown_uuid AND g.is_document = 1"
             )
             .query_as()
-            .bind(except)
-            .bind(except)
             .fetch_one(&mut **guard.conn())
             .await
             .context("count the store's documents and items")?;
@@ -1159,39 +1233,40 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// Every `markdowns` row, ordered by id: what the search index reads to
+    /// Every `documents` row, ordered by id: what the search index reads to
     /// learn which documents it still has to index and where their
     /// sections lie.
-    pub fn markdown_rows(&self) -> Result<Vec<datalib_schema::markdowns::MarkdownRow>> {
+    pub fn document_rows(&self) -> Result<Vec<datalib_schema::documents::DocumentRow>> {
         blocking(async {
             sql!(
-                "etl.render.store.list_markdowns_rows",
-                "SELECT * FROM markdowns ORDER BY markdown_uuid"
+                "etl.render.store.list_documents_rows",
+                "SELECT * FROM documents ORDER BY markdown_uuid"
             )
             .query_as()
             .fetch_all(&self.pool)
             .await
-            .context("read markdowns")
+            .context("read documents")
         })
     }
 
-    /// The `markdowns` rows of these documents, ordered by id.
-    pub fn markdown_rows_in(
-        &self,
-        markdown_uuids: &[String],
-    ) -> Result<Vec<datalib_schema::markdowns::MarkdownRow>> {
+    /// These documents' `documents` rows, ordered by id, each with the
+    /// title and provider of its document row.
+    fn documents_to_index(&self, markdown_uuids: &[String]) -> Result<Vec<DocumentToIndex>> {
         blocking(async {
             sql!(
-                "etl.render.store.list_markdowns_rows_in",
-                "SELECT * FROM markdowns \
-                 WHERE markdown_uuid IN (SELECT value FROM json_each(?)) \
-                 ORDER BY markdown_uuid"
+                "etl.render.store.list_documents_to_index",
+                "SELECT d.*, g.conversation_name AS title, g.provider \
+                 FROM json_each(?) \
+                 CROSS JOIN documents d ON d.markdown_uuid = json_each.value \
+                 JOIN grid_rows g INDEXED BY grid_rows_by_markdown \
+                   ON g.markdown_uuid = d.markdown_uuid AND g.is_document = 1 \
+                 ORDER BY d.markdown_uuid"
             )
             .query_as()
             .bind(serde_json::to_string(markdown_uuids)?)
             .fetch_all(&self.pool)
             .await
-            .context("read markdowns")
+            .context("read documents")
         })
     }
 
@@ -1338,7 +1413,7 @@ impl IndexedMarkdownStore {
     /// Every document the store can spell, by id, as its markdown.
     pub fn document_texts(&self) -> Result<std::collections::BTreeMap<String, String>> {
         let mut texts = std::collections::BTreeMap::new();
-        for row in self.markdown_rows()? {
+        for row in self.document_rows()? {
             if let Some(text) = self.document_text(&row.markdown_uuid)? {
                 texts.insert(row.markdown_uuid, text);
             }
@@ -1356,31 +1431,37 @@ impl IndexedMarkdownStore {
         source_id: &str,
         markdown_uuids: &[String],
     ) -> Result<Vec<datalib_search_index::IndexDoc>> {
-        let rows = self.markdown_rows_in(markdown_uuids)?;
+        let rows = self.documents_to_index(markdown_uuids)?;
         let mut kept: HashMap<String, Vec<KeptSection>> = HashMap::new();
         for k in self.kept_sections(markdown_uuids)? {
             kept.entry(k.markdown_uuid.clone()).or_default().push(k);
         }
         Ok(rows
             .into_iter()
-            .filter_map(|row| {
-                let content_hash = index_key(&row)?;
-                let pieces: Vec<_> = kept
-                    .remove(&row.markdown_uuid)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(KeptSection::piece)
-                    .collect();
-                let facts = index_facts(&row);
-                Some(datalib_search_index::IndexDoc {
-                    source_id: source_id.to_string(),
-                    markdown_uuid: row.markdown_uuid,
-                    content_hash,
-                    title: row.title.unwrap_or_default(),
-                    head: datalib_search_index::text::head(&pieces, &facts),
-                    sections: datalib_search_index::text::draw(&pieces, &facts),
-                })
-            })
+            .filter_map(
+                |DocumentToIndex {
+                     row,
+                     title,
+                     provider,
+                 }| {
+                    let key = index_key(&row)?;
+                    let pieces: Vec<_> = kept
+                        .remove(&row.markdown_uuid)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(KeptSection::piece)
+                        .collect();
+                    let facts = index_facts(&row, &provider);
+                    Some(datalib_search_index::IndexDoc {
+                        source_id: source_id.to_string(),
+                        markdown_uuid: row.markdown_uuid,
+                        key,
+                        title: title.unwrap_or_default(),
+                        head: datalib_search_index::text::head(&pieces, &facts),
+                        sections: datalib_search_index::text::draw(&pieces, &facts),
+                    })
+                },
+            )
             .collect())
     }
 
@@ -1393,7 +1474,7 @@ impl IndexedMarkdownStore {
             let mut guard = self.write_lock.acquire().await?;
             sql!(
                 "etl.render.store.list_owners",
-                "SELECT markdown_uuid FROM markdowns UNION ALL SELECT uuid FROM rendered_nodes"
+                "SELECT markdown_uuid FROM documents UNION ALL SELECT uuid FROM rendered_nodes"
             )
             .query_scalar()
             .fetch_all(&mut **guard.conn())
@@ -1407,7 +1488,7 @@ impl IndexedMarkdownStore {
         blocking(async {
             sql!(
                 "etl.render.store.list_owners_in",
-                "SELECT markdown_uuid FROM markdowns \
+                "SELECT markdown_uuid FROM documents \
                   WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
                  UNION ALL \
                  SELECT uuid FROM rendered_nodes \
@@ -1481,7 +1562,7 @@ impl IndexedMarkdownStore {
             let mut guard = self.write_lock.acquire().await?;
             let rows = sql!(
                 "etl.render.store.list_document_uuids",
-                "SELECT markdown_uuid FROM markdowns"
+                "SELECT markdown_uuid FROM documents"
             )
             .query()
             .fetch_all(&mut **guard.conn())
@@ -1497,7 +1578,10 @@ impl IndexedMarkdownStore {
 /// A document's front matter as the search index draws its facts line
 /// from it. A `front` this build cannot read is no facts, as from a store
 /// an older build wrote.
-fn index_facts(row: &datalib_schema::markdowns::MarkdownRow) -> datalib_search_index::text::Facts {
+fn index_facts(
+    row: &datalib_schema::documents::DocumentRow,
+    provider: &str,
+) -> datalib_search_index::text::Facts {
     use crate::front_matter::{Front, FrontValue};
     let front = row
         .front
@@ -1505,8 +1589,8 @@ fn index_facts(row: &datalib_schema::markdowns::MarkdownRow) -> datalib_search_i
         .and_then(Front::from_json)
         .unwrap_or_default();
     datalib_search_index::text::Facts {
-        source_name: datalib_schema::providers::Provider::parse(&row.provider)
-            .map_or_else(|| row.provider.clone(), |p| p.label().to_string()),
+        source_name: datalib_schema::providers::Provider::parse(provider)
+            .map_or_else(|| provider.to_string(), |p| p.label().to_string()),
         front: front
             .facts()
             .iter()
@@ -1645,54 +1729,6 @@ impl IndexedMarkdownStore {
             }
         }
         Ok(())
-    }
-
-    /// Append one run's measurements to the source's series.
-    ///
-    /// Append, not upsert: this table is the history behind the
-    /// sparkline, and the current value already lives in `grid_rows`.
-    ///
-    /// `INSERT OR REPLACE`, because the key is `(subject, measured_at_utc)`
-    /// and a run stamps one pinned instant across every row it writes —
-    /// so a re-run under the same `--now` should restate the series
-    /// rather than fail the whole render on a duplicate carrying the
-    /// same numbers.
-    ///
-    /// Hand-written rather than through `bulk::insert_sql`: the
-    /// `PortableTable` derive emits no write path for a composite
-    /// primary key, since `BulkUpsertable` assumes one `id` column.
-    pub fn put_measurements(&self, samples: &[SourceMeasurementRow]) -> Result<()> {
-        if samples.is_empty() {
-            return Ok(());
-        }
-        blocking(async {
-            let mut guard = self.write_lock.acquire().await?;
-            let conn = guard.conn();
-            for sample in samples {
-                sql!(
-                    "etl.render.store.upsert_measurement",
-                    "INSERT OR REPLACE INTO source_measurements \
-                     (subject, kind, measured_at_utc, tz_offset, bytes, items) \
-                     VALUES (?, ?, ?, ?, ?, ?)"
-                )
-                .query()
-                .bind(&sample.subject)
-                .bind(&sample.kind)
-                .bind(&sample.measured_at_utc)
-                .bind(&sample.tz_offset)
-                .bind(sample.bytes)
-                .bind(sample.items)
-                .execute(&mut **conn)
-                .await
-                .with_context(|| {
-                    format!(
-                        "insert measurement {} at {}",
-                        sample.subject, sample.measured_at_utc
-                    )
-                })?;
-            }
-            Ok(())
-        })
     }
 
     /// Make [`ENTITY_ITEMS_DDL`]'s table hold `items` and nothing else.
@@ -1914,7 +1950,7 @@ impl IndexedMarkdownStore {
                 render_unit_query: "
                     SELECT DISTINCT markdown_uuid FROM (
                         SELECT coalesce(to_markdown_uuid, from_markdown_uuid) AS markdown_uuid
-                          FROM dolt_diff_markdowns
+                          FROM dolt_diff_documents
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
                         SELECT coalesce(to_markdown_uuid, from_markdown_uuid) AS markdown_uuid
@@ -1968,25 +2004,25 @@ impl IndexedMarkdownStore {
         blocking(async {
             // Only the documents asked for: an unchanged source asks for
             // none, and must not cost a read of all of them.
-            let mds: Vec<datalib_schema::markdowns::MarkdownRow> = match only {
+            let mds: Vec<datalib_schema::documents::DocumentRow> = match only {
                 Some(keep) if keep.is_empty() => return Ok(Vec::new()),
                 Some(keep) => sql!(
-                    "etl.render.store.read_back_markdowns_in_set",
-                    "SELECT * FROM markdowns \
+                    "etl.render.store.read_back_documents_in_set",
+                    "SELECT * FROM documents \
                       WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
                       ORDER BY markdown_uuid"
                 )
                 .query_as()
                 .bind(serde_json::to_string(keep)?),
                 None => sql!(
-                    "etl.render.store.read_back_all_markdowns",
-                    "SELECT * FROM markdowns ORDER BY markdown_uuid"
+                    "etl.render.store.read_back_all_documents",
+                    "SELECT * FROM documents ORDER BY markdown_uuid"
                 )
                 .query_as(),
             }
             .fetch_all(&self.pool)
             .await
-            .context("read markdowns")?;
+            .context("read documents")?;
             if mds.is_empty() {
                 return Ok(Vec::new());
             }
@@ -2098,7 +2134,7 @@ impl IndexedMarkdownStore {
                     render_version,
                     rows,
                     sections: Vec::new(),
-                    content_hash: md.content_hash.clone(),
+                    text_hash_blake3: md.text_hash_blake3.clone(),
                     front: md
                         .front
                         .as_deref()
@@ -2217,7 +2253,7 @@ mod tests {
     /// Every per-document lookup `put_document` and `remove_documents`
     /// make, and the lookup of a render unit's documents at each checkpoint,
     /// goes through an index: without them a full render is quadratic in
-    /// the store's size. The render unit lookup scanned `markdowns` at every
+    /// the store's size. The render unit lookup scanned `documents` at every
     /// checkpoint of a 135k-document render.
     #[test]
     fn replacing_a_document_finds_its_old_rows_by_index() {
@@ -2237,6 +2273,7 @@ mod tests {
         ];
         statements.extend_from_slice(crate::grid_index::DELETE_DOCUMENTS);
         statements.extend_from_slice(crate::grid_index::Store::Render.delete_contacts());
+        statements.extend_from_slice(crate::grid_index::Store::Render.delete_node_owners());
         blocking(crate::grid_index::assert_searched_by_index(
             &st.pool,
             &statements,
@@ -2398,7 +2435,7 @@ mod tests {
 
     fn doc_with(markdown_uuid: &str, _label: &str, problems: Vec<ProblemRow>) -> RenderedMarkdown {
         RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: markdown_uuid.to_string(),
             source_id: "src".into(),
             upstream_cursor: None,
@@ -2893,7 +2930,15 @@ mod tests {
                 (1, Some("a"), false, None, Some("2026-01-01T00:00:00+00:00")),
             ]
         );
-        assert_eq!(rd.markdown_rows_in(&["b".to_string()]).unwrap().len(), 1);
+        let to_index = rd.documents_to_index(&["b".to_string()]).unwrap();
+        assert_eq!(
+            to_index
+                .iter()
+                .map(|d| (d.row.markdown_uuid.as_str(), d.provider.as_str()))
+                .collect::<Vec<_>>(),
+            [("b", Provider::Test.as_str())],
+            "each document with its document row's provider"
+        );
         rd.close();
     }
 
@@ -3008,7 +3053,7 @@ mod tests {
 
         // Neither half-written document reached the store.
         let n: i64 = blocking(async {
-            test_sql!("SELECT COUNT(*) FROM markdowns")
+            test_sql!("SELECT COUNT(*) FROM documents")
                 .query_scalar()
                 .fetch_one(&st.pool)
                 .await
@@ -3016,207 +3061,6 @@ mod tests {
         .unwrap();
         assert_eq!(n, 0);
         st.close();
-    }
-
-    /// The document row's stamps are what `markdowns` carries — copied,
-    /// not recomputed from the inner rows, so a PR's `updated_at` wins
-    /// over its last comment.
-    #[test]
-    fn markdowns_takes_its_stamps_from_the_document_row() {
-        let td = tempfile::tempdir().unwrap();
-        let st = store(td.path());
-        let mut d = doc("d-stamped", "fp");
-        d.rows[0].created_at = Some("2026-01-01T00:00:00+00:00".into());
-        d.rows[0].modified_at = Some("2026-03-01T00:00:00+00:00".into());
-        let mut inner = row("d-stamped-m1", "d-stamped");
-        inner.is_document = false;
-        inner.created_at = Some("2026-02-01T00:00:00+00:00".into());
-        d.rows.push(inner);
-        st.put_document(&d).unwrap();
-        let (created, modified): (Option<String>, Option<String>) = blocking(async {
-            test_sql!(
-                "SELECT created_at, modified_at FROM markdowns WHERE markdown_uuid = 'd-stamped'"
-            )
-            .query_as()
-            .fetch_one(&st.pool)
-            .await
-        })
-        .unwrap();
-        assert_eq!(created.as_deref(), Some("2026-01-01T00:00:00+00:00"));
-        assert_eq!(modified.as_deref(), Some("2026-03-01T00:00:00+00:00"));
-        st.close();
-    }
-
-    /// The storage report is rendered by datalib, not by any of the
-    /// source's processors, so its version must stay out of
-    /// `render_versions` — the set the render step checks against what
-    /// those processors declare.
-    ///
-    /// Getting this wrong is not subtle and not local: every source in
-    /// the pipeline failed its render with "carry render_version [1],
-    /// which none of its processors declare", and a download-only
-    /// source (whose only document *is* the report) failed with
-    /// "none of its processors implement render_version".
-    #[test]
-    fn the_storage_report_is_not_counted_as_a_provider_render_version() {
-        let td = tempfile::tempdir().unwrap();
-        let st = store(td.path());
-
-        let mut report = doc("storage-doc", "fp-1");
-        report.render_version = 1;
-        report.rows = vec![GridRow::builder()
-            .uuid("storage-doc")
-            .provider(datalib_schema::providers::Provider::Datalib)
-            .kind(datalib_schema::kinds::Kind::new("Source Size"))
-            .source_label("Storage")
-            .conversation_uuid("storage-doc")
-            .entire_chat("/chat/storage-doc")
-            .body("src/raw — 1.0 KiB")
-            .markdown_uuid(Some("storage-doc".to_string()))
-            .byte_size(Some(1024))
-            .item_count(Some(1))
-            .is_document(true)
-            .build()
-            .expect("row")];
-        st.put_document(&report).expect("store report");
-
-        assert!(
-            st.render_versions().expect("versions").is_empty(),
-            "a source whose only document is the storage report must \
-             report no provider render versions at all"
-        );
-
-        // A real provider document alongside it is still counted.
-        st.put_document(&doc("real-doc", "fp-2"))
-            .expect("store provider doc");
-        assert_eq!(
-            st.render_versions().expect("versions"),
-            BTreeSet::from([7]),
-            "the provider's version is reported; the report's is not"
-        );
-    }
-
-    fn sample(
-        subject: &str,
-        at: &str,
-        bytes: Option<i64>,
-        items: Option<i64>,
-    ) -> SourceMeasurementRow {
-        SourceMeasurementRow {
-            subject: subject.into(),
-            kind: "tree".into(),
-            measured_at_utc: at.into(),
-            tz_offset: None,
-            bytes,
-            items,
-        }
-    }
-
-    /// The whole point of the second table: a later run adds to the
-    /// series rather than replacing it. If this ever upserts on
-    /// `subject` alone there is no history left to draw, and nothing
-    /// downstream would report an error — the newest number would still
-    /// be right.
-    #[test]
-    fn a_second_run_appends_to_the_series_instead_of_replacing_it() {
-        let td = tempfile::tempdir().unwrap();
-        let st = store(td.path());
-
-        st.put_measurements(&[
-            sample("src/raw", "2026-09-01T10:00:00-07:00", Some(100), Some(1)),
-            sample(
-                "src/raw/a.doltlite_db",
-                "2026-09-01T10:00:00-07:00",
-                Some(90),
-                None,
-            ),
-        ])
-        .expect("first run");
-        st.put_measurements(&[sample(
-            "src/raw",
-            "2026-09-02T10:00:00-07:00",
-            Some(250),
-            Some(2),
-        )])
-        .expect("second run");
-
-        let series: Vec<(String, Option<i64>)> = blocking(async {
-            test_sql!(
-                "SELECT measured_at_utc, bytes FROM source_measurements \
-                 WHERE subject = 'src/raw' ORDER BY measured_at_utc"
-            )
-            .query()
-            .fetch_all(&st.pool)
-            .await
-            .expect("read the series")
-            .into_iter()
-            .map(|r| {
-                (
-                    r.try_get::<String, _>(0).unwrap(),
-                    r.try_get::<Option<i64>, _>(1).unwrap(),
-                )
-            })
-            .collect()
-        });
-        assert_eq!(
-            series,
-            vec![
-                ("2026-09-01T10:00:00-07:00".to_string(), Some(100)),
-                ("2026-09-02T10:00:00-07:00".to_string(), Some(250)),
-            ],
-            "both runs must survive"
-        );
-    }
-
-    /// A NULL byte count is a real value — every table row carries one,
-    /// because a content-addressed store has no per-table byte layout.
-    /// It must round-trip as NULL rather than as 0.
-    #[test]
-    fn an_absent_byte_count_round_trips_as_null() {
-        let td = tempfile::tempdir().unwrap();
-        let st = store(td.path());
-        st.put_measurements(&[sample(
-            "src/raw#t",
-            "2026-09-01T10:00:00-07:00",
-            None,
-            Some(5),
-        )])
-        .expect("write");
-
-        let (bytes, items): (Option<i64>, Option<i64>) = blocking(async {
-            let r = test_sql!("SELECT bytes, items FROM source_measurements")
-                .query()
-                .fetch_one(&st.pool)
-                .await
-                .expect("read back");
-            (r.try_get(0).unwrap(), r.try_get(1).unwrap())
-        });
-        assert_eq!(bytes, None);
-        assert_eq!(items, Some(5));
-    }
-
-    /// A re-run under the same pinned `--now` restates the series
-    /// rather than failing the whole render on a duplicate key.
-    #[test]
-    fn re_measuring_at_the_same_instant_restates_rather_than_fails() {
-        let td = tempfile::tempdir().unwrap();
-        let st = store(td.path());
-        let at = "2026-09-01T10:00:00-07:00";
-        st.put_measurements(&[sample("src/raw", at, Some(100), Some(1))])
-            .expect("first");
-        st.put_measurements(&[sample("src/raw", at, Some(140), Some(2))])
-            .expect("same instant again must not fail");
-
-        let (n, bytes): (i64, Option<i64>) = blocking(async {
-            let r = test_sql!("SELECT COUNT(*), MAX(bytes) FROM source_measurements")
-                .query()
-                .fetch_one(&st.pool)
-                .await
-                .expect("read back");
-            (r.try_get(0).unwrap(), r.try_get(1).unwrap())
-        });
-        assert_eq!(n, 1, "one instant is one sample");
-        assert_eq!(bytes, Some(140), "the later write wins");
     }
 
     fn problem(uuid: &str, scope: &str) -> ProblemRow {
@@ -3243,7 +3087,7 @@ mod tests {
         s.put_document(&doc("md-1", "fp-1")).unwrap();
         s.put_document(&doc("md-1", "fp-1")).unwrap();
         let n: i64 = blocking(async {
-            test_sql!("SELECT COUNT(*) FROM markdowns")
+            test_sql!("SELECT COUNT(*) FROM documents")
                 .query_scalar()
                 .fetch_one(&s.pool)
                 .await
@@ -3253,30 +3097,110 @@ mod tests {
         assert_eq!(s.render_versions().unwrap(), [7].into_iter().collect());
     }
 
-    /// The count is of what the source has, so the storage report —
-    /// datalib's own document about the source — is left out of it. A
-    /// source that renders nothing holds only that report, and the
-    /// column has to read zero there rather than one.
+    /// A store an earlier build wrote keeps its documents but loses its
+    /// storage report: the "Source Size" document and the
+    /// `source_measurements` table go at the first open, and a second
+    /// open finds nothing to do.
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_storage_report_is_not_one_of_the_source_s_documents() {
+    async fn an_earlier_builds_storage_report_is_removed_at_open() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
+        {
+            let s = store(root);
+            s.put_document(&doc("md-1", "fp-1")).unwrap();
+            let mut report = doc("report", "fp-r");
+            for row in &mut report.rows {
+                row.kind = "Source Size".to_string();
+            }
+            s.put_document(&report).unwrap();
+            blocking(async {
+                test_sql!(
+                    "CREATE TABLE source_measurements (subject TEXT, measured_at_utc TEXT, \
+                     PRIMARY KEY (subject, measured_at_utc))"
+                )
+                .query()
+                .execute(&s.pool)
+                .await
+            })
+            .unwrap();
+            s.commit("an earlier build").unwrap();
+            s.close();
+        }
         let s = store(root);
-        s.put_document(&doc("storage", "fp-s")).unwrap();
-        let none = Holdings::default();
-        assert_eq!(s.holdings(Some("storage")).unwrap(), none);
-        let one = Holdings {
-            documents: 1,
-            items: 3,
-        };
-        assert_eq!(s.holdings(None).unwrap(), one, "without one to skip");
-        s.put_document(&doc("md-1", "fp-1")).unwrap();
-        s.put_document(&doc("md-2", "fp-2")).unwrap();
-        let two = Holdings {
-            documents: 2,
-            items: 6,
-        };
-        assert_eq!(s.holdings(Some("storage")).unwrap(), two);
+        assert_eq!(
+            s.holdings().unwrap(),
+            Holdings {
+                documents: 1,
+                items: 3
+            },
+            "the report went and the document stayed"
+        );
+        let left: bool = blocking(async {
+            test_sql!(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'source_measurements')"
+            )
+            .query_scalar()
+            .fetch_one(&s.pool)
+            .await
+        })
+        .unwrap();
+        assert!(!left, "source_measurements is dropped");
+        s.close();
+        let s = store(root);
+        assert_eq!(s.holdings().unwrap().documents, 1);
+        s.close();
+    }
+
+    /// A store an earlier build wrote keeps its documents in `markdowns`.
+    /// Were they dropped with that table, the sweep after the re-render
+    /// could not find the documents upstream no longer has, and their rows
+    /// would stay in the grid for good.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_earlier_builds_markdowns_rows_are_carried_into_documents() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        {
+            let s = store(root);
+            s.put_document(&doc("md-1", "fp-1")).unwrap();
+            s.put_document(&doc("md-2", "fp-2")).unwrap();
+            blocking(async {
+                for statement in [
+                    test_sql!(
+                        "CREATE TABLE markdowns (markdown_uuid VARCHAR(96) NOT NULL, \
+                         source_id VARCHAR(64) NOT NULL, provider VARCHAR(32) NOT NULL, \
+                         kind VARCHAR(32) NOT NULL, title TEXT, PRIMARY KEY (markdown_uuid))"
+                    ),
+                    test_sql!(
+                        "INSERT INTO markdowns \
+                         SELECT markdown_uuid, source_id, 'test', 'Chat', 'a title' FROM documents"
+                    ),
+                    test_sql!("DELETE FROM documents"),
+                ] {
+                    statement.query().execute(&s.pool).await?;
+                }
+                anyhow::Ok(())
+            })
+            .unwrap();
+            s.commit("an earlier build").unwrap();
+            assert!(
+                s.all_owners().unwrap().is_empty(),
+                "the documents are in markdowns"
+            );
+            s.close();
+        }
+        let s = store(root);
+        let mut owners = s.all_owners().unwrap();
+        owners.sort();
+        assert_eq!(owners, ["md-1", "md-2"]);
+        let left: bool = blocking(async {
+            test_sql!("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'markdowns')")
+                .query_scalar()
+                .fetch_one(&s.pool)
+                .await
+        })
+        .unwrap();
+        assert!(!left, "markdowns is dropped");
+        s.close();
     }
 
     /// A document that does not say how many things it holds would
@@ -3291,7 +3215,7 @@ mod tests {
         uncounted.rows[0].item_count = None;
         let err = s.put_document(&uncounted).unwrap_err();
         assert!(format!("{err:#}").contains("has no item_count"), "{err:#}");
-        assert_eq!(s.holdings(None).unwrap(), Holdings::default());
+        assert_eq!(s.holdings().unwrap(), Holdings::default());
     }
 
     /// Re-rendering replaces a document's rows rather than accumulating
@@ -3410,11 +3334,11 @@ mod tests {
     }
 
     /// A document that comes back with no rows — every one rejected by
-    /// validation — is not a document: its `markdowns` row goes, so a
+    /// validation — is not a document: its `documents` row goes, so a
     /// render unit sweep never finds it under the render unit it used to be in.
     /// The problems saying why stay. Found by the contract harness on a
     /// gitlab merge request re-keyed under another render unit whose rows all
-    /// failed `created_at`: `markdowns` kept the old render unit.
+    /// failed `created_at`: `documents` kept the old render unit.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_document_re_rendered_with_no_rows_is_gone_render_unit_and_all() {
         let td = tempfile::tempdir().unwrap();
@@ -3437,7 +3361,7 @@ mod tests {
             s.documents_for_render_units(&["mr!17", "mr!17~new"])
                 .unwrap()
                 .is_empty(),
-            "no markdowns row under either render unit"
+            "no documents row under either render unit"
         );
         assert!(s.all_document_uuids().unwrap().is_empty());
         assert_eq!(

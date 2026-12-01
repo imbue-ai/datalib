@@ -496,7 +496,7 @@ mod tests {
             .build()
             .unwrap();
         RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: uuid.to_string(),
             source_id: "enterprise".into(),
             upstream_cursor: None,

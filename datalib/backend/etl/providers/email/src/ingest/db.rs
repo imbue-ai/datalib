@@ -31,32 +31,43 @@ impl RawDb {
     // ── state tokens ────────────────────────────────────────────────
 
     pub async fn load_state(&self, account_id: &str, type_name: &str) -> Result<Option<String>> {
-        self.load_scope(&state_scope(account_id, type_name)).await
+        self.load_token(&state_scope(account_id, type_name)).await
     }
 
     pub async fn save_state(&self, account_id: &str, type_name: &str, token: &str) -> Result<()> {
-        self.save_scope(&state_scope(account_id, type_name), token)
+        self.save_token(&state_scope(account_id, type_name), token)
             .await
     }
 
-    /// Read a cursor under a caller-supplied scope key.
-    pub async fn load_scope(&self, scope: &str) -> Result<Option<String>> {
-        let row = sql!(
-            "email.read_scope_token",
-            "SELECT last_seen_at_utc FROM sync_scope_state WHERE scope = ?"
+    /// Upstream's token under a caller-supplied scope key.
+    pub async fn load_token(&self, scope: &str) -> Result<Option<String>> {
+        dr::scope_token(self.pool(), scope).await
+    }
+
+    pub async fn save_token(&self, scope: &str, token: &str) -> Result<()> {
+        dr::upsert_scope_token(self.pool(), scope, token).await
+    }
+
+    /// A time kept under `scope`, in UTC.
+    pub async fn load_stamp(&self, scope: &str) -> Result<Option<String>> {
+        sql!(
+            "email.read_scope_stamp",
+            "SELECT last_seen_at_utc FROM sync_scope_state \
+             WHERE scope = ? AND last_seen_at_utc IS NOT NULL"
         )
-        .query()
+        .query_scalar()
         .bind(scope)
         .fetch_optional(self.pool())
         .await
-        .context("select state token")?;
-        row.map(|r| r.try_get::<String, _>("last_seen_at_utc"))
-            .transpose()
-            .context("sync_scope_state last_seen_at_utc")
+        .with_context(|| format!("read the time kept under {scope}"))
     }
 
-    pub async fn save_scope(&self, scope: &str, token: &str) -> Result<()> {
-        dr::upsert_scope_state(self.pool(), scope, token).await
+    pub async fn save_stamp(
+        &self,
+        scope: &str,
+        at: &datalib_time::IsoOffsetTimestamp,
+    ) -> Result<()> {
+        dr::upsert_scope_stamp(self.pool(), scope, at).await
     }
 
     // ── loads (consumed by render) ───────────────────────────────

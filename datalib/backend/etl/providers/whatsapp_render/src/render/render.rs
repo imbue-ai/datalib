@@ -53,7 +53,6 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: false,
     }
 }
 
@@ -130,9 +129,11 @@ pub fn render_all(
     named.extend(narrowed.gone);
     let to_render: &[NormalizedChat] = filtered.as_deref().unwrap_or(chats);
     let profile = profile();
+    let blob_step = datalib_etl::blob_cas::step_of_tree(raw_dir);
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        &blob_step,
         to_render.iter().map(|c| c.render_units.len()).sum(),
         progress,
         on_doc_complete,

@@ -1628,6 +1628,11 @@ _UI_SINK_ALLOWED = {
         ':srcdoc="DOC_FRAME_SRCDOC"',
     ): "the frame's own fixed document (cards/docFrame.ts)",
     (
+        "datalib/ui/src/cards/sanitize.ts",
+        "t.innerHTML = clean;",
+    ): "DOMPurify's own output, parsed again in an inert template to draw "
+    "the file keys that are not held",
+    (
         "datalib/ui/src/components/CardControls.vue",
         '<div class="card-help-body" v-html="help" />',
     ): "a card's help, which only the card's own code sets (cards/help.ts)",

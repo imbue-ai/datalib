@@ -3,14 +3,18 @@
 //! (`datalib/backend/blob_store/README.md`) and nothing else about a
 //! step; it picks a handler by the kind the path names.
 
+use std::collections::{BTreeMap, HashSet};
+
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderValue, Response, StatusCode};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Json};
+use serde::{Deserialize, Serialize};
 use strum::EnumString;
 
 use crate::embed::set_data_headers;
 use crate::AppState;
+use datalib_blob_store::KeyAddress;
 
 /// What an address under a step names; a kind this build does not know
 /// is "not found", like any address it cannot answer.
@@ -97,6 +101,76 @@ async fn key(s: &AppState, group: &str, function: &str, rest: &str) -> Response<
                 .into_response()
         }
     }
+}
+
+/// The most addresses one ask may name: more than any page draws.
+const MOST_ASKED: usize = 10_000;
+
+#[derive(Deserialize)]
+pub struct HeldAsk {
+    addresses: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct HeldAnswer {
+    held: Vec<String>,
+}
+
+/// `POST /api/data/held`: which of the key addresses a page found in a
+/// body hold bytes, so it can draw the rest as not downloaded. One open
+/// and one query per step's blob store; an address that is not a key
+/// address, or names no group's tree, is not held.
+pub async fn post_held(State(s): State<AppState>, Json(ask): Json<HeldAsk>) -> Response<Body> {
+    if ask.addresses.len() > MOST_ASKED {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("ask about at most {MOST_ASKED} addresses at once"),
+        )
+            .into_response();
+    }
+    let mut by_step: BTreeMap<(String, String), Vec<(&str, KeyAddress)>> = BTreeMap::new();
+    for address in &ask.addresses {
+        if let Some(key) = datalib_blob_store::parse_ref_address(address) {
+            by_step
+                .entry((key.group.clone(), key.function.clone()))
+                .or_default()
+                .push((address, key));
+        }
+    }
+    let mut held = Vec::new();
+    for ((group, function), keys) in by_step {
+        if !is_a_groups_tree(&s, &group, &function) {
+            continue;
+        }
+        let path = s
+            .root
+            .join(&group)
+            .join(&function)
+            .join(datalib_blob_store::BLOBS_DB);
+        let pairs: Vec<(&str, &str)> = keys
+            .iter()
+            .map(|(_, k)| (k.edge.as_str(), k.r.as_str()))
+            .collect();
+        match datalib_blob_store::held_refs(&path, &pairs).await {
+            Ok(found) => {
+                let found: HashSet<(String, String)> = found.into_iter().collect();
+                held.extend(
+                    keys.into_iter()
+                        .filter(|(_, k)| found.contains(&(k.edge.clone(), k.r.clone())))
+                        .map(|(address, _)| address.to_string()),
+                );
+            }
+            Err(e) => {
+                tracing::error!(store = %path.display(), error = %e, "read which keys are held");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not read the blob store",
+                )
+                    .into_response();
+            }
+        }
+    }
+    Json(HeldAnswer { held }).into_response()
 }
 
 /// A key nothing has been stored under yet. Asked again each time, since

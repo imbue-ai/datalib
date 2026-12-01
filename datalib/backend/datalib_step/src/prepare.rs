@@ -842,20 +842,25 @@ mod tests {
     /// Insert a row whose every column holds a value of its declared type.
     /// A column named for a stamp holds one; other text is `{}`, which
     /// passes a JSON check, and on a second try 64 hex digits, which pass
-    /// a hash-length check.
+    /// a hash-length check. A third try leaves every nullable column but
+    /// a stamp null, for a check that one of two columns is empty
+    /// (`sync_scope_state`'s token or time).
     async fn one_row(pool: &sqlx::SqlitePool, table: &str) {
-        let columns: Vec<(String, String)> =
-            test_sql!("SELECT name, upper(type) FROM pragma_table_info(?) ORDER BY cid")
-                .query_as()
-                .bind(table)
-                .fetch_all(pool)
-                .await
-                .unwrap();
+        let columns: Vec<(String, String, bool)> = test_sql!(
+            "SELECT name, upper(type), \"notnull\" = 1 OR pk > 0 \
+             FROM pragma_table_info(?) ORDER BY cid"
+        )
+        .query_as()
+        .bind(table)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        let hex = format!("'{}'", "a".repeat(64));
         let mut last_error = None;
-        for text in ["'{}'", &format!("'{}'", "a".repeat(64))] {
+        for (text, nulls) in [("'{}'", false), (hex.as_str(), false), ("'{}'", true)] {
             let values: Vec<String> = columns
                 .iter()
-                .map(|(name, ty)| match ty.as_str() {
+                .map(|(name, ty, required)| match ty.as_str() {
                     _ if name.ends_with("_at") || name.ends_with("_utc") => {
                         "'2024-03-20T18:28:51Z'".to_string()
                     }
@@ -863,11 +868,12 @@ mod tests {
                     t if t.contains("REAL") || t.contains("FLOA") || t.contains("DOUB") => {
                         "1.5".to_string()
                     }
+                    _ if nulls && !required => "NULL".to_string(),
                     t if t.contains("BLOB") => "x'00'".to_string(),
                     _ => text.to_string(),
                 })
                 .collect();
-            let names: Vec<String> = columns.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+            let names: Vec<String> = columns.iter().map(|(n, _, _)| format!("\"{n}\"")).collect();
             let sql = Sql::dynamic(
                 test_sql_id!(),
                 format!(
@@ -1403,7 +1409,7 @@ mod tests {
         .unwrap();
         let db = datalib_etl_render::indexed_markdown::path_for(&tree);
         let pool = plain_pool(&db).await;
-        test_sql!("DROP INDEX markdowns_by_render_unit")
+        test_sql!("DROP INDEX documents_by_render_unit")
             .query()
             .execute(&pool)
             .await
@@ -1431,7 +1437,7 @@ mod tests {
         let pool = plain_pool(&db).await;
         let made: i64 = test_sql!(
             "SELECT count(*) FROM sqlite_master WHERE type = 'index' \
-             AND name = 'markdowns_by_render_unit'"
+             AND name = 'documents_by_render_unit'"
         )
         .query_scalar()
         .fetch_one(&pool)
@@ -1666,7 +1672,7 @@ mod tests {
             !run_prepare().await,
             "a grid in this build's shape, nothing searched yet"
         );
-        let put = |key: String| async {
+        let put = |key: datalib_search_index::IndexKey| async {
             let path = datalib_core::layout::grid_index_db(root.path());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let index = datalib_search_index::Index::open(&path).await.unwrap();
@@ -1674,7 +1680,7 @@ mod tests {
                 .put(&[datalib_search_index::IndexDoc {
                     source_id: "mail".into(),
                     markdown_uuid: "d".into(),
-                    content_hash: key,
+                    key,
                     title: "Ten Forward".into(),
                     head: None,
                     sections: Vec::new(),
@@ -1683,9 +1689,13 @@ mod tests {
                 .unwrap();
             index.close().await;
         };
-        put("h.t0".to_string()).await;
+        put(datalib_search_index::IndexKey {
+            text_hash_blake3: "h".into(),
+            text_version: 0,
+        })
+        .await;
         assert!(run_prepare().await, "drawn by an older version");
-        put(format!("h{}", datalib_search_index::text::key_suffix())).await;
+        put(datalib_search_index::IndexKey::drawn_now("h")).await;
         assert!(!run_prepare().await, "this build's version");
     }
 

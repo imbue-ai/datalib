@@ -62,7 +62,7 @@ What is still to build is §"Not built" at the end.
 | **render** | the pipeline's render step: it writes a source's documents (their markdown) and grid rows into its render store during a sync, and the grid index and the search index read them from there. "Renders again" means those stored documents are rewritten. |
 | **draw** | what the UI does with a chip when it is shown: it asks who the handle is and paints the name, photo and mark. Nothing is stored. |
 | **chip link** | how a document names a person: a markdown link whose href is the handle as a URI, `[Will Riker](mailto:riker@enterprise.org "Will Riker <riker@enterprise.org>")`. The viewer draws it as a chip. |
-| **source contact** | a `NormalizedContact` a source wrote: that source's attempt at a neutral, unified record of what it knows about one person, keyed by `source_id` and the source's own `key`. The index stores them in `source_contacts`; the UI holds them as `Who.sourceContacts`. |
+| **source contact** | a `NormalizedContact` a source wrote: that source's attempt at a neutral, unified record of what it knows about one person, keyed by `source_id` and the source's own `key`. A render store keeps them in `source_contacts`, one per document that names the person; the index keeps each distinct one once, in `contact_records`; the UI holds them as `Who.sourceContacts`. |
 | **contact** | a person's own record in the contacts app, of a person or an organization they added, also served as a `NormalizedContact` (always `kind: person`), with `source_id = "datalib_contacts"`. |
 | **link** | a row in the contacts app saying a handle belongs to a contact. Made by a person, or proposed by an agent for a person to confirm; no source or step makes one. |
 | **label** | a word on a handle or a contact (`real`, `family`), in or out, with who said so. §"Agents propose, a person decides"; a contact's are in the Library tree (§"The contacts list"). |
@@ -309,8 +309,9 @@ then `kind` (`person` or `group`), `names` (the preferred one first),
 its `Handle` if one could be made, a label, and `stopped_working_by`),
 `photo` (the image in a blob store, or a URL only a fetch could
 follow), `photo_url` (where the app serves it; see below), `org`, `title`, `note`,
-`details`, `groups`, `members`, `source_url` and the record's own
-stamps. How much the person wrote is not on the record: the grid's rows
+`details`, `groups`, `members`, `source_url`, the record's own
+stamps, and `account` (whether the person is the one whose account the
+source is, which the search reads as `me`). How much the person wrote is not on the record: the grid's rows
 say it (§"How much someone wrote").
 
 Four producers, each needing less of a provider than the one before:
@@ -345,8 +346,9 @@ in all of them. So the index keeps the record in `contact_records`
 handles in `contact_record_handles` (`record_id`, `handle`), its numbers
 with no country code in `contact_record_numbers` (`record_id`,
 `digits`), and a row per document in `document_contacts`
-(`markdown_uuid`, `record_id`, and `page`: whether the document is a
-contact's own page, such as an address book's card). In a library of 309,481 rows there were 2,081 distinct
+(`markdown_uuid`, `record_id`, and `is_own_card`: whether the document
+is the contact's own card, such as an address book's, rather than one
+that only names them). In a library of 309,481 rows there were 2,081 distinct
 records. A re-render replaces its document's `document_contacts` rows,
 and a record no document carries is deleted once at the end of each
 run of `unified_grid_and_search_index` that committed anything, in a

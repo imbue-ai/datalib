@@ -76,9 +76,11 @@ The cross-provider contract is the **render store**: one doltlite
 database per source, at
 `<data_root>/<name>/render_markdown/indexed_markdown.doltlite_db`, holding
 
-  - `markdowns` — one row per rendered document: its `markdown_uuid`,
-    its `renderer_version` and the `render_unit_key` it was rendered
-    from. Nothing on it
+  - `documents` — one row per rendered document: what only the render
+    knows of it, its `markdown_uuid`, its `renderer_version` and the
+    `render_unit_key` it was rendered from. What the grid shows of a
+    document (its kind, title, times, provider, item count) is on its
+    document row in `grid_rows`, not here. Nothing on it
     is stamped per run — a re-render of an unchanged document writes
     an identical row. Its `front` is the document's front
     matter as its renderer handed it: facts in order
@@ -115,7 +117,7 @@ database per source, at
     from it (`search_index/src/text.rs`): each item as an envelope line
     (who, to whom, when), its labels and its body; a page, a document
     whose first piece is framed, as a line of the facts worth searching
-    for from its front matter (`markdowns.front`: the source, the kind,
+    for from its front matter (`documents.front`: the source, the kind,
     the calendar, the repository …), then each framed piece as the words
     a person reads, without its front matter, tags, link targets or
     escapes. The grid index does not copy it
@@ -138,8 +140,6 @@ database per source, at
   - `problems` — what render could not do getting there (§4).
   - `render_inputs` and `render_cursor` — what each render unit was rendered
     from, and how far into the raw store the last run got (§5).
-  - `source_measurements` — the storage report's samples
-    ([`grid_rows.md`](grid_rows.md)).
 
 The human artifact is markdown with YAML frontmatter, spelled from the
 store; `datalib-step markdown` writes it out as `.md` files for whoever
@@ -186,7 +186,7 @@ somewhere downstream:
 - **A row cannot be unreadable.** A sidecar file could be malformed, and
   the two responses to that (skip it silently; abort the whole load)
   were both bad. There is no file to fail to parse.
-- **A document lands whole or not at all.** Its `markdowns` row, grid
+- **A document lands whole or not at all.** Its `documents` row, grid
   rows, edges and problems are written inside one SQL transaction, so a commit
   landing between two documents — a checkpoint, or the end of the run —
   never publishes a fraction of one.
@@ -203,7 +203,7 @@ It also simplifies [§4](#4-data-quality-rules)'s problem sink. Render's
 rows and the record of what was dropped or nulled getting them there
 live in one database with one writer, so they commit in one transaction
 and can never disagree about which run they came from. A document whose
-every row was dropped is stored as no document at all — no `markdowns`
+every row was dropped is stored as no document at all — no `documents`
 row, no sections — and its problem rows are the whole record of it.
 
 ### The markdown is in the store too
@@ -859,7 +859,7 @@ Two tables in the render store, both written by the driver
   conversation can render as several documents (a session and each of
   its sub-agents' transcripts), and the inputs belong to the
   conversation.
-  `markdowns.render_unit_key` is the link back: the render unit each document
+  `documents.render_unit_key` is the link back: the render unit each document
   came from.
 
 A **render unit** is what a provider loads and renders together, and
@@ -889,7 +889,7 @@ render units the store says read that row were rendered.
 ### How a run decides what to render
 
 The driver reads the stored cursor and decides a plan. A renderer
-version bump (the tree holds `markdowns.renderer_version` values the
+version bump (the tree holds `documents.renderer_version` values the
 processors no longer declare) or a params change means **everything**;
 otherwise it diffs from the stored commit; with no cursor at all the
 provider reads its whole store, which is not the same as "everything"
@@ -935,18 +935,14 @@ change to doltlite, carries no diff, and is never seen by the index
 answer to a question the store already answers, and a worse one — an
 input hash that leaves out a value resolved at render time skips
 changed documents, and an output hash puts a per-run column on
-`markdowns`. The rule instead, pinned by
-`markdowns_carries_no_per_run_stamp` in `datalib_schema`: **nothing
-per-run may be written into a row whose content did not change.** The
-storage report is the one document the driver decides about itself,
-because its byte counts change from run to run: it is rewritten only when a
-row *count* moved (`introspect::counts_unchanged`).
+`documents`. The rule instead, pinned by
+`documents_carries_no_stamp_and_no_copy_of_its_row` in `datalib_schema`: **nothing
+per-run may be written into a row whose content did not change.**
 
 ### The sweep
 
 Deletion happens at the end of a run that got through every processor,
-in the same transaction as the storage report and the cursor
-(`seal_run`), and it has two halves:
+in the same transaction as the cursor (`seal_run`), and it has two halves:
 
 - **Per render unit, every run.** A processor ends each render unit it looked at
   one of three ways (`RenderCtx`, `etl/render/src/processor.rs`), and

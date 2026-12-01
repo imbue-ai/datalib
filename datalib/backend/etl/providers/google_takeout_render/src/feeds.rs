@@ -99,7 +99,6 @@ pub fn profile(chat_id: &str) -> RenderProfile {
         // Each feed builds its markdown itself, escaping what it quotes.
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Conversation,
-        fetch_on_request: false,
     }
 }
 
@@ -210,6 +209,7 @@ pub fn attachment(ref_id: String, name: &str, file: &str) -> NormalizedAttachmen
         byte_len: None,
         source_url: None,
         ref_id: Some(ref_id),
+        key: None,
     }
 }
 

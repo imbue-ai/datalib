@@ -173,7 +173,7 @@ async fn each_conversation_is_a_document_and_declares_what_it_read() {
     let md = text(bridge);
     for wanted in [
         "The core is failing.",
-        "/data/discord/ingest/blob/",
+        "/data/discord/ingest/ref/discord_attachments/",
         "↪ [Will Riker](datalib:handle/discord/1702",
         "Eject it, [@Will Riker](datalib:handle/discord/1702",
     ] {

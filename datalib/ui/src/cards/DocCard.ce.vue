@@ -23,7 +23,7 @@ import {
 import { useApi } from "@/cards/cardApi";
 import { copyToClipboard } from "@/clipboard";
 import { outsideLink } from "@/outsideLink";
-import { oneAtATime, subscribeLive } from "@/live";
+import { changed, oneAtATime, subscribeLive } from "@/live";
 import ChatBody from "./ChatBody.ce.vue";
 import { absoluteRemote, type RemoteRef } from "./remoteMedia";
 import { bodyOf, renderDocument } from "./renderDocument";
@@ -36,7 +36,7 @@ import {
 } from "./chatLink";
 import { asElement } from "./docFrame";
 import { messageAncestor } from "./chatSections.js";
-import { fetchMissingFile, missingFileAt } from "./fetchFile";
+import { fetchKeys, fetchMissingFile, missingFileAt, type MissingFile } from "./fetchFile";
 import { openExternal } from "@/externalLinks";
 import { isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
 import { pushToast } from "@/toasts";
@@ -56,7 +56,8 @@ import { photoCardSource } from "./photos";
 import { parsePhoto } from "@/uri";
 import { TOPIC_EDGE_HOVER, type CardCtx, type EdgeHoverPayload } from "./types";
 
-const { allowRemote, checkRemote, fetchChat, fetchChatBody, deleteRemoteAllow } = useApi();
+const { allowRemote, checkKeys, checkRemote, fetchChat, fetchChatBody, deleteRemoteAllow } =
+  useApi();
 
 const props = defineProps<{
   ctx: CardCtx;
@@ -200,6 +201,8 @@ watch(
   () => {
     jumpTo.value = null;
     problemsOpen.value = false;
+    keysNamed.value = [];
+    keysFetched.value = [];
   },
 );
 
@@ -222,7 +225,10 @@ function onProblemJump(p: DocProblem) {
 // this source's — and names the rows that let the rest load, each
 // deletable. A decision is a row in the server's store; after each
 // write the card asks again and the body re-renders, so nothing here
-// touches the DOM.
+// touches the DOM. A remote image the body names by its key loads only
+// once its source's download has fetched it: a decision that lets one
+// load opens a sync of that download, and the card asks about the keys
+// again each time a step's state moves until they are held.
 const remoteRefs = ref<RemoteRef[]>([]);
 /// The server's answer: the row covering each reference it lets load,
 /// keyed by the URL as the body wrote it.
@@ -237,13 +243,34 @@ const remoteContext = computed<RemoteContext>(() =>
   chat.value ? contextOf(chat.value) : { document: null, source: null },
 );
 
-/// Every remote URL a body references, as written, each once.
-function remoteUrlsOf(doc: ChatResponse): string[] {
-  const seen = new Set<string>();
-  return renderDocument(doc.pieces)
-    .remote.map((r) => r.url)
-    .filter((u) => !seen.has(u) && (seen.add(u), true));
+/// Each once, in order.
+function unique(items: string[]): string[] {
+  return [...new Set(items)];
 }
+
+/// The server's answers about `doc`'s body: the row covering each remote
+/// URL it lets load, and which of the file keys the body names hold bytes.
+async function askAbout(
+  doc: ChatResponse,
+): Promise<{ covered: Map<string, RemoteAllow>; held: Set<string> }> {
+  const drawn = renderDocument(doc.pieces);
+  keysNamed.value = unique([...keysNamed.value, ...drawn.keys]);
+  const [covered, held] = await Promise.all([
+    checkRemote(contextOf(doc), unique(drawn.remote.map((r) => r.url))),
+    checkKeys(unique(drawn.keys)),
+  ]);
+  return { covered, held };
+}
+
+/// The server's answer about the body's file keys: the addresses that
+/// hold bytes. One that does not is drawn as not downloaded, offering
+/// **Fetch this file** (`fetchFile.ts`). The body names a key the same
+/// way held or not, so a fetch that lands is learned by asking again
+/// when the index commits, not from the body.
+const keysHeld = ref<Set<string>>(new Set());
+/// Every key the bodies asked about name, held or not, since the card
+/// opened this document.
+const keysNamed = ref<string[]>([]);
 
 /// Bumped when a decision changes what may load, which makes the body
 /// draw anew under the new answer. A page loaded later adds its own answers
@@ -252,6 +279,10 @@ const remoteDecided = ref(0);
 const remoteAccept = computed(() => {
   void remoteDecided.value;
   return (url: string) => remoteCovered.value.has(url);
+});
+const keyHeld = computed(() => {
+  void remoteDecided.value;
+  return (address: string) => keysHeld.value.has(address);
 });
 
 /// One entry per distinct URL.
@@ -263,7 +294,13 @@ const remoteUnique = computed<RemoteRef[]>(() => {
     return true;
   });
 });
-const remotePending = computed(() => remoteUnique.value.filter((r) => !r.loaded));
+const remotePending = computed(() =>
+  remoteUnique.value.filter((r) => !r.loaded && !remoteCovered.value.has(r.url)),
+);
+/// Let load, and named by a key its source's download has not fetched.
+const remoteWaiting = computed(() =>
+  remoteUnique.value.filter((r) => !r.loaded && remoteCovered.value.has(r.url)),
+);
 
 /// The hosts still held, most-referenced first.
 const remoteHosts = computed<{ host: string; count: number }[]>(() => {
@@ -312,15 +349,18 @@ function ruleLabel(rule: RemoteAllow): string {
   }
 }
 
-async function remoteWrite(what: () => Promise<unknown>) {
+async function remoteWrite(what: () => Promise<unknown>, thenFetch = false) {
   const doc = chat.value;
   if (!doc || remoteBusy.value) return;
   remoteBusy.value = true;
   remoteError.value = null;
   try {
     await what();
-    remoteCovered.value = await checkRemote(contextOf(doc), remoteUrlsOf(doc));
+    const answers = await askAbout(doc);
+    remoteCovered.value = answers.covered;
+    keysHeld.value = answers.held;
     remoteDecided.value += 1;
+    if (thenFetch) await fetchKeys(remoteWaiting.value.flatMap((r) => (r.key ? [r.key] : [])));
   } catch (e) {
     remoteError.value = (e as Error).message;
   } finally {
@@ -332,7 +372,7 @@ function allow(scope: AllowScope, key: string | null) {
   if (!key) return;
   // A `url` row names the URL as the server will see it.
   const named = scope === "url" ? absoluteRemote(key) : key;
-  void remoteWrite(() => allowRemote(scope, named));
+  void remoteWrite(() => allowRemote(scope, named), true);
 }
 
 function deleteAllow(rule: RemoteAllow) {
@@ -348,7 +388,7 @@ function openRemoteTable(url: string, title: string) {
 // so every action the menu offers acts on the same thing.
 type PointedAt =
   | { kind: "selection"; text: string }
-  | { kind: "file"; ref: string; name: string }
+  | ({ kind: "file" } & MissingFile)
   | { kind: "message"; uuid: string }
   | { kind: "document"; uuid: string };
 
@@ -394,23 +434,23 @@ function copyTargetText(): string {
   const t = ctxTarget.value;
   if (!t) return "";
   if (t.kind === "selection") return t.text;
-  if (t.kind === "file") return t.ref;
+  if (t.kind === "file") return t.key.ref;
   return t.uuid;
 }
 
 const fetchableFile = computed(() => {
   const t = ctxTarget.value;
-  return t?.kind === "file" && chat.value?.source_ref?.id ? t : null;
+  return t?.kind === "file" ? t : null;
 });
 
 async function onFetchFile() {
   const file = fetchableFile.value;
-  const source = chat.value?.source_ref?.id;
   closeCtxMenu();
-  if (!file || !source) return;
+  if (!file) return;
   try {
-    await fetchMissingFile(source, file.ref);
-    pushToast(`Fetching ${file.name}: ${source} is syncing`, "info");
+    await fetchMissingFile(file.key);
+    keysFetched.value = [...keysFetched.value, file.key.address];
+    pushToast(`Fetching ${file.name}: ${file.key.group} is syncing`, "info");
   } catch (e) {
     pushToast(`Could not ask for ${file.name}: ${(e as Error).message}`);
   }
@@ -496,7 +536,9 @@ async function windowOf(uuid: string, at: string | null): Promise<ChatResponse> 
 /// Show `doc` in place of what is shown, under the server's answer about
 /// its remote media.
 async function showWindow(doc: ChatResponse) {
-  remoteCovered.value = await checkRemote(contextOf(doc), remoteUrlsOf(doc));
+  const answers = await askAbout(doc);
+  remoteCovered.value = answers.covered;
+  keysHeld.value = answers.held;
   remoteDecided.value += 1;
   chat.value = doc;
 }
@@ -583,9 +625,10 @@ async function onNeedMore(where: "above" | "below") {
       await showWindow(await windowOf(uuid, jumpTo.value ?? props.sectionUuid));
       return;
     }
-    const covered = await checkRemote(contextOf(page), remoteUrlsOf(page));
+    const answers = await askAbout(page);
     if (uuid !== props.markdownUuid || chat.value !== doc) return;
-    remoteCovered.value = new Map([...remoteCovered.value, ...covered]);
+    remoteCovered.value = new Map([...remoteCovered.value, ...answers.covered]);
+    keysHeld.value = new Set([...keysHeld.value, ...answers.held]);
     chat.value = withPage(doc, page, where);
   } catch (e) {
     if (uuid === props.markdownUuid) error.value = (e as Error).message;
@@ -613,26 +656,51 @@ const refresh = oneAtATime(async () => {
     );
     if (uuid !== props.markdownUuid || chat.value !== was) return;
     error.value = null;
-    if (JSON.stringify(doc) === JSON.stringify(was)) return;
     if (JSON.stringify(doc.pieces) === JSON.stringify(was.pieces)) {
-      chat.value = { ...doc, pieces: was.pieces };
+      if (JSON.stringify(doc) !== JSON.stringify(was)) chat.value = { ...doc, pieces: was.pieces };
+      await askKeysAgain(uuid, chat.value);
       return;
     }
-    const covered = await checkRemote(contextOf(doc), remoteUrlsOf(doc));
+    const answers = await askAbout(doc);
     if (uuid !== props.markdownUuid || chat.value !== was) return;
-    remoteCovered.value = covered;
+    remoteCovered.value = answers.covered;
+    keysHeld.value = answers.held;
     remoteDecided.value += 1;
     chat.value = doc;
   } catch (e) {
     if (uuid === props.markdownUuid) error.value = (e as Error).message;
   }
 });
+/// The keys a download was asked to fetch and has not yet: the remote
+/// images let load, and the files fetched from this card.
+const keysFetched = ref<string[]>([]);
+const keysAwaited = computed(() =>
+  [...remoteWaiting.value.flatMap((r) => (r.key ? [r.key] : [])), ...keysFetched.value].filter(
+    (k) => !keysHeld.value.has(k),
+  ),
+);
+
+/// Asks again about the keys the body names but are not held, and draws
+/// the body anew if one has landed since.
+async function askKeysAgain(uuid: string, was: ChatResponse | null) {
+  const unheld = keysNamed.value.filter((k) => !keysHeld.value.has(k));
+  if (unheld.length === 0) return;
+  const landed = await checkKeys(unheld);
+  if (landed.size === 0 || uuid !== props.markdownUuid || chat.value !== was) return;
+  keysHeld.value = new Set([...keysHeld.value, ...landed]);
+  remoteDecided.value += 1;
+}
+
 let unsubscribeLive: (() => void) | null = null;
 onMounted(() => {
   unsubscribeLive = subscribeLive(
     {
       root: (e) => {
         if (e.kind === "index_changed") refresh();
+        // A download that fetched a key moves no document, so no index.
+        else if (changed(e, "dag") && keysAwaited.value.length > 0 && props.markdownUuid) {
+          void askKeysAgain(props.markdownUuid, chat.value);
+        }
       },
       resync: refresh,
     },
@@ -756,6 +824,11 @@ watch(
               </button>
             </span>
           </template>
+          <span v-else-if="remoteWaiting.length" class="remote-banner-text remote-banner-waiting">
+            <strong>{{ remoteWaiting.length }}</strong> {{ remoteNoun(remoteWaiting.length) }} let
+            load — they show once {{ chat.source_ref?.label ?? "this source" }}'s next download has
+            fetched them.
+          </span>
           <span v-else class="remote-banner-text">
             {{ remoteNoun(remoteUnique.length).replace(/^remote/, "Remote") }} loaded.
           </span>
@@ -830,6 +903,7 @@ watch(
             @need-more="onNeedMore"
             :remote-accept="remoteAccept"
             :remote-context="remoteContext"
+            :key-held="keyHeld"
             :source-id="chat.source_ref?.id ?? null"
             @remote-media="remoteRefs = $event"
             @remote-load="allow('url', $event)"

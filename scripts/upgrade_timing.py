@@ -238,7 +238,7 @@ def index_phases(
     phases: dict[str, Any] = {
         "total_s": total,
         "read_and_write_s": None,
-        "search_indexes_s": built_ms / 1000,
+        "search_indexes_s": built_ms / 1000 if indexed or built_ms else None,
         "keywords_s": None,
         "sweep_s": None,
         "close_s": None,
@@ -265,6 +265,24 @@ def index_phases(
         mark = swept.ts
     phases["close_s"] = (end - mark).total_seconds()
     return phases
+
+
+def screen_seconds(
+    job_closed: str | None,
+    request_closed: str | None,
+    asked_for_reruns: bool,
+    t0: datetime.datetime,
+    end: datetime.datetime,
+) -> float:
+    """The app's upgrade screen stands from the pass opening until the
+    upgrade is over: its job closed, and the upgrade's request too when the
+    pass asked for re-runs. A build that keeps the job open until they are
+    done closes it last; an earlier one closed it with the pass. One still
+    open stood until the end of what was read."""
+    closes = [job_closed] + ([request_closed] if asked_for_reruns else [])
+    if all(closes):
+        return seconds(t0, max(c for c in closes if c))
+    return (end - t0).total_seconds()
 
 
 def proc_row(p: Proc, t0: datetime.datetime, end: datetime.datetime) -> dict[str, Any]:
@@ -330,7 +348,19 @@ def analyze(
     # keeps the job open until the re-runs are done closes the job last;
     # an earlier one closed it with the pass, and the request last.
     pass_ended = request["opened_at_utc"] if request else job["closed_at_utc"]
-    end_text = until or max((c for c in closes if c), default=None) or now_utc()
+    if until:
+        end_text = until
+    elif complete:
+        end_text = max(closes)
+    else:
+        # Still open, or left open by a loop that stopped: up to the last
+        # thing a step did.
+        last = runs.execute(
+            "SELECT max(coalesce(finished_at_utc, started_at_utc)) FROM processes "
+            "WHERE process = 'step' AND started_at_utc >= ?",
+            (opened,),
+        ).fetchone()[0]
+        end_text = max([c for c in closes if c] + ([last] if last else [])) or now_utc()
     t0 = parse_ts(opened)
     end = parse_ts(end_text)
 
@@ -433,7 +463,13 @@ def analyze(
         },
         "builds": sorted({p.git_hash for p in procs if p.git_hash}),
         "total_s": (end - t0).total_seconds(),
-        "screen_s": seconds(t0, max(closes)) if complete else None,
+        "screen_s": screen_seconds(
+            job["closed_at_utc"],
+            request["closed_at_utc"] if request else None,
+            request is not None,
+            t0,
+            end,
+        ),
         "prepare": {
             "took_s": seconds(t0, pass_ended) if pass_ended else None,
             "steps": prepare_rows,
@@ -526,6 +562,18 @@ def size(n: int | None) -> str:
     return f"{x:.1f} TB"
 
 
+def exit_note(row: dict[str, Any]) -> str:
+    if not row["finished"]:
+        return " (still running)"
+    if row["exit_code"] == 0:
+        return ""
+    if row["signal"] is not None:
+        return f" (signal {row['signal']})"
+    if row["exit_code"] is None:
+        return " (stopped)"
+    return f" (exit {row['exit_code']})"
+
+
 def table(rows: list[list[str]], indent: str = "  ") -> list[str]:
     if not rows:
         return []
@@ -561,6 +609,7 @@ def render_text(report: dict[str, Any]) -> str:
     )
     out.append(
         f"  upgrade screen up (pass opened to the upgrade ended): {dur(report['screen_s'])}"
+        + ("" if up["complete"] else ", and still up when the run stopped")
     )
     out.append(
         f"  upgrade request: {up['request_roots']} roots, outcome {up['request_outcome'] or '-'}"
@@ -641,8 +690,7 @@ def render_text(report: dict[str, Any]) -> str:
         for r in sorted(report["renders"], key=lambda r: -r["took_s"]):
             rows.append(
                 [
-                    r["step"]
-                    + ("" if r["exit_code"] == 0 else f" (exit {r['exit_code']})"),
+                    r["step"] + exit_note(r),
                     at(r["start_s"]),
                     dur(r["took_s"]),
                     size(r["peak_rss_bytes"]),

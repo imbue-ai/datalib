@@ -36,7 +36,7 @@ const md = new MarkdownIt({
 });
 md.use(chipLinks);
 
-export type RenderOptions = Pick<SanitizeOptions, "accept" | "context">;
+export type RenderOptions = Pick<SanitizeOptions, "accept" | "context" | "held">;
 
 type Signed = SanitizeOptions & { chipMark: string };
 
@@ -91,7 +91,11 @@ function renderWhole(body: string, options: Signed, messageHeader = false): Sani
 
 function renderNodes(nodes: readonly BodyNode[], options: Signed): Sanitized {
   const drawn = nodes.map((n) => (isFold(n) ? renderFold(n, options) : renderPiece(n, options)));
-  return { html: drawn.map((d) => d.html).join(""), remote: drawn.flatMap((d) => d.remote) };
+  return {
+    html: drawn.map((d) => d.html).join(""),
+    remote: drawn.flatMap((d) => d.remote),
+    keys: drawn.flatMap((d) => d.keys),
+  };
 }
 
 /// A fold, drawn here around its pieces, so no piece opens or closes it;
@@ -102,6 +106,7 @@ function renderFold(fold: BodyFold, options: Signed): Sanitized {
   return {
     html: `${foldOpen(fold)}<summary>${summary.html}</summary>${inside.html}</details>`,
     remote: [...summary.remote, ...inside.remote],
+    keys: [...summary.keys, ...inside.keys],
   };
 }
 
@@ -116,5 +121,6 @@ function renderPiece(piece: BodyPiece, options: Signed): Sanitized {
   return {
     html: `${boxOpen(piece.uuid, piece.class)}${inside.html}</div>`,
     remote: inside.remote,
+    keys: inside.keys,
   };
 }

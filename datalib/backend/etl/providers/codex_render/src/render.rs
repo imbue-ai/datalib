@@ -68,7 +68,6 @@ pub fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
-        fetch_on_request: false,
     }
 }
 
@@ -95,6 +94,7 @@ pub fn render(
         size,
         RenderTarget {
             source_id,
+            blob_step: &datalib_etl::blob_cas::step_of_tree(raw_dir),
             progress,
             on_doc_complete,
         },
@@ -989,6 +989,7 @@ mod tree_tests {
             &profile(),
             chats,
             SRC,
+            "src/ingest",
             &HashMap::new(),
             &Progress::noop(),
             &mut |d| {

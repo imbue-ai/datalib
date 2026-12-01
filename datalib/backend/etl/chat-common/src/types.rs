@@ -18,8 +18,9 @@ pub enum ItemKind {
 /// allowed (albums, multi-file messages).
 #[derive(Debug, Clone, Serialize)]
 pub struct NormalizedAttachment {
-    /// Where the markdown link / `<img src=…>` points: the bytes'
-    /// address in their source's blob store
+    /// Where the markdown link / `<img src=…>` points. The renderer sets
+    /// it: an attachment with a [`key`](Self::key) gets its key address,
+    /// and one without gets its bytes' address from the bundle
     /// (`/data/<group>/<function>/blob/<hash>`, or `…/part/<hash>` for a
     /// part of a stored email).
     pub href: Option<String>,
@@ -36,12 +37,33 @@ pub struct NormalizedAttachment {
     /// `source_url`). Surfaced when `href` is missing so a reader
     /// can still trace where the bytes were supposed to come from.
     pub source_url: Option<String>,
-    /// Upstream ref_id of the attachment bytes — the same key the
-    /// provider hands to its per-chat [`BlobBundle`] in `parse`. When
-    /// chat-common's renderer resolves it in the render unit's bundle it sets
-    /// `href` from there. Unknown ref_ids fall through to the
-    /// `span.file-missing` placeholder.
+    /// The id the provider hands its per-chat `BlobBundle` for this
+    /// attachment's bytes. The bundle says whether the blob store lost
+    /// them, and, for an attachment with no `key`, where they are.
     pub ref_id: Option<String>,
+    /// The CAS edge the download keeps for this file. The document names
+    /// the file by it, held or not, so the page stays the same when the
+    /// bytes land.
+    pub key: Option<FileKey>,
+}
+
+/// A file's key: the edge table the download records it in, and the
+/// value of that table's ref column, the source's own id for the file.
+/// Written as `datalib_blob_store::ref_address`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileKey {
+    pub edge: &'static str,
+    pub file: String,
+}
+
+impl FileKey {
+    /// `file`'s key in `E`'s edge table.
+    pub fn of<E: datalib_etl::blob_cas::CasEdgeRow>(file: impl Into<String>) -> Self {
+        Self {
+            edge: E::TABLE,
+            file: file.into(),
+        }
+    }
 }
 
 impl NormalizedAttachment {

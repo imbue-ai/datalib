@@ -65,7 +65,6 @@ fn one_thread(
             emails,
             joins,
             blobs,
-            remote: Default::default(),
             marks: Default::default(),
             inputs: Default::default(),
         }],
@@ -79,6 +78,7 @@ fn render(parsed: &ParsedEmail, source: &str, outlink: OutlinkFormat) -> Vec<Ren
         &parsed.shared,
         &parsed.docs,
         source,
+        &format!("{source}/ingest"),
         Some(outlink),
         &Progress::noop(),
         &mut |doc| {

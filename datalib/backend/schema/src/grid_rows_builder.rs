@@ -27,7 +27,7 @@ pub fn preview(body: &str) -> String {
     out
 }
 
-pub fn content_hash(body: &str) -> String {
+pub fn body_hash_blake3(body: &str) -> String {
     blake3::hash(body.as_bytes()).to_hex().to_string()
 }
 
@@ -97,19 +97,6 @@ impl GridRow {
         self.supplied_terms
             .as_deref()
             .map_or(Ok(Vec::new()), crate::search_terms::decode_supplied)
-    }
-}
-
-/// The source a row of `source_id`'s render store is filed under: that
-/// source, except a storage row. Each source's measurements are written
-/// into its own render store, the one its render step may write, but a
-/// measurement is datalib describing the mirror rather than part of it,
-/// so it is filed under datalib, which its `provider` tag already says.
-pub fn filed_under(provider: &str, source_id: &str) -> String {
-    if provider == Provider::Datalib.as_str() {
-        Provider::Datalib.as_str().to_string()
-    } else {
-        source_id.to_string()
     }
 }
 
@@ -420,7 +407,7 @@ impl GridRowBuilder {
             message_index: self.message_index,
             entire_chat: self.entire_chat,
             preview: preview(&self.body),
-            content_hash: content_hash(&self.body),
+            body_hash_blake3: body_hash_blake3(&self.body),
             source_id: None,
             source_url: self.source_url,
             git_sha: self.git_sha,
@@ -505,18 +492,6 @@ mod builder_tests {
         assert_eq!(problems[0].field.as_deref(), Some("touched_at"));
     }
 
-    /// A row is filed under the source whose store holds it, and a
-    /// storage row under datalib, so the grid never shows a measurement
-    /// in the same render unit as the data it describes.
-    #[test]
-    fn a_row_is_filed_under_its_source_and_a_measurement_under_datalib() {
-        assert_eq!(filed_under(Provider::Slack.as_str(), "slack"), "slack");
-        assert_eq!(
-            filed_under(Provider::Datalib.as_str(), "claude-api"),
-            "datalib"
-        );
-    }
-
     /// The column that replaced a stored whole body: it must keep the
     /// start, say when it cut, stay one line, and count characters, not
     /// bytes, so a multi-byte body is never split inside a character.
@@ -541,7 +516,7 @@ mod builder_tests {
         let a = ok_builder().body(format!("{head} one")).build().unwrap();
         let b = ok_builder().body(format!("{head} two")).build().unwrap();
         assert_eq!(a.preview, b.preview);
-        assert_ne!(a.content_hash, b.content_hash);
+        assert_ne!(a.body_hash_blake3, b.body_hash_blake3);
     }
 
     #[test]

@@ -30,13 +30,13 @@ use datalib_schema::data_nodes::{
     DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL, PLACE_INDEX,
     TREE_INDEXES,
 };
-use datalib_schema::edges::{EdgeRow, DDL as EDGES_DDL};
+use datalib_schema::documents::DDL as DOCUMENTS_TABLE_DDL;
+use datalib_schema::edges::{EdgeKind, EdgeRow, DDL as EDGES_DDL, EDGE_KINDS_DDL};
 use datalib_schema::filings::{FilingRow, DDL as FILINGS_DDL};
 use datalib_schema::grid_rows::{GridRow, DDL as GRID_ROWS_DDL, INDEXES as GRID_ROWS_INDEXES};
-use datalib_schema::markdowns::DDL as MARKDOWNS_TABLE_DDL;
 use datalib_schema::problems::{ProblemRow, Severity, DDL as PROBLEMS_DDL};
 use datalib_schema::providers::Provider;
-use datalib_schema::rendered_nodes::{RenderedNodeRow, DDL as RENDERED_NODES_DDL};
+use datalib_schema::rendered_nodes::RenderedNodeRow;
 use datalib_schema::search_terms::{TERMS_DDL, TERMS_SHAPE};
 use datalib_schema::source_cursors::{SourceCursorRow, DDL as SOURCE_CURSORS_DDL};
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
@@ -344,7 +344,7 @@ impl Drop for WriteLockGuard<'_> {
 /// `markdown_uuid` is the canonical addressing primitive for rendered output.
 /// A sharded render (beeper writes one file per period) maps one upstream
 /// conversation to N rows, so `conversation_uuid` is not unique here.
-pub const MARKDOWNS_DDL: &str = MARKDOWNS_TABLE_DDL[0].1;
+pub const DOCUMENTS_DDL: &str = DOCUMENTS_TABLE_DDL[0].1;
 
 /// Stats emitted on every load run. Stable shape, so a web UI can poll or
 /// stream it without per-provider branches.
@@ -707,11 +707,11 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
     GRID_ROWS_DDL
         .iter()
         .map(|(_table, ddl)| *ddl)
-        .chain(std::iter::once(MARKDOWNS_DDL))
+        .chain(std::iter::once(DOCUMENTS_DDL))
         .chain(EDGES_DDL.iter().map(|(_table, ddl)| *ddl))
+        .chain(std::iter::once(EDGE_KINDS_DDL))
         .chain(DATA_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(FILINGS_DDL.iter().map(|(_table, ddl)| *ddl))
-        .chain(RENDERED_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_PHOTOS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(PROBLEMS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_CURSORS_DDL.iter().map(|(_table, ddl)| *ddl))
@@ -735,7 +735,41 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<()> {
             .await
             .with_context(|| format!("create: {ddl}"))?;
     }
+    write_kind_names(conn).await?;
     planner_ranks::load(conn).await
+}
+
+/// The words beside the numbers `edges.kind` and `terms.kind` store, one
+/// row per variant of [`EdgeKind`] and `SearchTermKind`, so a person
+/// reading the index can join a number to what it means. Written from
+/// the enums on every open: a variant added is in the table at once.
+async fn write_kind_names(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    use strum::VariantArray;
+    for kind in EdgeKind::VARIANTS {
+        sql!(
+            "etl.render.grid.write_edge_kind_name",
+            "INSERT OR REPLACE INTO edge_kinds (kind, name) VALUES (?, ?)"
+        )
+        .query()
+        .bind(kind.as_i64())
+        .bind(kind.name())
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("write the name of edge kind {}", kind.name()))?;
+    }
+    for kind in datalib_schema::search_terms::SearchTermKind::VARIANTS {
+        sql!(
+            "etl.render.grid.write_term_kind_name",
+            "INSERT OR REPLACE INTO term_kinds (kind, name) VALUES (?, ?)"
+        )
+        .query()
+        .bind(i64::from(kind.code()))
+        .bind(kind.as_str())
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("write the name of term kind {}", kind.as_str()))?;
+    }
+    Ok(())
 }
 
 /// Drop each index of the file that this build does not make: one it
@@ -1343,10 +1377,9 @@ pub async fn version(pool: &SqlitePool) -> Result<Option<String>> {
         .context("read the grid index's generation")
 }
 
-/// The index side of `markdowns.renderer_version` (`"<index>.<render>"`).
+/// The index side of `documents.renderer_version` (`"<index>.<render>"`).
 /// Bump when the rendered `.md` layout changes for every provider at
-/// once: every document's version then differs from its store's. v2:
-/// `markdowns.kind` is the document's own kind, as its row's.
+/// once: every document's version then differs from its store's.
 pub const RENDERER_VERSION: &str = "rust-v2";
 
 /// One document as handed from render to the render store and the index.
@@ -1358,7 +1391,7 @@ pub struct RenderedMarkdown {
     pub source_id: String,
     /// The source's own mark of the version this document was rendered
     /// from (a calendar event's or a contact's `modified_at`), stored in
-    /// the `markdowns` row's `upstream_cursor` column. Nothing reads it
+    /// the `documents` row's `upstream_cursor` column. Nothing reads it
     /// to decide whether a document changed. `None` when the provider has
     /// no such mark.
     pub upstream_cursor: Option<String>,
@@ -1375,11 +1408,11 @@ pub struct RenderedMarkdown {
     /// concatenated they are the document's markdown. Empty when read
     /// back from the store for indexing.
     pub sections: Vec<Section>,
-    /// The `content_hash` the store holds for this document, when it is
+    /// The `text_hash_blake3` the store holds for this document, when it is
     /// read back; `None` from a renderer, whose sections give it.
-    pub content_hash: Option<String>,
+    pub text_hash_blake3: Option<String>,
     /// Its front matter as facts: what its first section draws, kept as
-    /// data (`markdowns.front`).
+    /// data (`documents.front`).
     pub front: crate::front_matter::Front,
     /// Outgoing edges (`src_markdown_uuid == markdown_uuid`). Empty for
     /// renderers that don't emit edges; the DELETE still runs, so stale rows
@@ -2545,12 +2578,16 @@ async fn load_source(
     }))
 }
 
-/// Every document the index holds, read once a pass: the work grows with
-/// the whole index, not with what changed.
+/// Every document and every node that owns itself the index holds, read
+/// once a pass: the work grows with the whole index, not with what
+/// changed. A document's own node owns itself too, so a node is read here
+/// only when it is no document.
 const INDEXED_DOCUMENTS: Sql = sql!(
     "etl.render.grid.list_documents_by_source",
-    "SELECT source_id, markdown_uuid FROM markdowns \
-     UNION ALL SELECT source_id, uuid AS markdown_uuid FROM rendered_nodes"
+    "SELECT source_id, markdown_uuid FROM documents \
+     UNION ALL SELECT n.source_id, n.uuid AS markdown_uuid FROM data_nodes n \
+      WHERE n.owner_uuid = n.uuid \
+        AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.markdown_uuid = n.uuid)"
 );
 
 async fn load_markdown_uuids_by_source(
@@ -2663,14 +2700,18 @@ pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
         "DELETE FROM source_photos WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
     ),
     sql!(
-        "etl.render.grid.delete_markdowns_of_documents",
-        "DELETE FROM markdowns WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
-    ),
-    sql!(
-        "etl.render.grid.delete_rendered_nodes",
-        "DELETE FROM rendered_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
+        "etl.render.grid.delete_documents_rows",
+        "DELETE FROM documents WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
     ),
 ];
+
+/// What removes the owner record of a node that owns itself, which only a
+/// render store keeps: the index writes such a node's grid row when it
+/// applies the node, and keeps nothing else of it.
+const RENDER_NODE_DELETES: &[Sql] = &[sql!(
+    "etl.render.store.delete_rendered_nodes",
+    "DELETE FROM rendered_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
+)];
 
 const RENDER_CONTACT_DELETES: &[Sql] = &[
     sql!(
@@ -2697,6 +2738,15 @@ impl Store {
             Store::Index => INDEX_CONTACT_DELETES,
         }
     }
+
+    /// What removes the owner records of a set of nodes that own
+    /// themselves, beside their `data_nodes` rows.
+    pub(crate) fn delete_node_owners(self) -> &'static [Sql] {
+        match self {
+            Store::Render => RENDER_NODE_DELETES,
+            Store::Index => &[],
+        }
+    }
 }
 
 /// What removing documents took with it, which the grid index derives
@@ -2716,9 +2766,9 @@ impl Removed {
 }
 
 /// The rows the documents own: their grid rows, their outgoing edges and
-/// their `markdowns` rows; and of a node that owns itself, its
-/// `rendered_nodes` row, since an owner's uuid is a document's or a
-/// node's, never both. Not their `problems`, which say why a document
+/// their `documents` rows; and of a node that owns itself, its
+/// `rendered_nodes` row in a render store, since an owner's uuid is a
+/// document's or a node's, never both. Not their `problems`, which say why a document
 /// is the way it is and outlive one that ends with nothing.
 pub(crate) async fn delete_document_rows(
     conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
@@ -2741,7 +2791,11 @@ pub(crate) async fn delete_document_rows(
             .await
             .with_context(|| format!("delete {} document(s): {sql}", markdown_uuids.len()))?;
     }
-    for sql in DELETE_DOCUMENTS.iter().chain(store.delete_contacts()) {
+    for sql in DELETE_DOCUMENTS
+        .iter()
+        .chain(store.delete_contacts())
+        .chain(store.delete_node_owners())
+    {
         sql.query()
             .bind(&set)
             .execute(&mut **conn)
@@ -2816,6 +2870,49 @@ fn uuids_one_way(row: &GridRow) -> std::borrow::Cow<'_, GridRow> {
 
 /// Fails unless SQLite plans every one of `statements` through an index.
 #[cfg(test)]
+mod kind_names_tests {
+    use super::*;
+    use datalib_sql::test_sql;
+    use strum::VariantArray;
+
+    /// `edge_kinds` and `term_kinds` hold every variant of their enum, by
+    /// the number the index stores and the enum's own word, and nothing
+    /// else: a reader joining a number to its word gets the build's.
+    #[tokio::test]
+    async fn the_index_names_every_edge_and_term_kind_as_its_enum_does() {
+        let td = tempfile::tempdir().unwrap();
+        let pool = open_index(&td.path().join("db.sqlite"))
+            .await
+            .expect("open_index");
+        let read = |sql: Sql| {
+            let pool = pool.clone();
+            async move {
+                sql.query_as::<(i64, String)>()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        let edges = read(test_sql!("SELECT kind, name FROM edge_kinds ORDER BY kind")).await;
+        let want: Vec<(i64, String)> = EdgeKind::VARIANTS
+            .iter()
+            .map(|k| (k.as_i64(), k.name().to_string()))
+            .collect();
+        assert_eq!(edges, want);
+        assert_eq!(edges[1], (1, "reply_to".to_string()));
+        let terms = read(test_sql!("SELECT kind, name FROM term_kinds ORDER BY kind")).await;
+        let mut want: Vec<(i64, String)> = datalib_schema::search_terms::SearchTermKind::VARIANTS
+            .iter()
+            .map(|k| (i64::from(k.code()), k.as_str().to_string()))
+            .collect();
+        want.sort();
+        assert_eq!(terms, want);
+        assert!(terms.contains(&(3, "from".to_string())), "{terms:?}");
+        pool.close().await;
+    }
+}
+
+#[cfg(test)]
 pub(crate) async fn assert_searched_by_index(pool: &SqlitePool, statements: &[Sql]) {
     for sql in statements {
         // Audited: `sql` is a static literal from the test.
@@ -2880,6 +2977,7 @@ mod open_index_tests {
         let mut statements = vec![DELETE_DOCUMENT_GRID_ROWS, DELETE_DOCUMENT_NODES];
         statements.extend_from_slice(DELETE_DOCUMENTS);
         statements.extend_from_slice(Store::Index.delete_contacts());
+        statements.extend_from_slice(Store::Index.delete_node_owners());
         assert_searched_by_index(&pool, &statements).await;
         pool.close().await;
     }
@@ -2933,7 +3031,7 @@ mod insert_round_trip_tests {
     //! reports success, which is how `org_uuid` / `org_name` shipped. So every
     //! column gets a distinct sentinel and nothing may read back NULL.
     use super::*;
-    use datalib_schema::grid_rows::{content_hash, GridRow};
+    use datalib_schema::grid_rows::{body_hash_blake3, GridRow};
     use datalib_schema::providers::Provider;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use sqlx::{Column, Row, ValueRef};
@@ -2974,7 +3072,7 @@ mod insert_round_trip_tests {
             message_index: Some(3),
             entire_chat: "/chat/conv-1701".into(),
             preview: "Tea. Earl Grey. Hot.".into(),
-            content_hash: content_hash("Tea. Earl Grey. Hot."),
+            body_hash_blake3: body_hash_blake3("Tea. Earl Grey. Hot."),
             source_id: Some("claude_web".into()),
             source_url: Some("https://claude.ai/chat/conv-1701".into()),
             git_sha: Some("0123456789abcdef".into()),
@@ -3072,7 +3170,7 @@ mod write_lock_tests {
     //! and the losers time out. No artificial sleeps — the contention is real,
     //! from the same code path production uses.
     use super::*;
-    use datalib_schema::grid_rows::{content_hash, GridRow};
+    use datalib_schema::grid_rows::{body_hash_blake3, GridRow};
     use datalib_schema::providers::Provider;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::str::FromStr;
@@ -3112,7 +3210,7 @@ mod write_lock_tests {
             message_index: None,
             entire_chat: format!("/chat/{uuid}"),
             preview: format!("body for {uuid}"),
-            content_hash: content_hash(&format!("body for {uuid}")),
+            body_hash_blake3: body_hash_blake3(&format!("body for {uuid}")),
             source_id: Some("test".into()),
             source_url: None,
             git_sha: None,
@@ -3133,7 +3231,7 @@ mod write_lock_tests {
             h3: None,
         };
         RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: uuid.clone(),
             source_id: "test".into(),
             upstream_cursor: None,
@@ -3213,13 +3311,13 @@ mod write_lock_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM markdowns")
+        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM documents")
             .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(grid_n as usize, TOTAL, "grid_rows row count");
-        assert_eq!(md_n as usize, TOTAL, "markdowns row count");
+        assert_eq!(md_n as usize, TOTAL, "documents row count");
 
         let m = write_lock.metrics();
         assert_eq!(m.acquisitions as usize, TOTAL, "acquisitions");
@@ -3275,13 +3373,13 @@ mod write_lock_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM markdowns")
+        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM documents")
             .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(grid_n as usize, TOTAL, "grid_rows row count after COMMIT");
-        assert_eq!(md_n as usize, TOTAL, "markdowns row count after COMMIT");
+        assert_eq!(md_n as usize, TOTAL, "documents row count after COMMIT");
 
         let m = write_lock.metrics();
         assert_eq!(m.acquisitions as usize, TOTAL, "acquisitions");
@@ -3319,12 +3417,12 @@ mod write_lock_tests {
     }
 
     /// A document re-rendered with every row rejected keeps no
-    /// `markdowns` row: before this, the old render's title, timestamps
+    /// `documents` row: before this, the old render's title, timestamps
     /// and `render_unit_key` outlived the rows they described. Found by the
     /// contract harness on a gitlab merge request re-keyed under another
     /// render unit whose rows all failed `created_at`.
     #[tokio::test]
-    async fn a_document_re_rendered_with_no_rows_loses_its_markdowns_row() {
+    async fn a_document_re_rendered_with_no_rows_loses_its_documents_row() {
         let dir = tempdir().unwrap();
         let pool = open_pool(&dir.path().join("empty.doltlite_db"), 2).await;
         super::init_schema(&pool).await.expect("init_schema");
@@ -3341,7 +3439,7 @@ mod write_lock_tests {
         assert_eq!(inserted, 0);
 
         let render_units: Vec<Option<String>> =
-            test_sql!("SELECT render_unit_key FROM markdowns WHERE markdown_uuid = ?")
+            test_sql!("SELECT render_unit_key FROM documents WHERE markdown_uuid = ?")
                 .query_scalar()
                 .bind(&md.markdown_uuid)
                 .fetch_all(&pool)
@@ -3349,7 +3447,7 @@ mod write_lock_tests {
                 .unwrap();
         assert!(
             render_units.is_empty(),
-            "no markdowns row, old render unit or new: {render_units:?}"
+            "no documents row, old render unit or new: {render_units:?}"
         );
         let grid_n: i64 = test_sql!("SELECT COUNT(*) FROM grid_rows")
             .query_scalar()
@@ -3393,8 +3491,8 @@ mod shape_tests {
     async fn holding_one_document(db: &Path) -> SqlitePool {
         let pool = open_index(db).await.unwrap();
         test_sql!(
-            "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind) \
-             VALUES ('md-1', 'claude_web', 'claude', 'Chat')"
+            "INSERT INTO documents (markdown_uuid, source_id) \
+             VALUES ('md-1', 'claude_web')"
         )
         .query()
         .execute(&pool)
@@ -3404,7 +3502,7 @@ mod shape_tests {
     }
 
     async fn documents(pool: &SqlitePool) -> i64 {
-        test_sql!("SELECT count(*) FROM markdowns")
+        test_sql!("SELECT count(*) FROM documents")
             .query_scalar()
             .fetch_one(pool)
             .await
@@ -3467,11 +3565,18 @@ mod shape_tests {
         crate::grid_index::close_index(pool).await.unwrap();
     }
 
+    fn read_at_c1() -> datalib_search_index::ReadAt {
+        datalib_search_index::ReadAt {
+            commit: "c1".into(),
+            text_version: datalib_search_index::text::INDEX_TEXT_VERSION,
+        }
+    }
+
     fn search_doc(uuid: &str) -> datalib_search_index::IndexDoc {
         datalib_search_index::IndexDoc {
             source_id: "claude_web".into(),
             markdown_uuid: uuid.into(),
-            content_hash: format!("hash-{uuid}"),
+            key: datalib_search_index::IndexKey::drawn_now(format!("hash-{uuid}")),
             title: "Ten Forward".into(),
             head: None,
             sections: vec![datalib_search_index::IndexSection {
@@ -3669,7 +3774,10 @@ mod shape_tests {
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         let many: Vec<_> = (0..2000).map(|i| search_doc(&format!("md-{i}"))).collect();
         search.put(&many).await.unwrap();
-        search.set_read_at("claude_web", Some("c1")).await.unwrap();
+        search
+            .set_read_at("claude_web", Some(&read_at_c1()))
+            .await
+            .unwrap();
         search.close().await;
         let before = generation(&pool).await;
         recorded_by_another_build(&pool, &["", ".keywords"]).await;
@@ -3700,8 +3808,8 @@ mod shape_tests {
         // tables again takes back.
         test_sql!(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
-             INSERT INTO markdowns (markdown_uuid, source_id, provider, kind) \
-             SELECT 'md-many-' || i || hex(randomblob(48)), 'claude_web', 'claude', 'Chat' FROM n"
+             INSERT INTO documents (markdown_uuid, source_id) \
+             SELECT 'md-many-' || i || hex(randomblob(48)), 'claude_web' FROM n"
         )
         .query()
         .execute(&pool)
@@ -3717,7 +3825,10 @@ mod shape_tests {
         .unwrap();
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         search.put(&[search_doc("md-1")]).await.unwrap();
-        search.set_read_at("claude_web", Some("c1")).await.unwrap();
+        search
+            .set_read_at("claude_web", Some(&read_at_c1()))
+            .await
+            .unwrap();
         search.close().await;
         recorded_by_another_build(&pool, &["", ".grid"]).await;
         crate::grid_index::close_index(pool).await.unwrap();
@@ -3738,8 +3849,8 @@ mod shape_tests {
         assert_eq!(keyword_documents(&db).await, ["md-1"]);
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         assert_eq!(
-            search.read_at("claude_web").await.unwrap().as_deref(),
-            Some("c1")
+            search.read_at("claude_web").await.unwrap(),
+            Some(read_at_c1())
         );
         search.close().await;
     }
@@ -3806,7 +3917,7 @@ mod shape_tests {
         lock.begin_transaction().await.unwrap();
         {
             let mut guard = lock.acquire().await.unwrap();
-            let n: i64 = test_sql!("SELECT count(*) FROM markdowns")
+            let n: i64 = test_sql!("SELECT count(*) FROM documents")
                 .query_scalar()
                 .fetch_one(&mut **guard.conn())
                 .await
@@ -3825,7 +3936,7 @@ mod shape_tests {
             );
             {
                 let mut guard = lock.acquire().await.unwrap();
-                test_sql!("DELETE FROM markdowns")
+                test_sql!("DELETE FROM documents")
                     .query()
                     .execute(&mut **guard.conn())
                     .await
@@ -3997,7 +4108,7 @@ mod source_cursor_tests {
             .build()
             .unwrap();
         RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: uuid.to_string(),
             source_id: source.to_string(),
             // Fingerprint follows the text, the way a renderer's does.
@@ -4116,7 +4227,7 @@ mod source_cursor_tests {
             .await
             .unwrap();
         let hash: Option<String> =
-            test_sql!("SELECT content_hash FROM markdowns WHERE markdown_uuid = 'md-s'")
+            test_sql!("SELECT text_hash_blake3 FROM documents WHERE markdown_uuid = 'md-s'")
                 .query_scalar()
                 .fetch_one(&pool)
                 .await
@@ -4441,7 +4552,7 @@ mod source_cursor_tests {
 
     async fn rows_of(pool: &SqlitePool, source: &str) -> Vec<String> {
         test_sql!(
-            "SELECT g.uuid FROM grid_rows g JOIN markdowns m USING (markdown_uuid) \
+            "SELECT g.uuid FROM grid_rows g JOIN documents m USING (markdown_uuid) \
               WHERE m.source_id = ? ORDER BY g.uuid"
         )
         .query_scalar()
@@ -4627,7 +4738,7 @@ mod source_cursor_tests {
             format!("{err:#}").contains("node shared is told of by both a and b"),
             "{err:#}"
         );
-        let indexed: Vec<String> = test_sql!("SELECT markdown_uuid FROM markdowns ORDER BY 1")
+        let indexed: Vec<String> = test_sql!("SELECT markdown_uuid FROM documents ORDER BY 1")
             .query_scalar()
             .fetch_all(&pool)
             .await

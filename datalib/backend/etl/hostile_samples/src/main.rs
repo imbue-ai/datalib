@@ -218,7 +218,6 @@ fn chat_common() -> Result<Vec<Document>> {
         render_version: 1,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Conversation,
-        fetch_on_request: false,
     };
     let item = |uuid: &str, author: String, text: Option<String>| NormalizedChatItem {
         reply_to: None,
@@ -262,6 +261,7 @@ fn chat_common() -> Result<Vec<Document>> {
         byte_len: Some(1701),
         source_url: url,
         ref_id: None,
+        key: None,
     };
 
     let mut said = item(
@@ -331,6 +331,7 @@ fn chat_common() -> Result<Vec<Document>> {
         &profile,
         &[chat],
         "hostile",
+        "hostile/ingest",
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {

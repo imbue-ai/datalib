@@ -344,6 +344,30 @@ impl Open {
     }
 }
 
+/// What to compact once `closed` closes with `outcome`: when it is the
+/// upgrade's request and it finished, the steps it re-ran that take
+/// `--compact`. A full rewrite leaves the store's old version beside the
+/// new, and one library's render stores held 12.5 GB of them, which
+/// slowed every later read until a person freed the space.
+fn compacted_after(graph: &Graph, closed: &Open, outcome: RequestOutcome) -> Vec<String> {
+    let finished_upgrade =
+        closed.opened_by == super::serve::UPGRADE_REQUESTER && outcome == RequestOutcome::Done;
+    let Some(how) = JobKind::Compact.shrink().filter(|_| finished_upgrade) else {
+        return Vec::new();
+    };
+    closed
+        .roots
+        .iter()
+        .filter(|r| {
+            graph
+                .by_id
+                .get(*r)
+                .is_some_and(|&i| graph.steps[i].takes(how.verb()))
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether an upgrade is under way: the launch's prepare pass, or the
 /// request it opened to re-run what the pass could not bring up to date.
 /// Every other request waits for it (`dag/README.md` §"Upgrading a root").
@@ -919,6 +943,18 @@ impl Runner {
                     }
                 };
                 store.close_request(&closed.id, outcome, step).await?;
+                let to_compact = compacted_after(graph, &closed, outcome);
+                if !to_compact.is_empty() {
+                    store
+                        .open_job(
+                            JobKind::Compact,
+                            &to_compact,
+                            super::serve::UPGRADE_REQUESTER,
+                        )
+                        .await?;
+                    // This loop's own write moves no data_version it sees.
+                    intent_reader.seen = None;
+                }
             }
             // A re-run that failed or was stopped leaves the upgrade open
             // until a later sync runs the step, or it is turned off. A stop
