@@ -122,8 +122,10 @@ pub struct GridRow {
     #[col(sql = "INTEGER", is = "document")]
     pub is_document: bool,
     /// Display name of the author: the model slug for LLM responses, the
-    /// account for user input, the real name for Slack. Searched through
-    /// the search terms (`from:`, an `author` term), not by its own key.
+    /// account for user input, the real name for Slack. Null where no one
+    /// wrote the row: a heading such as "Description" or a file's name, a
+    /// count of reactors, a device. Searched through the search terms
+    /// (`from:`, an `author` term), not by its own key.
     #[col(sql = "VARCHAR(255)")]
     pub author: Option<String>,
     /// The author as an identifier (`datalib_handle`: `email:…`, `tel:…`,
@@ -309,8 +311,10 @@ pub struct GridRow {
     pub byte_size: Option<i64>,
     /// How many things this row counts: rows in a table, files under a
     /// directory, messages in a conversation. 1 when the row is one of
-    /// the things a collection counts (a message); NULL when it is a
-    /// single thing that is not counted by anything (a reaction).
+    /// the things a collection counts (a message), or how many reacted
+    /// on a reaction row that counts reactors without naming them; NULL
+    /// when it is a single thing that is not counted by anything (one
+    /// person's reaction).
     ///
     /// Deliberately unitless — what is being counted is `kind`'s job to
     /// say, not this column's.

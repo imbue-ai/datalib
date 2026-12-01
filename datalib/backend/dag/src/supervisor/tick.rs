@@ -123,6 +123,10 @@ pub struct Request {
     /// Kept waiting while an upgrade runs: a step only it wants waits
     /// for the upgrade, and it does not close.
     pub held: bool,
+    /// It wants only its roots and the steps between them, not what
+    /// reads its last roots: the upgrade's re-runs, which end once the
+    /// library is in this build's shape.
+    pub ends_at_roots: bool,
 }
 
 /// What has happened, as the host last heard it.
@@ -300,7 +304,16 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
     let scopes: Vec<Vec<bool>> = intent
         .requests
         .iter()
-        .map(|r| scope(&readers, &r.roots))
+        .map(|r| {
+            let below = scope(&readers, &r.roots);
+            match r.ends_at_roots {
+                true => {
+                    let above = feeding(shape, &r.roots);
+                    below.iter().zip(above).map(|(&b, a)| b && a).collect()
+                }
+                false => below,
+            }
+        })
         .collect();
     // A step at or below one the upgrade must re-run reads what that
     // re-run rewrites whole, so it runs once on the finished result.
@@ -548,6 +561,19 @@ fn scope(readers: &[Vec<StepIx>], roots: &[StepIx]) -> Vec<bool> {
     seen
 }
 
+/// The roots and everything they read, transitively.
+fn feeding(shape: &Shape, roots: &[StepIx]) -> Vec<bool> {
+    let mut seen = vec![false; shape.steps.len()];
+    let mut stack: Vec<StepIx> = roots.to_vec();
+    while let Some(i) = stack.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        stack.extend(shape.steps[i].reads.iter().copied());
+    }
+    seen
+}
+
 fn consumed_now(step: &StepShape, facts: &Facts) -> Consumed {
     Consumed {
         fingerprint: step.fingerprint.clone(),
@@ -702,6 +728,7 @@ mod tests {
                 roots: roots.to_vec(),
                 opened: Seq(opened),
                 held: false,
+                ends_at_roots: false,
             }],
             turned_off: BTreeSet::new(),
         }
@@ -946,6 +973,39 @@ mod tests {
 
         intent.requests[0].held = false;
         assert_eq!(started(&tick(&s, &intent, &facts)), vec![0]);
+    }
+
+    /// The upgrade held the library until every embed below the index
+    /// had run, though browsing reads none of them. It ends at its last
+    /// re-run, and what reads that is left for a sync.
+    #[test]
+    fn a_request_that_ends_at_its_roots_wants_nothing_below_them() {
+        // source 0 → render 1 → index 2 → embed 3; the upgrade re-runs 1 and 2.
+        let s = shape(&[&[], &[0], &[1], &[2]]);
+        let mut facts = all_fresh(&s, 1);
+        facts.steps[1].needs_rerun = true;
+        facts.steps[2].needs_rerun = true;
+        let mut intent = request(&[1, 2], 5);
+        intent.requests[0].ends_at_roots = true;
+
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(t.scopes[0], vec![false, true, true, false]);
+        let c1 = start_of(&t, 1);
+        run(&mut facts, 1, 6);
+        facts.steps[1].needs_rerun = false;
+        finish(&mut facts, 1, c1, Ok("v1'"));
+        let c2 = start_of(&tick(&s, &intent, &facts), 2);
+        run(&mut facts, 2, 7);
+        facts.steps[2].needs_rerun = false;
+        finish(&mut facts, 2, c2, Ok("v2'"));
+
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(t.states[3], StepState::Stale, "{t:?}");
+        assert_eq!(t.closed, vec![(0, Outcome::Done)]);
+
+        intent.requests[0].ends_at_roots = false;
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(started(&t), vec![3], "an ordinary request reaches it");
     }
 
     /// A download held for the upgrade sits above a render the upgrade
@@ -1278,11 +1338,13 @@ mod tests {
                     roots: vec![0],
                     opened: Seq(5),
                     held: false,
+                    ends_at_roots: false,
                 },
                 Request {
                     roots: vec![2],
                     opened: Seq(5),
                     held: false,
+                    ends_at_roots: false,
                 },
             ],
             turned_off: BTreeSet::new(),

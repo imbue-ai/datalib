@@ -83,7 +83,9 @@ use datalib_schema::providers::Provider;
 ///     bot's, not "unknown".
 /// v26: each workspace and channel is emitted once, owning itself.
 /// v27: a DM or group DM sits under its workspace's `DMs`.
-pub const RENDER_VERSION: u32 = 27;
+/// v28: a reaction counted without names has no `author`; its count is
+///     its `item_count`.
+pub const RENDER_VERSION: u32 = 28;
 
 #[derive(Debug, Default)]
 pub struct RenderSummary {
@@ -821,8 +823,7 @@ fn build_reactions(
                 count: 1,
                 reaction_uuid: id.uuid.clone(),
                 reactor_handle: None,
-                // A count, not a person.
-                reactor_kind: AuthorKind::Unknown,
+                reactor_kind: AuthorKind::NoAuthor,
                 reactor_display: format!("{count}"),
                 emoji,
                 date_ms,

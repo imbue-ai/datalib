@@ -33,7 +33,7 @@ diff_changed_columns:
 id:
   checked: beeper 24, chatgpt-api 33, claude-api 82, claude-code 32, codex 43, discord 169, facebook 71, garmin 16, github 11, gitlab 10, google-drive 16, google-takeout 77, granola 22, linkedin 18, notion 8, ship-air 3, signal 15, slack 44, slack-diff 13, sms-backup-restore 14, tng_calendar 11, tng_contacts 15, tng_contacts-diff 5, tng_email 20, tng_pdfs 14, whatsapp 30, yolink 5
 item_count:
-  checked: beeper 20, chatgpt-api 31, claude-api 50, claude-code 13, codex 17, discord 108, facebook 66, garmin 9, github 10, gitlab 9, google-drive 8, google-takeout 71, granola 22, linkedin 17, notion 8, ship-air 1, signal 15, slack 30, slack-diff 9, sms-backup-restore 11, tng_calendar 9, tng_contacts 12, tng_contacts-diff 5, tng_email 14, tng_pdfs 4, whatsapp 24, yolink 1
+  checked: beeper 20, chatgpt-api 31, claude-api 50, claude-code 13, codex 17, discord 123, facebook 66, garmin 9, github 10, gitlab 9, google-drive 8, google-takeout 71, granola 22, linkedin 17, notion 8, ship-air 1, signal 15, slack 30, slack-diff 9, sms-backup-restore 11, tng_calendar 9, tng_contacts 12, tng_contacts-diff 5, tng_email 14, tng_pdfs 4, whatsapp 24, yolink 1
 kind:
   checked: beeper 24, chatgpt-api 33, claude-api 82, claude-code 32, codex 43, discord 169, facebook 71, garmin 16, github 11, gitlab 10, google-drive 16, google-takeout 77, granola 22, linkedin 18, notion 8, ship-air 3, signal 15, slack 45, slack-diff 13, sms-backup-restore 14, tng_calendar 11, tng_contacts 15, tng_contacts-diff 5, tng_email 21, tng_pdfs 14, whatsapp 30, yolink 5
 meaning: its opening words
@@ -104,8 +104,8 @@ terms: cc:
   checked: tng_email 2
   never: beeper, chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-drive, google-takeout, granola, linkedin, notion, ship-air, signal, slack, slack-diff, sms-backup-restore, tng_calendar, tng_contacts, tng_contacts-diff, tng_pdfs, whatsapp, yolink
 terms: from:
-  checked: beeper 28, chatgpt-api 52, claude-api 141, claude-code 38, codex 53, discord 248, facebook 106, garmin 15, github 20, gitlab 18, google-drive 14, google-takeout 120, granola 29, linkedin 15, notion 16, ship-air 2, signal 25, slack 47, slack-diff 20, sms-backup-restore 20, tng_calendar 10, tng_email 16, tng_pdfs 7, whatsapp 50, yolink 4
-  never: tng_contacts, tng_contacts-diff
+  checked: beeper 28, chatgpt-api 52, claude-api 134, claude-code 38, codex 53, discord 233, facebook 106, garmin 15, github 20, gitlab 18, google-drive 14, google-takeout 120, granola 24, linkedin 15, notion 16, signal 25, slack 47, slack-diff 20, sms-backup-restore 20, tng_calendar 10, tng_email 16, tng_pdfs 7, whatsapp 50
+  never: ship-air, tng_contacts, tng_contacts-diff, yolink
 terms: label:
   checked: google-takeout 6, tng_email 16
   never: beeper, chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-drive, granola, linkedin, notion, ship-air, signal, slack, slack-diff, sms-backup-restore, tng_calendar, tng_contacts, tng_contacts-diff, tng_pdfs, whatsapp, yolink
@@ -119,7 +119,8 @@ terms: to:
   checked: google-takeout 8, granola 10, signal 10, sms-backup-restore 7, tng_email 8, whatsapp 13
   never: beeper, chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-drive, linkedin, notion, ship-air, slack, slack-diff, tng_calendar, tng_contacts, tng_contacts-diff, tng_pdfs, yolink
 terms: with:
-  checked: beeper 39, chatgpt-api 59, claude-api 148, claude-code 42, codex 57, discord 319, facebook 138, garmin 15, github 20, gitlab 18, google-drive 14, google-takeout 144, granola 46, linkedin 26, notion 16, ship-air 2, signal 45, slack 73, slack-diff 27, sms-backup-restore 35, tng_calendar 10, tng_contacts 33, tng_contacts-diff 12, tng_email 44, tng_pdfs 7, whatsapp 72, yolink 4
+  checked: beeper 39, chatgpt-api 59, claude-api 141, claude-code 42, codex 57, discord 304, facebook 138, garmin 15, github 20, gitlab 18, google-drive 14, google-takeout 144, granola 41, linkedin 26, notion 16, signal 45, slack 73, slack-diff 27, sms-backup-restore 35, tng_calendar 10, tng_contacts 33, tng_contacts-diff 12, tng_email 44, tng_pdfs 7, whatsapp 72
+  never: ship-air, yolink
 touched_at:
   checked: beeper 24, chatgpt-api 33, claude-api 78, claude-code 31, codex 42, discord 156, facebook 70, garmin 4, github 10, gitlab 9, google-drive 8, google-takeout 56, granola 22, linkedin 14, notion 8, ship-air 3, signal 15, slack 37, slack-diff 13, sms-backup-restore 14, tng_calendar 9, tng_contacts 8, tng_contacts-diff 3, tng_email 14, tng_pdfs 5, whatsapp 30, yolink 5
 words: its rarest word

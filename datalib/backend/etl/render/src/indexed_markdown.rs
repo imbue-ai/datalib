@@ -72,6 +72,14 @@ const DOCUMENT_FOLDS: Sql = sql!(
     "etl.render.store.delete_folds_of_document",
     "DELETE FROM folds WHERE document_uuid = ?"
 );
+const REMOVED_SIZES: Sql = sql!(
+    "etl.render.store.delete_sizes_of_documents",
+    "DELETE FROM document_sizes WHERE document_uuid IN (SELECT value FROM json_each(?))"
+);
+const DOCUMENT_SIZE: Sql = sql!(
+    "etl.render.store.delete_size_of_document",
+    "DELETE FROM document_sizes WHERE document_uuid = ?"
+);
 /// Every column of `sections`, in the order a `SectionRow` is read.
 const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, framed, form, author, \
      author_handle, at, tags, link, reactions, replies, replies_held, continues, addressed, \
@@ -155,7 +163,12 @@ async fn put_sections(write_lock: &WriteLock, md: &RenderedDocument) -> Result<(
     }
     let mut guard = write_lock.acquire().await?;
     let conn = guard.conn();
-    for sql in [DOCUMENT_SECTIONS, DOCUMENT_DRAWN, DOCUMENT_FOLDS] {
+    for sql in [
+        DOCUMENT_SECTIONS,
+        DOCUMENT_DRAWN,
+        DOCUMENT_FOLDS,
+        DOCUMENT_SIZE,
+    ] {
         sql.query()
             .bind(&md.document_uuid)
             .execute(&mut **conn)
@@ -192,7 +205,9 @@ async fn put_sections(write_lock: &WriteLock, md: &RenderedDocument) -> Result<(
         .await
         .with_context(|| format!("document {}: store fold {}", md.document_uuid, row.seq))?;
     }
+    let mut text_bytes = 0i64;
     for row in crate::section::stored(&md.document_uuid, &md.sections) {
+        text_bytes += row.text.len() as i64;
         // Every value bound; the column list is a constant.
         Sql::dynamic(
             sql_id!("etl.render.store.insert_section"),
@@ -223,6 +238,18 @@ async fn put_sections(write_lock: &WriteLock, md: &RenderedDocument) -> Result<(
         .execute(&mut **conn)
         .await
         .with_context(|| format!("document {}: store section {}", md.document_uuid, row.seq))?;
+    }
+    if !md.sections.is_empty() {
+        sql!(
+            "etl.render.store.insert_document_size",
+            "INSERT INTO document_sizes (document_uuid, text_bytes) VALUES (?, ?)"
+        )
+        .query()
+        .bind(&md.document_uuid)
+        .bind(text_bytes)
+        .execute(&mut **conn)
+        .await
+        .with_context(|| format!("document {}: store its size", md.document_uuid))?;
     }
     Ok(())
 }
@@ -317,12 +344,56 @@ pub fn path_for(rendered_root: &Path) -> PathBuf {
 ///
 /// One list so the DDL pass cannot cover a different set than the
 /// schema check — the same reason `grid_index::index_ddl` exists.
-fn store_ddl() -> Vec<&'static str> {
+/// This store's DDL as of rung `version` of its [`LADDER`]: without the
+/// tables a later rung adds.
+fn store_ddl_at(version: u32) -> Vec<&'static str> {
     store_tables()
+        .filter(|(table, _)| {
+            LADDERED
+                .iter()
+                .all(|&(rung, added)| added != *table || rung <= version)
+        })
         .map(|(_table, ddl)| ddl)
         .chain(std::iter::once(RENDER_INPUTS_INDEX))
         .collect()
 }
+
+fn store_ddl() -> Vec<&'static str> {
+    store_ddl_at(datalib_store_meta::ladder::top(LADDER))
+}
+
+/// The tables [`LADDER`] adds, each with the rung that adds it. They are
+/// filled from what a store already holds, so a store rendered before
+/// them climbs to them in place rather than rendering again.
+const LADDERED: &[(u32, &str)] = &[(1, "document_sizes")];
+
+/// The render store's migration ladder (`etl/README.md` § "The migration
+/// ladder"). Every other change to its tables renders the source again.
+pub const LADDER: &[datalib_store_meta::Migration] = &[datalib_store_meta::Migration {
+    version: 1,
+    name: "document_sizes holds each document's text bytes",
+    apply: |conn| {
+        Box::pin(async move {
+            Sql::ddl(
+                sql_id!("etl.render.store.create_document_sizes"),
+                datalib_schema::document_sizes::DDL[0].1,
+            )
+            .query()
+            .execute(&mut *conn)
+            .await?;
+            sql!(
+                "etl.render.store.fill_document_sizes",
+                "INSERT INTO document_sizes (document_uuid, text_bytes) \
+                 SELECT document_uuid, SUM(length(CAST(text AS BLOB))) FROM sections \
+                 GROUP BY document_uuid"
+            )
+            .query()
+            .execute(&mut *conn)
+            .await?;
+            Ok(())
+        })
+    },
+}];
 
 /// Which grid row a raw record a download's problem names belongs to,
 /// where this store holds that row: `<table>:<id>` as the problem spells
@@ -346,6 +417,7 @@ pub(crate) fn store_tables() -> impl Iterator<Item = (&'static str, &'static str
         .chain(datalib_schema::sections::DDL.iter())
         .chain(datalib_schema::drawings::DDL.iter())
         .chain(datalib_schema::folds::DDL.iter())
+        .chain(datalib_schema::document_sizes::DDL.iter())
         .chain(SOURCE_CONTACTS_DDL.iter())
         .chain(SOURCE_CONTACT_HANDLES_DDL.iter())
         .chain(SOURCE_PHOTOS_DDL.iter())
@@ -395,20 +467,26 @@ const DOCUMENTS_FOR_RENDER_UNITS: Sql = sql!(
      WHERE render_unit_key IN (SELECT value FROM json_each(?1))"
 );
 
-/// This store's shape: what its `_datalib_meta` records, what the render
-/// step folds into its params so a change to any render-store table
-/// re-renders every source, and what the index compares before it reads
-/// one. Nobody has to remember a bump, and a column added to `grid_rows`
-/// is not `NULL` on every row rendered before it.
+/// What the render step folds into its params, so a change to any
+/// render-store table re-renders every source: the store's tables less
+/// what its [`LADDER`] adds, which a store reaches in place. Nobody has to
+/// remember a bump, and a column added to `grid_rows` is not `NULL` on
+/// every row rendered before it.
 pub fn schema_hash() -> String {
-    shape().tables
+    shape_at(0).tables
 }
 
 /// This store's whole shape, its lookup indexes included: what its owner
 /// records and what [`IndexedMarkdownStore::open_for_reading`] requires.
 pub fn shape() -> datalib_store_meta::Shape {
+    shape_at(datalib_store_meta::ladder::top(LADDER))
+}
+
+/// The shape a store this build wrote records at rung `version` of its
+/// [`LADDER`]: one recording it climbs to [`shape`] in its owner's open.
+pub fn shape_at(version: u32) -> datalib_store_meta::Shape {
     let indexes: Vec<&str> = lookup_indexes().collect();
-    datalib_etl::doltlite_raw::derived_shape(&store_ddl(), &indexes)
+    datalib_etl::doltlite_raw::derived_shape_at(&store_ddl_at(version), &indexes, version)
 }
 
 /// One raw row a render unit's render asked for, found or not.
@@ -504,11 +582,13 @@ impl IndexedMarkdownStore {
             .with_context(|| format!("mkdir -p {}", rendered_root.display()))?;
         let path = path_for(rendered_root);
         let indexes: Vec<&str> = lookup_indexes().collect();
-        let pool = blocking(datalib_etl::doltlite_raw::open_derived_indexed(
+        let pool = blocking(datalib_etl::doltlite_raw::open_derived_laddered(
             &path,
             &store_ddl(),
             &indexes,
             datalib_etl::doltlite_raw::StoreKind::Render,
+            LADDER,
+            shape_at,
         ))
         .with_context(|| format!("open indexed markdown store {}", path.display()))?;
         let store = Self {
@@ -807,7 +887,12 @@ impl IndexedMarkdownStore {
                 )?;
                 let mut guard = self.write_lock.acquire().await?;
                 let conn = guard.conn();
-                for sql in [REMOVED_SECTIONS, REMOVED_DRAWN, REMOVED_FOLDS] {
+                for sql in [
+                    REMOVED_SECTIONS,
+                    REMOVED_DRAWN,
+                    REMOVED_FOLDS,
+                    REMOVED_SIZES,
+                ] {
                     sql.query()
                         .bind(&set)
                         .execute(&mut **conn)
@@ -838,7 +923,12 @@ impl IndexedMarkdownStore {
                 )
                 .await
                 .context("remove documents from the store")?;
-                for sql in [REMOVED_SECTIONS, REMOVED_DRAWN, REMOVED_FOLDS] {
+                for sql in [
+                    REMOVED_SECTIONS,
+                    REMOVED_DRAWN,
+                    REMOVED_FOLDS,
+                    REMOVED_SIZES,
+                ] {
                     sql.query()
                         .bind(&set)
                         .execute(&mut **conn)
@@ -1233,6 +1323,40 @@ impl IndexedMarkdownStore {
         })
     }
 
+    /// How many bytes of text the documents `only` names hold between them,
+    /// or every document when it is `None`: how much a reader has ahead of
+    /// it before it reads one.
+    pub fn text_bytes(&self, only: Option<&[String]>) -> Result<i64> {
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            let conn = guard.conn();
+            let bytes: i64 = match only {
+                None => {
+                    sql!(
+                        "etl.render.store.sum_text_bytes",
+                        "SELECT COALESCE(SUM(text_bytes), 0) FROM document_sizes"
+                    )
+                    .query_scalar()
+                    .fetch_one(&mut **conn)
+                    .await
+                }
+                Some(documents) => {
+                    sql!(
+                        "etl.render.store.sum_text_bytes_of_documents",
+                        "SELECT COALESCE(SUM(text_bytes), 0) FROM document_sizes \
+                         WHERE document_uuid IN (SELECT value FROM json_each(?))"
+                    )
+                    .query_scalar()
+                    .bind(serde_json::to_string(documents)?)
+                    .fetch_one(&mut **conn)
+                    .await
+                }
+            }
+            .context("sum the documents' text bytes")?;
+            Ok(bytes)
+        })
+    }
+
     /// Every `documents` row, ordered by id: what the search index reads to
     /// learn which documents it still has to index and where their
     /// sections lie.
@@ -1272,13 +1396,17 @@ impl IndexedMarkdownStore {
 
     /// What the store keeps of these documents' sections, in order, each
     /// with the author and time of the row it is: what the search index
-    /// draws a document's text from.
+    /// draws a document's text from. An item no one wrote has no author on
+    /// its row, and takes what its header shows in its place
+    /// ("Description", "3 people"): that still says what the item is, and
+    /// an item with a lead starts a chunk of its own.
     pub fn kept_sections(&self, document_uuids: &[String]) -> Result<Vec<KeptSection>> {
         blocking(async {
             sql!(
                 "etl.render.store.read_kept_sections",
                 "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.framed, s.addressed, \
-                        s.labels, g.author, g.author_handle, g.created_at \
+                        s.labels, COALESCE(g.author, s.author) AS author, \
+                        g.author_handle, g.created_at \
                  FROM sections s LEFT JOIN grid_rows g ON g.uuid = s.uuid \
                  WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
                  ORDER BY s.document_uuid, s.seq"
@@ -2277,6 +2405,8 @@ mod tests {
             DOCUMENT_DRAWN,
             REMOVED_FOLDS,
             DOCUMENT_FOLDS,
+            REMOVED_SIZES,
+            DOCUMENT_SIZE,
         ];
         statements.extend_from_slice(crate::grid_index::DELETE_DOCUMENTS);
         statements.extend_from_slice(crate::grid_index::Store::Render.delete_contacts());
@@ -2885,9 +3015,184 @@ mod tests {
         st.close();
     }
 
+    /// The index said how many documents it had left, which told nothing
+    /// of how long they would take. Each document's text bytes are kept
+    /// beside it as its sections hold them, go with it, and are summed for
+    /// any set of documents; a document with no sections holds none.
+    #[test]
+    fn a_documents_text_bytes_are_kept_beside_it() {
+        use crate::section::Section;
+        let td = tempfile::tempdir().unwrap();
+        let st = store(td.path());
+        for (id, text) in [("a", "Page text\n"), ("b", "Pagé\n")] {
+            let d = RenderedDocument {
+                sections: vec![Section::unkeyed(text.into())],
+                ..doc(id, "fp")
+            };
+            st.put_document(&d).unwrap();
+        }
+        st.put_document(&doc("c", "fp")).unwrap();
+        st.commit("three documents").unwrap();
+        let in_sections = |st: &IndexedMarkdownStore, id: &str| -> i64 {
+            blocking(
+                test_sql!(
+                    "SELECT COALESCE(SUM(length(CAST(text AS BLOB))), 0) FROM sections \
+                     WHERE document_uuid = ?"
+                )
+                .query_scalar()
+                .bind(id)
+                .fetch_one(&st.pool),
+            )
+            .unwrap()
+        };
+        let (a, b) = (in_sections(&st, "a"), in_sections(&st, "b"));
+        assert!(a > 0 && b > 0, "the sections hold text: {a}, {b}");
+        st.close();
+
+        let sums = |only: Option<&[&str]>| -> i64 {
+            let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+                .unwrap()
+                .expect("a committed store is readable");
+            let only: Option<Vec<String>> =
+                only.map(|ids| ids.iter().map(|s| s.to_string()).collect());
+            let bytes = rd.text_bytes(only.as_deref()).unwrap();
+            rd.close();
+            bytes
+        };
+        assert_eq!(sums(None), a + b);
+        assert_eq!(sums(Some(&["b"])), b);
+        assert_eq!(sums(Some(&["c"])), 0);
+
+        let st = store(td.path());
+        st.remove_documents(&["a".to_string()]).unwrap();
+        st.commit("a goes").unwrap();
+        st.close();
+        assert_eq!(sums(None), b);
+    }
+
+    /// A store rendered before `document_sizes` gets the table filled from
+    /// the sections it holds when its owner next opens it, without the
+    /// render that a change to any other table costs.
+    #[test]
+    fn a_store_from_before_the_sizes_climbs_to_them_in_place() {
+        let td = tempfile::tempdir().unwrap();
+        let path = path_for(td.path());
+        let indexes: Vec<&str> = lookup_indexes().collect();
+        blocking(async {
+            let pool = datalib_etl::doltlite_raw::open_derived_indexed(
+                &path,
+                &store_ddl_at(0),
+                &indexes,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+            )
+            .await
+            .unwrap();
+            for (id, seq, text) in [("a", 0, "abc"), ("a", 1, "dé"), ("b", 0, "xy")] {
+                test_sql!(
+                    "INSERT INTO sections (document_uuid, seq, text, framed, continues) \
+                     VALUES (?, ?, ?, 1, 0)"
+                )
+                .query()
+                .bind(id)
+                .bind(seq)
+                .bind(text)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            datalib_etl::doltlite_raw::commit_run(&pool, "rendered before the sizes")
+                .await
+                .unwrap();
+            let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
+            assert_eq!(meta.shape(), shape_at(0));
+            pool.close().await;
+        });
+
+        store(td.path()).close();
+        let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+            .unwrap()
+            .expect("the climbed store is in this build's shape");
+        assert_eq!(rd.text_bytes(Some(&["a".to_string()])).unwrap(), 3 + 3);
+        assert_eq!(rd.text_bytes(None).unwrap(), 3 + 3 + 2);
+        rd.close();
+    }
+
+    /// A rung reads the shape it was written for: a store from before
+    /// `sections` keyed its rows by `document_uuid` would fail it, and the
+    /// render step with it. A store in any other shape skips the ladder and
+    /// is rebuilt, which renders every document and writes its size.
+    #[test]
+    fn a_store_in_another_shape_is_rebuilt_rather_than_climbed() {
+        let td = tempfile::tempdir().unwrap();
+        let path = path_for(td.path());
+        let indexes: Vec<&str> = lookup_indexes().collect();
+        blocking(async {
+            let pool = datalib_etl::doltlite_raw::open_derived_indexed(
+                &path,
+                &store_ddl_at(0),
+                &indexes,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+            )
+            .await
+            .unwrap();
+            test_sql!(
+                "INSERT INTO sections (document_uuid, seq, text, framed, continues) \
+                 VALUES ('a', 0, 'abc', 1, 0)"
+            )
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+            for older in [
+                test_sql!("ALTER TABLE sections RENAME COLUMN document_uuid TO markdown_uuid"),
+                test_sql!("UPDATE _datalib_meta SET value = 'older' WHERE key = 'schema_hash'"),
+            ] {
+                older.query().execute(&pool).await.unwrap();
+            }
+            datalib_etl::doltlite_raw::commit_run(&pool, "an older build's shape")
+                .await
+                .unwrap();
+            pool.close().await;
+        });
+
+        store(td.path()).close();
+        let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+            .unwrap()
+            .expect("the rebuilt store is in this build's shape");
+        assert_eq!(
+            rd.text_bytes(None).unwrap(),
+            0,
+            "rebuilt empty, for a render"
+        );
+        rd.close();
+    }
+
+    /// `document_sizes` is filled by a rung and left out of what the render
+    /// step folds into its params, so nothing re-renders when it changes. A
+    /// change to it needs a rung of its own: this spells it out, so one
+    /// made without a rung fails here rather than emptying it.
+    #[test]
+    fn the_sizes_table_is_what_its_rung_made() {
+        let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            norm(datalib_schema::document_sizes::DDL[0].1),
+            norm(
+                "CREATE TABLE IF NOT EXISTS document_sizes (
+                    document_uuid VARCHAR(96) NOT NULL,
+                    text_bytes BIGINT NOT NULL,
+                    PRIMARY KEY (document_uuid)
+                )"
+            )
+        );
+        assert_eq!(datalib_store_meta::ladder::top(LADDER), 1);
+        assert_ne!(schema_hash(), shape().tables);
+    }
+
     /// The search index reads a document's kept sections with the author
     /// and time of the row each is, in order, and only the documents it
-    /// asks for, at the commit the reader opened.
+    /// asks for, at the commit the reader opened. An item whose row names
+    /// no author takes the label its header shows ("Description"), which
+    /// leads its chunk.
     #[test]
     fn a_reader_gets_kept_sections_with_their_rows_facts() {
         use crate::section::Section;
@@ -2900,10 +3205,13 @@ mod tests {
                     Section::item(
                         id,
                         "msg".into(),
-                        crate::item::Item::new(
-                            datalib_schema::sections::ItemForm::Message,
-                            "hi".into(),
-                        ),
+                        crate::item::Item {
+                            author: Some("Description".into()),
+                            ..crate::item::Item::new(
+                                datalib_schema::sections::ItemForm::Message,
+                                "hi".into(),
+                            )
+                        },
                     ),
                 ],
                 ..doc(id, "fp")
@@ -2933,7 +3241,13 @@ mod tests {
             shape,
             vec![
                 (0, None, true, None, None),
-                (1, Some("a"), false, None, Some("2026-01-01T00:00:00+00:00")),
+                (
+                    1,
+                    Some("a"),
+                    false,
+                    Some("Description"),
+                    Some("2026-01-01T00:00:00+00:00")
+                ),
             ]
         );
         let to_index = rd.documents_to_index(&["b".to_string()]).unwrap();

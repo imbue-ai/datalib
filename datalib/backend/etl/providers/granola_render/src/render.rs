@@ -35,7 +35,8 @@ use crate::store::{Held, Store};
 
 /// v2: a meeting is a chat-common chat; who was invited, the summary
 /// and the notes are its first items.
-pub const RENDER_VERSION: u32 = 2;
+/// v3: those first items have no `author`: their headings name no one.
+pub const RENDER_VERSION: u32 = 3;
 
 pub const SOURCE_LABEL: &str = "Granola";
 
@@ -352,7 +353,7 @@ fn invitation(
             let display = p.name.or(p.email).unwrap_or_default();
             (display, AuthorKind::Named, handle)
         }
-        None => ("Meeting".to_string(), AuthorKind::Unknown, None),
+        None => ("Meeting".to_string(), AuthorKind::NoAuthor, None),
     };
     let mut out = item(
         id,
@@ -411,7 +412,7 @@ fn heading_item(
     item(
         ids::part(source_id, entity_kind, &m.id),
         heading.to_string(),
-        AuthorKind::Unknown,
+        AuthorKind::NoAuthor,
         None,
         markdown.to_string(),
         stamp(m.meeting_at.as_deref(), "meeting_at"),
@@ -516,7 +517,7 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("31 min recorded"));
-        assert_eq!(items[1].author_kind, AuthorKind::Unknown);
+        assert_eq!(items[1].author_kind, AuthorKind::NoAuthor);
         assert_eq!(
             items[1].text.as_deref(),
             Some("### Farpoint\n\n- Investigate the station")

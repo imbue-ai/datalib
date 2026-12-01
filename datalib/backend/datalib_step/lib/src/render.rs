@@ -299,11 +299,30 @@ pub fn render_source(
     // the commit `unified_grid_and_search_index` last consumed — is kept, so a re-keyed
     // document reaches the index as a deletion plus an addition rather
     // than as an old row nobody ever removes.
-    let plan = RenderPlan::decide(
+    // The diff runs from the stored cursor even on a full walk: the
+    // walk renders everything, but what left since the cursor is still
+    // the only evidence that a render unit declared with nothing is gone.
+    let ReverseLookup {
+        pin: raw_pin,
+        stale,
+        removed: removed_rows,
+        bookkeeping_only,
+        cursor_gone,
+    } = reverse_lookup(
+        &store,
+        raw_db.as_deref(),
+        stored_cursor.as_ref().map(|c| c.raw_commit.as_str()),
+    )?;
+    let plan = match RenderPlan::decide(
         stored_cursor.as_ref(),
         &declared_params,
         tree_is_from_an_older_renderer(&on_disk, declared.as_ref()),
-    );
+    ) {
+        RenderPlan::FromCursor(Some(_)) if cursor_gone => {
+            RenderPlan::Everything("the raw store no longer holds the commit the last render read")
+        }
+        plan => plan,
+    };
     if let RenderPlan::Everything(why) = &plan {
         progress.set_message(&format!("{why}; re-rendering this source in full"));
         let changed = stored_cursor
@@ -322,19 +341,6 @@ pub fn render_source(
         cursor = raw_cursor.as_deref().unwrap_or("none"),
         "starting the render"
     );
-    // The diff runs from the stored cursor even on a full walk: the
-    // walk renders everything, but what left since the cursor is still
-    // the only evidence that a render unit declared with nothing is gone.
-    let ReverseLookup {
-        pin: raw_pin,
-        stale,
-        removed: removed_rows,
-        bookkeeping_only,
-    } = reverse_lookup(
-        &store,
-        raw_db.as_deref(),
-        stored_cursor.as_ref().map(|c| c.raw_commit.as_str()),
-    )?;
     let stale_render_units = stale.filter(|_| !render_everything);
 
     let mut checkpointer = datalib_etl::checkpointer::Checkpointer::new(cadence);
@@ -938,6 +944,10 @@ pub(crate) struct ReverseLookup {
     /// the sidecars, the other shared tables. Every download commits a
     /// `sync_runs` row, so this is a sync that fetched nothing new.
     pub(crate) bookkeeping_only: bool,
+    /// The raw store no longer holds the commit the cursor names: the
+    /// file was replaced since the last render, and there is no range to
+    /// diff. The run has to render everything and sweep.
+    pub(crate) cursor_gone: bool,
 }
 
 /// One table's changed keys between two commits: `changed_keys`, or a
@@ -977,10 +987,6 @@ pub(crate) fn reverse_lookup_with(
     if !raw_db.exists() {
         return Ok(ReverseLookup::default());
     }
-    let tables = store.input_tables()?;
-    if tables.is_empty() {
-        return Ok(ReverseLookup::default());
-    }
     let Some(reader) = blocking(datalib_etl::doltlite_raw::open_reader(raw_db, None))
         .with_context(|| format!("open {} for the reverse lookup", raw_db.display()))?
     else {
@@ -989,6 +995,23 @@ pub(crate) fn reverse_lookup_with(
     let pool = reader.pool().clone();
     let result = (|| -> Result<_> {
         let to = reader.pin().commit().to_string();
+        // A raw store is never folded, so a commit it does not hold means
+        // the file was replaced.
+        if blocking(datalib_etl::doltlite_raw::resolve_commit(&pool, from, None))?.is_none() {
+            tracing::warn!(
+                from,
+                "the raw store no longer holds the commit the last render read"
+            );
+            return Ok(ReverseLookup {
+                pin: Some(to),
+                cursor_gone: true,
+                ..ReverseLookup::default()
+            });
+        }
+        let tables = store.input_tables()?;
+        if tables.is_empty() {
+            return Ok(ReverseLookup::default());
+        }
         let mut changed: Vec<Input> = Vec::new();
         let mut removed: HashSet<Input> = HashSet::new();
         let mut stale: HashSet<String> = HashSet::new();
@@ -1011,9 +1034,8 @@ pub(crate) fn reverse_lookup_with(
                         changed.push(input);
                     }
                 }
-                // A cursor this store cannot resolve — the file was
-                // replaced by hand — or a table a schema change dropped.
-                // Either way the range is gone; the provider cold-starts.
+                // A table a schema change dropped: the range is gone
+                // for it, and the provider cold-starts.
                 Err(e) => {
                     tracing::warn!(
                         table,
@@ -1045,6 +1067,7 @@ pub(crate) fn reverse_lookup_with(
             stale: Some(stale),
             removed: Some(removed),
             bookkeeping_only,
+            cursor_gone: false,
         })
     })();
     blocking(pool.close());

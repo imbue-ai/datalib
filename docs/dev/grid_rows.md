@@ -463,7 +463,7 @@ Two nullable measurements. What each one measures is decided per
 | markdown.Note | — | 1 |
 | any chat-common conversation row | the sum of its items' `byte_size` | its messages: what a person or an assistant said |
 | any chat-common message row | the body's UTF-8 length | 1; — for a tool call, a tool result or a system note |
-| any chat-common reaction row | — | — |
+| any chat-common reaction row | — | how many reacted, on a row that counts reactors without naming them ("3 people"); — on one person's |
 | a sensor or Garmin page | — | its readings: rows of the raw store, or for Garmin every day of a metric with data, every weigh-in and every activity |
 | garmin.Garmin Metrics, garmin.Garmin Daily Log | — | the days with a value on the page |
 | garmin.Garmin Records | — | its entries |
@@ -479,7 +479,7 @@ attachments, whose sizes only some providers know, and not the raw
 payload. So a conversation's `byte_size` is exactly the sum of its item
 rows', and its `item_count` is how many of them were said: a tool call,
 its result, a system note and a reaction are not messages, so their
-rows carry no count.
+rows carry no count of messages.
 
 **Every document row carries an `item_count`**; the render store
 refuses one that does not. It is what the Manage screen's Items column

@@ -47,6 +47,10 @@ pub mod folds {
     include!("folds.rs");
 }
 
+pub mod document_sizes {
+    include!("document_sizes.rs");
+}
+
 pub mod search_terms {
     include!("search_terms.rs");
 }

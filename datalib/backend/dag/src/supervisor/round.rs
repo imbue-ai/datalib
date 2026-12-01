@@ -290,8 +290,13 @@ impl Open {
                 .filter_map(|r| graph.by_id.get(r).copied())
                 .collect(),
             opened: self.opened,
-            held: upgrading && self.opened_by != super::serve::UPGRADE_REQUESTER,
+            held: upgrading && !self.is_upgrade(),
+            ends_at_roots: self.is_upgrade(),
         }
+    }
+
+    fn is_upgrade(&self) -> bool {
+        self.opened_by == super::serve::UPGRADE_REQUESTER
     }
 
     /// Whether step `i` is in its scope: a root, or downstream of one.
@@ -382,30 +387,68 @@ impl Open {
     }
 }
 
-/// What to compact once `closed` closes with `outcome`: when it is the
-/// upgrade's request and it finished, the steps it re-ran that take
-/// `--compact`. A full rewrite leaves the store's old version beside the
-/// new, and one library's render stores held 12.5 GB of them, which
-/// slowed every later read until a person freed the space.
-fn compacted_after(graph: &Graph, closed: &Open, outcome: RequestOutcome) -> Vec<String> {
-    let finished_upgrade =
-        closed.opened_by == super::serve::UPGRADE_REQUESTER && outcome == RequestOutcome::Done;
-    let Some(how) =
-        crate::subprocess::Shrink::for_job(JobKind::Compact).filter(|_| finished_upgrade)
-    else {
-        return Vec::new();
-    };
-    closed
+/// What the upgrade's request covers, by step: its roots and the steps
+/// between them (`tick::Request::ends_at_roots`).
+fn rerun_span(graph: &Graph, closed: &Open) -> Vec<bool> {
+    let roots: Vec<usize> = closed
         .roots
         .iter()
-        .filter(|r| {
-            graph
-                .by_id
-                .get(*r)
-                .is_some_and(|&i| graph.steps[i].takes(how.verb()))
-        })
-        .cloned()
-        .collect()
+        .filter_map(|r| graph.by_id.get(r).copied())
+        .collect();
+    let below = graph.downstream_of(&roots);
+    let mut above = vec![false; graph.steps.len()];
+    let mut stack = roots;
+    while let Some(i) = stack.pop() {
+        if !std::mem::replace(&mut above[i], true) {
+            stack.extend(graph.deps[i].iter().copied());
+        }
+    }
+    below.iter().zip(above).map(|(&b, a)| b && a).collect()
+}
+
+/// What the loop opens once the upgrade's request `closed` has finished.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct AfterUpgrade {
+    /// The roots of a sync of what reads the re-runs (an `embed`, say),
+    /// which the upgrade did not wait for.
+    sync: Vec<String>,
+    /// The re-runs that take `--compact`: a full rewrite leaves the
+    /// store's old version beside the new, and one library's render stores
+    /// held 12.5 GB of them, which slowed every later read until a person
+    /// freed the space. Only those nothing in `sync` reads, since a
+    /// compaction keeps a step's readers from running; a store rebuilt
+    /// whole has nothing to give back anyway.
+    compact: Vec<String>,
+}
+
+fn after_upgrade(graph: &Graph, closed: &Open, outcome: RequestOutcome) -> AfterUpgrade {
+    if !(closed.is_upgrade() && outcome == RequestOutcome::Done) {
+        return AfterUpgrade::default();
+    }
+    let span = rerun_span(graph, closed);
+    let outside = |i: usize| !span[i];
+    let sync = graph
+        .topo
+        .iter()
+        .copied()
+        .filter(|&i| outside(i) && graph.deps[i].iter().any(|&d| span[d]))
+        .map(|i| graph.steps[i].id.to_string())
+        .collect();
+    let compact = match crate::subprocess::Shrink::for_job(JobKind::Compact) {
+        None => Vec::new(),
+        Some(how) => closed
+            .roots
+            .iter()
+            .filter(|r| {
+                graph.by_id.get(*r).is_some_and(|&i| {
+                    graph.steps[i].takes(how.verb())
+                        && !graph.dependents[i].iter().any(|&d| outside(d))
+                })
+            })
+            .cloned()
+            .collect(),
+    };
+    AfterUpgrade { sync, compact }
 }
 
 /// Whether an upgrade is under way: the launch's prepare pass, or the
@@ -983,7 +1026,13 @@ impl Runner {
             let mut closing = Vec::new();
             for mut o in std::mem::take(&mut intent_reader.stopped) {
                 let rows = o.closing_rows(graph, &t.states, &mut state, &mut queue, &*self.sink);
-                closing.push((o.id, RequestOutcome::Stopped, None, rows, Vec::new()));
+                closing.push((
+                    o.id,
+                    RequestOutcome::Stopped,
+                    None,
+                    rows,
+                    AfterUpgrade::default(),
+                ));
             }
             for &(r, outcome) in t.closed.iter().rev() {
                 let mut o = open.remove(r);
@@ -994,11 +1043,11 @@ impl Runner {
                     }
                 };
                 let rows = o.closing_rows(graph, &t.states, &mut state, &mut queue, &*self.sink);
-                let to_compact = compacted_after(graph, &o, outcome);
-                closing.push((o.id, outcome, step, rows, to_compact));
+                let after = after_upgrade(graph, &o, outcome);
+                closing.push((o.id, outcome, step, rows, after));
             }
             saver.save(&state).await?;
-            for (id, outcome, step, rows, to_compact) in closing {
+            for (id, outcome, step, rows, after) in closing {
                 store
                     .close_request_with_steps(&id, outcome, step.as_deref(), &rows)
                     .await?;
@@ -1008,14 +1057,14 @@ impl Runner {
                     failed_step: step,
                     steps: rows,
                 });
-                if !to_compact.is_empty() {
-                    store
-                        .open_job(
-                            JobKind::Compact,
-                            &to_compact,
-                            super::serve::UPGRADE_REQUESTER,
-                        )
-                        .await?;
+                if !after.sync.is_empty() {
+                    store.open_request(&after.sync, LOOP_OPENER).await?;
+                }
+                if !after.compact.is_empty() {
+                    let by = super::serve::UPGRADE_REQUESTER;
+                    store.open_job(JobKind::Compact, &after.compact, by).await?;
+                }
+                if after != AfterUpgrade::default() {
                     // This loop's own write moves no data_version it sees.
                     intent_reader.seen = None;
                 }
@@ -1256,6 +1305,7 @@ impl Runner {
             let task = self.verb_task(
                 &graph.steps[i],
                 &graph.fingerprints[i],
+                &graph.resolved_inputs[i],
                 datalib_config::Verb::Prepare,
                 serves,
             );
@@ -2639,6 +2689,58 @@ mod tests {
         assert_eq!(a.turned_off_by.as_deref(), Some("claude"));
         assert_eq!(a.last_invocation, None, "a step it skipped took no part");
         assert_eq!(a.last_success_at, None);
+    }
+
+    /// Once the upgrade's re-runs are done, what reads them is a sync of
+    /// its own, and the re-runs it would read are not compacted under it.
+    #[test]
+    fn a_finished_upgrade_syncs_what_reads_its_re_runs_and_compacts_the_rest() {
+        let spec = |id: &str, inputs: &[&str]| {
+            let s = StepSpec::new(
+                id,
+                StepRun::in_process(|_| async { Ok(Default::default()) }),
+            );
+            inputs.iter().fold(s, |s, i| s.input(i))
+        };
+        let mut graph = Graph::build(vec![
+            spec("a/ingest", &[]),
+            spec("a/render", &["a/ingest"]),
+            spec("idx/grid", &["a/render"]),
+            spec("a/embed", &["idx/grid"]),
+            spec("map/plot", &["a/embed"]),
+        ])
+        .unwrap();
+        for id in ["a/ingest", "a/render", "idx/grid"] {
+            let i = graph.by_id[id];
+            graph.steps[i].verbs.insert(datalib_config::Verb::Compact);
+        }
+        let upgrade = Open {
+            id: "u".into(),
+            roots: vec!["a/render".into(), "idx/grid".into()],
+            opened_by: super::super::serve::UPGRADE_REQUESTER.into(),
+            opened: Seq(1),
+            opened_at: String::new(),
+            parts: Default::default(),
+        };
+        assert_eq!(
+            after_upgrade(&graph, &upgrade, RequestOutcome::Done),
+            AfterUpgrade {
+                sync: vec!["a/embed".into()],
+                compact: vec!["a/render".into()],
+            }
+        );
+        assert_eq!(
+            after_upgrade(&graph, &upgrade, RequestOutcome::Failed),
+            AfterUpgrade::default()
+        );
+        let sync = Open {
+            opened_by: "ui".into(),
+            ..upgrade
+        };
+        assert_eq!(
+            after_upgrade(&graph, &sync, RequestOutcome::Done),
+            AfterUpgrade::default()
+        );
     }
 
     #[tokio::test]

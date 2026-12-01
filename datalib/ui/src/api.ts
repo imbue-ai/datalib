@@ -1506,7 +1506,7 @@ export type Timeseries = {
 export type Quantity = {
   /// Null when there is no figure; `note` then says why in a word.
   value: number | null;
-  /// `count` or `seconds`.
+  /// `count`, `bytes` or `seconds`.
   unit: string;
   note?: string | null;
   detail?: string | null;
