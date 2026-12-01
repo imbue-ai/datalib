@@ -7,10 +7,12 @@ import { test, expect } from "@playwright/test";
 
 import { cardOf } from "./grid-helpers";
 
-type Doc = { document_uuid: string; title: string | null };
+type Doc = { document_uuid: string; title: string | null; kind: string };
 
-async function docTitled(docs: Doc[], title: string): Promise<string> {
-  const doc = docs.find((d) => d.title === title);
+/// The page titled `title`. A discussion on a page is a document titled
+/// with its page's name, so the kind tells them apart.
+async function pageTitled(docs: Doc[], title: string): Promise<string> {
+  const doc = docs.find((d) => d.title === title && d.kind === "Notion Page");
   expect(doc, `the TNG fixture's "${title}" page`).toBeTruthy();
   return doc!.document_uuid;
 }
@@ -19,8 +21,8 @@ test("a link to another page opens that page beside this one", async ({ page }) 
   const resp = await page.request.get("/applet/unified_grid_and_search_index/docs");
   expect(resp.ok()).toBe(true);
   const docs = (await resp.json()) as Doc[];
-  const from = await docTitled(docs, "Shift Roster");
-  const to = await docTitled(docs, "Bridge Operations Handbook");
+  const from = await pageTitled(docs, "Shift Roster");
+  const to = await pageTitled(docs, "Bridge Operations Handbook");
 
   await page.goto(`/name/doc/${from}`);
   const link = page.frameLocator("iframe.doc-frame").locator(`a[href="datalib:doc/${to}"]`).first();
