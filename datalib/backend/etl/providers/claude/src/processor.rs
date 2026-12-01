@@ -83,9 +83,9 @@ impl DataProcessor for ClaudeIngest {
             )?),
             None => None,
         };
-        ctx.run_store(pool, Some(cas_pool), |sealer| async {
+        ctx.run_store(pool, Some(cas_pool), |sealer| async move {
             let s = ingest::fetch(ingest::FetchOptions {
-                db,
+                db: db.clone(),
                 latchkey: self.latchkey.clone(),
                 // users.json is expected alongside the raw store (playback seeds it).
                 export_dir: Some(self.raw_path.clone()),
@@ -104,11 +104,11 @@ impl DataProcessor for ClaudeIngest {
                 when_deleted_upstream: self.when_deleted_upstream,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
-                sealer: Some(sealer),
+                sealer: Some(sealer.clone()),
                 now: Some(ctx.now.to_string()),
             })
             .await?;
-            Ok(format!(
+            let line = format!(
                 "fetched={} skipped={} out_of_scope={} errors={} non_chat_orgs={} forbidden_orgs={} \
              pruned={} kept_deleted_upstream={} total={} projects={} projects_skipped={} project_docs={} \
              project_docs_skipped={} cowork={} cowork_skipped={} cowork_as_chats={} \
@@ -134,7 +134,16 @@ impl DataProcessor for ClaudeIngest {
                 s.requests,
                 s.forbidden_retry_attempts,
                 s.forbidden_retry_recoveries,
-            ))
+            );
+            let media = datalib_etl_web::remote_media::fetch_in_run::<ingest::schema_raw::ClaudeRemoteMediaRow>(
+                db.pool(),
+                db.cas(),
+                ctx,
+                Some(&sealer),
+                |id| Some(crate::ids::conversation(ctx.name, id).uuid),
+            )
+            .await?;
+            Ok(format!("{line} {}", media.line()))
         })
         .await
     }
@@ -161,7 +170,7 @@ impl DataProcessor for ClaudeExportIngest {
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
         ctx.run_store(pool, Some(cas_pool), |_| async {
             let s = ingest::export::ingest(ingest::export::IngestOptions {
-                db,
+                db: db.clone(),
                 input_path: self.input_path.clone(),
                 // The run-pinned `now`, so every bookkeeping stamp this
                 // ingest writes agrees with the rest of the run.
@@ -171,7 +180,7 @@ impl DataProcessor for ClaudeExportIngest {
                 control: ctx.control.clone(),
             })
             .await?;
-            Ok(format!(
+            let line = format!(
                 "users={} conversations={} projects={} project_docs={} pruned={} \
                  kept_deleted_upstream={}",
                 s.users,
@@ -180,7 +189,14 @@ impl DataProcessor for ClaudeExportIngest {
                 s.project_docs,
                 s.pruned,
                 s.kept_deleted_upstream,
-            ))
+            );
+            let media = datalib_etl_web::remote_media::fetch_in_run::<
+                ingest::schema_raw::ClaudeRemoteMediaRow,
+            >(db.pool(), db.cas(), ctx, None, |id| {
+                Some(crate::ids::conversation(ctx.name, id).uuid)
+            })
+            .await?;
+            Ok(format!("{line} {}", media.line()))
         })
         .await
     }

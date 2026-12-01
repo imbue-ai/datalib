@@ -21,8 +21,9 @@ use datalib_etl_web::owed::{self, Listed};
 use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
-    full_ddl, ConversationAttachmentRow, ConversationRow, CoworkEventRow, CoworkSessionRow,
-    ProjectDocRow, ProjectRow, ATTACHMENTS, COWORK_EVENTS, COWORK_SESSIONS, LADDER, PROJECTS,
+    full_ddl, ClaudeRemoteMediaRow, ConversationAttachmentRow, ConversationRow, CoworkEventRow,
+    CoworkSessionRow, ProjectDocRow, ProjectRow, ATTACHMENTS, COWORK_EVENTS, COWORK_SESSIONS,
+    LADDER, PROJECTS, REMOTE_MEDIA,
 };
 use datalib_sql::{sql, Sql};
 
@@ -246,6 +247,7 @@ impl RawDb {
             updated_at: c.updated_at.clone(),
         };
         bulk_upsert_entity_in_tx(tx, &[row]).await?;
+        list_remote_media::<ClaudeRemoteMediaRow>(tx, &c.uuid, &[&c.payload]).await?;
         list_attachments_in_tx(tx, &c.uuid, &c.files).await
     }
 
@@ -259,6 +261,13 @@ impl RawDb {
         datalib_etl::prune::delete_owned_in_tx(
             tx,
             ATTACHMENTS,
+            "conversation_uuid",
+            &[uuid.to_string()],
+        )
+        .await?;
+        datalib_etl::prune::delete_owned_in_tx(
+            tx,
+            REMOTE_MEDIA,
             "conversation_uuid",
             &[uuid.to_string()],
         )
@@ -471,6 +480,13 @@ impl RawDb {
             &unlisted.deleted,
         )
         .await?;
+        datalib_etl::prune::delete_owned_in_tx(
+            &mut tx,
+            REMOTE_MEDIA,
+            "conversation_uuid",
+            &unlisted.deleted,
+        )
+        .await?;
         tx.commit().await.context("commit prune tx")?;
         Ok(unlisted)
     }
@@ -556,6 +572,11 @@ impl RawDb {
         let keep: HashSet<String> = events.iter().map(|e| e.id_and_payload.id.clone()).collect();
         datalib_etl::prune::prune_scope_in_tx(tx, COWORK_EVENTS, &[("session_id", &s.id)], &keep)
             .await?;
+        let payloads: Vec<&str> = events
+            .iter()
+            .map(|e| e.id_and_payload.payload.as_str())
+            .collect();
+        list_remote_media::<ClaudeRemoteMediaRow>(tx, &s.id, &payloads).await?;
         list_attachments_in_tx(tx, &s.id, &super::cowork::files_of(&s.events)).await
     }
 
@@ -589,6 +610,13 @@ impl RawDb {
         datalib_etl::prune::delete_owned_in_tx(
             tx,
             ATTACHMENTS,
+            "conversation_uuid",
+            &[id.to_string()],
+        )
+        .await?;
+        datalib_etl::prune::delete_owned_in_tx(
+            tx,
+            REMOTE_MEDIA,
             "conversation_uuid",
             &[id.to_string()],
         )
@@ -643,6 +671,13 @@ impl RawDb {
         datalib_etl::prune::delete_owned_in_tx(
             &mut tx,
             ATTACHMENTS,
+            "conversation_uuid",
+            &unlisted.deleted,
+        )
+        .await?;
+        datalib_etl::prune::delete_owned_in_tx(
+            &mut tx,
+            REMOTE_MEDIA,
             "conversation_uuid",
             &unlisted.deleted,
         )
@@ -943,6 +978,26 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
     })
 }
 
+/// Lists what `payloads`, the records `owner` was stored as, load from
+/// other hosts: everything it loads, so an image it no longer names goes.
+pub(super) async fn list_remote_media<E: datalib_etl::blob_cas::CasEdgeRow>(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    payloads: &[&str],
+) -> Result<()> {
+    let mut urls: Vec<String> = Vec::new();
+    for payload in payloads {
+        let record: Value = serde_json::from_str(payload)
+            .with_context(|| format!("a record of {owner} is not JSON"))?;
+        for url in datalib_etl::remote_media::urls_in_json(&record) {
+            if !urls.contains(&url) {
+                urls.push(url);
+            }
+        }
+    }
+    datalib_etl::remote_media::list::<E>(tx, owner, &urls, true).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1221,6 +1276,50 @@ mod tests {
             "the dropped file's edge went; the kept one is owed again at the new version"
         );
         assert!(db.blake3_of_file("f1").await.unwrap().is_some());
+        db.close().await;
+    }
+
+    /// A conversation lists the images its messages load from other hosts,
+    /// from every string in it; a refetch that no longer loads one drops
+    /// its edge.
+    #[tokio::test]
+    async fn a_conversation_lists_the_remote_media_it_loads() {
+        let d = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&d.path().join("r.doltlite_db")).await.unwrap();
+        let listed = |db: &RawDb| {
+            let pool = db.pool().clone();
+            async move {
+                test_sql!(
+                    "SELECT conversation_uuid || ' ' || url FROM claude_remote_media ORDER BY url"
+                )
+                .query_scalar::<String>()
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        for (payload, want) in [
+            (
+                json!({"uuid": "c1", "chat_messages": [{"text": "![a](https://cdn.example/a.png)"}, {"content": [{"text": "<img src=\"https://cdn.example/b.png\">"}]}]}),
+                vec![
+                    "c1 https://cdn.example/a.png",
+                    "c1 https://cdn.example/b.png",
+                ],
+            ),
+            (
+                json!({"uuid": "c1", "chat_messages": [{"text": "![a](https://cdn.example/a.png)"}]}),
+                vec!["c1 https://cdn.example/a.png"],
+            ),
+        ] {
+            let c = Conversation {
+                payload: payload.to_string(),
+                ..conversation("c1", &[])
+            };
+            let mut tx = db.pool().begin().await.unwrap();
+            db.store_conversation(&mut tx, &c).await.unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(listed(&db).await, want);
+        }
         db.close().await;
     }
 }

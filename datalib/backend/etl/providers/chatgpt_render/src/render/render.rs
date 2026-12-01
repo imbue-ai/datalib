@@ -65,7 +65,8 @@ use serde_json::Value;
 /// v18: a conversation sits in the project or custom GPT it was held in.
 /// v19: the project or custom GPT is emitted once, not copied into every
 ///     conversation.
-pub const RENDER_VERSION: u32 = 19;
+/// v20: an image on another host a message loads is named by its key.
+pub const RENDER_VERSION: u32 = 20;
 
 pub const SOURCE_LABEL: &str = "ChatGPT";
 
@@ -83,7 +84,7 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
-        remote_media: None,
+        remote_media: Some(datalib_etl_chatgpt::ingest::schema_raw::REMOTE_MEDIA),
     }
 }
 

@@ -19,6 +19,7 @@ use app_schema::remote_media::{covering, Loading};
 use async_trait::async_trait;
 use datalib_etl::blob_cas::{BlobCas, CasEdgeRow};
 use datalib_etl::control::DownloadControl;
+use datalib_etl::processor::RunCtx;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems;
 use datalib_problems::Reason;
@@ -117,6 +118,31 @@ pub async fn fetch_allowed<E: CasEdgeRow>(
     s.fetched = drained.got;
     s.failed = drained.failed;
     Ok(s)
+}
+
+/// [`fetch_allowed`] as a download step runs it, from what its run holds:
+/// the source, the allow rows, the stop flag.
+pub async fn fetch_in_run<E: CasEdgeRow>(
+    pool: &SqlitePool,
+    cas: &BlobCas,
+    ctx: &RunCtx<'_>,
+    sealer: Option<&Sealer>,
+    document_of: impl Fn(&str) -> Option<String>,
+) -> Result<Summary> {
+    fetch_allowed::<E>(
+        Options {
+            pool,
+            cas,
+            source_id: ctx.name,
+            allows: &ctx.allows(),
+            blob_size_limit_bytes: None,
+            policy: RemotePolicy::current(),
+            control: ctx.control,
+            sealer,
+        },
+        document_of,
+    )
+    .await
 }
 
 /// `edge id → URL` of each listed reference the store does not hold that

@@ -12,12 +12,13 @@
 //!
 //! A link (`<a href>`, `[text](url)`) loads nothing and is not one.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
 use datalib_sql::{sql_id, Sql};
+use futures::TryStreamExt;
 use regex::Regex;
 use sqlx::{Sqlite, SqliteConnection, Transaction};
 
@@ -206,6 +207,39 @@ pub async fn list<E: CasEdgeRow>(
         .await
         .with_context(|| format!("list {url} of {owner} in {}", E::TABLE))?;
     }
+    Ok(())
+}
+
+/// For the rung that adds `E` to a store already holding records: makes
+/// its tables, then lists what each record `records` selects loads. The
+/// statement answers `(owner, payload)`, the payload as JSON text.
+pub async fn add_and_list_stored<E: CasEdgeRow>(
+    conn: &mut SqliteConnection,
+    records: Sql,
+) -> Result<()> {
+    add_tables::<E>(conn).await?;
+    let mut by_owner: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    {
+        let mut rows = records
+            .query_as::<(String, Option<String>)>()
+            .fetch(&mut *conn);
+        while let Some((owner, payload)) = rows.try_next().await? {
+            let Some(payload) = payload else { continue };
+            let record: serde_json::Value = serde_json::from_str(&payload)
+                .with_context(|| format!("a record of {owner} is not JSON"))?;
+            let urls = by_owner.entry(owner).or_default();
+            for url in urls_in_json(&record) {
+                if !urls.contains(&url) {
+                    urls.push(url);
+                }
+            }
+        }
+    }
+    let mut tx = sqlx::Connection::begin(&mut *conn).await?;
+    for (owner, urls) in by_owner {
+        list::<E>(&mut tx, &owner, &urls, false).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 

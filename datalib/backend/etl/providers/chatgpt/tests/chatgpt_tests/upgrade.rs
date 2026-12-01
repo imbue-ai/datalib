@@ -43,7 +43,9 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
     // fetched at all.
     test_sql!(
         "INSERT INTO conversations (id, title, update_time, payload) \
-         VALUES ('c-picard', 'Captain''s log', '1710959331.420159', jsonb('{}'))"
+         VALUES ('c-picard', 'Captain''s log', '1710959331.420159', \
+         jsonb('{\"mapping\": {\"m1\": {\"message\": {\"content\": {\"parts\": \
+         [\"![shield](https://cdn.example/shield.png)\"]}}}}}'))"
     )
     .query()
     .execute(&pool)
@@ -141,7 +143,21 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
             test_sql!("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
         )
         .await,
-        ["1"]
+        [datalib_etl_chatgpt::ingest::schema_raw::LADDER
+            .len()
+            .to_string()]
+    );
+    assert_eq!(
+        strings(
+            pool,
+            test_sql!(
+                "SELECT conversation_id || ' ' || url FROM chatgpt_remote_media \
+                 WHERE blake3 IS NULL"
+            )
+        )
+        .await,
+        ["c-picard https://cdn.example/shield.png"],
+        "rung 2 lists the remote media each stored conversation loads"
     );
     db.close().await;
 }

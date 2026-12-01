@@ -36,6 +36,7 @@ rust_library(
         "@datalib_crates//:chrono",
         "@datalib_crates//:indicatif",
         "@datalib_crates//:quick-xml",
+        "@datalib_crates//:futures",
         "@datalib_crates//:regex",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",

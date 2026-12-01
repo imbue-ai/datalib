@@ -74,7 +74,8 @@ use datalib_schema::providers::Provider;
 ///     item of its own, where it was written, not joined to the answer.
 /// v17: a conversation carries no copy of its project: a stored one's
 ///     page owns its node, and one with no page is emitted once.
-pub const RENDER_VERSION: u32 = 17;
+/// v18: an image on another host a message loads is named by its key.
+pub const RENDER_VERSION: u32 = 18;
 
 pub const SOURCE_LABEL: &str = "Claude";
 
@@ -91,7 +92,7 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
-        remote_media: None,
+        remote_media: Some(datalib_etl_claude::ingest::schema_raw::REMOTE_MEDIA),
     }
 }
 
