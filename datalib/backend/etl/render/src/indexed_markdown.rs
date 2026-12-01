@@ -1465,16 +1465,23 @@ impl IndexedMarkdownStore {
             .collect())
     }
 
-    /// Every document and every node that owns itself this store holds.
-    /// The other half of a sweep: a renderer that walked its whole raw
-    /// store says what should be here, and whatever else is here is what
-    /// the store lost.
+    /// Every document and every node that owns itself this store holds,
+    /// and anything else a row is filed under. The other half of a sweep: a
+    /// renderer that walked its whole raw store says what should be here,
+    /// and whatever else is here is what the store lost. A store an earlier
+    /// build wrote can have lost an owner's `documents` row while its nodes
+    /// and filings stayed, since a table whose shape changed is made again
+    /// empty and the rest are kept; such an owner is still listed, so the
+    /// sweep removes what it left.
     pub fn all_owners(&self) -> Result<Vec<String>> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
             sql!(
                 "etl.render.store.list_owners",
-                "SELECT markdown_uuid FROM documents UNION ALL SELECT uuid FROM rendered_nodes"
+                "SELECT markdown_uuid FROM documents \
+                 UNION SELECT uuid FROM rendered_nodes \
+                 UNION SELECT owner_uuid FROM data_nodes INDEXED BY data_nodes_by_owner \
+                 UNION SELECT owner_uuid FROM filings"
             )
             .query_scalar()
             .fetch_all(&mut **guard.conn())
@@ -3147,6 +3154,42 @@ mod tests {
         s.close();
         let s = store(root);
         assert_eq!(s.holdings().unwrap().documents, 1);
+        s.close();
+    }
+
+    /// A table whose shape changed is made again empty and the others are
+    /// kept, so an upgrade can leave a document's nodes with no `documents`
+    /// row. Its owner is still listed, or the sweep after the re-render
+    /// could never remove them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_owner_whose_documents_row_went_is_still_listed() {
+        let td = tempfile::tempdir().unwrap();
+        let s = store(td.path());
+        let mut d = doc("md-1", "fp-1");
+        d.data_nodes = vec![datalib_schema::data_nodes::DataNodeRow::new(
+            "md-1",
+            "md-1",
+            "src",
+            datalib_schema::kinds::Kind::new("Chat"),
+        )];
+        s.put_document(&d).unwrap();
+        blocking(async {
+            test_sql!("DELETE FROM documents")
+                .query()
+                .execute(&s.pool)
+                .await
+        })
+        .unwrap();
+        assert_eq!(s.all_owners().unwrap(), ["md-1"]);
+        s.remove_documents(&["md-1".to_string()]).unwrap();
+        let nodes: i64 = blocking(async {
+            test_sql!("SELECT COUNT(*) FROM data_nodes")
+                .query_scalar()
+                .fetch_one(&s.pool)
+                .await
+        })
+        .unwrap();
+        assert_eq!(nodes, 0, "the sweep removes what the owner left");
         s.close();
     }
 
