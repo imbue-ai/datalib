@@ -382,7 +382,7 @@ pub struct OrphanReactions {
 #[derive(Debug, Clone, Serialize)]
 pub struct NormalizedDoc {
     /// The chat's own uuid for the whole chat.
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// What this document is upstream, for the document row's backpointer
     /// columns, when it is not simply the chat: a subagent's transcript. `None` means the row
     /// takes the chat's (`external_id`, `RenderProfile::chat_entity_kind`).

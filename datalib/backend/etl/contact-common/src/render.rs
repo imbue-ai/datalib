@@ -160,7 +160,7 @@ fn render_one(
     // renderer writes no projection of its own.
     on_doc_complete(RenderedMarkdown {
         text_hash_blake3: None,
-        markdown_uuid: m_uuid.clone(),
+        document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: contact
             .modified_at
@@ -416,7 +416,7 @@ fn summary(contact: &NormalizedContact) -> String {
 fn front(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> Front {
     let contact = &doc.contact;
     let mut front = Front::new()
-        .plain("markdown_uuid", &doc.doc_uuid)
+        .plain("document_uuid", &doc.doc_uuid)
         .plain("source_id", source_id)
         .plain("provider", profile.provider)
         .text("group", &doc.group_label);
@@ -630,7 +630,7 @@ fn build_grid_row(
         .upstream_id(Some(contact.key.clone()).filter(|k| !k.is_empty()))
         .upstream_entity_kind(Some(profile.contact_entity_kind.to_string()))
         .upstream_account(doc.upstream_account.clone())
-        .markdown_uuid(Some(doc.doc_uuid.clone()))
+        .document_uuid(Some(doc.doc_uuid.clone()))
         .build_or_record(source_id, &doc.doc_uuid, profile.render_version, problems)
 }
 

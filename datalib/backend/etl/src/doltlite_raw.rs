@@ -889,16 +889,18 @@ pub async fn open_derived_indexed(
 
 /// [`open_derived_indexed`] for a derived store with a migration ladder:
 /// the rungs above its `schema_version` run first, one commit each, as
-/// [`open_migrating`]'s do. A ladder lets a table filled from what the
-/// store already holds reach a store without rebuilding it.
+/// [`open_migrating`]'s do, on a store that records `written_for` of its
+/// version; any other store is rebuilt. A ladder lets a table filled
+/// from what the store already holds reach a store without rebuilding it.
 pub async fn open_derived_laddered(
     db_path: &Path,
     ddl: &[&str],
     lookup_indexes: &[&str],
     kind: StoreKind,
     ladder: &[Migration],
+    written_for: fn(u32) -> datalib_store_meta::Shape,
 ) -> Result<SqlitePool> {
-    open_inner(
+    open_climbing(
         db_path,
         ddl,
         lookup_indexes,
@@ -906,6 +908,7 @@ pub async fn open_derived_laddered(
         kind,
         OnSchemaBreak::Rebuild,
         ladder,
+        Some(written_for),
     )
     .await
 }
@@ -1168,6 +1171,35 @@ async fn open_inner(
     on_break: OnSchemaBreak,
     ladder: &[Migration],
 ) -> Result<SqlitePool> {
+    open_climbing(
+        db_path,
+        extra_ddl,
+        lookup_indexes,
+        include_shared,
+        kind,
+        on_break,
+        ladder,
+        None,
+    )
+    .await
+}
+
+/// [`open_inner`], where `written_for` says the shape the store records at
+/// each rung of `ladder`: its rungs then run only on a store that records
+/// exactly that shape, since each was written for it. Any other store is
+/// rebuilt by the open ([`OnSchemaBreak::Rebuild`]), which fills what the
+/// rungs would have.
+#[allow(clippy::too_many_arguments)]
+async fn open_climbing(
+    db_path: &Path,
+    extra_ddl: &[&str],
+    lookup_indexes: &[&str],
+    include_shared: bool,
+    kind: StoreKind,
+    on_break: OnSchemaBreak,
+    ladder: &[Migration],
+    written_for: Option<fn(u32) -> datalib_store_meta::Shape>,
+) -> Result<SqlitePool> {
     // Logged at every call so a stray second open against an already-open
     // file is attributable in the run log.
     let started = std::time::Instant::now();
@@ -1226,6 +1258,20 @@ async fn open_inner(
             );
         }
         if !has_tables {
+            continue;
+        }
+        let climbs_from_here = match (which, written_for) {
+            (Ladder::Own, Some(at)) => {
+                written_by.as_ref().map(|m| m.schema_hash.as_str())
+                    == Some(at(stored).tables.as_str())
+            }
+            _ => true,
+        };
+        if !climbs_from_here {
+            tracing::info!(
+                store,
+                "the store is not in the shape its ladder starts from; it is rebuilt instead"
+            );
             continue;
         }
         for rung in datalib_store_meta::ladder::pending(rungs_of, stored)? {

@@ -56,7 +56,7 @@ fn documents() -> Vec<RenderedMarkdown> {
     let mut t2 = thread_in(WS, BRIDGE, T2, 2);
     let mut t3 = thread_in(WS, OPS, T3, 3);
     for t in [&mut t2, &mut t3] {
-        let md = t.markdown_uuid.clone();
+        let md = t.document_uuid.clone();
         t.filings.push(FilingRow::new(&md, &md, LBL));
     }
     let mut photo = page_under(PHOTO, None, 6);

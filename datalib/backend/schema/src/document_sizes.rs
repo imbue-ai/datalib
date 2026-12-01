@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 /// One document's size: its sections' text end to end, in UTF-8 bytes. A
 /// document with no sections has no row, and holds no text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "document_sizes", primary_key = "markdown_uuid")]
+#[portable_table(table = "document_sizes", primary_key = "document_uuid")]
 pub struct DocumentSizeRow {
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     #[col(sql = "BIGINT")]
     pub text_bytes: i64,
 }

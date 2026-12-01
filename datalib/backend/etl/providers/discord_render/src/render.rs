@@ -194,7 +194,7 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         org_name: guild_name,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: conversation.uuid,
+            document_uuid: conversation.uuid,
             source_ref: None,
             items: c.messages.iter().map(|m| b.item(m)).collect(),
         }],

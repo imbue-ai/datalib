@@ -209,7 +209,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     // off `data-page-title-uuid`.
     assert!(
         md.contains("class=\"page-title\"") && md.contains(">Will Riker<"),
-        "page-title H1 with markdown_uuid hook present in:\n{md}"
+        "page-title H1 with document_uuid hook present in:\n{md}"
     );
     assert!(md.contains("Make it so."), "Picard's order rendered");
     // Signal renders through `chat-common`, so a message is the same
@@ -1708,7 +1708,7 @@ async fn a_chat_spanning_two_months_is_one_document() -> Result<()> {
     let (docs, _) = render_signal(&store, None).await?;
     assert_eq!(docs.len(), 1);
     let chat = datalib_etl_signal_render::render::ids::chat("signal-tng", BRIDGE).uuid;
-    assert_eq!(docs[0].markdown_uuid, chat);
+    assert_eq!(docs[0].document_uuid, chat);
     let md = join(&docs[0].sections);
     assert!(
         md.contains("Status report.") && md.contains("All decks green."),

@@ -3,7 +3,7 @@
 //! thread, a chat) already has one and is left to that document. The rest
 //! are written from the node's `data_nodes` row, so every node of the tree
 //! can be found, linked and listed like any row. Such a row belongs to no
-//! document (`markdown_uuid` is null), and goes when its node does.
+//! document (`document_uuid` is null), and goes when its node does.
 //!
 //! A node that owns itself (a folder, a label) gets its row when the index
 //! applies it, with the provider and label its render store hands over.
@@ -33,7 +33,7 @@ pub(super) const ORPHANED: Sql = sql!(
     "\
     DELETE FROM grid_rows \
     WHERE uuid IN (SELECT value FROM json_each(?)) \
-      AND markdown_uuid IS NULL \
+      AND document_uuid IS NULL \
       AND NOT EXISTS (SELECT 1 FROM data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 \
                       WHERE n.uuid = grid_rows.uuid) \
     RETURNING uuid"
@@ -48,11 +48,11 @@ pub(super) const WITHOUT_A_ROW: Sql = sql!(
     SELECT n.*, d.provider, d.source_label \
     FROM json_each(?) CROSS JOIN data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 \
        ON n.uuid = json_each.value \
-    LEFT JOIN grid_rows d INDEXED BY grid_rows_by_markdown \
-       ON d.is_document = 1 AND d.markdown_uuid = n.owner_uuid \
+    LEFT JOIN grid_rows d INDEXED BY grid_rows_by_document \
+       ON d.is_document = 1 AND d.document_uuid = n.owner_uuid \
     WHERE n.owner_uuid != n.uuid \
       AND NOT EXISTS (SELECT 1 FROM grid_rows g \
-                      WHERE g.uuid = n.uuid AND g.markdown_uuid IS NOT NULL)"
+                      WHERE g.uuid = n.uuid AND g.document_uuid IS NOT NULL)"
 );
 
 /// A node no document holds a row for. The source's facts are `None` when

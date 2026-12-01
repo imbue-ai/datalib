@@ -22,7 +22,7 @@ fn the_store_spells_every_document() {
             .unwrap()
             .unwrap();
         for row in store.document_rows().unwrap() {
-            match store.document_text(&row.markdown_uuid).unwrap() {
+            match store.document_text(&row.document_uuid).unwrap() {
                 Some(text) if !text.is_empty() => *spelled.entry(source.clone()).or_default() += 1,
                 _ => *unspelled.entry(source.clone()).or_default() += 1,
             }

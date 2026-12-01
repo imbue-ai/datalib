@@ -186,7 +186,7 @@ async fn keyword_pass(
                 .await
                 .context("render store read panicked")??;
             rows.into_iter()
-                .map(|r| (r.markdown_uuid.clone(), r))
+                .map(|r| (r.document_uuid.clone(), r))
                 .collect()
         }
     };
@@ -339,7 +339,7 @@ async fn embed_with<E: EmbedPrompt>(
 }
 
 /// Cuts into chunks, and files, every document of `group` the keyword
-/// index holds (`indexed`, `markdown_uuid → key`) that was not
+/// index holds (`indexed`, `document_uuid → key`) that was not
 /// cut from the rendering it holds, and deletes the filed chunks of the
 /// ones it no longer holds once its keyword pass has `finished`: a pass
 /// cut short, over an index emptied for a new shape, has not put back
@@ -387,7 +387,7 @@ async fn cut_owed(
         // cut once the keyword pass has taken that rendering.
         let in_indexed_rendering: Vec<IndexDoc> = drawn
             .into_iter()
-            .filter(|d| indexed.get(&d.markdown_uuid) == Some(&d.key))
+            .filter(|d| indexed.get(&d.document_uuid) == Some(&d.key))
             .collect();
         done.left_for_next_pass += batch.len() - in_indexed_rendering.len();
         let cut = cut_batch(Arc::clone(&cutter), in_indexed_rendering).await?;
@@ -418,7 +418,7 @@ async fn cut_batch(cutter: Arc<Cutter>, docs: Vec<IndexDoc>) -> Result<Vec<Chunk
                             };
                             let prompted = doc
                                 .prompted(&**cutter)
-                                .with_context(|| format!("cut document {}", doc.markdown_uuid))?;
+                                .with_context(|| format!("cut document {}", doc.document_uuid))?;
                             mine.push((i, ChunkedDoc::from_prompted(doc, &prompted)));
                         }
                     })
@@ -437,7 +437,7 @@ async fn cut_batch(cutter: Arc<Cutter>, docs: Vec<IndexDoc>) -> Result<Vec<Chunk
     .context("cutting panicked")?
 }
 
-/// Each owed hash once, under the first document that names it: `markdown_uuid
+/// Each owed hash once, under the first document that names it: `document_uuid
 /// → (the rendering it was cut from, its chunks to embed)`.
 type OwedByDoc = BTreeMap<String, (IndexKey, Vec<FiledChunk>)>;
 
@@ -498,7 +498,7 @@ async fn embed_into<E: EmbedPrompt>(
     let owing: Vec<String> = by_doc.keys().cloned().collect();
     'docs: for uuids in owing.chunks(DOCUMENT_BATCH) {
         for doc in draw_batch(root, group, uuids.to_vec()).await? {
-            let Some(prompts) = prompts_for(&doc, &by_doc[doc.markdown_uuid.as_str()])? else {
+            let Some(prompts) = prompts_for(&doc, &by_doc[doc.document_uuid.as_str()])? else {
                 done.left_for_next_pass += 1;
                 continue;
             };
@@ -608,7 +608,7 @@ async fn embed_on_modal(
                 if stop.requested() {
                     break 'docs;
                 }
-                let Some(prompts) = prompts_for(&doc, &by_doc[doc.markdown_uuid.as_str()])? else {
+                let Some(prompts) = prompts_for(&doc, &by_doc[doc.document_uuid.as_str()])? else {
                     left_for_next_pass += 1;
                     continue;
                 };
@@ -857,14 +857,14 @@ mod tests {
             .conversation_uuid(uuid)
             .conversation_name(Some("Ten Forward".to_string()))
             .body("body")
-            .markdown_uuid(Some(uuid.to_string()))
+            .document_uuid(Some(uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
             .build()
             .unwrap();
         RenderedMarkdown {
             text_hash_blake3: None,
-            markdown_uuid: uuid.to_string(),
+            document_uuid: uuid.to_string(),
             source_id: group.to_string(),
             upstream_cursor: None,
             render_unit_key: None,
@@ -1425,7 +1425,7 @@ mod tests {
     fn a_chunk_the_document_no_longer_draws_is_not_embedded() {
         let doc = IndexDoc {
             source_id: GROUP.into(),
-            markdown_uuid: "d".into(),
+            document_uuid: "d".into(),
             key: IndexKey::drawn_now("h"),
             title: "T".into(),
             head: None,

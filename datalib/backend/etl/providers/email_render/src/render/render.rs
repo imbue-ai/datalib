@@ -750,7 +750,7 @@ fn build_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: tuid,
+            document_uuid: tuid,
             source_ref: None,
             items,
         }],

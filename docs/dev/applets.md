@@ -454,7 +454,7 @@ crates, which keeps an applet a small program.
 
 Its three-level shape mirrors the Slack app, and follows from how the
 data is rendered: one document per *thread*, with every message in it
-carrying that thread's `markdown_uuid` and a `message_index`.
+carrying that thread's `document_uuid` and a `message_index`.
 
 | Level | Where it lives | What it shows |
 | --- | --- | --- |
@@ -470,5 +470,5 @@ costs more than one column until you open a thread.
 
 Going straight from a channel to "its" document would pick one
 arbitrary thread and make a 45-message channel look like it held a
-single message. Check what a `markdown_uuid` actually identifies before
+single message. Check what a `document_uuid` actually identifies before
 treating it as "the document for this thing".

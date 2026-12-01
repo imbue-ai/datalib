@@ -77,7 +77,7 @@ database per source, at
 `<data_root>/<name>/render_markdown/indexed_markdown.doltlite_db`, holding
 
   - `documents` — one row per rendered document: what only the render
-    knows of it, its `markdown_uuid`, its `renderer_version` and the
+    knows of it, its `document_uuid`, its `renderer_version` and the
     `render_unit_key` it was rendered from. What the grid shows of a
     document (its kind, title, times, provider, item count) is on its
     document row in `grid_rows`, not here. Nothing on it
@@ -450,7 +450,7 @@ Backpointers and outlinks are first-class in the projection schema.
   back to the provider's API.
 - `source_url` — the canonical URL on the provider's web UI (e.g.
   `pull_request.html_url`), populated everywhere we can construct it.
-- `markdown_uuid` — the document the row belongs to, whose markdown
+- `document_uuid` — the document the row belongs to, whose markdown
   is kept in its source's render store under that id, and nowhere
   else. `source_id` is filled when the row is written, not by the
   renderer ([`grid_rows.md`](grid_rows.md) §"`source_id`").

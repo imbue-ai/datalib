@@ -199,7 +199,7 @@ async fn each_room_renders_one_document() -> Result<()> {
         .filter(|d| d.rows.iter().any(|r| r.uuid == room_uuid))
         .collect();
     assert_eq!(data_docs.len(), 1);
-    assert_eq!(data_docs[0].markdown_uuid, room_uuid);
+    assert_eq!(data_docs[0].document_uuid, room_uuid);
     let months: std::collections::BTreeSet<_> = data_docs[0]
         .rows
         .iter()

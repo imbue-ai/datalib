@@ -116,8 +116,8 @@ mod tests {
         assert_eq!(super::edges::DDL.len(), 1);
         let (_, cols) = super::edges::COLUMNS[0];
         assert!(cols.contains(&"edge_uuid"));
-        assert!(cols.contains(&"src_markdown_uuid"));
-        assert!(cols.contains(&"dst_markdown_uuid"));
+        assert!(cols.contains(&"src_document_uuid"));
+        assert!(cols.contains(&"dst_document_uuid"));
     }
 
     #[test]
@@ -144,14 +144,14 @@ mod tests {
     #[test]
     fn documents_ddl_is_exactly_this() {
         const EXPECTED: &str = r#"CREATE TABLE IF NOT EXISTS documents (
-    markdown_uuid VARCHAR(96) NOT NULL,
+    document_uuid VARCHAR(96) NOT NULL,
     source_id VARCHAR(64) NOT NULL,
     upstream_cursor VARCHAR(64),
     renderer_version VARCHAR(32),
     render_unit_key VARCHAR(256),
     text_hash_blake3 VARCHAR(64),
     front TEXT,
-    PRIMARY KEY (markdown_uuid)
+    PRIMARY KEY (document_uuid)
 )"#;
         let derived = super::documents::DDL[0].1;
         let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -7,7 +7,7 @@ const SENTENCE: &str = "the quarterly budget review moved to thursday afternoon"
 fn doc(uuid: &str, hash: &str, title: &str, sections: &[(Option<&str>, &str)]) -> IndexDoc {
     IndexDoc {
         source_id: "mail".into(),
-        markdown_uuid: uuid.into(),
+        document_uuid: uuid.into(),
         key: crate::IndexKey::drawn_now(hash),
         title: title.into(),
         head: None,
@@ -47,10 +47,10 @@ async fn open() -> (tempfile::TempDir, Index) {
 async fn hits(index: &Index, query: &str) -> Vec<(String, Option<String>)> {
     sql!(
         "search_index.test.list_fts_hits",
-        "SELECT d.markdown_uuid, s.uuid FROM search_fts f \
+        "SELECT d.document_uuid, s.uuid FROM search_fts f \
            JOIN search_sections s ON s.section_id = f.rowid \
            JOIN search_documents d ON d.doc_id = s.doc_id \
-          WHERE search_fts MATCH ? ORDER BY d.markdown_uuid, s.seq"
+          WHERE search_fts MATCH ? ORDER BY d.document_uuid, s.seq"
     )
     .query_as()
     .bind(query)
@@ -323,7 +323,7 @@ async fn held(
 ) {
     let docs = sql!(
         "search_index.test.list_documents_whole",
-        "SELECT doc_id, markdown_uuid, text_hash_blake3, conversation FROM search_documents \
+        "SELECT doc_id, document_uuid, text_hash_blake3, conversation FROM search_documents \
           ORDER BY doc_id"
     )
     .query_as()
