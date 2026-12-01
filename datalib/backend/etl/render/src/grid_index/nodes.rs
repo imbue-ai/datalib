@@ -1,12 +1,14 @@
 //! A grid row for every data node that has none of its own: a channel, a
 //! label, a project, most places. A node that is also a document's row (a
 //! thread, a chat) already has one and is left to that document. The rest
-//! are written here, from the node's `data_nodes` row, so every node of the
-//! tree can be found, linked and listed like any row. Such a row belongs to
-//! no document (`markdown_uuid` is null), and goes when its node does.
+//! are written from the node's `data_nodes` row, so every node of the tree
+//! can be found, linked and listed like any row. Such a row belongs to no
+//! document (`markdown_uuid` is null), and goes when its node does.
 //!
-//! Only the nodes a pass touched are looked at ([`super::WriteLock`] keeps
-//! them): a node whose owner wrote or removed it.
+//! A node that owns itself (a folder, a label) gets its row when the index
+//! applies it, with the provider and label its render store hands over.
+//! A node a document holds gets its row here, with its owner's: only the
+//! nodes a pass touched are looked at ([`super::WriteLock`] keeps them).
 
 use anyhow::{Context, Result};
 use datalib_schema::data_nodes::DataNodeRow;
@@ -37,20 +39,19 @@ pub(super) const ORPHANED: Sql = sql!(
     RETURNING uuid"
 );
 
-/// The nodes of the JSON array `?` no document holds a row for, with what
-/// each says of its source: a node emitted on its own in its
-/// `rendered_nodes` row, any other in its owner's document row.
+/// The nodes of the JSON array `?` that a document holds and no document
+/// holds a row for, with the provider and label of their owner's document
+/// row. A node that owns itself is left out: its row was written with it.
 pub(super) const WITHOUT_A_ROW: Sql = sql!(
     "etl.render.grid.list_nodes_without_row",
     "\
-    SELECT n.*, COALESCE(r.provider, d.provider) AS provider, \
-           COALESCE(r.source_label, d.source_label) AS source_label \
+    SELECT n.*, d.provider, d.source_label \
     FROM json_each(?) CROSS JOIN data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 \
        ON n.uuid = json_each.value \
-    LEFT JOIN rendered_nodes r ON r.uuid = n.uuid \
     LEFT JOIN grid_rows d INDEXED BY grid_rows_by_markdown \
        ON d.is_document = 1 AND d.markdown_uuid = n.owner_uuid \
-    WHERE NOT EXISTS (SELECT 1 FROM grid_rows g \
+    WHERE n.owner_uuid != n.uuid \
+      AND NOT EXISTS (SELECT 1 FROM grid_rows g \
                       WHERE g.uuid = n.uuid AND g.markdown_uuid IS NOT NULL)"
 );
 
@@ -64,18 +65,26 @@ pub(super) struct Unrowed {
     pub source_label: Option<String>,
 }
 
-/// The row a node is shown as. A node has no author and no time of its
-/// own, so those stay empty; its name is its title. `None` without the
-/// source's facts, or for a provider tag this build does not know, which
-/// its owner's own rows could not have been written with either.
-pub(super) fn node_row(unrowed: &Unrowed) -> Option<GridRow> {
-    let node = &unrowed.node;
+/// The row a held node is shown as: [`node_row`] with its owner's facts.
+/// `None` without them, or for a provider tag this build does not know,
+/// which its owner's own rows could not have been written with either.
+fn held_node_row(unrowed: &Unrowed) -> Option<GridRow> {
     let provider = Provider::parse(unrowed.provider.as_deref()?)?;
+    node_row(&unrowed.node, provider, unrowed.source_label.clone()?)
+}
+
+/// The row a node is shown as. A node has no author and no time of its
+/// own, so those stay empty; its name is its title.
+pub(super) fn node_row(
+    node: &DataNodeRow,
+    provider: Provider,
+    source_label: String,
+) -> Option<GridRow> {
     let row = GridRow::builder()
         .uuid(node.uuid.clone())
         .provider(provider)
         .stored_kind(node.kind.clone())
-        .source_label(unrowed.source_label.clone()?)
+        .source_label(source_label)
         .conversation_uuid(node.uuid.clone())
         .conversation_name(node.name.clone())
         .parent_uuid(node.parent_uuid.clone())
@@ -133,7 +142,7 @@ pub(super) async fn rewrite_touched(
             .context("read the nodes that have no row")?;
         let mut rows = Vec::with_capacity(unrowed.len());
         for node in &unrowed {
-            let Some(row) = node_row(node) else {
+            let Some(row) = held_node_row(node) else {
                 tracing::warn!(
                     node = %node.node.uuid,
                     provider = node.provider.as_deref().unwrap_or("none"),

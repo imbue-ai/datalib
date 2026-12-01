@@ -2271,6 +2271,7 @@ mod tests {
         ];
         statements.extend_from_slice(crate::grid_index::DELETE_DOCUMENTS);
         statements.extend_from_slice(crate::grid_index::Store::Render.delete_contacts());
+        statements.extend_from_slice(crate::grid_index::Store::Render.delete_node_owners());
         blocking(crate::grid_index::assert_searched_by_index(
             &st.pool,
             &statements,

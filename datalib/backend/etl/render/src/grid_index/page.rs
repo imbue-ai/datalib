@@ -42,7 +42,9 @@ pub(super) async fn apply_page(write_lock: &WriteLock, page: &[RenderedMarkdown]
 }
 
 /// Write `nodes`, each replacing whatever the store held under its uuid: a
-/// node's earlier self, or the document that uuid was, whose rows go.
+/// node's earlier self, or the document that uuid was, whose rows go. A
+/// render store keeps each node's `rendered_nodes` row; the index writes
+/// its grid row instead, from the provider and label that row gave.
 pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) -> Result<()> {
     if nodes.is_empty() {
         return Ok(());
@@ -72,6 +74,16 @@ pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) 
     let conn: &mut SqliteConnection = pool_conn;
     let data_nodes: Vec<&DataNodeRow> = nodes.iter().map(|n| &n.node).collect();
     insert_data_nodes(conn, write_lock, &data_nodes).await?;
+    if write_lock.store() == Store::Index {
+        let rows = nodes
+            .iter()
+            .map(|n| {
+                super::nodes::node_row(&n.node, n.provider, n.source_label.clone())
+                    .with_context(|| format!("node {} makes no grid row", n.uuid()))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        return write_grid_rows(conn, write_lock, &rows).await;
+    }
     let rows: Vec<RenderedNodeRow> = nodes.iter().map(RenderedNode::row).collect();
     values(
         conn,
@@ -195,7 +207,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedMarkdown]) -> Result<
     put_filings(conn, kept, &documents).await?;
     put_contacts(conn, write_lock.store(), kept, &documents).await?;
     put_photos(conn, kept, &documents).await?;
-    put_documents(conn, kept, &documents).await?;
+    put_documents(conn, write_lock.store(), kept, &documents).await?;
     for md in kept {
         write_lock.note_written(&md.markdown_uuid);
     }
@@ -690,6 +702,7 @@ async fn put_photos(
 /// on its document row, which [`check`] made sure it has.
 async fn put_documents(
     conn: &mut SqliteConnection,
+    store: Store,
     kept: &[&RenderedMarkdown],
     documents: &str,
 ) -> Result<()> {
@@ -702,15 +715,13 @@ async fn put_documents(
     .execute(&mut *conn)
     .await
     .context("delete prior documents rows")?;
-    sql!(
-        "etl.render.grid.delete_rendered_nodes_of_page",
-        "DELETE FROM rendered_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
-    )
-    .query()
-    .bind(documents)
-    .execute(&mut *conn)
-    .await
-    .context("delete the nodes these documents now are")?;
+    for sql in store.delete_node_owners() {
+        sql.query()
+            .bind(documents)
+            .execute(&mut *conn)
+            .await
+            .context("delete the nodes these documents now are")?;
+    }
     let rows = kept
         .iter()
         .map(|md| {
