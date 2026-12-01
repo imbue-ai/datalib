@@ -29,12 +29,12 @@ use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::sources::Source;
 use datalib_handle::Handle;
 
-use super::ids;
 use super::parse::{
     shred, AttachmentRow, ContentBlockRow, MessageRow, ParsedExport, ProjectRow,
     ShreddedConversation, ATTACHMENTS_PROJECTION_SQL,
 };
 use datalib_etl_chat_common::kinds as chat_kinds;
+use datalib_etl_claude::ids;
 use datalib_id::Identity;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::kinds::Kind;
@@ -76,7 +76,8 @@ use datalib_schema::providers::Provider;
 ///     page owns its node, and one with no page is emitted once.
 /// v18: a project's description, instructions and files have no `author`:
 ///     their headings name no one.
-pub const RENDER_VERSION: u32 = 18;
+/// v19: an image on another host a message loads is named by its key.
+pub const RENDER_VERSION: u32 = 19;
 
 pub const SOURCE_LABEL: &str = "Claude";
 
@@ -93,6 +94,7 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: Some(datalib_etl_claude::ingest::schema_raw::REMOTE_MEDIA),
     }
 }
 
@@ -119,6 +121,7 @@ fn project_profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: None,
     }
 }
 

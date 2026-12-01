@@ -50,7 +50,7 @@ impl SourceRender for ChatgptRender {
         } else {
             return None;
         };
-        Some(crate::render::ids::conversation(source_id, conversation).uuid)
+        Some(datalib_etl_chatgpt::ids::conversation(source_id, conversation).uuid)
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
@@ -87,7 +87,7 @@ impl SourceRender for ChatgptRender {
         // follow and replace that.
         for conv_id in parsed.scan.render.iter().flatten() {
             ctx.declare_render_unit(
-                &crate::render::ids::conversation(ctx.name, conv_id).uuid,
+                &datalib_etl_chatgpt::ids::conversation(ctx.name, conv_id).uuid,
                 &[],
             )?;
         }
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn an_attachment_is_its_conversations_row() {
         let attachment = ConversationAttachmentRow::pk_recipe("c1", "file-1");
-        let conversation = crate::render::ids::conversation("src", "c1").uuid;
+        let conversation = datalib_etl_chatgpt::ids::conversation("src", "c1").uuid;
         let item = |table, id| ChatgptRender.item_of_entity("src", table, id);
         assert_eq!(
             item("chatgpt_attachments", &attachment),

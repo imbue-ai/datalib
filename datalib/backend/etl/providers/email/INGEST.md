@@ -407,15 +407,17 @@ lets it, by a row in the app's allow store (`docs/dev/app_stores.md`
 (`ingest/remote_images.rs`):
 
 1. **List.** Each email whose `.eml` is held and has not been read for
-   them is read once: every `src`, `srcset` candidate, `poster` and
-   `background` its HTML parts load from another host
-   (`ingest/remote_refs.rs`) becomes an edge in `email_remote_media`
+   them is read once: every `src`, `srcset` candidate, `poster`,
+   `background` and style `url(…)` its HTML parts load from another
+   host (`datalib_etl::remote_media`, the reader every source shares)
+   becomes an edge in `email_remote_media`
    keyed by its URL, without bytes. `email_remote_scans` keeps which
    `.eml` each email was read from, so a replaced `.eml` is read again.
 2. **Fetch what a person let load.** An edge without bytes whose URL an
    allow row covers (the URL, its host, the email's thread's document, or
    this source: `app_schema::remote_media::covering`) is owed, and is
-   fetched through `datalib_remote_fetch`. That fetch reaches only public
+   fetched through `datalib_remote_fetch`
+   (`datalib_etl_web::remote_media::fetch_allowed`). That fetch reaches only public
    addresses, keeps only an image, video or audio answer, and holds it to
    `common.blob_size_limit_bytes` and 50 MiB. Its bytes go into this
    source's CAS like any other file, and the same URL under another email
@@ -428,7 +430,7 @@ An image nobody let load is listed and never fetched.
 
 Render points every reference at its key,
 `/data/<group>/<function>/ref/email_remote_media/<url>`
-(`remote_refs::rewrite`, beside the `cid:` rewrite), whether or not the
+(`remote_media::rewrite`, beside the `cid:` rewrite), whether or not the
 store holds it, so a thread's bytes do not change when an image lands
 and nothing renders again. The edge's key resolves once the image is
 held. Until then the viewer holds the image back, as it does any remote

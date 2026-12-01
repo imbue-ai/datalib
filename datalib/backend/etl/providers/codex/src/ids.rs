@@ -113,11 +113,10 @@ mod tests {
 
     /// `upstream_id` is what a person takes back to the rollout, so it
     /// has to be the key the raw store used. Nothing forces the two
-    /// spellings to agree — the raw key is built in the ingest crate,
-    /// which cannot see this one — so assert it.
+    /// spellings to agree, so assert it.
     #[test]
     fn the_natural_key_is_the_raw_stores_spelling() {
-        let raw = datalib_etl_codex::ingest::parse::record_id("t1", 7);
+        let raw = crate::ingest::parse::record_id("t1", 7);
         assert_eq!(record("src", "t1", 7, None).natural_key, raw);
     }
 

@@ -13,10 +13,10 @@ use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-use super::ids;
 use super::parse::{parent_block_of, ParsedNotion};
 use super::render::{notion_thread_url, notion_url, RENDER_VERSION};
 use super::tree::{self, PageNode, Placed};
+use datalib_etl_notion::ingest::ids;
 
 fn page_title_from(page: &Value) -> String {
     let props = page.get("properties");

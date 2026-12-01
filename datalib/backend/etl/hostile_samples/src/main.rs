@@ -218,6 +218,7 @@ fn chat_common() -> Result<Vec<Document>> {
         render_version: 1,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     };
     let item = |uuid: &str, author: String, text: Option<String>| NormalizedChatItem {
         reply_to: None,

@@ -223,6 +223,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         render_version: 1,
         text_format: format,
         layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     };
     let item = |uuid: &str, author: &str, text: String| NormalizedChatItem {
         reply_to: None,

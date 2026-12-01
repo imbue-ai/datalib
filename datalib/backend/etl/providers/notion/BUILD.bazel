@@ -25,6 +25,7 @@ rust_library(
     ],
     deps = [
         "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/id:datalib_id",
         "//datalib/backend/etl/web:datalib_etl_web",
         "//datalib/backend/etl/providers/notion_config:datalib_etl_notion_config",
         "//datalib/backend/probe:datalib_probe",

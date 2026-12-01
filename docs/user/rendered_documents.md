@@ -206,9 +206,11 @@ rather than a made-up one.
 
 An attachment, an inline image or a photo is linked at an address on
 Datalib's own server. A chat attachment, an email's attachment or
-image, a Notion upload and an image in a Claude Code or Codex session
-are linked by their key, which names the file the way its source does,
-whether or not the mirror holds it yet:
+image, a Notion upload, an image in a Claude Code or Codex session,
+and an image on another host that an email, a Notion page or a Claude,
+ChatGPT, Claude Code or Codex message loads are linked by their key,
+which names the file the way its source does, whether or not the mirror
+holds it yet:
 
 ```markdown
 📎 [warp_core.pdf](/data/slack/ingest/ref/slack_attachments/F0123) — 52.0 MiB

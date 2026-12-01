@@ -59,6 +59,7 @@ pub fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: Layout::Chat,
+        remote_media: None,
     }
 }
 

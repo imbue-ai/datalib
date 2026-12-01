@@ -2,6 +2,7 @@
 //! under this build holding every record, keyed `(transcript_id, id)`
 //! and still upserted by id: rung 1 of `schema_raw::LADDER`. One that
 //! kept its images' base64 opens with them in the blob store: rung 2.
+//! Rung 3 lists the remote media its records load.
 
 use datalib_etl::bulk::bulk_upsert_entity_in_tx;
 use datalib_etl::doltlite_raw::{self as dr, WirePayload, WirePayloadRow as _};
@@ -172,5 +173,59 @@ async fn a_store_holding_base64_opens_with_its_images_in_the_blob_store() {
     );
     let blob = db.cas().get(&png).await.unwrap().expect("the bytes landed");
     assert_eq!(blob.bytes, b"\x89PNG\r\n\x1a\n");
+    db.close_all().await;
+}
+
+/// A store from before remote media were listed opens with each
+/// transcript's listed from the records it holds, not an image inside
+/// code: rung 3 of `schema_raw::LADDER`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_store_opens_with_the_remote_media_its_records_load_listed() {
+    let d = tempfile::tempdir().unwrap();
+    let path = db_path_for(d.path());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before: Vec<String> = raw_ddl(
+        TranscriptRow::ddl(),
+        RecordRow::ddl(),
+        RecordRow::index_ddls(),
+    )
+    .into_iter()
+    .filter(|ddl| !ddl.contains("record_remote_media"))
+    .collect();
+    let before: Vec<&str> = before.iter().map(String::as_str).collect();
+    let pool = dr::open_migrating(&path, &before, &LADDER[..2])
+        .await
+        .unwrap();
+    test_sql!(
+        "INSERT INTO records (id, payload, transcript_id) VALUES \
+         ('r-1', jsonb('{\"message\":{\"content\":[{\"type\":\"text\",\
+\"text\":\"![viewscreen](https://cdn.example/v.png)\"}]}}'), 'picard'), \
+         ('r-2', jsonb('{\"text\":\"`![not loaded](https://cdn.example/code.png)`\"}'), 'picard'), \
+         ('r-3', jsonb('{\"toolUseResult\":\"<img src=https://cdn.example/r.png>\"}'), 'riker')"
+    )
+    .query()
+    .execute(&pool)
+    .await
+    .unwrap();
+    dr::commit_run(&pool, "records before remote media")
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let db = RawDb::open(&path).await.unwrap();
+    assert_eq!(
+        strings(
+            db.pool(),
+            test_sql!(
+                "SELECT transcript_id || ' ' || url FROM record_remote_media \
+                 WHERE blake3 IS NULL ORDER BY id"
+            )
+        )
+        .await,
+        [
+            "picard https://cdn.example/v.png",
+            "riker https://cdn.example/r.png"
+        ]
+    );
     db.close_all().await;
 }

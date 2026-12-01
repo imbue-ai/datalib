@@ -67,6 +67,20 @@ chatgpt_attachments_bookkeeping
     volatile_payload
     tz_offset
     held_version
+chatgpt_remote_media
+    id
+    conversation_id
+    url
+    blake3
+chatgpt_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 conversations
     id
     payload
@@ -110,6 +124,20 @@ claude_attachments
     file_uuid
     blake3
 claude_attachments_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+claude_remote_media
+    id
+    conversation_uuid
+    url
+    blake3
+claude_remote_media_bookkeeping
     id
     fetched_at_utc
     attempt_count
@@ -1256,6 +1284,20 @@ notion_attachments_bookkeeping
     volatile_payload
     tz_offset
     held_version
+notion_remote_media
+    id
+    page_id
+    url
+    blake3
+notion_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 page_comments
     id
 page_comments_bookkeeping
@@ -1758,6 +1800,20 @@ record_blobs
     transcript_id
     ref_id
     blake3
+record_remote_media
+    id
+    transcript_id
+    url
+    blake3
+record_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 records
     id
     payload
@@ -1787,6 +1843,20 @@ record_blobs
     transcript_id
     ref_id
     blake3
+record_remote_media
+    id
+    transcript_id
+    url
+    blake3
+record_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 records
     id
     payload

@@ -17,7 +17,8 @@ use datalib_etl::doltlite_raw::{self as dr, WirePayload};
 use datalib_etl_web::owed::Listed;
 
 use super::schema_raw::{
-    full_ddl, ConversationAttachmentRow, ConversationRow, ATTACHMENTS, LADDER,
+    full_ddl, ChatgptRemoteMediaRow, ConversationAttachmentRow, ConversationRow, ATTACHMENTS,
+    LADDER, REMOTE_MEDIA,
 };
 use datalib_sql::sql;
 
@@ -138,13 +139,7 @@ impl RawDb {
         let unlisted =
             datalib_etl::prune::follow_deletions_in_tx(&mut tx, when, "conversations", &[], keep)
                 .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            &mut tx,
-            ATTACHMENTS,
-            "conversation_id",
-            &unlisted.deleted,
-        )
-        .await?;
+        delete_edges_of(&mut tx, &unlisted.deleted).await?;
         tx.commit().await.context("commit prune tx")?;
         datalib_etl::prune::record(
             "chatgpt conversations",
@@ -204,6 +199,13 @@ impl RawDb {
             update_time: c.update_time.clone(),
         };
         bulk_upsert_entity_in_tx(tx, &[row]).await?;
+        datalib_etl::remote_media::list_json::<ChatgptRemoteMediaRow>(
+            tx,
+            &c.id,
+            &[&c.payload],
+            true,
+        )
+        .await?;
         // The sidecar row may not exist yet: the loop records the fetch
         // after this. A copy with nothing volatile clears the last one's.
         let volatile = c
@@ -268,13 +270,7 @@ impl RawDb {
         tx: &mut Transaction<'_, Sqlite>,
         id: &str,
     ) -> Result<()> {
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            ATTACHMENTS,
-            "conversation_id",
-            &[id.to_string()],
-        )
-        .await?;
+        delete_edges_of(tx, &[id.to_string()]).await?;
         sql!(
             "chatgpt.delete_conversation",
             "DELETE FROM conversations WHERE id = ?"
@@ -390,6 +386,17 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
             })
         })
     })
+}
+
+/// Deletes the attachment and remote-media edges of `owners`, which go.
+pub(super) async fn delete_edges_of(
+    tx: &mut Transaction<'_, Sqlite>,
+    owners: &[String],
+) -> Result<()> {
+    for table in [ATTACHMENTS, REMOTE_MEDIA] {
+        datalib_etl::prune::delete_owned_in_tx(tx, table, "conversation_id", owners).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -520,6 +527,50 @@ mod tests {
             "the dropped file's edge went; the kept one is owed again at the new version"
         );
         assert!(db.blake3_of_file("f1").await.unwrap().is_some());
+        db.close().await;
+    }
+
+    /// A conversation lists the images its messages load from other hosts,
+    /// from every string in it; a refetch that no longer loads one drops
+    /// its edge.
+    #[tokio::test]
+    async fn a_conversation_lists_the_remote_media_it_loads() {
+        let d = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&d.path().join("r.doltlite_db")).await.unwrap();
+        let listed = |db: &RawDb| {
+            let pool = db.pool().clone();
+            async move {
+                test_sql!(
+                    "SELECT conversation_id || ' ' || url FROM chatgpt_remote_media ORDER BY url"
+                )
+                .query_scalar::<String>()
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        for (payload, want) in [
+            (
+                json!({"id": "c1", "mapping": {"m1": {"message": {"content": {"parts": ["![a](https://cdn.example/a.png) ![b](https://cdn.example/b.png)"]}}}}}),
+                vec![
+                    "c1 https://cdn.example/a.png",
+                    "c1 https://cdn.example/b.png",
+                ],
+            ),
+            (
+                json!({"id": "c1", "mapping": {"m1": {"message": {"content": {"parts": ["![a](https://cdn.example/a.png)"]}}}}}),
+                vec!["c1 https://cdn.example/a.png"],
+            ),
+        ] {
+            let c = Conversation {
+                payload: payload.to_string(),
+                ..conversation("c1", &[])
+            };
+            let mut tx = db.pool().begin().await.unwrap();
+            db.store_conversation(&mut tx, &c).await.unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(listed(&db).await, want);
+        }
         db.close().await;
     }
 }

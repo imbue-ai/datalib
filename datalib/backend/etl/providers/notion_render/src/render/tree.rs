@@ -19,8 +19,8 @@ use datalib_etl_notion::ingest::schema_raw::TreeKind;
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 
-use super::ids;
 use super::render::parent_of;
+use datalib_etl_notion::ingest::ids;
 
 /// The render unit the databases and unmirrored pages are emitted under.
 /// Every other Notion render unit is a Notion UUID.

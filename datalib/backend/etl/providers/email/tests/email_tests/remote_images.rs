@@ -13,12 +13,13 @@ use datalib_etl::blob_cas::{cas_path_for, edges_of, step_of_store, sync_refs, Bl
 use datalib_etl::control::DownloadControl;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_email::ingest::db::{db_path_for, RawDb};
-use datalib_etl_email::ingest::remote_images::{fetch_allowed, Options, Summary};
-use datalib_etl_email::ingest::schema_raw::REMOTE_MEDIA;
+use datalib_etl_email::ingest::remote_images::{list, unheld_threads};
+use datalib_etl_email::ingest::schema_raw::{RemoteMediaRow, REMOTE_MEDIA};
 use datalib_etl_email_render::render::parse::open;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::PageSize;
 use datalib_etl_render::section::join;
+use datalib_etl_web::remote_media::{fetch_allowed, Options};
 use datalib_remote_fetch::RemotePolicy;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -73,20 +74,31 @@ fn allow(scope: AllowScope, key: &str) -> RemoteMediaAllowRow {
     }
 }
 
-async fn pass(db_path: &std::path::Path, allows: Vec<RemoteMediaAllowRow>) -> Summary {
+/// One run's remote-image pass, as the email processor runs it:
+/// `(emails read, owed, fetched)`.
+async fn pass(
+    db_path: &std::path::Path,
+    allows: Vec<RemoteMediaAllowRow>,
+) -> (usize, usize, usize) {
     let db = RawDb::open(db_path).await.unwrap();
     let control = DownloadControl::default();
-    let s = fetch_allowed(Options {
-        db: &db,
-        source_id: "star-trek-mbox",
-        allows: Arc::new(allows),
-        blob_size_limit_bytes: None,
-        policy: RemotePolicy {
-            allow_private: true,
+    let scanned = list(&db).await.unwrap();
+    let threads = unheld_threads(&db, "star-trek-mbox").await.unwrap();
+    let s = fetch_allowed::<RemoteMediaRow>(
+        Options {
+            pool: db.pool(),
+            cas: db.cas(),
+            source_id: "star-trek-mbox",
+            allows: &allows,
+            blob_size_limit_bytes: None,
+            policy: RemotePolicy {
+                allow_private: true,
+            },
+            control: &control,
+            sealer: None,
         },
-        control: &control,
-        sealer: None,
-    })
+        |email_id: &str| threads.get(email_id).cloned(),
+    )
     .await
     .unwrap();
     datalib_etl::doltlite_raw::commit_run(db.pool(), "test: remote images")
@@ -94,7 +106,7 @@ async fn pass(db_path: &std::path::Path, allows: Vec<RemoteMediaAllowRow>) -> Su
         .unwrap();
     db.commit_all("test").await.unwrap();
     db.close().await;
-    s
+    (scanned, s.owed, s.fetched)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -123,16 +135,12 @@ async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
     let (_tmp, db_path) = crate::jmap_mbox::fetch_into_tmp(mbox_path).await;
 
     let nobody_asked = pass(&db_path, Vec::new()).await;
-    assert_eq!((nobody_asked.scanned, nobody_asked.owed), (1, 0));
+    assert_eq!(nobody_asked, (1, 0, 0));
 
     let first = pass(&db_path, vec![allow(AllowScope::Url, &shield)]).await;
-    assert_eq!(
-        (first.scanned, first.owed, first.fetched),
-        (0, 1, 1),
-        "{first:?}"
-    );
+    assert_eq!(first, (0, 1, 1));
     let again = pass(&db_path, vec![allow(AllowScope::Url, &shield)]).await;
-    assert_eq!((again.owed, again.fetched), (0, 0), "{again:?}");
+    assert_eq!(again, (0, 0, 0));
     assert_eq!(
         shield_hits.load(Ordering::SeqCst),
         1,

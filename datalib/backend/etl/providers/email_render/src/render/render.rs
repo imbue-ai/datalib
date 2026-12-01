@@ -12,6 +12,7 @@ use datalib_contact_schema::NormalizedContact;
 use datalib_etl::blob_cas::{blake3_hex, BlobBundle, Described};
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::progress::Progress;
+use datalib_etl::remote_media::{self, Text};
 use datalib_etl_chat_common::normalize::iso_to_ms;
 use datalib_etl_chat_common::people;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile, RenderUnits};
@@ -23,7 +24,6 @@ use datalib_etl_chat_common::unread::{is_unread, Marks};
 use datalib_etl_chat_common::TextFormat;
 use datalib_etl_email::ingest::db::{LoadedAttachment, LoadedEmail};
 use datalib_etl_email::ingest::labels;
-use datalib_etl_email::ingest::remote_refs;
 use datalib_etl_email::ingest::schema_raw::{EmlBlobRow, REMOTE_MEDIA};
 use datalib_etl_email::mailbox_labels::MailboxNode;
 use datalib_etl_render::grid_index::RenderedDocument;
@@ -171,6 +171,7 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     }
 }
 
@@ -1262,9 +1263,10 @@ fn body_list_markdown(
     parts
         .iter()
         .map(|part| match part {
-            BodyPart::Html(html) => html_markdown(&remote_refs::rewrite(
+            BodyPart::Html(html) => html_markdown(&remote_media::rewrite(
+                Text::Html,
                 &rewrite_cid_srcs(html, cid_to_blob),
-                |url| ref_address(blob_step, REMOTE_MEDIA, url),
+                |url| Some(ref_address(blob_step, REMOTE_MEDIA, url)),
             )),
             BodyPart::Plain(text) => plain_body_markdown(text),
         })

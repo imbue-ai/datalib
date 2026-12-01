@@ -2399,6 +2399,20 @@ to the bytes in `blobs.sqlite`.
 `chatgpt:export`, the fingerprint of each file of the data export as it
 was when last read whole.
 
+### `chatgpt_remote_media`
+
+Each image a conversation's messages load from another host, read from
+every string the conversation holds, and its copy in `blobs.sqlite`
+once a person let it load. An image nobody let load stays here
+without bytes and is never fetched.
+
+| column | what it holds |
+|---|---|
+| `id` | `<conversation id>#<url>` |
+| `conversation_id` | the conversation that loads it |
+| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
+
 ## Claude (`claude`)
 
 `payload` is claude.ai's own JSON. A conversation is the answer of
@@ -2697,6 +2711,20 @@ every sidecar. Instead, keys whose value is `null` are left out of an
 API conversation's payload, because claude.ai sends them both ways for
 an unchanged conversation.
 
+### `claude_remote_media`
+
+Each image a conversation or a Cowork task loads from another host,
+read from every string it holds, and its copy in `blobs.sqlite` once a
+person let it load. An image nobody let load stays here
+without bytes and is never fetched.
+
+| column | what it holds |
+|---|---|
+| `id` | `<conversation or session id>#<url>` |
+| `conversation_uuid` | the conversation, or the Cowork task's session id, that loads it |
+| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
+
 ## Claude Code (`claude_code`)
 
 The store holds the session files Claude Code keeps on this machine.
@@ -2853,6 +2881,20 @@ One row per image a line carried, its bytes in `blobs.sqlite`.
 | `ref_id` | the `datalib_ref` the line names the image by: `<records.id>/image<n>`, the line's images counted in order from 0 |
 | `blake3` | the `cas_objects.blake3` holding the bytes |
 
+### `record_remote_media`
+
+Each image a transcript's lines load from another host, read from every
+string in them, and its copy in `blobs.sqlite` once a person let it
+load. An image nobody let load stays here
+without bytes and is never fetched.
+
+| column | what it holds |
+|---|---|
+| `id` | `<transcript_id>#<url>` |
+| `transcript_id` | the `transcripts.id` whose lines load it |
+| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
+
 ## Codex (`codex`)
 
 The store holds the rollout files Codex keeps on this machine.
@@ -3008,6 +3050,20 @@ One row per image a line carried, its bytes in `blobs.sqlite`.
 | `transcript_id` | the thread the line is in, a `transcripts.id` |
 | `ref_id` | the `datalib_ref` the line names the image by: `<records.id>/image<n>`, the line's images counted in order from 0 |
 | `blake3` | the `cas_objects.blake3` holding the bytes |
+
+### `record_remote_media`
+
+Each image a transcript's lines load from another host, read from every
+string in them, and its copy in `blobs.sqlite` once a person let it
+load. An image nobody let load stays here
+without bytes and is never fetched.
+
+| column | what it holds |
+|---|---|
+| `id` | `<transcript_id>#<url>` |
+| `transcript_id` | the `transcripts.id` whose lines load it |
+| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
 
 ## Discord (`discord`)
 
@@ -6325,6 +6381,20 @@ One row per file a page's body links, pointing at its bytes in `blobs.sqlite`.
 | `page_id` | the page whose body links it |
 | `ref_id` | the file's unsigned link, as it appears in the stored body |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL until they are fetched |
+
+### `notion_remote_media`
+
+Each image, video or background a page's body loads from another host
+(an upload is a `notion_attachments` row instead), and its copy in
+`blobs.sqlite` once a person let it load. An image nobody let load stays here
+without bytes and is never fetched.
+
+| column | what it holds |
+|---|---|
+| `id` | `<page id>#<url>` |
+| `page_id` | the page whose body loads it |
+| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
 
 ### `coverage`
 

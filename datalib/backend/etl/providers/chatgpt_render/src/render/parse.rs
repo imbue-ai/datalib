@@ -774,7 +774,7 @@ async fn scan_diff(
         .iter()
         .map(|c| {
             (
-                super::ids::conversation(source_id, &c.id).uuid,
+                datalib_etl_chatgpt::ids::conversation(source_id, &c.id).uuid,
                 c.id.as_str(),
             )
         })

@@ -35,7 +35,7 @@ use datalib_etl_agent_sessions_render::{
     TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
-use crate::ids;
+use datalib_etl_codex::ids;
 use datalib_sql::sql;
 
 /// v3: the account's own messages are "Me", as every chat source writes
@@ -50,7 +50,8 @@ use datalib_sql::sql;
 /// v10: an image in a prompt or a tool's output is drawn from the blob
 ///     store.
 /// v11: an image is linked by its key, held or not.
-pub const RENDER_VERSION: u32 = 11;
+/// v12: so is an image on another host a message loads.
+pub const RENDER_VERSION: u32 = 12;
 
 /// Who the harness's own rows are by: its notes, a tool's result. A tool's
 /// name is not a person, and `from:` must not find it as one.
@@ -69,6 +70,7 @@ pub fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: Some(datalib_etl_codex::ingest::REMOTE_MEDIA),
     }
 }
 

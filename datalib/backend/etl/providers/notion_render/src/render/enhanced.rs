@@ -16,7 +16,9 @@ use std::sync::LazyLock;
 use datalib_blob_store::ref_address;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::ids::normalize_id_token;
+use datalib_etl::remote_media::{self, Text};
 use datalib_etl_notion::ingest::db::TreeRow;
+use datalib_etl_notion::ingest::schema_raw::{remote_urls, REMOTE_MEDIA};
 use datalib_etl_notion::ingest::schema_raw::{NotionAttachmentRow, TreeKind};
 use datalib_etl_notion::ingest::slots::is_slot;
 use datalib_etl_render::html::{
@@ -55,8 +57,12 @@ impl Context<'_> {
             Some(row) => {
                 let href = match row.kind {
                     Some(TreeKind::Page) => {
-                        let uuid =
-                            super::ids::page(self.stanza, &id, row.created_time.as_deref()).uuid;
+                        let uuid = datalib_etl_notion::ingest::ids::page(
+                            self.stanza,
+                            &id,
+                            row.created_time.as_deref(),
+                        )
+                        .uuid;
                         datalib_uri::Name::doc(&uuid, None).write()
                     }
                     _ => url.to_string(),
@@ -77,8 +83,16 @@ impl Context<'_> {
     }
 }
 
+/// A page's body as markdown, each remote image or video its download
+/// listed pointing at its key, held or not.
 pub(crate) fn to_markdown(src: &str, cx: &Context<'_>) -> String {
-    join(&blocks(src, cx))
+    let listed = remote_urls(src);
+    remote_media::rewrite(Text::Markdown, &join(&blocks(src, cx)), |url| {
+        listed
+            .iter()
+            .any(|l| l == url)
+            .then(|| ref_address(cx.blob_step, REMOTE_MEDIA, url))
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -748,8 +762,12 @@ mod tests {
             md.contains("<a href=\"mailto:riker@example.com\">Hail</a>"),
             "{md}"
         );
-        let handbook =
-            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
         assert!(
             md.contains(&format!(
                 "<a href=\"datalib:doc/{handbook}\">Bridge Operations Handbook</a>"
@@ -799,8 +817,12 @@ mod tests {
              see <link-preview url=\"https://app.notion.com/p/1a2b3c4d000040008000000000001701#b1\" \
              source=\"https://github.test/enterprise/pull/1?a=1&amp;b=2\" />",
         );
-        let handbook =
-            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
         assert!(
             md.contains("[William T. Riker](mailto:riker@enterprise.test"),
             "a person is a chip: {md}"
@@ -924,8 +946,12 @@ mod tests {
              <unknown url=\"https://app.notion.com/p/x#y\" alt=\"button\"/>\n\
              <table_of_contents color=\"gray\"/>",
         );
-        let handbook =
-            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
         assert_eq!(
             md,
             format!(
@@ -939,7 +965,10 @@ mod tests {
     /// An upload Notion's markdown names by its unsigned slot, which would
     /// load nothing, is linked by its key instead, held or not: a file and
     /// an image by the name the page gave it, else the slot's file name; a
-    /// video by a link and a player. A link elsewhere is left alone.
+    /// video by a link and a player. An image elsewhere is named by its
+    /// key as remote media, which the download listed from the same text;
+    /// a link elsewhere is left alone, and so is a video the download
+    /// could not have listed, Notion having named it by `url`.
     #[test]
     fn an_upload_is_linked_by_its_key_not_its_slot() {
         const BUCKET: &str = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/9c";
@@ -954,7 +983,8 @@ mod tests {
             "<file src=\"{BUCKET}/plans.pdf\">Warp core plans</file>\n\
              <video src=\"{BUCKET}/drill.mp4\"></video>\n\
              ![main viewer]({BUCKET}/viewscreen.png) and [the log]({BUCKET}/log.txt) and ![]({BUCKET}/map.png)\n\
-             ![elsewhere](https://example.com/a.png)"
+             ![elsewhere](https://example.com/a.png) and [a link](https://example.com/b.html)\n\
+             <video url=\"https://example.com/c.mp4\"></video>"
         ));
         assert_eq!(
             md,
@@ -962,7 +992,13 @@ mod tests {
                 "📎 [Warp core plans]({plans})\n\n\
                  🎞 [drill.mp4]({drill}) <video controls src=\"{drill}\"></video>\n\n\
                  ![main viewer]({viewscreen}) and [the log]({log}) and ![map.png]({map})\n\n\
-                 ![elsewhere](https://example.com/a.png)\n",
+                 ![elsewhere]({elsewhere}) and [a link](https://example.com/b.html)\n\n\
+                 <video controls src=\"https://example.com/c.mp4\"></video>\n",
+                elsewhere = ref_address(
+                    "notion/ingest",
+                    "notion_remote_media",
+                    "https://example.com/a.png"
+                ),
                 plans = key("plans.pdf"),
                 drill = key("drill.mp4"),
                 viewscreen = key("viewscreen.png"),

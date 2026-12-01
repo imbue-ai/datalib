@@ -21,8 +21,9 @@ use datalib_etl_web::owed::{self, Listed};
 use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
-    full_ddl, ConversationAttachmentRow, ConversationRow, CoworkEventRow, CoworkSessionRow,
-    ProjectDocRow, ProjectRow, ATTACHMENTS, COWORK_EVENTS, COWORK_SESSIONS, LADDER, PROJECTS,
+    full_ddl, ClaudeRemoteMediaRow, ConversationAttachmentRow, ConversationRow, CoworkEventRow,
+    CoworkSessionRow, ProjectDocRow, ProjectRow, ATTACHMENTS, COWORK_EVENTS, COWORK_SESSIONS,
+    LADDER, PROJECTS, REMOTE_MEDIA,
 };
 use datalib_sql::{sql, Sql};
 
@@ -246,6 +247,13 @@ impl RawDb {
             updated_at: c.updated_at.clone(),
         };
         bulk_upsert_entity_in_tx(tx, &[row]).await?;
+        datalib_etl::remote_media::list_json::<ClaudeRemoteMediaRow>(
+            tx,
+            &c.uuid,
+            &[&c.payload],
+            true,
+        )
+        .await?;
         list_attachments_in_tx(tx, &c.uuid, &c.files).await
     }
 
@@ -256,13 +264,7 @@ impl RawDb {
         tx: &mut Transaction<'_, Sqlite>,
         uuid: &str,
     ) -> Result<()> {
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            ATTACHMENTS,
-            "conversation_uuid",
-            &[uuid.to_string()],
-        )
-        .await?;
+        delete_edges_of(tx, &[uuid.to_string()]).await?;
         sql!(
             "claude.delete_conversation",
             "DELETE FROM conversations WHERE id = ?"
@@ -464,13 +466,7 @@ impl RawDb {
         let unlisted =
             datalib_etl::prune::follow_deletions_in_tx(&mut tx, when, "conversations", scope, keep)
                 .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            &mut tx,
-            ATTACHMENTS,
-            "conversation_uuid",
-            &unlisted.deleted,
-        )
-        .await?;
+        delete_edges_of(&mut tx, &unlisted.deleted).await?;
         tx.commit().await.context("commit prune tx")?;
         Ok(unlisted)
     }
@@ -556,6 +552,12 @@ impl RawDb {
         let keep: HashSet<String> = events.iter().map(|e| e.id_and_payload.id.clone()).collect();
         datalib_etl::prune::prune_scope_in_tx(tx, COWORK_EVENTS, &[("session_id", &s.id)], &keep)
             .await?;
+        let payloads: Vec<&str> = events
+            .iter()
+            .map(|e| e.id_and_payload.payload.as_str())
+            .collect();
+        datalib_etl::remote_media::list_json::<ClaudeRemoteMediaRow>(tx, &s.id, &payloads, true)
+            .await?;
         list_attachments_in_tx(tx, &s.id, &super::cowork::files_of(&s.events)).await
     }
 
@@ -586,13 +588,7 @@ impl RawDb {
     ) -> Result<()> {
         datalib_etl::prune::delete_owned_in_tx(tx, COWORK_EVENTS, "session_id", &[id.to_string()])
             .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            ATTACHMENTS,
-            "conversation_uuid",
-            &[id.to_string()],
-        )
-        .await?;
+        delete_edges_of(tx, &[id.to_string()]).await?;
         sql!(
             "claude.delete_cowork_session",
             "DELETE FROM cowork_sessions WHERE id = ?"
@@ -640,13 +636,7 @@ impl RawDb {
             &unlisted.deleted,
         )
         .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            &mut tx,
-            ATTACHMENTS,
-            "conversation_uuid",
-            &unlisted.deleted,
-        )
-        .await?;
+        delete_edges_of(&mut tx, &unlisted.deleted).await?;
         tx.commit().await.context("commit cowork prune tx")?;
         let collection = format!("claude org {org_uuid} cowork sessions");
         datalib_etl::prune::record(&collection, held as usize, unlisted.deleted.len());
@@ -943,6 +933,17 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
     })
 }
 
+/// Deletes the attachment and remote-media edges of `owners`, which go.
+pub(super) async fn delete_edges_of(
+    tx: &mut Transaction<'_, Sqlite>,
+    owners: &[String],
+) -> Result<()> {
+    for table in [ATTACHMENTS, REMOTE_MEDIA] {
+        datalib_etl::prune::delete_owned_in_tx(tx, table, "conversation_uuid", owners).await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1221,6 +1222,50 @@ mod tests {
             "the dropped file's edge went; the kept one is owed again at the new version"
         );
         assert!(db.blake3_of_file("f1").await.unwrap().is_some());
+        db.close().await;
+    }
+
+    /// A conversation lists the images its messages load from other hosts,
+    /// from every string in it; a refetch that no longer loads one drops
+    /// its edge.
+    #[tokio::test]
+    async fn a_conversation_lists_the_remote_media_it_loads() {
+        let d = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&d.path().join("r.doltlite_db")).await.unwrap();
+        let listed = |db: &RawDb| {
+            let pool = db.pool().clone();
+            async move {
+                test_sql!(
+                    "SELECT conversation_uuid || ' ' || url FROM claude_remote_media ORDER BY url"
+                )
+                .query_scalar::<String>()
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        for (payload, want) in [
+            (
+                json!({"uuid": "c1", "chat_messages": [{"text": "![a](https://cdn.example/a.png)"}, {"content": [{"text": "<img src=\"https://cdn.example/b.png\">"}]}]}),
+                vec![
+                    "c1 https://cdn.example/a.png",
+                    "c1 https://cdn.example/b.png",
+                ],
+            ),
+            (
+                json!({"uuid": "c1", "chat_messages": [{"text": "![a](https://cdn.example/a.png)"}]}),
+                vec!["c1 https://cdn.example/a.png"],
+            ),
+        ] {
+            let c = Conversation {
+                payload: payload.to_string(),
+                ..conversation("c1", &[])
+            };
+            let mut tx = db.pool().begin().await.unwrap();
+            db.store_conversation(&mut tx, &c).await.unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(listed(&db).await, want);
+        }
         db.close().await;
     }
 }

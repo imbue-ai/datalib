@@ -23,12 +23,12 @@ use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_code_block}
 use datalib_etl_render::sources::{sources_list, Source};
 use datalib_handle::Handle;
 
-use super::ids;
 use super::parse::{
     shred, OAAttachmentRef, OAContentPartRow, OAMessageRow, ParsedChatGPTApi, ShreddedConversation,
     ATTACHMENTS_PROJECTION_SQL,
 };
 use datalib_etl_chat_common::kinds as chat_kinds;
+use datalib_etl_chatgpt::ids;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Problem, Reason};
@@ -65,7 +65,8 @@ use serde_json::Value;
 /// v18: a conversation sits in the project or custom GPT it was held in.
 /// v19: the project or custom GPT is emitted once, not copied into every
 ///     conversation.
-pub const RENDER_VERSION: u32 = 19;
+/// v20: an image on another host a message loads is named by its key.
+pub const RENDER_VERSION: u32 = 20;
 
 pub const SOURCE_LABEL: &str = "ChatGPT";
 
@@ -83,6 +84,7 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: Some(datalib_etl_chatgpt::ingest::schema_raw::REMOTE_MEDIA),
     }
 }
 

@@ -310,17 +310,30 @@ impl DataProcessor for EmailIngest {
                     )
                 }
             };
-            let images = ingest::remote_images::fetch_allowed(ingest::remote_images::Options {
-                db: &db,
-                source_id: ctx.name,
-                allows: ctx.allows(),
-                blob_size_limit_bytes: self.blob_size_limit_bytes,
-                policy: datalib_remote_fetch::RemotePolicy::current(),
-                control: ctx.control,
-                sealer: Some(&sealer),
-            })
+            let scanned = ingest::remote_images::list(&db).await?;
+            let allows = ctx.allows();
+            let threads = if allows.is_empty() {
+                Default::default()
+            } else {
+                ingest::remote_images::unheld_threads(&db, ctx.name).await?
+            };
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
+                ingest::schema_raw::RemoteMediaRow,
+            >(
+                datalib_etl_web::remote_media::Options {
+                    blob_size_limit_bytes: self.blob_size_limit_bytes,
+                    ..datalib_etl_web::remote_media::Options::of_run(
+                        db.pool(),
+                        db.cas(),
+                        ctx,
+                        &allows,
+                        Some(&sealer),
+                    )
+                },
+                |email_id: &str| threads.get(email_id).cloned(),
+            )
             .await?;
-            Ok(format!("{method} {}", images.line()))
+            Ok(format!("{method} remote_images(scanned={scanned}) {}", media.line()))
         })
         .await
     }

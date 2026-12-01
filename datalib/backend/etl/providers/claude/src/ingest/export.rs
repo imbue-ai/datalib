@@ -310,6 +310,15 @@ async fn upsert_conversations(
         });
     }
     bulk_upsert_first_seen_in_tx(tx, &rows, now).await?;
+    for r in &rows {
+        datalib_etl::remote_media::list_json::<super::schema_raw::ClaudeRemoteMediaRow>(
+            tx,
+            &r.id_and_payload.id,
+            &[&r.id_and_payload.payload],
+            true,
+        )
+        .await?;
+    }
     // Held at the `updated_at` the export carries, so an API walk over
     // an export-seeded store fetches only what moved since.
     for r in &rows {
@@ -397,6 +406,9 @@ async fn prune_to(
         keep,
     )
     .await?;
+    if table == super::schema_raw::CONVERSATIONS {
+        super::db::delete_edges_of(tx, &unlisted.deleted).await?;
+    }
     summary.pruned += unlisted.deleted.len();
     summary.kept_deleted_upstream += unlisted.kept.len();
     Ok(())
