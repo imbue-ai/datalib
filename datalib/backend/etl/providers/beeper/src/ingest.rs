@@ -35,11 +35,17 @@ impl MediaFileRow {
     pub fn new(rel_path: &str, blake3: &str) -> Self {
         let server = server_of(rel_path);
         Self {
-            id: Self::pk_recipe(server, rel_path),
+            id: Self::id_of(rel_path),
             server: server.to_string(),
             rel_path: rel_path.to_string(),
             blake3: Some(blake3.to_string()),
         }
+    }
+
+    /// The row id of the cached file at `rel_path`: what a diff of the
+    /// table names it by.
+    pub fn id_of(rel_path: &str) -> String {
+        Self::pk_recipe(server_of(rel_path), rel_path)
     }
 }
 
