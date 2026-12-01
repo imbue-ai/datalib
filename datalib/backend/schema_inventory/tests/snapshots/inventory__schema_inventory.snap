@@ -835,7 +835,7 @@ self_identity_bookkeeping
 chat_attachments
     id
     message_id
-    export_name
+    attachment
     blake3
 chat_attachments_bookkeeping
     id
@@ -901,7 +901,7 @@ gemini_activity_bookkeeping
 gemini_attachments
     id
     activity_id
-    filename
+    attachment
     blake3
 gemini_attachments_bookkeeping
     id
@@ -919,11 +919,24 @@ ingested_files
     size_bytes
     last_finished_at_utc
     tz_offset
+maps_photo_files
+    id
+    photo_id
+    file
+    blake3
+maps_photo_files_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 maps_photos
     id
     payload
     when_ts
-    blake3
 maps_photos_bookkeeping
     id
     fetched_at_utc
