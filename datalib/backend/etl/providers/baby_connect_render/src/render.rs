@@ -203,7 +203,7 @@ pub fn build(
         .build_or_record(source_id, &id.natural_key, RENDER_VERSION, &mut problems);
     rows.splice(0..0, doc_row);
     RenderedMarkdown {
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,

@@ -54,7 +54,7 @@ pub struct DocumentRow {
     /// the search index compares to learn whether it holds this rendering.
     /// NULL from a renderer that declares no sections.
     #[col(sql = "VARCHAR(64)")]
-    pub content_hash: Option<String>,
+    pub text_hash_blake3: Option<String>,
     /// The document's front matter as its renderer handed it, as JSON:
     /// its keys in order, each with its value
     /// (`datalib_etl_render::front_matter::Front`). NULL from a store an

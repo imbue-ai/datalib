@@ -150,7 +150,7 @@ pub fn render_note(
         .read_together();
 
     RenderedMarkdown {
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,

@@ -20,7 +20,9 @@ use datalib_etl_render::indexed_markdown::{self, index_key, IndexedMarkdownStore
 use datalib_runtime::layout;
 #[cfg(test)]
 use datalib_search_index::text::{self, Piece, INDEX_TEXT_VERSION};
-use datalib_search_index::{ChunkedDoc, FiledChunk, Index, IndexDoc, InferenceCache};
+use datalib_search_index::{
+    ChunkedDoc, FiledChunk, Index, IndexDoc, IndexKey, InferenceCache, ReadAt,
+};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::modal::{self, Reply, Route, SignIn};
@@ -156,13 +158,12 @@ pub(crate) async fn update_keywords(
 
 /// Where a pass over `store` reads: its commit, and the text version
 /// every document is drawn with. `None` with no store to read.
-fn read_at(store: Option<&IndexedMarkdownStore>) -> Option<String> {
+fn read_at(store: Option<&IndexedMarkdownStore>) -> Option<ReadAt> {
     let pin = store?.pin()?;
-    Some(format!(
-        "{}{}",
-        pin.commit(),
-        datalib_search_index::text::key_suffix()
-    ))
+    Some(ReadAt {
+        commit: pin.commit().to_string(),
+        text_version: datalib_search_index::text::INDEX_TEXT_VERSION,
+    })
 }
 
 async fn keyword_pass(
@@ -193,7 +194,7 @@ async fn keyword_pass(
     // is never taken for a finished one.
     index.set_read_at(group, None).await?;
     let indexed = index.indexed(group).await?;
-    let mut current: BTreeMap<String, String> = BTreeMap::new();
+    let mut current: BTreeMap<String, IndexKey> = BTreeMap::new();
     for (uuid, row) in &rows {
         match index_key(row) {
             Some(key) => {
@@ -225,7 +226,7 @@ async fn keyword_pass(
     index.remove(&owed.remove).await?;
     done.removed = owed.remove.len();
     if !cut_short && done.left_for_next_pass == 0 {
-        index.set_read_at(group, reading.as_deref()).await?;
+        index.set_read_at(group, reading.as_ref()).await?;
     }
     Ok(done)
 }
@@ -338,7 +339,7 @@ async fn embed_with<E: EmbedPrompt>(
 }
 
 /// Cuts into chunks, and files, every document of `group` the keyword
-/// index holds (`indexed`, `markdown_uuid → content_hash`) that was not
+/// index holds (`indexed`, `markdown_uuid → key`) that was not
 /// cut from the rendering it holds, and deletes the filed chunks of the
 /// ones it no longer holds once its keyword pass has `finished`: a pass
 /// cut short, over an index emptied for a new shape, has not put back
@@ -349,7 +350,7 @@ async fn cut_owed(
     cache: &InferenceCache,
     root: &Path,
     group: &str,
-    indexed: &BTreeMap<String, String>,
+    indexed: &BTreeMap<String, IndexKey>,
     finished: bool,
     cutter: impl FnOnce() -> Result<Cutter> + Send + 'static,
     progress: &Progress,
@@ -386,7 +387,7 @@ async fn cut_owed(
         // cut once the keyword pass has taken that rendering.
         let in_indexed_rendering: Vec<IndexDoc> = drawn
             .into_iter()
-            .filter(|d| indexed.get(&d.markdown_uuid) == Some(&d.content_hash))
+            .filter(|d| indexed.get(&d.markdown_uuid) == Some(&d.key))
             .collect();
         done.left_for_next_pass += batch.len() - in_indexed_rendering.len();
         let cut = cut_batch(Arc::clone(&cutter), in_indexed_rendering).await?;
@@ -438,7 +439,7 @@ async fn cut_batch(cutter: Arc<Cutter>, docs: Vec<IndexDoc>) -> Result<Vec<Chunk
 
 /// Each owed hash once, under the first document that names it: `markdown_uuid
 /// → (the rendering it was cut from, its chunks to embed)`.
-type OwedByDoc = BTreeMap<String, (String, Vec<FiledChunk>)>;
+type OwedByDoc = BTreeMap<String, (IndexKey, Vec<FiledChunk>)>;
 
 /// Every chunk of `group` filed in the cache with no vector, embedded and
 /// cached. `open` is called only when one is owed here.
@@ -740,9 +741,9 @@ async fn embed_on_modal(
 /// again.
 fn prompts_for(
     doc: &IndexDoc,
-    (cut_from, owed): &(String, Vec<FiledChunk>),
+    (cut_from, owed): &(IndexKey, Vec<FiledChunk>),
 ) -> Result<Option<Vec<(String, String)>>> {
-    if doc.content_hash != *cut_from {
+    if doc.key != *cut_from {
         return Ok(None);
     }
     let spans: Vec<_> = owed.iter().map(|f| f.chunk).collect();
@@ -863,7 +864,7 @@ mod tests {
             .build()
             .unwrap();
         RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: uuid.to_string(),
             source_id: group.to_string(),
             upstream_cursor: None,
@@ -925,11 +926,11 @@ mod tests {
             .unwrap()
     }
 
-    async fn indexed(root: &Path) -> BTreeMap<String, String> {
+    async fn indexed(root: &Path) -> BTreeMap<String, IndexKey> {
         indexed_of(root, GROUP).await
     }
 
-    async fn indexed_of(root: &Path, group: &str) -> BTreeMap<String, String> {
+    async fn indexed_of(root: &Path, group: &str) -> BTreeMap<String, IndexKey> {
         let index = Index::open(&layout::grid_index_db(root)).await.unwrap();
         let out = index.indexed(group).await.unwrap();
         index.close().await;
@@ -1306,10 +1307,10 @@ mod tests {
         let text = join(&tea.sections);
         assert_eq!(
             held["d-tea"],
-            format!(
-                "{}.t{INDEX_TEXT_VERSION}",
-                blake3::hash(text.as_bytes()).to_hex()
-            )
+            IndexKey {
+                text_hash_blake3: blake3::hash(text.as_bytes()).to_hex().to_string(),
+                text_version: INDEX_TEXT_VERSION,
+            }
         );
 
         assert_eq!(update(root).await, Done::default(), "nothing changed");
@@ -1348,7 +1349,7 @@ mod tests {
         .await
         .unwrap();
         for sql in [
-            test_sql!("ALTER TABLE documents DROP COLUMN content_hash"),
+            test_sql!("ALTER TABLE documents DROP COLUMN text_hash_blake3"),
             test_sql!(
                 "UPDATE _datalib_meta SET value = 'an-older-shape' WHERE key = 'schema_hash'"
             ),
@@ -1426,7 +1427,7 @@ mod tests {
         let doc = IndexDoc {
             source_id: GROUP.into(),
             markdown_uuid: "d".into(),
-            content_hash: "h".into(),
+            key: IndexKey::drawn_now("h"),
             title: "T".into(),
             head: None,
             sections: text::draw(
@@ -1444,11 +1445,18 @@ mod tests {
             hash: drawn[0].hash.clone(),
         };
         assert_eq!(
-            prompts_for(&doc, &("h".into(), vec![filed.clone()])).unwrap(),
+            prompts_for(&doc, &(IndexKey::drawn_now("h"), vec![filed.clone()])).unwrap(),
             Some(vec![(drawn[0].hash.clone(), drawn[0].prompt.clone())])
         );
         assert_eq!(
-            prompts_for(&doc, &("another rendering".into(), vec![filed.clone()])).unwrap(),
+            prompts_for(
+                &doc,
+                &(
+                    IndexKey::drawn_now("another rendering"),
+                    vec![filed.clone()]
+                )
+            )
+            .unwrap(),
             None
         );
         let misfiled = FiledChunk {
@@ -1456,7 +1464,7 @@ mod tests {
             ..filed
         };
         assert_eq!(
-            prompts_for(&doc, &("h".into(), vec![misfiled])).unwrap(),
+            prompts_for(&doc, &(IndexKey::drawn_now("h"), vec![misfiled])).unwrap(),
             None
         );
     }

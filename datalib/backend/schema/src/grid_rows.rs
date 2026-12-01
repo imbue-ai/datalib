@@ -222,7 +222,7 @@ pub struct GridRow {
     /// blake3 of the whole body, hex. A change past the preview still
     /// changes the row, so a diff and doltlite's own dedup both see it.
     #[col(sql = "VARCHAR(64)")]
-    pub content_hash: String,
+    pub body_hash_blake3: String,
     /// The id of the configured source the row is filed under: its
     /// group's directory under the data root, never the name a person gave
     /// it. Set when the row is written

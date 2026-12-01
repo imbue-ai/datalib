@@ -146,7 +146,7 @@ impl Out<'_> {
         let mut rows = build_rows(&mut problems);
         let data_nodes = place(self.source_id, kind, m_uuid, &mut rows);
         (self.on_doc)(RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: m_uuid.to_string(),
             source_id: self.source_id.to_string(),
             // Not the raw HEAD: it moves on every ingest, and a row whose
