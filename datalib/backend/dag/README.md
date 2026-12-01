@@ -341,17 +341,23 @@ is nothing to do. What the process reports is one of four things:
    render store or the grid index in another shape reports this, and so
    does `unified_grid_and_search_index` when a source it reads was drawn
    into the search index by another version of the index text or its
-   chunking (`INDEX_TEXT_VERSION`), which no render moved. The request
-   reaches everything below those steps, the index included, and a
-   step at or below one still marked `needs_rerun` waits for its inputs
-   to settle (rule 6), so the index runs once, over every finished
-   render, rather than over each render's first seals. Once that request is
-   done, the loop opens a compaction (§"Resets and purges") of the
-   steps it re-ran that take `--compact`, by `upgrade`: a full rewrite
-   leaves the store's old version beside the new, which slows every
-   later read until it goes. The compaction is a job of its own, not
-   part of the upgrade: the upgrade's job closes as it opens, and the
-   library reads as usual while it runs.
+   chunking (`INDEX_TEXT_VERSION`), which no render moved. Unlike any
+   other request, it reaches only those steps and the steps between them
+   (`tick::Request::ends_at_roots`), not what reads the last of them: the
+   library is in this build's shape once they have run, and an `embed`
+   below the index is not needed to browse it. A step at or below one
+   still marked `needs_rerun` waits for its inputs to settle (rule 6), so
+   the index runs once, over every finished render, rather than over each
+   render's first seals. Once that request is done, the loop opens two
+   things (`round::after_upgrade`): a sync, by `the loop`, rooted at the
+   steps that read what the upgrade re-ran, which runs as any sync does
+   while the library is open; and a compaction (§"Resets and purges"),
+   by `upgrade`, of the re-run steps that take `--compact` and that no
+   step outside the upgrade reads, since a compaction keeps a step's
+   readers from running. A full rewrite leaves a store's old version
+   beside the new, which slows every later read until it goes. The
+   compaction is a job of its own, not part of the upgrade: the upgrade's
+   job closes as it opens, and the library reads as usual while it runs.
 4. **Refused** (`failure: incompatible`). What the step wrote is in a
    shape its program cannot use, such as a newer build's. The runner
    turns the step off, as turned off by `the runner, because the step
