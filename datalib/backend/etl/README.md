@@ -873,15 +873,17 @@ time").
 
 **A page links an attachment where the CAS holds it, and render never
 copies it.** The CAS's shape is a contract `datalib-http` reads
-(`datalib/backend/blob_store/README.md`): a page links an attachment at
-`/data/<group>/<function>/blob/<hash>` (`BlobBundle::href_for`), and the
-server answers that from the file. So `load_many` reads each blob's hash,
-size and type and leaves its bytes where they are; a blob remembers which
-step's CAS holds it (`Blob::held`, from where the file sits). Email
-alone reads the bytes (`load_many_with_bytes`), to render each message
-from its `.eml`. An attachment or inline image is a MIME part of that
-`.eml`, and the page links it inside the stored message, at
-`/data/<group>/<function>/blob/<eml hash>/part/<part hash>`
+(`datalib/backend/blob_store/README.md`): a page links a file by its
+key, `/data/<group>/<function>/ref/<edge table>/<ref>`, held or not, or,
+for a source not on keys yet, at `/data/<group>/<function>/blob/<hash>`
+(`BlobBundle::href_for`), and the server answers either from the file.
+So `load_many` reads each blob's hash, size and type and leaves its
+bytes where they are; a blob remembers which step's CAS holds it
+(`Blob::held`, from where the file sits). Email alone reads the bytes
+(`load_many_with_bytes`), to render each message from its `.eml`. An
+attachment or inline image is a MIME part of that `.eml`, and the page
+links it inside the stored message by the message's key,
+`/data/<group>/<function>/ref/email_blobs/<blob id>/part/<part hash>`
 (`BlobBundle::add_part`), where the part hash is the blake3 of the part's
 decoded bytes. A bundle holds only what a CAS holds, so render writes no
 file beside a page.
