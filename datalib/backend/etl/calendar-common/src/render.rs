@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{
     escape_md_block, escape_md_inline, escape_name_inline, md_code_span, md_link_dest,
 };
@@ -52,7 +52,7 @@ pub fn render_all(
     events: &[NormalizedEvent],
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
     progress.set_length(Some(events.len() as u64));
@@ -74,7 +74,7 @@ fn render_one(
     profile: &CalendarRenderProfile,
     event: &NormalizedEvent,
     source_id: &str,
-) -> Result<RenderedMarkdown> {
+) -> Result<RenderedDocument> {
     let uuid = &event.event_uuid;
     let mut problems: Vec<ProblemRow> = event
         .problems
@@ -102,7 +102,7 @@ fn render_one(
         &in_calendar,
         &mut problems,
     );
-    Ok(RenderedMarkdown {
+    Ok(RenderedDocument {
         text_hash_blake3: None,
         document_uuid: uuid.clone(),
         source_id: source_id.to_string(),
@@ -1134,7 +1134,7 @@ mod tests {
     /// A sink that returns an error for a document fails the render.
     #[test]
     fn a_sink_that_refuses_fails_the_render() {
-        let mut refuse = |_: RenderedMarkdown| -> Result<()> { anyhow::bail!("no room") };
+        let mut refuse = |_: RenderedDocument| -> Result<()> { anyhow::bail!("no room") };
         let err = render_all(
             &profile(),
             &[series()],

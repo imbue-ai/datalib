@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::escape_name_inline;
 use datalib_etl_render::inputs::{changed_rows, Input, Inputs, RenderUnit};
 use datalib_etl_render::section::{msg_class, Section};
@@ -27,14 +27,14 @@ const TITLE: &str = "LinkedIn skills";
 
 /// The skills document and the rows it read.
 pub struct SkillsDoc {
-    pub doc: RenderedMarkdown,
+    pub doc: RenderedDocument,
     pub inputs: Vec<Input>,
 }
 
 pub fn render_skills(
     source: &Source<'_>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<FeedOutcome> {
     let db_path = db_path_for(source.raw_dir);
     if !db_path.exists() {
@@ -186,7 +186,7 @@ pub fn build(
     rows_out.splice(0..0, doc_row);
 
     Some(SkillsDoc {
-        doc: RenderedMarkdown {
+        doc: RenderedDocument {
             document_uuid: doc_id.uuid.clone(),
             source_id: source_id.to_string(),
             upstream_cursor: None,

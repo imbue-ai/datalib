@@ -16,7 +16,7 @@ use datalib_etl_garmin_render::render::render::{
     activity_uuid, daily_log_uuid, document_uuid, listings_uuid, metric_page_uuid, render_all,
 };
 use datalib_etl_garmin_render::render::time_series;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_etl_web::playback;
@@ -57,14 +57,14 @@ async fn ingest(raw: &Path, playback: &Path) {
     db.close().await;
 }
 
-fn render_once(raw: &Path, pin: Option<&str>) -> (Vec<RenderedMarkdown>, Option<String>) {
+fn render_once(raw: &Path, pin: Option<&str>) -> (Vec<RenderedDocument>, Option<String>) {
     let mut emitted = Vec::new();
     let range = RawRange {
         pin,
         ..RawRange::cold()
     };
     let parsed = parse(raw, range).unwrap();
-    let mut on_doc = |md: RenderedMarkdown| {
+    let mut on_doc = |md: RenderedDocument| {
         emitted.push(md);
         Ok(())
     };
@@ -270,7 +270,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     let cursor = cursor.expect("a successful render pins the commit it consumed");
     let (again, cursor_2) = render_once(&raw, Some(&cursor));
     assert_eq!(cursor_2.as_deref(), Some(cursor.as_str()));
-    let texts = |docs: &[RenderedMarkdown]| {
+    let texts = |docs: &[RenderedDocument]| {
         docs.iter()
             .flat_map(|d| d.rows.iter())
             .map(|r| (r.uuid.clone(), r.preview.clone()))

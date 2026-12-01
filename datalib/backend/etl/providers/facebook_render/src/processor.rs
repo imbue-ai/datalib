@@ -21,7 +21,7 @@ use datalib_etl_facebook::ingest::schema_raw::{
 };
 use datalib_etl_facebook::ingest::{db_path_for, RawDb};
 use datalib_etl_facebook_config::FacebookRenderConfig;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::not_read::{self, tables_not_read, tables_not_read_row};
 use datalib_etl_render::processor::{
@@ -183,7 +183,7 @@ struct Loaded {
 pub fn render_source(
     source: &Source<'_>,
     progress: &Progress,
-    on_doc: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<Outcome> {
     let db_path = db_path_for(source.raw_dir);
     if !db_path.exists() {
@@ -296,7 +296,7 @@ fn render_loaded(
     loaded: Loaded,
     source: &Source<'_>,
     progress: &Progress,
-    on_doc: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<Outcome> {
     let mut outcome = Outcome {
         render_units: loaded.render_units,

@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_inline, md_code_span};
 use datalib_etl_render::processor::RenderCtx;
 use datalib_etl_render::section::{Section, PAGE_PART};
@@ -184,7 +184,7 @@ pub fn render_all(
     page: &Page<'_>,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary {
         devices: page.devices.len(),
@@ -241,12 +241,12 @@ pub fn write_page(
     render_version: u32,
     data_nodes: Vec<DataNodeRow>,
     build_rows: impl FnOnce(&mut Vec<ProblemRow>) -> Vec<GridRow>,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let mut problems: Vec<ProblemRow> = Vec::new();
     let rows = build_rows(&mut problems);
 
-    on_doc_complete(RenderedMarkdown {
+    on_doc_complete(RenderedDocument {
         text_hash_blake3: None,
         document_uuid: m_uuid.to_string(),
         source_id: source_id.to_string(),

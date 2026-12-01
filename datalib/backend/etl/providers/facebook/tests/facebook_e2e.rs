@@ -13,7 +13,7 @@ use datalib_etl_facebook::ingest::schema_raw::{
 };
 use datalib_etl_facebook::ingest::{self, db_path_for, FetchOptions, RawDb};
 use datalib_etl_facebook_render::processor::{render_source, Source};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_sql::{test_sql, test_sql_id, Sql};
@@ -133,9 +133,9 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             // One chat's media a batch, so each loads apart.
             blob_bytes: 1,
         };
-        let mut docs: Vec<RenderedMarkdown> = Vec::new();
+        let mut docs: Vec<RenderedDocument> = Vec::new();
         {
-            let mut on_doc = |d: RenderedMarkdown| {
+            let mut on_doc = |d: RenderedDocument| {
                 docs.push(d);
                 Ok(())
             };

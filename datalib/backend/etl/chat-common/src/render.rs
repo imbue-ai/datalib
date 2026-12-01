@@ -88,7 +88,7 @@ pub fn layout_params_with(own: serde_json::Value) -> serde_json::Value {
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::item::{self, Item};
 use datalib_etl_render::message::{chip_link, timestamp_html};
 use datalib_etl_render::section::{msg_class, Section};
@@ -202,7 +202,7 @@ pub fn render_all(
     blob_step: &str,
     blobs_by_chat: &HashMap<String, BlobBundle>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let docs_total = chats.iter().map(|c| c.render_units.len()).sum();
     let mut renderer = ChatRenderer::new(
@@ -230,7 +230,7 @@ pub struct ChatRenderer<'a> {
     source_id: &'a str,
     blob_step: &'a str,
     progress: &'a Progress,
-    on_doc_complete: &'a mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &'a mut dyn FnMut(RenderedDocument) -> Result<()>,
     summary: RenderSummary,
 }
 
@@ -249,7 +249,7 @@ impl<'a> ChatRenderer<'a> {
         blob_step: &'a str,
         docs_total: usize,
         progress: &'a Progress,
-        on_doc_complete: &'a mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+        on_doc_complete: &'a mut dyn FnMut(RenderedDocument) -> Result<()>,
     ) -> Self {
         progress.set_length(Some(docs_total as u64));
         Self {
@@ -393,7 +393,7 @@ fn render_one(
     doc: &NormalizedDoc,
     source_id: &str,
     files: &Files<'_>,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<(usize, usize)> {
     // Point each attachment at its file. Mutates a local copy of `doc` —
     // the same chat may be re-rendered into another render unit later.
@@ -419,7 +419,7 @@ fn render_one(
         .count();
     let reactions_rendered = doc.items.iter().map(|i| i.reactions.len()).sum();
 
-    on_doc_complete(RenderedMarkdown {
+    on_doc_complete(RenderedDocument {
         text_hash_blake3: None,
         document_uuid: doc.document_uuid.clone(),
         source_id: source_id.to_string(),

@@ -24,7 +24,7 @@ fn paragraph_uuid(b: &str, c: &str, s: &str, e: &str) -> String {
 }
 use datalib_etl_perseus_render::render::align::PerseusAlignments;
 use datalib_etl_perseus_render::render::{parse, render};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::section::join;
 
 const GRC: &str = "perseus-grc2";
@@ -37,14 +37,14 @@ fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/perseus_tiny")
 }
 
-fn render_fixture(parsed: &parse::ParsedPerseus) -> (render::RenderSummary, Vec<RenderedMarkdown>) {
-    let mut emitted: Vec<RenderedMarkdown> = Vec::new();
+fn render_fixture(parsed: &parse::ParsedPerseus) -> (render::RenderSummary, Vec<RenderedDocument>) {
+    let mut emitted: Vec<RenderedDocument> = Vec::new();
     let summary = render::render_all(
         parsed,
         &PerseusAlignments::default(),
         "perseus",
         &Progress::noop(),
-        &mut |r: RenderedMarkdown| {
+        &mut |r: RenderedDocument| {
             emitted.push(r);
             Ok(())
         },

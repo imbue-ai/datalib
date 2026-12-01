@@ -26,7 +26,7 @@ use datalib_etl_email::ingest::db::{LoadedAttachment, LoadedEmail};
 use datalib_etl_email::ingest::labels;
 use datalib_etl_email::ingest::schema_raw::{EmlBlobRow, REMOTE_MEDIA};
 use datalib_etl_email::mailbox_labels::MailboxNode;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{
     code_span_parts, escape_md_block, escape_md_inline, escape_text, md_code_block,
     without_bidi_controls,
@@ -310,7 +310,7 @@ pub fn render_store(
     outlink: Option<OutlinkFormat>,
     size: PageSize,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     on_page: &mut dyn FnMut(PageEnd) -> Result<()>,
 ) -> Result<()> {
     let elapsed_ms = store.scan.scan_elapsed.map(|d| d.as_millis() as u64);
@@ -379,7 +379,7 @@ pub fn render_all(
     blob_step: &str,
     outlink: Option<OutlinkFormat>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<Rendered> {
     let lookups = Lookups::new(shared);
     let profile = profile();
@@ -1894,7 +1894,7 @@ mod tree_tests {
         mailboxes: Vec<serde_json::Value>,
         emails: Vec<LoadedEmail>,
         filed: &[(&str, &[&str])],
-    ) -> RenderedMarkdown {
+    ) -> RenderedDocument {
         let mut render_unit = EmailThreadRenderUnit {
             account_id: ACCT.into(),
             thread_id: "T1".into(),

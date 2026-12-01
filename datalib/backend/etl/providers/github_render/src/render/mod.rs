@@ -8,7 +8,7 @@ pub mod parse;
 use anyhow::Result;
 use datalib_etl::progress::Progress;
 use datalib_etl_forge_render_common::{render_all, ForgeProfile};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_schema::providers::Provider;
 
 pub use datalib_etl_forge_render_common::{Parsed, RenderSummary, Section};
@@ -53,7 +53,7 @@ pub fn render_github(
     parsed: &Parsed,
     stanza: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     render_all(&PROFILE, parsed, stanza, progress, on_doc_complete)
 }

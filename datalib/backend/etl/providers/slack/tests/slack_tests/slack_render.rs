@@ -17,9 +17,9 @@ fn fixture_root() -> PathBuf {
 #[test]
 fn renders_tng_fixture() {
     let parsed = parse_raw_json_dir(&fixture_root()).expect("parse");
-    let mut docs: Vec<datalib_etl_render::grid_index::RenderedMarkdown> = Vec::new();
+    let mut docs: Vec<datalib_etl_render::grid_index::RenderedDocument> = Vec::new();
     let mut on_done =
-        |doc: datalib_etl_render::grid_index::RenderedMarkdown| -> anyhow::Result<()> {
+        |doc: datalib_etl_render::grid_index::RenderedDocument| -> anyhow::Result<()> {
             docs.push(doc);
             Ok(())
         };
@@ -101,7 +101,7 @@ fn renders_tng_fixture_grid_rows() {
     let mut rows: Vec<serde_json::Value> = Vec::new();
     {
         let mut on_done =
-            |doc: datalib_etl_render::grid_index::RenderedMarkdown| -> anyhow::Result<()> {
+            |doc: datalib_etl_render::grid_index::RenderedDocument| -> anyhow::Result<()> {
                 for r in &doc.rows {
                     rows.push(serde_json::to_value(r).unwrap());
                 }

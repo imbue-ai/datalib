@@ -1380,10 +1380,11 @@ pub const RENDERER_VERSION: &str = "rust-v2";
 
 /// One document as handed from render to the render store and the index.
 #[derive(Debug, Clone)]
-pub struct RenderedMarkdown {
+pub struct RenderedDocument {
     pub document_uuid: String,
-    /// User-facing config name (e.g. `tiny-slack`), falling back to the
-    /// provider string.
+    /// The source's id: its group, the directory under the data root.
+    /// Never empty: a document that names no source is refused
+    /// ([`misfiled`]).
     pub source_id: String,
     /// The source's own mark of the version this document was rendered
     /// from (a calendar event's or a contact's `modified_at`), stored in
@@ -1392,8 +1393,8 @@ pub struct RenderedMarkdown {
     /// no such mark.
     pub upstream_cursor: Option<String>,
     /// The render unit this document was rendered from — the same key the
-    /// provider declares through `RenderCtx::declare_render_unit`. `None`
-    /// from a renderer that does not declare render units yet.
+    /// provider declares through `RenderCtx::declare_render_unit`. Every
+    /// renderer sets it; only tests leave it `None`.
     pub render_unit_key: Option<String>,
     pub render_version: u32,
     /// Empty means there is no document: the store drops it, keeping only
@@ -1503,11 +1504,11 @@ impl RenderedNode {
 
 /// Why a document cannot be indexed: it names no source, or it holds a
 /// row of another document. `None` when it can.
-fn misfiled(md: &RenderedMarkdown) -> Option<String> {
+fn misfiled(md: &RenderedDocument) -> Option<String> {
     if md.source_id.is_empty() {
         return Some(format!(
             "document {} names no source: its renderer must set \
-             `RenderedMarkdown::source_id` to its group's id",
+             `RenderedDocument::source_id` to its group's id",
             md.document_uuid
         ));
     }
@@ -1526,14 +1527,14 @@ fn misfiled(md: &RenderedMarkdown) -> Option<String> {
 /// document reaches a render store or the grid index through here, so the
 /// names in it are cleaned and its rows filed under their source here
 /// ([`crate::names`]).
-pub async fn apply_one(write_lock: &WriteLock, md: &RenderedMarkdown) -> Result<usize> {
+pub async fn apply_one(write_lock: &WriteLock, md: &RenderedDocument) -> Result<usize> {
     apply_page(write_lock, std::slice::from_ref(md)).await
 }
 
 /// [`apply_one`] for a page of documents, each table's rows in a few
 /// statements: what it writes is what applying them one after another, in
 /// order, would. Returns how many grid rows the page holds.
-pub async fn apply_page(write_lock: &WriteLock, page: &[RenderedMarkdown]) -> Result<usize> {
+pub async fn apply_page(write_lock: &WriteLock, page: &[RenderedDocument]) -> Result<usize> {
     page::apply_page(write_lock, page).await
 }
 
@@ -2527,11 +2528,11 @@ async fn load_source(
         // The stanza name is authoritative. Everything else comes through
         // from the store unchanged: every document the diff named is
         // applied, and the rows of it that differ are written.
-        let docs: Vec<RenderedMarkdown> = store
+        let docs: Vec<RenderedDocument> = store
             .documents_matching(Some(&wanted), &pin)
             .map_err(|e| UnreadPage(format!("read documents from {stanza}: {e:#}")))?
             .into_iter()
-            .map(|md| RenderedMarkdown {
+            .map(|md| RenderedDocument {
                 source_id: stanza.to_string(),
                 // Already rows in the store; re-applying would double-count.
                 problems: Vec::new(),
@@ -3173,7 +3174,7 @@ mod write_lock_tests {
     use tempfile::tempdir;
 
     use datalib_sql::test_sql;
-    fn mk_md(task: usize, idx: usize) -> RenderedMarkdown {
+    fn mk_md(task: usize, idx: usize) -> RenderedDocument {
         let uuid = format!("md-task{task:02}-doc{idx:04}");
         // One canonical chat row per markdown — enough to exercise
         // the DELETE + insert path. We don't care about content.
@@ -3224,7 +3225,7 @@ mod write_lock_tests {
             longitude: None,
             h3: None,
         };
-        RenderedMarkdown {
+        RenderedDocument {
             text_hash_blake3: None,
             document_uuid: uuid.clone(),
             source_id: "test".into(),
@@ -4072,7 +4073,7 @@ mod source_cursor_tests {
 
     use crate::grid_index::{
         build_grid_index, build_grid_index_for, discover_sources, load_source_cursors, misfiled,
-        IndexProgress, RenderedMarkdown, RenderedNode, LOAD_PAGE,
+        IndexProgress, RenderedDocument, RenderedNode, LOAD_PAGE,
     };
     use crate::indexed_markdown::IndexedMarkdownStore;
     use datalib_etl::stop::StopFlag;
@@ -4086,7 +4087,7 @@ mod source_cursor_tests {
             .unwrap()
     }
 
-    pub(super) fn doc(source: &str, uuid: &str, text: &str) -> RenderedMarkdown {
+    pub(super) fn doc(source: &str, uuid: &str, text: &str) -> RenderedDocument {
         let row = GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Test)
@@ -4100,7 +4101,7 @@ mod source_cursor_tests {
             .item_count(Some(1))
             .build()
             .unwrap();
-        RenderedMarkdown {
+        RenderedDocument {
             text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: source.to_string(),
@@ -4128,7 +4129,7 @@ mod source_cursor_tests {
         let good = doc("enterprise", "d-1", "Engage.");
         assert_eq!(misfiled(&good), None);
 
-        let nameless = RenderedMarkdown {
+        let nameless = RenderedDocument {
             source_id: String::new(),
             ..good.clone()
         };
@@ -4145,7 +4146,7 @@ mod source_cursor_tests {
         datalib_etl::layout::render_markdown_root(root, source)
     }
 
-    pub(super) fn render(root: &Path, source: &str, docs: &[RenderedMarkdown]) {
+    pub(super) fn render(root: &Path, source: &str, docs: &[RenderedDocument]) {
         let store = IndexedMarkdownStore::open(&rendered_root(root, source)).unwrap();
         for d in docs {
             store.put_document(d).unwrap();
@@ -4163,7 +4164,7 @@ mod source_cursor_tests {
 
     /// A document under a render unit other than itself: the shape the
     /// deletion path has to handle.
-    fn doc_in_render_unit(source: &str, uuid: &str, render_unit: &str) -> RenderedMarkdown {
+    fn doc_in_render_unit(source: &str, uuid: &str, render_unit: &str) -> RenderedDocument {
         let mut md = doc(source, uuid, "body");
         md.rows[0].conversation_uuid = render_unit.to_string();
         md.render_unit_key = Some(render_unit.to_string());
@@ -5368,7 +5369,7 @@ mod source_cursor_tests {
         let td = tempdir().unwrap();
         let root = td.path();
         let pool = index_pool(root).await;
-        let docs = |text: &str| -> Vec<RenderedMarkdown> {
+        let docs = |text: &str| -> Vec<RenderedDocument> {
             (1..=4)
                 .map(|i| doc("src", &format!("md-{i}"), text))
                 .collect()
@@ -5966,7 +5967,7 @@ mod work_tests {
     use tempfile::tempdir;
 
     use super::source_cursor_tests::{doc, index_pool, render, rendered_root, unrender};
-    use super::{build_grid_index_for, RenderedMarkdown, RenderedNode, INDEXED_DOCUMENTS};
+    use super::{build_grid_index_for, RenderedDocument, RenderedNode, INDEXED_DOCUMENTS};
     use crate::indexed_markdown::IndexedMarkdownStore;
     use datalib_schema::providers::Provider;
 
@@ -6024,7 +6025,7 @@ mod work_tests {
     /// A document filed under its source's channel ([`containers_of`]),
     /// which is itself a chat and has its row; and the one person who
     /// wrote it, as in every document of its source.
-    fn carrying(source: &str, uuid: &str, text: &str) -> RenderedMarkdown {
+    fn carrying(source: &str, uuid: &str, text: &str) -> RenderedDocument {
         let mut d = doc(source, uuid, text);
         let [workspace, channel] = containers_of(source);
         let at = Lineage::top().below(&workspace).below(&channel);
@@ -6038,7 +6039,7 @@ mod work_tests {
         d
     }
 
-    fn documents(source: &str, n: usize) -> Vec<RenderedMarkdown> {
+    fn documents(source: &str, n: usize) -> Vec<RenderedDocument> {
         (0..n)
             .map(|i| carrying(source, &format!("{source}-{i:05}"), "body"))
             .collect()

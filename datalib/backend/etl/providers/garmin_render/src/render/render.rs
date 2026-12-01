@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::escape_md_inline;
 use datalib_etl_render::message::stamp_text_html;
 use datalib_etl_render::section::{Pieces, Section, PAGE_PART};
@@ -131,7 +131,7 @@ pub struct RenderSummary {
 struct Out<'a> {
     source_id: &'a str,
     render_unit: String,
-    on_doc: &'a mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc: &'a mut dyn FnMut(RenderedDocument) -> Result<()>,
 }
 
 impl Out<'_> {
@@ -145,7 +145,7 @@ impl Out<'_> {
         let mut problems: Vec<ProblemRow> = Vec::new();
         let mut rows = build_rows(&mut problems);
         let data_nodes = place(self.source_id, kind, m_uuid, &mut rows);
-        (self.on_doc)(RenderedMarkdown {
+        (self.on_doc)(RenderedDocument {
             text_hash_blake3: None,
             document_uuid: m_uuid.to_string(),
             source_id: self.source_id.to_string(),
@@ -233,7 +233,7 @@ pub fn render_all(
     parsed: &ParsedGarmin,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let families: Vec<Family> = Family::ALL
         .into_iter()

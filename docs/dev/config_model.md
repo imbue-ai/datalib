@@ -415,9 +415,10 @@ ingest driver only logs the reach.
 
 ## What the loader checks
 
-The rules sit in `datalib/backend/dag/src/config.rs` (`accept_groups`,
-`accept_steps`, `accept_programs`, `accept_applets`) and `graph.rs`;
-`diagnostics.rs` explains the severities. A bad entry is dropped and
+The rules sit in `datalib/backend/config/src/lib.rs` (`accept_groups`,
+`accept_steps`, `accept_programs`, `accept_applets`) and the runner's
+`datalib/backend/dag/src/graph.rs`; `datalib/backend/config/src/diagnostics.rs`
+explains the severities. A bad entry is dropped and
 the rest of the file runs. The app shows a dropped entry on its Sources
 row. A `datalib-pipeline` verb that runs the loop (`sync`, `reset`,
 `free-disk-space`) prints why before it starts, does the rest, ends by
