@@ -10,8 +10,6 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use datalib_config::Verb;
-
 use crate::artifact::ArtifactPath;
 use crate::events::StepProgress;
 
