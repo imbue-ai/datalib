@@ -7,16 +7,7 @@ use crate::query::{Field, FilterTerm, ParsedQuery};
 use crate::terms_keys::{self, Cells, TermsKey, TermsValue};
 use datalib_query::table::{Column, FreeText, SearchTable};
 use datalib_schema::grid_rows::{GridRowColumn, INDEXES as GRID_ROWS_INDEXES};
-use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTermKind, FROM_THE_DOCUMENT};
-
-/// The source id datalib's own rows are filed under — the storage
-/// reports, which describe a source's mirror rather than belonging to
-/// it. Same spelling as their `provider` tag, because that tag is what
-/// the filter and the Source column both test.
-pub fn datalib_source_id() -> &'static str {
-    Provider::Datalib.as_str()
-}
 
 /// Per-conversation header data read from `grid_rows`. The chat preview
 /// renders the markdown body verbatim and pulls the page header from here —
@@ -563,19 +554,17 @@ mod tests {
         assert!(params.is_empty(), "{params:?}");
     }
 
-    /// What a row's `source_id` is, storage rows filed under datalib
-    /// included, is decided once when the row is written
-    /// (`grid_rows::filed_under`); the filter only compares, so the
-    /// `(source_id, …)` index can serve it.
+    /// A row's `source_id` is set once when the row is written; the filter
+    /// only compares, so the `(source_id, …)` index can serve it.
     #[test]
     fn source_id_filter_is_equality_on_the_column() {
         let (sql, params) = build_where(&parse_query("source:slack_work"));
         assert_eq!(sql, " WHERE source_id = ?");
         assert_eq!(params, vec!["slack_work"]);
 
-        let (sql, params) = build_where(&parse_query("-source:datalib"));
+        let (sql, params) = build_where(&parse_query("-source:slack_work"));
         assert_eq!(sql, " WHERE (source_id IS NULL OR source_id != ?)");
-        assert_eq!(params, vec!["datalib"]);
+        assert_eq!(params, vec!["slack_work"]);
     }
 
     /// A person key reads the attached search terms: a handle by its one

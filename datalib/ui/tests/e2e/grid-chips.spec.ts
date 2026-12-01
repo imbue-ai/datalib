@@ -1,15 +1,5 @@
 import { test, expect } from "@playwright/test";
-import {
-  EVERY_ROW,
-  SEARCH_MENU,
-  cardOf,
-  untilGridLoaded,
-  inDocFrame,
-  searchAndAwaitResults,
-  searchMenuItem,
-  openRowByUuid,
-  stubClipboard,
-} from "./grid-helpers";
+import { SEARCH_MENU, cardOf, searchMenuItem, stubClipboard } from "./grid-helpers";
 
 // The search grid's Author cell is the same chip a document draws
 // (docs/dev/chips.md § "In a grid"): a link with the handle, the
@@ -100,57 +90,6 @@ test("a row's Source is a group chip that resolves, copies its id and opens its 
 
   await chip.dblclick();
   await expect(cardOf(page, 'sourceView({"group":"slack"})')).toBeVisible({
-    timeout: 10_000,
-  });
-});
-
-/// A source's storage report names its group in its heading and each
-/// store's step in its own column, as chips: they resolve to what the
-/// config calls them now, and a double-click opens the group's dashboard
-/// or the step's log.
-test("a storage report's group and step are chips that open their cards", async ({
-  page,
-  request,
-}) => {
-  const resp = await request.get(
-    `/applet/unified_grid_and_search_index/search?q=${encodeURIComponent("source:datalib")}&limit=500`,
-  );
-  expect(resp.ok()).toBeTruthy();
-  const { rows } = (await resp.json()) as {
-    rows: { uuid: string; markdown_uuid: string | null; conversation_name: string }[];
-  };
-  const report = rows.find((r) => r.conversation_name === "slack storage" && r.markdown_uuid);
-  expect(report, "the fixture must have the slack storage report").toBeTruthy();
-  await page.goto(EVERY_ROW);
-  await searchAndAwaitResults(page, "source:datalib");
-  await untilGridLoaded(page);
-  await openRowByUuid(page, report!.uuid);
-
-  const group = (await inDocFrame(page, 'a.chip[data-entity="datalib:group/slack"]')).first();
-  await expect(group).toHaveAttribute("title", /\(slack\)\n.+/, { timeout: 10_000 });
-  // The report names the step its store sits under, `slack/ingest`, which
-  // the library has, so the chip is resolved to it: its group and name,
-  // which for an ingest step that reaches a service is "Download".
-  const step = (await inDocFrame(page, 'a.chip[data-entity="datalib:step/slack/ingest"]')).first();
-  await expect(step).toHaveAttribute("title", /^slack · Download \(slack\/ingest\)\n/, {
-    timeout: 10_000,
-  });
-
-  // The document's right-click menu on a group chip is the chip's.
-  await stubClipboard(page);
-  await group.click({ button: "right" });
-  await page.locator(".chip-menu .chip-menu-item", { hasText: /^Copy slack$/ }).click();
-  await expect
-    .poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied))
-    .toBe("slack");
-
-  await group.dblclick();
-  await expect(cardOf(page, 'sourceView({"group":"slack"})')).toBeVisible({
-    timeout: 10_000,
-  });
-  // A step opens its group's dashboard, at the step's own section.
-  await step.dblclick();
-  await expect(cardOf(page, 'sourceView({"group":"slack","step":"slack/ingest"})')).toBeVisible({
     timeout: 10_000,
   });
 });

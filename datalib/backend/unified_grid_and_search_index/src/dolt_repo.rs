@@ -237,7 +237,7 @@ pub const RECORD_WEIGHTS_SQL: Sql = sql!(
                            ON g.author_handle = h.handle AND g.source_id = r.source_id \
                           AND g.markdown_uuid = d.markdown_uuid \
                         WHERE h.record_id = d.record_id))) AS credit, \
-           MAX(d.page) AS about \
+           MAX(d.is_own_card) AS about \
       FROM document_contacts d INDEXED BY document_contacts_by_record \
       JOIN contact_records r ON r.record_id = d.record_id \
      WHERE d.record_id IN (SELECT value FROM json_each(?1)) \

@@ -10,7 +10,7 @@
 
 use anyhow::{Context, Result};
 use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::grid_rows::{filed_under, GridRow};
+use datalib_schema::grid_rows::GridRow;
 use datalib_schema::providers::Provider;
 
 use super::WriteLock;
@@ -88,7 +88,7 @@ pub(super) fn node_row(unrowed: &Unrowed) -> Option<GridRow> {
         .build()
         .ok()?;
     Some(GridRow {
-        source_id: Some(filed_under(provider.as_str(), &node.source_id)),
+        source_id: Some(node.source_id.clone()),
         ..row
     })
 }

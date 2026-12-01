@@ -5,8 +5,8 @@ use std::process::{Command, Stdio};
 use datalib_sql::test_sql;
 use serde_json::Value;
 
-/// file_inventory renders nothing of its own, so its Items cell comes from
-/// the `files` table the storage report counts. Without that, the
+/// file_inventory renders nothing of its own, so its Items cell is the
+/// rows of its `files` table. Without that, the
 /// render step reported the store's documents' items — zero, however
 /// many files it holds.
 #[tokio::test]

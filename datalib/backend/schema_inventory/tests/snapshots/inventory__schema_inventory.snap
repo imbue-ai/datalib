@@ -41,6 +41,7 @@ sync_runs
     summary
 sync_scope_state
     scope
+    token
     last_seen_at_utc
     tz_offset
 
@@ -2100,13 +2101,6 @@ source_cursors
     indexed_at_utc
     tz_offset
     documents_applied
-source_measurements
-    subject
-    kind
-    measured_at_utc
-    tz_offset
-    bytes
-    items
 source_photos
     markdown_uuid
     photo_uuid

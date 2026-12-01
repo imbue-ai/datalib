@@ -51,7 +51,7 @@ fn every_sources_index_text_is_this() {
         by_source
             .entry(source.clone())
             .or_default()
-            .push_str(&without_sizes(&without_hash(line)));
+            .push_str(&without_hash(line));
     }
     assert!(
         by_source.len() >= 20,
@@ -97,23 +97,4 @@ fn without_hash(line: &str) -> String {
         ),
         None => line.to_string(),
     }
-}
-
-/// A size on disk (`157.1 KiB`), which a storage report shows and which
-/// moves with how a store's pages were laid out, as `<size>`.
-fn without_sizes(line: &str) -> String {
-    let words: Vec<&str> = line.split(' ').collect();
-    let mut out: Vec<&str> = Vec::with_capacity(words.len());
-    let mut i = 0;
-    while i < words.len() {
-        let unit = words.get(i + 1).copied().unwrap_or_default();
-        if words[i].parse::<f64>().is_ok() && ["B", "KiB", "MiB", "GiB"].contains(&unit) {
-            out.push("<size>");
-            i += 2;
-        } else {
-            out.push(words[i]);
-            i += 1;
-        }
-    }
-    out.join(" ")
 }

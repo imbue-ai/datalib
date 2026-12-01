@@ -223,7 +223,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: the readings that failed, for the page's banner; it reads every reading's sidecar."
 
 [[scan]]
-statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(item_count), 0) FROM markdowns WHERE ? IS NULL OR markdown_uuid <> ?"
+statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(item_count), 0) FROM markdowns"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Suspect: every seal of a render counts the whole store (`holdings`), so a full render of a large source reads all of `markdowns` once per checkpoint. The totals could be kept as documents are written."
 
@@ -248,7 +248,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM markdowns WHERE renderer_version IS NOT NULL AND kind <> ? AND markdown_uuid NOT IN ( SELECT scope_key FROM problems WHERE scope_kind = ? AND stage = ? AND reason IN (?…)) UNION SELECT renderer_version FROM rendered_nodes"
+statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM markdowns WHERE renderer_version IS NOT NULL AND markdown_uuid NOT IN ( SELECT scope_key FROM problems WHERE scope_kind = ? AND stage = ? AND reason IN (?…)) UNION SELECT renderer_version FROM rendered_nodes"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Twice per render pass: which versions every document and every node that owns itself carries, so it reads every row of markdowns and rendered_nodes, which hold no text. The problems it leaves out are read once, as a set."
 
@@ -948,7 +948,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.scope_state.list_last_seen */ SELECT scope, last_seen_at_utc FROM sync_scope_state"
+statement = "/* sql:etl.scope_state.list_last_seen */ SELECT scope, COALESCE(token, last_seen_at_utc) FROM sync_scope_state"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -991,11 +991,6 @@ why = "Reads every row by design: the statement has no WHERE."
 statement = "/* sql:etl.time_series.list_series */ SELECT source_id, ts_key, time_series_id, about_uuid, about_name, name, human_name, unit, value_type, time_kind, point_count, first_t, last_t FROM time_series ORDER BY source_id, ts_key"
 files = ["*/render_time_series/time_series.doltlite_db", "*/time_series_index/time_series.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.render.store.read_latest_item_counts */ SELECT subject, items FROM source_measurements m WHERE measured_at_utc = (SELECT MAX(measured_at_utc) FROM source_measurements WHERE subject = m.subject)"
-files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Once per render pass: the latest measurement of each subject, one row per subject per pass."
 
 [[scan]]
 statement = "SELECT tbl,idx,stat FROM 'main'.sqlite_stat1"

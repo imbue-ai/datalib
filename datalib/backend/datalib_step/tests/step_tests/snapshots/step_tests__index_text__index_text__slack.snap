@@ -54,35 +54,6 @@ Warp core efficiency at 99.7%.
 Main Engineering · Stardate 47988.1
 
 
-=== slack 00000000-0000-828b-b39d-73c49d6cb65c slack storage
---- chunk 0
-title: slack storage | text: Source: slack
-
-# slack — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `slack/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `slack/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `slack/ingest/blobs.sqlite#cas_objects` |  | 0 rows | `00000000` |
-| Table | ingest | `slack/ingest/blobs.sqlite#refs` |  | 0 rows | `00000000` |
-| Store | ingest | `slack/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#bookmarks` |  | 2 rows | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#bots` |  | 1 row | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#channel_read_states` |  | 6 rows | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#channels` |  | 6 rows | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#coverage` |  | 12 rows | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#coverage_checked` |  | 6 rows | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#involving` |  | 0 rows | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#messages` |  | 17 rows | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#read_marks` |  | 6 rows | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#saved_items` |  | 3 rows | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#slack_attachments` |  | 1 row | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#threads` |  | 2 rows | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#users` |  | 5 rows | `00000000` |
-| Table | ingest | `slack/ingest/entities.doltlite_db#workspaces` |  | 1 row | `00000000` |
-
 === slack 00000000-0000-84d6-b1f0-0b22f0528e5c #bridge
 --- chunk 0
 title: #bridge | text: Jean-Luc Picard — Wed 28 May 2369 15:08
