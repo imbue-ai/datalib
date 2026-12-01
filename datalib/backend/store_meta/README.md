@@ -24,6 +24,17 @@ fallbacks, no workarounds: one way to do it" is the rule this serves.
 | `store_kind` | which of Datalib's stores it is (`StoreKind`) |
 | `schema_hash.<part>` | blake3 over the DDL of one part of its tables, for a store whose owner empties each part alone (`write_parts`); only the grid index has any |
 
+**Every row is written in one commit**: `write` takes the write lock
+(`BEGIN IMMEDIATE`) and commits once, and `write_in` writes on a
+connection inside a transaction the owner already holds, so tables made
+in that transaction get their shape with them (the inference cache's
+`keep_in_shape`). Another process reading the store, which several
+processes open at once for a plain-SQLite store such as
+`system/supervisor.sqlite`, finds either no `_datalib_meta` or all of
+it. Written a row at a time, a store being made could be read with its
+build but no `schema_version`, which reads as 0, and its ladder ran again
+over tables already in this build's shape.
+
 The last five make a store's **shape** (`Shape`: its tables, its
 indexes and its two ladder positions). A file has one shape, and its
 `schema_hash` covers every table in it. The grid index's tables also fall
