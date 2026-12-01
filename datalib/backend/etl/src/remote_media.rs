@@ -1,0 +1,302 @@
+//! A document's references to media on another host: what its body loads
+//! from there when it is shown. Each is an edge of its source's blob
+//! store, `<source>_remote_media`, keyed by its URL, and a page names it by
+//! that key (`datalib/backend/blob_store/README.md` §"Keys"). One reader,
+//! so what a download lists ([`urls`], [`list`]) and what a render points
+//! at its key ([`rewrite`]) are the same references:
+//!
+//! - in HTML, an element's `src`, each candidate of its `srcset`, a
+//!   `poster`, a `background`, and a `url(…)` in its `style`;
+//! - in markdown, the HTML it holds, and an image's destination,
+//!   `![alt](url)`, but nothing inside a code block or span.
+//!
+//! A link (`<a href>`, `[text](url)`) loads nothing and is not one.
+
+use std::ops::Range;
+use std::sync::LazyLock;
+
+use anyhow::{Context, Result};
+use datalib_sql::{sql_id, Sql};
+use regex::Regex;
+use sqlx::SqliteConnection;
+
+use crate::blob_cas::CasEdgeRow;
+
+static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[A-Za-z][^>]*>").unwrap());
+static ATTR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)\s(src|srcset|poster|background|style)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))"#,
+    )
+    .unwrap()
+});
+static CSS_URL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)url\(\s*(?:&quot;|&#39;|"|')?([^"'()\s&]+)"#).unwrap());
+/// A fenced code block, and an inline code span: markdown in either is
+/// shown as text, so nothing in it loads.
+static CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?ms)^ {0,3}(?:```.*?^ {0,3}```|~~~.*?^ {0,3}~~~)|`[^`\n]+`").unwrap()
+});
+static MD_IMAGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"!\[(?:[^\]\\\n]|\\.)*\]\(\s*(?:<([^<>\n]*)>|([^\s()<>]+))").unwrap()
+});
+
+/// A reference as it is fetched: absolute, `http` or `https`, its
+/// character references decoded. A protocol-relative one is `https`, as
+/// a page reads it. `None` for anything that loads nothing remote.
+fn absolute(raw: &str) -> Option<String> {
+    let value = datalib_html_entities::decode(raw.trim()).into_owned();
+    let lower = value.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        Some(value)
+    } else {
+        value.starts_with("//").then(|| format!("https:{value}"))
+    }
+}
+
+/// Each URL an attribute's `value` names, with its byte range in `value`:
+/// the value, a `srcset`'s candidates, or a style's `url(…)`s.
+fn candidates<'v>(name: &str, value: &'v str) -> Vec<(usize, &'v str)> {
+    if name.eq_ignore_ascii_case("style") {
+        return CSS_URL
+            .captures_iter(value)
+            .filter_map(|c| c.get(1))
+            .map(|m| (m.start(), m.as_str()))
+            .collect();
+    }
+    if !name.eq_ignore_ascii_case("srcset") {
+        return vec![(0, value)];
+    }
+    let mut out = Vec::new();
+    let mut at = 0;
+    for part in value.split(',') {
+        let lead = part.len() - part.trim_start().len();
+        let url = part.split_whitespace().next().unwrap_or("");
+        if !url.is_empty() {
+            out.push((at + lead, url));
+        }
+        at += part.len() + 1;
+    }
+    out
+}
+
+/// What a text is written in, which decides what in it loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Text {
+    Html,
+    Markdown,
+}
+
+/// Every reference's position in `text`, and the URL it fetches, in order.
+fn found(kind: Text, text: &str) -> Vec<(Range<usize>, String)> {
+    let mut out = Vec::new();
+    for tag in TAG.find_iter(text) {
+        for c in ATTR.captures_iter(tag.as_str()) {
+            let value = c.get(2).or_else(|| c.get(3)).or_else(|| c.get(4)).unwrap();
+            for (offset, raw) in candidates(&c[1], value.as_str()) {
+                if let Some(url) = absolute(raw) {
+                    let start = tag.start() + value.start() + offset;
+                    out.push((start..start + raw.len(), url));
+                }
+            }
+        }
+    }
+    if kind == Text::Html {
+        return out;
+    }
+    for c in MD_IMAGE.captures_iter(text) {
+        let dest = c.get(1).or_else(|| c.get(2)).unwrap();
+        if let Some(url) = absolute(dest.as_str()) {
+            out.push((dest.range(), url));
+        }
+    }
+    let code: Vec<Range<usize>> = CODE.find_iter(text).map(|m| m.range()).collect();
+    out.retain(|(range, _)| {
+        !code
+            .iter()
+            .any(|c| c.start <= range.start && range.end <= c.end)
+    });
+    out.sort_by_key(|(range, _)| range.start);
+    out.dedup_by(|later, earlier| later.0.start < earlier.0.end);
+    out
+}
+
+/// The remote URLs `text` loads, each once, in order.
+pub fn urls(kind: Text, text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (_, url) in found(kind, text) {
+        if !out.contains(&url) {
+            out.push(url);
+        }
+    }
+    out
+}
+
+/// `text` with every reference pointing at `address(url)` instead of its
+/// host.
+pub fn rewrite(kind: Text, text: &str, address: impl Fn(&str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (range, url) in found(kind, text) {
+        out.push_str(&text[at..range.start]);
+        out.push_str(&address(&url));
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// Makes `E`'s edges of `owner` the `urls` its texts load: one listed
+/// for each that is new, without bytes, and the edge of one they no
+/// longer load deleted. Called where a source writes a text, in its
+/// transaction.
+pub async fn list<E: CasEdgeRow>(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    urls: &[String],
+) -> Result<()> {
+    // Audited: the table and columns are `E`'s, `&'static str` literals of
+    // its derive; the values are bound.
+    Sql::dynamic(
+        sql_id!("etl.remote_media.delete_dropped"),
+        format!(
+            "DELETE FROM {t} WHERE {o} = ? AND {r} NOT IN (SELECT value FROM json_each(?))",
+            t = E::TABLE,
+            o = E::OWNING_COLUMN,
+            r = E::REF_COLUMN,
+        ),
+    )
+    .query()
+    .bind(owner)
+    .bind(serde_json::to_string(urls)?)
+    .execute(&mut *conn)
+    .await
+    .with_context(|| {
+        format!(
+            "drop the references {owner} no longer holds from {}",
+            E::TABLE
+        )
+    })?;
+    for url in urls {
+        Sql::dynamic(
+            sql_id!("etl.remote_media.insert"),
+            format!(
+                "INSERT INTO {t} (id, {o}, {r}, blake3) VALUES (?, ?, ?, NULL) \
+                 ON CONFLICT(id) DO NOTHING",
+                t = E::TABLE,
+                o = E::OWNING_COLUMN,
+                r = E::REF_COLUMN,
+            ),
+        )
+        .query()
+        .bind(E::pk_recipe(owner, url))
+        .bind(owner)
+        .bind(url)
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("list {url} of {owner} in {}", E::TABLE))?;
+    }
+    Ok(())
+}
+
+/// Makes `E`'s table, its indexes and its bookkeeping sidecar, for the
+/// rung that adds an edge to a store that has data: left to the DDL, a
+/// new table clears every store-wide cursor and the source is walked
+/// again.
+pub async fn add_tables<E: CasEdgeRow>(conn: &mut SqliteConnection) -> Result<()> {
+    let ddl = E::all_ddl()
+        .into_iter()
+        .chain([crate::doltlite_raw::bookkeeping_ddl_for(E::TABLE)]);
+    for text in ddl {
+        Sql::dynamic(sql_id!("etl.remote_media.add_tables"), text)
+            .query()
+            .execute(&mut *conn)
+            .await
+            .with_context(|| format!("make {}", E::TABLE))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BODY: &str = r#"<p>Away team report</p>
+<img src="https://cdn.example/a.png" alt="a">
+<img alt=b src='http://cdn.example/b.png?x=1&amp;y=2'>
+<img src=//cdn.example/c.png>
+<img srcset="https://cdn.example/d1.png 1x, https://cdn.example/d2.png 2x">
+<video poster="https://cdn.example/e.jpg"></video>
+<table background="https://cdn.example/f.gif"></table>
+<div style="background: url(&quot;https://cdn.example/g.png&quot;) no-repeat"></div>
+<img src="cid:part1@example">
+<a href="https://example.com/not-loaded">a link</a>
+![Holodeck](https://cdn.example/h.png "the grid") and ![Ten Forward](<https://cdn.example/i j.png>)
+[a link](https://example.com/also-not-loaded) and ![local](/data/x/ingest/blob/ab)
+<p>src="https://example.com/in-text.png" is text, not a reference</p>
+`![inline](https://cdn.example/code.png)` and
+```md
+![fenced](https://cdn.example/fenced.png)
+```
+"#;
+
+    /// What loads from another host: every `src`, `srcset` candidate,
+    /// `poster`, `background`, style `url(…)` and markdown image, decoded
+    /// and absolute; not a link, a `cid:` part, an address of our own,
+    /// text that looks like an attribute, or markdown inside code.
+    #[test]
+    fn every_reference_that_loads_is_found_once() {
+        assert_eq!(
+            urls(Text::Markdown, BODY),
+            [
+                "https://cdn.example/a.png",
+                "http://cdn.example/b.png?x=1&y=2",
+                "https://cdn.example/c.png",
+                "https://cdn.example/d1.png",
+                "https://cdn.example/d2.png",
+                "https://cdn.example/e.jpg",
+                "https://cdn.example/f.gif",
+                "https://cdn.example/g.png",
+                "https://cdn.example/h.png",
+                "https://cdn.example/i j.png",
+            ]
+        );
+    }
+
+    /// Every reference points at its address, wherever and however it is
+    /// written; a link, a `cid:` part and text are left alone.
+    #[test]
+    fn every_reference_points_at_its_address() {
+        let out = rewrite(Text::Markdown, BODY, |url| {
+            format!("/key/{}", url.rsplit('/').next().unwrap())
+        });
+        for written in [
+            r#"<img src="/key/a.png" alt="a">"#,
+            r#"<img alt=b src='/key/b.png?x=1&y=2'>"#,
+            "<img src=/key/c.png>",
+            r#"srcset="/key/d1.png 1x, /key/d2.png 2x""#,
+            r#"poster="/key/e.jpg""#,
+            r#"background="/key/f.gif""#,
+            "url(&quot;/key/g.png&quot;)",
+            r#"![Holodeck](/key/h.png "the grid")"#,
+            "![Ten Forward](</key/i j.png>)",
+            r#"<img src="cid:part1@example">"#,
+            r#"<a href="https://example.com/not-loaded">"#,
+            "[a link](https://example.com/also-not-loaded)",
+            r#"src="https://example.com/in-text.png" is text"#,
+            "`![inline](https://cdn.example/code.png)`",
+            "![fenced](https://cdn.example/fenced.png)",
+        ] {
+            assert!(out.contains(written), "{written} in {out}");
+        }
+    }
+
+    /// HTML is read for its elements alone: a markdown image in it is
+    /// text, and backticks in it hide nothing.
+    #[test]
+    fn html_is_read_for_its_elements_alone() {
+        let html = r#"<p>`<img src="https://cdn.example/a.png">`</p>
+<p>![b](https://cdn.example/b.png)</p>"#;
+        assert_eq!(urls(Text::Html, html), ["https://cdn.example/a.png"]);
+        assert_eq!(urls(Text::Markdown, html), ["https://cdn.example/b.png"]);
+    }
+}

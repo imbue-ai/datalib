@@ -517,7 +517,7 @@ impl EmlBlobRow {
 }
 
 /// `email_remote_media` — CAS edge from an email to a remote image its
-/// HTML loads (`remote_refs`), keyed by the URL as it is fetched. One row
+/// HTML loads (`datalib_etl::remote_media`), keyed by the URL as it is fetched. One row
 /// per `(email_id, url)`, listed once the email's `.eml` is held;
 /// `blake3` is NULL until a person lets it load and the download fetches
 /// it (`remote_images`).
@@ -640,22 +640,33 @@ pub const LADDER: &[Migration] = &[
         name: "the remote images an email loads, and which emails were read for them",
         apply: |conn| Box::pin(add_remote_media_tables(conn)),
     },
+    Migration {
+        version: 12,
+        name: "every email is read again for the images its styles load",
+        apply: |conn| {
+            Box::pin(async move {
+                sql!(
+                    "email.migrate_read_every_email_again",
+                    "DELETE FROM email_remote_scans"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
+                Ok(())
+            })
+        },
+    },
 ];
 
 /// Made here rather than left to the DDL, which would clear every
 /// store-wide cursor for a new table and walk the mailbox again. Both are
 /// filled from the `.eml` files the store already holds, by the next run.
 async fn add_remote_media_tables(conn: &mut SqliteConnection) -> anyhow::Result<()> {
-    let ddl = RemoteMediaRow::all_ddl().into_iter().chain([
-        dr::bookkeeping_ddl_for(REMOTE_MEDIA),
-        REMOTE_SCANS_DDL.to_string(),
-    ]);
-    for text in ddl {
-        Sql::dynamic(sql_id!("email.migrate_add_remote_media_tables"), text)
-            .query()
-            .execute(&mut *conn)
-            .await?;
-    }
+    datalib_etl::remote_media::add_tables::<RemoteMediaRow>(conn).await?;
+    Sql::ddl(sql_id!("email.migrate_add_remote_scans"), REMOTE_SCANS_DDL)
+        .query()
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 

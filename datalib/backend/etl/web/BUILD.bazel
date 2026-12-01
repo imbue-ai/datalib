@@ -18,10 +18,12 @@ rust_library(
         "@datalib_crates//:async-trait",
     ],
     deps = [
+        "//datalib/backend/app_schema:app_schema",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/env:datalib_env",
         "//datalib/backend/log_filter:datalib_log_filter",
         "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/source_common:datalib_source_common",
         "//datalib/backend/sql:datalib_sql",
