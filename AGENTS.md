@@ -426,7 +426,7 @@ datalib/
                    API token (src/auth.rs): read
                    `<root>/system/api-token`, send
                    `Authorization: Bearer <token>`.
-    schema/        `grid_rows`/`edges`/`markdowns` row structs;
+    schema/        `grid_rows`/`edges`/`documents` row structs;
     app_schema/    disk usage, remote media, runs; both derive
                    DDL via `#[derive(PortableTable)]`.
   ui/          Vue frontend; every grid is SlickGrid, kept behind a few
@@ -919,7 +919,7 @@ contact-common's `Contact`). The `GridRow` builder and
 `DataNodeRow::new` take only a `Kind`, so a row and its node cannot
 spell one kind two ways. A kind composed from what upstream names
 (Beeper's network and event type) is made with `Kind::interned` in its
-crate's `kinds.rs`. A document's `markdowns.kind` is its own row's.
+crate's `kinds.rs`.
 
 | vocabulary | type | home |
 |---|---|---|

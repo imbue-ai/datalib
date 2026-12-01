@@ -220,14 +220,13 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
         .unwrap();
     insert_rows(&writer, &[chat_row("c-1", "chats"), message]).await;
     test_sql!(
-        "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title) \
-         VALUES ('c-1','test','claude','chat','test-v1','Test conv')"
+        "INSERT INTO documents (markdown_uuid, source_id, renderer_version) \
+         VALUES ('c-1','test','test-v1')"
     )
     .query()
     .execute(&writer)
     .await
-    .expect("insert markdown row");
+    .expect("insert a documents row");
     commit(&writer, "rows").await;
 
     let rows = repo.search(&parse_query(""), 100).await.unwrap();
@@ -1075,15 +1074,18 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     let repo = DoltRepo::open(root.clone()).await.unwrap();
     let writer = writer(&root).await;
     test_sql!(
-        "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title) \
-         VALUES ('md-1','slack','slack','thread','test-v1','Away team')"
+        "INSERT INTO documents (markdown_uuid, source_id, renderer_version) \
+         VALUES ('md-1','slack','test-v1')"
     )
     .query()
     .execute(&writer)
     .await
-    .expect("insert markdown row");
-    insert_rows(&writer, &[chat_row("md-1", "slack")]).await;
+    .expect("insert a documents row");
+    let document = GridRow {
+        conversation_name: Some("Away team".to_string()),
+        ..chat_row("md-1", "slack")
+    };
+    insert_rows(&writer, &[document]).await;
     let row = ProblemRow::new(
         "slack",
         Stage::GridRow,

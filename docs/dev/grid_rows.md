@@ -62,7 +62,7 @@ The `unified_grid_and_search_index` step (`build_grid_index` in
 `datalib/backend/etl/render/src/grid_index.rs`) copies the rows of
 those stores into the grid index. It asks each store for the `dolt_diff` between the
 commit the index last consumed (`source_cursors`) and the store's HEAD,
-applies each changed document's rows, and copies its `markdowns` row
+applies each changed document's rows, and copies its `documents` row
 across. It reads and writes them a page of 500 documents at a time
 (`LOAD_PAGE`), each table's rows in a few multi-row statements
 (`grid_index::apply_page`), so a source read whole costs memory for one
@@ -199,8 +199,7 @@ stamp, and the account each provider names are in
 `datalib_schema::kinds::Kind` constant, defined once by the crate that
 writes it: a source's own in its render crate's `kinds.rs`, a kind
 several sources write in the crate they share (AGENTS.md §"Name a closed
-set of strings"). The node of the same thing takes the same constant, and
-a document's `markdowns.kind` is its row's. A label is reworded in its
+set of strings"). The node of the same thing takes the same constant. A label is reworded in its
 one place, but a `kind:` search a person saved under the old label then
 finds nothing, so a rewording is a change to say so in. `source_label` is the plain product name ("Claude", "Slack").
 
@@ -267,8 +266,7 @@ shows by default (a calendar's Browse shows Created instead).
 - A record with no stamp of its own (a vCard has no creation event)
   leaves `created_at` null.
 
-`markdowns.created_at` / `modified_at` are copies of the document
-row's, taken by the render store when it writes the document.
+A document's times are its document row's; nothing else keeps a copy.
 
 ### `account`, `org_uuid`, `org_name`
 
@@ -329,9 +327,9 @@ under its **owner** in `owner_uuid`:
 2. **A node a render emits on its own owns itself**
    (`RenderCtx::emit_containers`, `emit_node`): a folder, a label, an
    account, a Notion database. Its owner record is its `rendered_nodes`
-   row, as a document's is its `markdowns` row: which source and render
-   unit made it, under which version, and the provider and label its grid
-   row takes. Its render unit removes it by not emitting it again, as a
+   row, as a document's is its `documents` row: which source and render
+   unit made it, under which version; and the provider and label its grid
+   row takes, which a document takes from its own row. Its render unit removes it by not emitting it again, as a
    thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
 3. **A document carries no copy of a container above it.** A container
    is emitted on its own, as above, or is a document of its own (a
@@ -481,8 +479,7 @@ rows carry no count.
 
 **Every document row carries an `item_count`**; the render store
 refuses one that does not. It is what the Manage screen's Items column
-sums, through `markdowns.item_count` — a copy, like the document's
-stamps — so a new renderer has to decide what its documents count.
+sums, read from each document row, so a new renderer has to decide what its documents count.
 
 Bytes on disk and a byte length of content are different measurements,
 and one kind never mixes them: a producer that can only compute a
