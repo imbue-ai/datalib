@@ -952,8 +952,8 @@ all shared:
 2. **A listing where the text is written**, in the same transaction:
    `remote_media::list::<Edge>(tx, owner, &urls, whole)`. `urls` comes
    from `remote_media::urls(Text::Markdown | Text::Html, text)` for a
-   text, or `urls_in_json(&record)` for a record whose strings are the
-   text. `whole` says the list is everything the owner loads, so an
+   text, or `list_json` for an owner stored as JSON records, whose
+   every string is read. `whole` says the list is everything the owner loads, so an
    edge it no longer names goes; a body Notion cut short passes false.
 3. **A rung** that adds the table to a store that has data and lists
    what it already holds: `remote_media::add_tables::<Edge>`, then the
@@ -961,9 +961,10 @@ all shared:
    payload)` rows. Left to the DDL, a new table clears every store-wide
    cursor.
 4. **A fetch after the download**:
-   `datalib_etl_web::remote_media::fetch_in_run::<Edge>(pool, cas, ctx,
-   sealer, document_of)`, where `document_of` names the document an
-   owner renders as, which a `document` allow row is judged by.
+   `datalib_etl_web::remote_media::fetch_allowed::<Edge>(Options::of_run(pool,
+   cas, ctx, &allows, sealer), document_of)`, where `document_of` names
+   the document an owner renders as, which a `document` allow row is
+   judged by.
 
 The render points each reference at
 `ref_address(blob_step, Edge::TABLE, url)` with
