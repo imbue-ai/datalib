@@ -13,13 +13,15 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use datalib_blob_store::ref_address;
+use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::ids::normalize_id_token;
 use datalib_etl_notion::ingest::db::TreeRow;
-use datalib_etl_notion::ingest::schema_raw::TreeKind;
+use datalib_etl_notion::ingest::schema_raw::{NotionAttachmentRow, TreeKind};
 use datalib_etl_notion::ingest::slots::is_slot;
 use datalib_etl_render::html::{
     code_span_parts, escape_attr, escape_md_inline, escape_name_inline, escape_name_text,
-    escape_text, md_link_dest, missing_file, safe_url,
+    escape_text, md_link_dest, safe_url,
 };
 use datalib_etl_render::inputs::Lookup;
 use datalib_etl_render::message::{chip_link, stamp_text_html};
@@ -31,12 +33,20 @@ use super::grid_rows::user_handle;
 #[derive(Clone, Copy)]
 pub(crate) struct Context<'a> {
     pub stanza: &'a str,
+    /// The step whose blob store holds the page's uploads.
+    pub blob_step: &'a str,
     pub tree: Lookup<'a, HashMap<String, TreeRow>>,
     pub users: Lookup<'a, HashMap<String, String>>,
     pub emails: Lookup<'a, HashMap<String, String>>,
 }
 
 impl Context<'_> {
+    /// Where a page finds the upload Notion's markdown names by `slot`,
+    /// held or not.
+    fn upload(&self, slot: &str) -> String {
+        ref_address(self.blob_step, NotionAttachmentRow::TABLE, slot)
+    }
+
     /// Where a link to a Notion page or database goes, and its title: the
     /// page's document when this source renders it, else Notion.
     fn target(&self, url: &str) -> (String, Option<String>) {
@@ -328,12 +338,21 @@ fn leaf(text: &str, cx: &Context<'_>) -> Option<String> {
     let src = attr(attrs, "url").or_else(|| attr(attrs, "src"));
     let link = |text: &str, url: &str| format!("[{text}]({})", md_link_dest(url));
     if let Some(slot) = src.as_deref().filter(|src| is_slot(src)) {
-        let marker = match &c[1] {
-            "video" => "🎞",
-            "audio" => "🔊",
-            _ => "📎",
+        let key = cx.upload(slot);
+        let name = if inner.is_empty() {
+            escape_name_inline(file_name(slot))
+        } else {
+            inline(inner, cx)
         };
-        return Some(format!("{marker} {}", not_downloaded(inner, slot)));
+        return Some(match &c[1] {
+            tag @ ("video" | "audio") => format!(
+                "{} {} <{tag} controls src=\"{}\"></{tag}>",
+                if tag == "video" { "🎞" } else { "🔊" },
+                link(&name, &key),
+                escape_attr(&key),
+            ),
+            _ => format!("📎 {}", link(&name, &key)),
+        });
     }
     Some(match (&c[1], src) {
         ("page" | "database", Some(url)) => {
@@ -403,15 +422,10 @@ fn inline(text: &str, cx: &Context<'_>) -> String {
         .collect()
 }
 
-/// An upload the blob store does not hold, which the stored markdown still
-/// names by its slot: the link would load nothing, since the slot is not
-/// signed. Its name is what the page called it, else the slot's file name.
-fn not_downloaded(name: &str, slot: &str) -> String {
-    let name = match name.trim() {
-        "" => slot.rsplit('/').next().unwrap_or("attachment"),
-        named => named,
-    };
-    missing_file(name, "not downloaded")
+/// The file name at the end of an upload's slot, for an upload the page
+/// gave no name.
+fn file_name(slot: &str) -> &str {
+    slot.rsplit('/').next().unwrap_or("attachment")
 }
 
 fn inline_text(text: &str, cx: &Context<'_>) -> String {
@@ -420,8 +434,11 @@ fn inline_text(text: &str, cx: &Context<'_>) -> String {
         if !is_slot(&c[3]) {
             return c[0].to_string();
         }
-        let marker = if c[1].is_empty() { "📎" } else { "🖼" };
-        format!("{marker} {}", not_downloaded(&c[2], &c[3]))
+        let name = match c[2].trim() {
+            "" => escape_name_inline(file_name(&c[3])),
+            named => named.to_string(),
+        };
+        format!("{}[{name}]({})", &c[1], md_link_dest(&cx.upload(&c[3])))
     });
     let text = MENTION.replace_all(&text, |c: &Captures| mention(c, cx, false));
     // Two bold runs side by side, `**a****b**`, which markdown cannot close.
@@ -629,6 +646,7 @@ mod tests {
         let inputs = Inputs::default();
         let cx = Context {
             stanza: "notion",
+            blob_step: "notion/ingest",
             tree: inputs.lookup("tree", &tree),
             users: inputs.lookup("users", &users),
             emails: inputs.lookup("users", &emails),
@@ -915,27 +933,41 @@ mod tests {
         );
     }
 
-    /// An upload whose bytes the blob store does not hold is still named
-    /// by its unsigned slot, which would load nothing: it is drawn as the
-    /// placeholder every render writes, and a link elsewhere is left alone.
+    /// An upload Notion's markdown names by its unsigned slot, which would
+    /// load nothing, is linked by its key instead, held or not: a file and
+    /// an image by the name the page gave it, else the slot's file name; a
+    /// video by a link and a player. A link elsewhere is left alone.
     #[test]
-    fn an_upload_not_downloaded_is_a_placeholder_not_its_slot() {
+    fn an_upload_is_linked_by_its_key_not_its_slot() {
         const BUCKET: &str = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/9c";
+        let key = |file: &str| {
+            ref_address(
+                "notion/ingest",
+                "notion_attachments",
+                &format!("{BUCKET}/{file}"),
+            )
+        };
         let md = render(&format!(
             "<file src=\"{BUCKET}/plans.pdf\">Warp core plans</file>\n\
              <video src=\"{BUCKET}/drill.mp4\"></video>\n\
-             ![main viewer]({BUCKET}/viewscreen.png) and [the log]({BUCKET}/log.txt)\n\
+             ![main viewer]({BUCKET}/viewscreen.png) and [the log]({BUCKET}/log.txt) and ![]({BUCKET}/map.png)\n\
              ![elsewhere](https://example.com/a.png)"
         ));
         assert_eq!(
             md,
-            "📎 <span class=\"file-missing\">Warp core plans — not downloaded</span>\n\n\
-             🎞 <span class=\"file-missing\">drill.mp4 — not downloaded</span>\n\n\
-             🖼 <span class=\"file-missing\">main viewer — not downloaded</span> and \
-             📎 <span class=\"file-missing\">the log — not downloaded</span>\n\n\
-             ![elsewhere](https://example.com/a.png)\n"
+            format!(
+                "📎 [Warp core plans]({plans})\n\n\
+                 🎞 [drill.mp4]({drill}) <video controls src=\"{drill}\"></video>\n\n\
+                 ![main viewer]({viewscreen}) and [the log]({log}) and ![map.png]({map})\n\n\
+                 ![elsewhere](https://example.com/a.png)\n",
+                plans = key("plans.pdf"),
+                drill = key("drill.mp4"),
+                viewscreen = key("viewscreen.png"),
+                log = key("log.txt"),
+                map = key("map.png"),
+            )
         );
-        assert!(!md.contains("amazonaws"), "{md}");
+        assert!(!md.contains("amazonaws.com/"), "{md}");
     }
 
     /// A body already in CommonMark — blank lines between blocks, no

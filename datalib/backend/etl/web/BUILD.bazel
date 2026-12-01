@@ -49,5 +49,8 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_web",
     edition = "2021",
-    deps = ["@datalib_crates//:tracing-subscriber"],
+    deps = [
+        "@datalib_crates//:libc",
+        "@datalib_crates//:tracing-subscriber",
+    ],
 )
