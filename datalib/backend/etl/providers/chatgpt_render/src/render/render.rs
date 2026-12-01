@@ -18,7 +18,7 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::{render_batched_at, TextFormat};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_code_block};
 use datalib_etl_render::sources::{sources_list, Source};
 use datalib_handle::Handle;
@@ -93,7 +93,7 @@ pub fn render_all(
     source_id: &str,
     blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     blob_bytes: u64,
 ) -> Result<RenderUnits> {
     let elapsed_ms = parsed.scan.scan_elapsed.map(|d| d.as_millis() as u64);
@@ -297,7 +297,7 @@ fn build_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: chat_uuid,
+            document_uuid: chat_uuid,
             source_ref: None,
             items,
         }],
@@ -676,7 +676,7 @@ mod tree_tests {
         let tree = |c: &str| {
             let doc = docs
                 .iter()
-                .find(|d| d.markdown_uuid == ids::conversation("gpt", c).uuid)
+                .find(|d| d.document_uuid == ids::conversation("gpt", c).uuid)
                 .unwrap();
             doc.data_nodes
                 .iter()

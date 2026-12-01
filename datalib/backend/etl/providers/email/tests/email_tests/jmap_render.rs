@@ -11,7 +11,7 @@ use datalib_etl_email::ingest::db::{EmailJoins, LoadedAttachment, LoadedEmail};
 use datalib_etl_email_render::render::ids;
 use datalib_etl_email_render::render::parse::{EmailThreadRenderUnit, Shared};
 use datalib_etl_email_render::render::render::{render_all, OutlinkFormat};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::section::join;
 use serde_json::json;
 
@@ -72,7 +72,7 @@ fn one_thread(
 }
 
 /// Every document rendering `parsed` as source `source` completes.
-fn render(parsed: &ParsedEmail, source: &str, outlink: OutlinkFormat) -> Vec<RenderedMarkdown> {
+fn render(parsed: &ParsedEmail, source: &str, outlink: OutlinkFormat) -> Vec<RenderedDocument> {
     let mut docs = Vec::new();
     render_all(
         &parsed.shared,
@@ -91,7 +91,7 @@ fn render(parsed: &ParsedEmail, source: &str, outlink: OutlinkFormat) -> Vec<Ren
 }
 
 /// The markdown of the one document in `docs`.
-fn only_page(docs: &[RenderedMarkdown]) -> String {
+fn only_page(docs: &[RenderedDocument]) -> String {
     let [doc] = docs else {
         panic!("expected exactly one document, got {}", docs.len())
     };
@@ -234,7 +234,7 @@ fn render_smoke_produces_one_page_and_its_rows() {
         "root email row outlink"
     );
 
-    assert_eq!(doc.markdown_uuid, tuid);
+    assert_eq!(doc.document_uuid, tuid);
     assert_eq!(rows.len(), 3, "1 thread + 2 emails");
     assert_eq!(rows[0].kind, "Email Thread");
     assert_eq!(rows[1].kind, "Email");
@@ -445,7 +445,7 @@ fn one_email(eml: &str, subject: &str, atts: Vec<LoadedAttachment>) -> ParsedEma
     one_thread("T5", emails, joins, bundle)
 }
 
-fn rendered_page(parsed: &ParsedEmail) -> (String, Vec<RenderedMarkdown>) {
+fn rendered_page(parsed: &ParsedEmail) -> (String, Vec<RenderedDocument>) {
     let docs = render(parsed, "fastmail", OutlinkFormat::Fastmail);
     (only_page(&docs), docs)
 }

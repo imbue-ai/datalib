@@ -35,7 +35,7 @@ use datalib_etl_chat_common::{
 };
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::MessageHeader;
@@ -180,7 +180,7 @@ fn header_and_title() -> Vec<Document> {
     let title = Title {
         text: &text,
         suffix: Some(&suffix),
-        markdown_uuid: Some("00000000-0000-8000-8000-000000000001"),
+        document_uuid: Some("00000000-0000-8000-8000-000000000001"),
         source_url: None,
     }
     .render();
@@ -199,9 +199,9 @@ fn header_and_title() -> Vec<Document> {
 }
 
 /// Each document as `(name, markdown)`, named by its family and uuid.
-fn named(docs: Vec<RenderedMarkdown>, family: &str) -> Vec<(String, String)> {
+fn named(docs: Vec<RenderedDocument>, family: &str) -> Vec<(String, String)> {
     docs.into_iter()
-        .map(|d| (format!("{family}: {}", d.markdown_uuid), join(&d.sections)))
+        .map(|d| (format!("{family}: {}", d.document_uuid), join(&d.sections)))
         .collect()
 }
 
@@ -313,7 +313,7 @@ fn chat_common() -> Result<Vec<Document>> {
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
+            document_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
             source_ref: None,
             items: vec![said, system, files],
             orphan_reactions: vec![OrphanReactions {

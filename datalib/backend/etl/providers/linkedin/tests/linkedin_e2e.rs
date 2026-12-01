@@ -11,7 +11,7 @@ use datalib_etl_linkedin_render::posts;
 use datalib_etl_linkedin_render::processor::Source;
 use datalib_etl_linkedin_render::render;
 use datalib_etl_linkedin_render::skills;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_sql::test_sql;
@@ -236,9 +236,9 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
             account_inputs: &account.inputs,
             range: RawRange::cold(),
         };
-        let mut docs: Vec<RenderedMarkdown> = Vec::new();
+        let mut docs: Vec<RenderedDocument> = Vec::new();
         {
-            let mut on_doc = |d: RenderedMarkdown| {
+            let mut on_doc = |d: RenderedDocument| {
                 docs.push(d);
                 Ok(())
             };
@@ -260,9 +260,9 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
         );
 
         // ── shares + comments → one thread per post ──────────────
-        let mut post_docs: Vec<RenderedMarkdown> = Vec::new();
+        let mut post_docs: Vec<RenderedDocument> = Vec::new();
         {
-            let mut on_doc = |d: RenderedMarkdown| {
+            let mut on_doc = |d: RenderedDocument| {
                 post_docs.push(d);
                 Ok(())
             };
@@ -397,9 +397,9 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
         );
 
         // ── skills → one page ────────────────────────────────────
-        let mut skill_docs: Vec<RenderedMarkdown> = Vec::new();
+        let mut skill_docs: Vec<RenderedDocument> = Vec::new();
         {
-            let mut on_doc = |d: RenderedMarkdown| {
+            let mut on_doc = |d: RenderedDocument| {
                 skill_docs.push(d);
                 Ok(())
             };
@@ -422,9 +422,9 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
         );
 
         // ── connections → contacts ───────────────────────────────
-        let mut contact_docs: Vec<RenderedMarkdown> = Vec::new();
+        let mut contact_docs: Vec<RenderedDocument> = Vec::new();
         {
-            let mut on_doc = |d: RenderedMarkdown| {
+            let mut on_doc = |d: RenderedDocument| {
                 contact_docs.push(d);
                 Ok(())
             };
@@ -440,7 +440,7 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
         .uuid;
         let picard = contact_docs
             .iter()
-            .find(|d| d.markdown_uuid == picard_uuid)
+            .find(|d| d.document_uuid == picard_uuid)
             .expect("Picard rendered under his URL-derived uuid");
         let row = &picard.rows[0];
         assert_eq!(row.kind, "Contact");

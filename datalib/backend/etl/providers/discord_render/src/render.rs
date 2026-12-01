@@ -17,7 +17,7 @@ use datalib_etl_discord::ingest::db::files_of;
 use datalib_etl_discord::ingest::schema_raw::{
     is_webhook, DiscordAttachmentRow, CHANNELS, GUILDS, MESSAGES, ROLES, USERS,
 };
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_inline, md_quote};
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::message::chip_link;
@@ -68,7 +68,7 @@ pub fn render_store(
     source_id: &str,
     size: PageSize,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     on_page: &mut dyn FnMut(PageEnd) -> Result<()>,
 ) -> Result<()> {
     tracing::info!(
@@ -194,7 +194,7 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         org_name: guild_name,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: conversation.uuid,
+            document_uuid: conversation.uuid,
             source_ref: None,
             items: c.messages.iter().map(|m| b.item(m)).collect(),
         }],

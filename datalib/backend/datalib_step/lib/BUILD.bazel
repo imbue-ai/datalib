@@ -15,6 +15,7 @@ rust_library(
     visibility = ["//datalib/backend/datalib_step:__pkg__"],
     deps = [
         "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/config:datalib_config",
         "//datalib/backend/core:datalib_core",
         "//datalib/backend/dag:datalib_dag",
         "//datalib/backend/pin:datalib_pin",
@@ -31,6 +32,7 @@ rust_library(
         "//datalib/backend/search_index:datalib_search_index",
         "//datalib/backend/embedder:datalib_embedder",
         "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/source_common:datalib_source_common",
         "//datalib/backend/time:datalib_time",

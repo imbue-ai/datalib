@@ -20,13 +20,13 @@ use datalib_schema::edges::EdgeRow;
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::search_terms::SearchTerm;
 
-use crate::grid_index::RenderedMarkdown;
+use crate::grid_index::RenderedDocument;
 use crate::html::{is_bidi_control, without_bidi_controls};
 
 /// `md` as it is stored. Borrowed when nothing needed changing, which is
 /// nearly always, so a document's sections are copied only when it
 /// changes.
-pub(crate) fn cleaned(md: &RenderedMarkdown) -> Cow<'_, RenderedMarkdown> {
+pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
     let mut changed = false;
     let mut rows = md.rows.clone();
     for row in &mut rows {
@@ -52,8 +52,8 @@ pub(crate) fn cleaned(md: &RenderedMarkdown) -> Cow<'_, RenderedMarkdown> {
     if !changed {
         return Cow::Borrowed(md);
     }
-    Cow::Owned(RenderedMarkdown {
-        markdown_uuid: md.markdown_uuid.clone(),
+    Cow::Owned(RenderedDocument {
+        document_uuid: md.document_uuid.clone(),
         source_id: md.source_id.clone(),
         upstream_cursor: md.upstream_cursor.clone(),
         render_unit_key: md.render_unit_key.clone(),
@@ -221,7 +221,7 @@ mod tests {
 
     /// What the store gives back for `md` once it is written, the way
     /// every caller of the store writes one.
-    fn stored(md: RenderedMarkdown) -> RenderedMarkdown {
+    fn stored(md: RenderedDocument) -> RenderedDocument {
         let td = tempfile::tempdir().unwrap();
         let dir = td.path();
         let st = IndexedMarkdownStore::open(dir).unwrap();
@@ -237,9 +237,9 @@ mod tests {
         docs.pop().expect("one document")
     }
 
-    fn doc(row: GridRow) -> RenderedMarkdown {
-        RenderedMarkdown {
-            markdown_uuid: "md-1".into(),
+    fn doc(row: GridRow) -> RenderedDocument {
+        RenderedDocument {
+            document_uuid: "md-1".into(),
             source_id: "src".into(),
             upstream_cursor: None,
             render_unit_key: None,
@@ -264,7 +264,7 @@ mod tests {
             .kind(datalib_schema::kinds::Kind::new("Event"))
             .source_label("Test")
             .conversation_uuid("md-1")
-            .markdown_uuid(Some("md-1".to_string()))
+            .document_uuid(Some("md-1".to_string()))
             .body("Orders \u{202E}exe.live stays as written in a body")
             .is_document(true)
             .item_count(Some(1))
@@ -368,7 +368,7 @@ mod tests {
         troi.names = vec![format!("Deanna {RLO}Troi"), "Deanna\u{200F}".into()];
         troi.org = Some(format!("{RLO}Betazed"));
         troi.groups = vec![format!("Bridge{RLO}")];
-        let got = stored(RenderedMarkdown {
+        let got = stored(RenderedDocument {
             contacts: vec![troi],
             ..doc(r)
         });
@@ -399,7 +399,7 @@ mod tests {
             "Q".into(),
             "q@continuum.test".into(),
         ];
-        let got = stored(RenderedMarkdown {
+        let got = stored(RenderedDocument {
             contacts: vec![q],
             ..doc(row().build().unwrap())
         });
@@ -465,9 +465,9 @@ mod tests {
         d.edges = vec![EdgeRow {
             kind: datalib_schema::edges::EdgeKind::Link.as_i64(),
             edge_uuid: "e-1".into(),
-            src_markdown_uuid: "md-1".into(),
+            src_document_uuid: "md-1".into(),
             src_anchor_uuid: None,
-            dst_markdown_uuid: "md-2".into(),
+            dst_document_uuid: "md-2".into(),
             dst_anchor_uuid: None,
             label: Some(format!("url{RLO}-target")),
         }];
@@ -563,7 +563,7 @@ mod tests {
             "upstream_account",
             "notion_page_uuid",
             "notion_block_uuid",
-            "markdown_uuid",
+            "document_uuid",
             "diff_status",
             "diff_changed_columns",
             "image",

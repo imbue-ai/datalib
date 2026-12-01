@@ -274,7 +274,7 @@ const DDL: [&str; 4] = [
     )",
     // How a compaction, a collection or the prepare pass stands with each
     // step it runs its verb for, in the order it runs them: what the app's
-    // pill and its upgrade screen count. `state` is a `PassState` word.
+    // pill counts. `state` is a `PassState` word.
     "CREATE TABLE IF NOT EXISTS job_steps (
         job_id TEXT NOT NULL,
         ord INTEGER NOT NULL,

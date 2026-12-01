@@ -174,7 +174,7 @@ fn page_row(
         .upstream_id(Some(id.natural_key))
         .upstream_entity_kind(Some(id.entity_kind.to_string()))
         .notion_page_uuid(Some(id.uuid.clone()))
-        .markdown_uuid(Some(id.uuid))
+        .document_uuid(Some(id.uuid))
         .lineage(at)
         .build_or_record(stanza, &pid, RENDER_VERSION, problems)
 }
@@ -251,7 +251,7 @@ fn thread_rows(
             .upstream_entity_kind(Some(thread.entity_kind.to_string()))
             .notion_page_uuid(Some(page_uuid.to_string()))
             .notion_block_uuid(parent_block_id.map(String::from))
-            .markdown_uuid(Some(thread.uuid.clone()))
+            .document_uuid(Some(thread.uuid.clone()))
             .lineage(&at.inside)
             .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
     );
@@ -287,7 +287,7 @@ fn thread_rows(
                 .upstream_entity_kind(Some(id.entity_kind.to_string()))
                 .notion_page_uuid(Some(page_uuid.to_string()))
                 .notion_block_uuid(parent_block_id.map(String::from))
-                .markdown_uuid(Some(thread.uuid.clone()))
+                .document_uuid(Some(thread.uuid.clone()))
                 .lineage(&in_thread)
                 .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
         );
@@ -306,8 +306,8 @@ pub struct DocumentRows {
 pub struct PageDocument {
     /// Notion's page id: the render unit key.
     pub page_uuid: String,
-    /// The id datalib minted for it: the document's `markdown_uuid`.
-    pub markdown_uuid: String,
+    /// The id datalib minted for it: the document's `document_uuid`.
+    pub document_uuid: String,
     pub page_title: String,
     /// Every raw row this document read; render adds its own reads and
     /// declares the render unit with the total.
@@ -323,8 +323,8 @@ pub struct PageDocument {
 pub struct ThreadDocument {
     /// Notion's discussion id: the render unit key.
     pub discussion_uuid: String,
-    /// The id datalib minted for it: the document's `markdown_uuid`.
-    pub markdown_uuid: String,
+    /// The id datalib minted for it: the document's `document_uuid`.
+    pub document_uuid: String,
     pub page_uuid: String,
     pub page_title: String,
     /// The block this thread hangs off, when it hangs off one. Render
@@ -385,9 +385,9 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
         let users = inputs.lookup("users", &parsed.user_names);
         let emails = inputs.lookup("users", &parsed.user_emails);
         let created_time = page.get("created_time").and_then(|v| v.as_str());
-        let markdown_uuid = ids::page(stanza, &pid, created_time).uuid;
+        let document_uuid = ids::page(stanza, &pid, created_time).uuid;
         let at = tree::page(
-            &markdown_uuid,
+            &document_uuid,
             stanza,
             &PageNode {
                 id: &pid,
@@ -400,7 +400,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             rows.push(r);
         }
         pages.push(PageDocument {
-            markdown_uuid,
+            document_uuid,
             page_uuid: pid,
             page_title: title,
             inputs,
@@ -455,11 +455,11 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             .as_deref()
             .and_then(|b| anchors.get(b))
             .map(String::as_str);
-        let markdown_uuid = ids::discussion(stanza, disc_id).uuid;
+        let document_uuid = ids::discussion(stanza, disc_id).uuid;
         let created_time = page_created.get(page_id.as_str()).copied().flatten();
         let page_uuid = ids::page(stanza, &page_id, created_time).uuid;
         let at = tree::page(
-            &markdown_uuid,
+            &document_uuid,
             stanza,
             &PageNode {
                 id: &page_id,
@@ -468,7 +468,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             },
             inputs.lookup("tree", &parsed.tree),
         );
-        let thread_node = tree::thread(&markdown_uuid, stanza, disc_id, &at);
+        let thread_node = tree::thread(&document_uuid, stanza, disc_id, &at);
         let rows = thread_rows(
             disc_id,
             &owned,
@@ -484,7 +484,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             &mut problems,
         );
         threads.push(ThreadDocument {
-            markdown_uuid,
+            document_uuid,
             discussion_uuid: disc_id.clone(),
             page_uuid: page_id,
             page_title: title,
@@ -569,7 +569,7 @@ mod tests {
         assert_eq!(t.page_title, "Standup Notes");
         // thread row + one row per comment, oldest first
         assert_eq!(t.rows.len(), 3);
-        assert_eq!(t.rows[0].uuid, t.markdown_uuid);
+        assert_eq!(t.rows[0].uuid, t.document_uuid);
         assert_eq!(t.rows[1].upstream_id.as_deref(), Some("c1"));
         assert_eq!(t.rows[2].upstream_id.as_deref(), Some("c2"));
         // A comment's id carries its `created_time`, so the two sort in
@@ -584,7 +584,7 @@ mod tests {
         // page's datalib id.
         assert_eq!(
             t.rows[1].notion_page_uuid.as_deref(),
-            Some(docs.pages[0].markdown_uuid.as_str())
+            Some(docs.pages[0].document_uuid.as_str())
         );
     }
 
@@ -609,7 +609,7 @@ mod tests {
         };
         let docs = gather_documents(&parsed, "notion").unwrap();
         let page_doc = &docs.pages[0];
-        let page_uuid = page_doc.markdown_uuid.as_str();
+        let page_uuid = page_doc.document_uuid.as_str();
         assert_eq!(page_doc.data_nodes.len(), 1);
         assert_eq!(page_doc.data_nodes[0].uuid, page_uuid);
         assert_eq!(page_doc.rows[0].parent_uuid, None, "a top page");
@@ -617,17 +617,17 @@ mod tests {
         let [thread_node] = &t.data_nodes[..] else {
             panic!("a thread carries its own node alone: {:?}", t.data_nodes)
         };
-        assert_eq!(thread_node.uuid, t.markdown_uuid);
+        assert_eq!(thread_node.uuid, t.document_uuid);
         assert_eq!(thread_node.parent_uuid.as_deref(), Some(page_uuid));
         assert_eq!(t.rows[0].parent_uuid.as_deref(), Some(page_uuid));
         assert_eq!(t.rows[0].read_uuid.as_deref(), Some(page_uuid));
         assert_eq!(
             t.rows[1].parent_uuid.as_deref(),
-            Some(t.markdown_uuid.as_str())
+            Some(t.document_uuid.as_str())
         );
         assert_eq!(
             t.rows[1].read_uuid.as_deref(),
-            Some(t.markdown_uuid.as_str())
+            Some(t.document_uuid.as_str())
         );
         assert_eq!(t.rows[1].notion_page_uuid.as_deref(), Some(page_uuid));
     }

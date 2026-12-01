@@ -468,7 +468,7 @@ three ways:
 
 ## Showing a rendered document
 
-`GET /applet/unified_grid_and_search_index/chat/{markdown_uuid}` serves
+`GET /applet/unified_grid_and_search_index/chat/{document_uuid}` serves
 a document (an email thread, a Slack thread) as markdown. A person in it
 is a link whose href is their handle, a time is a `<time datetime=…>`,
 and an attachment is a `/data/…` link behind the same token. [Showing a

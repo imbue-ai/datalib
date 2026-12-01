@@ -77,7 +77,7 @@ or digit-leading id would fail to parse at render time rather than at
 config load.
 
 The config loader checks this, id uniqueness and the reserved `user`
-id (`accept_applets` in `datalib/backend/dag/src/config.rs`). A bad
+id (`accept_applets` in `datalib/backend/config/src/lib.rs`). A bad
 entry is dropped and costs only its own applet: the gateway starts the
 rest, logs the diagnostic, and a request for the dropped one answers
 with it. Search is itself an applet, so one bad entry must not cost the
@@ -251,7 +251,7 @@ window where the gallery could scan a namespace that is missing.
 
 `user` is never touched, because nothing regenerates it — which is
 exactly why an applet may not take that id. The config loader rejects
-it (`datalib_dag::config::RESERVED_APPLET_ID`); an applet allowed to
+it (`datalib_config::RESERVED_APPLET_ID`); an applet allowed to
 claim `user` would have the user's own work deleted on the next
 reload.
 
@@ -454,7 +454,7 @@ crates, which keeps an applet a small program.
 
 Its three-level shape mirrors the Slack app, and follows from how the
 data is rendered: one document per *thread*, with every message in it
-carrying that thread's `markdown_uuid` and a `message_index`.
+carrying that thread's `document_uuid` and a `message_index`.
 
 | Level | Where it lives | What it shows |
 | --- | --- | --- |
@@ -470,5 +470,5 @@ costs more than one column until you open a thread.
 
 Going straight from a channel to "its" document would pick one
 arbitrary thread and make a 45-message channel look like it held a
-single message. Check what a `markdown_uuid` actually identifies before
+single message. Check what a `document_uuid` actually identifies before
 treating it as "the document for this thing".

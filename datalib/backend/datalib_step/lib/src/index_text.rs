@@ -91,12 +91,12 @@ fn write_source(
         None => store
             .document_rows()?
             .into_iter()
-            .map(|r| r.markdown_uuid)
+            .map(|r| r.document_uuid)
             .collect(),
     };
     for batch in uuids.chunks(BATCH) {
         for doc in store.index_docs(source, batch)? {
-            writeln!(out, "=== {source} {} {}", doc.markdown_uuid, doc.title)?;
+            writeln!(out, "=== {source} {} {}", doc.document_uuid, doc.title)?;
             if let Some(ends) = ends.filter(|_| ask.chunks) {
                 for (n, p) in doc.prompted(ends)?.iter().enumerate() {
                     writeln!(out, "--- chunk {n} {}\n{}", p.hash, p.prompt)?;

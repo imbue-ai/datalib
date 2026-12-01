@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_etl_yolink::ingest::schema_raw::{YolinkDeviceRow, YolinkReadingRow};
@@ -69,14 +69,14 @@ async fn seed(pool: &SqlitePool, rows: &[(&str, &str, i64, f64)], devices: &[(&s
 /// does once the driver has found the page stale. Returns the emitted
 /// documents and the commit the render consumed — what the render step
 /// would record as the cursor.
-fn render_once(raw_path: &Path, pin: Option<&str>) -> (Vec<RenderedMarkdown>, Option<String>) {
+fn render_once(raw_path: &Path, pin: Option<&str>) -> (Vec<RenderedDocument>, Option<String>) {
     let mut emitted = Vec::new();
     let range = RawRange {
         pin,
         ..RawRange::cold()
     };
     let parsed = parse(raw_path, range).unwrap();
-    let mut on_doc = |md: RenderedMarkdown| {
+    let mut on_doc = |md: RenderedDocument| {
         emitted.push(md);
         Ok(())
     };
@@ -126,7 +126,7 @@ async fn renders_a_page_with_one_plot_per_quantity_then_skips_until_data_lands()
     let (emitted, cursor) = render_once(&raw_path, None);
     assert_eq!(emitted.len(), 1, "the whole store renders as one document");
     let doc = &emitted[0];
-    assert_eq!(doc.markdown_uuid, document_uuid(STANZA));
+    assert_eq!(doc.document_uuid, document_uuid(STANZA));
     // One row for the page + one per device.
     assert_eq!(doc.rows.len(), 4, "1 page row + 3 device rows");
     assert!(doc.rows.iter().any(|r| r.kind == "Sensor Timeseries"));

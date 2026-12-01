@@ -92,9 +92,9 @@ const props = defineProps<{
    * source and destination is visually obvious across columns.
    */
   hoverAnchorUuid?: string | null;
-  /** The markdown_uuid of the body we're rendering: the page a 🔗
+  /** The document_uuid of the body we're rendering: the page a 🔗
    *  button's link names. */
-  markdownUuid?: string | null;
+  documentUuid?: string | null;
   /** The document's title, written into a 🔗 link for a person to read. */
   docTitle?: string | null;
   /**
@@ -323,10 +323,10 @@ async function onCopyClick(ev: MouseEvent) {
   if (!btn) return;
   ev.preventDefault();
   ev.stopPropagation();
-  const markdownUuid = props.markdownUuid;
-  if (!btn.dataset.uuid || !markdownUuid) return;
+  const documentUuid = props.documentUuid;
+  if (!btn.dataset.uuid || !documentUuid) return;
   try {
-    await navigator.clipboard.writeText(linkOfButton(btn, markdownUuid, props.docTitle ?? ""));
+    await navigator.clipboard.writeText(linkOfButton(btn, documentUuid, props.docTitle ?? ""));
     const prev = btn.textContent;
     btn.textContent = "✓";
     btn.classList.add("copied");
@@ -393,7 +393,7 @@ function onBodyMouseOver(ev: MouseEvent) {
   const edge = (props.outgoingEdges ?? []).find((e) => e.edge_uuid === el.dataset.edgeId);
   if (!edge) return;
   emit("hover-edge", {
-    md: edge.dst_markdown_uuid,
+    md: edge.dst_document_uuid,
     anchor: edge.dst_anchor_uuid || null,
   });
 }
@@ -582,11 +582,11 @@ function onFrameLoad() {
   on("mouseout", onBodyMouseOut);
   on("scroll", askNearEnds);
   on("copy", (ev) => {
-    const markdownUuid = props.markdownUuid;
+    const documentUuid = props.documentUuid;
     const title = props.docTitle ?? "";
     copyWithHandles(ev, doc.body, (f) => {
       const dates = rewriteDatesForCopy(f);
-      const links = markdownUuid ? rewriteLinkButtonsForCopy(f, markdownUuid, title) : false;
+      const links = documentUuid ? rewriteLinkButtonsForCopy(f, documentUuid, title) : false;
       return dates || links;
     });
   });
@@ -596,17 +596,17 @@ function onFrameLoad() {
     emit("frame-contextmenu", ev, { win, dx: r.left, dy: r.top });
   });
   frameStops.push(mirrorDensity(doc), forwardAppKeys(doc));
-  doc.documentElement.dataset.markdownUuid = props.markdownUuid ?? "";
+  doc.documentElement.dataset.documentUuid = props.documentUuid ?? "";
   frameBody.value = doc.body;
   bodyChanged = true;
   paint();
 }
 onBeforeUnmount(releaseFrame);
 watch(
-  () => props.markdownUuid,
+  () => props.documentUuid,
   (uuid) => {
     const doc = frameBody.value?.ownerDocument;
-    if (doc) doc.documentElement.dataset.markdownUuid = uuid ?? "";
+    if (doc) doc.documentElement.dataset.documentUuid = uuid ?? "";
   },
 );
 

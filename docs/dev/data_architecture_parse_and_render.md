@@ -77,7 +77,7 @@ database per source, at
 `<data_root>/<name>/render_markdown/indexed_markdown.doltlite_db`, holding
 
   - `documents` — one row per rendered document: what only the render
-    knows of it, its `markdown_uuid`, its `renderer_version` and the
+    knows of it, its `document_uuid`, its `renderer_version` and the
     `render_unit_key` it was rendered from. What the grid shows of a
     document (its kind, title, times, provider, item count) is on its
     document row in `grid_rows`, not here. Nothing on it
@@ -212,7 +212,7 @@ row, no sections — and its problem rows are the whole record of it.
 ### The markdown is in the store too
 
 There is no `.md` file. A renderer hands each document over as
-`RenderedMarkdown::sections`, and the store keeps them in `sections` and
+`RenderedDocument::sections`, and the store keeps them in `sections` and
 `drawings`, versioned with the document's rows, so a reader at a
 commit sees that commit's text. Search draws a document's text from the
 store (`IndexedMarkdownStore::index_docs`); the document view and
@@ -401,7 +401,7 @@ A renderer that keys none of its sections hands its page over as
 unkeyed pieces, drawn as one fragment; its boxes still get
 `contain: paint`. `grep -rlnE 'Section::(keyed|boxed)'
 datalib/backend/etl` lists the renderers that key theirs. Teaching
-another one is keying its `RenderedMarkdown::sections`, and the next
+another one is keying its `RenderedDocument::sections`, and the next
 render stores them.
 
 The cost is a sanitizer pass per message: in the unit tests' jsdom, a
@@ -423,7 +423,7 @@ Three shapes, in order:
    `chat-common`'s `Normalized*` types for the two chat families,
    `contact-common`'s for contacts.
 3. **The rows** — `GridRow` + `EdgeRow`, handed back through
-   `ctx.emit_doc` as a `RenderedMarkdown` and written into the
+   `ctx.emit_doc` as a `RenderedDocument` and written into the
    source's render store.
 
 (1) → (2) is parse; (2) → (3) plus the markdown is render. Both are
@@ -442,7 +442,7 @@ Backpointers and outlinks are first-class in the projection schema.
   back to the provider's API.
 - `source_url` — the canonical URL on the provider's web UI (e.g.
   `pull_request.html_url`), populated everywhere we can construct it.
-- `markdown_uuid` — the document the row belongs to, whose markdown
+- `document_uuid` — the document the row belongs to, whose markdown
   is kept in its source's render store under that id, and nowhere
   else. `source_id` is filled when the row is written, not by the
   renderer ([`grid_rows.md`](grid_rows.md) §"`source_id`").
@@ -1205,7 +1205,7 @@ never claims a source row's id.
 What this asks of a renderer is nothing beyond the contract above: a
 render must be a pure function of the raw rows at a pin (no per-run
 stamp in a row), every row and section must carry a stable uuid, and
-the renderer must say what its sections are (`RenderedMarkdown.sections`,
+the renderer must say what its sections are (`RenderedDocument.sections`,
 concatenated they are the document's markdown) rather than leaving the driver to
 parse them back. A renderer that declares no sections has its
 documents diff as one block.

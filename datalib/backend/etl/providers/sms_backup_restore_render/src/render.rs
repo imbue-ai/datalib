@@ -17,7 +17,7 @@ use datalib_etl_chat_common::types::{
 };
 use datalib_etl_chat_common::unread::{is_unread, Marks, ReadMark};
 use datalib_etl_chat_common::{render_changed_batched, ChatBlobs, FileKey, RenderTarget};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use serde_json::Value;
 
@@ -81,7 +81,7 @@ pub fn render(
     raw_dir: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     range: RawRange<'_>,
     blob_bytes: u64,
 ) -> Result<RenderOutcome> {
@@ -289,7 +289,7 @@ fn build_chats(
         }];
         let conversation = ids::conversation(source_id, &id);
         let whole = NormalizedDoc {
-            markdown_uuid: conversation.uuid.clone(),
+            document_uuid: conversation.uuid.clone(),
             source_ref: None,
             items,
             orphan_reactions: Vec::new(),
@@ -631,7 +631,7 @@ mod tests {
             "one document, not one a month"
         );
         let doc = &chats[0].render_units[0];
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         assert!(doc.source_ref.is_none(), "the chat's own backpointer");
         let natives: Vec<_> = doc
             .items

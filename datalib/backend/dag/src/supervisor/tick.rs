@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
-use super::locks::Hold;
+use datalib_config::locks::Hold;
 use crate::step::FailureKind;
 
 /// How many times a step that fails is run, by failure kind, and how long

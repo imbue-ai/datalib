@@ -79,11 +79,11 @@ fn append_below(hits: &mut Vec<DocumentHit>, found: Vec<MessageHit>) {
     hits.extend(
         found
             .into_iter()
-            .filter(|h| !seen.contains(&h.markdown_uuid))
+            .filter(|h| !seen.contains(&h.document_uuid))
             .map(|h| {
                 let score = floor.map_or(h.score, |f| h.score.min(f));
                 let place = Place::Item { uuid: h.uuid };
-                (h.markdown_uuid, hit(score, place))
+                (h.document_uuid, hit(score, place))
             }),
     );
 }
@@ -189,7 +189,7 @@ impl HeldVectors {
             .filter_map(|d| {
                 let kept = match among {
                     None => None,
-                    Some(a) => match a.get(&d.markdown_uuid)? {
+                    Some(a) => match a.get(&d.document_uuid)? {
                         Kept::Whole => None,
                         Kept::Sections(s) => Some(s),
                     },
@@ -208,7 +208,7 @@ impl HeldVectors {
             .collect();
         ranked.sort_by(|a, b| {
             b.1.total_cmp(&a.1)
-                .then_with(|| a.0.markdown_uuid.cmp(&b.0.markdown_uuid))
+                .then_with(|| a.0.document_uuid.cmp(&b.0.document_uuid))
         });
         ranked.truncate(limit);
         Ok(Some(
@@ -218,7 +218,7 @@ impl HeldVectors {
                     let place = Place::Item {
                         uuid: doc.covered(c).next().map(str::to_string),
                     };
-                    (doc.markdown_uuid.clone(), hit(f64::from(score), place))
+                    (doc.document_uuid.clone(), hit(f64::from(score), place))
                 })
                 .collect(),
         ))

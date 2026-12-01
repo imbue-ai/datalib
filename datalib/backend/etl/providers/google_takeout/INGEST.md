@@ -74,7 +74,7 @@ form's.
 |---|---|
 | `maps_reviews` | `maps_reviews` |
 | `maps_saved_places` | `maps_saved_places` |
-| `maps_photos` | `maps_photos` (bytes in the blob CAS) |
+| `maps_photos` | `maps_photos`, `maps_photo_files` (the media's edge; bytes in the blob CAS) |
 | `youtube_watch_history` | `youtube_watch_history` |
 | `youtube_subscriptions` | `youtube_subscriptions` |
 | `google_chat` | `chat_groups`, `chat_users`, `chat_messages`, `chat_attachments` |
@@ -202,11 +202,14 @@ or stamped with its problem. Each kind is a `problems` row:
   header. It deletes nothing, where a `messages.json` whose list is
   empty, or a bills table with no rows, empties what it holds.
 - **A Chat attachment** is a file a message names, or one of its
-  earlier versions does (`previous_message_versions`).
+  earlier versions does (`previous_message_versions`). Its ref is
+  `<message>/<name>` and a Gemini one's `<activity>/<name>` (rung 6 of
+  the ladder): a name alone repeats across groups and exports, and a
+  page links each file by its key.
 - **A Chat or Gemini attachment** that is not in the export, or a Chat
   one Google wrote one of several numbered files for, is a `not_found`
-  warning on its edge (`chat_attachments:<message>#<name>`,
-  `gemini_attachments:<activity>#<name>`), and one that is there but
+  warning on its edge (`chat_attachments:<message>#<message>/<name>`,
+  `gemini_attachments:<activity>#<activity>/<name>`), and one that is there but
   will not read an error. The file naming it is stamped, so each run
   looks again for every edge with no bytes, and the row goes when the
   bytes land.

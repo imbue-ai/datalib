@@ -18,7 +18,7 @@ use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use datalib_etl::doltlite_raw::{self, DiffScanSpec};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::{build_grid_index, open_index, RenderedMarkdown};
+use datalib_etl_render::grid_index::{build_grid_index, open_index, RenderedDocument};
 use datalib_etl_render::indexed_markdown::{blocking, IndexedMarkdownStore};
 use datalib_etl_render::processor::{Input, ReadScope, RenderCtx, RenderProcessor, Unparsed};
 use datalib_schema::edges::EdgeRow;
@@ -371,7 +371,7 @@ async fn load_model(pool: &SqlitePool) -> Result<Model> {
     Ok(model)
 }
 
-fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
+fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
     let rows = doc
         .rows
         .iter()
@@ -383,7 +383,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
                 .source_label("Synth")
                 .conversation_uuid(id)
                 .body(text)
-                .markdown_uuid(Some(id.to_string()))
+                .document_uuid(Some(id.to_string()))
                 // The synthetic document's first row stands for it.
                 .is_document(*uuid == doc.rows[0].0)
                 .item_count(Some(1))
@@ -397,16 +397,16 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
         .map(|(edge_uuid, dst)| EdgeRow {
             kind: datalib_schema::edges::EdgeKind::Link.as_i64(),
             edge_uuid: edge_uuid.clone(),
-            src_markdown_uuid: id.to_string(),
+            src_document_uuid: id.to_string(),
             src_anchor_uuid: None,
-            dst_markdown_uuid: dst.clone(),
+            dst_document_uuid: dst.clone(),
             dst_anchor_uuid: None,
             label: Some("mentions".into()),
         })
         .collect();
-    RenderedMarkdown {
+    RenderedDocument {
         text_hash_blake3: None,
-        markdown_uuid: id.to_string(),
+        document_uuid: id.to_string(),
         source_id: SOURCE.into(),
         upstream_cursor: None,
         render_unit_key: Some(id.to_string()),
@@ -623,7 +623,7 @@ fn mutation(rng: &mut Rng, model: &Model, counter: &mut usize) -> Mutation {
 
 // ── reading the stores back ─────────────────────────────────────────
 
-fn docs_of(rendered: &[RenderedMarkdown]) -> BTreeMap<String, Doc> {
+fn docs_of(rendered: &[RenderedDocument]) -> BTreeMap<String, Doc> {
     rendered
         .iter()
         .map(|md| {
@@ -636,11 +636,11 @@ fn docs_of(rendered: &[RenderedMarkdown]) -> BTreeMap<String, Doc> {
             let mut edges: Vec<(String, String)> = md
                 .edges
                 .iter()
-                .map(|e| (e.edge_uuid.clone(), e.dst_markdown_uuid.clone()))
+                .map(|e| (e.edge_uuid.clone(), e.dst_document_uuid.clone()))
                 .collect();
             edges.sort();
             (
-                md.markdown_uuid.clone(),
+                md.document_uuid.clone(),
                 Doc {
                     content: String::new(),
                     rows,
@@ -673,7 +673,7 @@ fn try_render_store_at(data_root: &Path, commit: Option<&str>) -> Option<StoreVi
 }
 
 async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
-    let mds = test_sql!("SELECT markdown_uuid FROM documents WHERE source_id = ?")
+    let mds = test_sql!("SELECT document_uuid FROM documents WHERE source_id = ?")
         .query()
         .bind(SOURCE)
         .fetch_all(pool)
@@ -683,7 +683,7 @@ async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
     for md in mds {
         let uuid: String = md.try_get(0).unwrap();
         let mut rows: Vec<(String, String)> =
-            test_sql!("SELECT uuid, preview FROM grid_rows WHERE markdown_uuid = ?")
+            test_sql!("SELECT uuid, preview FROM grid_rows WHERE document_uuid = ?")
                 .query()
                 .bind(&uuid)
                 .fetch_all(pool)
@@ -694,7 +694,7 @@ async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
                 .collect();
         rows.sort();
         let mut edges: Vec<(String, String)> =
-            test_sql!("SELECT edge_uuid, dst_markdown_uuid FROM edges WHERE src_markdown_uuid = ?")
+            test_sql!("SELECT edge_uuid, dst_document_uuid FROM edges WHERE src_document_uuid = ?")
                 .query()
                 .bind(&uuid)
                 .fetch_all(pool)

@@ -283,7 +283,13 @@ datalib/
                    `//datalib/backend:bin` stages every shipped binary
                    under its public `datalib-*` name in one directory
                    (`:dist`); build that whenever you need to actually
-                   run a pipeline.
+                   run a pipeline. `src/config_check.rs` turns a
+                   config's steps into the graph it runs.
+    config/        `datalib_config`: the config file, `config.toml`. Its
+                   entries, reading and checking its text, the
+                   diagnostics, and editing it as text. The runner, the
+                   server, `datalib-step` and `datalib-migrate-config`
+                   link it; it links none of them.
     datalib_step/  `datalib-step`: the step program Datalib ships. A
                    step runs it with `command = "datalib-step run
                    <function> <type>"`, and it reads its params from
@@ -292,6 +298,12 @@ datalib/
                    `lib/` (`datalib_step_lib`) holds the rest and may
                    depend on no provider, so a provider change
                    recompiles `src/` alone.
+    step_protocol/ `datalib_step_protocol`: the step's side of the step
+                   protocol for a step written in Rust: what the runner
+                   hands a step, every line a step prints, and the
+                   problems' closed sets. No first-party deps; the
+                   runner reads a step's stdout with it and
+                   `datalib-step` writes its own with it (README.md).
     etl/           shared ingest machinery (raw stores, blob CAS, render
                    cursors) — the download side, and where a
                    downloader's dependencies stop.
@@ -448,6 +460,41 @@ structs and nothing else) so anything that needs to *understand* a
 config can link it without the machinery. The `<p>_render` split is the same move (see §"Ingest and render are
 separate crates").
 
+## Three programs, one repo
+
+**`datalib-http`, `datalib-pipeline` and `datalib-step` are separate
+programs that happen to live in one repo.** The runner,
+`datalib-pipeline`, names no program at all: everything it does with a
+step comes from the step's config entry and the step protocol
+(`docs/dev/step_protocol.md`), and lint check 23 refuses the string
+`datalib-step` in `datalib/backend/dag/src` outside tests. New
+behaviour is a protocol extension (a config key, a verb, an event or an
+environment variable) that any program may adopt, and the program that
+needs it is then taught to use it.
+
+The server and the UI give `datalib-step` nothing a package's program
+could not get the same way, except what is listed here:
+
+1. **The sources it offers.** The "Add source" forms
+   (`datalib/ui/src/config/catalog.ts`), the steps each source gets and
+   how each reads and locks (`datalib/ui/src/config/sourceSteps.ts`),
+   and how each is probed.
+2. **Finding it by name.** The server runs `datalib-step probe <type>`
+   for "Check connection", finding the program through
+   `$DATALIB_STEP_BIN` or next to its own binary, and the wizard writes
+   `datalib-step run …` commands.
+3. **The starter config** (`datalib/backend/http/src/starter.rs`): its
+   `[[programs]]` entry for `datalib-step` and the shared steps every
+   source feeds.
+4. **What its configs give meaning to.** The Manage screen sorts steps
+   by `datalib-step`'s function names and treats a `diff` group and the
+   time-series index specially (`datalib/backend/http/src/manage/`), and
+   the UI's views call Datalib's own applets by id.
+
+Lint check 24 lists the server files that name `datalib-step`; a file
+off that list may not. Anything beyond these four is a protocol
+extension, not a fifth exception.
+
 ## The sync pipeline
 
 `datalib-pipeline sync <config.toml>` runs a DAG of subprocess steps. A `[[groups]]`
@@ -556,7 +603,7 @@ never parses it back. Structured fields come from
 the renderer emits — those two attributes are load-bearing
 (`ui/src/cards/chatSections.js::messageAncestor`). Where each message
 begins comes from the projection too: a renderer hands its document over
-as `RenderedMarkdown::sections`, and the render store keeps their
+as `RenderedDocument::sections`, and the render store keeps their
 layout
 ([`data_architecture_parse_and_render.md`](docs/dev/data_architecture_parse_and_render.md)
 §"One section cannot reach the next"). If you find yourself writing a
@@ -925,9 +972,11 @@ crate's `kinds.rs`.
 |---|---|---|
 | what a step is doing in a run | `RunState` | `dag/src/run_state.rs` |
 | what a run is for | `RunKind` | `app_schema/src/runs/run.rs` |
-| why a step failed | `FailureKind` | `dag/src/step.rs` |
+| why a step failed | `FailureKind` | `step_protocol/src/outcome.rs` (`datalib_step_protocol`) |
+| what the runner asks of a step besides a run (`--reset`, …) | `Verb` | `step_protocol/src/invocation.rs` (`datalib_step_protocol`) |
 | what the run store names | `LiveState` | `runs/src/lib.rs` |
-| a log line's severity and pipe | `LogLevel`, `Stream` | `app_schema/src/runs/log.rs` |
+| a log line's severity | `LogLevel` | `step_protocol/src/event.rs` (`datalib_step_protocol`), re-exported by `app_schema` |
+| which pipe a log line came from | `Stream` | `app_schema/src/runs/log.rs` |
 | what the loop made of a step (`steps.state`) | `StateKind` | `dag/src/supervisor/tick.rs` |
 | what a waiting step waits for (`steps.waiting_for`) | `WaitKind` | `dag/src/supervisor/tick.rs` |
 | how a sync request ended | `RequestOutcome` | `dag/src/supervisor/store.rs` |
@@ -939,7 +988,7 @@ crate's `kinds.rs`.
 | how a pass (the prepare pass at a start, a wipe that frees disk) stands with one step | `PassState` | `dag/src/supervisor/pass.rs` |
 | the list a picker loads | `ProbeList` | `probe/src/lib.rs` (`datalib_probe`) |
 | the `grid_rows.provider` tag | `Provider` | `schema/src/providers.rs` |
-| what a step could not fully do to a record | `Outcome`, `Reason`, `ScopeKind`, `Severity`, `Stage` | `problems/src/lib.rs` (`datalib_problems`) |
+| what a step could not fully do to a record | `Outcome`, `Reason`, `ScopeKind`, `Severity`, `Stage` | `step_protocol/src/problems.rs` (`datalib_step_protocol`), re-exported by `datalib_problems` |
 | a configured entry upstream does not have; a listing or phase a run could not do | `ProblemReason`, `RunProblemKind` | `etl/src/download_problems.rs` |
 | how a diff group's row differs between two renders | `DiffStatus` | `schema/src/diff_status.rs` |
 | what an edge means, stored as its number | `EdgeKind` | `schema/src/edges.rs` (`datalib_schema`) |
@@ -964,7 +1013,8 @@ unions in `datalib/ui/src/generated/enums.ts`, written from the Rust by
 `bazel run //datalib/backend/http:ui_enums.update`; a test in
 `datalib_http` fails when it drifts. Add an enum to that generator
 rather than hand-writing a union in `api.ts`. The environment variables
-one process sets for another live once, in `datalib/backend/env`.
+one process sets for another live once, in `datalib/backend/env`; the
+ones the runner sets for a step are in `datalib_step_protocol::env`.
 
 ## A `deps` entry you don't use is a build error
 
@@ -1013,12 +1063,33 @@ download could not do goes into the one `RunProblems` its `fetch` is
 handed (`run_problems::collecting`;
 [`data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md)
 §"Error handling"). A record render could not fully project goes on its
-document's `RenderedMarkdown::problems`, or through
+document's `RenderedDocument::problems`, or through
 `RenderCtx::report_*` when there is no document yet. Each step keeps
 its rows in its own stores, and a person sees them there, as the Manage
 row's count and the banner above the document
 ([`etl/README.md`](datalib/backend/etl/README.md) §"Problems stay in
 the step that found them"). A `warn!` alone reaches nobody.
+
+## While an upgrade runs, the app may show less
+
+**During an upgrade, what the app shows may be incomplete, and that is
+accepted.** When a new build finds a render store or the grid index
+in another shape, the step that wrote it runs again from what is
+already downloaded (`datalib/backend/dag/README.md` §"Upgrading a
+root"), which can take half an hour on a large library. The app stays
+open meanwhile: a document from a source still in another shape is
+refused, and search and the grid answer from what the index holds so
+far. Once the pass has found a step to run again, a line under the
+toolbar says, until the upgrade is over, that results in the app may be
+incomplete or broken, and the upgrade
+pill beside the sync indicator says how far it has got.
+
+So **don't make app code read a store in a shape an older build
+left** to show more during an upgrade: no second query for the old
+tables, no probe for a missing column, no "older store" branch. The
+refusal is the right answer, and the line under the toolbar is all the
+warning a person gets: no card needs its own. Nor put a screen in front
+of the library to hide the gap.
 
 ## Every statement is a named `Sql`
 

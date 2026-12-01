@@ -15,8 +15,8 @@ The `unified_grid_and_search_index` applet serves the documents, and
 [the applets](applets.md) says how to call one:
 
 - `GET /applet/unified_grid_and_search_index/search?q=…` finds them. Each row
-  names its document by `markdown_uuid`.
-- `GET /applet/unified_grid_and_search_index/chat/{markdown_uuid}` answers one,
+  names its document by `document_uuid`.
+- `GET /applet/unified_grid_and_search_index/chat/{document_uuid}` answers one,
   as JSON. `body` is the markdown, without its front matter; beside it
   are what the index knows of the document (`name`, `created_at`,
   `source_url`, `problems`, its links to other documents). Add

@@ -588,8 +588,8 @@ Each step is one PR and is useful alone.
    symlink is resolved rather than copied. `in:` is already the search's
    other spelling of `label:` (Gmail's `in:sent`), so a folder's scope
    joins that key rather than taking it over; how is
-   [`labels_drawn_as_folders.md`](labels_drawn_as_folders.md) § "Searching by
-   label". A source's own filings (an
+   [`annotations.md`](annotations.md) § "Searching". A
+   source's own filings (an
    email thread under each of its labels) are links of the same kind
    and resolve the same way. Folders filled from a saved search stay
    "Not now".
@@ -617,9 +617,8 @@ Each step is one PR and is useful alone.
    retired for the tree route; a node card takes its node by name, and
    reads the bare uuid or `source:<id>` a layout saved by 0.56–0.58
    holds; a contacts label is still keyed by its text, for now, since
-   labels are to become entries of *Home* with ids of their own, drawn
-   as folders
-   ([`labels_drawn_as_folders.md`](labels_drawn_as_folders.md)); the order a
+   labels are to move to an Annotations applet, with ids of their own
+   ([`annotations.md`](annotations.md)); the order a
    `datalib:node/` uuid is looked up in, and its cost, is written at
    `library.rs::kept`.
 

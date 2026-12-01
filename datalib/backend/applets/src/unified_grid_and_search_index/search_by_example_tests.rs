@@ -17,7 +17,7 @@ use datalib_etl_chat_common::types::{
 };
 use datalib_etl_chat_common::{RecordStampPrecision, RenderProfile, TextFormat};
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
-use datalib_etl_render::grid_index::{apply_one, open_index, RenderedMarkdown, WriteLock};
+use datalib_etl_render::grid_index::{apply_one, open_index, RenderedDocument, WriteLock};
 use datalib_handle::Handle;
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::SearchTermKind;
@@ -92,7 +92,7 @@ fn chat(
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: uuid.into(),
+            document_uuid: uuid.into(),
             source_ref: None,
             items: vec![item],
             orphan_reactions: Vec::new(),
@@ -295,7 +295,7 @@ async fn render_cast(root: &Path) -> HashSet<(String, SearchTermKind, String)> {
 
 /// Commits every document to the root's grid index the way the
 /// `unified_grid_and_search_index` step does.
-async fn index(root: &Path, docs: &[RenderedMarkdown]) {
+async fn index(root: &Path, docs: &[RenderedDocument]) {
     let pool = open_index(&datalib_runtime::layout::grid_index_db(root))
         .await
         .unwrap();
@@ -307,9 +307,9 @@ async fn index(root: &Path, docs: &[RenderedMarkdown]) {
     pool.close().await;
 }
 
-fn cast_documents() -> Vec<RenderedMarkdown> {
-    let mut docs: Vec<RenderedMarkdown> = Vec::new();
-    let mut keep = |md: RenderedMarkdown| -> anyhow::Result<()> {
+fn cast_documents() -> Vec<RenderedDocument> {
+    let mut docs: Vec<RenderedDocument> = Vec::new();
+    let mut keep = |md: RenderedDocument| -> anyhow::Result<()> {
         docs.push(md);
         Ok(())
     };
@@ -755,7 +755,7 @@ async fn a_row_links_to_its_page_at_the_row() {
     let r = search(&s, "with:troi", None, 50, None).await;
     let link_of = |uuid: &str| {
         let row = r.rows.iter().find(|row| row.uuid == uuid).unwrap();
-        (row.markdown_uuid.clone().unwrap(), row.link.clone())
+        (row.document_uuid.clone().unwrap(), row.link.clone())
     };
     let (page, link) = link_of("riker-email");
     assert_eq!(link, Some(format!("datalib:doc/{page}#riker-email")));
@@ -767,9 +767,9 @@ async fn a_row_links_to_its_page_at_the_row() {
 /// Picard's number as each kind of source hands it over, each in its own
 /// spelling: a text from him, a WhatsApp message to him, and his card; and
 /// a second card that writes it the way it is dialled at home.
-fn one_number_in_every_source() -> Vec<RenderedMarkdown> {
-    let mut docs: Vec<RenderedMarkdown> = Vec::new();
-    let mut keep = |md: RenderedMarkdown| -> anyhow::Result<()> {
+fn one_number_in_every_source() -> Vec<RenderedDocument> {
+    let mut docs: Vec<RenderedDocument> = Vec::new();
+    let mut keep = |md: RenderedDocument| -> anyhow::Result<()> {
         docs.push(md);
         Ok(())
     };

@@ -12,7 +12,7 @@ use datalib_etl_discord::ingest::{self, db_path_for, RawDb};
 use datalib_etl_discord::synthesize::write_world;
 use datalib_etl_discord_config::DiscordSync;
 use datalib_etl_discord_render::{ids, render, store};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::PageSize;
 use datalib_etl_web::playback;
@@ -101,7 +101,7 @@ async fn download(root: &Path, name: &str, world: &Value) -> String {
 }
 
 struct Rendered {
-    docs: BTreeMap<String, RenderedMarkdown>,
+    docs: BTreeMap<String, RenderedDocument>,
     /// The servers and channels, as `(name, parent's name)`.
     containers: Vec<(Option<String>, Option<String>)>,
     /// Each conversation's declared inputs, as `table id`.
@@ -122,7 +122,7 @@ fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
         PageSize::DEFAULT,
         &Progress::noop(),
         &mut |md| {
-            docs.insert(md.markdown_uuid.clone(), md);
+            docs.insert(md.document_uuid.clone(), md);
             Ok(())
         },
         &mut |page| {
@@ -154,11 +154,11 @@ fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
     }
 }
 
-fn text(md: &RenderedMarkdown) -> String {
+fn text(md: &RenderedDocument) -> String {
     md.sections.iter().map(|s| s.md.as_str()).collect()
 }
 
-fn doc<'a>(r: &'a Rendered, channel: &str) -> &'a RenderedMarkdown {
+fn doc<'a>(r: &'a Rendered, channel: &str) -> &'a RenderedDocument {
     &r.docs[&ids::conversation("discord", channel).uuid]
 }
 

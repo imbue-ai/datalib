@@ -9,7 +9,7 @@ use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_lightroom_config::LightroomRenderConfig;
-use datalib_etl_render::grid_index::{RenderedMarkdown, RenderedNode};
+use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
 use datalib_etl_render::inputs::Input;
 use datalib_etl_render::processor::{
     plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
@@ -107,9 +107,9 @@ impl SourceRender for LightroomRender {
                 place_uuid: tree.photo.place_uuid.clone(),
                 ..r
             });
-            ctx.emit_doc(RenderedMarkdown {
+            ctx.emit_doc(RenderedDocument {
                 text_hash_blake3: None,
-                markdown_uuid: built.photo.uuid.clone(),
+                document_uuid: built.photo.uuid.clone(),
                 source_id: ctx.name.to_string(),
                 upstream_cursor: None,
                 render_unit_key: Some(RENDER_UNIT.to_string()),

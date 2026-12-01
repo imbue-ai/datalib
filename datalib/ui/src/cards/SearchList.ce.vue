@@ -163,7 +163,7 @@ const leads = () => !!props.lead && wordless(shownQuery.value);
 /// typed, else the first.
 function firstPick(): SearchRow | null {
   if (!leads()) return results.value[0] ?? null;
-  return results.value.find((r) => r.is_document && r.markdown_uuid === props.lead) ?? null;
+  return results.value.find((r) => r.is_document && r.document_uuid === props.lead) ?? null;
 }
 
 /// The place's own document is all there is, or may yet be.
@@ -171,7 +171,7 @@ const alone = computed(() => {
   if (!props.lead) return false;
   if (shownQuery.value === null) return true;
   const [only, ...more] = results.value;
-  const own = only === undefined || only.markdown_uuid === props.lead;
+  const own = only === undefined || only.document_uuid === props.lead;
   return leads() && own && more.length === 0 && nextOffset.value === null;
 });
 
@@ -236,8 +236,8 @@ let teardown: Teardown | null = null;
 let previewing = 0;
 
 function docSource(row: SearchRow): string | null {
-  if (!row.markdown_uuid) return null;
-  const args = [row.markdown_uuid, row.is_document ? null : row.uuid];
+  if (!row.document_uuid) return null;
+  const args = [row.document_uuid, row.is_document ? null : row.uuid];
   return `documentView(${args.map((a) => JSON.stringify(a)).join(", ")})`;
 }
 
@@ -251,9 +251,9 @@ async function previewRender(row: SearchRow | null): Promise<[CardRender, string
     const source = photoCardSource(photo);
     if (source) return [(await compileCardSource(source)).render, source];
   }
-  if (!row.markdown_uuid) return null;
+  if (!row.document_uuid) return null;
   const render = documentPreview(
-    row.markdown_uuid,
+    row.document_uuid,
     row.is_document ? null : row.uuid,
     titlePeople(row),
   );

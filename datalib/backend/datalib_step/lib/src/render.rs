@@ -13,7 +13,7 @@ use datalib_etl_render::pages::PageSize;
 use datalib_etl_render::processor::{
     Emitted, Input, ReadScope, RenderCtx, RenderProcessor, RenderUnitEnd,
 };
-use datalib_schema::problems::{ProblemRow, Severity, Stage, METRIC};
+use datalib_schema::problems::{metric_label, ProblemRow, Severity, Stage, METRIC};
 use datalib_schema::render_cursor::RenderCursorRow;
 
 use crate::events::{Emitter, OutputClaim};
@@ -165,8 +165,8 @@ async fn run_unboxed(
 fn report_problems(progress: &Progress, counts: &HashMap<Severity, i64>) -> (i64, i64) {
     let of = |s| counts.get(&s).copied().unwrap_or(0);
     let (errors, warnings) = (of(Severity::Error), of(Severity::Warning));
-    progress.metric(METRIC, &[Severity::Error.metric_label()], errors);
-    progress.metric(METRIC, &[Severity::Warning.metric_label()], warnings);
+    progress.metric(METRIC, &[metric_label(Severity::Error)], errors);
+    progress.metric(METRIC, &[metric_label(Severity::Warning)], warnings);
     (errors, warnings)
 }
 
@@ -348,7 +348,7 @@ pub fn render_source(
     // (the batch), and each is written whole inside it — rows, edges,
     // markdown and problems together — so a commit landing between
     // two documents never publishes a fraction of one. The providers
-    // hand us a `RenderedMarkdown` through `ctx.emit_doc`, the same
+    // hand us a `RenderedDocument` through `ctx.emit_doc`, the same
     // value `grid_index::apply_one` consumes.
     store.begin_batch()?;
     let mut on_doc = |out: Emitted| -> Result<()> {
@@ -364,7 +364,7 @@ pub fn render_source(
             Emitted::Document(md) => {
                 store
                     .put_document(md)
-                    .with_context(|| format!("store document {}", md.markdown_uuid))?;
+                    .with_context(|| format!("store document {}", md.document_uuid))?;
                 docs += 1;
                 progress.metric("documents_rendered_total", &[], docs as i64);
             }
@@ -445,9 +445,9 @@ pub fn render_source(
             ReadScope::Partial => store
                 .put_entity_problems(&[], rows)
                 .context("record the parse's entity problems"),
-            ReadScope::Document(markdown_uuid) => store
-                .put_document_problems(markdown_uuid, rows)
-                .with_context(|| format!("record problems of document {markdown_uuid}")),
+            ReadScope::Document(document_uuid) => store
+                .put_document_problems(document_uuid, rows)
+                .with_context(|| format!("record problems of document {document_uuid}")),
         }
     };
     // The raw commit each processor rendered from, or `None` for one
@@ -786,7 +786,7 @@ pub(crate) struct Sealed {
 /// The problem a document of a kept render unit carries. Scoped to the
 /// document, so it reaches the document's banner, and it clears when
 /// the render unit next renders it, or removes it.
-fn kept_problem(source_id: &str, markdown_uuid: &str, ending: &Ending) -> Option<ProblemRow> {
+fn kept_problem(source_id: &str, document_uuid: &str, ending: &Ending) -> Option<ProblemRow> {
     use datalib_schema::problems::{Outcome, Problem, Reason, Scope};
     let Fate::Kept(why) = &ending.fate else {
         return None;
@@ -794,14 +794,14 @@ fn kept_problem(source_id: &str, markdown_uuid: &str, ending: &Ending) -> Option
     Some(match why {
         Kept::Failed(why) => datalib_etl_render::processor::document_failed(
             source_id,
-            markdown_uuid,
+            document_uuid,
             why,
             ending.render_version,
         ),
         Kept::Unexplained => ProblemRow::new(
             source_id,
             Stage::Render,
-            Scope::Markdown(markdown_uuid),
+            Scope::Markdown(document_uuid),
             None,
             Outcome::Ok,
             Problem::explained(
@@ -1379,7 +1379,7 @@ pub(crate) fn every_stored_version_must_be_declared(
                 "renderer must: it is what lets the next run tell a tree this build produced ",
                 "from one an older build left behind, and a tree whose ids were re-keyed cannot ",
                 "be merged into, only replaced. Return the same constant the render path passes ",
-                "into each `RenderedMarkdown`."
+                "into each `RenderedDocument`."
             ),
             source = source,
             on_disk = on_disk,
@@ -1439,7 +1439,7 @@ mod render_pages_tests {
 #[cfg(test)]
 mod plan_tests {
     use super::*;
-    use datalib_etl_render::grid_index::RenderedMarkdown;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use serde_json::json;
 
     fn cursor(raw_commit: &str, params: serde_json::Value) -> RenderCursorRow {
@@ -1523,15 +1523,15 @@ mod plan_tests {
             .source_label("Test")
             .conversation_uuid(uuid)
             .body("body")
-            .markdown_uuid(Some(uuid.to_string()))
+            .document_uuid(Some(uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
             .build()
             .unwrap();
         store
-            .put_document(&RenderedMarkdown {
+            .put_document(&RenderedDocument {
                 text_hash_blake3: None,
-                markdown_uuid: uuid.to_string(),
+                document_uuid: uuid.to_string(),
                 source_id: "src".into(),
                 upstream_cursor: None,
                 render_unit_key: render_unit_key.map(String::from),
@@ -1791,7 +1791,7 @@ mod stale_tree_tests {
     use std::path::Path;
 
     use anyhow::Result;
-    use datalib_etl_render::grid_index::RenderedMarkdown;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
     use datalib_etl_render::processor::{RenderCtx, RenderProcessor};
     use datalib_schema::grid_rows::GridRow;
@@ -1812,15 +1812,15 @@ mod stale_tree_tests {
             .source_label("Test")
             .conversation_uuid(chat_uuid)
             .body("body")
-            .markdown_uuid(Some(chat_uuid.to_string()))
+            .document_uuid(Some(chat_uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
             .build()
             .unwrap();
         store
-            .put_document(&RenderedMarkdown {
+            .put_document(&RenderedDocument {
                 text_hash_blake3: None,
-                markdown_uuid: chat_uuid.to_string(),
+                document_uuid: chat_uuid.to_string(),
                 source_id: "claude_web".into(),
                 upstream_cursor: None,
                 render_unit_key: None,

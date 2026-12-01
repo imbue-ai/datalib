@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::Result;
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
 use datalib_etl_render::inputs::{Lookup, RenderUnit, RenderUnits};
 use datalib_etl_render::message::MessageHeader;
@@ -90,12 +90,12 @@ pub fn notion_thread_url(
 }
 
 /// A page's front matter: its ids, its times, and the link back to Notion.
-fn page_front(title: &str, markdown_uuid: &str, page_id: &str, page: &Value) -> Front {
+fn page_front(title: &str, document_uuid: &str, page_id: &str, page: &Value) -> Front {
     let field = |k: &str| page.get(k).and_then(|x| x.as_str());
     Front::new()
         .name("title", title)
         .plain("provider", Provider::Notion)
-        .plain("markdown_uuid", markdown_uuid)
+        .plain("document_uuid", document_uuid)
         .text("page_id", page_id)
         .text_if("created_at", field("created_time"))
         .text_if("last_edited_at", field("last_edited_time"))
@@ -104,10 +104,10 @@ fn page_front(title: &str, markdown_uuid: &str, page_id: &str, page: &Value) -> 
 }
 
 /// The page's title line.
-fn title_line(title: &str, markdown_uuid: &str, page: &Value) -> String {
+fn title_line(title: &str, document_uuid: &str, page: &Value) -> String {
     Title {
         text: title,
-        markdown_uuid: Some(markdown_uuid),
+        document_uuid: Some(document_uuid),
         suffix: None,
         source_url: page.get("url").and_then(|x| x.as_str()),
     }
@@ -369,7 +369,7 @@ pub fn render_notion(
     stanza: &str,
     blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
     if parsed.pages.is_empty() && parsed.comments.is_empty() {
@@ -387,7 +387,7 @@ pub fn render_notion(
     for doc in &docs.pages {
         let PageDocument {
             page_uuid,
-            markdown_uuid,
+            document_uuid,
             page_title,
             inputs,
             ..
@@ -412,8 +412,8 @@ pub fn render_notion(
         } else {
             body
         };
-        let front = page_front(page_title, markdown_uuid, page_uuid, page);
-        let mut out = title_line(page_title, markdown_uuid, page);
+        let front = page_front(page_title, document_uuid, page_uuid, page);
+        let mut out = title_line(page_title, document_uuid, page);
         if in_trash(page) {
             out.push_str("*This page is in Notion's trash.*\n\n");
         }
@@ -429,12 +429,12 @@ pub fn render_notion(
         let page_row = rows
             .iter()
             .find(|r| r.is_document)
-            .map_or(markdown_uuid.as_str(), |r| r.uuid.as_str());
+            .map_or(document_uuid.as_str(), |r| r.uuid.as_str());
         let sections = vec![Section::frame(front.draw()), Section::keyed(page_row, out)];
 
-        on_doc_complete(RenderedMarkdown {
+        on_doc_complete(RenderedDocument {
             text_hash_blake3: None,
-            markdown_uuid: markdown_uuid.clone(),
+            document_uuid: document_uuid.clone(),
             source_id: stanza.to_string(),
             upstream_cursor: None,
             render_unit_key: Some(page_uuid.clone()),
@@ -468,7 +468,7 @@ pub fn render_notion(
     for doc in &docs.threads {
         let ThreadDocument {
             discussion_uuid,
-            markdown_uuid,
+            document_uuid,
             page_title,
             inputs,
             ..
@@ -486,9 +486,9 @@ pub fn render_notion(
         let author_of = |c: &Value| comment_author_handle(c, emails);
         let (front, sections) = thread_sections(stanza, page_title, members, anchor, &author_of);
         let rows = doc.rows.clone();
-        on_doc_complete(RenderedMarkdown {
+        on_doc_complete(RenderedDocument {
             text_hash_blake3: None,
-            markdown_uuid: markdown_uuid.clone(),
+            document_uuid: document_uuid.clone(),
             source_id: stanza.to_string(),
             upstream_cursor: None,
             render_unit_key: Some(discussion_uuid.clone()),
@@ -609,7 +609,7 @@ mod tests {
             "notion",
             &step,
             &Progress::noop(),
-            &mut |md: RenderedMarkdown| {
+            &mut |md: RenderedDocument| {
                 if md.rows.iter().any(|r| r.kind == crate::kinds::NOTION_PAGE) {
                     pages.push(join(&md.sections));
                 }
@@ -748,9 +748,9 @@ mod tests {
         )
     }
 
-    fn render(parsed: &ParsedNotion) -> (Vec<RenderedMarkdown>, RenderSummary) {
-        let mut emitted: Vec<RenderedMarkdown> = Vec::new();
-        let mut on_doc = |md: RenderedMarkdown| {
+    fn render(parsed: &ParsedNotion) -> (Vec<RenderedDocument>, RenderSummary) {
+        let mut emitted: Vec<RenderedDocument> = Vec::new();
+        let mut on_doc = |md: RenderedDocument| {
             emitted.push(md);
             Ok(())
         };
@@ -907,8 +907,8 @@ mod tests {
             })],
             ..Default::default()
         };
-        let mut emitted: Vec<RenderedMarkdown> = Vec::new();
-        let mut on_doc = |md: RenderedMarkdown| {
+        let mut emitted: Vec<RenderedDocument> = Vec::new();
+        let mut on_doc = |md: RenderedDocument| {
             emitted.push(md);
             Ok(())
         };
@@ -924,8 +924,8 @@ mod tests {
         for md in &emitted {
             for r in &md.rows {
                 assert_eq!(
-                    r.markdown_uuid.as_deref(),
-                    Some(md.markdown_uuid.as_str()),
+                    r.document_uuid.as_deref(),
+                    Some(md.document_uuid.as_str()),
                     "row {}",
                     r.uuid
                 );
