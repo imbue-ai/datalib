@@ -264,7 +264,7 @@ A grid draws a chip from an `identity` typed cell,
   is one (`Sources::identity` sets `entity` for every source the
   config declares).
 - **A document**: the cell's `entity` is its `datalib:doc/<uuid>`, its
-  `label` the document's title (`markdowns.title`, the heading its page
+  `label` the document's title (its document row's, the heading its page
   opens with, or "Untitled document"), its `icon` and `detail` its
   source's mark and name. The search grid's Document column is one,
   and so is the problems grid's (`columns.rs::document_identity`, the

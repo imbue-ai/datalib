@@ -674,7 +674,7 @@ fn try_render_store_at(data_root: &Path, commit: Option<&str>) -> Option<StoreVi
 }
 
 async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
-    let mds = test_sql!("SELECT markdown_uuid FROM markdowns WHERE source_id = ?")
+    let mds = test_sql!("SELECT markdown_uuid FROM documents WHERE source_id = ?")
         .query()
         .bind(SOURCE)
         .fetch_all(pool)

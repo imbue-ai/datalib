@@ -246,7 +246,7 @@ impl Minter {
 /// The configured source's id is the second component, so rows rendered
 /// by two sources cannot share an id whatever they hold: each source
 /// has its own name, and that is the whole collision story. Which
-/// source a row came from is `markdowns.source_id`; finding the same
+/// source a row came from is `documents.source_id`; finding the same
 /// upstream thing across two sources is a query over the backpointer
 /// columns, not something the id does.
 ///

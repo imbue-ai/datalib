@@ -89,7 +89,7 @@ fn write_source(
     let uuids: Vec<String> = match ask.document {
         Some(d) => vec![d.to_string()],
         None => store
-            .markdown_rows()?
+            .document_rows()?
             .into_iter()
             .map(|r| r.markdown_uuid)
             .collect(),

@@ -121,7 +121,7 @@ async fn read_rows(
     let read: Vec<Read> = test_sql!(
         "SELECT g.uuid, g.source_id, g.markdown_uuid, g.is_document, \
                 m.source_id AS group_id \
-           FROM grid_rows g LEFT JOIN markdowns m ON m.markdown_uuid = g.markdown_uuid"
+           FROM grid_rows g LEFT JOIN documents m ON m.markdown_uuid = g.markdown_uuid"
     )
     .query_as()
     .fetch_all(&mut grid)

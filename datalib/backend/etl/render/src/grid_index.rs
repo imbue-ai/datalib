@@ -30,10 +30,10 @@ use datalib_schema::data_nodes::{
     DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL, PLACE_INDEX,
     TREE_INDEXES,
 };
+use datalib_schema::documents::DDL as DOCUMENTS_TABLE_DDL;
 use datalib_schema::edges::{EdgeKind, EdgeRow, DDL as EDGES_DDL, EDGE_KINDS_DDL};
 use datalib_schema::filings::{FilingRow, DDL as FILINGS_DDL};
 use datalib_schema::grid_rows::{GridRow, DDL as GRID_ROWS_DDL, INDEXES as GRID_ROWS_INDEXES};
-use datalib_schema::markdowns::DDL as MARKDOWNS_TABLE_DDL;
 use datalib_schema::problems::{ProblemRow, Severity, DDL as PROBLEMS_DDL};
 use datalib_schema::providers::Provider;
 use datalib_schema::rendered_nodes::{RenderedNodeRow, DDL as RENDERED_NODES_DDL};
@@ -344,7 +344,7 @@ impl Drop for WriteLockGuard<'_> {
 /// `markdown_uuid` is the canonical addressing primitive for rendered output.
 /// A sharded render (beeper writes one file per period) maps one upstream
 /// conversation to N rows, so `conversation_uuid` is not unique here.
-pub const MARKDOWNS_DDL: &str = MARKDOWNS_TABLE_DDL[0].1;
+pub const DOCUMENTS_DDL: &str = DOCUMENTS_TABLE_DDL[0].1;
 
 /// Stats emitted on every load run. Stable shape, so a web UI can poll or
 /// stream it without per-provider branches.
@@ -707,7 +707,7 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
     GRID_ROWS_DDL
         .iter()
         .map(|(_table, ddl)| *ddl)
-        .chain(std::iter::once(MARKDOWNS_DDL))
+        .chain(std::iter::once(DOCUMENTS_DDL))
         .chain(EDGES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(std::iter::once(EDGE_KINDS_DDL))
         .chain(DATA_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
@@ -1378,10 +1378,9 @@ pub async fn version(pool: &SqlitePool) -> Result<Option<String>> {
         .context("read the grid index's generation")
 }
 
-/// The index side of `markdowns.renderer_version` (`"<index>.<render>"`).
+/// The index side of `documents.renderer_version` (`"<index>.<render>"`).
 /// Bump when the rendered `.md` layout changes for every provider at
-/// once: every document's version then differs from its store's. v2:
-/// `markdowns.kind` is the document's own kind, as its row's.
+/// once: every document's version then differs from its store's.
 pub const RENDERER_VERSION: &str = "rust-v2";
 
 /// One document as handed from render to the render store and the index.
@@ -1393,7 +1392,7 @@ pub struct RenderedMarkdown {
     pub source_id: String,
     /// The source's own mark of the version this document was rendered
     /// from (a calendar event's or a contact's `modified_at`), stored in
-    /// the `markdowns` row's `upstream_cursor` column. Nothing reads it
+    /// the `documents` row's `upstream_cursor` column. Nothing reads it
     /// to decide whether a document changed. `None` when the provider has
     /// no such mark.
     pub upstream_cursor: Option<String>,
@@ -1414,7 +1413,7 @@ pub struct RenderedMarkdown {
     /// read back; `None` from a renderer, whose sections give it.
     pub content_hash: Option<String>,
     /// Its front matter as facts: what its first section draws, kept as
-    /// data (`markdowns.front`).
+    /// data (`documents.front`).
     pub front: crate::front_matter::Front,
     /// Outgoing edges (`src_markdown_uuid == markdown_uuid`). Empty for
     /// renderers that don't emit edges; the DELETE still runs, so stale rows
@@ -2584,7 +2583,7 @@ async fn load_source(
 /// the whole index, not with what changed.
 const INDEXED_DOCUMENTS: Sql = sql!(
     "etl.render.grid.list_documents_by_source",
-    "SELECT source_id, markdown_uuid FROM markdowns \
+    "SELECT source_id, markdown_uuid FROM documents \
      UNION ALL SELECT source_id, uuid AS markdown_uuid FROM rendered_nodes"
 );
 
@@ -2698,8 +2697,8 @@ pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
         "DELETE FROM source_photos WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
     ),
     sql!(
-        "etl.render.grid.delete_markdowns_of_documents",
-        "DELETE FROM markdowns WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "etl.render.grid.delete_documents_rows",
+        "DELETE FROM documents WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
     ),
     sql!(
         "etl.render.grid.delete_rendered_nodes",
@@ -2751,7 +2750,7 @@ impl Removed {
 }
 
 /// The rows the documents own: their grid rows, their outgoing edges and
-/// their `markdowns` rows; and of a node that owns itself, its
+/// their `documents` rows; and of a node that owns itself, its
 /// `rendered_nodes` row, since an owner's uuid is a document's or a
 /// node's, never both. Not their `problems`, which say why a document
 /// is the way it is and outlive one that ends with nothing.
@@ -3291,13 +3290,13 @@ mod write_lock_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM markdowns")
+        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM documents")
             .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(grid_n as usize, TOTAL, "grid_rows row count");
-        assert_eq!(md_n as usize, TOTAL, "markdowns row count");
+        assert_eq!(md_n as usize, TOTAL, "documents row count");
 
         let m = write_lock.metrics();
         assert_eq!(m.acquisitions as usize, TOTAL, "acquisitions");
@@ -3353,13 +3352,13 @@ mod write_lock_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM markdowns")
+        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM documents")
             .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(grid_n as usize, TOTAL, "grid_rows row count after COMMIT");
-        assert_eq!(md_n as usize, TOTAL, "markdowns row count after COMMIT");
+        assert_eq!(md_n as usize, TOTAL, "documents row count after COMMIT");
 
         let m = write_lock.metrics();
         assert_eq!(m.acquisitions as usize, TOTAL, "acquisitions");
@@ -3397,12 +3396,12 @@ mod write_lock_tests {
     }
 
     /// A document re-rendered with every row rejected keeps no
-    /// `markdowns` row: before this, the old render's title, timestamps
+    /// `documents` row: before this, the old render's title, timestamps
     /// and `render_unit_key` outlived the rows they described. Found by the
     /// contract harness on a gitlab merge request re-keyed under another
     /// render unit whose rows all failed `created_at`.
     #[tokio::test]
-    async fn a_document_re_rendered_with_no_rows_loses_its_markdowns_row() {
+    async fn a_document_re_rendered_with_no_rows_loses_its_documents_row() {
         let dir = tempdir().unwrap();
         let pool = open_pool(&dir.path().join("empty.doltlite_db"), 2).await;
         super::init_schema(&pool).await.expect("init_schema");
@@ -3419,7 +3418,7 @@ mod write_lock_tests {
         assert_eq!(inserted, 0);
 
         let render_units: Vec<Option<String>> =
-            test_sql!("SELECT render_unit_key FROM markdowns WHERE markdown_uuid = ?")
+            test_sql!("SELECT render_unit_key FROM documents WHERE markdown_uuid = ?")
                 .query_scalar()
                 .bind(&md.markdown_uuid)
                 .fetch_all(&pool)
@@ -3427,7 +3426,7 @@ mod write_lock_tests {
                 .unwrap();
         assert!(
             render_units.is_empty(),
-            "no markdowns row, old render unit or new: {render_units:?}"
+            "no documents row, old render unit or new: {render_units:?}"
         );
         let grid_n: i64 = test_sql!("SELECT COUNT(*) FROM grid_rows")
             .query_scalar()
@@ -3471,8 +3470,8 @@ mod shape_tests {
     async fn holding_one_document(db: &Path) -> SqlitePool {
         let pool = open_index(db).await.unwrap();
         test_sql!(
-            "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind) \
-             VALUES ('md-1', 'claude_web', 'claude', 'Chat')"
+            "INSERT INTO documents (markdown_uuid, source_id) \
+             VALUES ('md-1', 'claude_web')"
         )
         .query()
         .execute(&pool)
@@ -3482,7 +3481,7 @@ mod shape_tests {
     }
 
     async fn documents(pool: &SqlitePool) -> i64 {
-        test_sql!("SELECT count(*) FROM markdowns")
+        test_sql!("SELECT count(*) FROM documents")
             .query_scalar()
             .fetch_one(pool)
             .await
@@ -3778,8 +3777,8 @@ mod shape_tests {
         // tables again takes back.
         test_sql!(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
-             INSERT INTO markdowns (markdown_uuid, source_id, provider, kind) \
-             SELECT 'md-many-' || i || hex(randomblob(48)), 'claude_web', 'claude', 'Chat' FROM n"
+             INSERT INTO documents (markdown_uuid, source_id) \
+             SELECT 'md-many-' || i || hex(randomblob(48)), 'claude_web' FROM n"
         )
         .query()
         .execute(&pool)
@@ -3884,7 +3883,7 @@ mod shape_tests {
         lock.begin_transaction().await.unwrap();
         {
             let mut guard = lock.acquire().await.unwrap();
-            let n: i64 = test_sql!("SELECT count(*) FROM markdowns")
+            let n: i64 = test_sql!("SELECT count(*) FROM documents")
                 .query_scalar()
                 .fetch_one(&mut **guard.conn())
                 .await
@@ -3903,7 +3902,7 @@ mod shape_tests {
             );
             {
                 let mut guard = lock.acquire().await.unwrap();
-                test_sql!("DELETE FROM markdowns")
+                test_sql!("DELETE FROM documents")
                     .query()
                     .execute(&mut **guard.conn())
                     .await
@@ -4194,7 +4193,7 @@ mod source_cursor_tests {
             .await
             .unwrap();
         let hash: Option<String> =
-            test_sql!("SELECT content_hash FROM markdowns WHERE markdown_uuid = 'md-s'")
+            test_sql!("SELECT content_hash FROM documents WHERE markdown_uuid = 'md-s'")
                 .query_scalar()
                 .fetch_one(&pool)
                 .await
@@ -4519,7 +4518,7 @@ mod source_cursor_tests {
 
     async fn rows_of(pool: &SqlitePool, source: &str) -> Vec<String> {
         test_sql!(
-            "SELECT g.uuid FROM grid_rows g JOIN markdowns m USING (markdown_uuid) \
+            "SELECT g.uuid FROM grid_rows g JOIN documents m USING (markdown_uuid) \
               WHERE m.source_id = ? ORDER BY g.uuid"
         )
         .query_scalar()
@@ -4705,7 +4704,7 @@ mod source_cursor_tests {
             format!("{err:#}").contains("node shared is told of by both a and b"),
             "{err:#}"
         );
-        let indexed: Vec<String> = test_sql!("SELECT markdown_uuid FROM markdowns ORDER BY 1")
+        let indexed: Vec<String> = test_sql!("SELECT markdown_uuid FROM documents ORDER BY 1")
             .query_scalar()
             .fetch_all(&pool)
             .await

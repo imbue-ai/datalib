@@ -195,7 +195,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedMarkdown]) -> Result<
     put_filings(conn, kept, &documents).await?;
     put_contacts(conn, write_lock.store(), kept, &documents).await?;
     put_photos(conn, kept, &documents).await?;
-    put_markdowns(conn, kept, &documents).await?;
+    put_documents(conn, kept, &documents).await?;
     for md in kept {
         write_lock.note_written(&md.markdown_uuid);
     }
@@ -686,21 +686,22 @@ async fn put_photos(
     Ok(())
 }
 
-/// Each document's `markdowns` row, made from its document row.
-async fn put_markdowns(
+/// Each document's `documents` row. What the grid shows of a document is
+/// on its document row, which [`check`] made sure it has.
+async fn put_documents(
     conn: &mut SqliteConnection,
     kept: &[&RenderedMarkdown],
     documents: &str,
 ) -> Result<()> {
     sql!(
-        "etl.render.grid.delete_markdowns_of_page",
-        "DELETE FROM markdowns WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "etl.render.grid.delete_documents_of_page",
+        "DELETE FROM documents WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(documents)
     .execute(&mut *conn)
     .await
-    .context("delete prior markdowns rows")?;
+    .context("delete prior documents rows")?;
     sql!(
         "etl.render.grid.delete_rendered_nodes_of_page",
         "DELETE FROM rendered_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
@@ -713,40 +714,31 @@ async fn put_markdowns(
     let rows = kept
         .iter()
         .map(|md| {
-            let canonical = document_row(&md.rows, &md.markdown_uuid)?;
             let content_hash = if md.sections.is_empty() {
                 md.content_hash.clone()
             } else {
                 Some(crate::section::content_hash(&md.sections))
             };
-            Ok(MarkdownsRow {
+            DocumentsRow {
                 md,
-                canonical,
-                kind: &canonical.kind,
                 version: format!("{RENDERER_VERSION}.{}", md.render_version),
                 content_hash,
                 front: (!md.front.is_empty()).then(|| md.front.to_json()),
-            })
+            }
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     values(
         conn,
-        sql_id!("etl.render.grid.insert_markdowns_rows"),
-        "INSERT INTO markdowns \
-         (markdown_uuid, source_id, provider, kind, title, created_at, modified_at, \
-          item_count, upstream_cursor, renderer_version, render_unit_key, content_hash, front)",
-        13,
+        sql_id!("etl.render.grid.insert_documents_rows"),
+        "INSERT INTO documents \
+         (markdown_uuid, source_id, upstream_cursor, renderer_version, render_unit_key, \
+          content_hash, front)",
+        7,
         "",
         &rows,
         |q, r| {
             q.bind(&r.md.markdown_uuid)
                 .bind(&r.md.source_id)
-                .bind(&r.canonical.provider)
-                .bind(r.kind)
-                .bind(&r.canonical.conversation_name)
-                .bind(r.canonical.created_at.as_deref())
-                .bind(r.canonical.modified_at.as_deref())
-                .bind(r.canonical.item_count)
                 .bind(r.md.upstream_cursor.as_deref())
                 .bind(&r.version)
                 .bind(&r.md.render_unit_key)
@@ -755,14 +747,12 @@ async fn put_markdowns(
         },
     )
     .await
-    .context("insert markdowns rows")?;
+    .context("insert documents rows")?;
     Ok(())
 }
 
-struct MarkdownsRow<'a> {
+struct DocumentsRow<'a> {
     md: &'a RenderedMarkdown,
-    canonical: &'a GridRow,
-    kind: &'a str,
     version: String,
     content_hash: Option<String>,
     front: Option<String>,
