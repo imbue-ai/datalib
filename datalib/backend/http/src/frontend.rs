@@ -11,13 +11,6 @@ pub fn frontend_dir(data_root: &Path) -> PathBuf {
     datalib_core::layout::system_dir(data_root).join("frontend")
 }
 
-/// The namespace holding components the app itself never regenerates.
-/// A refresh deletes the *other* namespace directories no configured
-/// applet names, so this name is
-/// refused to applets at config load
-/// ([`datalib_dag::config::RESERVED_APPLET_ID`]).
-pub const USER_NAMESPACE: &str = "user";
-
 // On-disk metadata
 
 /// What a `<name>.json` says.
@@ -611,7 +604,7 @@ mod tests {
     #[test]
     fn a_component_named_by_sha256_is_renamed_to_its_blake3_at_boot() {
         let tmp = tempfile::tempdir().unwrap();
-        let ns = frontend_dir(tmp.path()).join(USER_NAMESPACE);
+        let ns = frontend_dir(tmp.path()).join(datalib_config::RESERVED_APPLET_ID);
         let body = "export default () => () => {};";
         let old = sha256_of(body);
         let new = blake3::hash(body.as_bytes()).to_hex().to_string();
