@@ -604,7 +604,7 @@ mod tests {
     #[test]
     fn a_component_named_by_sha256_is_renamed_to_its_blake3_at_boot() {
         let tmp = tempfile::tempdir().unwrap();
-        let ns = frontend_dir(tmp.path()).join(USER_NAMESPACE);
+        let ns = frontend_dir(tmp.path()).join(datalib_config::RESERVED_APPLET_ID);
         let body = "export default () => () => {};";
         let old = sha256_of(body);
         let new = blake3::hash(body.as_bytes()).to_hex().to_string();

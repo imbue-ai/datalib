@@ -49,6 +49,7 @@ rust_library(
         "@datalib_crates//:process-wrap",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
+        "@datalib_crates//:shlex",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:strum",
         "@datalib_crates//:sysinfo",
