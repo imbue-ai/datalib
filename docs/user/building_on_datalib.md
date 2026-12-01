@@ -111,7 +111,8 @@ on yet), `running`, or `done` (nothing left for it). Once a root is
 `succeeded`, `failed` or `stopped`. A step turned off is done without running, and its
 `state` says `off`. A step whose `state` is `waiting` names what
 kind of thing holds it in `waiting_for` (`upstream`, `reader`, `lock`,
-`disk_space`, `config`, `prepare`, `upgrade`) and which one in `state_detail`. `disk_space`
+`disk_space`, `config`, `prepare`, `upgrade`, `backoff`) and which one in
+`state_detail`. `disk_space`
 means the data root's disk is under the config's `[disk_space]` floor:
 nothing starts until space is freed, so say so rather than wait.
 `upgrade` means a new build is re-running what it must and then the

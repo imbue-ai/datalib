@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use datalib_dag::config_check;
 use datalib_dag::events::FanOutSink;
-use datalib_dag::scheduler::RetryPolicy;
 use datalib_dag::supervisor::announce::{
     announce, missed_announcements, Listener, CONFIG_CHANGED, FROM_SERVER,
 };
@@ -23,6 +22,7 @@ use datalib_dag::supervisor::loop_host::LoopHost;
 use datalib_dag::supervisor::record::{InvocationEnd, InvocationRow, LoopState};
 use datalib_dag::supervisor::reload::ConfigFile;
 use datalib_dag::supervisor::store::{JobKind, JobRow, RequestOutcome, RequestRow, Store};
+use datalib_dag::supervisor::tick::RetryPolicy;
 use datalib_dag::{Event, EventSink, Runner};
 use tokio::sync::{mpsc, watch};
 
@@ -830,16 +830,18 @@ fn ids(steps: &[Step]) -> Vec<&str> {
 fn describe(e: &Event) -> String {
     match e {
         Event::StepStart { step, attempt, .. } => format!("start {step} attempt {attempt}"),
-        Event::PassEnd { step, status, .. } => format!("pass-end {step} {status:?}"),
-        Event::StepFinish {
+        Event::InvocationEnd {
             step,
             status,
             error,
             ..
         } => format!(
-            "finish {step} {status:?} {}",
+            "invocation-end {step} {status:?} {}",
             error.as_deref().unwrap_or("")
         ),
+        Event::RequestEnd {
+            request, outcome, ..
+        } => format!("request-end {request} {outcome:?}"),
         Event::Checkpoint { step, version, .. } => format!("checkpoint {step} {version}"),
         Event::Metric {
             step,
