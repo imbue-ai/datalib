@@ -15,7 +15,12 @@ macro_rules! names {
 names! {
     /// The step's id, and the one tree under the data root it writes.
     DATALIB_DAG_STEP,
-    /// The run this invocation belongs to.
+    /// This invocation: the id its rows in `system/runs/runs.sqlite`
+    /// carry. Stamp it into anything you write that should be joinable
+    /// back to the invocation's log.
+    DATALIB_DAG_INVOCATION_ID,
+    /// The old name of [`DATALIB_DAG_INVOCATION_ID`], set to the same id
+    /// for a step that still reads it.
     DATALIB_DAG_RUN_ID,
     /// Which attempt this is, from `1`.
     DATALIB_DAG_ATTEMPT,
@@ -31,6 +36,8 @@ names! {
     DATALIB_DAG_FAILED_INPUTS,
     /// A JSON object: input → the version the step was started against.
     DATALIB_READS,
-    /// The run's timestamp (RFC 3339), for every time the step records.
+    /// When the oldest open request this invocation serves was opened,
+    /// or the job that started it (RFC 3339), so every output stamped for
+    /// one sync agrees. Prefer it over the step's own clock.
     DATALIB_DAG_NOW,
 }

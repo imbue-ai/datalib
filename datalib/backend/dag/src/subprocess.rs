@@ -1986,7 +1986,7 @@ mod tests {
                     "-c".into(),
                     r#"
                         mkdir -p env/out
-                        echo "$DATALIB_DAG_NOW/$OVERRIDE_ME" > env/out/probe.txt
+                        echo "$RUN_WIDE/$OVERRIDE_ME" > env/out/probe.txt
                     "#
                     .into(),
                 ],
@@ -1997,10 +1997,7 @@ mod tests {
         let g = Graph::build(vec![spec]).unwrap();
         let r = Runner::new(root.path()).child_env(
             [
-                (
-                    datalib_step_protocol::env::DATALIB_DAG_NOW.to_string(),
-                    "2026-07-21T00:00:00Z".to_string(),
-                ),
+                ("RUN_WIDE".to_string(), "2026-07-21T00:00:00Z".to_string()),
                 ("OVERRIDE_ME".to_string(), "run".to_string()),
             ]
             .into(),
@@ -2142,13 +2139,10 @@ mod tests {
     /// A loop host that records nothing outside the loop's own store.
     struct QuietHost;
     impl crate::supervisor::loop_host::LoopHost for QuietHost {
-        fn open(
-            &self,
-            _start: datalib_runs::RunStart,
-        ) -> std::result::Result<BTreeMap<String, String>, String> {
+        fn step_env(&self) -> std::result::Result<BTreeMap<String, String>, String> {
             Ok(BTreeMap::new())
         }
-        fn close(&self, _run_id: &str) {}
+        fn busy(&self, _busy: bool) {}
     }
 
     /// A host's loop on `g`, running until `stop` is sent.
