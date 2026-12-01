@@ -44,11 +44,14 @@
 // relative reference included, is dropped. A file's key is named whether
 // or not the file is held; one the caller's `held` says is not is drawn
 // as its name, not downloaded, for the document view to offer to fetch
-// (`fetchFile.ts`).
+// (`fetchFile.ts`). A third party's file named by its key (`isThirdParty`)
+// is the exception: it is a remote reference held back until it is held,
+// shown by the URL its key names, as the remote references below are.
 import DOMPurify from "dompurify";
-import { blobAddress, keyAt } from "./blob_address";
+import { blobAddress, isThirdParty, keyAt } from "./blob_address";
 import {
   blockAttribute,
+  WAITING_CLASS,
   hostOf,
   isRemoteUrl,
   kindOf,
@@ -92,6 +95,7 @@ let accept: (url: string) => boolean = () => false;
 let context: RemoteContext = NO_CONTEXT;
 let found: RemoteRef[] = [];
 let foundKeys: string[] = [];
+let held: ((address: string) => boolean) | null = null;
 let chipMark: string | null = null;
 
 const CHIP_MARK = "data-chip-mark";
@@ -230,8 +234,26 @@ function toProxy(url: string): string {
   return proxied(url, context);
 }
 
-function record(url: string, node: Node, attr: string, loaded: boolean): void {
-  found.push({ url, host: hostOf(url), kind: kindOf(node.nodeName, attr), loaded });
+function record(url: string, node: Node, attr: string, loaded: boolean, key?: string): void {
+  found.push({ url, host: hostOf(url), kind: kindOf(node.nodeName, attr), loaded, key });
+}
+
+/** The keys `value` names: itself, or each candidate of a srcset. */
+function keysIn(attr: string, value: string): string[] {
+  if (attr !== "srcset") return keyAt(value) ? [value] : [];
+  return rewriteSrcset(
+    value,
+    (u) => u,
+    (u) => keyAt(u) !== null,
+  ).remote;
+}
+
+/** The attribute as its sender wrote it: each third party's key as the
+ *  URL it names. */
+function asSent(attr: string, value: string): string {
+  const url = (address: string) => keyAt(address)?.ref ?? address;
+  if (attr !== "srcset") return url(value);
+  return rewriteSrcset(value, url, (u) => keyAt(u) !== null).srcset;
 }
 
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
@@ -253,8 +275,18 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     if (raw === null) continue;
     const value = ownPass(el, attr, raw);
     if (value === null) continue;
-    if (keyAt(value)) foundKeys.push(value);
-    if (attr === "srcset") {
+    const keys = keysIn(attr, value);
+    foundKeys.push(...keys);
+    const remoteKeys = keys.filter((k) => isThirdParty(keyAt(k)!));
+    if (remoteKeys.length > 0) {
+      // All or nothing, as below.
+      const all = remoteKeys.every((k) => held?.(k) ?? false);
+      for (const k of remoteKeys) record(keyAt(k)!.ref, node, attr, all, k);
+      if (all) continue;
+      if (remoteKeys.some((k) => accept(keyAt(k)!.ref))) el.classList.add(WAITING_CLASS);
+      el.setAttribute(attr, asSent(attr, value));
+      blockAttribute(el, attr, null);
+    } else if (attr === "srcset") {
       // All or nothing: a srcset half held would still name a host.
       const { remote } = rewriteSrcset(value, (u) => u);
       if (remote.length === 0) continue;
@@ -320,6 +352,7 @@ function ownPass(el: Element, attr: string, value: string): string | null {
 
 export function sanitizeRenderedHtml(html: string, options: SanitizeOptions = {}): Sanitized {
   accept = options.accept ?? (() => false);
+  held = options.held ?? null;
   context = options.context ?? NO_CONTEXT;
   chipMark = options.chipMark ?? null;
   found = [];
@@ -346,8 +379,9 @@ export function sanitizeRenderedHtml(html: string, options: SanitizeOptions = {}
   found = [];
   foundKeys = [];
   chipMark = null;
-  const held = options.held;
-  const unheld = held ? keys.filter((k) => !held(k)) : [];
+  const isHeld = held;
+  held = null;
+  const unheld = isHeld ? keys.filter((k) => !isHeld(k)) : [];
   return { html: unheld.length ? drawnUnheld(clean, new Set(unheld)) : clean, remote, keys };
 }
 

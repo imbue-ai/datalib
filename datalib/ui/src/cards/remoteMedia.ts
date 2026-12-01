@@ -10,7 +10,14 @@
 // serves from there, so the app's CSP can forbid the page from
 // reaching a remote host at all. Which rows cover what is decided on
 // the server only (`http/src/remote_media.rs`); nothing here reads
-// the rows. The rules are pure so they are unit-testable; only
+// the rows.
+//
+// A body that names a remote image by its key instead (an email's, on
+// `…/ref/email_remote_media/<url>`) never goes through the proxy: the
+// image loads from the source's own blob store once its download has
+// fetched it, which an allow row lets it do. Until then it is held back
+// here like any other remote reference, shown by the URL its key names,
+// and one an allow row covers is marked as waiting for that download. The rules are pure so they are unit-testable; only
 // `decorateRemoteMedia` touches a DOM, and `rewriteStyleUrls` borrows
 // the browser's CSS parser.
 import { remoteMediaUrl, type RemoteContext } from "@/api";
@@ -23,8 +30,10 @@ export type RemoteRef = {
   url: string;
   host: string;
   kind: RemoteKind;
-  /** Whether it was let through (proxied) rather than held. */
+  /** Whether it loads: let through the proxy, or its key held. */
   loaded: boolean;
+  /** The key address the body names it by, if it names one. */
+  key?: string;
 };
 
 /** A URL on a host other than this page: `http:`, `https:`, or
@@ -144,6 +153,9 @@ export function kindOf(nodeName: string, attr: string): RemoteKind {
 
 const BLOCKED_PREFIX = "data-remote-";
 export const BLOCKED_CLASS = "remote-blocked";
+/** On a held-back element a person has let load, whose key the source's
+ *  download has not fetched yet. */
+export const WAITING_CLASS = "remote-waiting";
 export const CHIP_CLASS = "remote-media";
 
 /** Take a remote reference off the element, keeping it for the
@@ -201,8 +213,12 @@ export function decorateRemoteMedia(root: ParentNode): void {
     chip.className = CHIP_CLASS;
     const pixel = isTrackingPixel(el);
     if (pixel) chip.classList.add(`${CHIP_CLASS}--pixel`);
+    const waiting = el.classList.contains(WAITING_CLASS);
+    if (waiting) chip.classList.add(`${CHIP_CLASS}--waiting`);
     chip.dataset.remoteUrl = url;
-    chip.title = `${absoluteRemote(url)}\nClick to load it from ${hostOf(url) || "its host"}.`;
+    chip.title = waiting
+      ? `${absoluteRemote(url)}\nLet load: it shows once this source's next download has fetched it.`
+      : `${absoluteRemote(url)}\nClick to load it from ${hostOf(url) || "its host"}.`;
     const icon = doc.createElement("span");
     icon.className = `${CHIP_CLASS}-icon`;
     icon.setAttribute("aria-hidden", "true");
