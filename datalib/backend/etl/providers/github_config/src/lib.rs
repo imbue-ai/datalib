@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `github` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name `GithubConfig`
+//! (serde + anyhow), so `datalib-step` can name `GithubConfig`
 //! without linking the provider.
 
 use datalib_source_common::{not_negative, LatchkeySettings, SourceCommon};
@@ -24,8 +24,8 @@ pub const EXAMPLES: &[datalib_source_common::ConfigExample] = &[
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GithubConfig {
-    /// Shared per-source envelope (paths + cross-source tunables), resolved by
-    /// the orchestrator's `normalize()`.
+    /// Settings every download takes: the attachment size limit, when
+    /// to give up, the JSONL tape, and whether to download at all.
     #[serde(default)]
     pub common: SourceCommon,
     /// Which latchkey identity this source mirrors. Composed only by the

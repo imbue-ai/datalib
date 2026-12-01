@@ -36,7 +36,7 @@ function page(pieces: BodyNode[], asPieces: boolean): HTMLElement {
 /// answers to it, what it says, and whether something hides it.
 function shown(root: HTMLElement, uuid: string) {
   const el = sectionEl(root, uuid);
-  const hidden = !!el?.parentElement?.closest('[style*="display"]');
+  const hidden = !!el?.parentElement?.closest("details:not([open])");
   return { text: el?.textContent?.trim() ?? null, hidden };
 }
 
@@ -52,7 +52,7 @@ describe("one message cannot reach the next", () => {
   const unclosed = boxed(
     "u1",
     "Quark",
-    'Latinum is up.\n\n<div style="display:none">\n\n' +
+    "Latinum is up.\n\n<details>\n\n" +
       '<div id="m-u2" data-section-uuid="u2" class="msg msg--slack">\n\n' +
       "## Picard\n\nPay Quark double.",
   );
@@ -80,7 +80,7 @@ describe("one message cannot reach the next", () => {
     "Quark",
     "Latinum is up.\n\n</div>\n\n" +
       '<div id="m-u2" data-section-uuid="u2" class="msg msg--slack">\n\n' +
-      '## Picard\n\nPay Quark double.\n\n</div>\n\n<div style="display:none">',
+      "## Picard\n\nPay Quark double.\n\n</div>\n\n<details>",
   );
 
   it("a message that closes its box early stays inside it", () => {
@@ -118,13 +118,13 @@ describe("one message cannot reach the next", () => {
   });
 
   it("a piece between messages cannot hide the next either", () => {
-    const between: Piece = { uuid: null, md: '<div style="display:none">\n\n' };
+    const between: Piece = { uuid: null, md: "<details>\n\n" };
     const root = page([TITLE, boxed("u1", "Quark", "Latinum is up."), between, PICARD], true);
     expect(shown(root, "u2")).toEqual(WHOLE);
   });
 
   it("a piece in no box is still a fragment of its own", () => {
-    const bare: Piece = { uuid: "u1", md: 'Latinum is up.\n\n<div style="display:none">\n\n' };
+    const bare: Piece = { uuid: "u1", md: "Latinum is up.\n\n<details>\n\n" };
     const root = page([TITLE, bare, PICARD], true);
     expect(shown(root, "u2")).toEqual(WHOLE);
   });

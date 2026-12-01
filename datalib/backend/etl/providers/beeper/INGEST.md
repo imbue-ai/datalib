@@ -67,7 +67,10 @@ finds nothing new commits nothing.
    `bridge_id`. Cloud bridges have no local file.
 3. **`media/`**: every cached file the store does not hold yet goes into
    the blob CAS, people's avatars among them, with a `beeper_media_files` row naming it by its path
-   under `media/`. The app names a file by its media id and never
+   under `media/`. That row is an edge of the blob store's (rung 2 of
+   the ladder gave it the shape, keeping every row), so a document
+   links an attachment by its key, the path, whether or not the file is
+   held. The app names a file by its media id and never
    rewrites it, so a file already held is not read again. With
    `media = false` this pass is skipped and attachments render without
    bytes.

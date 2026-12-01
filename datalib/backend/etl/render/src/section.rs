@@ -439,8 +439,8 @@ pub fn join(sections: &[Section]) -> String {
 }
 
 /// blake3 of the `.md` a list of sections spells, as hex:
-/// `markdowns.content_hash`.
-pub fn content_hash(sections: &[Section]) -> String {
+/// `documents.text_hash_blake3`.
+pub fn text_hash_blake3(sections: &[Section]) -> String {
     let mut hasher = blake3::Hasher::new();
     for s in sections {
         hasher.update(s.md.as_bytes());

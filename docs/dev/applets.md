@@ -178,7 +178,7 @@ directory per **namespace**:
 ```
 system/frontend/
   user/                    components a person or an agent wrote
-    9f2a1c….js             a component, named by the sha256 of its bytes
+    9f2a1c….js             a component, named by the blake3 of its bytes
     tetris.json            metadata: what `comp.user.tetris` is
   slack_work/              written by the slack_work applet
     7ae808….js
@@ -189,7 +189,7 @@ Two kinds of file, and that is all:
 
 | File | Meaning |
 | --- | --- |
-| `<sha256>.js` | An ES module whose default export is the component factory. The server re-hashes it and skips the file if the name does not match its contents. |
+| `<blake3>.js` | An ES module whose default export is the component factory, named by the lowercase hex blake3 of its bytes. The server re-hashes it and skips the file if the name does not match its contents. Builds before blake3 named it by its sha256; `datalib-http` renames such a file at boot and rewrites each `<name>.json` that names it (`frontend::rekey_by_blake3`). |
 | `<name>.json` | Either `{title, description, component_hash, component_args, icon?, dev_tool?, serves?}` or `{renamed_to}`. |
 
 Each component document does two things: it defines

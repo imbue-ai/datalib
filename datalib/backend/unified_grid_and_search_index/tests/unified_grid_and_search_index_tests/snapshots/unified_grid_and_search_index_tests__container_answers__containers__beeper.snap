@@ -1,0 +1,25 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/container_answers.rs
+expression: out
+---
+# nodes, and the grid row each has
+owner_uuid="00000000-0000-8594-aca2-4aa5aabd1723" uuid="00000000-0000-8594-aca2-4aa5aabd1723" source_id="beeper" kind="Signal Chat" name="Dr. Beverly Crusher" sort_key="2024-04-10T19:00:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="room" upstream_id="!tng-crusher:ba_TNG.local-signal.localhost" row_markdown_uuid="00000000-0000-8594-aca2-4aa5aabd1723" row_is_document=1 row_kind="Signal Chat" row_provider="beeper" row_source_label="Beeper:Signal" row_name="Dr. Beverly Crusher"
+owner_uuid="00000000-0000-86c6-9b0f-a87d76d8912c" uuid="00000000-0000-86c6-9b0f-a87d76d8912c" source_id="beeper" kind="Google Chat Chat" name="William T. Riker" sort_key="2024-03-20T13:58:20.000000Z" read_together=1 is_place=1 upstream_entity_kind="room" upstream_id="!tng-gchat-riker:beeper.local" row_markdown_uuid="00000000-0000-86c6-9b0f-a87d76d8912c" row_is_document=1 row_kind="Google Chat Chat" row_provider="beeper" row_source_label="Beeper:Google Chat" row_name="William T. Riker"
+owner_uuid="00000000-0000-8b2d-bd38-e68431f325dd" uuid="00000000-0000-8b2d-bd38-e68431f325dd" source_id="beeper" kind="Signal Chat" name="Bridge crew" sort_key="2364-04-11T00:00:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="room" upstream_id="!tng-bridge-crew:ba_TNG.local-signal.localhost" row_markdown_uuid="00000000-0000-8b2d-bd38-e68431f325dd" row_is_document=1 row_kind="Signal Chat" row_provider="beeper" row_source_label="Beeper:Signal" row_name="Bridge crew"
+owner_uuid="00000000-0000-8c53-b909-d898f9ac9d58" uuid="00000000-0000-8c53-b909-d898f9ac9d58" source_id="beeper" kind="Signal Chat" name="Mr. Data" sort_key="2024-03-15T09:00:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="room" upstream_id="!tng-data:ba_TNG.local-signal.localhost" row_markdown_uuid="00000000-0000-8c53-b909-d898f9ac9d58" row_is_document=1 row_kind="Signal Chat" row_provider="beeper" row_source_label="Beeper:Signal" row_name="Mr. Data"
+owner_uuid="00000000-0000-8db2-bb39-6c4732048194" uuid="00000000-0000-8db2-bb39-6c4732048194" source_id="beeper" kind="Slack Chat" name="#bridge" sort_key="2024-03-21T17:00:00.000000Z" read_together=1 is_place=1 upstream_entity_kind="room" upstream_id="!tng-slack-bridge:beeper.com" row_markdown_uuid="00000000-0000-8db2-bb39-6c4732048194" row_is_document=1 row_kind="Slack Chat" row_provider="beeper" row_source_label="Beeper:Slack" row_name="#bridge"
+
+# The Library tree's places, level by level
+source:beeper
+  00000000-0000-8c53-b909-d898f9ac9d58 Some("Mr. Data") Signal Chat sort_key="2024-03-15T09:00:00.000000Z" markdown_uuid=Some("00000000-0000-8c53-b909-d898f9ac9d58") places_below=false
+  00000000-0000-86c6-9b0f-a87d76d8912c Some("William T. Riker") Google Chat Chat sort_key="2024-03-20T13:58:20.000000Z" markdown_uuid=Some("00000000-0000-86c6-9b0f-a87d76d8912c") places_below=false
+  00000000-0000-8db2-bb39-6c4732048194 Some("#bridge") Slack Chat sort_key="2024-03-21T17:00:00.000000Z" markdown_uuid=Some("00000000-0000-8db2-bb39-6c4732048194") places_below=false
+  00000000-0000-8594-aca2-4aa5aabd1723 Some("Dr. Beverly Crusher") Signal Chat sort_key="2024-04-10T19:00:00.000000Z" markdown_uuid=Some("00000000-0000-8594-aca2-4aa5aabd1723") places_below=false
+  00000000-0000-8b2d-bd38-e68431f325dd Some("Bridge crew") Signal Chat sort_key="2364-04-11T00:00:00.000000Z" markdown_uuid=Some("00000000-0000-8b2d-bd38-e68431f325dd") places_below=false
+
+# at:<place>
+at:00000000-0000-8594-aca2-4aa5aabd1723 -> 00000000-0000-8594-aca2-4aa5aabd1723 018ec961-9780-8f10-8e88-1c035a0571ac 018ec962-81e0-8a3d-8973-dda498fe68e0
+at:00000000-0000-86c6-9b0f-a87d76d8912c -> 00000000-0000-86c6-9b0f-a87d76d8912c 018e5c27-dc60-85c1-8a9e-49fdc74294c2 018e5c28-0370-8149-bab6-ef333bf34f3f 018e5c29-6300-80ae-98a8-e082c6f248ef 018e5c2d-f6e0-85c4-8154-5d888db98bf7 018e5c32-8ac0-8697-8620-6e080b42992e
+at:00000000-0000-8b2d-bd38-e68431f325dd -> 00000000-0000-8b2d-bd38-e68431f325dd 0b50e80c-2800-8174-8afa-57c01863c808 0b50e80d-1260-8c48-bb33-153f2b2d1863 0b50e815-4fc0-8853-86ba-17d7b35737db
+at:00000000-0000-8c53-b909-d898f9ac9d58 -> 00000000-0000-8c53-b909-d898f9ac9d58 018e4156-ee80-858a-b95b-fb88e2500f50 018e415b-8260-8b83-b444-b46320d4d948 018e4160-1640-8e42-9ba2-3d0926e6ec1a 018e4164-aa20-8e01-b6fe-7b416d774266 018e9e92-bac0-8575-a654-7ea75f4efd30 018e9e97-4ea0-8a9f-9fbe-483c8a294f33 018ea11c-c100-89e8-953f-22306f533a8b
+at:00000000-0000-8db2-bb39-6c4732048194 -> 00000000-0000-8db2-bb39-6c4732048194 018e61f4-8a80-824d-8c8d-16ea42498a93 018e61f5-74e0-831b-923a-ef97d75bb84e

@@ -265,6 +265,14 @@ TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT = (
     "|chat_attachments:TNG-BRIDGE/T2/T2#risa-shore-leave.png"
     "|||not_found|<name>.png is not in the export"
 )
+# A Chat attachment named with no extension, which Google wrote as two
+# numbered files; which one it is is not guessed.
+TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS = (
+    "569cfdf2-0885-5d77-8f7d-472e258ece28"
+    "|warning|fetch|entity"
+    "|chat_attachments:TNG-BRIDGE/T3/T3#File-tricorder-scan"
+    "|||not_found|<name> could be any of 2 files in the export"
+)
 # Every kind of file no feed reads is a row, named by the shape of its
 # path: a warning where nothing reads it, a note where it is left out on
 # purpose.
@@ -395,6 +403,7 @@ EXPECTED_PROBLEMS = {
             TAKEOUT_POST_NOT_A_VIDEO,
             TAKEOUT_SAVED_PLACE_WITHOUT_KEY,
             TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT,
+            TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS,
             *TAKEOUT_UNREAD_FILES,
             *TAKEOUT_CHAT_SPACE_NOTES,
             *TAKEOUT_NO_LOCATION_NOTES,
@@ -466,11 +475,6 @@ EXPECTED_PROVIDERS = frozenset(
         # File-backed: two `.ics` calendars.
         "calendar",
         "contacts",
-        # Not a source: the per-source storage report every render wave
-        # emits (what the mirror weighs, and the row counts inside it).
-        # It is the only provider here that appears for *every* source
-        # rather than for one — see docs/dev/grid_rows.md.
-        "datalib",
         "github",
         "gitlab",
         "google_takeout",
@@ -505,12 +509,6 @@ EXPECTED_PROVIDERS = frozenset(
         "discord",
     }
 )
-
-# Providers whose rows MUST round-trip: every source in the fixture that
-# renders. A provider absent from it is skipped by the round-trip check
-# below, so the row-count assertion beside it keeps a typo from being a
-# silent pass.
-PORTED_PROVIDERS = frozenset(EXPECTED_PROVIDERS - {"datalib"})
 
 
 def _sql_in(names) -> str:
@@ -681,7 +679,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """The index contents that a re-run must leave unchanged."""
         return {
             "grid_rows": self._count(self._index_db, "grid_rows"),
-            "markdowns": self._count(self._index_db, "markdowns"),
+            "documents": self._count(self._index_db, "documents"),
         }
 
     def _index_ids(self) -> dict[str, list[str]]:
@@ -711,40 +709,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "grid_rows": sorted(
                 self._query(self._index_db, "SELECT uuid FROM grid_rows;")
             ),
-            "markdowns": sorted(
-                self._query(self._index_db, "SELECT markdown_uuid FROM markdowns;")
+            "documents": sorted(
+                self._query(self._index_db, "SELECT markdown_uuid FROM documents;")
             ),
         }
 
     def _providers(self) -> frozenset[str]:
         return frozenset(
             self._query(self._index_db, "SELECT DISTINCT provider FROM grid_rows;")
-        )
-
-    def _sources_missing_a_storage_report(self) -> list[str]:
-        """Sources that rendered documents but carry no storage rows.
-
-        Every source's render wave ends by measuring its raw store, so
-        every source in `markdowns` should also own the document of some
-        `provider='datalib'` row.
-
-        The failure this catches is silent and partial. A full walk ends
-        in a sweep that deletes anything the run did not produce —
-        which is every storage report, since a provider's processors
-        know nothing about them. `render.rs` exempts the report by id,
-        and if that exemption breaks, only those eight sources lose
-        theirs. `EXPECTED_PROVIDERS` would not notice: the other eight
-        keep `datalib` in the set. Nothing else would either, until
-        someone spotted a source missing from the grid.
-        """
-        return self._query(
-            self._index_db,
-            "SELECT DISTINCT m.source_id FROM markdowns m "
-            "WHERE m.source_id NOT IN ("
-            "  SELECT d.source_id FROM grid_rows g "
-            "  JOIN markdowns d ON d.markdown_uuid = g.markdown_uuid "
-            "  WHERE g.provider = 'datalib'"
-            f") AND m.source_id NOT IN ({_sql_in(DIFF_GROUPS)}) ORDER BY m.source_id;",
         )
 
     def _diff_shape(self, group: str) -> dict[str, tuple[str, str]]:
@@ -760,7 +732,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         rows = self._query(
             self._index_db,
             "SELECT g.contact || '|' || g.diff_status || '|' || coalesce(g.diff_changed_columns, '') "
-            "FROM grid_rows g JOIN markdowns m ON g.markdown_uuid = m.markdown_uuid "
+            "FROM grid_rows g JOIN documents m ON g.markdown_uuid = m.markdown_uuid "
             f"WHERE m.source_id = '{group}' ORDER BY g.contact;",
         )
         out: dict[str, tuple[str, str]] = {}
@@ -774,7 +746,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         rows = self._query(
             self._index_db,
             "SELECT g.diff_status || '|' || COUNT(*) FROM grid_rows g "
-            "JOIN markdowns m ON g.markdown_uuid = m.markdown_uuid "
+            "JOIN documents m ON g.markdown_uuid = m.markdown_uuid "
             f"WHERE m.source_id = '{group}' GROUP BY g.diff_status ORDER BY g.diff_status;",
         )
         return {status: int(n) for status, n in (r.split("|") for r in rows)}
@@ -785,7 +757,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         rows = self._query(
             self._index_db,
             "SELECT g.kind || '|' || g.diff_status || '|' || coalesce(g.diff_changed_columns, '') "
-            "FROM grid_rows g JOIN markdowns m ON g.markdown_uuid = m.markdown_uuid "
+            "FROM grid_rows g JOIN documents m ON g.markdown_uuid = m.markdown_uuid "
             f"WHERE m.source_id = '{group}' AND g.preview LIKE '%{needle}%' ORDER BY g.kind;",
         )
         return [tuple(r.split("|", 2)) for r in rows]  # type: ignore[misc]
@@ -819,7 +791,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """A group's one document whose rows' preview carries `needle`."""
         uuid = self._scalar(
             self._index_db,
-            "SELECT DISTINCT m.markdown_uuid FROM grid_rows g JOIN markdowns m "
+            "SELECT DISTINCT m.markdown_uuid FROM grid_rows g JOIN documents m "
             "ON g.markdown_uuid = m.markdown_uuid "
             f"WHERE m.source_id = '{group}' AND g.preview LIKE '%{needle}%';",
         )
@@ -829,7 +801,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """A contacts group's page for `contact`."""
         uuid = self._scalar(
             self._index_db,
-            "SELECT DISTINCT m.markdown_uuid FROM grid_rows g JOIN markdowns m "
+            "SELECT DISTINCT m.markdown_uuid FROM grid_rows g JOIN documents m "
             "ON g.markdown_uuid = m.markdown_uuid "
             f"WHERE m.source_id = '{group}' AND g.contact = '{contact}';",
         )
@@ -859,18 +831,16 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """Rows filed under a source other than their document's.
 
         `source:` compares `grid_rows.source_id`, which the writer fills
-        from the group whose render store holds the document, and files a
-        storage row under `datalib` whatever source it measures. A row
-        filed anywhere else is in the grid, but the source it came from
+        from the group whose render store holds the document. A row filed
+        anywhere else is in the grid, but the source it came from
         does not find it.
         """
         return self._query(
             self._index_db,
             "SELECT DISTINCT g.provider, g.source_id, m.source_id "
-            "FROM grid_rows g JOIN markdowns m "
+            "FROM grid_rows g JOIN documents m "
             "  ON m.markdown_uuid = g.markdown_uuid "
-            "WHERE g.source_id IS NOT "
-            "  CASE WHEN g.provider = 'datalib' THEN 'datalib' ELSE m.source_id END;",
+            "WHERE g.source_id IS NOT m.source_id;",
         )
 
     def _duplicate_uuids(self) -> list[str]:
@@ -919,7 +889,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         `apply_markdown` DELETEs `grid_rows` by `markdown_uuid` before
         inserting, so when two configured sources mint the same id the
         sidecar applied second erases the first one's rows and rewrites
-        the `markdowns` row with its own `md_path` and `source_id`.
+        the `documents` row with its own `source_id`.
         The run reports success and the row count looks plausible — one
         source has simply vanished from the index.
 
@@ -932,14 +902,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """
         return self._query(
             self._index_db,
-            "SELECT markdown_uuid, COUNT(DISTINCT source_id) FROM markdowns "
+            "SELECT markdown_uuid, COUNT(DISTINCT source_id) FROM documents "
             "GROUP BY markdown_uuid HAVING COUNT(DISTINCT source_id) > 1;",
         )
 
     def _roundtrip_failures(self) -> list[str]:
         """Rows whose backpointer does not regenerate their uuid.
 
-        For every row from a provider in `PORTED_PROVIDERS`, recompute
+        For every row from a provider in `EXPECTED_PROVIDERS`, recompute
         `entity_id(provider, source, upstream_account,
         upstream_entity_kind, upstream_id, stamp)` from the row's own
         columns and compare to the stored `uuid`. A mismatch means the
@@ -964,8 +934,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "SELECT g.provider, g.uuid, IFNULL(g.upstream_entity_kind, ''), "
             "       IFNULL(g.upstream_id, ''), IFNULL(g.upstream_account, ''), "
             "       IFNULL(g.created_at_utc, ''), m.source_id "
-            "FROM grid_rows g JOIN markdowns m ON m.markdown_uuid = g.markdown_uuid "
-            f"WHERE g.provider IN ({_sql_in(PORTED_PROVIDERS)}) "
+            "FROM grid_rows g JOIN documents m ON m.markdown_uuid = g.markdown_uuid "
+            f"WHERE g.provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
             "ORDER BY g.uuid;",
         )
         failures = []
@@ -1018,7 +988,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         for line in self._query(
             self._index_db,
             "SELECT provider, COUNT(*) FROM grid_rows "
-            f"WHERE provider IN ({_sql_in(PORTED_PROVIDERS)}) "
+            f"WHERE provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
             "GROUP BY provider;",
         ):
             name, n = line.rsplit("|", 1)
@@ -1059,7 +1029,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         `linked` is every `/data/<step>/blob/<hash>` address the markdown
         points at, `missing` the subset whose step's blob store does not
         hold that hash, and `placeholders` every attachment that rendered
-        as "(not yet fetched)" instead of a link.
+        as a `file-missing` placeholder instead of a link.
 
         WhatsApp is the source where a broken attachment is invisible
         from the outside: ingest registers the bytes in the CAS whether
@@ -1074,12 +1044,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
         placeholders: list[str] = []
         for md in self._query(
             self._index_db,
-            "SELECT markdown_uuid FROM markdowns WHERE source_id = 'whatsapp' "
+            "SELECT markdown_uuid FROM documents WHERE source_id = 'whatsapp' "
             "ORDER BY markdown_uuid;",
         ):
             body = self._spelled("whatsapp", md)
             placeholders += [
-                line.strip() for line in body.splitlines() if "not yet fetched" in line
+                line.strip()
+                for line in body.splitlines()
+                if 'class="file-missing"' in line
             ]
             for step, digest in re.findall(
                 r"\(/data/([^/)]+/[^/)]+)/blob/([0-9a-f]{64})\)", body
@@ -1299,7 +1271,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             shape1["grid_rows"], 0, "run 1 must load grid rows into the index"
         )
         self.assertGreater(
-            shape1["markdowns"], 0, "run 1 must load markdowns into the index"
+            shape1["documents"], 0, "run 1 must load documents into the index"
         )
         # Every source that renders must be represented. An exact set
         # comparison (not a subset check) is deliberate: it catches a
@@ -1309,11 +1281,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._providers(),
             EXPECTED_PROVIDERS,
             "grid_rows providers after a full run",
-        )
-        self.assertEqual(
-            self._sources_missing_a_storage_report(),
-            [],
-            "every source that rendered must also have measured itself",
         )
         # Who a handle is, as each source that mentions it says: the
         # rows a chip reads. One address, seven sources, one name — Slack's
@@ -1536,7 +1503,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "FROM contact_record_handles h JOIN contact_records c "
                 "ON c.record_id = h.record_id "
                 "JOIN document_contacts d ON d.record_id = c.record_id "
-                "JOIN markdowns m ON m.markdown_uuid = d.markdown_uuid "
+                "JOIN documents m ON m.markdown_uuid = d.markdown_uuid "
                 "WHERE m.source_id = 'whatsapp' AND h.handle = 'tel:+17015550105';",
             ),
             ['tel:+17015550105|["Deanna Troi"]|Starfleet|Counselor'],
@@ -1818,7 +1785,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "Data": ("removed", ""),
                 "Jean-Luc Picard": (
                     "modified",
-                    "content_hash|modified_at|preview|touched_at",
+                    "body_hash_blake3|modified_at|preview|touched_at",
                 ),
                 "Kalita": ("removed", ""),
                 "Ro Laren": ("removed", ""),
@@ -1832,7 +1799,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 "SELECT coalesce(g.contact, '') || '|' || g.channel FROM grid_rows g "
-                "JOIN markdowns m ON g.markdown_uuid = m.markdown_uuid "
+                "JOIN documents m ON g.markdown_uuid = m.markdown_uuid "
                 "WHERE m.source_id = 'tng_contacts' "
                 "AND g.channel IN ('Borg', 'Maquis') ORDER BY g.contact;",
             ),
@@ -1847,7 +1814,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._scalar(
                 self._index_db,
-                "SELECT COUNT(*) FROM grid_rows g JOIN markdowns m "
+                "SELECT COUNT(*) FROM grid_rows g JOIN documents m "
                 "ON g.markdown_uuid = m.markdown_uuid WHERE g.diff_status IS NOT NULL "
                 f"AND m.source_id NOT IN ({_sql_in(DIFF_GROUPS)});",
             ),
@@ -1884,11 +1851,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._diff_rows_by_text(SLACK_DIFF_GROUP, "raising shields"),
             [
-                ("Slack Message", "modified", "byte_size|content_hash|preview"),
+                ("Slack Message", "modified", "body_hash_blake3|byte_size|preview"),
                 (
                     "Slack Thread",
                     "modified",
-                    "byte_size|content_hash|preview|supplied_terms",
+                    "body_hash_blake3|byte_size|preview|supplied_terms",
                 ),
             ],
             "the edited message names its text (and its length), and its thread "
@@ -1902,7 +1869,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     "Slack Thread",
                     "modified",
                     (
-                        "byte_size|content_hash|item_count|modified_at|preview"
+                        "body_hash_blake3|byte_size|item_count|modified_at|preview"
                         "|supplied_terms|touched_at"
                     ),
                 ),
@@ -1948,15 +1915,16 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # and the corrupt file is skipped). The mixed hull survey is one
         # of the four and contributes one page, not two — its image-only
         # second page becomes a note in the markdown rather than a row.
-        # The two folders are engineering/ and archive/, where the copy of
-        # the log is filed; holodeck/ holds nothing rendered, so no folder.
+        # The five folders are each one a PDF is in, at any depth:
+        # engineering/, archive/ and the two below it, where a copy of the
+        # log sits, and holodeck/, whose PDFs never render.
         self.assertEqual(
             self._pdf_shape(),
-            {"Folder": 2, "PDF Document": 4, "PDF Page": 5},
+            {"Folder": 5, "PDF Document": 4, "PDF Page": 5},
             "pdf grid_rows shape",
         )
-        # Cross-provider: every row is filed under its document's source,
-        # or under datalib for a storage row. Asserted over the whole
+        # Cross-provider: every row is filed under its document's source.
+        # Asserted over the whole
         # index so a new source inherits the check.
         self.assertEqual(
             self._misfiled_rows(),
@@ -1969,7 +1937,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             int(
                 self._scalar(
                     self._index_db,
-                    "SELECT COUNT(*) FROM grid_rows g JOIN markdowns m "
+                    "SELECT COUNT(*) FROM grid_rows g JOIN documents m "
                     "  ON m.markdown_uuid = g.markdown_uuid "
                     "WHERE g.provider = 'pdf' AND g.source_id IS NOT NULL;",
                 )
@@ -2104,9 +2072,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # A download names only its raw record; render says which grid row
         # that record belongs to, and the reader links the two. These are
         # the rows a person opens from the problem: the claude
-        # conversation (its uuid minted from the raw key), Riker's
-        # Takeout message (found by its upstream id), and the Discord
-        # message each file is on.
+        # conversation (its uuid minted from the raw key), Riker's and
+        # Data's Takeout messages (found by their upstream ids), and the
+        # Discord message each file is on.
         self.assertEqual(
             self._linked_fetch_problems(),
             {
@@ -2115,6 +2083,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 ),
                 TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT.split("|")[0]: (
                     "0195683a-d140-87f9-bdf6-234da6d6880c"
+                ),
+                TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS.split("|")[0]: (
+                    "01956840-4f80-8afb-8f82-3320564eac1a"
                 ),
                 DISCORD_FILE_GONE.split("|")[0]: (
                     "018f33da-ac00-8cd8-95e0-e67cf1265158"
@@ -2140,7 +2111,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT m.markdown_uuid, COUNT(g.uuid) FROM markdowns m "
+                "SELECT m.markdown_uuid, COUNT(g.uuid) FROM documents m "
                 "  LEFT JOIN grid_rows g "
                 "    ON g.markdown_uuid = m.markdown_uuid AND g.is_document = 1 "
                 "GROUP BY m.markdown_uuid HAVING COUNT(g.uuid) != 1;",
@@ -2152,8 +2123,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._scalar(
                 self._index_db, "SELECT COUNT(*) FROM grid_rows WHERE is_document = 1;"
             ),
-            self._scalar(self._index_db, "SELECT COUNT(*) FROM markdowns;"),
-            "the document rows and the markdowns are the same set",
+            self._scalar(self._index_db, "SELECT COUNT(*) FROM documents;"),
+            "the document rows and the documents rows are the same set",
         )
         # Every renderer hands a document the one way: as sections, the
         # first opening with its front matter, which it hands as facts the
@@ -2162,27 +2133,25 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT provider, COUNT(*) FROM markdowns "
-                "WHERE front IS NULL OR content_hash IS NULL "
-                "GROUP BY provider ORDER BY provider;",
+                "SELECT g.provider, COUNT(*) FROM documents m "
+                "JOIN grid_rows g ON g.markdown_uuid = m.markdown_uuid AND g.is_document = 1 "
+                "WHERE m.front IS NULL OR m.text_hash_blake3 IS NULL "
+                "GROUP BY g.provider ORDER BY g.provider;",
             ),
             [],
             "these providers hand documents without front matter or sections",
         )
-        # A document's stamps are the document row's, on every provider:
-        # created no later than modified, and `markdowns` a copy of them.
+        # A document row was created no later than it was modified, on
+        # every provider.
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT g.provider, g.kind, g.created_at, g.modified_at, m.created_at, m.modified_at "
-                "FROM grid_rows g JOIN markdowns m ON m.markdown_uuid = g.uuid "
-                "WHERE g.is_document = 1 AND ("
-                "  IFNULL(g.created_at, '') != IFNULL(m.created_at, '') "
-                "  OR IFNULL(g.modified_at, '') != IFNULL(m.modified_at, '') "
-                "  OR g.created_at_utc > g.modified_at_utc);",
+                "SELECT g.provider, g.kind, g.created_at, g.modified_at "
+                "FROM grid_rows g "
+                "WHERE g.is_document = 1 AND g.created_at_utc > g.modified_at_utc;",
             ),
             [],
-            "a document row's stamps are what markdowns carries, and ordered",
+            "a document row's stamps are ordered",
         )
         # No two sources may claim one markdown. This is the overlap
         # that used to erase a source's rows without an error.
@@ -2229,7 +2198,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         counts = self._ported_provider_row_counts()
         self.assertEqual(
             frozenset(counts),
-            PORTED_PROVIDERS,
+            EXPECTED_PROVIDERS,
             "every ported provider must contribute rows to check",
         )
         for name, n in counts.items():
@@ -2270,19 +2239,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # Checked before the shape assertion below, which would also
         # fail but only as an opaque row-count mismatch.
         #
-        # Run 2, not run 1, is where a lost storage report shows up. Run
-        # 1 writes the report *after* the retain sweep, so it always
-        # survives its own run; it is the next run that sweeps it and
-        # then declines to write it back, because its fingerprint has
-        # not moved. Asserting this only after run 1 would pass against
-        # the broken behaviour — verified by removing the exemption in
-        # `render.rs` and watching run 1 stay green.
-        self.assertEqual(
-            self._sources_missing_a_storage_report(),
-            [],
-            "a source lost its storage report on a steady-state re-run, "
-            "most likely to the retain sweep in render.rs",
-        )
         self.assertEqual(
             self._index_shape(), shape1, "run 2 must leave the index unchanged"
         )
@@ -2534,11 +2490,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT markdown_uuid FROM markdowns "
+                "SELECT markdown_uuid FROM documents "
                 f"WHERE markdown_uuid IN ({_sql_in(doomed_docs)});",
             ),
             [],
-            "and so must its markdowns rows",
+            "and so must its documents rows",
         )
         for doc in doomed_docs:
             self.assertIsNone(
@@ -2581,7 +2537,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         github_docs_before = set(
             self._query(
                 self._index_db,
-                "SELECT markdown_uuid FROM markdowns WHERE provider = 'github';",
+                "SELECT markdown_uuid FROM documents WHERE source_id = 'github';",
             )
         )
         self.assertGreater(
@@ -2607,7 +2563,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         github_docs_after = set(
             self._query(
                 self._index_db,
-                "SELECT markdown_uuid FROM markdowns WHERE provider = 'github';",
+                "SELECT markdown_uuid FROM documents WHERE source_id = 'github';",
             )
         )
         self.assertEqual(

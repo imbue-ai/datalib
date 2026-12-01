@@ -42,6 +42,11 @@ names! { APPLET_PROTOCOL:
     DATALIB_APPLET_SECRET_FILE,
 }
 
+/// The header the gateway sends an applet's secret in, the value of the
+/// file [`DATALIB_APPLET_SECRET_FILE`] names. Lower-case, as axum and the
+/// applets' hand-rolled parser present header names.
+pub const APPLET_SECRET_HEADER: &str = "x-datalib-applet-secret";
+
 names! { LATCHKEY:
     LATCHKEY_GATEWAY,
     LATCHKEY_ENCRYPTION_KEY,

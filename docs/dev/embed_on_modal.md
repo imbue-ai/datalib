@@ -69,7 +69,7 @@ for Modal".
 NVIDIA GPU would run themselves ([`docker.md`](docker.md) § "The CUDA
 variant"). It holds `datalib-step`, the pinned embedding model, the CUDA
 module and cuBLAS. Each Sandbox runs `datalib-step embed-prompts`
-(`datalib_step/src/embed_prompts.rs`): one `{"hash", "prompt"}` JSON
+(`datalib_step/lib/src/embed_prompts.rs`): one `{"hash", "prompt"}` JSON
 object a line on stdin, one `{"hash", "vector", "cut"}` a line on
 stdout, in order and 64 at a time, through the same `datalib_embedder`
 the local step uses. So the prompts, the hashing and the model are one
@@ -117,12 +117,12 @@ only one that can deploy a Function, is a tool we do not ship. Its
 JavaScript SDK (npm's `modal`) runs on the Node we bundle and can start a
 Sandbox from a registry image, with a GPU, and talk to it; it cannot
 deploy a Function or `map` one. So the step's Modal half is a small
-driver on that Node, `datalib_step/src/modal/embed_on_modal.mjs`,
+driver on that Node, `datalib_step/lib/src/modal/embed_on_modal.mjs`,
 compiled into `datalib-step` and run with `node --eval`. It imports the
 SDK pinned in `third-party/modal/runtime/` and staged into the runtime
 as `modal/<version>/` ([`runtime_fetch.md`](runtime_fetch.md)). The
-step's side is `datalib_step/src/modal.rs` and `embed_on_modal` in
-`datalib_step/src/search_index.rs`.
+step's side is `datalib_step/lib/src/modal.rs` and `embed_on_modal` in
+`datalib_step/lib/src/search_index.rs`.
 
 - **The step reads what is owed from the inference cache**, as it does locally, and
   writes those prompts to the driver's stdin as it reads the documents.
@@ -134,6 +134,11 @@ step's side is `datalib_step/src/modal.rs` and `embed_on_modal` in
   Modal App `datalib-embed`, as many at once as
   `DATALIB_STEP_MODAL_MAX_SANDBOXES` allows. Modal's own limit for the
   account may hold a run to fewer; the rest wait their turn there.
+- **A Sandbox has no network** (`blockNetwork`). Nothing in it needs
+  one: the model is in the image, and the slice arrives and leaves
+  through the SDK's calls to Modal, not through a connection the
+  Sandbox opens. So the code reading a source's text has nowhere to
+  send it.
 - **A slice moves as files, never through the Sandbox's stdin and
   stdout.** The Sandbox idles (`sleep`). The driver writes the slice to
   `/tmp/datalib-embed/in.jsonl` with the SDK's `filesystem` calls, runs
@@ -184,8 +189,10 @@ step's side is `datalib_step/src/modal.rs` and `embed_on_modal` in
   what every child gets, and Modal's own variables (`MODAL_TOKEN_ID`,
   `MODAL_TOKEN_SECRET`, `MODAL_PROFILE`, `MODAL_CONFIG_PATH`,
   `MODAL_ENVIRONMENT`, `MODAL_SERVER_URL`; `datalib_env::Child::Modal`).
-  A sync's runner hands a step none of those unless `DATALIB_CHILD_ENV`
-  names them, so under a sync the sign-in is `~/.modal.toml`.
+  A sync's runner hands a step none of those, so under a sync the
+  sign-in is `~/.modal.toml`. Naming the token's variables in
+  `DATALIB_CHILD_ENV` would get them to the step, and to every other
+  child of the sync too: custom and package steps, applets and latchkey.
 - **`DATALIB_MODAL_IMAGE`, `DATALIB_MODAL_GPU` and
   `DATALIB_MODAL_SANDBOXES`** change the image, the GPU and how many
   Sandboxes run at once, for measuring; the last wins over the

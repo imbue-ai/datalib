@@ -57,7 +57,7 @@ pub const ENV_APPLET_BASE: &str = datalib_env::DATALIB_APPLET_BASE;
 /// 127.0.0.1. The secret itself stays out of the applet's environment:
 /// `datalib_env::secret_file` says why.
 pub const ENV_APPLET_SECRET_FILE: &str = datalib_env::DATALIB_APPLET_SECRET_FILE;
-pub const APPLET_SECRET_HEADER: &str = "X-Datalib-Applet-Secret";
+pub const APPLET_SECRET_HEADER: &str = datalib_env::APPLET_SECRET_HEADER;
 
 fn secret_file(data_root: &Path) -> PathBuf {
     datalib_runtime::layout::system_dir(data_root).join("applet-secret")

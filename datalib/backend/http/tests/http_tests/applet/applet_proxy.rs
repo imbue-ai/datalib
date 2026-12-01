@@ -273,7 +273,7 @@ async fn forwards_the_callers_content_type_verbatim() {
     assert!(req.contains("Content-Type: text/csv\r\n"), "{req:?}");
     assert!(req.contains("Content-Length: 7\r\n"), "{req:?}");
     assert!(
-        req.contains("X-Datalib-Applet-Secret: s3cret\r\n"),
+        req.contains("x-datalib-applet-secret: s3cret\r\n"),
         "{req:?}"
     );
     assert!(req.ends_with("a,b\n1,2"), "{req:?}");

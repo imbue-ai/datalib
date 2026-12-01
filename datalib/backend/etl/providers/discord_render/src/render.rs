@@ -1,7 +1,7 @@
 //! A Discord conversation as the shared chat model: one document per
 //! channel, thread, forum post or direct message.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact, Photo};
@@ -12,15 +12,18 @@ use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, NormalizedReaction, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_paged, Page, PageEnd, PagedChats, TextFormat};
+use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats, TextFormat};
 use datalib_etl_discord::ingest::db::files_of;
-use datalib_etl_discord::ingest::schema_raw::{is_webhook, CHANNELS, GUILDS, ROLES, USERS};
+use datalib_etl_discord::ingest::schema_raw::{
+    is_webhook, DiscordAttachmentRow, CHANNELS, GUILDS, MESSAGES, ROLES, USERS,
+};
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::html::{escape_md_inline, md_quote};
+use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::message::chip_link;
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_handle::Handle;
-use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::problems::{Problem, Reason, Severity};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -32,7 +35,7 @@ use crate::store::{Channel, Conversation, Message, Shared, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 1;
+pub const RENDER_VERSION: u32 = 2;
 
 /// Conversations read at once: a busy channel is a great many messages,
 /// so far fewer than the shared page of render units.
@@ -41,14 +44,16 @@ const CONVERSATIONS_PER_PAGE: usize = 20;
 /// How much of the message a reply answers is quoted above it.
 const REPLY_QUOTE_MAX: usize = 120;
 
+pub const SOURCE_LABEL: &str = "Discord";
+
 pub fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Discord,
-        source_label: "Discord".to_string(),
-        chat_kind: "Discord Chat".to_string(),
-        message_kind: "Discord Message".to_string(),
-        reaction_kind: "Discord Reaction".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
+        chat_kind: crate::kinds::DISCORD_CHAT,
+        message_kind: crate::kinds::DISCORD_MESSAGE,
+        reaction_kind: crate::kinds::DISCORD_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -76,6 +81,7 @@ pub fn render_store(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        &store.blob_step,
         store.conversations,
         progress,
         on_doc_complete,
@@ -154,9 +160,6 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         roles: c.inputs.lookup(ROLES, &shared.roles),
     };
     let channel = channels.get(&c.channel_id);
-    let parent = channel
-        .and_then(|ch| ch.parent_id.as_deref())
-        .and_then(|id| channels.get(id));
     let guild_id = channel.and_then(|ch| ch.guild_id.as_deref());
     let guild_name = guild_id.and_then(|g| guilds.get(g)).cloned();
     let b = Building {
@@ -173,14 +176,10 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
     };
     let display = b.display(&named_after);
     let conversation = ids::conversation(source_id, &c.channel_id);
-    let place = match (channel, parent) {
-        (Some(ch), Some(parent)) if ch.is_thread => Some(parent),
-        _ => channel,
-    };
     NormalizedChat {
         named_after,
         id: conversation.uuid.clone(),
-        containers: containers(source_id, guild_id, guild_name.clone(), place),
+        containers: containers_of(source_id, channels, guilds, &c.channel_id),
         filed_under: Vec::new(),
         chat_uuid: conversation.uuid.clone(),
         display,
@@ -205,29 +204,64 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
 }
 
 /// The server, then the channel: both places a person browses. A thread
-/// is in its channel. A direct message is in neither.
-fn containers(
+/// is in its channel. A direct message is in neither. Each owns itself:
+/// it is emitted once ([`containers`]), and a conversation only says where
+/// it sits.
+fn containers_of(
     source_id: &str,
-    guild_id: Option<&str>,
-    guild_name: Option<String>,
-    channel: Option<&Channel>,
+    channels: Lookup<'_, BTreeMap<String, Channel>>,
+    guilds: Lookup<'_, BTreeMap<String, String>>,
+    channel_id: &str,
 ) -> Vec<DataNodeRow> {
-    let (Some(guild_id), Some(channel)) = (guild_id, channel) else {
+    let channel = channels.get(channel_id);
+    let parent = channel
+        .and_then(|ch| ch.parent_id.as_deref())
+        .and_then(|id| channels.get(id));
+    let place = match (channel, parent) {
+        (Some(ch), Some(parent)) if ch.is_thread => Some(parent),
+        _ => channel,
+    };
+    let guild_id = channel.and_then(|ch| ch.guild_id.as_deref());
+    let (Some(guild_id), Some(channel)) = (guild_id, place) else {
         return Vec::new();
     };
     let server = ids::server(source_id, guild_id);
     let place = ids::channel(source_id, &channel.id);
     let name = channel.name.as_ref().map(|n| format!("#{n}"));
-    vec![
-        DataNodeRow::new("", server.uuid, source_id, "Discord Server")
-            .named(guild_name)
-            .upstream(server.entity_kind, server.natural_key, None)
-            .place(),
-        DataNodeRow::new("", place.uuid, source_id, "Discord Channel")
-            .named(name)
-            .upstream(place.entity_kind, place.natural_key, None)
-            .place(),
-    ]
+    let server = DataNodeRow::new("", server.uuid, source_id, crate::kinds::DISCORD_SERVER)
+        .named(guilds.get(guild_id).cloned())
+        .upstream(server.entity_kind, server.natural_key, None)
+        .place()
+        .owning_itself();
+    let channel = DataNodeRow::new("", place.uuid, source_id, crate::kinds::DISCORD_CHANNEL)
+        .named(name)
+        .upstream(place.entity_kind, place.natural_key, None)
+        .place()
+        .owning_itself()
+        .under(&Lineage::top().below(&server));
+    vec![server, channel]
+}
+
+/// The render unit every server and channel is emitted under. Which
+/// channels hold a message comes from `messages`, so a change to any of
+/// these names it.
+pub const CONTAINERS_RENDER_UNIT: &str = "servers and channels";
+pub const CONTAINERS_READ: &[&str] = &[CHANNELS, GUILDS, MESSAGES];
+
+/// Each server and channel a held conversation is in (`held`, by channel
+/// id), each once. A channel the store holds no message of is left out,
+/// as a server none of whose channels it holds is.
+pub fn containers(source_id: &str, shared: &Shared, held: &[String]) -> Vec<DataNodeRow> {
+    let inputs = Inputs::default();
+    let channels = inputs.lookup(CHANNELS, &shared.channels);
+    let guilds = inputs.lookup(GUILDS, &shared.guilds);
+    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
+    for channel_id in held {
+        for node in containers_of(source_id, channels, guilds, channel_id) {
+            out.insert(node.uuid.clone(), node);
+        }
+    }
+    out.into_values().collect()
 }
 
 impl Building<'_> {
@@ -506,6 +540,7 @@ fn attachment(file: &Value) -> NormalizedAttachment {
         // Discord's link is signed and runs out in a day.
         source_url: None,
         ref_id: text(file, "id").map(String::from),
+        key: text(file, "id").map(FileKey::of::<DiscordAttachmentRow>),
     }
 }
 
@@ -650,6 +685,30 @@ mod tests {
         // Both the channel and its parent are read, so a rename renders it.
         let read: Vec<String> = thread.inputs.iter().map(|i| format!("{i:?}")).collect();
         assert!(read.iter().any(|i| i.contains("\"71\"")), "{read:?}");
+    }
+
+    /// Each server and channel a held conversation is in is emitted
+    /// once, owning itself, and a conversation's containers own themselves,
+    /// so its document carries none of them.
+    #[test]
+    fn each_server_and_channel_is_emitted_once() {
+        let held = ["71", "73", "90"].map(String::from);
+        let nodes = containers("src", &shared(), &held);
+        let server = ids::server("src", "70").uuid;
+        let bridge = ids::channel("src", "71").uuid;
+        let mut want = vec![
+            (server.clone(), None, Some("USS Enterprise".to_string())),
+            (bridge.clone(), Some(server), Some("#bridge".into())),
+        ];
+        want.sort();
+        let got: Vec<_> = nodes
+            .iter()
+            .map(|n| (n.uuid.clone(), n.parent_uuid.clone(), n.name.clone()))
+            .collect();
+        assert_eq!(got, want);
+        assert!(nodes.iter().all(|n| n.owns_itself() && n.is_place));
+        let thread = chat("73", vec![message("2", RIKER, "Breach.")]);
+        assert!(thread.containers.iter().all(|c| c.owns_itself()));
     }
 
     #[test]

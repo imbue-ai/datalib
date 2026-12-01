@@ -350,6 +350,22 @@ checkpoint you report again (which you should, until a consumer has
 run — one arriving while the consumer's process is running is dropped)
 counts once, and one that arrives after your outcome is ignored.
 
+A consumer whose process reads a large seal for a long time should say
+how far it has got, or its queue stands at the seal's size, with no
+ETA, until the process ends. Report, as you go, the rows of each
+producer's output this process has read, labelled with that producer's
+step id, from zero each process:
+
+```json
+{"event":"metric","step":"me","name":"read","labels":{"from":"lightroom/render_markdown"},"value":59000}
+```
+
+The runner takes that many off your `queued{from=lightroom/render_markdown}`
+and counts them as come off, so the ETA has a pace while you run. Count
+in the producer's unit, the one its checkpoints' `rows` count (a
+render's is documents), since a figure is never taken off beyond what
+the queue holds.
+
 Everything above lands in `<data_root>/system/runs/runs.sqlite`, plain
 SQLite: one row per log line, the newest value per metric, every step's
 state, for this run and the ones before it. That is what the Manage
@@ -362,7 +378,12 @@ not fetch, a file it could not read. It is a row of the `problems`
 table, the same table in every store. A reader finds a step's problems
 in the stores directly in its folder (`<data root>/<group>/<function>/`):
 each `.doltlite_db` as its `main` commit has it, and each plain
-`.sqlite` file. A step with no store of its own keeps them in
+`.sqlite` file. While your step runs, the Manage screen does not open
+its `.doltlite_db` files, which change at every seal and would be
+reopened on every refresh: it counts the `problems` metric you last
+reported in this run instead
+(§"stdout: the event protocol"), so a step that keeps its problems in
+one reports that whole-store count each time it seals. A step with no store of its own keeps them in
 `problems.sqlite` there, and either writes that file itself or sends two
 kinds of line and lets the runner write it:
 
@@ -656,8 +677,9 @@ step decides, and says which of these it did in its outcome line:
   so what reads the output is stale.
 * **needs a rerun** — what it wrote is in a shape it cannot reach in
   place: add `"needs_rerun": true` to the outcome. The runner keeps the
-  step due until it next succeeds, and opens one request for every such
-  step once the launch's prepare pass is over.
+  step due until it next succeeds, opens one request for every such
+  step once the launch's prepare pass is over, and keeps the upgrade
+  open until each has run again or been turned off.
 * **refused** — what it wrote is in a shape this program cannot use,
   such as a newer build's: exit non-zero with `"failure":"incompatible"`
   and say why on stderr. The runner turns the step off, as turned off
@@ -686,6 +708,30 @@ were drawn by another version, which its keyword pass reads again.
 `needs_rerun`, which lays it out afresh; `embed` keeps no store to
 bring up to date, and reports nothing.
 Any of them refuses a store a newer build wrote.
+
+`datalib-step`'s `--prepare` also deletes what earlier builds wrote in
+the step's tree and nothing reads any more, so a library upgraded from
+an old build gets the disk back. It deletes exactly these, and nothing
+else:
+
+* in a render step's tree (`<group>/render_markdown/`): the `.md` files
+  in the folders named by two lowercase hex digits (`00` … `ff`), in
+  `unindexed/` and in its two-digit folders; a `blobs/` folder in any of
+  those; `blobs/` and `plots/` at the top; then those folders, where
+  nothing else is left in them. The render store and its lock stay, and
+  so does any other file, a non-`.md` file in a two-digit folder
+  included.
+* in `unified_grid_and_search_index`'s: the retired
+  `unified_grid_and_search_index/qmd_aggregator/` tree; in the index
+  step's tree, `db.doltlite_db` with its two lock files and
+  `search_terms.sqlite` with its `-wal` and `-shm`; and
+  `search_index/index.sqlite` with its `-wal` and `-shm`.
+
+It follows no symlink: a link on the list is deleted as a link, and
+what it points at stays. It logs one `info` line with how many entries
+it deleted and how many bytes of file they held, and a `warn` naming
+each path it could not delete, then carries on. On a library with none
+of these it costs a listing of the tree.
 
 ## Check
 
@@ -787,9 +833,11 @@ reads: it folds the history into one commit and collects. The store's
 version is its tree, which the fold keeps, so nothing runs again. A raw
 store's history is the record of what upstream once held, and a
 time-series store's commits are what its index points at, so those are
-only collected. The grid index is plain SQLite, so neither verb touches
-it. Either verb refuses a store bigger than the disk's free space, since
-gc writes the compacted store before it drops the old one.
+only collected. The grid index is plain SQLite with no history: either
+verb copies it with `VACUUM INTO` and puts the copy in its place, so its
+tables are in order again and the pages its passes freed go back to the
+disk. Either verb refuses a store bigger than the disk's free space,
+since each writes the compacted store before it drops the old one.
 
 ## Signals: graceful cancellation (optional)
 

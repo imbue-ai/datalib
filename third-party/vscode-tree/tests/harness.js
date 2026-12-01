@@ -85,14 +85,26 @@ function freshCard() {
 // whatever `viewState` opens) has loaded.
 const opened = [];
 const menus = [];
+const drops = [];
+
+// Drops are taken only on a folder, and say what came: this tree's rows
+// by id, or what a drag from elsewhere carried as text.
+const folderDrops = {
+  uri: (n) => `tng:${n.id}`,
+  over: (target) => (target?.kind === 'Folder' ? 'copy' : null),
+  drop: (target, nodes, event) =>
+    drops.push({ target: target.id, nodes: nodes?.map((n) => n.id) ?? null, text: event.dataTransfer.getData('text/plain') }),
+};
 
 // `draw` is `{ css, label(node) }`: the page draws each row's label as a
 // `<b class="drawn">` holding `label(node)`, styled by `css`.
-function mountElement(viewState, draw) {
+function mountElement(viewState, draw, dragging) {
   fetched.length = 0;
   opened.length = 0;
   menus.length = 0;
+  drops.length = 0;
   const tree = document.createElement('vs-tree');
+  if (dragging) tree.dragAndDrop = folderDrops;
   tree.addEventListener('open', (e) => opened.push(e.detail.node.id));
   tree.addEventListener('menu', (e) => menus.push({ id: e.detail.node.id, x: e.detail.x, y: e.detail.y }));
   if (draw) {
@@ -146,6 +158,7 @@ window.harness = {
   fetched,
   opened,
   menus,
+  drops,
   pageErrors,
   find: (id) => {
     const walk = (list) => {

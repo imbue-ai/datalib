@@ -384,11 +384,7 @@ pub async fn read(path: &Path) -> Result<Vec<ProblemRow>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    Ok(
-        read_with(path, datalib_sqlite_open::file(path).read_only(true))
-            .await?
-            .rows,
-    )
+    Ok(read_with(path, true).await?.rows)
 }
 
 /// What one store holds that a reader of problems wants: its `problems`,
@@ -405,36 +401,79 @@ struct Held {
     other_shape: bool,
 }
 
-async fn read_with(path: &Path, opts: SqliteConnectOptions) -> Result<Held> {
-    let pool = SqlitePoolOptions::new()
+/// What a store says, in its `_datalib_meta`, about the problems it holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Problems(datalib_store_meta::StoreKind),
+    Nothing,
+    /// In another shape than this build reads: its step writes it in
+    /// this shape when it runs again.
+    OtherShape,
+}
+
+/// A store's file opened read-only to read its problems, counted in
+/// [`times_opened`]: a plain `.sqlite` file as it is, a doltlite store as
+/// its `main` commit has it, what its writer last sealed, read without
+/// waiting on the writer.
+async fn open_store(path: &Path, plain: bool) -> Result<SqlitePool> {
+    let opts = if plain {
+        datalib_sqlite_open::file(path).read_only(true)
+    } else {
+        datalib_sqlite_open::revision(path, "main").read_only(true)
+    };
+    *OPENED
+        .lock()
+        .expect("unpoisoned")
+        .entry(path.to_path_buf())
+        .or_default() += 1;
+    SqlitePoolOptions::new()
         .max_connections(1)
         .idle_timeout(None)
         .max_lifetime(None)
         .connect_with(opts)
         .await
-        .with_context(|| format!("open {}", path.display()))?;
+        .with_context(|| format!("open {}", path.display()))
+}
+
+async fn holds(pool: &SqlitePool, path: &Path) -> Result<Holds> {
+    let Some(meta) = datalib_store_meta::read(pool).await? else {
+        // A step's own file always records its shape, so one that
+        // records none is an older build's; any other such file holds
+        // no problems.
+        return Ok(if path.file_name().is_some_and(|n| n == FILE_NAME) {
+            Holds::OtherShape
+        } else {
+            Holds::Nothing
+        });
+    };
+    let Some(kind) = meta.store_kind.filter(|k| k.holds_problems()) else {
+        return Ok(Holds::Nothing);
+    };
+    if meta.shared_schema_version < datalib_problems::SHAPE_VERSION {
+        return Ok(Holds::OtherShape);
+    }
+    // The render store's own tables have no version of their own to read
+    // here, and this crate sits below the one that knows their shape.
+    if kind == datalib_store_meta::StoreKind::Render
+        && !has_schema_object(pool, "table", "entity_items").await?
+    {
+        return Ok(Holds::OtherShape);
+    }
+    Ok(Holds::Problems(kind))
+}
+
+async fn read_with(path: &Path, plain: bool) -> Result<Held> {
+    let pool = open_store(path, plain).await?;
     let held = async {
         let mut held = Held::default();
-        let Some(meta) = datalib_store_meta::read(&pool).await? else {
-            // A step's own file always records its shape, so one that
-            // records none is an older build's; any other such file holds
-            // no problems.
-            held.other_shape = path.file_name().is_some_and(|n| n == FILE_NAME);
-            return anyhow::Ok(held);
+        let kind = match holds(&pool, path).await? {
+            Holds::Problems(kind) => kind,
+            Holds::Nothing => return anyhow::Ok(held),
+            Holds::OtherShape => {
+                held.other_shape = true;
+                return anyhow::Ok(held);
+            }
         };
-        let Some(kind) = meta.store_kind.filter(|k| k.holds_problems()) else {
-            return anyhow::Ok(held);
-        };
-        if meta.shared_schema_version != datalib_problems::SHAPE_VERSION {
-            held.other_shape = true;
-            return anyhow::Ok(held);
-        }
-        // The render store's own tables have no version of their own to read
-        // here, and this crate sits below the one that knows their shape.
-        if kind == datalib_store_meta::StoreKind::Render && !has_entity_items(&pool).await? {
-            held.other_shape = true;
-            return anyhow::Ok(held);
-        }
         held.rows = sql!(
             "step_problems.list_problems",
             "SELECT * FROM problems ORDER BY scope_key, problem_uuid"
@@ -462,12 +501,14 @@ async fn read_with(path: &Path, opts: SqliteConnectOptions) -> Result<Held> {
     held
 }
 
-async fn has_entity_items(pool: &SqlitePool) -> Result<bool> {
+async fn has_schema_object(pool: &SqlitePool, kind: &str, name: &str) -> Result<bool> {
     let n: i64 = sql!(
-        "step_problems.has_entity_items_table",
-        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'entity_items'"
+        "step_problems.has_schema_object",
+        "SELECT count(*) FROM sqlite_master WHERE type = ? AND name = ?"
     )
     .query_scalar()
+    .bind(kind)
+    .bind(name)
     .fetch_one(pool)
     .await?;
     Ok(n > 0)
@@ -495,6 +536,29 @@ fn seen(file: &Path) -> Seen {
 static READ: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (Seen, Held)>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+/// How many times this process has opened each file to read its problems.
+static OPENED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// How many times this process has opened `file` to read its problems:
+/// what a test of "this refresh did not open that store" asserts on.
+pub fn times_opened(file: &Path) -> usize {
+    OPENED
+        .lock()
+        .expect("unpoisoned")
+        .get(file)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// What the last read of `file` found, without looking at the file.
+fn last_read(file: &Path) -> Option<Held> {
+    READ.lock()
+        .expect("unpoisoned")
+        .get(file)
+        .map(|(_, held)| held.clone())
+}
+
 async fn read_cached(file: &Path, plain: bool) -> Result<Held> {
     let before = seen(file);
     if let Some((was, held)) = READ.lock().expect("unpoisoned").get(file) {
@@ -502,14 +566,7 @@ async fn read_cached(file: &Path, plain: bool) -> Result<Held> {
             return Ok(held.clone());
         }
     }
-    let opts = if plain {
-        datalib_sqlite_open::file(file).read_only(true)
-    } else {
-        // A doltlite store as its `main` commit has it: what its writer
-        // last sealed, read without waiting on the writer.
-        datalib_sqlite_open::revision(file, "main").read_only(true)
-    };
-    let held = read_with(file, opts).await?;
+    let held = read_with(file, plain).await?;
     READ.lock()
         .expect("unpoisoned")
         .insert(file.to_path_buf(), (before, held.clone()));
@@ -525,6 +582,12 @@ pub struct OfStep {
     /// download's problem names to the grid row it belongs to.
     pub items: Vec<(String, String)>,
     pub unread: Vec<String>,
+    /// The step is writing its doltlite stores, so they were not opened
+    /// (`of_steps_but_writing`): the rows they held when last read, empty
+    /// if this process never read them.
+    pub as_last_read: Vec<ProblemRow>,
+    /// Whether any store was left unopened for that reason.
+    pub held_back: bool,
     /// Stores in another shape than this build reads, whose problems are
     /// read once the step runs again and rewrites them. Not a failure: a
     /// step turned off after an upgrade keeps one for good.
@@ -535,26 +598,33 @@ pub struct OfStep {
 /// directly in its folder (a `.doltlite_db` read at `main`, or a plain
 /// `.sqlite` file, its own `problems.sqlite` among them).
 pub async fn of_step(data_root: &Path, step_id: &str) -> OfStep {
+    of_step_with(data_root, step_id, false).await
+}
+
+/// [`of_step`], but while `writing`, a `.doltlite_db` is not opened: it
+/// changes at every seal, so each call would reopen it, and reopening a
+/// large store during a sync has taken seconds. Its rows are then what
+/// the last read found. A plain `.sqlite` file is read either way.
+pub async fn of_step_with(data_root: &Path, step_id: &str, writing: bool) -> OfStep {
     let mut out = OfStep {
         step_id: step_id.to_string(),
         rows: Vec::new(),
         items: Vec::new(),
         unread: Vec::new(),
+        as_last_read: Vec::new(),
+        held_back: false,
         other_shape: Vec::new(),
     };
-    let dir = data_root.join(step_id);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return out;
-    };
-    let mut files: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_file())
-        .collect();
-    files.sort();
-    for file in files {
-        let read = match file.extension().and_then(|e| e.to_str()) {
-            Some(ext @ ("doltlite_db" | "sqlite")) => read_cached(&file, ext == "sqlite").await,
-            _ => continue,
+    for (file, plain) in store_files(data_root, step_id) {
+        let read = if !plain && writing {
+            out.held_back = true;
+            if let Some(held) = last_read(&file) {
+                out.as_last_read.extend(held.rows);
+                out.items.extend(held.items);
+            }
+            continue;
+        } else {
+            read_cached(&file, plain).await
         };
         match read {
             Ok(held) => {
@@ -575,22 +645,21 @@ pub async fn of_step(data_root: &Path, step_id: &str) -> OfStep {
 /// to the grid row its record belongs to ([`link`]). A folder with no
 /// store holding either table gives none.
 pub async fn of_steps(data_root: &Path) -> Vec<OfStep> {
-    let mut steps = Vec::new();
-    for group in sorted_dirs(data_root) {
-        for function in sorted_dirs(&group) {
-            let (Some(g), Some(f)) = (
-                group.file_name().and_then(|n| n.to_str()),
-                function.file_name().and_then(|n| n.to_str()),
-            ) else {
-                continue;
-            };
-            steps.push(format!("{g}/{f}"));
-        }
-    }
+    of_steps_but_writing(data_root, &std::collections::BTreeSet::new()).await
+}
+
+/// [`of_steps`], leaving unopened the doltlite stores of the steps in
+/// `writing`, the ones running now ([`of_step_with`]).
+pub async fn of_steps_but_writing(
+    data_root: &Path,
+    writing: &std::collections::BTreeSet<String>,
+) -> Vec<OfStep> {
+    let steps = step_ids(data_root);
     let mut out = Vec::with_capacity(steps.len());
     for step in steps {
-        let read = of_step(data_root, &step).await;
+        let read = of_step_with(data_root, &step, writing.contains(&step)).await;
         if !read.rows.is_empty()
+            || read.held_back
             || !read.items.is_empty()
             || !read.unread.is_empty()
             || !read.other_shape.is_empty()
@@ -602,6 +671,65 @@ pub async fn of_steps(data_root: &Path) -> Vec<OfStep> {
     out
 }
 
+/// What a reader could not read of one step, for [`say_unread`].
+pub trait Unread {
+    fn step_id(&self) -> &str;
+    /// Why a store could not be read.
+    fn unread(&self) -> &[String];
+    /// Stores in another shape than this build reads.
+    fn other_shape(&self) -> &[PathBuf];
+}
+
+impl<T: Unread> Unread for &T {
+    fn step_id(&self) -> &str {
+        (*self).step_id()
+    }
+    fn unread(&self) -> &[String] {
+        (*self).unread()
+    }
+    fn other_shape(&self) -> &[PathBuf] {
+        (*self).other_shape()
+    }
+}
+
+impl Unread for OfStep {
+    fn step_id(&self) -> &str {
+        &self.step_id
+    }
+    fn unread(&self) -> &[String] {
+        &self.unread
+    }
+    fn other_shape(&self) -> &[PathBuf] {
+        &self.other_shape
+    }
+}
+
+/// What the stores of a step look like now, for a reader that keeps what
+/// it made of them: an unchanged fingerprint, nothing to read again. A
+/// doltlite store of a step that is `writing` is not looked at, since a
+/// reader does not open it; it stands at what the last read of it saw.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Fingerprint(Vec<(PathBuf, Option<Seen>)>);
+
+pub fn fingerprint(data_root: &Path, step_id: &str, writing: bool) -> Fingerprint {
+    Fingerprint(
+        store_files(data_root, step_id)
+            .into_iter()
+            .map(|(file, plain)| {
+                let now = if writing && !plain {
+                    READ.lock()
+                        .expect("unpoisoned")
+                        .get(&file)
+                        .map(|(was, _)| was.clone())
+                } else {
+                    Some(seen(&file))
+                };
+                (file, now)
+            })
+            .collect(),
+    )
+}
+
 /// One thing [`say_unread`] says about a step: why a store could not be
 /// read, or which store is in another shape.
 type Said = (String, String, bool);
@@ -611,7 +739,7 @@ type Said = (String, String, bool);
 /// pass without it. The Manage screen reads them on every refresh, so
 /// saying each every time would fill the log (26,830 lines in two hours
 /// on one library). One reader per process, so one record of what it said.
-pub fn say_unread(steps: &[OfStep]) {
+pub fn say_unread<S: Unread>(steps: &[S]) {
     static SAID: std::sync::Mutex<std::collections::BTreeSet<Said>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
     let now = unread_of(steps);
@@ -631,18 +759,18 @@ pub fn say_unread(steps: &[OfStep]) {
     *said = now;
 }
 
-fn unread_of(steps: &[OfStep]) -> std::collections::BTreeSet<Said> {
+fn unread_of<S: Unread>(steps: &[S]) -> std::collections::BTreeSet<Said> {
     steps
         .iter()
         .flat_map(|s| {
             let why = s
-                .unread
+                .unread()
                 .iter()
-                .map(|w| (s.step_id.clone(), w.clone(), false));
+                .map(|w| (s.step_id().to_string(), w.clone(), false));
             let older = s
-                .other_shape
+                .other_shape()
                 .iter()
-                .map(|p| (s.step_id.clone(), p.display().to_string(), true));
+                .map(|p| (s.step_id().to_string(), p.display().to_string(), true));
             why.chain(older)
         })
         .collect()
@@ -688,6 +816,45 @@ pub fn link(steps: &mut [OfStep]) {
     }
 }
 
+/// Every `<group>/<function>` folder under `data_root`, in order: the
+/// steps whose stores a reader of every step's problems opens.
+pub fn step_ids(data_root: &Path) -> Vec<String> {
+    sorted_dirs(data_root)
+        .iter()
+        .filter_map(|group| group.file_name().and_then(|n| n.to_str()))
+        .flat_map(|group| steps_of_group(data_root, group))
+        .collect()
+}
+
+/// The steps of one group, `<group>/<function>`, in order.
+pub fn steps_of_group(data_root: &Path, group: &str) -> Vec<String> {
+    sorted_dirs(&data_root.join(group))
+        .iter()
+        .filter_map(|f| f.file_name().and_then(|n| n.to_str()))
+        .map(|f| format!("{group}/{f}"))
+        .collect()
+}
+
+/// The stores directly in a step's folder that may hold problems, in
+/// order, each with whether it is a plain `.sqlite` file rather than a
+/// `.doltlite_db`.
+fn store_files(data_root: &Path, step_id: &str) -> Vec<(PathBuf, bool)> {
+    let Ok(entries) = std::fs::read_dir(data_root.join(step_id)) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(PathBuf, bool)> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file())
+        .filter_map(|p| match p.extension().and_then(|e| e.to_str()) {
+            Some("doltlite_db") => Some((p, false)),
+            Some("sqlite") => Some((p, true)),
+            _ => None,
+        })
+        .collect();
+    files.sort();
+    files
+}
+
 fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|entries| {
@@ -700,6 +867,12 @@ fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
     dirs.sort();
     dirs
 }
+
+mod counted;
+mod document;
+pub use counted::{counts_of_steps_but_writing, CountOfStep, Tallied, Tallies};
+pub use document::MAX_ROWS as MAX_DOCUMENT_ROWS;
+pub use document::{of_document, OfDocument};
 
 #[cfg(test)]
 mod tests;

@@ -1,7 +1,7 @@
 //! The render step for the email source: its planner and the
 //! [`RenderProcessor`] it plans.
 
-use crate::render::render::{unmatched_label_rows, OutlinkFormat};
+use crate::render::render::{unmatched_label_rows, OutlinkFormat, SOURCE_LABEL};
 use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
@@ -9,8 +9,9 @@ use datalib_etl_email::ingest;
 use datalib_etl_email_config::EmailOutlink;
 use datalib_etl_email_config::EmailRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
 /// The render step's processor, always planned: it renders whatever is in
@@ -58,7 +59,9 @@ impl SourceRender for EmailRender {
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         use crate::render::parse::open;
-        use crate::render::render::{render_store, PageEnd};
+        use crate::render::render::{
+            containers, render_store, PageEnd, CONTAINERS_READ, CONTAINERS_RENDER_UNIT,
+        };
 
         let db = ingest::db_path_for(raw_path);
         if !db.exists() {
@@ -88,6 +91,16 @@ impl SourceRender for EmailRender {
                 &self.only_render_labels,
                 self.render_version(),
             ),
+        )?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: CONTAINERS_RENDER_UNIT,
+                reads: CONTAINERS_READ,
+                provider: Provider::Email,
+                source_label: SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            || Ok(containers(ctx.name, &store.shared)),
         )?;
         ctx.declare_empty(store.scan.gone.iter().map(String::as_str))?;
         // Each page is declared before the next is read. A stale thread
@@ -134,9 +147,8 @@ mod tests {
     use datalib_etl::doltlite_raw::commit_run;
     use datalib_etl::progress::Progress;
     use datalib_etl_email::ingest::db::RawDb;
-    use datalib_etl_render::grid_index::RenderedMarkdown;
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
-    use datalib_etl_render::processor::RenderUnitEnd;
+    use datalib_etl_render::processor::{Emitted, RenderUnitEnd};
     use datalib_schema::problems::ProblemRow;
 
     /// What one render reports under each scope, against a store that
@@ -247,7 +259,10 @@ mod tests {
         // as it writes the document, so the test reads back what the
         // store holds.
         let store = IndexedMarkdownStore::open(out.path()).unwrap();
-        let mut on_doc = |md: RenderedMarkdown| store.put_document(&md);
+        let mut on_doc = |out: Emitted| match out {
+            Emitted::Document(md) => store.put_document(&md),
+            Emitted::Node(node) => store.put_nodes(&[node]),
+        };
         let mut on_declare = |_: &str, _: RenderUnitEnd<'_>| Ok(());
         let mut on_problems = |_: &ReadScope, _: &[ProblemRow]| Ok(());
         let ctx = RenderCtx::new(

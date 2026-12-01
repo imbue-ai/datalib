@@ -9,7 +9,7 @@
 // unit-tested; only `decorateHandles` touches a DOM.
 
 import { iconUrl } from "@/config/icons";
-import { STEP_GLYPHS, glyphSvg } from "@/config/glyphs";
+import { STATUS_GLYPHS, STEP_GLYPHS, glyphSvg } from "@/config/glyphs";
 import { filterToken } from "@/grid/query";
 import { handleNamedBy, uriFromHandle } from "./chipLinks";
 import { Resolver } from "./resolver";
@@ -53,7 +53,7 @@ export type NormalizedContact = {
   account?: boolean;
 };
 
-export type ContactSummary = { contact_id: string; name: string; kind: string };
+export type ContactSummary = { contact_id: string; name: string };
 
 /** Each number written with no country code, as its record writes it, with
  *  the full numbers a source knows that it may be. */
@@ -201,8 +201,13 @@ function sourceName(c: NormalizedContact, handle: string, who: Who): string {
  *  message's name shows on that message and nowhere else. */
 function unlinkedName(handle: string, shownAs: string, who: Who, ownName: boolean): string {
   const best = who.sourceContacts[0];
-  if (ownName && shownAs.trim()) return sourceLabel(shownAs, handle, who);
-  return best ? sourceName(best, handle, who) : sourceLabel(shownAs, handle, who);
+  const name =
+    ownName && shownAs.trim()
+      ? sourceLabel(shownAs, handle, who)
+      : best
+        ? sourceName(best, handle, who)
+        : sourceLabel(shownAs, handle, who);
+  return namedFor(name, handle);
 }
 
 /** A partial date by which `handle` had stopped working, as `c` records it. */
@@ -223,10 +228,18 @@ export type ChipLook = {
   photo: string | null;
   /** The tooltip: who, the identifier, and what each source knows. */
   title: string;
+  /** The contact is you (*This is me*): a small "me" after the name,
+   *  which is decoration, not part of the name or a copy. */
+  me?: boolean;
   /** Which end of the text gives way to "…" when the chip has less room
    *  than it needs: the right, unless its end is what tells it apart (a
    *  log's stamp, a distance from T0). */
   elide?: "left" | "right";
+  /** A source's or step's status after the name: the Status column's
+   *  mark for `key` (the spinner for running) in `tone`'s colour. */
+  status?: { key: string; label: string; tone: string };
+  /** Its problem counts after that, as the Sources card's pills. */
+  counts?: { kind: string; text: string }[];
 };
 
 /** The photo to lead with: your contact's, else the first source's. None
@@ -240,9 +253,11 @@ export function chipLook(handle: string, shownAs: string, who: Who, ownName = fa
   if (who.mine.length > 1) {
     const text = sharedName(who.mine);
     const stale = who.mine.every((c) => stoppedBy(c, handle));
+    const me = who.mine.some((c) => c.account);
     return {
       text,
-      ariaLabel: `${text}, ${handleValue(handle)}, shared`,
+      me,
+      ariaLabel: `${text}${me ? ", you among them" : ""}, ${handleValue(handle)}, shared`,
       classes: ["handle-chip", "handle-resolved", ...(stale ? ["handle-stale"] : [])],
       initial: null,
       icon: handleIcon(handle),
@@ -266,7 +281,8 @@ export function chipLook(handle: string, shownAs: string, who: Who, ownName = fa
   const name = nameOf(mine);
   return {
     text: name,
-    ariaLabel: `${name}, ${handleValue(handle)}`,
+    me: mine.account,
+    ariaLabel: `${name}${mine.account ? ", you" : ""}, ${handleValue(handle)}`,
     classes: [
       "handle-chip",
       "handle-resolved",
@@ -342,6 +358,7 @@ export function chipTooltip(handle: string, shownAs: string, who: Who, ownName =
   const value = handleValue(handle);
   const lines: string[] = value === name ? [name] : [name, value];
   if (shared) lines.push(`Shared by ${who.mine.map(nameOf).join(", ")}`);
+  if (who.mine.some((c) => c.account)) lines.push(shared ? "One of them is you" : "This is you");
   const stopped = stoppedBy(mine, handle);
   if (stopped) lines.push(`Stopped working by ${stopped}`);
   if (shownAs.trim() && shownAs.trim() !== name) lines.push(`Shown here as “${shownAs.trim()}”`);
@@ -685,6 +702,25 @@ export async function rejectReview(subjects: string[]): Promise<number> {
   return r.turned_down;
 }
 
+/** A label and how many of your contacts carry it. */
+export type LabelCount = { label: string; contacts: number };
+
+/** Every label your contacts carry but `real`, by label. */
+export async function labelCounts(): Promise<LabelCount[]> {
+  return (await call<{ labels: LabelCount[] }>("/labels")).labels;
+}
+
+/** One contact's labels but `real`. */
+export async function labelsOf(contactId: string): Promise<string[]> {
+  return (await call<{ labels: string[] }>(`/contact/${encodeURIComponent(contactId)}/labels`))
+    .labels;
+}
+
+/** Give a contact `label`, or take it off. */
+export async function labelContact(contactId: string, label: string, on: boolean): Promise<void> {
+  await setLabel([`contact:${contactId}`], label, on ? true : null);
+}
+
 /** Say `label` is in (`true`), out (`false`) or unknown (`null`). */
 export async function setLabel(
   subjects: string[],
@@ -849,17 +885,19 @@ export const contactsById = new Resolver<NormalizedContact>(
 export function contactLook(shown: string, contact: NormalizedContact | undefined): ChipLook {
   const name = contact ? nameOf(contact) : shown;
   const handles = (contact?.handles ?? []).map((h) => h.value);
-  const group = contact?.kind === "group";
+  const me = contact?.account ?? false;
   return {
     text: name,
-    ariaLabel: group ? `${name}, a group of your contacts` : `${name}, your contact`,
+    me,
+    ariaLabel: me ? `${name}, you` : `${name}, your contact`,
     classes: ["handle-chip", "handle-resolved", "contact-chip"],
     initial: [...name.trim()][0]?.toUpperCase() ?? "?",
     icon: null,
     photo: contact ? contactPhoto(contact) : null,
     title: [
-      group ? `${name} (a group)` : name,
-      ...(handles.length > 0 ? [`Linked: ${handles.join(", ")}`] : []),
+      name,
+      ...(me ? ["This is you"] : []),
+      ...(handles.length > 0 ? [handles.join(", ")] : []),
     ].join("\n"),
   };
 }
@@ -989,8 +1027,42 @@ export function drawChip(el: HTMLElement, look: ChipLook): void {
   } else {
     text.textContent = look.text;
   }
-  if (lead) el.replaceChildren(lead, text);
-  else el.replaceChildren(text);
+  const parts: Node[] = lead ? [lead, text] : [text];
+  if (look.me) {
+    const me = el.ownerDocument.createElement("span");
+    me.className = "chip-me";
+    me.setAttribute("aria-hidden", "true");
+    me.textContent = "me";
+    parts.push(me);
+  }
+  if (look.status) parts.push(statusMark(el.ownerDocument, look.status));
+  for (const count of look.counts ?? []) {
+    const pill = el.ownerDocument.createElement("span");
+    pill.className = `chip-count chip-count-${count.kind}`;
+    pill.setAttribute("aria-hidden", "true");
+    pill.textContent = count.text;
+    parts.push(pill);
+  }
+  el.replaceChildren(...parts);
+}
+
+/// The Status column's mark, at chip size. Decoration: the chip's
+/// `aria-label` and hover say the word.
+function statusMark(doc: Document, status: NonNullable<ChipLook["status"]>): Element {
+  const mark = doc.createElement("span");
+  mark.className = `chip-status tone-${status.tone}`;
+  mark.setAttribute("aria-hidden", "true");
+  const glyph = STATUS_GLYPHS[status.key];
+  if (status.key === "running") {
+    const spin = doc.createElement("span");
+    spin.className = "chip-spinner";
+    mark.append(spin);
+  } else if (glyph) {
+    mark.append(glyphSvg(glyph, status.label, 12));
+  } else {
+    mark.textContent = status.label;
+  }
+  return mark;
 }
 
 /// The chip's lead: the photo, else the initial in a disc, else the
@@ -1110,8 +1182,31 @@ export function identifierText(handle: string, shown: string, who: Who): string 
   const written = shown.trim() || handleValue(handle);
   if (!isMinted(handle)) return written;
   const record = who.sourceContacts.find((c) => c.handles.some((h) => h.handle === handle));
-  if (record?.names.length) return sourceName(record, handle, who);
-  return handleValue(handle).match(/^name\/(.+)$/)?.[1] ?? written;
+  if (record?.names.length) return namedFor(sourceName(record, handle, who), handle);
+  return handleValue(handle).match(/^name\/(.+)$/)?.[1] ?? namedFor(written, handle);
+}
+
+const SERVICE: Partial<Record<HandleKind, string>> = {
+  slack: "Slack",
+  discord: "Discord",
+  signal_aci: "Signal",
+  notion: "Notion",
+  whatsapp: "WhatsApp",
+  facebook: "Facebook",
+  google: "Google",
+};
+
+/** `name`, unless it is nothing but the id a service minted (the id, or
+ *  its last part: `U_TROI` of `slack:T1/U_TROI`), as when a source knows
+ *  an account only by the id, a Slack user seen only in a reaction: then
+ *  "Slack user", whose mark and tooltip say which. */
+export function namedFor(name: string, handle: string): string {
+  if (!isMinted(handle)) return name;
+  const id = handleValue(handle);
+  const bare = name.trim();
+  const onlyTheId = !bare || bare === id || bare === handle || id.endsWith(`/${bare}`);
+  const kind = handleKind(handle);
+  return onlyTheId && kind && SERVICE[kind] ? `${SERVICE[kind]} user` : name;
 }
 
 /** A chip that shows the handle rather than the person, for a list of

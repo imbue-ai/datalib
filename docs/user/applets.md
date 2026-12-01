@@ -89,8 +89,10 @@ has the parameters.
 | `GET /search/keys`, `GET /search/values?key=&typed=&q=` | every key the search takes, and the values one takes |
 | `GET /docs` | the documents |
 | `GET /chat/{markdown_uuid}` | one document: its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
-| `GET /places/{parent}?after=&limit=` | the places directly in a place, a page at a time; `source:<id>` for those at a source's top ([below](#places)) |
-| `GET /sources_with_places` | the sources that hold places, by id: the ones a library's tree opens |
+| `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
+| `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
+| `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "open"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
+| `POST /library/folder`, `/link`, `/rename`, `/move`, `/remove` | change *Home*, your folders and the links in them ([below](#home)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
 | `GET /people/unfiled` | everyone who wrote and is on no contact, most first, as a typed table; `?not_real=true` adds the senders marked not real |
@@ -127,29 +129,135 @@ language](searching.md#sorting-and-grouping) says. Each row carries:
 and `errors` say what it could not do ([when the search says
 no](searching.md#when-the-search-says-no)).
 
+### The Library tree
+
+Three routes read the Library tree, and each takes a node by its
+`datalib:` name (`node=`) and answers nodes by theirs:
+
+- `GET /library/children?node=`: what lies directly under the node, the
+  whole level, as `{"children": [ … ]}`;
+- `GET /library/node?node=`: the node itself, as its parent's level
+  lists it, as `{"node": … }`; 404 for one the library does not have;
+- `GET /library/path?node=`: where it lives (below).
+
+A node is named one of these ways:
+
+- `datalib:node/<uuid>`: an area of the tree Datalib makes (*Data*,
+  *Applets*, *Home*, *Manage*, and *Manage*'s *Sources* table,
+  *Comparisons*, *Indexes*, *Applets*, *Packages* and *config.toml*),
+  whose uuids are minted from their names
+  (`datalib_uri::library::Area`); a source's data, whose uuid is minted
+  from the source's id (`datalib_uri::library::source_data_uuid`); a
+  place of a source; a folder or a link of *Home*; a label you gave
+  contacts;
+- `datalib:group/<id>`: a source's group, which is its config and its
+  state; a comparison; or an index;
+- `datalib:step/<id>`: one of a group's steps;
+- `datalib:applet/<id>`: an applet;
+- `datalib:doc/<page>`: a document, read as its page's node.
+
+No `node` asks for the top. What each level holds:
+
+- the top: *Data*, *Applets*, *Home* (yours) and *Manage*, always in
+  that order;
+- *Data*: each source's data, in the config's order;
+- a source's data: the places at the source's top ([below](#places)),
+  in the source's order and then by name; a place: the places in it,
+  the same way;
+- a group: its steps, in the config's order; a comparison or an index,
+  then the places at its top;
+- *Applets*: the applets you open that the config runs, *Contacts* and
+  *Time series*; *Contacts* holds the labels you gave contacts, by name,
+  which the contacts applet places there;
+- *Manage*: *Sources* (each source's group, in the config's order; the
+  app shows the Sources table when it is picked), *Comparisons* (each comparison of two of
+  a source's commits, a `diff` group), *Indexes* (each group with no type
+  that runs a step, such as the grid and search index), *Applets* (every
+  applet the config runs), *Packages* and *config.toml*;
+- *Home*: the folders and links directly under it, folders first, then
+  links, each by name; a folder, what is in it, the same way;
+- a link: what lies under what it names, as if it were there: a
+  source's places, a group's steps, a place's places. A link to a link
+  holds nothing.
+
+Every other node holds nothing: a step, a contact label, an applet with
+no nodes, and *Manage*'s *Packages* and *config.toml*.
+A label's contacts are the contacts app's to list.
+
+Each child has its `name`, its `label` and `has_children`; a place also
+its `kind` and, when it is a document, its `doc`; a contact label its
+`kind` (`Contact label`) and its `description`, how many contacts carry
+it; a group its `mark`; a source's data its `mark` and its `source`, the
+source's id, which a link to it carries too; a folder or a link of
+*Home* `"home": true`, and
+a link its `target`, and `"gone": true` once the library no longer has
+what it names. A node with no name of its own (an untitled Notion
+discussion) is labelled by the first line of its text, alike in a level
+and alone. A step's `label` is the function its id ends in
+(`render_markdown`); the app draws it as its chip, named as the Sources
+table names it.
+
+Everything lives in one place in the tree, its **canonical location**,
+however many links point at it. `GET /library/path?node=` answers it
+as `path`, the names to open from the top down to the node: a source's
+data under *Data*, its group under *Manage* › *Sources* (a comparison
+or an index under *Manage*), a step under its group, a place under each
+place above it and the source's data, an applet under
+*Applets* (or *Manage* › *Applets* for one you do not open), a contact
+label under *Contacts*, a folder of *Home* under *Home* and the folders
+above it. A link of *Home* answers where what it names lives, as
+`realpath` follows a symlink, and a link to a link lives nowhere. What
+the tree does not list answers the path of where it lives and its own
+name as `open`, for the app to show there: a thread or a page that is
+no place, the nearest place above it and `datalib:doc/<uuid>`; one of
+your contacts (`datalib:contact/<uuid>`), *Contacts* and the contact,
+the one it was merged into for one merged away. A handle (`mailto:…`)
+can be on several contacts, so it lives nowhere: `node` refuses it.
+
+A `node` that is no such name is refused with a 400 that says how to
+name one, the spellings an earlier build took (`sources:`,
+`source:<id>`, `contacts:label:<label>`) among them.
+
+### Home
+
+*Home* is the part of the tree that is yours: folders you make, and
+links in them to anything with a `datalib:` name, or to a handle.
+Nothing else is in it,
+and nothing in it appears or goes on its own. A link to a source that
+was removed from the config stays, marked `gone`, with the name it had,
+until you remove it. Each route takes a JSON body and makes one change;
+a change that cannot be made is a 400 saying why.
+
+| Route | Body | |
+| --- | --- | --- |
+| `POST /library/folder` | `{"parent": <folder uuid or null>, "name": "Away missions"}` | makes a folder; null is *Home* itself. Answers `{"uuid"}` |
+| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "#bridge"}` | puts a link in a folder. `target` is `datalib:group/<id>`, `datalib:step/<id>`, `datalib:applet/<id>`, a `doc`, `node`, `photo` or `contact` name, or a handle's link (`mailto:<address>`); `name` is what it shows once its target is gone. Answers `{"uuid"}` |
+| `POST /library/rename` | `{"uuid", "name"}` | renames a folder or a link |
+| `POST /library/move` | `{"uuid", "parent": …}` | moves a folder or a link into another folder, or to *Home*; never a folder into itself |
+| `POST /library/remove` | `{"uuid"}` | removes a link, or a folder and everything in it, never what a link names. Answers `{"removed": n}` |
+
+A folder or a link is named `datalib:node/<uuid>`, as a place is, by the
+uuid the route answered. *Home* is kept in
+`datalib_curated/datalib_home/home.doltlite_db`, each change one commit,
+and no reset or re-download touches it.
+
 ### Places
 
 A **place** is what you browse or filter by: an account, a label, a
 channel, a folder, a page with pages in it, never a thread or a message.
 Places sit in places: a channel in its workspace, a label in its account.
-`GET /places/{parent}` lists the places directly in one, by its uuid;
-`GET /places/source:<id>` those at a source's top, which are in no other.
-That is a library's tree, a level at a time. What else is directly in a
-place, its threads and its documents, is a search: `at:<uuid>` in
-[the query language](searching.md#keys), with `is:document` for a row a
-document.
+`GET /library/children?node=datalib:node/<uuid>` lists the places
+directly in one, and the `node` of a source's data those at the source's
+top, which are in no other: a library's tree, a level at a time
+([above](#the-library-tree)). What else is directly in a place, its
+threads and its documents, is a search: `at:<uuid>` in [the query
+language](searching.md#keys), with `is:document` for a row a document.
+A level is read whole, in the source's order and then by name; a place
+that is a document, such as a Notion page, carries its `doc`.
 
-- The answer is `{"places": […], "after": …, "at": …}`. `after` is a
-  cursor, null at the end of the level; send it back as
-  `?after=<cursor>` for the next page. `at` is the commit the page was
-  read at.
-- Each place has its `uuid`, its `kind` and `name`, its `sort_key` (its
-  level is in that order, then by uuid), and `places_below`: whether more
-  places lie under it. One that is a document, such as a Notion page, has
-  its `markdown_uuid`, the `link` that opens it and its `preview`, the
-  start of its text; the first two are null for any other.
-- `limit=` is 1 to 1000, 50 by default. A malformed request is a 400,
-  and every error is `{"error": "…"}`.
+An earlier build listed places at `GET /places/{parent}`, a page at a
+time, and the sources that hold any at `GET /sources_with_places`. Both
+are gone, and answer 404; the Library route answers the same.
 
 ### Reading any store with SQL
 
@@ -271,13 +379,29 @@ when its values pass 8 MB; `next_offset` still says where to go on.
 
 **What it will not do.** It reads, and nothing else. The store is opened
 read-only and pinned to one commit, and every statement is checked before
-it runs: reading tables and calling SQLite's functions is allowed, and so
-are doltlite's that only answer (`dolt_hashof`, `dolt_merge_base`,
-`dolt_version`), its history tables (`dolt_log()`, `dolt_diff_<table>`,
-`dolt_history_<table>`) and the `pragma_…` tables that describe a schema.
-Anything else is refused with a 403 naming it: a write, `ATTACH`, and
-doltlite's functions that change or reach past the store (`dolt_commit`,
-`dolt_push`, `dolt_clone`, `dolt_creds_new`). A query still running after
+it runs: reading tables is allowed, and so are doltlite's history tables
+(`dolt_log()`, `dolt_diff_<table>`, `dolt_history_<table>`) and the
+`pragma_…` tables that describe a schema. A function is allowed by name:
+
+- SQLite's scalar, aggregate and window functions (`count`, `sum`,
+  `group_concat`, `lower`, `substr`, `printf`, `row_number`, `lag`, …);
+- its date and time functions (`date`, `datetime`, `strftime`,
+  `unixepoch`, `julianday`, `timediff`);
+- its JSON functions and the `->` and `->>` operators (`json_extract`,
+  `json_object`, `json_group_array`, the `jsonb_…` ones; `json_each` and
+  `json_tree` are tables, and read as any table does);
+- full-text search's `MATCH`, `bm25`, `highlight`, `snippet`,
+  `matchinfo` and `offsets`;
+- doltlite's that only answer: `active_branch`, `dolt_hashof` and its
+  `_table`, `_index`, `_db` and `_catalog` forms, `dolt_merge_base` and
+  `dolt_version`.
+
+`SELECT name FROM pragma_function_list` lists every function the engine
+has, refused ones among them. Anything else is refused with a 403 naming
+it: a write, `ATTACH`, doltlite's functions that change or reach past the
+store (`dolt_commit`, `dolt_push`, `dolt_clone`, `dolt_creds_new`,
+`dolt_dump`), and SQLite's that load code or write (`load_extension`,
+FTS4's `optimize`). A query still running after
 20 seconds is stopped with a 504; narrow it or page with a smaller
 `limit`. Four run at once, and the rest wait their turn.
 

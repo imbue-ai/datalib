@@ -57,6 +57,7 @@ fn one_thread(
                 json!({"name": "thad@example.com", "isPersonal": true}),
             )],
             mailboxes: vec![json!({"id": "M-inbox", "name": "Inbox", "role": "inbox"})],
+            mailbox_accounts: [("M-inbox".to_string(), "A1".to_string())].into(),
         },
         docs: vec![EmailThreadRenderUnit {
             account_id: "A1".into(),
@@ -77,6 +78,7 @@ fn render(parsed: &ParsedEmail, source: &str, outlink: OutlinkFormat) -> Vec<Ren
         &parsed.shared,
         &parsed.docs,
         source,
+        &format!("{source}/ingest"),
         Some(outlink),
         &Progress::noop(),
         &mut |doc| {
@@ -99,11 +101,11 @@ fn only_page(docs: &[RenderedMarkdown]) -> String {
 /// The decoded bytes of the attachment `make_loaded` lists.
 const PDF: &[u8] = b"hello-pdf-12";
 
-/// Where a page finds the part of `eml` whose decoded bytes are `part`.
-fn part_address(eml: &str, part: &[u8]) -> String {
+/// Where a page finds the part whose decoded bytes are `part`, inside the
+/// `.eml` stored under `blob_id`: by the `.eml`'s key.
+fn part_address(blob_id: &str, part: &[u8]) -> String {
     format!(
-        "/data/{STEP}/blob/{}/part/{}",
-        blake3_hex(eml.as_bytes()),
+        "/data/{STEP}/ref/email_blobs/{blob_id}/part/{}",
         blake3_hex(part)
     )
 }
@@ -192,7 +194,7 @@ fn render_smoke_produces_one_page_and_its_rows() {
     );
     assert!(md.contains("Alice"), "sender in a message header");
     assert!(
-        md.contains(&format!("[doc.pdf]({})", part_address(EML_E2, PDF))),
+        md.contains(&format!("[doc.pdf]({})", part_address("B-eml-2", PDF))),
         "the attachment is listed at its part's address: {md}"
     );
     assert!(
@@ -355,10 +357,9 @@ fn make_two_copy(eml: String, att_type: &str, att_name: &str, payload: &str) -> 
 /// into the body as well, as a broken `![](…)` image.
 #[test]
 fn calendar_invite_is_linked_once() {
-    let eml = invite_eml();
     let parsed = make_invite();
     let md = only_page(&render(&parsed, "gmail", OutlinkFormat::Gmail));
-    let address = part_address(&eml, ICS.as_bytes());
+    let address = part_address("B-eml-9", ICS.as_bytes());
     assert_eq!(
         md.matches("/part/").count(),
         1,
@@ -384,7 +385,7 @@ fn inline_image_that_is_also_an_attachment_keeps_its_preview() {
     let eml = two_copy_eml("image/png", "image/png", "shot.png", PNG);
     let parsed = make_two_copy(eml.clone(), "image/png", "shot.png", PNG);
     let md = only_page(&render(&parsed, "fastmail", OutlinkFormat::Fastmail));
-    let address = part_address(&eml, PNG.as_bytes());
+    let address = part_address("B-eml-9", PNG.as_bytes());
     assert!(
         md.contains(&format!("![]({address})")),
         "inline image preview survives: {md}"

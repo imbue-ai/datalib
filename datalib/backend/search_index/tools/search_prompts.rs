@@ -47,7 +47,7 @@ async fn main() -> Result<()> {
         };
         let mut cut = Vec::with_capacity(docs.len());
         for doc in &docs {
-            if held.get(&doc.markdown_uuid) != Some(&doc.content_hash) {
+            if held.get(&doc.markdown_uuid) != Some(&doc.key) {
                 bail!(
                     "{}: drawn from another rendering than the index holds",
                     doc.markdown_uuid

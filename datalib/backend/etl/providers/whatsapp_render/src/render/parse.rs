@@ -319,6 +319,7 @@ async fn parse_async(
                 byte_len: file_size,
                 source_url: file_path.clone().or_else(|| media_caption.clone()),
                 ref_id,
+                key: None,
             });
     }
 
@@ -844,10 +845,17 @@ impl JidNames {
     }
 }
 
-/// A person no name was found for: their number, or for a linked id
-/// with none, its last digits, which tell two strangers apart; the
-/// chip's tooltip has the whole id.
+/// WhatsApp's own account, which sends its feature tips.
+const WHATSAPP_ACCOUNT: &str = "0@s.whatsapp.net";
+
+/// A person no name was found for: WhatsApp's own account by its name,
+/// anyone else by their number, or for a linked id with none, its last
+/// digits, which tell two strangers apart; the chip's tooltip has the
+/// whole id.
 fn label_from_jid(jid: &str) -> String {
+    if jid == WHATSAPP_ACCOUNT {
+        return "WhatsApp".to_string();
+    }
     if let Some((user, server)) = jid.split_once('@') {
         let digits = !user.is_empty() && user.chars().all(|c| c.is_ascii_digit());
         if (server.starts_with("s.whatsapp.net") || server.starts_with("c.us")) && digits {
@@ -966,6 +974,16 @@ mod jid_names_tests {
             "+17015550104"
         );
         assert_eq!(names.label("bridge-crew@g.us", &inputs), "bridge-crew@g.us");
+    }
+
+    /// WhatsApp's own account, which sends its feature tips, is
+    /// `0@s.whatsapp.net`: called "WhatsApp", as the phone shows it, and
+    /// not the number `+0`.
+    #[test]
+    fn whatsapps_own_account_is_called_whatsapp() {
+        let names = JidNames::default();
+        let inputs = Inputs::default();
+        assert_eq!(names.label("0@s.whatsapp.net", &inputs), "WhatsApp");
     }
 
     /// `wa.db`'s names: the address book first — over a linked id's own

@@ -90,8 +90,8 @@ async fn index(root: &Path, photos: &[NormalizedPhoto]) {
             .unwrap();
         test_sql!(
             "INSERT INTO grid_rows (uuid, provider, kind, source_label, conversation_uuid, \
-     sort_key, entire_chat, preview, content_hash, is_document, touched_at_utc) \
-     VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, ?1, '', '', '', 0, ?2)"
+     sort_key, preview, body_hash_blake3, is_document, touched_at_utc) \
+     VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, ?1, '', '', 0, ?2)"
         )
         .query()
         .bind(&p.uuid)
@@ -157,8 +157,9 @@ fn get(port: u16, path: &str, extra: &str) -> Answer {
     let mut conn = TcpStream::connect(("127.0.0.1", port)).unwrap();
     write!(
         conn,
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-datalib-applet-secret: {SECRET}\r\n\
-         {extra}Connection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}: {SECRET}\r\n\
+         {extra}Connection: close\r\n\r\n",
+        datalib_env::APPLET_SECRET_HEADER
     )
     .unwrap();
     let mut raw = Vec::new();

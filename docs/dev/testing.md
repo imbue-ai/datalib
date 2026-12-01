@@ -175,6 +175,28 @@ that are ignored for the ordinary reason
 (`//datalib/backend/dag:manual_e2e_live_sync_golden`). Two meanings in
 one binary would be indistinguishable.
 
+### A file or folder that will not open
+
+A test of what a source does with a file it cannot open, or a folder it
+cannot list, sets the mode to `000`. Root opens it anyway, and CI's
+container runs as root, so on Linux such a test is ignored, visibly,
+rather than passing having checked nothing:
+
+```rust
+#[tokio::test]
+#[cfg_attr(target_os = "linux", ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user")]
+async fn a_file_that_will_not_open_is_a_row() {
+    // …
+    set_mode(&locked, 0o000);
+    assert!(std::fs::read(&locked).is_err(), "this user reads a mode-000 file");
+```
+
+It runs on a Mac. The `assert!` is the precondition: a test run as
+root with `--ignored` fails on it rather than skipping the rest. Root
+opens any file and lists any folder whatever its mode; staging the
+error as root would mean dropping the process's capabilities, which no
+test here does.
+
 ## The Playwright suite runs in two engines
 
 `//datalib/ui:e2e_test`'s projects (see
@@ -604,8 +626,8 @@ The test makes three pipeline runs, each asserting something different:
    (each group's `ingest/`, `render_markdown/` and, for a time-series
    source, `render_time_series/`, plus the time-series index), one per
    document a render store holds, as the store spells it, at
-   `<group>/render_markdown/<id>.md`, a manifest and the
-   layout invariants. A snapshot of a file the bake no
+   `<group>/render_markdown/<id>.md`, a manifest, and
+   the layout invariants. A snapshot of a file the bake no
    longer writes is deleted, and so is the folder of a group that is no
    longer in the root, which is what renaming a group leaves. Then it
    opens the curated stores it laid over the root before the run, the
@@ -613,9 +635,14 @@ The test makes three pipeline runs, each asserting something different:
    problems you muted), as their applets would, and checks they fit the
    data: every contact and linked handle finds rows, a merged contact
    finds what its survivor does, `from:me` covers the "me" contact's
-   handles, and every mute names a problem the root has
+   handles, every mute names a problem the root has, and every link
+   under *Home* finds what it names
    ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)).
-   It snapshots each store and what each reaches (`overlay.snap`).
+   It snapshots each store and what each reaches (`overlay.snap`), and
+   the Library tree with every level opened as the app opens it, *Home*
+   and the contact labels included, each place's items counted by kind
+   (`library_tree.snap`, from `datalib-applet tree --counted`; the TNG
+   golden of the same tree names them).
 2. **Incremental** — re-runs against the now-populated `data_root` and
    snapshots each source's `sync_runs.summary`, whose `deltas` prove the run
    didn't re-fetch the world. A broken-incrementality regression shows up as
@@ -846,6 +873,15 @@ every machine. A statement that reads the whole index once a pass by
 design is listed in the test's `ONCE_A_PASS`, with the constant the code
 runs. Write the same test for another store's per-record pass: a small
 input, a large one beside it, and a recording of the pass between.
+
+## What an upgrade costs on a real library
+
+No test measures how long a new build takes to bring a large library
+up to date: the prepare pass, the re-renders, the index runs and the
+embedding. `scripts/upgrade_timing.py` runs a newer build's upgrade on
+an APFS clone of a library and reports each phase, and reports on an
+upgrade a library already went through, for a before and an after:
+[`upgrade_timing.md`](upgrade_timing.md).
 
 ## Auditing a real sync's logs
 

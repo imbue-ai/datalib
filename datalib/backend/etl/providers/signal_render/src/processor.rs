@@ -88,6 +88,7 @@ impl SourceRender for SignalRender {
         let summary = render_all(
             &parsed,
             ctx.name,
+            &datalib_etl::blob_cas::step_of_tree(raw_path),
             ctx.progress,
             &mut on_doc,
             ctx.page_size.bytes,

@@ -49,17 +49,18 @@ carries only what the producer knew when it wrote it:
 
 The URI for each kind of handle, and the trust rule a viewer keeps, are
 in [the document contract](../user/rendered_documents.md#a-person). The
-backend writes a handle's URI with `Handle::to_uri`; one of your
-contacts is `datalib:contact/<id>` (`datalib_contacts::contact_uri`,
-read by `contactFromUri` in `chipLinks.js`), and whoever a contact's
-page is about is `datalib:contact_page/<page>`
-(`datalib_contact_schema::contact_page_uri`, `contactPageFromUri`); a
-group is
-`datalib:group/<id>` and a step `datalib:step/<step id>`
-(`datalib_columns::Entity::uri`); a document is `datalib:doc/<uuid>`
-(`datalib_uri::Name::doc`, `ui/src/uri.ts::writeDoc`), and a node of a
-source's tree `datalib:node/<uuid>` (`datalib_uri::Name::node`,
-`ui/src/uri.ts::writeNode`).
+backend writes a handle's URI with `Handle::to_uri`, which
+`datalib_uri::Name::Handle` writes too. Every other kind is written by
+`datalib_uri::Name` and `ui/src/uri.ts`: one of your contacts is
+`datalib:contact/<id>`, a group `datalib:group/<id>`, a step
+`datalib:step/<step id>`, a document `datalib:doc/<uuid>` and a node of
+a source's tree `datalib:node/<uuid>`. Whoever a contact's page is about
+is `datalib:contact_page/<page>`
+(`datalib_contact_schema::contact_page_uri`, `contactPageFromUri`).
+`chipLinks.js` is plain JavaScript and reads its kinds itself
+(`contactFromUri`, `entityFromUri`). The kinds, the library a copied
+one carries, their `/name/` addresses and how the desktop app opens one
+are in [`datalib/backend/uri/README.md`](../../datalib/backend/uri/README.md).
 
 Two functions in `datalib_etl_render::message` write every chip link
 the backend writes, so the escaping lives in one place:
@@ -79,9 +80,7 @@ Todoist for a task's assignee; chat-common for a message's author,
 recipients and reactors; Slack for a `<@U…>` mention in a body, and email for an `@`
 mention; contact-common for
 the person a contact's page is about, as its heading, and for each
-member of a group of contacts that has a handle; the storage report
-(`datalib_step/src/introspect.rs`) for its group in the heading and
-each store's step in a column.
+member of a group of contacts that has a handle.
 
 ## Drawing a chip
 
@@ -123,9 +122,18 @@ What goes into the look is each kind's own rule, pure and unit-tested:
   header, shows the name that message gave instead of the source's
   (see [Trust](#trust)). A name that spells out an address or another
   handle the person does not hold is never shown; the chip shows its
-  own identifier instead. A chip not on a contact shows its kind's mark.
+  own identifier instead. Nor is an id a service minted: a Slack,
+  Discord, Signal, Notion, WhatsApp, Facebook or Google account whose
+  only name is its id (a Slack user seen only in a reaction) is "Slack
+  user", and so on, its mark and tooltip saying which
+  (`contacts.ts::namedFor`). A chip not on a contact shows its kind's mark.
   One that is on a contact of yours is blue, and one that is not is
-  grey (`chip.css`). An address several of your contacts share is still
+  grey (`chip.css`). Every chip of the contact you marked *This is me*
+  carries a small "me" after its name (`ChipLook.me`, `.chip-me`),
+  whichever of its handles it is drawn by: the contact's own chip, a
+  list of its handles (`identifierLook`) and an address it shares with
+  another contact included. It is decoration, so it is no part of the
+  name, the accessible label's name or a copy. An address several of your contacts share is still
   one chip, blue, named for them all ("Robert Picard & Marie Picard",
   "Robert Picard & 2 others") and led by its kind's mark, since no one
   photo is right; its tooltip lists them, and its double-click opens the
@@ -134,15 +142,20 @@ What goes into the look is each kind's own rule, pure and unit-tested:
 - **A group or a step** — `entityLook` and `entityTitle` in
   `entities.ts`: the name the config gives it now (a step is named
   under its group: "Work Slack · Ingest"), or the producer's until the
-  answer lands; its type's mark or its phase's glyph; and a dot after
-  the name for a status worth noticing — running, waiting, queued,
-  failed, blocked or interrupted. The words are in the tooltip. Where
-  the context already names the group — a step's row under it in the
-  Sources table, its section of the group's dashboard — the chip keeps
-  the producer's short name ("Download") and the tooltip carries the
-  whole one (`keepShown`, the grid's `chips.keepLabels`). Where a
-  status is drawn right beside the chip, as in the Dashboard's rows, the
-  chip drops its dot (`quiet`).
+  answer lands; its type's mark or its phase's glyph; after the name
+  its status, as the Status column marks it (`STATUS_GLYPHS`, the
+  spinner for running) in the colour `statusTone` gives it
+  (`tones.css`), whatever the status; then its row's error and warning
+  counts, less the muted ones, as the Sources table's red and amber
+  pills. The words, when the status began and the counts are in the
+  tooltip. A group's status is its worst step's
+  (`config_model.md` § "What the Manage screen and the wizard make of
+  it"). Where the context already names the group — a step's row under
+  it in the Sources table, its section of the group's dashboard — the
+  chip keeps the producer's short name ("Download") and the tooltip
+  carries the whole one (`keepShown`, the grid's `chips.keepLabels`).
+  Where a status and counts are drawn right beside the chip, as in the
+  Dashboard's rows, the chip drops both (`quiet`).
 
 `chip.css` is the one look. The document frame, the search and
 problems grids, the log card, the Sources card, a source's card,
@@ -201,7 +214,7 @@ The two instances:
 | keyed by | handle (`email:…`) | entity URI (`datalib:group/…`) |
 | asks | the unified grid and search index's `POST /people` and the contacts app's `POST /resolve` | datalib-http's `POST /api/entities` (`manage::post_entities`, from the rows the Manage table reads) |
 | answer | each source's record of the person, and the contact a person made | label, icon token, detail, status, and its row of the Sources table (`row`), whose actions are its menu |
-| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`forget`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`), as on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on every frame `movesEntities` names, and on a resync |
+| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`forget`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`), as on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer counts every step's problems — and on a resync |
 
 Why the viewer joins this itself rather than the producer sending
 finished chips: a contact a person linked and a step's status are live
@@ -251,7 +264,7 @@ A grid draws a chip from an `identity` typed cell,
   is one (`Sources::identity` sets `entity` for every source the
   config declares).
 - **A document**: the cell's `entity` is its `datalib:doc/<uuid>`, its
-  `label` the document's title (`markdowns.title`, the heading its page
+  `label` the document's title (its document row's, the heading its page
   opens with, or "Untitled document"), its `icon` and `detail` its
   source's mark and name. The search grid's Document column is one,
   and so is the problems grid's (`columns.rs::document_identity`, the
@@ -295,8 +308,8 @@ colour off a chip in a cell.
 
 In the Sources table a group's and a step's Name cell is its chip, a
 step under the row's short name (`sourcesCardModel.ts::decorate`), with
-no status dot (the Status column says it) and the row's problem counts
-beside it. A double-click on it opens what it names; a group is renamed
+no status mark and no counts of its own (`quiet`: the Status column
+says the one, and the row's problem counts are beside it). A double-click on it opens what it names; a group is renamed
 from the row's menu (Rename…), the one way a Name cell's editor opens
 (`canEditCell`).
 
@@ -335,10 +348,21 @@ and imports `chip.css`.
 
 **The Library card** (`LibraryCard.ce.vue`) draws its own: its tree's
 rows, inside `<vs-tree>`'s shadow root through the tree's `renderLabel`
-and `extraCss`, a source as its group's chip and every other node as its
-node's; and its pane's title as the shown node's. The tree's `menu`
-event and the title's `contextmenu` show `ChipMenu`, and a double-click
-on a chip opens its card. `ChipMenu` listens for Escape on the window
+and `extraCss`: a group as its group's chip, a step as its step's, named
+as the Sources table names it under its group, and a place as its
+node's; a link under *Home* as the chip of what it names, with ↪ after
+it, or greyed words once that is gone; and its pane's title as the
+shown node's. An area, an entry under *Manage*, *Contacts*, a label, an
+applet and a folder of *Home* are their words. The tree's `menu`
+event and the title's `contextmenu` show `ChipMenu`, with *Home*'s own
+entries after a chip's (`library.ts::homeMenu`), and a double-click
+on a chip opens its card. The chip menu of a source, a step, a node, a
+document, a contact and a contact's page has *Show in canonical
+location* after its first entry, everywhere: the Library shows the thing
+where it lives (`chipActions.ts::withLocate`, `docs/dev/cards.md`); a
+contact in *Applets* › *Contacts*, its card beside the tree. A person's
+chip has none: a handle can be on several contacts, so it lives
+nowhere. `ChipMenu` listens for Escape on the window
 in the capture phase, since the tree takes the key for itself.
 
 ## In the search field
@@ -388,11 +412,11 @@ from the cell alone, and a new search shows the new title.
   the row does.
 - **right-click**: Open “<title>”; Copy ID (the uuid), the title, or
   Copy title and link, which puts a link on the clipboard —
-  `<a href="datalib:doc/<uuid>">Captain's log</a>` for whatever pastes
-  rich text, `Captain's log (datalib:doc/<uuid>)` as plain text. The
-  href is the document's name, which Datalib reads; no app registers
-  the scheme, so outside Datalib it is a name, not a link that opens
-  anything. The rest of the title
+  `<a href="datalib:doc/<uuid>?library=<id>">Captain's log</a>` for
+  whatever pastes rich text, `Captain's log (datalib:doc/<uuid>?library=<id>)`
+  as plain text. The link carries the library it is in, and the desktop
+  app opens it from any other app
+  ([`datalib/backend/uri/README.md`](../../datalib/backend/uri/README.md)). The rest of the title
   bar's menu (`documentMenu.ts`: open at the source, copy as Markdown) needs the
   document itself, which a chip does not hold.
 - **drag**: it drags as a link, with no search
@@ -402,7 +426,7 @@ from the cell alone, and a new search shows the new title.
 
 **Every node of a source's tree is a chip by its name**, named by its
 `datalib:node/<uuid>` (`ui/src/cards/nodeChip.ts`): a channel, a label,
-a folder, a page, a thread, any `nodes` row
+a folder, a page, a thread, any `data_nodes` row
 ([`grid_rows.md`](grid_rows.md) § "where a row sits"). Like a
 document's, it has **no resolver**: whoever draws it read the node's
 name and kind from the index, and those change only when its source
@@ -532,18 +556,23 @@ and no resolver.
 |---|---|---|---|
 | **click** | nothing (in a grid, it selects the row); the href is never followed | the same | the same |
 | **double-click** | the person card (`personView`): your contact and each source's record of them, the source the chip was seen in first | the source's card (`sourceView`), on its documents | its group's card on Sync, scrolled to the step's section |
-| **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); add them to your contacts, which opens their card | `entityChipMenu`: open its dashboard; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, history, step log, reveal, copy path, Reset; then copy the id, the name or both | the same, for the step's row |
+| **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); add them to your contacts, which opens their card | `entityChipMenu`: open its card; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, Edit settings, Rename, history, Compare, step log, sync dashboard, reveal, copy path, Reset, Remove; then copy the id, the name or both | the same, for the step's row, less Rename and the sync dashboard (the chip's own open is that) |
 | **hover** | the tooltip: who, the identifier, what each source calls them, their other handles | the tooltip: name and id, its type, its status | the same |
 | **copy** | `Will Riker <riker@enterprise.org>` as text, a working `mailto:` link as HTML | `Work Slack (datalib:group/slack)`, and the link | the same |
 
 **A group or step chip's menu is its row of the Sources table.**
 `/api/entities` answers each with its `row`, and the menu is built as
 the right-click lands by the Sources table's own `rowMenu`
-(`chipActions.ts::entityChipMenu`), less what needs the config's text
-(Edit settings, Rename, Remove, Compare) and what the chip's own entries
-already are. An entry runs through `rowActions` on rows read fresh at
-that moment, and says what it did in a toast. Until the answer lands,
-the chip offers its own entries alone.
+(`chipActions.ts::entityChipMenu`), less what the chip's own entries
+already are (Copy id; a step's sync dashboard). An entry runs through
+`rowActions` on rows read fresh at that moment, and says what it did in
+a toast. Edit settings, Rename and Remove need the config's text and the
+Sources card's own editors, so they open the Sources card, which does
+the entry there: the source form, the Name cell's editor, the removal
+question (`sourcesAsk.ts`). What to do is held in the page's memory,
+never in the card's source, so a link can open the Sources card but
+never start one of these (`cards.md` § "Card source"). Until the answer
+lands, the chip offers its own entries alone.
 
 **`ui/src/cards/chipActions.ts` is the one place a chip's clicks are
 decided**: which chip a press landed on (`chipElAt`, `chipOf`), what its
@@ -610,9 +639,8 @@ A new kind of *handle* is a person and goes through
   `chipActions.test.ts` (one menu order for every kind, and where each
   entry lands).
 - The endpoint: `http_tests::entities_answer_a_chip_for_a_group_and_a_step`.
-- The writers: `etl_render_unittests` (`chip_link`), the storage
-  report's test in `introspect.rs`, chat-common's header and reactor
-  tests.
+- The writers: `etl_render_unittests` (`chip_link`), chat-common's
+  header and reactor tests.
 - End to end: `problems-grid.spec.ts` (a problem's Document chip),
   `chip-menu.spec.ts` (a person in a document),
   `grid-chips.spec.ts` (the Author and Source cells, the storage

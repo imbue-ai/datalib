@@ -4,6 +4,8 @@
 //! of any store or of when a program changed; each step's program is
 //! responsible for its own (`step_protocol.md` § Verbs).
 
+use std::path::Path;
+
 use crate::graph::Graph;
 use crate::step::StepId;
 
@@ -20,9 +22,48 @@ pub fn steps_to_prepare(graph: &Graph) -> Vec<StepId> {
         .collect()
 }
 
+/// What a `datalib-pipeline` verb says as it exits with the upgrade not
+/// over: the steps the prepare pass marked `needs_rerun` that have not run
+/// since, and the command that runs them. `None` when there are none.
+pub fn unfinished(data_root: &Path, owed: &[StepId]) -> Option<String> {
+    let root = data_root.to_string_lossy();
+    let argv = ["datalib-pipeline", "sync", root.as_ref()]
+        .into_iter()
+        .chain(owed.iter().map(String::as_str));
+    let command = shlex::try_join(argv).ok().filter(|_| !owed.is_empty())?;
+    let (steps, what) = match owed {
+        [one] => (one.clone(), "what it wrote"),
+        _ => (owed.join(", "), "what they wrote"),
+    };
+    Some(format!(
+        "the upgrade is not finished: {steps} must run again before this version reads \
+         {what}. To finish it, run:\n  {command}"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unfinished_upgrade_names_the_sync_that_finishes_it() {
+        let root = Path::new("/data/my library");
+        assert_eq!(unfinished(root, &[]), None);
+        assert_eq!(
+            unfinished(root, &["gmail/render_markdown".into()]).unwrap(),
+            "the upgrade is not finished: gmail/render_markdown must run again before this \
+             version reads what it wrote. To finish it, run:\n  \
+             datalib-pipeline sync '/data/my library' gmail/render_markdown"
+        );
+        let two = unfinished(
+            root,
+            &["a/render_markdown".into(), "b/render_markdown".into()],
+        );
+        assert!(two.unwrap().ends_with(
+            "what they wrote. To finish it, run:\n  \
+                 datalib-pipeline sync '/data/my library' a/render_markdown b/render_markdown"
+        ));
+    }
     use crate::step::{StepOutcome, StepRun, StepSpec};
 
     fn step(id: &str, inputs: &[&str], migrates: bool) -> StepSpec {

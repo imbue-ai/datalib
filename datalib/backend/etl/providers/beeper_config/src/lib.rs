@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `beeper` source.
-//! Schema-only (serde + anyhow), so the orchestrator can name `BeeperConfig`
+//! Schema-only (serde + anyhow), so `datalib-step` can name `BeeperConfig`
 //! without linking the provider.
 
 use std::path::PathBuf;
@@ -43,7 +43,7 @@ impl BeeperConfig {
 
 /// Params for the beeper **render** step. Split from [`BeeperConfig`]
 /// (the download-step params) so each step's params carry only what
-/// that wave reads.
+/// that step reads.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BeeperRenderConfig {

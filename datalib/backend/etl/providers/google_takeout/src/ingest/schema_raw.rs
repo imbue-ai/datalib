@@ -281,6 +281,12 @@ pub const LADDER: &[Migration] = &[
         name: "the Voice files are read again for the calls whose names do not say what they are",
         apply: |conn| Box::pin(read_again(conn, REREAD_V4)),
     },
+    Migration {
+        version: 5,
+        name: "the Voice files are read again: a message's, a bill's and a group's ids hash \
+               with blake3",
+        apply: |conn| Box::pin(read_again(conn, REREAD_V5)),
+    },
 ];
 
 /// The feeds whose reader changed what it makes of an unchanged file:
@@ -311,6 +317,11 @@ pub const REREAD_V3: &[&str] = &["google_takeout/google_chat"];
 /// A failed file was left unstamped, but the parts of a zipped export
 /// were marked read, so only this brings it back.
 pub const REREAD_V4: &[&str] = &["google_takeout/google_voice"];
+
+/// A Voice message's, bill's and group conversation's ids hash their text
+/// with blake3. The feed deletes what its files no longer hold, so reading
+/// every file writes each under its new id and deletes it under the old.
+pub const REREAD_V5: &[&str] = &["google_takeout/google_voice"];
 
 /// Delete these feeds' stamps from `ingested_files`, so the next sync
 /// reads their files whole, as if new. The `google_takeout/archives`

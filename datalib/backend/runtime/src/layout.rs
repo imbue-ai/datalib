@@ -87,6 +87,11 @@ pub const SUPERVISOR_DB: &str = "supervisor.sqlite";
 /// advisory, naming the holder so a refused server can say where the
 /// running one is.
 pub const LOCK_FILE: &str = "lock";
+/// This library's id, relative to `system/`: one uuid on one line,
+/// minted the first time a server opens the library and never changed.
+/// A copied `datalib:` link carries it (`datalib/backend/uri/README.md`),
+/// and the desktop app reads it to find which library a link is for.
+pub const LIBRARY_ID_FILE: &str = "library-id";
 /// The packages this root's config lists, unpacked, relative to the
 /// data root: one directory per package, named by its pinned manifest
 /// hash (`docs/dev/packages.md`).
@@ -129,7 +134,7 @@ pub fn index_step_dir(data_root: &Path) -> PathBuf {
 }
 
 /// `data_root/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`: the
-/// grid_rows/markdowns/edges index. Resolved from `data_root` alone by
+/// grid_rows/documents/edges index. Resolved from `data_root` alone by
 /// both the step that writes it and the applet that reads it, so this
 /// helper is the contract between them.
 pub fn grid_index_db(data_root: &Path) -> PathBuf {
@@ -167,6 +172,10 @@ pub fn remote_media_db(data_root: &Path) -> PathBuf {
 
 pub fn remote_media_dir(data_root: &Path) -> PathBuf {
     system_dir(data_root).join(REMOTE_MEDIA_DIR)
+}
+
+pub fn library_id_file(data_root: &Path) -> PathBuf {
+    system_dir(data_root).join(LIBRARY_ID_FILE)
 }
 
 pub fn lock_file(data_root: &Path) -> PathBuf {

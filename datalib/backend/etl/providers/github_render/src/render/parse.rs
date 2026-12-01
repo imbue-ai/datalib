@@ -93,7 +93,7 @@ fn repository(source_id: &str, base: Option<&Value>, name: &str) -> Container {
     let id = super::ids::repository(source_id, &id);
     Container {
         uuid: id.uuid,
-        kind: "GitHub repository",
+        kind: crate::kinds::GITHUB_REPOSITORY,
         entity_kind: id.entity_kind,
         upstream_id: id.natural_key,
     }
@@ -170,7 +170,7 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
 struct ChildKind {
     table: &'static str,
     entity: &'static str,
-    kind: &'static str,
+    kind: datalib_schema::kinds::Kind,
     section: Section,
     /// The payload field the row's `created_at` is read from.
     created_at: &'static str,
@@ -179,7 +179,7 @@ struct ChildKind {
 const ISSUE_COMMENTS: ChildKind = ChildKind {
     table: "issue_comments",
     entity: KIND_ISSUE_COMMENT,
-    kind: "GitHub PR Comment",
+    kind: crate::kinds::GITHUB_PR_COMMENT,
     section: Section::General,
     created_at: "created_at",
 };
@@ -187,7 +187,7 @@ const ISSUE_COMMENTS: ChildKind = ChildKind {
 const PR_REVIEWS: ChildKind = ChildKind {
     table: "pr_reviews",
     entity: KIND_PR_REVIEW,
-    kind: "GitHub Review",
+    kind: crate::kinds::GITHUB_REVIEW,
     section: Section::Review,
     created_at: "submitted_at",
 };
@@ -195,7 +195,7 @@ const PR_REVIEWS: ChildKind = ChildKind {
 const PR_REVIEW_COMMENTS: ChildKind = ChildKind {
     table: "pr_review_comments",
     entity: KIND_PR_REVIEW_COMMENT,
-    kind: "GitHub Review Comment",
+    kind: crate::kinds::GITHUB_REVIEW_COMMENT,
     section: Section::Inline,
     created_at: "created_at",
 };

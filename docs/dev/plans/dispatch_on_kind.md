@@ -52,6 +52,8 @@ Contacts add one more kind of branching, but at render time: each source turns i
 
 Two registries stay distinct, as in the first tab: a **name** (`datalib:<kind>/…`) is resolved, drawn as a chip, opened and given a menu; an **address** (`/data/…/<kind>/…`) hands out bytes. A chip's menu can offer "Open file" by asking the bytes route, but the two are looked up separately.
 
+**A node's kind is not a kind of name, and it already has one owner.** A grid row's or a data node's kind, such as `Notion Page`, `Slack Thread` or `LLM Response`, is a `datalib_schema::kinds::Kind` constant. It is defined once, in the `kinds.rs` of the crate that writes it, or of the crate that the sources writing it share: `LLM Response` is in chat-common, `Contact` in contact-common (PR #2138). Every such node is named by the one kind of name `datalib:node/…` (or `datalib:doc/…` when it is a page). When a facet comes to depend on what a node is, for example a card that opens a `Notion Page` differently from a `Slack Thread`, that node kind joins this registry through the crate that defines it, beside the constant. It does not join through a table keyed by the label somewhere else.
+
 ## 3. Before, after, and what a person notices
 
 | Change | Before | After | What a person notices |

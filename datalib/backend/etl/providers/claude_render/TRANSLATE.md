@@ -72,7 +72,12 @@ the grid `kind` `Project`: its description, its custom instructions,
 and one `Project Knowledge` section per knowledge document. A document
 is cut at the render step's `max_project_doc_bytes` (default 128 KiB)
 with a visible marker; the raw store keeps all of it. A conversation's
-`project` grid column carries the project's name.
+`project` grid column carries the project's name, and the conversation
+sits in the project's page, which owns the project's node. A project the
+store holds no row of has no page: it is emitted once, with no name,
+under the render unit `projects with no page`, listed by seeks over the
+raw store's `conversations_by_project` index on the payload's
+`project.uuid`, which reads no payload.
 
 ## Ids and links
 

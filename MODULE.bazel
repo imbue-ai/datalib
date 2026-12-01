@@ -57,7 +57,7 @@ bazel_dep(name = "platforms", version = "1.1.0")
 # what the root module can *see*, not what the build uses.
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 
-# doltlite v0.51.13: the amalgamation, a single-file `doltlite.c` with the
+# doltlite v0.51.16: the amalgamation, a single-file `doltlite.c` with the
 # SQLite core, the prolly-tree engine and the `dolt_*` SQL surface, built
 # by `//third-party/doltlite:sqlite3` into every binary.
 #
@@ -66,9 +66,9 @@ bazel_dep(name = "bazel_skylib", version = "1.9.2")
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 http_archive(
     name = "doltlite_amalgamation",
-    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.13/doltlite-amalgamation-0.51.13.zip"],
-    sha256 = "5fc1cec33198b93214c54f8c16ca0d4d048677b6951a6be2a3db982fafc6e824",
-    strip_prefix = "doltlite-amalgamation-0.51.13",
+    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.16/doltlite-amalgamation-0.51.16.zip"],
+    sha256 = "974c2ce2924b7d99031f380cc2554130c284f6cd6407bb3a5926d1da122ccb36",
+    strip_prefix = "doltlite-amalgamation-0.51.16",
     build_file = "//third-party/doltlite:amalgamation.BUILD",
 )
 
@@ -165,9 +165,9 @@ http_archive(
 # `//tools:version_pins_test` fails if the two pins drift.
 http_archive(
     name = "doltlite_autoconf",
-    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.13/doltlite-autoconf-0.51.13.tar.gz"],
-    sha256 = "fe14167bbf61035f4111e676c7cc4f150c2cab7daade82bba8064703dd79009b",
-    strip_prefix = "doltlite-autoconf-0.51.13",
+    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.16/doltlite-autoconf-0.51.16.tar.gz"],
+    sha256 = "3b2bfdb51df7c4bf519f8361c674d7f70290997102104b262ee0394aa30e0559",
+    strip_prefix = "doltlite-autoconf-0.51.16",
     build_file = "//third-party/doltlite:autoconf.BUILD",
 )
 
@@ -706,8 +706,10 @@ npm.npm_translate_lock(
 )
 use_repo(npm, "npm_lint")
 
-# The latchkey CLI's 7-package tree, from a checked-in lockfile where
-# every tarball carries a sha512, with lifecycle hooks disabled. It
+# The latchkey CLI's tree (latchkey and nine packages under it, plus
+# `@napi-rs/keyring`'s prebuilt binary for each platform), from a
+# checked-in lockfile where every tarball carries a sha512, with
+# lifecycle hooks disabled. It
 # replaces the `npm install
 # latchkey@<v>` that `datalib/tauri/stage-runtime.sh` ran against the
 # live registry — with no lockfile, no integrity checking, and
