@@ -333,7 +333,7 @@ Four producers, each needing less of a provider than the one before:
   contact for the same handle replaces the baseline and keeps every
   name it saw (`document_contacts`).
 
-Every `RenderedMarkdown` carries its `contacts`. The render store holds
+Every `RenderedDocument` carries its `contacts`. The render store holds
 them in two tables: `source_contacts` (`document_uuid`, `contact_key`,
 `source_id`, `name`, and the whole record as `contact_json`) and `source_contact_handles` (`document_uuid`,
 `contact_key`, `handle`).

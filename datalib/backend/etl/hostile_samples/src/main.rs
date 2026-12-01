@@ -35,7 +35,7 @@ use datalib_etl_chat_common::{
 };
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::MessageHeader;
@@ -199,7 +199,7 @@ fn header_and_title() -> Vec<Document> {
 }
 
 /// Each document as `(name, markdown)`, named by its family and uuid.
-fn named(docs: Vec<RenderedMarkdown>, family: &str) -> Vec<(String, String)> {
+fn named(docs: Vec<RenderedDocument>, family: &str) -> Vec<(String, String)> {
     docs.into_iter()
         .map(|d| (format!("{family}: {}", d.document_uuid), join(&d.sections)))
         .collect()

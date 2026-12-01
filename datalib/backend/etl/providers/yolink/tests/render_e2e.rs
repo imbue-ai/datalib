@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_etl_yolink::ingest::schema_raw::{YolinkDeviceRow, YolinkReadingRow};
@@ -69,14 +69,14 @@ async fn seed(pool: &SqlitePool, rows: &[(&str, &str, i64, f64)], devices: &[(&s
 /// does once the driver has found the page stale. Returns the emitted
 /// documents and the commit the render consumed — what the render step
 /// would record as the cursor.
-fn render_once(raw_path: &Path, pin: Option<&str>) -> (Vec<RenderedMarkdown>, Option<String>) {
+fn render_once(raw_path: &Path, pin: Option<&str>) -> (Vec<RenderedDocument>, Option<String>) {
     let mut emitted = Vec::new();
     let range = RawRange {
         pin,
         ..RawRange::cold()
     };
     let parsed = parse(raw_path, range).unwrap();
-    let mut on_doc = |md: RenderedMarkdown| {
+    let mut on_doc = |md: RenderedDocument| {
         emitted.push(md);
         Ok(())
     };

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::Result;
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
 use datalib_etl_render::inputs::{Lookup, RenderUnit, RenderUnits};
 use datalib_etl_render::message::MessageHeader;
@@ -369,7 +369,7 @@ pub fn render_notion(
     stanza: &str,
     blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
     if parsed.pages.is_empty() && parsed.comments.is_empty() {
@@ -432,7 +432,7 @@ pub fn render_notion(
             .map_or(document_uuid.as_str(), |r| r.uuid.as_str());
         let sections = vec![Section::frame(front.draw()), Section::keyed(page_row, out)];
 
-        on_doc_complete(RenderedMarkdown {
+        on_doc_complete(RenderedDocument {
             text_hash_blake3: None,
             document_uuid: document_uuid.clone(),
             source_id: stanza.to_string(),
@@ -486,7 +486,7 @@ pub fn render_notion(
         let author_of = |c: &Value| comment_author_handle(c, emails);
         let (front, sections) = thread_sections(stanza, page_title, members, anchor, &author_of);
         let rows = doc.rows.clone();
-        on_doc_complete(RenderedMarkdown {
+        on_doc_complete(RenderedDocument {
             text_hash_blake3: None,
             document_uuid: document_uuid.clone(),
             source_id: stanza.to_string(),
@@ -609,7 +609,7 @@ mod tests {
             "notion",
             &step,
             &Progress::noop(),
-            &mut |md: RenderedMarkdown| {
+            &mut |md: RenderedDocument| {
                 if md.rows.iter().any(|r| r.kind == crate::kinds::NOTION_PAGE) {
                     pages.push(join(&md.sections));
                 }
@@ -748,9 +748,9 @@ mod tests {
         )
     }
 
-    fn render(parsed: &ParsedNotion) -> (Vec<RenderedMarkdown>, RenderSummary) {
-        let mut emitted: Vec<RenderedMarkdown> = Vec::new();
-        let mut on_doc = |md: RenderedMarkdown| {
+    fn render(parsed: &ParsedNotion) -> (Vec<RenderedDocument>, RenderSummary) {
+        let mut emitted: Vec<RenderedDocument> = Vec::new();
+        let mut on_doc = |md: RenderedDocument| {
             emitted.push(md);
             Ok(())
         };
@@ -907,8 +907,8 @@ mod tests {
             })],
             ..Default::default()
         };
-        let mut emitted: Vec<RenderedMarkdown> = Vec::new();
-        let mut on_doc = |md: RenderedMarkdown| {
+        let mut emitted: Vec<RenderedDocument> = Vec::new();
+        let mut on_doc = |md: RenderedDocument| {
             emitted.push(md);
             Ok(())
         };

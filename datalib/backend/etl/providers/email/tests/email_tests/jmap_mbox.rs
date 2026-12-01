@@ -25,7 +25,7 @@ const BRIEFING_THREAD: &str = "19b8d627a801a2b0";
 fn thread_uuid(account_id: &str, thread_id: &str) -> String {
     ids::thread("star-trek-mbox", account_id, thread_id).uuid
 }
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 
@@ -62,7 +62,7 @@ fn every_thread(store: &EmailStore) -> Vec<EmailThreadRenderUnit> {
 pub(crate) fn render_paged(
     store: &EmailStore,
     size: PageSize,
-) -> (Vec<RenderedMarkdown>, Vec<PageEnd>) {
+) -> (Vec<RenderedDocument>, Vec<PageEnd>) {
     let mut docs = Vec::new();
     let mut pages = Vec::new();
     render_store(

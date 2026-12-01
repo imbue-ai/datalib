@@ -823,7 +823,7 @@ pub fn model_file(models_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_render::grid_index::RenderedMarkdown;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::section::{join, Section};
     use datalib_schema::grid_rows::GridRow;
     use datalib_schema::providers::Provider;
@@ -844,11 +844,11 @@ mod tests {
     }
 
     /// A document as a renderer hands it over.
-    fn rendered_doc(uuid: &str, sections: Vec<Section>) -> RenderedMarkdown {
+    fn rendered_doc(uuid: &str, sections: Vec<Section>) -> RenderedDocument {
         rendered_doc_of(GROUP, uuid, sections)
     }
 
-    fn rendered_doc_of(group: &str, uuid: &str, sections: Vec<Section>) -> RenderedMarkdown {
+    fn rendered_doc_of(group: &str, uuid: &str, sections: Vec<Section>) -> RenderedDocument {
         let row = GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Test)
@@ -862,7 +862,7 @@ mod tests {
             .item_count(Some(1))
             .build()
             .unwrap();
-        RenderedMarkdown {
+        RenderedDocument {
             text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: group.to_string(),
@@ -891,11 +891,11 @@ mod tests {
         ]
     }
 
-    fn commit(root: &Path, docs: &[RenderedMarkdown], removed: &[String]) {
+    fn commit(root: &Path, docs: &[RenderedDocument], removed: &[String]) {
         commit_of(root, GROUP, docs, removed)
     }
 
-    fn commit_of(root: &Path, group: &str, docs: &[RenderedMarkdown], removed: &[String]) {
+    fn commit_of(root: &Path, group: &str, docs: &[RenderedDocument], removed: &[String]) {
         let store = IndexedMarkdownStore::open(&render_root_of(root, group)).unwrap();
         for d in docs {
             store.put_document(d).unwrap();
@@ -1061,7 +1061,7 @@ mod tests {
     async fn keyword_progress_counts_the_documents_owed() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
-        let docs: Vec<RenderedMarkdown> = ["d-tea", "d-hush"]
+        let docs: Vec<RenderedDocument> = ["d-tea", "d-hush"]
             .into_iter()
             .map(|u| rendered_doc(u, thread(u)))
             .collect();

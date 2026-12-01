@@ -91,7 +91,7 @@ Concretely:
   an argument; the shell reads the clock once (`DATALIB_DAG_NOW`
   where a step has it).
 - **A value that already carries the bytes should not also write
-  them.** `RenderedMarkdown` holds `sections` that concatenate to the
+  them.** `RenderedDocument` holds `sections` that concatenate to the
   `.md`; the write belongs in the sink that receives it, not in the
   renderer that built it.
 - **A plan before a loop.** When a walk has passes — a forward walk

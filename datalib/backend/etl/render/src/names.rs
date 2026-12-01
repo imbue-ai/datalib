@@ -20,13 +20,13 @@ use datalib_schema::edges::EdgeRow;
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::search_terms::SearchTerm;
 
-use crate::grid_index::RenderedMarkdown;
+use crate::grid_index::RenderedDocument;
 use crate::html::{is_bidi_control, without_bidi_controls};
 
 /// `md` as it is stored. Borrowed when nothing needed changing, which is
 /// nearly always, so a document's sections are copied only when it
 /// changes.
-pub(crate) fn cleaned(md: &RenderedMarkdown) -> Cow<'_, RenderedMarkdown> {
+pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
     let mut changed = false;
     let mut rows = md.rows.clone();
     for row in &mut rows {
@@ -52,7 +52,7 @@ pub(crate) fn cleaned(md: &RenderedMarkdown) -> Cow<'_, RenderedMarkdown> {
     if !changed {
         return Cow::Borrowed(md);
     }
-    Cow::Owned(RenderedMarkdown {
+    Cow::Owned(RenderedDocument {
         document_uuid: md.document_uuid.clone(),
         source_id: md.source_id.clone(),
         upstream_cursor: md.upstream_cursor.clone(),
@@ -221,7 +221,7 @@ mod tests {
 
     /// What the store gives back for `md` once it is written, the way
     /// every caller of the store writes one.
-    fn stored(md: RenderedMarkdown) -> RenderedMarkdown {
+    fn stored(md: RenderedDocument) -> RenderedDocument {
         let td = tempfile::tempdir().unwrap();
         let dir = td.path();
         let st = IndexedMarkdownStore::open(dir).unwrap();
@@ -237,8 +237,8 @@ mod tests {
         docs.pop().expect("one document")
     }
 
-    fn doc(row: GridRow) -> RenderedMarkdown {
-        RenderedMarkdown {
+    fn doc(row: GridRow) -> RenderedDocument {
+        RenderedDocument {
             document_uuid: "md-1".into(),
             source_id: "src".into(),
             upstream_cursor: None,
@@ -368,7 +368,7 @@ mod tests {
         troi.names = vec![format!("Deanna {RLO}Troi"), "Deanna\u{200F}".into()];
         troi.org = Some(format!("{RLO}Betazed"));
         troi.groups = vec![format!("Bridge{RLO}")];
-        let got = stored(RenderedMarkdown {
+        let got = stored(RenderedDocument {
             contacts: vec![troi],
             ..doc(r)
         });
@@ -399,7 +399,7 @@ mod tests {
             "Q".into(),
             "q@continuum.test".into(),
         ];
-        let got = stored(RenderedMarkdown {
+        let got = stored(RenderedDocument {
             contacts: vec![q],
             ..doc(row().build().unwrap())
         });

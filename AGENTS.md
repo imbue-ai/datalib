@@ -591,7 +591,7 @@ never parses it back. Structured fields come from
 the renderer emits — those two attributes are load-bearing
 (`ui/src/cards/chatSections.js::messageAncestor`). Where each message
 begins comes from the projection too: a renderer hands its document over
-as `RenderedMarkdown::sections`, and the render store keeps their
+as `RenderedDocument::sections`, and the render store keeps their
 layout
 ([`data_architecture_parse_and_render.md`](docs/dev/data_architecture_parse_and_render.md)
 §"One section cannot reach the next"). If you find yourself writing a
@@ -1048,7 +1048,7 @@ download could not do goes into the one `RunProblems` its `fetch` is
 handed (`run_problems::collecting`;
 [`data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md)
 §"Error handling"). A record render could not fully project goes on its
-document's `RenderedMarkdown::problems`, or through
+document's `RenderedDocument::problems`, or through
 `RenderCtx::report_*` when there is no document yet. Each step keeps
 its rows in its own stores, and a person sees them there, as the Manage
 row's count and the banner above the document

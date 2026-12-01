@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_inline, escape_name_inline, escape_text, md_link_dest};
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::{chip_link, stamp_text_html, MessageHeader};
@@ -181,7 +181,7 @@ pub fn build(
     store: &Store,
     project_id: &str,
     inputs: &Inputs,
-) -> RenderedMarkdown {
+) -> RenderedDocument {
     inputs.read("projects", project_id);
     let project = store.projects.get(project_id);
     if let Some((uid, _)) = &store.user {
@@ -379,7 +379,7 @@ pub fn build(
         .lineage(&above)
         .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems);
     rows.splice(0..0, doc_row);
-    RenderedMarkdown {
+    RenderedDocument {
         text_hash_blake3: None,
         document_uuid: facts.id.uuid.clone(),
         source_id: source_id.to_string(),

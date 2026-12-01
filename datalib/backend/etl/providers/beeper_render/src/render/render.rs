@@ -16,7 +16,7 @@ use datalib_etl::blob_cas::{self, BlobBundle};
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderUnits};
 use datalib_etl_chat_common::NormalizedChat;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::pages::batches;
 use datalib_etl_render::photo;
 
@@ -63,7 +63,7 @@ pub fn render_all(
     parsed: &ParsedBeeper,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     raw_db_path: &Path,
     blob_bytes: u64,
 ) -> Result<RenderSummary> {
@@ -92,7 +92,7 @@ fn render_open(
     source_id: &str,
     blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     cas: Option<&blob_cas::BlobCas>,
     blob_bytes: u64,
 ) -> Result<RenderSummary> {

@@ -29,11 +29,10 @@ pub struct DocumentRow {
     /// is mutable and two groups may share one.
     #[col(sql = "VARCHAR(64)")]
     pub source_id: String,
-    /// Optional provider-defined cheap-probe value, consulted *before*
-    /// loading payloads to decide whether a document has changed.
-    /// Slack stamps each thread's `MAX(fetched_at_utc)` here so the next run
-    /// can skip untouched threads without reading them. NULL for
-    /// providers with no such signal.
+    /// The source's own mark of the version the document was rendered
+    /// from: a calendar event's or a contact's `modified_at`. Nothing reads
+    /// it to decide whether a document changed. NULL for every other
+    /// source.
     #[col(sql = "VARCHAR(64)")]
     pub upstream_cursor: Option<String>,
     /// Opaque version string for the renderer that produced the document.

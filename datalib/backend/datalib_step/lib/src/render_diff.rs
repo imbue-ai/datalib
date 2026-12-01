@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 use datalib_dag::events::Event;
 use datalib_etl::progress::Progress;
 use datalib_etl_render::diff::{diff_document, Counts};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_etl_render::processor::{Emitted, Input, RenderCtx, RenderProcessor, RenderUnitEnd};
 use datalib_etl_render::section::Section;
@@ -222,7 +222,7 @@ struct Side {
 /// One emitted document with its markdown as sections, read off the
 /// file the renderer just wrote when it declared none.
 struct Collected {
-    md: RenderedMarkdown,
+    md: RenderedDocument,
     sections: Vec<Section>,
 }
 
@@ -317,7 +317,7 @@ pub fn render_diff_source(
             // about the source's entity but is not it, and the source's
             // own row keeps its uuid. `upstream_id` is the backpointer to
             // the real thing, which is what a person copying it wants.
-            let doc = RenderedMarkdown {
+            let doc = RenderedDocument {
                 text_hash_blake3: None,
                 document_uuid: uuid.to_string(),
                 source_id: name.clone(),
@@ -583,7 +583,7 @@ mod tests {
             }
             async fn run(&self, ctx: &RenderCtx<'_>) -> Result<String> {
                 for i in 0..self.0 {
-                    let emitted = ctx.emit_doc(RenderedMarkdown {
+                    let emitted = ctx.emit_doc(RenderedDocument {
                         text_hash_blake3: None,
                         document_uuid: format!("d{i}"),
                         source_id: "s".into(),

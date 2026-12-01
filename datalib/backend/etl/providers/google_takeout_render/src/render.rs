@@ -17,7 +17,7 @@ use datalib_etl_chat_common::types::{
 };
 use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{render_batched, ChatBlobs};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_handle::Handle;
@@ -148,7 +148,7 @@ pub fn render(
     raw_dir: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     range: RawRange<'_>,
     blob_bytes: u64,
 ) -> Result<RenderOutcome> {
@@ -184,7 +184,7 @@ fn render_open(
     source_id: &str,
     blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     range: RawRange<'_>,
     blob_bytes: u64,
 ) -> Result<RenderOutcome> {

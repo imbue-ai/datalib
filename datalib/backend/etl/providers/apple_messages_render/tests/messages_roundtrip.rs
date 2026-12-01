@@ -15,7 +15,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl_apple_messages::processor::mirror_options;
 use datalib_etl_apple_messages_config::AppleMessagesConfig;
 use datalib_etl_apple_messages_render::render::{chat_uuid, render, Dropped, Rendered};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_etl_sqlite_mirror::mirror;
@@ -82,7 +82,7 @@ impl Fixture {
 
     /// One render pass: the documents it emitted, the chats it named
     /// with nothing (gone), and what it consumed and dropped.
-    async fn render(&self, cursor: Option<&str>) -> (Vec<RenderedMarkdown>, Vec<String>, Rendered) {
+    async fn render(&self, cursor: Option<&str>) -> (Vec<RenderedDocument>, Vec<String>, Rendered) {
         let (raw, cursor) = (self.raw.clone(), cursor.map(str::to_string));
         tokio::task::spawn_blocking(move || {
             let stale = HashSet::new();
@@ -92,7 +92,7 @@ impl Fixture {
                 stale: Some(&stale),
             };
             let mut docs = Vec::new();
-            let mut on_doc = |md: RenderedMarkdown| {
+            let mut on_doc = |md: RenderedDocument| {
                 docs.push(md);
                 Ok(())
             };
@@ -144,7 +144,7 @@ fn fixture_db() -> PathBuf {
 }
 
 /// Every page rendered for one chat, concatenated.
-fn pages(docs: &[RenderedMarkdown], chat_guid: &str) -> String {
+fn pages(docs: &[RenderedDocument], chat_guid: &str) -> String {
     let uuid = chat_uuid("messages", chat_guid);
     let mut out = String::new();
     for doc in docs

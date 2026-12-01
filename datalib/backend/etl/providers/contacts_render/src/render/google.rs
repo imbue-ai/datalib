@@ -359,7 +359,7 @@ fn items<'a>(person: &'a Value, field: &str) -> impl Iterator<Item = &'a Value> 
 mod tests {
     use super::*;
     use datalib_etl::progress::Progress;
-    use datalib_etl_render::grid_index::RenderedMarkdown;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::inputs::RawRange;
     use datalib_etl_render::section::join;
     use serde_json::json;
@@ -546,7 +546,7 @@ mod tests {
         assert_eq!(one(person("c9", json!({}))).display_name, None);
     }
 
-    fn rendered(people: Vec<LoadedGooglePerson>) -> Vec<RenderedMarkdown> {
+    fn rendered(people: Vec<LoadedGooglePerson>) -> Vec<RenderedDocument> {
         let parsed = ParsedContacts {
             contacts: parse(&people, &groups(), Some("picard@enterprise.test")),
             login: Some("picard@enterprise.test".into()),
@@ -567,7 +567,7 @@ mod tests {
         out
     }
 
-    fn named<'a>(docs: &'a [RenderedMarkdown], name: &str) -> &'a RenderedMarkdown {
+    fn named<'a>(docs: &'a [RenderedDocument], name: &str) -> &'a RenderedDocument {
         docs.iter()
             .find(|d| d.rows[0].contact.as_deref() == Some(name))
             .unwrap_or_else(|| panic!("no page for {name}"))

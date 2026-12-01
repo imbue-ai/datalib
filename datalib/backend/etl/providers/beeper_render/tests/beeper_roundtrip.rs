@@ -14,7 +14,7 @@ use datalib_etl::stop::StopFlag;
 use datalib_etl_beeper::ingest::{self, RawDb};
 use datalib_etl_beeper_render::render::parse::{parse, ParsedBeeper};
 use datalib_etl_beeper_render::render::{ids, render_all, RenderSummary};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_etl_sqlite_mirror::mirror;
@@ -65,7 +65,7 @@ impl Fixture {
         parse(&self.raw, "tng", networks, RawRange::cold())
     }
 
-    fn render(&self) -> Result<(RenderSummary, Vec<RenderedMarkdown>)> {
+    fn render(&self) -> Result<(RenderSummary, Vec<RenderedDocument>)> {
         let parsed = self.parse(None)?;
         let mut docs = Vec::new();
         let summary = render_all(
@@ -150,14 +150,14 @@ fn copy_tree(from: &Path, to: &Path) {
 
 /// Whether a document came through the bridge to `network` (its
 /// `source_label`, after `Beeper:`).
-fn bridged(doc: &RenderedMarkdown, network: &str) -> bool {
+fn bridged(doc: &RenderedDocument, network: &str) -> bool {
     let label = format!("Beeper:{network}");
     doc.rows.iter().any(|r| r.source_label == label)
 }
 
 /// The markdown of the document bridged to `network` that contains
 /// `needle`; any of its documents for `""`.
-fn md_of(docs: &[RenderedMarkdown], network: &str, needle: &str) -> String {
+fn md_of(docs: &[RenderedDocument], network: &str, needle: &str) -> String {
     docs.iter()
         .filter(|d| bridged(d, network))
         .map(|d| join(&d.sections))

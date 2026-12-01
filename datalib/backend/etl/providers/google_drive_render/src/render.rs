@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::section::Section;
 use datalib_etl_render::title::Title;
@@ -60,7 +60,7 @@ pub struct DocInput<'a> {
 
 /// One Doc's document, as it goes in the store. `inputs` gets every raw
 /// row it read.
-pub fn render_doc(source_id: &str, input: &DocInput<'_>, inputs: &Inputs) -> RenderedMarkdown {
+pub fn render_doc(source_id: &str, input: &DocInput<'_>, inputs: &Inputs) -> RenderedDocument {
     let DocInput {
         file_id,
         entry,
@@ -153,7 +153,7 @@ pub fn render_doc(source_id: &str, input: &DocInput<'_>, inputs: &Inputs) -> Ren
         problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p));
     }
 
-    RenderedMarkdown {
+    RenderedDocument {
         text_hash_blake3: None,
         document_uuid: file.id.uuid.clone(),
         source_id: source_id.to_string(),
