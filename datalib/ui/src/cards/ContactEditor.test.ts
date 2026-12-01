@@ -41,6 +41,28 @@ const linked: NormalizedContact["handles"] = [
 ];
 
 describe("ContactEditor", () => {
+  /** A photo the server answers 404 for, its bytes not held, showed as a
+   *  broken image in the drop zone; the zone falls back to its placeholder,
+   *  and a photo set later is drawn again. */
+  it("draws no broken image for a photo that will not load", async () => {
+    const editor = mount(ContactEditor, {
+      props: {
+        contactId: "c-geordi",
+        photoUrl: "/data/contacts/ingest/ref/google_photos/PROFILE%2F1c1",
+        linked,
+        sources: [],
+        sourceName: (id: string) => id,
+      },
+    });
+    await flushPromises();
+    await editor.find("img.contact-edit-thumb").trigger("error");
+    expect(editor.find("img.contact-edit-thumb").exists()).toBe(false);
+    expect(editor.find(".contact-edit-drop").text()).toBe("Drop a photo");
+
+    await editor.setProps({ photoUrl: "/applet/datalib_contacts/photo/c-geordi?v=2" });
+    expect(editor.find("img.contact-edit-thumb").exists()).toBe(true);
+  });
+
   /** The handle's label input took its value from the prop alone, so any
    *  re-render before the blur (a contacts answer landing just after
    *  Edit) wrote the old label back over what was typed, and the label

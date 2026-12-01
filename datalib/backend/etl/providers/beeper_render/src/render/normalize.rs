@@ -23,7 +23,8 @@ use super::ids;
 use super::parse::{Blob, DocRenderUnit, Event, ParsedBeeper, Person, Room};
 use super::RENDER_VERSION;
 
-/// Each avatar the blob store holds as an image, by blake3.
+/// Each avatar the blob store holds as an image, by its path under
+/// `media/`, linked by its key.
 pub type Avatars = HashMap<String, Photo>;
 
 /// Everything one network's chats need to render: the profile that
@@ -309,7 +310,11 @@ fn contact(source_id: &str, p: &Person, avatars: &Avatars) -> Option<NormalizedC
     let mut c = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
     c.names = p.names.clone();
     c.handles = p.handles.clone();
-    c.photo = p.avatar.as_ref().and_then(|h| avatars.get(h)).cloned();
+    c.photo = p
+        .avatar
+        .as_ref()
+        .and_then(|(path, _)| avatars.get(path))
+        .cloned();
     c.account = p.is_self;
     Some(c)
 }

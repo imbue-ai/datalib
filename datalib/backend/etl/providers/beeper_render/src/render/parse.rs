@@ -64,8 +64,9 @@ pub struct Person {
     /// Every way the source knows to reach them, `handle` among them.
     pub handles: Vec<ContactHandle>,
     pub is_self: bool,
-    /// blake3 of their avatar in the blob CAS, where the app had cached it.
-    pub avatar: Option<String>,
+    /// Their avatar where the app had cached it and the download copied
+    /// it: its path under `media/`, its key, and the blake3 of its bytes.
+    pub avatar: Option<(String, String)>,
 }
 
 impl Person {
@@ -532,7 +533,10 @@ async fn people(
             .try_get::<Option<String>, _>("img_url")?
             .as_deref()
             .and_then(media_path)
-            .and_then(|path| files.get(&MediaFileRow::id_of(&path)).cloned());
+            .and_then(|path| {
+                let blake3 = files.get(&MediaFileRow::id_of(&path)).cloned()?;
+                Some((path, blake3))
+            });
         out.entry(room_id).or_default().push(Person {
             handle: handles.iter().find_map(|h| h.handle.clone()),
             mxid,
