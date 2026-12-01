@@ -54,7 +54,9 @@ to one date of someone else's meeting — stands alone and says so.
 **Where a row sits** (`docs/dev/grid_rows.md` §"`parent_uuid`…"). The
 calendar is a place, keyed by upstream's id for it (a CalDAV collection,
 a Google calendar id), which a rename keeps; each event is read together
-inside it. A changed occurrence sits in the calendar beside its series:
+inside it. The calendar is emitted once (`calendar_node`, which owns
+itself), every one the account lists, empty or not; an event carries
+its own node alone. A changed occurrence sits in the calendar beside its series:
 the links between the two are `Link` edges, not parents.
 
 ## Dates in the grid

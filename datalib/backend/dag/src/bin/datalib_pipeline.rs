@@ -1,5 +1,5 @@
-//! `datalib-pipeline` — run a DAG config file (see `datalib_dag::config`
-//! for the schema).
+//! `datalib-pipeline` — run a DAG config file (see `datalib_config` for
+//! the schema).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -24,9 +24,9 @@ const VERSION_RESOLVED: &str = {
     }
 };
 use datalib_dag::cli::{Cli, Verb};
-use datalib_dag::disk_space::human_bytes;
 use datalib_dag::subprocess::Shrink;
-use datalib_dag::{config, subprocess, NdjsonSink};
+use datalib_dag::{config_check, subprocess, NdjsonSink};
+use datalib_source_common::byte_size::human_bytes;
 use datalib_supervisor_store::store::{JobKind, RequestOutcome, Store};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -181,7 +181,7 @@ async fn main() -> Result<()> {
                     n => format!(", {n} entr{} dropped", if n == 1 { "y" } else { "ies" }),
                 },
             );
-            for line in config::expansion_lines(&checked.expansions) {
+            for line in config_check::expansion_lines(&checked.expansions) {
                 println!("{line}");
             }
         }
@@ -334,29 +334,13 @@ async fn main() -> Result<()> {
                 .map_err(|why| anyhow::anyhow!("{why}"))?
         }
     };
-    say_how_the_prepare_pass_went(&store).await?;
+    say_how_the_prepare_pass_went(&store, &graph, &data_root).await?;
 
     #[allow(clippy::disallowed_macros)]
     let code = match own {
         Own::Request(own) => {
             for s in report.iter().flat_map(|r| &r.steps) {
                 println!("{}", s.line());
-            }
-            // A dropped config entry is reported here as well as before
-            // the run, because the per-step report is the thing a person
-            // actually reads at the end — and an entry that was dropped
-            // has no row in it, so silence would read as "everything ran".
-            if dropped_entries > 0 {
-                println!(
-                    "\n{dropped_entries} config entr{} dropped and did not run; \
-                     see the diagnostics above, or run `datalib-pipeline check {}`",
-                    if dropped_entries == 1 {
-                        "y was"
-                    } else {
-                        "ies were"
-                    },
-                    config_path.display()
-                );
             }
             // Still open only when the loop was stopped under it: a
             // request nobody is waiting on must not be left for the next
@@ -370,7 +354,7 @@ async fn main() -> Result<()> {
                     Some(RequestOutcome::Stopped)
                 }
             };
-            exit_code(outcome, dropped_entries)
+            exit_code(outcome)
         }
         Own::Job(id) => {
             let error = match store.job(&id).await?.and_then(|j| j.closed) {
@@ -393,8 +377,26 @@ async fn main() -> Result<()> {
             }
         }
     };
+    // A dropped config entry is reported here as well as before the run,
+    // because the report above is the thing a person actually reads at
+    // the end, and an entry that was dropped has no row in it: silence
+    // would read as "everything ran", and a script checking the exit code
+    // would hear the same.
+    #[allow(clippy::disallowed_macros)]
+    if dropped_entries > 0 {
+        println!(
+            "\n{dropped_entries} config entr{} dropped and did not run; \
+             see the diagnostics above, or run `datalib-pipeline check {}`",
+            if dropped_entries == 1 {
+                "y was"
+            } else {
+                "ies were"
+            },
+            config_path.display()
+        );
+    }
     store.close().await;
-    std::process::exit(code);
+    std::process::exit(with_dropped(code, dropped_entries));
 }
 
 /// Who opens the jobs a `datalib-pipeline` verb writes.
@@ -468,25 +470,32 @@ async fn follow_or_lock(data_root: &Path, store: &Store, own: &Own) -> Result<Ta
     }
 }
 
-/// The steps the last prepare pass could not prepare, and those it found
-/// need to run again, one line each on stderr.
-async fn say_how_the_prepare_pass_went(store: &Store) -> Result<()> {
+/// The steps the last prepare pass could not prepare, one line each on
+/// stderr; and while the upgrade it began is not over and nothing re-runs
+/// what it marked, the command that finishes it.
+async fn say_how_the_prepare_pass_went(
+    store: &Store,
+    graph: &datalib_dag::Graph,
+    data_root: &Path,
+) -> Result<()> {
+    use datalib_dag::supervisor::{round::rerun_offer, serve::UPGRADE_REQUESTER, upgrade};
+    let Some(job) = store.latest_prepare_since("").await? else {
+        return Ok(());
+    };
     #[allow(clippy::disallowed_macros)]
-    {
-        if let Some(job) = store.latest_prepare_since("").await? {
-            for row in store.job_steps(&job.id).await? {
-                if let Some(error) = &row.error {
-                    eprintln!("datalib-pipeline: could not prepare {}: {error}", row.step);
-                }
-            }
+    for row in store.job_steps(&job.id).await? {
+        if let Some(error) = &row.error {
+            eprintln!("datalib-pipeline: could not prepare {}: {error}", row.step);
         }
-        for (step, rec) in store.load_state().await?.steps {
-            if rec.needs_rerun {
-                eprintln!(
-                    "datalib-pipeline: {step} needs to run again before it is up to date; sync it"
-                );
-            }
-        }
+    }
+    let open = store.open_requests().await?;
+    if job.closed.is_some() || open.iter().any(|r| r.opened_by == UPGRADE_REQUESTER) {
+        return Ok(());
+    }
+    let owed = rerun_offer(graph, &store.load_state().await?);
+    #[allow(clippy::disallowed_macros)]
+    if let Some(said) = upgrade::unfinished(data_root, &owed) {
+        eprintln!("datalib-pipeline: {said}");
     }
     Ok(())
 }
@@ -547,7 +556,7 @@ async fn say_what_was_given_back(
 /// returns flushes as it is dropped.
 fn log_to_the_run_store(
     data_root: &Path,
-    cfg: Option<&config::DagConfig>,
+    cfg: Option<&datalib_config::DagConfig>,
 ) -> Option<Arc<datalib_runs::ProcessLogWriter>> {
     let commit = datalib_runs::git_hash_and_origin();
     let retention = cfg
@@ -592,11 +601,20 @@ fn tree_bytes(dir: &Path) -> u64 {
         .sum()
 }
 
-fn exit_code(outcome: Option<RequestOutcome>, dropped_entries: usize) -> i32 {
+fn exit_code(outcome: Option<RequestOutcome>) -> i32 {
     match outcome {
-        Some(RequestOutcome::Done) if dropped_entries == 0 => 0,
+        Some(RequestOutcome::Done) => 0,
         Some(RequestOutcome::Stopped) => 130,
         _ => 2,
+    }
+}
+
+/// A verb that did everything else it was asked still exits 2 when a
+/// config entry was dropped: part of what the config names never ran.
+fn with_dropped(code: i32, dropped_entries: usize) -> i32 {
+    match (code, dropped_entries) {
+        (0, 1..) => 2,
+        _ => code,
     }
 }
 
@@ -769,10 +787,10 @@ async fn run_verb(verb: Verb) -> Result<()> {
 
 /// A config that is not there is most often a root not set up yet, so
 /// the error names the command that sets one up.
-fn load_config(path: &Path) -> Result<(config::ConfigCheck, std::path::PathBuf)> {
+fn load_config(path: &Path) -> Result<(config_check::ConfigCheck, std::path::PathBuf)> {
     if !path.exists() {
         let root = match (path.file_name(), path.parent()) {
-            (Some(name), Some(dir)) if name == config::CONFIG_FILE_NAME => {
+            (Some(name), Some(dir)) if name == datalib_config::CONFIG_FILE_NAME => {
                 dir.display().to_string()
             }
             _ => "<data_root>".to_string(),
@@ -782,12 +800,12 @@ fn load_config(path: &Path) -> Result<(config::ConfigCheck, std::path::PathBuf)>
             path.display()
         );
     }
-    config::load_graded(path)
+    config_check::load_graded(path)
 }
 
 #[allow(clippy::disallowed_macros)]
 fn init(data_root: &Path) -> Result<()> {
-    let path = config::root_config_path(data_root);
+    let path = datalib_config::root_config_path(data_root);
     if datalib_dag::starter::write_starter_config(data_root)
         .with_context(|| format!("write {}", path.display()))?
     {

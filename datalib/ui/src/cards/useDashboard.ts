@@ -147,7 +147,7 @@ export function useDashboard(
   }
 
   function openDocument(row: SearchRow) {
-    if (row.markdown_uuid) open(`documentView(${JSON.stringify(row.markdown_uuid)})`);
+    if (row.document_uuid) open(`documentView(${JSON.stringify(row.document_uuid)})`);
   }
 
   const canReveal = isDesktopApp();

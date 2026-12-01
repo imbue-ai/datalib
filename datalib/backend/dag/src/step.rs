@@ -74,7 +74,7 @@ pub struct StepSpec {
     /// The named locks it holds while it runs (`supervisor::locks`);
     /// `None` for the default one its shape gives it. Not in the
     /// fingerprint: it changes when the step may run, not what it makes.
-    pub locks: Option<Vec<(String, crate::supervisor::locks::Hold)>>,
+    pub locks: Option<Vec<(String, datalib_config::locks::Hold)>>,
     /// The `[[groups]]` entry its id's first part names, when one does.
     /// Labels what the step reports; the runner does nothing else with it.
     pub group: Option<String>,
@@ -233,6 +233,14 @@ pub enum StepSignal {
         version: String,
         rows: Option<u64>,
     },
+    /// The step's running process has read `rows` of what `from` sealed:
+    /// its `read{from=…}` metric, which the runner counts against the
+    /// queue it keeps for the step from that producer.
+    Read {
+        step: StepId,
+        from: String,
+        rows: u64,
+    },
 }
 
 impl CheckpointSink {
@@ -250,6 +258,14 @@ impl CheckpointSink {
         self.signal(StepSignal::Checkpoint {
             step: step.clone(),
             version: version.to_string(),
+            rows,
+        });
+    }
+
+    pub fn read(&self, step: &StepId, from: &str, rows: u64) {
+        self.signal(StepSignal::Read {
+            step: step.clone(),
+            from: from.to_string(),
             rows,
         });
     }
@@ -384,6 +400,13 @@ impl StepCtx {
     /// queue depth for the consumers.
     pub fn checkpoint_rows(&self, version: &str, rows: u64) {
         self.checkpoint.send(&self.step_id, version, Some(rows));
+    }
+
+    /// Say how many rows of what `from` sealed this process has read, so
+    /// the runner drains this step's `queued{from=…}` as it goes. A
+    /// subprocess step says it as its `read{from=…}` metric.
+    pub fn read_from(&self, from: &str, rows: u64) {
+        self.checkpoint.read(&self.step_id, from, rows);
     }
 
     /// Report whether this step's output may be read while it is being

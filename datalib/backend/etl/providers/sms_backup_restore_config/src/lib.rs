@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `sms_backup_restore` source.
-//! Schema-only (serde + anyhow), so the orchestrator can name
+//! Schema-only (serde + anyhow), so `datalib-step` can name
 //! `SmsBackupRestoreConfig` without linking the provider.
 
 use datalib_source_common::{LocalPath, SourceCommon};
@@ -25,8 +25,8 @@ pub const EXAMPLES: &[datalib_source_common::ConfigExample] = &[
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SmsBackupRestoreConfig {
-    /// Shared per-source envelope (paths + cross-source tunables), resolved by
-    /// the orchestrator's `normalize()`.
+    /// Settings every download takes: the attachment size limit, when
+    /// to give up, the JSONL tape, and whether to download at all.
     #[serde(default)]
     pub common: SourceCommon,
     #[serde(default)]

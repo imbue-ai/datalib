@@ -12,8 +12,8 @@ use datalib_sql::{test_sql_id, Sql};
 fn doc(source: &str, uuid: &str, sections: &[(Option<&str>, &str)]) -> IndexDoc {
     IndexDoc {
         source_id: source.into(),
-        markdown_uuid: uuid.into(),
-        content_hash: format!("hash-{uuid}"),
+        document_uuid: uuid.into(),
+        key: datalib_search_index::IndexKey::drawn_now(format!("hash-{uuid}")),
         title: "Ten Forward".into(),
         head: None,
         sections: sections
@@ -78,7 +78,7 @@ fn cut(docs: &[IndexDoc]) -> Vec<ChunkedDoc> {
 /// The hash of `doc`'s one chunk.
 fn only_chunk(doc: &IndexDoc) -> String {
     let prompted = doc.prompted(&four_bytes_a_token).unwrap();
-    assert_eq!(prompted.len(), 1, "{} is one chunk", doc.markdown_uuid);
+    assert_eq!(prompted.len(), 1, "{} is one chunk", doc.document_uuid);
     prompted[0].hash.clone()
 }
 
@@ -129,7 +129,7 @@ fn all_of(words: &[&str]) -> String {
 }
 
 fn ids(hits: &[datalib_search_index::MessageHit]) -> Vec<&str> {
-    hits.iter().map(|h| h.markdown_uuid.as_str()).collect()
+    hits.iter().map(|h| h.document_uuid.as_str()).collect()
 }
 
 /// A hit is a message holding every word, and names that message: a
@@ -157,7 +157,7 @@ async fn a_hit_is_a_message_holding_every_word() {
         .words(&all_of(&["coolant"]), None, None, 10)
         .await
         .unwrap();
-    let thread_hit = one.iter().find(|h| h.markdown_uuid == "thread").unwrap();
+    let thread_hit = one.iter().find(|h| h.document_uuid == "thread").unwrap();
     assert_eq!(
         thread_hit.uuid.as_deref(),
         Some("m2"),
@@ -189,7 +189,7 @@ async fn a_document_answers_once_at_its_best_message() {
     let mut found = ids(&hits);
     found.sort();
     assert_eq!(found, ["many", "other"]);
-    let best = hits.iter().find(|h| h.markdown_uuid == "many").unwrap();
+    let best = hits.iter().find(|h| h.document_uuid == "many").unwrap();
     assert_eq!(best.uuid.as_deref(), Some("m2"), "warp warp warp");
     assert_eq!(
         f.reader
@@ -248,7 +248,7 @@ async fn held_vectors_are_the_cached_chunks_with_their_messages() {
     let embedded: Vec<_> = held.embedded().collect();
     assert_eq!(embedded.len(), 1);
     let d = embedded[0];
-    assert_eq!(d.markdown_uuid, "thread");
+    assert_eq!(d.document_uuid, "thread");
     assert_eq!(d.vector(0), half(&[0.6, 0.8]));
     let covered: Vec<&str> = d.covered(0).collect();
     assert_eq!(covered, ["m1", "m2"]);
@@ -307,7 +307,7 @@ async fn a_grown_conversation_reads_only_its_new_chunk() {
     let mut chat = doc("chat", "chat", &[]);
     chat.sections = vec![message("m1", "warp core")];
     let mut grown = chat.clone();
-    grown.content_hash = "a later rendering".into();
+    grown.key = datalib_search_index::IndexKey::drawn_now("a later rendering");
     grown.sections.push(message("m2", "coolant leak"));
     let first = chat.prompted(&four_bytes_a_token).unwrap()[0].hash.clone();
     let both = grown.prompted(&four_bytes_a_token).unwrap();
@@ -357,7 +357,7 @@ async fn a_reload_holds_what_a_full_read_holds() {
     .await;
     let before = f.reader.held(&model).await.unwrap();
     let embedded = |held: &datalib_search_index::Held| -> Vec<String> {
-        held.embedded().map(|d| d.markdown_uuid.clone()).collect()
+        held.embedded().map(|d| d.document_uuid.clone()).collect()
     };
     assert_eq!(embedded(&before), ["chat", "gone", "thread"]);
 
@@ -369,7 +369,7 @@ async fn a_reload_holds_what_a_full_read_holds() {
     assert_eq!(cache.sweep(&model).await.unwrap(), 1);
     cache.close().await;
     let mut redrawn = chat.clone();
-    redrawn.content_hash = "a later rendering".into();
+    redrawn.key = datalib_search_index::IndexKey::drawn_now("a later rendering");
     redrawn.sections[0].text = "tea, Earl Grey, hot\n".into();
     let fresh = doc("mail", "fresh", &[(Some("f1"), "engage\n")]);
     let owed = doc("mail", "owed", &[(Some("o1"), "not yet embedded\n")]);
@@ -479,7 +479,7 @@ async fn a_few_documents_read_by_key_hold_what_a_full_read_holds() {
     let f = fixture(&docs, &vectors).await;
     let before = f.reader.held(&model).await.unwrap();
     let mut redrawn = docs[2].clone();
-    redrawn.content_hash = "a later rendering".into();
+    redrawn.key = datalib_search_index::IndexKey::drawn_now("a later rendering");
     redrawn.sections[0].text = "a later note\n".into();
     f.sync(
         std::slice::from_ref(&redrawn),
@@ -523,7 +523,7 @@ async fn only_chunks_cut_from_the_indexed_rendering_count() {
     let text: String = t.sections.iter().map(|s| s.text.as_str()).collect();
     let vector = (chunk_hash(&t.title, &text), vec![3.0, 4.0]);
     let mut older = t.clone();
-    older.content_hash = "an older rendering".into();
+    older.key = datalib_search_index::IndexKey::drawn_now("an older rendering");
     let model = datalib_search_index::model_key();
     let asked = ["thread".to_string()];
     for cut in [vec![], vec![older]] {

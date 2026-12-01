@@ -324,8 +324,8 @@ receiver. It carries no structural operations. The topics:
 
 - `edge.hover` (`TOPIC_EDGE_HOVER`): a document card publishes the
   destination of the edge under the cursor
-  (`{ markdownUuid, sectionUuid } | null`), and every document card
-  subscribes, matching `markdownUuid` against its own doc to put a
+  (`{ documentUuid, sectionUuid } | null`), and every document card
+  subscribes, matching `documentUuid` against its own doc to put a
   transient highlight on the target span.
 - `config.written` (`TOPIC_CONFIG_WRITTEN`): a card just wrote
   `config.toml`; `configView` reloads.
@@ -450,7 +450,9 @@ trade tabs.
 so the URL is data like any other source) is a link: the layout opens
 those cards as a tab
 and puts the address back to `/`, since what is open is kept in the
-tree. A `/chat/<uuid>` link — the shape every renderer writes into a
+tree. A `/name/<kind>/<id>` address, a `datalib:` name's fixed address,
+opens the card the name opens the same way (`router/names.ts`,
+`datalib/backend/uri/README.md` § "The fixed address"). A `/chat/<uuid>` link — the shape every renderer writes into a
 document body — is routed to that document alone (`router/index.ts`).
 The browser's Back and Forward do not step through cards.
 
@@ -588,8 +590,8 @@ besides components:
   answer says which field names a row, which document a row opens and
   whether the search index ranks its free text (`RowsSpec`). Persists
   `q`/`sel`/`cols` state.
-- `documentView(markdownUuid?, sectionUuid?)` — renders one document
-  (`/applet/unified_grid_and_search_index/chat/{markdownUuid}`), highlighting and scrolling to
+- `documentView(documentUuid?, sectionUuid?)` — renders one document
+  (`/applet/unified_grid_and_search_index/chat/{documentUuid}`), highlighting and scrolling to
   `sectionUuid`. It reads a long document a page at a time, in the
   document's own order: the page around `sectionUuid`, else the first,
   then the page above or below as the reader nears that end, drawn
@@ -644,9 +646,11 @@ besides components:
   tables that answer `{columns, rows}` (plus `tree: true` when each row
   carries a `path`): `TYPED_TABLES` in `cards/tableUrls.ts`, refused
   otherwise, as for `gridView`. See "Typed tables" below.
-- `sourcesView(opts?: { add? })` — the Manage screen as a card
+- `sourcesView(opts?: { add?, packages? })` — the Manage screen as a card
   (`cards/SourcesCard.ce.vue`); `add: true` opens it on the add-source
-  form, which is what the Dashboard's "Add source" does. It shows the
+  form, which is what the Dashboard's "Add source" does, and
+  `packages: true` on the Packages dialog, which is what the Library's
+  *Manage › Packages* shows. It shows the
   tree of what `config.toml` declares over `GET /api/manage/rows`,
   drawn by `TableGrid`, with the row actions and the dialogs they open
   — the wizard, a removal's confirm — teleported to `<body>`. Its
@@ -666,15 +670,16 @@ besides components:
   (`useSourcesCard`); the component holds only the template and styles.
 - `sourceView({ group, step, tab })` — one source as one card
   (`cards/SourceCard.ce.vue`), what a source's chip opens. The group's
-  Manage row is at the top: its chip, status, ETA, what it owes, items, size and a
-  toolbar of its row-menu actions. Under it are two tabs. **Documents**
+  Manage row is at the top: its chip, status, ETA, what it owes, items
+  and size; its actions are its chip's menu, the row's. Under it are two
+  tabs. **Documents**
   is the group's Browse, a `GridCard` drawn inside this card with the
   query and columns that suit its type (`rowActions.ts::groupBrowseOpts`);
   it gets a context of its own that opens cards beside this one and keeps
   its state inside this card's. A group that has no documents has no
   tabs, only its sync. **Sync** is each step's row under the group's,
-  laid out vertically, each with a toolbar of its row-menu actions and
-  small charts over one run
+  laid out vertically, each under its step chip, whose menu is the
+  row's, with small charts over one run
   (`cards/TimeChart.ce.vue`, on the shared chart setup in §"Charts";
   which charts, and their arithmetic, are `cards/dashboardCharts.ts`). The series are
   `GET /api/manage/groups/{id}/dashboard`: every metric the step
@@ -772,29 +777,90 @@ besides components:
   Manage screen opens it with Browse, and the card gallery lists it. Its
   chart (`TimeSeriesChart.vue`) also draws the charts inside documents
   (`docs/dev/time_series.md` §"Charts in documents").
-- `libraryTreeView()` — "Library" (`cards/LibraryCard.ce.vue`, its
+- `libraryTreeView()`, `libraryTreeView({ root, name })` — "Library" (`cards/LibraryCard.ce.vue`, its
   rules in `cards/library.ts`): the library as a tree, the way an
   editor's file panel shows a project. The tree is `<vs-tree>`, VS Code's
   own tree as a custom element (`third-party/vscode-tree/README.md`),
   which Bazel copies beside the UI's sources as `vendor/vs-tree.js` and
   Vite loads as its own chunk when the card first draws; its colours are
-  the app's, through its `--vs-tree-*` variables. The top level is the
-  configured sources (`GET /api/manage/rows`; a comparison's `diff`
-  group is none), and each place below them, an account, a label, a
-  workspace, a channel, a folder, a page, a chat, is a level of
-  `GET /places/{parent}` read when it is opened
-  (`docs/user/applets.md` § "Places"); a thread or a
-  message is no place, so it is not in the tree. A source that holds no
-  places has no arrow: `GET /sources_with_places` says which hold some,
-  and "Loading…" stands in for the tree until it answers. Every row is a chip (`docs/dev/chips.md`): a source its
-  group's, any other node its node's, drawn into the tree's own shadow
-  root through its `renderLabel` and `extraCss`. Picking a node shows it
-  beside the tree as a `nodeView`, drawn in a shadow root of its own as
-  the Search card draws its preview, so it lands there whatever layout
-  holds the card; a double-click on its chip opens the chip's card and a
-  right-click its menu, as everywhere. What each way of picking does is
-  one table, `TREE_PICKS`. What the node card opens is a card of its
-  own, and ↗ opens the node shown as one. What is open in the tree and the node shown are the
+  the app's, through its `--vs-tree-*` variables. Every level is one
+  answer of `GET /applet/unified_grid_and_search_index/library/children`
+  (`docs/user/applets.md` § "The Library tree"), read when it is opened;
+  what a level holds and its order are that route's, and the card only
+  draws them (`library.ts::treeNode`). The top level is *Data*,
+  *Applets*, *Home* and *Manage*, and the tree opens on *Data* the
+  first time (`library.ts::FIRST_OPEN`). *Data* holds
+  each configured source's data in the config's order, drawn as the
+  source's chip; under each are its places: an account, a label, a
+  workspace, a channel, a folder, a page, a chat, each a level of places. A thread or a message
+  is no place, so it is not in the tree. *Applets* holds *Contacts*,
+  with each label your contacts carry under it as a node the contacts
+  applet places, and *Time series*, where the config runs their
+  applets. *Manage* holds *Sources* (its pane the Sources
+  table, under it each source's group and under that its steps), *Comparisons* (the `diff` groups), *Indexes* (the groups with
+  no type that run a step), *Applets* (every applet the config runs),
+  *Packages* and *config.toml*. *Home* holds the person's folders and
+  the links in them (`docs/user/applets.md` § "Home"): a link draws as
+  the chip of what it names with ↪ after it, opens onto what lies under
+  that, and once its target is gone draws greyed as the name it had.
+  The route is asked for each node by its `datalib:` name, and a row's
+  id in the tree is the names from the top down to it, as a file's path
+  is, so a node shown twice (under a link, an applet under *Applets* and
+  under *Manage*) is two rows (`library.ts::treeNode`). The tree's menu adds New folder…, Rename… and Remove for
+  Home's own, and *Add a link to Home* for anything else
+  (`library.ts::treeMenu`); dragging a row or a chip from elsewhere (a
+  `text/uri-list` naming a group, a step, an applet, a node or a document) onto
+  *Home* or a folder in it moves Home's own folders and links there and
+  links anything else (`library.ts::dropOn`, through `<vs-tree>`'s
+  `dragAndDrop`). After a change, and on a `curated` live frame, the card
+  reads *Home* again. On an `index_changed` or `config_changed` frame,
+  and after the live stream reconnects, it reads every open level again,
+  one read at a time and keeping what is open, so a source's places
+  appear as the index step fills them (`<vs-tree>`'s `refresh()`).
+  `root` is a node's `datalib:` name, a source's
+  (`datalib:group/<id>`) or a node's (`datalib:node/<uuid>`), and the
+  tree is then what is under that node, opening on the node's own card;
+  `name` is the card's title (`library.ts::libraryCardProps`). *Pin to
+  sidebar*, on the tree's menu for any node with such a name, pins
+  `libraryTreeView({ root, name })` as a tab of its own
+  (`library.ts::pinOf`, the host's `pin`). The default pins are the
+  Dashboard, Search, *Manage* (whose own card is the Sources table, which
+  "Open Sources" shows), *Contacts* and the whole Library
+  (`ContainersView.vue::defaultPins`). A `/name/node/<uuid>` address the
+  index holds no node for opens the Library rooted there when it is a
+  folder or link of *Home* or a node Datalib makes. *Show in canonical
+  location*, on the menu of a source's, a step's, a node's, a
+  document's or a contact's chip anywhere, shows the thing where it
+  lives (a link's, what it names): it opens `libraryTreeView({ reveal })`, the whole
+  Library, which `sameCard` makes one card per window, so the tab
+  already open shows it (as it is for a pick from the new-card gallery
+  and a link to it: `ContainersView.vue::openAlready`); that card opens each node on the path
+  `GET /library/path` answers and selects the last, showing beside it
+  the `open` the route answers when the thing is no row (a thread, a
+  contact). A Library card not
+  drawn yet takes the ask when it mounts (`library.ts::takeLocateAsk`).
+  Inside the Library the same entry shows it in that tree, or in the
+  whole Library when it lives outside a rooted card's root. A node that holds nothing has no arrow,
+  and "Loading…" stands in for the tree until its top answers. A group
+  and a step are their chips (`docs/dev/chips.md`), a step named as the
+  Sources table names it rather than as "<group> · <step>"; a source's
+  data is its group's chip, with its status and menu; a place is
+  its node's chip; the rest are their words. Chips are drawn into the
+  tree's own shadow root through its `renderLabel` and `extraCss`.
+  Picking a node shows its card beside the tree (`library.ts::paneSource`),
+  drawn in a shadow root of its own as the Search card draws its
+  preview, so it lands there whatever layout holds the card: a place
+  its `nodeView`, a source's data its `sourceView` on the documents, a
+  group that card's Sync tab, a step that tab at its section, *Contacts* or a label `contactsView` held to it, an
+  applet its screen (`cardSources.ts::appletBrowseSource`), *Manage ›
+  Sources* `sourcesView()`, *Packages* `sourcesView({ packages: true })`,
+  *config.toml* `configView()`, a link what it names. A node that only
+  holds others (an area, *Comparisons*, *Indexes*, a folder of *Home*)
+  shows nothing; *Manage* shows the Sources table. A double-click on a chip
+  opens the chip's card and a right-click its menu, as everywhere. What
+  each way of picking does is one table, `TREE_PICKS`, and ↗ opens the
+  card shown as one of its own. What is open in the tree and the node
+  shown are the
   card's state.
 - `nodeView({ node, name, doc })` — one node of that tree, as the Search
   card held to it (`libs/nodeView.ts`): `GridCard` with a `scope`, terms

@@ -7,10 +7,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::{
-    body::Body,
     extract::{Path, Query, State},
-    http::{header, Response, StatusCode},
-    middleware::{self, Next},
+    http::StatusCode,
+    middleware,
     response::Json,
     routing::{get, post},
     Router,
@@ -18,6 +17,9 @@ use axum::{
 mod body_pieces;
 pub(crate) mod columns;
 mod grouping;
+mod home;
+mod library;
+mod library_tree;
 mod local_embedder;
 mod map;
 mod models;
@@ -81,6 +83,9 @@ struct Index {
     /// The problem rows a person muted: this applet is the store's one
     /// writer (`problem_mutes/README.md`).
     mutes: mutes::Mutes,
+    /// The folders and links a person keeps under *Home*: this applet is
+    /// the store's one writer (`home/README.md`).
+    home: home::Home,
 }
 
 type GridSources = (Option<String>, Arc<Vec<String>>);
@@ -105,6 +110,7 @@ impl Index {
             grid_sources: Arc::default(),
             sql_slots: Arc::new(tokio::sync::Semaphore::new(sql::AT_ONCE)),
             mutes: mutes::Mutes::new(&root),
+            home: home::Home::new(&root),
             repo: Arc::new(repo),
             root,
         })
@@ -135,6 +141,32 @@ pub fn search_once(root: PathBuf, p: SearchParams) -> Result<SearchResponse> {
             Index::open(root, models, ONE_SEARCH_DEADLINE).await?
         };
         Ok(answer_search(&s, p).await)
+    })
+}
+
+pub use library_tree::Contents as TreeContents;
+
+/// The Library tree over `root`, every level opened as the app opens it,
+/// with what each place holds: `datalib-applet tree`. It opens *Home* as
+/// this applet does, so on a root the app is serving, the store's lock
+/// refuses it.
+pub fn tree_once(root: PathBuf, contents: TreeContents) -> Result<String> {
+    let grid = datalib_runtime::layout::grid_index_db(&root);
+    anyhow::ensure!(
+        grid.exists(),
+        "{} has no grid index (no {}): is it a data root, and has a sync built its index?",
+        root.display(),
+        grid.display()
+    );
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("build tokio runtime")?;
+    rt.block_on(async move {
+        let models = models::ModelGate::new(&root);
+        let s = Index::open(root, models, ONE_SEARCH_DEADLINE).await?;
+        let config = columns::Sources::read(&s.root);
+        library_tree::text(&s, &config, contents).await
     })
 }
 
@@ -218,9 +250,16 @@ pub fn serve(port: u16) -> Result<()> {
             .route("/problems/keys", get(problems::keys_handler))
             .route("/problems/values", get(problems::values_handler))
             .route("/problems/mute", post(mutes::handler))
-            .route("/chat/{markdown_uuid}", get(chat))
-            .route("/places/{parent}", get(places::handler))
-            .route("/sources_with_places", get(places::sources_handler))
+            .route("/chat/{document_uuid}", get(chat))
+            .route("/node/{uuid}", get(places::node_handler))
+            .route("/library/children", get(library::handler))
+            .route("/library/node", get(library::node_handler))
+            .route("/library/path", get(library::path_handler))
+            .route("/library/folder", post(home::folder))
+            .route("/library/link", post(home::link))
+            .route("/library/rename", post(home::rename))
+            .route("/library/move", post(home::move_to))
+            .route("/library/remove", post(home::remove))
             .route("/sql", post(sql::handler))
             .route("/sql/stores", get(sql::stores_handler))
             .route(
@@ -228,45 +267,16 @@ pub fn serve(port: u16) -> Result<()> {
                 get(|| async { Json(serde_json::json!({"ok": true})) }),
             )
             .with_state(state)
-            .layer(middleware::from_fn_with_state(gate, require_gateway));
+            .layer(middleware::from_fn_with_state(
+                gate,
+                crate::gate::require_gateway,
+            ));
         tracing::info!(address = %bound, "listening");
         // There was nothing to write first, so binding is all this one
         // owes before the gateway may look.
         crate::print_port(bound.port());
         axum::serve(listener, app).await.context("serve")
     })
-}
-
-pub(crate) async fn require_gateway(
-    State(gate): State<Arc<crate::gate::Gate>>,
-    req: axum::extract::Request,
-    next: Next,
-) -> Response<Body> {
-    // Decided in its own block: a borrow of `req` alive across the
-    // `.await` below would make this future `!Send`.
-    let admitted = {
-        let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok());
-        gate.admits(header("host"), header(crate::gate::SECRET_HEADER))
-    };
-    if admitted {
-        let (mut resp, counted) = datalib_sql_work::counted(next.run(req)).await;
-        if let Some(c) = counted {
-            resp.headers_mut()
-                .insert(datalib_sql_work::ROWS_READ_HEADER, c.rows.into());
-            if let Ok(v) = datalib_sql_work::header_value(&c.statements).parse() {
-                resp.headers_mut()
-                    .insert(datalib_sql_work::SQL_WORK_HEADER, v);
-            }
-        }
-        return resp;
-    }
-    Response::builder()
-        .status(StatusCode::UNAUTHORIZED)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            r#"{"error":"this port answers only to the Datalib gateway"}"#,
-        ))
-        .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -364,14 +374,14 @@ impl SearchResponse {
     }
 }
 
-/// Response shape for `/applet/unified_grid_and_search_index/chat/{markdown_uuid}`:
+/// Response shape for `/applet/unified_grid_and_search_index/chat/{document_uuid}`:
 /// the rendered markdown minus the YAML frontmatter, as one `body` or, asked
 /// with `?pieces=true`, as the renderer's `pieces`, each message its own.
 /// Per-message scrolling uses the `<div id="m-{uuid}" data-section-uuid="…">`
 /// wrappers the renderer draws.
 #[derive(Debug, Serialize)]
 pub struct ChatResponse {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub name: Option<String>,
     pub account: Option<String>,
     pub project: Option<String>,
@@ -580,7 +590,7 @@ fn now_utc() -> String {
 /// Where opening `row` goes: its page, at the row when it is a section of
 /// the page.
 fn link_of(row: &SearchRow) -> Option<String> {
-    let page = row.markdown_uuid.as_deref()?;
+    let page = row.document_uuid.as_deref()?;
     Some(datalib_uri::Name::doc(page, Some(&row.uuid)).write())
 }
 
@@ -1379,8 +1389,8 @@ const INDEX_STATE_MAX_DOCS: usize = 2_000;
 
 #[derive(Debug, Deserialize)]
 pub struct IndexStateRequest {
-    /// The markdowns to report on. Duplicates are fine — they collapse.
-    pub markdown_uuids: Vec<String>,
+    /// The documents to report on. Duplicates are fine — they collapse.
+    pub document_uuids: Vec<String>,
 }
 
 /// Which documents the search index holds and has embedded. The route and
@@ -1392,7 +1402,7 @@ pub struct IndexStateResponse {
     /// unknown.
     pub index_present: bool,
     pub summary: IndexSummary,
-    /// markdown_uuid → state. Every requested uuid appears.
+    /// document_uuid → state. Every requested uuid appears.
     pub docs: std::collections::HashMap<String, DocReport>,
     /// Same contract as `/search`: errors the user should see even
     /// though we answered 200.
@@ -1407,7 +1417,7 @@ async fn index_state(
     let mut errors: Vec<String> = Vec::new();
     // Dedupe first: many grid rows share one markdown, and the caller
     // is not required to have collapsed them.
-    let mut uuids: Vec<String> = req.markdown_uuids;
+    let mut uuids: Vec<String> = req.document_uuids;
     uuids.sort();
     uuids.dedup();
     if uuids.len() > INDEX_STATE_MAX_DOCS {
@@ -1773,21 +1783,21 @@ impl ChatParams {
 
 async fn chat(
     State(s): State<Index>,
-    Path(markdown_uuid): Path<String>,
+    Path(document_uuid): Path<String>,
     Query(p): Query<ChatParams>,
 ) -> Result<Json<ChatResponse>, StatusCode> {
     let page = p.page().map_err(|why| {
-        tracing::warn!(document = %markdown_uuid, why, "a document asked for in a way it cannot be answered");
+        tracing::warn!(document = %document_uuid, why, "a document asked for in a way it cannot be answered");
         StatusCode::BAD_REQUEST
     })?;
     // The document's markdown as its render store spells it; structured
     // metadata comes from grid_rows.
     let where_kept = s
         .repo
-        .document_stores(std::slice::from_ref(&markdown_uuid))
+        .document_stores(std::slice::from_ref(&document_uuid))
         .await
         .map_err(|e| {
-            tracing::error!(document = %markdown_uuid, error = %e, "could not find where the document is kept");
+            tracing::error!(document = %document_uuid, error = %e, "could not find where the document is kept");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
     if where_kept.is_empty() {
@@ -1795,14 +1805,14 @@ async fn chat(
     }
     let meta = s
         .repo
-        .chat_meta(&markdown_uuid)
+        .chat_meta(&document_uuid)
         .await
         .ok()
         .flatten()
         .unwrap_or_default();
-    let version = where_kept.get(&markdown_uuid).map(|k| k.commit.clone());
+    let version = where_kept.get(&document_uuid).map(|k| k.commit.clone());
     let root = (*s.root).clone();
-    let document = markdown_uuid.clone();
+    let document = document_uuid.clone();
     let read = tokio::task::spawn_blocking(datalib_sql_work::with_count(move || match page {
         Some((ask, limit)) => stored_text::page(&root, &where_kept, &document, ask, limit),
         None => Ok(stored_text::spell(&root, &where_kept)?
@@ -1815,11 +1825,11 @@ async fn chat(
     }))
     .await
     .map_err(|e| {
-        tracing::error!(document = %markdown_uuid, error = %e, "reading the document panicked");
+        tracing::error!(document = %document_uuid, error = %e, "reading the document panicked");
         StatusCode::INTERNAL_SERVER_ERROR
     })?
     .map_err(|e| {
-        tracing::error!(document = %markdown_uuid, error = %format!("{e:#}"), "could not read the document");
+        tracing::error!(document = %document_uuid, error = %format!("{e:#}"), "could not read the document");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     let (pieces, before, after) = match read {
@@ -1841,13 +1851,13 @@ async fn chat(
     // Synthesize page-level URLs for providers that don't carry one in
     // `source_url`. Claude/ChatGPT use the conversation UUID directly
     // in their public URL scheme — and for those providers
-    // markdown_uuid == conversation_uuid (one rendered file per chat),
+    // document_uuid == conversation_uuid (one document per chat),
     // so we can drop it straight in.
     let source_url = meta
         .source_url
         .or_else(|| match meta.source_label.as_deref() {
-            Some("Claude") => Some(format!("https://claude.ai/chat/{markdown_uuid}")),
-            Some("ChatGPT") => Some(format!("https://chatgpt.com/c/{markdown_uuid}")),
+            Some("Claude") => Some(format!("https://claude.ai/chat/{document_uuid}")),
+            Some("ChatGPT") => Some(format!("https://chatgpt.com/c/{document_uuid}")),
             _ => None,
         });
     let source_ref = meta
@@ -1856,14 +1866,14 @@ async fn chat(
         .map(|id| columns::Sources::read(&s.root).identity(id));
     let outgoing_edges = s
         .repo
-        .outgoing_edges(&markdown_uuid)
+        .outgoing_edges(&document_uuid)
         .await
         .unwrap_or_default();
     // What render could not fully do to this document, for the banner
     // above the body. A read that fails is said, not swallowed: the
     // document still opens, and the banner says the problems could not
     // be read rather than showing none.
-    let (problems, errors) = match s.repo.document_problems(&markdown_uuid).await {
+    let (problems, errors) = match s.repo.document_problems(&document_uuid).await {
         Ok(mut rows) => {
             problems::sort_for_banner(&mut rows);
             // A muted line stays, marked; a store that will not read
@@ -1891,7 +1901,7 @@ async fn chat(
         ),
     };
     Ok(Json(ChatResponse {
-        markdown_uuid,
+        document_uuid,
         name: meta.name,
         account: meta.account,
         project: meta.project,
@@ -1981,14 +1991,13 @@ mod tests {
         datalib_schema::grid_rows::GridRow::builder()
             .uuid(uuid)
             .provider(datalib_schema::providers::Provider::Claude)
-            .kind(kind)
+            .stored_kind(kind)
             .source_label("Claude")
             .is_document(true)
             .created_at(Some(created_at.to_string()))
             .conversation_uuid(uuid)
-            .entire_chat(format!("/chat/{uuid}"))
             .body("")
-            .markdown_uuid(Some(uuid.to_string()))
+            .document_uuid(Some(uuid.to_string()))
             .item_count(Some(1))
     }
 
@@ -1996,15 +2005,14 @@ mod tests {
     /// `enterprise`.
     fn own_document(
         row: datalib_schema::grid_rows::GridRow,
-    ) -> datalib_etl_render::grid_index::RenderedMarkdown {
+    ) -> datalib_etl_render::grid_index::RenderedDocument {
         let source = row
             .source_id
             .clone()
             .unwrap_or_else(|| "enterprise".to_string());
-        datalib_etl_render::grid_index::RenderedMarkdown {
-            searchable: true,
-            content_hash: None,
-            markdown_uuid: row.uuid.clone(),
+        datalib_etl_render::grid_index::RenderedDocument {
+            text_hash_blake3: None,
+            document_uuid: row.uuid.clone(),
             source_id: source,
             upstream_cursor: None,
             render_unit_key: None,
@@ -2027,7 +2035,7 @@ mod tests {
     /// document's text.
     async fn render_and_index(
         root: &std::path::Path,
-        docs: Vec<datalib_etl_render::grid_index::RenderedMarkdown>,
+        docs: Vec<datalib_etl_render::grid_index::RenderedDocument>,
     ) {
         let sources: std::collections::BTreeSet<String> =
             docs.iter().map(|d| d.source_id.clone()).collect();
@@ -2057,7 +2065,7 @@ mod tests {
             &pool,
             root,
             &sources,
-            |_| {},
+            |_: &str| {},
             None,
             &datalib_etl::stop::StopFlag::new(),
         )
@@ -2068,7 +2076,7 @@ mod tests {
             .unwrap();
     }
 
-    fn sources_of(docs: &[datalib_etl_render::grid_index::RenderedMarkdown]) -> Vec<String> {
+    fn sources_of(docs: &[datalib_etl_render::grid_index::RenderedDocument]) -> Vec<String> {
         let set: std::collections::BTreeSet<String> =
             docs.iter().map(|d| d.source_id.clone()).collect();
         set.into_iter().collect()
@@ -2322,7 +2330,7 @@ mod tests {
         );
         for m in [m1, m2, m3] {
             let mut message = document_row(m, "2026-01-01T00:00:00Z", "Message")
-                .markdown_uuid(Some(uuid.to_string()))
+                .document_uuid(Some(uuid.to_string()))
                 .conversation_uuid(uuid)
                 .build()
                 .unwrap();
@@ -2339,8 +2347,8 @@ mod tests {
         index
             .put(&[IndexDoc {
                 source_id: doc.source_id.clone(),
-                markdown_uuid: uuid.into(),
-                content_hash: "h".into(),
+                document_uuid: uuid.into(),
+                key: datalib_search_index::IndexKey::drawn_now("h"),
                 title: "Engineering".into(),
                 head: None,
                 sections: sections
@@ -2393,7 +2401,7 @@ mod tests {
     /// with no messages one page.
     async fn index_with_text(
         root: &std::path::Path,
-        docs: &[datalib_etl_render::grid_index::RenderedMarkdown],
+        docs: &[datalib_etl_render::grid_index::RenderedDocument],
         title: &str,
         text: &str,
     ) {
@@ -2436,8 +2444,8 @@ mod tests {
                 };
                 IndexDoc {
                     source_id: doc.source_id.clone(),
-                    markdown_uuid: doc.markdown_uuid.clone(),
-                    content_hash: "h".into(),
+                    document_uuid: doc.document_uuid.clone(),
+                    key: datalib_search_index::IndexKey::drawn_now("h"),
                     title: title.into(),
                     head: None,
                     sections,
@@ -2540,7 +2548,7 @@ mod tests {
                 "holodeck_logs",
             );
             message.is_document = false;
-            message.markdown_uuid = Some(long.to_string());
+            message.document_uuid = Some(long.to_string());
             message.conversation_uuid = long.to_string();
             chat.rows.push(message);
         }
@@ -2563,7 +2571,7 @@ mod tests {
         let documents: std::collections::HashSet<Option<&str>> = found
             .rows
             .iter()
-            .map(|r| r.markdown_uuid.as_deref())
+            .map(|r| r.document_uuid.as_deref())
             .collect();
         assert!(
             documents.contains(&Some(older)) && documents.contains(&Some(long)),
@@ -2795,7 +2803,7 @@ mod tests {
     /// it back.
     #[tokio::test]
     async fn me_reaches_the_contacts_marked_as_me() {
-        use datalib_contacts::{store_path, ContactKind, Store};
+        use datalib_contacts::{store_path, Store};
         let tmp = tempfile::tempdir().unwrap();
         mail(tmp.path()).await;
         let s = index_over(tmp.path()).await;
@@ -2813,7 +2821,6 @@ mod tests {
         let ann = store
             .create(
                 "Ann",
-                ContactKind::Person,
                 &[datalib_handle::Handle::email("ann@example.com").unwrap()],
             )
             .await
@@ -3055,13 +3062,13 @@ mod tests {
         }
     }
 
-    /// A contact is every handle linked to it, a merged-away contact's and
-    /// a group's members' too, read when the search runs: a link made after
+    /// A contact is every handle linked to it, a merged-away contact's
+    /// too, read when the search runs: a link made after
     /// a search changes the next one. A contact the store lacks, or a root
     /// with no contacts app, is refused by name.
     #[tokio::test]
     async fn a_contact_is_every_handle_linked_to_it() {
-        use datalib_contacts::{store_path, ContactKind, Store};
+        use datalib_contacts::{store_path, Store};
         let tmp = tempfile::tempdir().unwrap();
         bridge(tmp.path()).await;
         let s = index_over(tmp.path()).await;
@@ -3075,18 +3082,9 @@ mod tests {
         let email = |s: &str| datalib_handle::Handle::email(s).unwrap();
         let store = Store::open(&store_path(tmp.path())).await.unwrap();
         let picard = store
-            .create("Captain", ContactKind::Person, &[email("jlp@e.org")])
+            .create("Captain", &[email("jlp@e.org")])
             .await
             .unwrap();
-        let couple = store
-            .create("Riker and Troi", ContactKind::Group, &[])
-            .await
-            .unwrap();
-        let riker = store
-            .create("Riker", ContactKind::Person, &[email("wtr@e.org")])
-            .await
-            .unwrap();
-        store.add_member(&couple, &riker).await.unwrap();
         store.close().await;
 
         let found = |q: String| {
@@ -3101,11 +3099,6 @@ mod tests {
         assert_eq!(
             found(format!("with:contact:{picard}")).await,
             ["b-3", "b-1"]
-        );
-        assert_eq!(
-            found(format!("with:contact:{couple}")).await,
-            ["b-4", "b-3"],
-            "a group reaches its members"
         );
 
         // Linking his Slack handle widens the next search at once.
@@ -3393,7 +3386,7 @@ mod tests {
             q: Some("source:enterprise".to_string()),
         };
         let matched = map::matches_handler(State(s), Query(params)).await.0;
-        assert!(matched.markdown_uuids.is_empty());
+        assert!(matched.document_uuids.is_empty());
         assert_eq!(matched.errors.len(), 1, "{:?}", matched.errors);
     }
 

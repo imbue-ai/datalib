@@ -15,7 +15,7 @@ fetches the build for that machine.
 
 The code: `datalib/backend/packages/` (the manifest, the lookup, the
 fetch), `http/src/packages.rs` (the routes), `[[packages]]` in
-`datalib/backend/dag/src/config.rs`, and in the UI
+`datalib/backend/config/src/lib.rs`, and in the UI
 `config/packages.ts`, `components/PackageReview.vue` and
 `components/PackagesDialog.vue`. The example package is
 `datalib/backend/packages/example/hello/`.
@@ -165,7 +165,7 @@ command = "system/packages/3f9a1c2e3f9a1c2e/bin/fetch-weather"
   (`step_protocol.md` §"The config entry"), so this is not a
   rule of its own. The loader refuses a command whose program is in a
   directory under `system/packages/` that no `[[packages]]` entry pins
-  (`datalib/backend/dag/src/config.rs`, `unlisted_package`).
+  (`datalib/backend/config/src/lib.rs`, `unlisted_package`).
 - The pin is part of the step's argv, so it is part of the step's
   fingerprint: updating a package makes its steps run again on the next
   sync.
@@ -239,9 +239,16 @@ The UI writes the config; the server only fetches.
 3. **Fetch.** `POST /api/packages/fetch {url, sha256}` fetches the
    manifest again and refuses it unless it still hashes to the pin. It
    then downloads this platform's archive, checks its sha256, and
-   unpacks it into `system/packages/<pin>/`. A `.datalib-installed`
+   unpacks it into `system/packages/<pin>/`. An archive with a symlink
+   that is absolute, or that climbs out of the package with `..`, is
+   refused (`datalib_fetch::unpack_tar_gz`). A `.datalib-installed`
    stamp there names the platform; a stamp for another platform
-   (a library copied from a Mac to Linux) means not installed.
+   (a library copied from a Mac to Linux) means not installed. The
+   stamp and the copy of the manifest beside it are new files Datalib
+   writes in place of anything the archive had at those names. One
+   fetch unpacks at a time, holding `system/packages/.lock`, so the
+   listing below and an add of the same package do not undo each
+   other.
 4. **Write.** Only then does the UI add the `[[packages]]` entry to the
    config. Adding a source of one of its types then writes the source's
    steps and applets, which run at once.

@@ -288,6 +288,10 @@ def main() -> int:
     # Same bytes, second location. Must collapse to ONE `pdf_documents`
     # row with two `pdf_paths` rows, and render exactly once.
     FIXTURES["archive/captains_log_copy.pdf"] = captains_log
+    # And a third, two folders further down, so a document sits in a
+    # folder whose parents hold no document of their own. Same bytes, so
+    # it costs the embedding nothing.
+    FIXTURES["archive/2364/stardate_41153/captains_log.pdf"] = captains_log
 
     # (2) A later revision: different bytes, SAME xmpMM:DocumentID, new
     # InstanceID. The Ship-of-Theseus case — two content identities that

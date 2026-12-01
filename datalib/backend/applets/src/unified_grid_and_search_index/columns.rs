@@ -9,13 +9,12 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use datalib_columns::{
-    source_catalog, ColumnSearch, ColumnSpec, ColumnType, DocumentLink, Entity, FreeTextMatch,
-    Identity, KeyValues, RowsSpec, SearchKeySpec, ValueSuggestion,
+    source_catalog, ColumnSearch, ColumnSpec, ColumnType, DocumentLink, FreeTextMatch, Identity,
+    KeyValues, RowsSpec, SearchKeySpec, ValueSuggestion,
 };
 use datalib_handle::{Handle, HandleKind};
 use datalib_query::table::{Column, FreeText, SearchTable};
 use datalib_schema::grid_rows::{GridRow, GridRowColumn};
-use datalib_unified_grid_and_search_index::db::datalib_source_id;
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::search::{SearchRow, SubjectPerson};
 use datalib_unified_grid_and_search_index::terms_keys::TERMS_KEYS;
@@ -143,7 +142,7 @@ pub fn rows_spec() -> RowsSpec {
     RowsSpec {
         row_key: G::Uuid.as_str(),
         document: DocumentLink {
-            fields: &["markdown_uuid", "uuid"],
+            fields: &["document_uuid", "uuid"],
             anchor: "uuid",
             link: Some("link"),
         },
@@ -311,8 +310,7 @@ fn declared() -> Vec<ColumnSpec> {
         ColumnSpec::new("source_ref", "Source", ColumnType::Identity).describe(
             "The configured source this row came from, led by the mark of the service it \
              mirrors — its id is its directory under the data root; the cell shows the name \
-             config.toml gives it. Datalib's own rows, like a source's storage report, say \
-             Datalib rather than the source they describe.",
+             config.toml gives it.",
         ),
         // Second, so what a row says is on screen at any width.
         ColumnSpec::new("snippet", "Contents", ColumnType::Text),
@@ -382,8 +380,8 @@ fn declared() -> Vec<ColumnSpec> {
         ColumnSpec::new("byte_size", "Size", ColumnType::Bytes).hidden(),
         ColumnSpec::new("item_count", "Items", ColumnType::Count)
             .describe(
-                "What is being counted depends on the row's Type: rows for a Table, files \
-                 for a Source Size, pages for a PDF.",
+                "What is being counted depends on the row's Type: messages for a chat, \
+                 pages for a PDF.",
             )
             .hidden(),
         // Set only on a diff group's rows; a real source's rows carry
@@ -407,9 +405,9 @@ pub const UNTITLED_DOCUMENT: &str = "Untitled document";
 /// A document as its chip: its title, led by the mark of the source it
 /// came from, named by its `datalib:doc` URI so the viewer draws, opens
 /// and copies it as a document (docs/dev/chips.md §"A document").
-pub fn document_identity(markdown_uuid: &str, title: Option<&str>, source: &Identity) -> Identity {
+pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Identity) -> Identity {
     Identity {
-        id: markdown_uuid.to_string(),
+        id: document_uuid.to_string(),
         label: title
             .map(str::trim)
             .filter(|t| !t.is_empty())
@@ -417,15 +415,23 @@ pub fn document_identity(markdown_uuid: &str, title: Option<&str>, source: &Iden
             .to_string(),
         icon: source.icon.clone(),
         detail: Some(source.label.clone()),
-        entity: Some(datalib_uri::Name::doc(markdown_uuid, None).write()),
+        entity: Some(datalib_uri::Name::doc(document_uuid, None).write()),
     }
 }
 
+/// The type of a group that compares two of a source's commits.
+const DIFF: &str = "diff";
+
 /// What the config says about each group: its name, its type, and its
-/// ingest step's params (which narrow the type to a variant).
+/// ingest step's params (which narrow the type to a variant); and the
+/// ids of its steps and its applets, each in the config's order.
 #[derive(Default)]
 pub struct Sources {
     groups: HashMap<String, Group>,
+    /// The groups' ids, in the config's order.
+    order: Vec<String>,
+    steps: Vec<String>,
+    applets: Vec<String>,
 }
 
 struct Group {
@@ -450,6 +456,10 @@ impl Sources {
                 .unwrap_or_default()
         };
         let s = |v: &toml::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        let order: Vec<String> = tables("groups")
+            .into_iter()
+            .filter_map(|v| s(v, "id"))
+            .collect();
         let mut groups: HashMap<String, Group> = tables("groups")
             .into_iter()
             .filter_map(|v| {
@@ -466,6 +476,14 @@ impl Sources {
                     },
                 ))
             })
+            .collect();
+        let steps: Vec<String> = tables("steps")
+            .into_iter()
+            .filter_map(|v| s(v, "id"))
+            .collect();
+        let applets: Vec<String> = tables("applets")
+            .into_iter()
+            .filter_map(|v| s(v, "id"))
             .collect();
         for v in tables("steps") {
             // A step's id is `<group>/<function>`.
@@ -484,7 +502,78 @@ impl Sources {
                 .and_then(|p| serde_json::to_value(p).ok())
                 .unwrap_or(serde_json::Value::Null);
         }
-        Sources { groups }
+        Sources {
+            groups,
+            order,
+            steps,
+            applets,
+        }
+    }
+
+    fn type_of(&self, id: &str) -> Option<&str> {
+        self.groups.get(id).and_then(|g| g.r#type.as_deref())
+    }
+
+    /// The groups that are sources, in the config's order: those with a
+    /// type, less a comparison of two of a source's commits (`diff`).
+    pub fn source_ids(&self) -> impl Iterator<Item = &str> {
+        self.order
+            .iter()
+            .map(String::as_str)
+            .filter(|id| self.type_of(id).is_some_and(|t| t != DIFF))
+    }
+
+    /// The comparisons of two of a source's commits, in the config's order.
+    pub fn comparison_ids(&self) -> impl Iterator<Item = &str> {
+        self.order
+            .iter()
+            .map(String::as_str)
+            .filter(|id| self.type_of(id) == Some(DIFF))
+    }
+
+    /// The groups with no type that run a step: the indexes over every
+    /// source, in the config's order. A group that only files applets
+    /// runs none.
+    pub fn index_ids(&self) -> impl Iterator<Item = &str> {
+        self.order
+            .iter()
+            .map(String::as_str)
+            .filter(|id| self.type_of(id).is_none() && self.steps_of(id).next().is_some())
+    }
+
+    /// The steps of `group`, in the config's order: those whose id's first
+    /// part is the group's.
+    pub fn steps_of<'a>(&'a self, group: &'a str) -> impl Iterator<Item = &'a str> {
+        self.steps
+            .iter()
+            .map(String::as_str)
+            .filter(move |id| id.split('/').next() == Some(group))
+    }
+
+    /// Whether `id` is a source, as `source_ids` counts one.
+    pub fn is_source(&self, id: &str) -> bool {
+        self.source_ids().any(|s| s == id)
+    }
+
+    /// The source whose data node under *Data* is `uuid`.
+    pub fn source_of_data(&self, uuid: &str) -> Option<&str> {
+        self.source_ids()
+            .find(|id| datalib_uri::library::source_data_uuid(id) == uuid)
+    }
+
+    /// Whether the config has a `[[groups]]` entry `id`.
+    pub fn has_group(&self, id: &str) -> bool {
+        self.order.iter().any(|g| g == id)
+    }
+
+    /// Whether the config has a `[[steps]]` entry `id`.
+    pub fn has_step(&self, id: &str) -> bool {
+        self.steps.iter().any(|s| s == id)
+    }
+
+    /// Every applet the config runs, in its order.
+    pub fn applet_ids(&self) -> impl Iterator<Item = &str> {
+        self.applets.iter().map(String::as_str)
     }
 
     pub fn resolve(&self, row: &mut SearchRow) {
@@ -505,7 +594,7 @@ impl Sources {
             row.contact_page.as_deref(),
         );
         row.document_ref = row
-            .markdown_uuid
+            .document_uuid
             .as_deref()
             .map(|doc| document_identity(doc, row.document_title.as_deref(), &source));
         row.subject_ref = subject_identities(
@@ -522,19 +611,8 @@ impl Sources {
 
     /// The source as the grid shows it: the name the config gives the
     /// group, or its id when the config does not name it, led by its
-    /// type's mark with the type's label on hover. Datalib's own rows —
-    /// each source's storage report — are filed under datalib rather
-    /// than under the source they measure.
+    /// type's mark with the type's label on hover.
     pub fn identity(&self, source_id: &str) -> Identity {
-        if source_id == datalib_source_id() {
-            return Identity {
-                id: source_id.to_string(),
-                label: "Datalib".to_string(),
-                icon: Some("system".to_string()),
-                detail: Some("Datalib's own row, not a source's data".to_string()),
-                entity: None,
-            };
-        }
         let group = self.groups.get(source_id);
         let r#type = group.and_then(|g| {
             g.r#type
@@ -550,7 +628,12 @@ impl Sources {
             detail: r#type.map(|t| t.label),
             // A group the config declares is a chip the viewer can
             // resolve and open; an id it does not know is only a name.
-            entity: group.map(|_| Entity::Group(source_id).uri()),
+            entity: group.map(|_| {
+                datalib_uri::Name::Group {
+                    id: source_id.to_string(),
+                }
+                .write()
+            }),
         }
     }
 }
@@ -806,7 +889,7 @@ mod tests {
         let mut row = SearchRow {
             uuid: "u".into(),
             conversation_uuid: "c".into(),
-            markdown_uuid: Some("m".into()),
+            document_uuid: Some("m".into()),
             message_index: Some(0),
             snippet: "s".into(),
             sender: "who".into(),
@@ -819,7 +902,6 @@ mod tests {
             account: "a".into(),
             org_uuid: "o".into(),
             org_name: "Org".into(),
-            entire_chat: "/chat/c".into(),
             source: "Slack".into(),
             provider: "slack".into(),
             source_ref: None,
@@ -861,14 +943,13 @@ mod tests {
         const NOT_A_COLUMN: &[&str] = &[
             "uuid",
             "conversation_uuid",
-            "markdown_uuid",
+            "document_uuid",
             "message_index",
             "sender",
             "author",
             "author_handle",
             "contact",
             "author_term",
-            "entire_chat",
             "source",
             "provider",
             "source_id",
@@ -967,13 +1048,6 @@ account = "x"
         assert_eq!(
             (s.label.as_str(), s.icon.as_deref(), s.detail.as_deref()),
             ("old-slack", Some("slack"), Some("Slack"))
-        );
-        let mut d = row("datalib", "Datalib", "datalib");
-        sources.resolve(&mut d);
-        let d = d.source_ref.unwrap();
-        assert_eq!(
-            (d.label.as_str(), d.icon.as_deref()),
-            ("Datalib", Some("system"))
         );
     }
 }

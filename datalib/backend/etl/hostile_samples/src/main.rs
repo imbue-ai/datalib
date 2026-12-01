@@ -16,6 +16,7 @@
 //! It also renders the text-edge library, `etl/text_edges/cases.toml`
 //! (`edges.rs`), for `text_edges.test.ts` to judge the same way.
 
+mod kinds;
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{bail, Context, Result};
@@ -34,7 +35,7 @@ use datalib_etl_chat_common::{
 };
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::MessageHeader;
@@ -150,6 +151,7 @@ fn main() -> Result<()> {
     documents.extend(contacts()?);
     documents.extend(forge()?);
     documents.extend(slack());
+    documents.push(slack_code());
     let corpus = Corpus {
         documents,
         escapes: escapes(),
@@ -178,7 +180,7 @@ fn header_and_title() -> Vec<Document> {
     let title = Title {
         text: &text,
         suffix: Some(&suffix),
-        markdown_uuid: Some("00000000-0000-8000-8000-000000000001"),
+        document_uuid: Some("00000000-0000-8000-8000-000000000001"),
         source_url: None,
     }
     .render();
@@ -197,9 +199,9 @@ fn header_and_title() -> Vec<Document> {
 }
 
 /// Each document as `(name, markdown)`, named by its family and uuid.
-fn named(docs: Vec<RenderedMarkdown>, family: &str) -> Vec<(String, String)> {
+fn named(docs: Vec<RenderedDocument>, family: &str) -> Vec<(String, String)> {
     docs.into_iter()
-        .map(|d| (format!("{family}: {}", d.markdown_uuid), join(&d.sections)))
+        .map(|d| (format!("{family}: {}", d.document_uuid), join(&d.sections)))
         .collect()
 }
 
@@ -208,9 +210,9 @@ fn chat_common() -> Result<Vec<Document>> {
     let profile = RenderProfile {
         provider: Provider::Signal,
         source_label: "Signal".to_string(),
-        chat_kind: "Chat".to_string(),
-        message_kind: "Message".to_string(),
-        reaction_kind: "Reaction".to_string(),
+        chat_kind: datalib_etl_chat_common::kinds::CHAT,
+        message_kind: crate::kinds::MESSAGE,
+        reaction_kind: crate::kinds::REACTION,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
@@ -259,6 +261,7 @@ fn chat_common() -> Result<Vec<Document>> {
         byte_len: Some(1701),
         source_url: url,
         ref_id: None,
+        key: None,
     };
 
     let mut said = item(
@@ -310,7 +313,7 @@ fn chat_common() -> Result<Vec<Document>> {
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
+            document_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
             source_ref: None,
             items: vec![said, system, files],
             orphan_reactions: vec![OrphanReactions {
@@ -328,6 +331,7 @@ fn chat_common() -> Result<Vec<Document>> {
         &profile,
         &[chat],
         "hostile",
+        "hostile/ingest",
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {
@@ -492,7 +496,7 @@ fn contacts() -> Result<Vec<Document>> {
     let profile = ContactRenderProfile {
         provider: Provider::Contacts,
         source_label: "Contacts".into(),
-        contact_kind: "Contact".into(),
+        contact_kind: datalib_schema::kinds::Kind::new("Contact"),
         contact_entity_kind: "contact",
         account: None,
         render_version: 1,
@@ -533,7 +537,7 @@ fn forge() -> Result<Vec<Document>> {
         provider: Provider::Github,
         tag: "github",
         source_label: "GitHub",
-        doc_kind: "GitHub PR",
+        doc_kind: crate::kinds::GITHUB_PR,
         doc_entity_kind: "pull_request",
         table: "pull_requests",
         container_key: "repo",
@@ -571,7 +575,7 @@ fn forge() -> Result<Vec<Document>> {
         table: "review_comments",
         row_id: "c1".into(),
         parent_row_id: "r".into(),
-        kind: "Review Comment",
+        kind: crate::kinds::REVIEW_COMMENT,
         entity_kind: "review_comment",
         section: datalib_etl_forge_render_common::Section::Inline,
         external_id: 1,
@@ -674,6 +678,63 @@ fn slack() -> Vec<Document> {
         md: to_commonmark(&text, labels),
         expect,
     }]
+}
+
+/// Backticks that markdown would not read as code: across a blank line,
+/// round a line that starts a block, or one in a link's label beside
+/// code. What they hold must show as typed, never as an HTML block, a
+/// heading or a link.
+fn slack_code() -> Document {
+    let mut f = Fields::default();
+    let html = f.tag("slack backticks round an HTML block");
+    let heading = f.tag("slack backticks round a heading");
+    let joined = f.tag("slack code over a heading line");
+    let label = f.tag("slack link label beside code");
+    let typed = [
+        (
+            "slack backticks round an HTML block",
+            format!("`{html}\n\n<img src=x>\n\n`"),
+            format!("`{html} <img src=x> `"),
+        ),
+        (
+            "slack backticks round a heading",
+            format!("`{heading}\n\n## [{heading}](https://e.test)\n\n`"),
+            format!("`{heading} ## [{heading}](https://e.test) `"),
+        ),
+        (
+            "slack code over a heading line",
+            format!("`{joined}\n## [{joined}](https://e.test)`"),
+            format!("{joined} ## [{joined}](https://e.test)"),
+        ),
+    ];
+    let mut text: Vec<String> = typed.iter().map(|(_, t, _)| slack_encoded(t)).collect();
+    text.push(format!(
+        "<https://x.test/a|{label}`b> `{}`",
+        slack_encoded("<img src=x>")
+    ));
+    let mut expect: Vec<Expect> = typed
+        .into_iter()
+        .map(|(field, _, shown)| Expect {
+            field,
+            typed: shown,
+        })
+        .collect();
+    expect.push(Expect {
+        field: "slack link label beside code",
+        typed: format!("{label}`b <img src=x>"),
+    });
+    let inputs = Inputs::default();
+    let none = BTreeMap::new();
+    let labels = Labels {
+        users: inputs.lookup("users", &none),
+        channels: inputs.lookup("channels", &none),
+        team_id: "T1",
+    };
+    Document {
+        name: "slack code".into(),
+        md: to_commonmark(&text.join("\n\n"), labels),
+        expect,
+    }
 }
 
 /// Strings from an alphabet of every character markdown or HTML gives a

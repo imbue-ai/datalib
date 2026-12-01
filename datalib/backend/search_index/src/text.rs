@@ -17,12 +17,6 @@ use crate::IndexSection;
 /// changes and this does not.
 pub const INDEX_TEXT_VERSION: u32 = 8;
 
-/// What ends the key the index files a document under: the version it was
-/// drawn and chunked with.
-pub fn key_suffix() -> String {
-    format!(".t{INDEX_TEXT_VERSION}")
-}
-
 /// One piece of a document as the render store keeps it, with the facts
 /// its item's row adds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -112,8 +106,7 @@ pub fn draw(pieces: &[Piece], facts: &Facts) -> Vec<IndexSection> {
 }
 
 /// `Source: GitHub`, then each fact [`PAGE_FACTS`] names, a line apiece.
-/// The source is the renderer's own label, else the source a page is
-/// about (a storage report's), else the product's name.
+/// The source is the renderer's own label, else the product's name.
 fn facts_line(facts: &Facts) -> String {
     let value = |key: &str| {
         facts
@@ -123,9 +116,7 @@ fn facts_line(facts: &Facts) -> String {
             .map(|(_, v)| v.trim())
             .filter(|v| !v.is_empty())
     };
-    let source = value("source_label")
-        .or_else(|| value("source"))
-        .or(Some(facts.source_name.trim()).filter(|n| !n.is_empty()));
+    let source = value("source_label").or(Some(facts.source_name.trim()).filter(|n| !n.is_empty()));
     source
         .map(|s| format!("Source: {s}"))
         .into_iter()

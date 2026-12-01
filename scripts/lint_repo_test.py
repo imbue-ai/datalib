@@ -1,4 +1,4 @@
-"""lint_repo.py's checks on what can be misspelled: checks 11, 20, 23, 24 and 25."""
+"""lint_repo.py's checks on what can be misspelled: checks 11, 19, 20, 23, 24, 25 and 26."""
 
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ from lint_repo import (
     duplicate_sql_names,
     floating_images,
     floating_npx,
+    interned_outside_kinds_rs,
     reader_grant_problems,
     release_grant_problems,
     release_key_problems,
     server_step_program_problems,
     step_program_mentions,
+    ui_code_sinks,
     unliteral_opens,
 )
 
@@ -495,6 +497,76 @@ class SqlNamesTest(unittest.TestCase):
             "b.rs": 'test_sql!("SELECT 1"); test_sql!("SELECT 1");\n',
         }
         self.assertEqual(duplicate_sql_names(files), {})
+
+
+class UiCodeSinkTest(unittest.TestCase):
+    UI = "datalib/ui/src/cards/x.ts"
+    CHAT_BODY = "datalib/ui/src/cards/ChatBody.ce.vue"
+
+    def test_every_spelling_of_a_sink_is_refused(self) -> None:
+        for line in [
+            "el.innerHTML = body;",
+            'el["innerHTML"] = body;',
+            "el['outerHTML'] = body;",
+            "el[`innerHTML`] += body;",
+            'Reflect.set(el, "innerHTML", body);',
+            'Object.defineProperty(el, "innerHTML", { value: body });',
+            'document.execCommand("insertHTML", false, body);',
+            "new Function(body);",
+            "Function(body)();",
+            "globalThis.Function(body)();",
+            "window.Function(body)();",
+            'self["Function"](body)();',
+            "eval(body);",
+            'setTimeout("run()", 1);',
+        ]:
+            with self.subTest(line=line):
+                hits, _ = ui_code_sinks(self.UI, f"  {line}\n")
+                self.assertEqual(hits, [f"  {self.UI}:1: {line}"])
+
+    def test_what_only_names_one_passes(self) -> None:
+        for line in [
+            "el.textContent = body;",
+            "const f: Function = g;",
+            "if (el.innerHTML === before) return;",
+            "// el.innerHTML = body;",
+        ]:
+            with self.subTest(line=line):
+                self.assertEqual(ui_code_sinks(self.UI, line), ([], set()))
+
+    def test_an_allowed_line_passes_and_no_other_line_of_its_file(self) -> None:
+        text = "    el.innerHTML = s.html;\n    el.innerHTML = other;\n"
+        hits, seen = ui_code_sinks(self.CHAT_BODY, text)
+        self.assertEqual(hits, [f"  {self.CHAT_BODY}:2: el.innerHTML = other;"])
+        self.assertEqual(seen, {(self.CHAT_BODY, "el.innerHTML = s.html;")})
+
+    def test_an_allowed_line_is_allowed_in_its_own_file_alone(self) -> None:
+        hits, _ = ui_code_sinks(self.UI, "el.innerHTML = s.html;\n")
+        self.assertEqual(len(hits), 1, hits)
+
+
+class InternedKindTest(unittest.TestCase):
+    """Check 26: a kind is composed only in a crate's `kinds.rs`."""
+
+    def test_a_call_outside_kinds_rs_is_refused_and_one_inside_is_not(self):
+        call = 'let k = Kind::interned(format!("{n} Chat"));\n'
+        files = {
+            "datalib/backend/etl/providers/x_render/src/kinds.rs": call,
+            "datalib/backend/etl/providers/x_render/src/render.rs": "fn f() {\n    "
+            + call,
+            "datalib/backend/applets/src/y_tests.rs": "datalib_schema::kinds::Kind::interned (s);\n",
+        }
+        self.assertEqual(
+            interned_outside_kinds_rs(files),
+            [
+                "datalib/backend/applets/src/y_tests.rs:1",
+                "datalib/backend/etl/providers/x_render/src/render.rs:2",
+            ],
+        )
+
+    def test_a_comment_naming_it_is_not_a_call(self):
+        files = {"a.rs": "/// Only a crate's kinds.rs calls `Kind::interned(..)`.\n"}
+        self.assertEqual(interned_outside_kinds_rs(files), [])
 
 
 if __name__ == "__main__":

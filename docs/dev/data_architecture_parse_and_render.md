@@ -76,9 +76,11 @@ The cross-provider contract is the **render store**: one doltlite
 database per source, at
 `<data_root>/<name>/render_markdown/indexed_markdown.doltlite_db`, holding
 
-  - `markdowns` — one row per rendered document: its `markdown_uuid`,
-    its `renderer_version`, the `render_unit_key` it was rendered from, and
-    whether the search indexes it (`searchable`). Nothing on it
+  - `documents` — one row per rendered document: what only the render
+    knows of it, its `document_uuid`, its `renderer_version` and the
+    `render_unit_key` it was rendered from. What the grid shows of a
+    document (its kind, title, times, provider, item count) is on its
+    document row in `grid_rows`, not here. Nothing on it
     is stamped per run — a re-render of an unchanged document writes
     an identical row. Its `front` is the document's front
     matter as its renderer handed it: facts in order
@@ -95,10 +97,10 @@ database per source, at
     term (`etl/render/src/search_terms.rs`).
   - `edges` — its outgoing links: a `Link` the page draws, or a
     `ReplyTo` from an item to the one it answers.
-  - `data_nodes` and `filings` — the containers its rows live in, from its
-    own up to the top of the source, and what they are filed under
-    besides (`docs/dev/grid_rows.md` § "`parent_uuid`, …"). Like edges
-    they belong to the document.
+  - `data_nodes` and `filings` — its own node and any other node it
+    holds, each pointing at the one above it, and what they are filed
+    under besides (`docs/dev/grid_rows.md` § "`parent_uuid`, …"). Like
+    edges they belong to the document, and a node has one owner.
   - `sections` — what each piece of the document says, in order, kept
     apart from how it is drawn. An item a renderer hands over as facts
     (chat-common's, `etl/render/src/item.rs`) keeps its body alone and,
@@ -115,7 +117,7 @@ database per source, at
     from it (`search_index/src/text.rs`): each item as an envelope line
     (who, to whom, when), its labels and its body; a page, a document
     whose first piece is framed, as a line of the facts worth searching
-    for from its front matter (`markdowns.front`: the source, the kind,
+    for from its front matter (`documents.front`: the source, the kind,
     the calendar, the repository …), then each framed piece as the words
     a person reads, without its front matter, tags, link targets or
     escapes. The grid index does not copy it
@@ -138,17 +140,18 @@ database per source, at
   - `problems` — what render could not do getting there (§4).
   - `render_inputs` and `render_cursor` — what each render unit was rendered
     from, and how far into the raw store the last run got (§5).
-  - `source_measurements` — the storage report's samples
-    ([`grid_rows.md`](grid_rows.md)).
 
 The human artifact is markdown with YAML frontmatter, spelled from the
 store; `datalib-step markdown` writes it out as `.md` files for whoever
-wants them. An attachment its source's blob store holds is linked there, at
-`/data/<group>/<function>/blob/<hash>`, which `datalib-http` answers
-([`blob_store/README.md`](../../datalib/backend/blob_store/README.md)).
-An email's attachments and inline images are MIME parts of the `.eml`
-its blob store holds, linked inside it at
-`/data/<group>/<function>/blob/<eml hash>/part/<part hash>`. A
+wants them. A file is linked by its key,
+`/data/<group>/<function>/ref/<edge table>/<ref>`, whether or not its
+source's blob store holds it yet, which `datalib-http` answers once it
+does ([`blob_store/README.md`](../../datalib/backend/blob_store/README.md)
+§"Keys"); a source not on keys yet links what its blob store holds at
+`/data/<group>/<function>/blob/<hash>`. An email's attachments and
+inline images are MIME parts of the `.eml` its blob store holds, linked
+inside it by the `.eml`'s key,
+`/data/<group>/<function>/ref/email_blobs/<blob id>/part/<part hash>`. A
 person's photo is linked in its source's blob store too
 ([`contacts.md`](contacts.md) §"Photos"), so nothing a page shows is
 written beside it.
@@ -186,7 +189,7 @@ somewhere downstream:
 - **A row cannot be unreadable.** A sidecar file could be malformed, and
   the two responses to that (skip it silently; abort the whole load)
   were both bad. There is no file to fail to parse.
-- **A document lands whole or not at all.** Its `markdowns` row, grid
+- **A document lands whole or not at all.** Its `documents` row, grid
   rows, edges and problems are written inside one SQL transaction, so a commit
   landing between two documents — a checkpoint, or the end of the run —
   never publishes a fraction of one.
@@ -203,13 +206,13 @@ It also simplifies [§4](#4-data-quality-rules)'s problem sink. Render's
 rows and the record of what was dropped or nulled getting them there
 live in one database with one writer, so they commit in one transaction
 and can never disagree about which run they came from. A document whose
-every row was dropped is stored as no document at all — no `markdowns`
+every row was dropped is stored as no document at all — no `documents`
 row, no sections — and its problem rows are the whole record of it.
 
 ### The markdown is in the store too
 
 There is no `.md` file. A renderer hands each document over as
-`RenderedMarkdown::sections`, and the store keeps them in `sections` and
+`RenderedDocument::sections`, and the store keeps them in `sections` and
 `drawings`, versioned with the document's rows, so a reader at a
 commit sees that commit's text. Search draws a document's text from the
 store (`IndexedMarkdownStore::index_docs`); the document view and
@@ -337,8 +340,8 @@ by itself.
 Escaping covers only text that was plain upstream: markup a source
 authored goes in as it is, and a renderer can miss a field. Rendered as
 one string, a tag one message leaves open would run
-on through every message after it: an unclosed
-`<div style="display:none">` would hide the rest of the conversation,
+on through every message after it: an unclosed `<details>` would
+fold the rest of the conversation away,
 and a copied `<div id="m-…" data-section-uuid="…" class="msg">` could
 pose as a later message, so that a click on that message's grid row
 landed on the copy. Markdown has no "close everything here" marker.
@@ -398,7 +401,7 @@ A renderer that keys none of its sections hands its page over as
 unkeyed pieces, drawn as one fragment; its boxes still get
 `contain: paint`. `grep -rlnE 'Section::(keyed|boxed)'
 datalib/backend/etl` lists the renderers that key theirs. Teaching
-another one is keying its `RenderedMarkdown::sections`, and the next
+another one is keying its `RenderedDocument::sections`, and the next
 render stores them.
 
 The cost is a sanitizer pass per message: in the unit tests' jsdom, a
@@ -420,7 +423,7 @@ Three shapes, in order:
    `chat-common`'s `Normalized*` types for the two chat families,
    `contact-common`'s for contacts.
 3. **The rows** — `GridRow` + `EdgeRow`, handed back through
-   `ctx.emit_doc` as a `RenderedMarkdown` and written into the
+   `ctx.emit_doc` as a `RenderedDocument` and written into the
    source's render store.
 
 (1) → (2) is parse; (2) → (3) plus the markdown is render. Both are
@@ -439,7 +442,7 @@ Backpointers and outlinks are first-class in the projection schema.
   back to the provider's API.
 - `source_url` — the canonical URL on the provider's web UI (e.g.
   `pull_request.html_url`), populated everywhere we can construct it.
-- `markdown_uuid` — the document the row belongs to, whose markdown
+- `document_uuid` — the document the row belongs to, whose markdown
   is kept in its source's render store under that id, and nowhere
   else. `source_id` is filled when the row is written, not by the
   renderer ([`grid_rows.md`](grid_rows.md) §"`source_id`").
@@ -621,7 +624,7 @@ rule, and the tree already follows it in four places:
 
 | faithful column | unified companion | what the unification buys |
 | --- | --- | --- |
-| `created_at` — source offset preserved verbatim | `created_at_utc` + `created_offset`, derived at load by `split_record_stamp` | one zone and one width, so lexical order *is* chronological order |
+| `created_at` — source offset preserved verbatim | `created_at_utc`, derived at load by `record_stamp_utc`; the offset stays in `created_at` | one zone and one width, so lexical order *is* chronological order |
 | `upstream_id` + `upstream_entity_kind` + `upstream_account` — the provider's own identity, byte-exact | `uuid` — our v5 over the five-component recipe | one id space across every provider; stable across re-render |
 | `upstream_entity_kind` — the upstream's own word, which "may not [be reworded], because `uuid` derives from it" | `kind` — the grid's display label, which "may be reworded freely" | one Kind column the UI can filter on |
 | `blake3` — the whole file | `payload_blake3` — the metadata-excluding digest | "same audio, different tags" becomes a query |
@@ -835,7 +838,7 @@ the whole section rests on:
 ### What is recorded
 
 Two tables in the render store, both written by the driver
-(`datalib_step/src/render.rs`):
+(`datalib_step/lib/src/render.rs`):
 
 - **`render_cursor`** — one row: the raw store's commit the last run
   consumed, and the render params (a label filter, a size cap — whatever
@@ -859,7 +862,7 @@ Two tables in the render store, both written by the driver
   conversation can render as several documents (a session and each of
   its sub-agents' transcripts), and the inputs belong to the
   conversation.
-  `markdowns.render_unit_key` is the link back: the render unit each document
+  `documents.render_unit_key` is the link back: the render unit each document
   came from.
 
 A **render unit** is what a provider loads and renders together, and
@@ -889,7 +892,7 @@ render units the store says read that row were rendered.
 ### How a run decides what to render
 
 The driver reads the stored cursor and decides a plan. A renderer
-version bump (the tree holds `markdowns.renderer_version` values the
+version bump (the tree holds `documents.renderer_version` values the
 processors no longer declare) or a params change means **everything**;
 otherwise it diffs from the stored commit; with no cursor at all the
 provider reads its whole store, which is not the same as "everything"
@@ -935,23 +938,19 @@ change to doltlite, carries no diff, and is never seen by the index
 answer to a question the store already answers, and a worse one — an
 input hash that leaves out a value resolved at render time skips
 changed documents, and an output hash puts a per-run column on
-`markdowns`. The rule instead, pinned by
-`markdowns_carries_no_per_run_stamp` in `datalib_schema`: **nothing
-per-run may be written into a row whose content did not change.** The
-storage report is the one document the driver decides about itself,
-because its byte counts change from run to run: it is rewritten only when a
-row *count* moved (`introspect::counts_unchanged`).
+`documents`. The rule instead, pinned by
+`documents_carries_no_stamp_and_no_copy_of_its_row` in `datalib_schema`: **nothing
+per-run may be written into a row whose content did not change.**
 
 ### The sweep
 
 Deletion happens at the end of a run that got through every processor,
-in the same transaction as the storage report and the cursor
-(`seal_run`), and it has two halves:
+in the same transaction as the cursor (`seal_run`), and it has two halves:
 
 - **Per render unit, every run.** A processor ends each render unit it looked at
   one of three ways (`RenderCtx`, `etl/render/src/processor.rs`), and
   the driver decides what that does to the documents the store holds
-  under its `render_unit_key` (`fate` in `datalib_step/src/render.rs`):
+  under its `render_unit_key` (`fate` in `datalib_step/lib/src/render.rs`):
 
   | the processor said | the render unit's documents |
   |---|---|
@@ -1091,7 +1090,7 @@ promises:
 
 Two tests hold it:
 
-- **`datalib_step/src/render_model_test.rs`** drives the real driver,
+- **`datalib_step/lib/src/render_model_test.rs`** drives the real driver,
   store, diff scan and index with one fake provider over a synthetic raw
   store of three tables, one for each shape a render unit query meets: the
   unit itself (`parents`), rows that reach it through a foreign key
@@ -1160,8 +1159,8 @@ its attachments, weighs them with `BlobBundle::sizes_many` (the blob
 store's `byte_len`, no bytes read), and `render_batched` loads and
 renders one batch at a time; `render_batched_at` reopens the raw store
 at the commit a parse read (`BlobsAt`) for a render whose parse has
-closed it. Beeper weighs its documents from what its parse recorded,
-and Notion loads its pages' bundles through `PageBlobs`. A person's
+closed it. Beeper weighs its documents from what its parse recorded.
+Notion loads no bytes: a page names each upload by its key. A person's
 photo is only ever a link, so no render loads one. A chat's bundle is never
 split, so one very large chat is still one batch. Only email's bundles
 hold bytes, its `.eml`s, which it renders from; everyone else's name the
@@ -1206,12 +1205,12 @@ never claims a source row's id.
 What this asks of a renderer is nothing beyond the contract above: a
 render must be a pure function of the raw rows at a pin (no per-run
 stamp in a row), every row and section must carry a stable uuid, and
-the renderer must say what its sections are (`RenderedMarkdown.sections`,
+the renderer must say what its sections are (`RenderedDocument.sections`,
 concatenated they are the document's markdown) rather than leaving the driver to
 parse them back. A renderer that declares no sections has its
 documents diff as one block.
 
-How the step gets there (`datalib_step/src/render_diff.rs`):
+How the step gets there (`datalib_step/lib/src/render_diff.rs`):
 
 - **One pass per side, each scanning from the other.** The `to` side
   renders, at `to`, the render units the provider's forward scan names
@@ -1280,9 +1279,10 @@ from `NormalizedChatItem::date_offset_secs`), and the message's grid row
 keeps the same offset in `created_at`. A message whose source names no
 clock (epoch milliseconds, a service's own `Z`, a Slack `ts`: a profile's
 `tz` is where its author is now, not where they were) is written in `Z`
-(`datalib_time::with_unknown_offset`), in the header and in
-`created_at`, and the viewer reads it on its reader's clock. A real UTC
-clock (an email dated `+0000`) stays `+00:00`. A grid
+(`IsoOffsetTimestamp::to_rfc9557_secs`), in the header, in every other
+`<time>` on the page and in `created_at`, and the viewer reads it on its
+reader's clock. A real UTC clock (an email dated `+0000`) stays
+`+00:00`. A grid
 row's text is not markdown and keeps plain words
 (`datalib_time::short_ts`). Not `<time>`s yet: a contact's details
 ("Friends since"), and a Garmin device's last sync, which Garmin writes

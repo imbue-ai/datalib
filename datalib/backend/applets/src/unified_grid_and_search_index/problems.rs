@@ -1,6 +1,6 @@
 //! `GET /problems?q=…`: every step's `problems` rows, each read where its
-//! step keeps them and gathered into one table for the read
-//! (`DoltRepo::pinned_problems`), as a typed table the viewer draws —
+//! step keeps them and kept on the reader's connection, a source at a
+//! time (`DoltRepo::pinned_problems`), as a typed table the viewer draws —
 //! every error and warning a step recorded about a
 //! record, with the document it belongs to as a link. The Manage
 //! screen's errors/warnings cell opens this, filtered to one source. It
@@ -73,7 +73,7 @@ pub struct ProblemView {
     pub sample: String,
     /// The document this is about — its scope's, or its item's — which
     /// the viewer opens on click.
-    pub markdown_uuid: Option<String>,
+    pub document_uuid: Option<String>,
     /// That document as its chip, by its title.
     pub document_ref: Option<Identity>,
     pub item_uuid: Option<String>,
@@ -93,7 +93,7 @@ impl ProblemView {
     fn of(located: LocatedProblem, sources: &Sources, mutes: &HashMap<String, MuteRow>) -> Self {
         let LocatedProblem {
             row,
-            markdown_uuid,
+            document_uuid,
             document_title,
         } = located;
         let chip = Chip {
@@ -122,7 +122,7 @@ impl ProblemView {
             ),
         };
         let source_ref = sources.identity(&row.source_id);
-        let document_ref = markdown_uuid
+        let document_ref = document_uuid
             .as_deref()
             .map(|doc| document_identity(doc, document_title.as_deref(), &source_ref));
         let mute = mutes.get(&row.problem_uuid);
@@ -142,7 +142,7 @@ impl ProblemView {
             field: row.field,
             rule: row.rule,
             sample: row.sample,
-            markdown_uuid,
+            document_uuid,
             document_ref,
             item_uuid: row.item_uuid,
             scope_kind: row.scope_kind.as_str(),
@@ -236,7 +236,7 @@ pub fn rows_spec() -> RowsSpec {
     RowsSpec {
         row_key: ProblemRowColumn::ProblemUuid.as_str(),
         document: DocumentLink {
-            fields: &["markdown_uuid"],
+            fields: &["document_uuid"],
             anchor: ProblemRowColumn::ItemUuid.as_str(),
             link: None,
         },
@@ -294,7 +294,7 @@ pub fn columns() -> Vec<ColumnSpec> {
         ColumnSpec::new("rule", "Rule", ColumnType::Text)
             .describe("The deliberate lossy rule that fired, when one did.")
             .hidden(),
-        ColumnSpec::new("markdown_uuid", "Document id", ColumnType::Text).hidden(),
+        ColumnSpec::new("document_uuid", "Document id", ColumnType::Text).hidden(),
         ColumnSpec::new("item_uuid", "Item", ColumnType::Text)
             .describe("The grid row the record has, or would have had.")
             .hidden(),
@@ -627,8 +627,8 @@ mod tests {
 
     use datalib_sql::{test_sql_id, Sql};
     /// Problems committed to the grid index's own `problems` table: the
-    /// `unified_grid_and_search_index` step's store, which the reader
-    /// gathers with every other step's (`datalib_step_problems::of_steps`).
+    /// `unified_grid_and_search_index` step's store, which the problems
+    /// grid reads with every other step's.
     async fn index_problems(root: &std::path::Path, problems: &[ProblemRow]) {
         use datalib_table::BulkUpsertable;
 
@@ -737,21 +737,23 @@ mod tests {
         )
         .await
         .unwrap();
-        GridRow::builder()
-            .uuid("msg-1")
-            .provider(Provider::Test)
-            .kind("Test")
-            .source_label("Test")
-            .conversation_uuid("doc-1")
-            .entire_chat("/chat/doc-1")
-            .body("hello")
-            .markdown_uuid(Some("doc-1".to_string()))
-            .build()
-            .unwrap()
-            .bind_into(Sql::dynamic(test_sql_id!(), datalib_table::insert_sql::<GridRow>()).query())
-            .execute(&index)
-            .await
-            .unwrap();
+        GridRow {
+            source_id: Some("riker".to_string()),
+            ..GridRow::builder()
+                .uuid("msg-1")
+                .provider(Provider::Test)
+                .kind(datalib_schema::kinds::Kind::new("Test"))
+                .source_label("Test")
+                .conversation_uuid("doc-1")
+                .body("hello")
+                .document_uuid(Some("doc-1".to_string()))
+                .build()
+                .unwrap()
+        }
+        .bind_into(Sql::dynamic(test_sql_id!(), datalib_table::insert_sql::<GridRow>()).query())
+        .execute(&index)
+        .await
+        .unwrap();
         datalib_etl_render::grid_index::seal(
             &datalib_etl_render::grid_index::WriteLock::for_index(index.clone()),
         )
@@ -797,7 +799,7 @@ mod tests {
 
         let s = super::super::tests::index_over(root).await;
         let download = counter_of("riker", CountedBy::Download);
-        let counts = datalib_problem_mutes::counts(root)
+        let counts = datalib_problem_mutes::counts(root, &Default::default())
             .await
             .unwrap()
             .expect("counted");
@@ -806,7 +808,7 @@ mod tests {
         assert!(listed.errors.is_empty(), "{:?}", listed.errors);
         assert_eq!(ids(&listed), [row.problem_uuid.as_str()]);
         assert_eq!(listed.rows[0].item_uuid.as_deref(), Some("msg-1"));
-        assert_eq!(listed.rows[0].markdown_uuid.as_deref(), Some("doc-1"));
+        assert_eq!(listed.rows[0].document_uuid.as_deref(), Some("doc-1"));
 
         let banner = s.repo.document_problems("doc-1").await.unwrap();
         assert_eq!(
@@ -1019,7 +1021,7 @@ mod tests {
         .await
         .unwrap();
 
-        let counts = datalib_problem_mutes::counts(tmp.path())
+        let counts = datalib_problem_mutes::counts(tmp.path(), &Default::default())
             .await
             .unwrap()
             .expect("the index is there");
@@ -1288,7 +1290,7 @@ mod tests {
         );
         let located = LocatedProblem {
             row,
-            markdown_uuid: Some("md-1".into()),
+            document_uuid: Some("md-1".into()),
             document_title: Some("Captain's log".into()),
         };
         let view = ProblemView::of(located, &Sources::default(), &HashMap::new());
@@ -1315,7 +1317,7 @@ mod tests {
             .iter()
             .filter_map(|c| c.search.as_ref())
             .all(|s| keys.contains(s.field.as_str())));
-        assert_eq!(view.markdown_uuid.as_deref(), Some("md-1"));
+        assert_eq!(view.document_uuid.as_deref(), Some("md-1"));
         let doc = view.document_ref.as_ref().unwrap();
         assert_eq!(
             (doc.label.as_str(), doc.entity.as_deref()),

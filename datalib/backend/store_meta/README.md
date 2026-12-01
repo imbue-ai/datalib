@@ -9,8 +9,10 @@ it reads a row.
 reads around a table, a column or an index an older build left out.
 Before anything reads, the launch's prepare pass brings each store to
 this build's shape, or marks its step as needing a rerun, which the
-loop then runs while the app shows an upgrade screen. AGENTS.md §"No
-fallbacks, no workarounds: one way to do it" is the rule this serves.
+loop then runs while the app's pill says the upgrade is on. AGENTS.md
+§"No fallbacks, no workarounds: one way to do it" is the rule this
+serves, and §"While an upgrade runs, the app may show less" is what it
+costs.
 
 ## What a store records
 
@@ -23,6 +25,17 @@ fallbacks, no workarounds: one way to do it" is the rule this serves.
 | `shared_schema_version` | its place on the framework's ladder for the tables every store shares, `problems` among them (`datalib_problems::SHAPE_VERSION`) |
 | `store_kind` | which of Datalib's stores it is (`StoreKind`) |
 | `schema_hash.<part>` | blake3 over the DDL of one part of its tables, for a store whose owner empties each part alone (`write_parts`); only the grid index has any |
+
+**Every row is written in one commit**: `write` takes the write lock
+(`BEGIN IMMEDIATE`) and commits once, and `write_in` writes on a
+connection inside a transaction the owner already holds, so tables made
+in that transaction get their shape with them (the inference cache's
+`keep_in_shape`). Another process reading the store, which several
+processes open at once for a plain-SQLite store such as
+`system/supervisor.sqlite`, finds either no `_datalib_meta` or all of
+it. Written a row at a time, a store being made could be read with its
+build but no `schema_version`, which reads as 0, and its ladder ran again
+over tables already in this build's shape.
 
 The last five make a store's **shape** (`Shape`: its tables, its
 indexes and its two ladder positions). A file has one shape, and its
@@ -71,7 +84,7 @@ in, and one reader-open that checks it:
 
 | store | shape | reader |
 |---|---|---|
-| raw store | a new store made in scratch (`datalib_step::prepare::raw_shape`) | the render step, before any provider reads (`render::require_raw_shape`) |
+| raw store | a new store made in scratch (`datalib_step::prepare::raw_shape`) | the render step, before any provider reads (`datalib_step::prepare::require_raw_shape`) |
 | render store | `indexed_markdown::shape` | `IndexedMarkdownStore::open_for_reading` |
 | grid index | `grid_index::shape` | `DoltRepo::pinned`, inside each read; `grid_index::open_for_reading` |
 | search index (in the grid index's file) | `grid_index::Part::Keywords`, its part of the grid index's | `search_index::open` in the grid's crate, through `grid_index::keywords_readable` |
@@ -87,5 +100,14 @@ is in it. A "no such table" or "no such column" after that means the
 store is damaged, not old, and fails as one.
 
 The other side, `guard::refuse_if_newer`, keeps a build from writing a
-store a newer line of Datalib wrote, and refuses it at prepare
-(`failure: incompatible`).
+store a newer line of Datalib wrote. Three places run it:
+
+1. `datalib-http`, at start, over every store `guard::stores_under`
+   finds: each `.doltlite_db`, the run store, disk stats, the grid index
+   and the inference cache. One newer store and the app opens nothing.
+2. The prepare pass, over the stores the steps own
+   (`failure: incompatible`). It checks the inference cache only before
+   it rewrites the cache's pages.
+3. Each owner's open, before it writes: `doltlite_raw`, the app stores,
+   and the inference cache's `search_index::file::keep_in_shape`, which
+   would otherwise empty a cache in a shape it does not know.

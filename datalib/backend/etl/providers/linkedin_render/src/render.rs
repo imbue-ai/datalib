@@ -12,7 +12,7 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::TextFormat;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, keys_reading, Input, Inputs, RawRange, RenderUnit};
 use datalib_handle::Handle;
 use serde_json::Value;
@@ -61,9 +61,9 @@ fn profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Linkedin,
         source_label: "LinkedIn".to_string(),
-        chat_kind: "LinkedIn Chat".to_string(),
-        message_kind: "LinkedIn Message".to_string(),
-        reaction_kind: "LinkedIn Reaction".to_string(),
+        chat_kind: crate::kinds::LINKEDIN_CHAT,
+        message_kind: crate::kinds::LINKEDIN_MESSAGE,
+        reaction_kind: crate::kinds::LINKEDIN_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
@@ -78,7 +78,7 @@ fn profile() -> RenderProfile {
 pub fn render(
     source: &Source<'_>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<FeedOutcome> {
     let Source {
         raw_dir,
@@ -136,6 +136,7 @@ pub fn render(
         &profile(),
         &chats,
         source_id,
+        &datalib_etl::blob_cas::step_of_tree(raw_dir),
         &blobs,
         progress,
         on_doc_complete,
@@ -276,7 +277,7 @@ fn build_chats(
             org_name: None,
             render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
-                markdown_uuid: conversation.uuid,
+                document_uuid: conversation.uuid,
                 source_ref: None,
                 items,
             }],

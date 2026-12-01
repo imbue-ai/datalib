@@ -1,12 +1,13 @@
 //! `render_all` — one document + one [`GridRow`] per contact, handed to
-//! the `on_doc_complete` callback the orchestrator threads through.
+//! the `on_doc_complete` callback the provider's render processor passes
+//! in (`RenderCtx::emit_doc`).
 //! Provider-agnostic: everything provider-specific arrives via
 //! [`ContactRenderProfile`] + the [`ContactDoc`]s.
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{
     escape_attr, escape_name_inline, escape_name_text, escape_text, without_bidi_controls,
 };
@@ -17,6 +18,7 @@ use datalib_etl_render::section::Section;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
 use datalib_schema::grid_rows::GridRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Outcome, ProblemRow, Scope, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
@@ -40,7 +42,7 @@ pub struct ContactRenderProfile {
     /// `"Apple Contacts"`).
     pub source_label: String,
     /// Discriminator for the contact's grid row (e.g. `"Contact"`).
-    pub contact_kind: String,
+    pub contact_kind: Kind,
     /// `grid_rows.upstream_entity_kind` for every row — the
     /// `entity_kind` component of the `datalib_id` recipe that minted
     /// `doc_uuid`.
@@ -73,7 +75,7 @@ pub fn render_all(
     contacts: &[ContactDoc],
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary {
         contacts_total: contacts.len(),
@@ -99,7 +101,7 @@ pub fn render_into(
     contacts: &[ContactDoc],
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     for doc in contacts {
         summary.documents.push(doc.doc_uuid.clone());
@@ -122,7 +124,7 @@ fn render_one(
     profile: &ContactRenderProfile,
     doc: &ContactDoc,
     source_id: &str,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let m_uuid = &doc.doc_uuid;
     let contact = &doc.contact;
@@ -156,10 +158,9 @@ fn render_one(
 
     // `row` reaches the index through `on_doc_complete` below; the
     // renderer writes no projection of its own.
-    on_doc_complete(RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
-        markdown_uuid: m_uuid.clone(),
+    on_doc_complete(RenderedDocument {
+        text_hash_blake3: None,
+        document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: contact
             .modified_at
@@ -187,7 +188,8 @@ fn render_one(
 
 /// The address book, then the card in it, read on its own, and the groups
 /// it is filed under, each a place in the book; and where the card's row
-/// sits.
+/// sits. A container that owns itself (a group's own card, or one its
+/// source emits once) is pointed at, not carried.
 fn tree(
     profile: &ContactRenderProfile,
     doc: &ContactDoc,
@@ -197,24 +199,28 @@ fn tree(
     let mut data_nodes = Vec::with_capacity(2 + doc.groups.len());
     let mut at = Lineage::top();
     if let Some(book) = &doc.address_book {
-        let book = DataNodeRow {
-            markdown_uuid: md.clone(),
+        let node = DataNodeRow {
+            owner_uuid: md.clone(),
             ..book.clone()
         }
         .under(&at);
-        at = at.below(&book);
-        data_nodes.push(book);
+        at = at.below(&node);
+        if !book.owns_itself() {
+            data_nodes.push(node);
+        }
     }
     data_nodes.push(card_node(profile, doc, source_id).under(&at));
     let mut filings = Vec::with_capacity(doc.groups.len());
     for group in &doc.groups {
-        let group = DataNodeRow {
-            markdown_uuid: md.clone(),
+        let node = DataNodeRow {
+            owner_uuid: md.clone(),
             ..group.clone()
         }
         .under(&at);
-        filings.push(FilingRow::new(md, md, &group.uuid));
-        data_nodes.push(group);
+        filings.push(FilingRow::new(md, md, &node.uuid));
+        if !group.owns_itself() {
+            data_nodes.push(node);
+        }
     }
     (data_nodes, filings, at)
 }
@@ -225,7 +231,7 @@ fn tree(
 /// same of it.
 pub fn card_node(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> DataNodeRow {
     let md = &doc.doc_uuid;
-    let node = DataNodeRow::new(md, md, source_id, &profile.contact_kind)
+    let node = DataNodeRow::new(md, md, source_id, profile.contact_kind)
         .named(Some(display_or_id(doc).to_string()))
         .upstream(
             profile.contact_entity_kind,
@@ -410,7 +416,7 @@ fn summary(contact: &NormalizedContact) -> String {
 fn front(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> Front {
     let contact = &doc.contact;
     let mut front = Front::new()
-        .plain("markdown_uuid", &doc.doc_uuid)
+        .plain("document_uuid", &doc.doc_uuid)
         .plain("source_id", source_id)
         .plain("provider", profile.provider)
         .text("group", &doc.group_label);
@@ -606,7 +612,7 @@ fn build_grid_row(
     GridRow::builder()
         .uuid(doc.doc_uuid.clone())
         .provider(profile.provider)
-        .kind(profile.contact_kind.clone())
+        .kind(profile.contact_kind)
         .source_label(profile.source_label.clone())
         .is_document(true)
         .item_count(Some(1))
@@ -619,13 +625,12 @@ fn build_grid_row(
         .channel(Some(doc.group_label.clone()))
         .conversation_name(Some(title))
         .conversation_uuid(doc.doc_uuid.clone())
-        .entire_chat(format!("/contact/{}", doc.doc_uuid))
         .body(summary(contact))
         .source_url(contact.source_url.clone())
         .upstream_id(Some(contact.key.clone()).filter(|k| !k.is_empty()))
         .upstream_entity_kind(Some(profile.contact_entity_kind.to_string()))
         .upstream_account(doc.upstream_account.clone())
-        .markdown_uuid(Some(doc.doc_uuid.clone()))
+        .document_uuid(Some(doc.doc_uuid.clone()))
         .build_or_record(source_id, &doc.doc_uuid, profile.render_version, problems)
 }
 
@@ -705,7 +710,7 @@ mod tests {
         ContactRenderProfile {
             provider: Provider::Linkedin,
             source_label: "LinkedIn".to_string(),
-            contact_kind: "Contact".to_string(),
+            contact_kind: crate::kinds::CONTACT,
             contact_entity_kind: "contact",
             account: Some("jlp@enterprise.test".to_string()),
             render_version: 1,
@@ -718,9 +723,14 @@ mod tests {
     fn a_card_sits_in_its_address_book() {
         let mut doc = mk_contact();
         doc.address_book = Some(
-            DataNodeRow::new("", "book", "linkedin", "Address book")
-                .upstream("addressbook", "acct!/books/bridge/", None)
-                .place(),
+            DataNodeRow::new(
+                "",
+                "book",
+                "linkedin",
+                datalib_schema::kinds::Kind::new("Address book"),
+            )
+            .upstream("addressbook", "acct!/books/bridge/", None)
+            .place(),
         );
         let mut docs = Vec::new();
         render_all(
@@ -741,7 +751,7 @@ mod tests {
             .iter()
             .map(|n| {
                 (
-                    n.markdown_uuid.as_str(),
+                    n.owner_uuid.as_str(),
                     n.uuid.as_str(),
                     n.parent_uuid.as_deref(),
                     n.is_place,
@@ -763,11 +773,16 @@ mod tests {
     }
 
     /// A card is filed under each of its groups, a place in its address
-    /// book; a group's own card is a place, described as its members
-    /// describe it.
+    /// book; a group's own card is a place, and the one node of it.
     #[test]
     fn a_card_is_filed_under_its_groups_and_a_group_is_a_place() {
-        let book = DataNodeRow::new("", "book", "linkedin", "Address book").place();
+        let book = DataNodeRow::new(
+            "",
+            "book",
+            "linkedin",
+            datalib_schema::kinds::Kind::new("Address book"),
+        )
+        .place();
         let mut group = mk_contact();
         group.doc_uuid = "group-doc".into();
         group.contact.kind = ContactKind::Group;
@@ -798,26 +813,16 @@ mod tests {
             .map(|f| (f.node_uuid.as_str(), f.under_uuid.as_str()))
             .collect();
         assert_eq!(filed, vec![(md, "group-doc")]);
-        let carried = docs[0]
-            .data_nodes
-            .iter()
-            .find(|n| n.uuid == "group-doc")
-            .expect("the member's document carries its group");
+        assert!(
+            !docs[0].data_nodes.iter().any(|n| n.uuid == "group-doc"),
+            "the group's own card owns its node; a member only files under it"
+        );
         let own = docs[1]
             .data_nodes
             .iter()
             .find(|n| n.uuid == "group-doc")
             .expect("the group's own card");
-        let described = |n: &DataNodeRow| {
-            (
-                n.kind.clone(),
-                n.name.clone(),
-                n.parent_uuid.clone(),
-                n.is_place,
-                n.read_together,
-            )
-        };
-        assert_eq!(described(carried), described(own));
+        assert!(own.is_place && own.read_together);
         assert_eq!(own.parent_uuid.as_deref(), Some("book"));
     }
 
@@ -1006,8 +1011,8 @@ mod tests {
         let mut opaque = mk_contact();
         opaque.doc_uuid = "44444444-4444-4444-4444-444444444444".to_string();
         opaque.contact.photo = Some(stored("application/octet-stream"));
-        let mut got: Vec<RenderedMarkdown> = Vec::new();
-        let mut sink = |r: RenderedMarkdown| -> Result<()> {
+        let mut got: Vec<RenderedDocument> = Vec::new();
+        let mut sink = |r: RenderedDocument| -> Result<()> {
             got.push(r);
             Ok(())
         };
@@ -1024,7 +1029,7 @@ mod tests {
             .map(|r| r.contacts[0].photo_url.clone())
             .collect();
         assert_eq!(urls, [Some(address.clone()), None, None]);
-        let page = |r: &RenderedMarkdown| join(&r.sections);
+        let page = |r: &RenderedDocument| join(&r.sections);
         assert!(page(&got[0]).contains(&format!("]({address})")));
         assert!(page(&got[2]).contains(&format!("]({address})")));
         assert!(!page(&got[1]).contains("contact-photo"));
@@ -1040,7 +1045,7 @@ mod tests {
             datalib_schema::problems::Reason::BlobMissing,
             &"ab".repeat(32),
         )];
-        let mut got: Vec<RenderedMarkdown> = Vec::new();
+        let mut got: Vec<RenderedDocument> = Vec::new();
         render_all(
             &mk_profile(),
             &[doc],
@@ -1233,7 +1238,7 @@ mod tests {
     /// logged and left out.
     #[test]
     fn a_sink_that_refuses_fails_the_render() {
-        let mut refuse = |_: RenderedMarkdown| -> Result<()> { anyhow::bail!("no room") };
+        let mut refuse = |_: RenderedDocument| -> Result<()> { anyhow::bail!("no room") };
         let err = render_all(
             &mk_profile(),
             &[mk_contact()],

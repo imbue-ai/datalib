@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+// The document card is never mounted here: what its components import (a
+// chart library, the frame's stylesheets) does not load under jsdom.
+vi.mock("../src/cards/DocCard.ce.vue", () => ({ default: {} }));
+vi.mock("../src/cards/ChatBody.ce.vue", () => ({ default: {} }));
 import { agentSeedView } from "../src/cards/libs/agentSeedView";
+import { documentView } from "../src/cards/libs/documentView";
 import { logLineView } from "../src/cards/libs/logLineView";
 import { tableView } from "../src/cards/libs/tableView";
 import { GRID_TABLES, listedTable } from "../src/cards/tableUrls";
@@ -257,5 +263,34 @@ describe("a grid or table card", () => {
     ]) {
       expect(() => tableView({ url }), url).not.toThrow();
     }
+  });
+});
+
+describe("a document card", () => {
+  /// `documentView(uuid)` put its argument into
+  /// `/applet/unified_grid_and_search_index/chat/${uuid}` unchecked.
+  const UUID = "0192f6a0-1111-7000-8000-00000000abcd";
+  const hostile = [
+    "../../api/manage/rows?refresh=1&",
+    `${UUID}/../../../api/config`,
+    "%2e%2e/api/config",
+    `${UUID}?x=1`,
+    "",
+    7,
+    {},
+  ];
+
+  it("refuses anything but a uuid, for the document and for its message", () => {
+    for (const id of hostile) {
+      expect(() => loose(documentView)(id), String(id)).toThrow(/documentView/);
+      const withSection = documentView as (a: unknown, b: unknown) => CardRender;
+      expect(() => withSection(UUID, id), String(id)).toThrow(/documentView/);
+    }
+  });
+
+  it("still opens a document, at a message or not, and the empty card", () => {
+    expect(() => documentView(UUID, UUID.toUpperCase())).not.toThrow();
+    expect(() => documentView(UUID, null)).not.toThrow();
+    expect(() => documentView()).not.toThrow();
   });
 });

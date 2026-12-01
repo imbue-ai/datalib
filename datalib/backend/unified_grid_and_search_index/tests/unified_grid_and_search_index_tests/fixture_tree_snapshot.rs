@@ -64,7 +64,7 @@ impl Tree {
         .await
         .expect("read where the rows sit");
         let roles: Vec<(String, bool, bool)> =
-            test_sql!("SELECT uuid, read_together, is_place FROM nodes")
+            test_sql!("SELECT uuid, read_together, is_place FROM data_nodes")
                 .query_as()
                 .fetch_all(&pool)
                 .await

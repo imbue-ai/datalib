@@ -10,6 +10,7 @@
 // your contact or takes it off.
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { formatStamp } from "@/config/timeFormat";
+import { confirmAction } from "@/desktop";
 import { contactSubject, personSource, searchSource } from "./cardSources";
 import { isBrowserClick } from "./chatLink";
 import { uriFromEntity } from "./chipLinks";
@@ -30,7 +31,11 @@ import {
   hasContactsApp,
   identifierCell,
   isMinted,
+  labelContact,
+  labelCounts,
+  labelsOf,
   linkHandle,
+  mergeContacts,
   nameOf,
   NOBODY,
   notTheirs,
@@ -143,6 +148,8 @@ async function ask() {
     await people.ask(shownHandles(now));
     await entities.ask(now.sections.map((x) => sourceUri(x.sourceId)));
     turnedDown.value = now.mine ? await notTheirs(now.mine.key) : new Set();
+    myLabels.value = now.mine ? await labelsOf(now.mine.key) : [];
+    knownLabels.value = now.mine ? (await labelCounts()).map((l) => l.label) : [];
     waiting.value = await suggested;
   } catch (e) {
     error.value = (e as Error).message;
@@ -425,10 +432,91 @@ async function addAll(s: PersonSection) {
   });
 }
 
-async function toggleMe(ev: Event) {
+/// Your contact's labels, and every label your contacts carry, which the
+/// box offers.
+const myLabels = ref<string[]>([]);
+const knownLabels = ref<string[]>([]);
+const newLabel = ref("");
+const offeredLabels = computed(() => knownLabels.value.filter((l) => !myLabels.value.includes(l)));
+
+async function giveLabel() {
   const mine = model.value.mine;
-  const me = (ev.target as HTMLInputElement).checked;
-  if (mine) await act(() => setMe(mine.key, me));
+  const label = newLabel.value.trim();
+  if (!mine || !label) return;
+  await act(async () => {
+    await labelContact(mine.key, label, true);
+    newLabel.value = "";
+    await ask();
+  });
+}
+
+async function takeLabel(label: string) {
+  const mine = model.value.mine;
+  if (mine) await act(() => labelContact(mine.key, label, false).then(ask));
+}
+
+// ── The page's menu, for your contact ─────────────────────────────────
+// *This is me*, and *Merge into…*, which asks for the contact to keep.
+
+const pageMenu = ref<{ entries: MenuItem[]; x: number; y: number } | null>(null);
+
+function openPageMenu(ev: MouseEvent) {
+  const mine = model.value.mine;
+  if (!mine) return;
+  const box = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+  pageMenu.value = {
+    x: box.left,
+    y: box.bottom,
+    entries: [
+      { id: "me", label: mine.account ? "This is not me" : "This is me" },
+      { id: "merge", label: "Merge into…", separator: true },
+    ],
+  };
+}
+
+async function onPageMenuPick(id: string) {
+  pageMenu.value = null;
+  const mine = model.value.mine;
+  if (!mine) return;
+  if (id === "me") await act(() => setMe(mine.key, !mine.account));
+  if (id === "merge") {
+    merging.value = true;
+    mergeQuery.value = "";
+    void findMergeTargets();
+    await nextTick();
+    mergeInput.value?.focus();
+  }
+}
+
+const merging = ref(false);
+const mergeQuery = ref("");
+const mergeTargets = ref<ContactSummary[]>([]);
+const mergeInput = ref<HTMLInputElement | null>(null);
+
+/// The contacts whose name holds what was typed, but this one.
+async function findMergeTargets() {
+  const mine = model.value.mine;
+  const q = mergeQuery.value.trim();
+  const hits = await searchContacts(q).catch(() => []);
+  if (q === mergeQuery.value.trim()) {
+    mergeTargets.value = hits.filter((c) => c.contact_id !== mine?.key).slice(0, 8);
+  }
+}
+
+async function mergeInto(target: ContactSummary) {
+  const mine = model.value.mine;
+  if (!mine) return;
+  const name = nameOf(mine);
+  const ok = await confirmAction(
+    `Merge ${name} into ${target.name}? ${target.name} keeps everything of ${name}: ` +
+      "handles, details, labels and its photo where it has none.",
+  );
+  if (!ok) return;
+  await act(async () => {
+    await mergeContacts(mine.key, target.contact_id);
+    merging.value = false;
+    await ask();
+  });
 }
 
 function addLabel(s: PersonSection): string {
@@ -590,8 +678,18 @@ const nothing = computed(() => {
   }
 });
 
+/// The photos that would not load: a source's photo the server answers
+/// 404 for, its bytes not (or no longer) held. Each is no photo, so the
+/// card never draws a broken image.
+const unloadable = ref<Set<string>>(new Set());
+function photoFailed(ev: Event) {
+  const src = (ev.target as HTMLImageElement).getAttribute("src");
+  if (src) unloadable.value = new Set([...unloadable.value, src]);
+}
+
 function photoOf(c: NormalizedContact): string | null {
-  return c.photo_url ?? null;
+  const url = c.photo_url ?? null;
+  return url && !unloadable.value.has(url) ? url : null;
 }
 
 const headPhoto = computed(() => {
@@ -605,7 +703,13 @@ const headPhoto = computed(() => {
 <template>
   <div class="person" @click="onClick" @dblclick="onDblClick" @contextmenu="onContextMenu">
     <header class="person-head">
-      <img v-if="headPhoto" class="person-head-photo" :src="headPhoto" alt="" />
+      <img
+        v-if="headPhoto"
+        class="person-head-photo"
+        :src="headPhoto"
+        alt=""
+        @error="photoFailed"
+      />
       <div class="person-head-text">
         <h1 class="person-name" :ref="(el) => drawHeading(el, version)"></h1>
         <p v-if="model.mine || model.sharedBy.length || canAdd" class="person-about">
@@ -627,6 +731,41 @@ const headPhoto = computed(() => {
           >
             Everything with them
           </button>
+          <button
+            v-if="model.mine"
+            type="button"
+            class="person-button"
+            title="This is me, Merge into…"
+            aria-label="More for this contact"
+            :disabled="busy"
+            @click.stop="openPageMenu"
+          >
+            ⋯
+          </button>
+        </div>
+        <div v-if="merging && model.mine" class="person-merge">
+          <input
+            ref="mergeInput"
+            v-model="mergeQuery"
+            class="person-input"
+            :placeholder="`Merge ${model.title} into…`"
+            aria-label="Contact to merge into"
+            @input="findMergeTargets"
+            @keydown.esc="merging = false"
+          />
+          <ul class="person-found">
+            <li v-for="c in mergeTargets" :key="c.contact_id">
+              <button
+                type="button"
+                class="person-button"
+                :disabled="busy"
+                @click.stop="mergeInto(c)"
+              >
+                Merge into <b>{{ c.name }}</b>
+              </button>
+            </li>
+          </ul>
+          <button type="button" class="person-button" @click.stop="merging = false">Cancel</button>
         </div>
         <ul v-if="model.sharedBy.length" class="person-shared" aria-label="Who has it">
           <li
@@ -726,20 +865,33 @@ const headPhoto = computed(() => {
 
     <section v-if="model.mine" class="person-section person-mine" aria-label="Your contact">
       <h2 class="person-source">Your contact</h2>
-      <label
-        v-if="model.mine.kind === 'person'"
-        class="person-me"
-        title="from:me, to:me and with:me find every handle on this contact"
-      >
-        <input
-          type="checkbox"
-          data-testid="contact-is-me"
-          :checked="!!model.mine.account"
-          :disabled="busy"
-          @change="toggleMe"
-        />
-        This is me
-      </label>
+      <div class="person-labels" role="group" aria-label="Labels">
+        <span v-for="l in myLabels" :key="l" class="person-label">
+          {{ l }}
+          <button
+            type="button"
+            class="person-label-off"
+            :aria-label="`Take the label ${l} off`"
+            :disabled="busy"
+            @click.stop="takeLabel(l)"
+          >
+            ×
+          </button>
+        </span>
+        <form class="person-label-add" @submit.prevent="giveLabel">
+          <input
+            v-model="newLabel"
+            class="person-input"
+            list="person-known-labels"
+            placeholder="Add a label"
+            aria-label="Add a label"
+            :disabled="busy"
+          />
+          <datalist id="person-known-labels">
+            <option v-for="l in offeredLabels" :key="l" :value="l"></option>
+          </datalist>
+        </form>
+      </div>
       <ul v-if="!editor?.editing" class="person-handles">
         <li v-for="h in model.mine.handles" :key="h.value">
           <span
@@ -800,6 +952,7 @@ const headPhoto = computed(() => {
           class="person-photo"
           :src="photoOf(s.contact)!"
           alt=""
+          @error="photoFailed"
           :title="model.mine ? 'Drag onto your contact’s photo to use it' : undefined"
         />
         <div>
@@ -875,6 +1028,14 @@ const headPhoto = computed(() => {
     </section>
 
     <p v-if="nothing" class="person-muted person-empty">{{ nothing }}</p>
+    <ChipMenu
+      v-if="pageMenu"
+      :entries="pageMenu.entries"
+      :x="pageMenu.x"
+      :y="pageMenu.y"
+      @pick="onPageMenuPick"
+      @close="pageMenu = null"
+    />
     <ChipMenu
       v-if="menu"
       :entries="menu.entries"
@@ -999,11 +1160,36 @@ const headPhoto = computed(() => {
 .person-error {
   color: var(--datalib-error-fg);
 }
-.person-me {
-  display: inline-flex;
+.person-labels {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.3rem;
-  margin-bottom: 0.35rem;
+  margin-bottom: 0.45rem;
+}
+.person-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0 0.15rem 0 0.5rem;
+  border: 1px solid var(--datalib-border);
+  border-radius: 999px;
+  background: var(--datalib-surface);
+}
+.person-label-off {
+  font: inherit;
+  padding: 0 0.3rem;
+  border: none;
+  background: none;
+  color: var(--datalib-muted);
+  cursor: pointer;
+}
+.person-merge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
 }
 .person-section {
   border-top: 1px solid var(--datalib-border-soft);

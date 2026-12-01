@@ -13,7 +13,7 @@ use datalib_etl_chat_common::{
     render::{ChatRenderer, RenderProfile, RenderUnit, RenderUnits},
     render_batched_at, BlobsAt, NormalizedChat,
 };
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql_id, Sql};
@@ -35,7 +35,10 @@ use datalib_sql::{sql_id, Sql};
 /// v15: a message someone else sent is to the account (`to:me`).
 /// v16: a chat is one document, keyed on the chat's own uuid, rather
 ///      than one per month.
-pub const RENDER_VERSION: u32 = 16;
+/// v17: WhatsApp's own account (`0@s.whatsapp.net`) is called "WhatsApp",
+///      not `+0`.
+/// v18: a media file is linked by its key, its path in the backup.
+pub const RENDER_VERSION: u32 = 18;
 
 const SOURCE_LABEL: &str = "WhatsApp";
 
@@ -44,9 +47,9 @@ fn profile() -> RenderProfile {
         stamp_precision: super::ids::STAMP_PRECISION,
         provider: Provider::Whatsapp,
         source_label: SOURCE_LABEL.to_string(),
-        chat_kind: "WhatsApp Chat".to_string(),
-        message_kind: "WhatsApp Message".to_string(),
-        reaction_kind: "WhatsApp Reaction".to_string(),
+        chat_kind: crate::kinds::WHATSAPP_CHAT,
+        message_kind: crate::kinds::WHATSAPP_MESSAGE,
+        reaction_kind: crate::kinds::WHATSAPP_REACTION,
         chat_entity_kind: super::ids::KIND_CHAT,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
@@ -70,7 +73,7 @@ pub fn render_all(
     progress: &Progress,
     range: RawRange<'_>,
     blob_bytes: u64,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<(Option<String>, RenderUnits)> {
     // Incremental gate: with a cursor, ask doltlite which chats changed
     // between that hash and the pinned commit, join the render units the
@@ -127,9 +130,11 @@ pub fn render_all(
     named.extend(narrowed.gone);
     let to_render: &[NormalizedChat] = filtered.as_deref().unwrap_or(chats);
     let profile = profile();
+    let blob_step = datalib_etl::blob_cas::step_of_tree(raw_dir);
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        &blob_step,
         to_render.iter().map(|c| c.render_units.len()).sum(),
         progress,
         on_doc_complete,
@@ -160,16 +165,17 @@ pub fn render_all(
     Ok((scan.head, render_units))
 }
 
-/// SQL projection resolving an attachment's `ref_id` — the file's
-/// blake3, which render stamps onto each `NormalizedAttachment` — to
-/// its CAS entry. Consumed by `BlobBundle::load_many`, a batch of chats at a time. A row exists only for a file the scan actually saw, so
-/// a half-extracted `Media/` tree simply yields no bytes.
+/// SQL projection resolving an attachment's `ref_id` — the path of a
+/// file the store holds — to its CAS entry, for the file's size and
+/// type. Consumed by `BlobBundle::load_many`, a batch of chats at a time.
+/// A row exists only for a file the scan actually saw, so a
+/// half-extracted `Media/` tree simply yields no bytes.
 const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT blake3 AS ref_id, blake3,
-           mime_type AS content_type,
+    SELECT relative_path AS ref_id, blake3,
+           NULL AS content_type,
            relative_path AS upstream_name
-      FROM wa_media_files
-     WHERE blake3 IN ({placeholders})";
+      FROM wa_media_files INDEXED BY wa_media_files_by_relative_path
+     WHERE relative_path IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// What changed between two commits, as chat JIDs: the ones HEAD still
 /// carries (re-render) and the ones it does not (gone upstream).
@@ -384,13 +390,34 @@ where
 mod tests {
     use super::*;
     use crate::render::parse::parse;
-    use datalib_etl::doltlite_raw::{commit_run, has_dolt_extensions, open as open_doltlite};
+    use datalib_etl::doltlite_raw::{commit_run, has_dolt_extensions, open_migrating};
+
+    /// The raw store as the download opens it, its ladder climbed.
+    async fn open_doltlite(
+        db_path: &std::path::Path,
+        ddl: &[&str],
+    ) -> anyhow::Result<sqlx::SqlitePool> {
+        open_migrating(db_path, ddl, datalib_etl_whatsapp::schema_raw::LADDER).await
+    }
     use sqlx::sqlite::SqlitePool;
 
     use datalib_sql::test_sql;
     /// The slice of msgstore's schema render reads, as the mirror engine
-    /// would lay it down: rowid keys, rowid foreign keys.
-    const MSGSTORE_DDL: &[&str] = &[
+    /// would lay it down (rowid keys, rowid foreign keys), and the tables
+    /// the provider keeps beside it.
+    fn msgstore_ddl() -> Vec<String> {
+        MSGSTORE_TABLES
+            .iter()
+            .map(|ddl| ddl.to_string())
+            .chain(datalib_etl_whatsapp::schema_raw::full_ddl())
+            .collect()
+    }
+
+    fn as_strs(ddl: &[String]) -> Vec<&str> {
+        ddl.iter().map(String::as_str).collect()
+    }
+
+    const MSGSTORE_TABLES: &[&str] = &[
         "CREATE TABLE IF NOT EXISTS jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT)",
         "CREATE TABLE IF NOT EXISTS chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, subject TEXT, group_type INTEGER)",
         "CREATE TABLE IF NOT EXISTS message (_id INTEGER PRIMARY KEY, chat_row_id INTEGER, key_id TEXT, \
@@ -402,7 +429,6 @@ mod tests {
             from_me INTEGER, sender_jid_row_id INTEGER, parent_message_row_id INTEGER, timestamp INTEGER)",
         "CREATE TABLE IF NOT EXISTS message_add_on_reaction (message_add_on_row_id INTEGER PRIMARY KEY, reaction TEXT)",
         "CREATE TABLE IF NOT EXISTS message_text (message_row_id INTEGER PRIMARY KEY, description TEXT)",
-        datalib_etl_whatsapp::schema_raw::WA_MEDIA_FILES_DDL,
     ];
 
     /// A store whose sidecar tables were committed before any backup was
@@ -414,12 +440,16 @@ mod tests {
         let raw_dir = td.path().join("raw");
         std::fs::create_dir_all(&raw_dir).expect("mkdir raw");
         let db_path = datalib_etl::doltlite_raw::db_path_for(&raw_dir);
-        let pool = open_doltlite(&db_path, datalib_etl_whatsapp::schema_raw::ALL_DDL)
-            .await
-            .expect("open doltlite");
-        if !has_dolt_extensions(&pool).await {
-            return;
-        }
+        let pool = open_doltlite(
+            &db_path,
+            &as_strs(&datalib_etl_whatsapp::schema_raw::full_ddl()),
+        )
+        .await
+        .expect("open doltlite");
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         for q in [
             test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
             test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
@@ -453,23 +483,13 @@ mod tests {
         std::fs::create_dir_all(&raw_dir).expect("mkdir raw");
         let db_path = datalib_etl::doltlite_raw::db_path_for(&raw_dir);
 
-        let pool = open_doltlite(&db_path, MSGSTORE_DDL)
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
             .await
             .expect("open doltlite");
-        if !has_dolt_extensions(&pool).await {
-            // Diagnostic — without it a stock-sqlite test run looks
-            // indistinguishable from a passing doltlite run. Same
-            // pattern as `commit_run_returns_hash_and_dolt_log_entry_or_skips`
-            // in etl/doltlite_raw.
-            #[allow(clippy::disallowed_macros)]
-            {
-                eprintln!(
-                    "[whatsapp incremental test] stock libsqlite3 — \
-                     dolt_diff_<table> unavailable, skipping"
-                );
-            }
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
 
         // dolt_commit wants a committer identity.
         for q in [
@@ -507,7 +527,7 @@ mod tests {
         );
 
         // Modify alice's message and commit.
-        let pool = open_doltlite(&db_path, MSGSTORE_DDL)
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
             .await
             .expect("reopen doltlite");
         test_sql!("UPDATE message SET text_data = ? WHERE chat_row_id = 1")
@@ -546,7 +566,7 @@ mod tests {
         // Delete bob's chat the way a backup does: the rows are simply not
         // there any more. The only trace is on the `from` side of the diff,
         // where the rowid still resolves to a JID.
-        let pool = open_doltlite(&db_path, MSGSTORE_DDL)
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
             .await
             .expect("reopen doltlite");
         for q in [
@@ -595,10 +615,13 @@ mod tests {
 
         // The first mirror that succeeds lands in that same store.
         let db_path = datalib_etl::doltlite_raw::db_path_for(&raw_dir);
-        let pool = open_doltlite(&db_path, MSGSTORE_DDL).await.expect("open");
-        if !has_dolt_extensions(&pool).await {
-            return;
-        }
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
+            .await
+            .expect("open");
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         for q in [
             test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
             test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
@@ -626,12 +649,13 @@ mod tests {
         let raw_dir = td.path().join("raw");
         std::fs::create_dir_all(&raw_dir).expect("mkdir raw");
         let db_path = datalib_etl::doltlite_raw::db_path_for(&raw_dir);
-        let pool = open_doltlite(&db_path, MSGSTORE_DDL)
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
             .await
             .expect("open doltlite");
-        if !has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         for q in [
             test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
             test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
@@ -659,9 +683,10 @@ mod tests {
                 (5, 'Media/WhatsApp Images/IMG-STARGAZER.jpg', 'image/jpeg')"
             ),
             test_sql!(
-                "INSERT INTO wa_media_files (blake3, relative_path, size_bytes, mime_type) VALUES \
-                ('5ea85bd0fc9b4b9c5ef4d8a1a7c2e3f405b6c7d8e9fa0b1c2d3e4f5a6b7c8d9e', \
-                 'Media/WhatsApp Images/IMG-STARGAZER.jpg', 768, 'image/jpeg')"
+                "INSERT INTO wa_media_files (id, folder, relative_path, blake3) VALUES \
+                ('Media/WhatsApp Images#Media/WhatsApp Images/IMG-STARGAZER.jpg', \
+                 'Media/WhatsApp Images', 'Media/WhatsApp Images/IMG-STARGAZER.jpg', \
+                 '5ea85bd0fc9b4b9c5ef4d8a1a7c2e3f405b6c7d8e9fa0b1c2d3e4f5a6b7c8d9e')"
             ),
             // A reaction in no chat, one whose message is gone, and one
             // that lands.
@@ -719,6 +744,16 @@ mod tests {
         assert_eq!(items[0].reactions.len(), 1, "the reaction that lands");
         assert!(items[1].problems.is_empty(), "{:?}", items[1].problems);
         assert!(items[1].attachments[0].ref_id.is_some());
+        // Each file is named by its path's key, held or not.
+        let key = |file: &str| {
+            let path = format!("Media/WhatsApp Images/{file}");
+            Some(("wa_media_files", path))
+        };
+        let key_of = |a: &datalib_etl_chat_common::types::NormalizedAttachment| {
+            a.key.as_ref().map(|k| (k.edge, k.file.clone()))
+        };
+        assert_eq!(key_of(&items[0].attachments[0]), key("IMG-ENTERPRISE.jpg"));
+        assert_eq!(key_of(&items[1].attachments[0]), key("IMG-STARGAZER.jpg"));
     }
 
     /// A chat was one document a month, each minted from the month; a
@@ -729,12 +764,13 @@ mod tests {
         let raw_dir = td.path().join("raw");
         std::fs::create_dir_all(&raw_dir).expect("mkdir raw");
         let db_path = datalib_etl::doltlite_raw::db_path_for(&raw_dir);
-        let pool = open_doltlite(&db_path, MSGSTORE_DDL)
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
             .await
             .expect("open doltlite");
-        if !has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         for q in [
             test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
             test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
@@ -794,7 +830,7 @@ mod tests {
         .expect("insert message");
     }
 
-    /// Rendered markdown uuids, the chat JIDs reported gone, and the
+    /// Rendered document uuids, the chat JIDs reported gone, and the
     /// commit the render consumed.
     async fn render_capture(
         raw_dir: &Path,
@@ -819,8 +855,8 @@ mod tests {
             let mut emitted: Vec<String> = Vec::new();
             let progress = datalib_etl::progress::Progress::noop();
             let mut on_complete =
-                |md: datalib_etl_render::grid_index::RenderedMarkdown| -> Result<()> {
-                    emitted.push(md.markdown_uuid);
+                |md: datalib_etl_render::grid_index::RenderedDocument| -> Result<()> {
+                    emitted.push(md.document_uuid);
                     Ok(())
                 };
             let (consumed, render_units) = render_all(

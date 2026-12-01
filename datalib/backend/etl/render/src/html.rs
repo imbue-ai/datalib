@@ -183,6 +183,17 @@ pub fn safe_url(url: &str) -> Option<&str> {
         .then_some(url)
 }
 
+/// A file the source knows of but has no key for, and does not hold, on
+/// one markdown line: `name — why`. The one spelling every render
+/// writes. A file with a key is written as its key address instead,
+/// and the page draws it missing while it is not held.
+pub fn missing_file(name: &str, why: &str) -> String {
+    format!(
+        "<span class=\"file-missing\">{} — {why}</span>",
+        escape_md_inline(name)
+    )
+}
+
 /// `md` as a block quote.
 pub fn md_quote(md: &str) -> String {
     md.lines()

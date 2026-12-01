@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use datalib_dag::{Diagnostic, Severity};
+use datalib_config::{Diagnostic, Severity};
 use datalib_supervisor_store::record::StepRow;
 use datalib_supervisor_store::state::StateKind;
 

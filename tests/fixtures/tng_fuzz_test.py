@@ -61,11 +61,6 @@ KILL_DELAYS = [0.0, 0.02, 0.1, 0.3]
 # `source_cursors` is the index's note of its last pass per source, with
 # that pass's document count.
 RUN_HISTORY_TABLES = {"sync_runs", "_datalib_meta", "sqlite_sequence", "source_cursors"}
-# What datalib measures of its own stores on disk — the storage page, its
-# grid rows and the measurements behind them. A reset keeps a store's
-# history, so the file is bigger after one than before.
-SELF_MEASUREMENT_TABLES = {"source_measurements"}
-SELF_MEASUREMENT_PROVIDER = "datalib"
 # Columns that hold churn by construction.
 VOLATILE_COLUMNS = {"volatile_payload"}
 # A `*_bookkeeping` row counts the attempts at a record across runs.
@@ -236,9 +231,7 @@ def snapshot(doltlite: str, workspace: Path) -> dict[str, object]:
             doltlite, db, "SELECT name FROM sqlite_master WHERE type='table'"
         )
         for t in sorted(r["name"] for r in tables):
-            if t in RUN_HISTORY_TABLES | SELF_MEASUREMENT_TABLES or t.startswith(
-                "sqlite_"
-            ):
+            if t in RUN_HISTORY_TABLES or t.startswith("sqlite_"):
                 continue
             dropped = VOLATILE_COLUMNS | (
                 RUN_COUNT_COLUMNS if t.endswith("_bookkeeping") else set()
@@ -246,7 +239,6 @@ def snapshot(doltlite: str, workspace: Path) -> dict[str, object]:
             rows = [
                 {k: mask(v) for k, v in row.items() if k not in dropped}
                 for row in query(doltlite, db, f'SELECT * FROM "{t}"')
-                if row.get("provider") != SELF_MEASUREMENT_PROVIDER
             ]
             shot[f"{rel}:{t}"] = sorted(json.dumps(r, sort_keys=True) for r in rows)
     return shot

@@ -30,8 +30,8 @@ use axum::Json;
 use datalib_columns::{
     source_catalog, Action, Chip, ColumnSpec, ColumnType, Identity, Quantity, Sample, Timeseries,
 };
-use datalib_dag::written::{WrittenApplet, WrittenEntries, WrittenGroup, WrittenStep};
-use datalib_dag::{Diagnostic, EntryKind, Severity};
+use datalib_config::written::{WrittenApplet, WrittenEntries, WrittenGroup, WrittenStep};
+use datalib_config::{Diagnostic, EntryKind, Severity};
 use datalib_supervisor_store::record::StepRow;
 use datalib_supervisor_store::state::StateKind;
 use datalib_supervisor_store::store::RequestRow;
@@ -45,7 +45,7 @@ use status::{StatusView, StepEdges};
 
 pub use dashboard::get_dashboard;
 pub use items::{by_step as items_by_step, WINDOW as ITEMS_WINDOW};
-pub use problems::{counts_by_step, IndexCounts, ProblemCounts};
+pub use problems::{counts_by_step, writing, IndexCounts, ProblemCounts};
 pub use queue::{owed_by_step, queue_drain, Owed, QueueDrain};
 pub use spend::by_step as spend_by_step;
 pub use status::dropped_detail;
@@ -119,7 +119,7 @@ impl Phase {
 pub fn columns() -> Vec<ColumnSpec> {
     vec![
         ColumnSpec::new("name", "Name", ColumnType::Identity)
-            .describe("What the config calls it, led by the mark of the service a source mirrors or the glyph of what a step does; its id — for a group, the folder under the data root — is on hover. After it, in red and yellow, the errors (records dropped) and warnings (records kept with something lost) in its problems list, leaving out the ones you muted; double-click them for exactly those rows. In grey, what only its log holds: each pass of its last run that failed and was run again, and what a step that keeps no problems list counted. On System, the yellow number is the config's warnings; double-click it for the config.")
+            .describe("What the config calls it, led by the mark of the service a source mirrors or the glyph of what a step does; its id — for a group, the folder under the data root — is on hover. After it, in red and yellow, the errors (records dropped) and warnings (records kept with something lost) in its problems list, leaving out the ones you muted; double-click them for exactly those rows. In grey, what only its log holds: each time in its last run that its process failed and was started again because what it reads changed, and what a step that keeps no problems list counted. On System, the yellow number is the config's warnings; double-click it for the config.")
             .editable()
             .badges("problems"),
         ColumnSpec::new("actions", "Actions", ColumnType::Actions)
@@ -372,7 +372,7 @@ async fn manage_rows(s: &AppState) -> Result<(ManageResponse, Took), crate::Refu
         window_secs: storage.window_secs,
         measured_at_utc: storage.measured_at_utc.clone(),
     };
-    let written = match datalib_dag::written::entries_as_written(&text) {
+    let written = match datalib_config::written::entries_as_written(&text) {
         Ok(w) => w,
         Err(e) => {
             took.assembly = assembly_started.elapsed();
@@ -389,7 +389,7 @@ async fn manage_rows(s: &AppState) -> Result<(ManageResponse, Took), crate::Refu
             return Ok((response, took));
         }
     };
-    let diagnostics = datalib_dag::config::check_text(&text).diagnostics;
+    let diagnostics = datalib_dag::config_check::check_text(&text).diagnostics;
     let applet_errors = s.applets.frontend_view().applet_errors;
 
     let raw_stores = raw_stores(&storage.outputs);
@@ -449,7 +449,7 @@ pub async fn post_entities(
         .entities
         .iter()
         .filter_map(|uri| {
-            let view = entity_view(&rows, datalib_columns::Entity::parse(uri)?)?;
+            let view = entity_view(&rows, datalib_uri::Name::parse(uri)?)?;
             Some((uri.clone(), serde_json::to_value(view).ok()?))
         })
         .collect();
@@ -458,15 +458,15 @@ pub async fn post_entities(
 
 /// A step is named under its group ("Slack · Download"), since a chip
 /// shows it away from the table that nests it.
-fn entity_view(rows: &[ManageRow], entity: datalib_columns::Entity) -> Option<EntityView> {
-    use datalib_columns::Entity;
+fn entity_view(rows: &[ManageRow], entity: datalib_uri::Name) -> Option<EntityView> {
+    use datalib_uri::Name;
     let group_label = |id: &str| {
         rows.iter()
             .find(|r| r.kind == RowKind::Group && r.id == id)
             .map(|r| r.name.label.clone())
     };
     match entity {
-        Entity::Group(id) => {
+        Name::Group { id } => {
             let row = rows
                 .iter()
                 .find(|r| r.kind == RowKind::Group && r.id == id)?;
@@ -478,7 +478,7 @@ fn entity_view(rows: &[ManageRow], entity: datalib_columns::Entity) -> Option<En
                 row: row.clone(),
             })
         }
-        Entity::Step(id) => {
+        Name::Step { id } => {
             let row = rows
                 .iter()
                 .find(|r| r.kind == RowKind::Step && r.id == id)?;
@@ -494,6 +494,7 @@ fn entity_view(rows: &[ManageRow], entity: datalib_columns::Entity) -> Option<En
                 row: row.clone(),
             })
         }
+        _ => None,
     }
 }
 

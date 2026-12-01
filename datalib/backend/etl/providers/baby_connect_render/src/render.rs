@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use chrono::{Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime};
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::{stamp_html, stamp_text_html, timestamp_html};
@@ -28,10 +28,11 @@ use crate::ids;
 use crate::store::{id_of, str_of, Store};
 
 /// v2: one document per child, where v1 had one per child per month.
-pub const RENDER_VERSION: u32 = 2;
+/// v3: an entry of a category this build does not know is an `Entry`, not
+///     `Entry (<code>)`.
+pub const RENDER_VERSION: u32 = 3;
 
 const SOURCE_LABEL: &str = "Baby Connect";
-const KIND_KID: &str = "Child";
 
 /// When an entry was logged for: its day (`Pdt`) and its clock time
 /// (`Utm`, `HHMM`), a reading with no zone.
@@ -73,10 +74,7 @@ fn entry_time(entry: &Value, zone: Option<&NamedZone>) -> Option<(String, String
         None => {
             let ms = wall.and_utc().timestamp_millis();
             let t = IsoOffsetTimestamp::from_unix_millis(ms)?;
-            Some((
-                datalib_time::with_unknown_offset(t.to_rfc3339_secs()),
-                timestamp_html(Some(ms), None),
-            ))
+            Some((t.to_rfc9557_secs(), timestamp_html(Some(ms), None)))
         }
     }
 }
@@ -112,7 +110,7 @@ pub fn build(
     kid: &str,
     zone: Option<&NamedZone>,
     inputs: &Inputs,
-) -> RenderedMarkdown {
+) -> RenderedDocument {
     inputs.read("kids", kid);
     let kid_row = store.kids.get(kid);
     let kid_name = kid_row
@@ -131,7 +129,7 @@ pub fn build(
     entries.sort_by_key(|(id, e)| (wall_clock(e), id.to_string()));
 
     // The child is both the place and what is read together, as a chat is.
-    let kid_node = DataNodeRow::new(&id.uuid, id.uuid.clone(), source_id, KIND_KID)
+    let kid_node = DataNodeRow::new(&id.uuid, id.uuid.clone(), source_id, crate::kinds::CHILD)
         .named(Some(kid_name.clone()))
         .upstream(ids::KIND_KID, kid, None)
         .place()
@@ -187,7 +185,7 @@ pub fn build(
     let doc_row = GridRow::builder()
         .uuid(id.uuid.clone())
         .provider(Provider::BabyConnect)
-        .kind(KIND_KID)
+        .kind(crate::kinds::CHILD)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(items))
@@ -196,18 +194,16 @@ pub fn build(
         .channel(Some(kid_name.clone()))
         .conversation_name(Some(title.clone()))
         .conversation_uuid(id.uuid.clone())
-        .entire_chat(format!("/chat/{}", id.uuid))
         .body(title.clone())
         .upstream_id(Some(id.natural_key.clone()))
         .upstream_entity_kind(Some(id.entity_kind.to_string()))
-        .markdown_uuid(Some(id.uuid.clone()))
+        .document_uuid(Some(id.uuid.clone()))
         .lineage(&Lineage::top())
         .build_or_record(source_id, &id.natural_key, RENDER_VERSION, &mut problems);
     rows.splice(0..0, doc_row);
-    RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
-        markdown_uuid: id.uuid.clone(),
+    RenderedDocument {
+        text_hash_blake3: None,
+        document_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         render_unit_key: Some(kid.to_string()),
@@ -229,7 +225,7 @@ fn front(id: &Identity, title: &str, kid: &str) -> Front {
         .name("title", title)
         .plain("provider", Provider::BabyConnect)
         .text("source_label", SOURCE_LABEL)
-        .plain("markdown_uuid", &id.uuid)
+        .plain("document_uuid", &id.uuid)
         .text("kid_id", kid)
 }
 
@@ -239,7 +235,7 @@ fn head(front: &Front, id: &Identity, title: &str, zone: Option<&NamedZone>) -> 
         &Title {
             text: title,
             suffix: None,
-            markdown_uuid: Some(&id.uuid),
+            document_uuid: Some(&id.uuid),
             source_url: None,
         }
         .render(),
@@ -335,7 +331,7 @@ impl Out<'_> {
         let built = GridRow::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::BabyConnect)
-            .kind(category)
+            .kind(crate::kinds::of_category(cat))
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
             .created_at(at)
@@ -345,11 +341,10 @@ impl Out<'_> {
             .conversation_name(Some(self.title.to_string()))
             .conversation_uuid(self.doc.uuid.clone())
             .message_index(Some(index))
-            .entire_chat(format!("/chat/{}", self.doc.uuid))
             .body(body)
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
-            .markdown_uuid(Some(self.doc.uuid.clone()))
+            .document_uuid(Some(self.doc.uuid.clone()))
             .lineage(&self.in_kid)
             .build_or_record(self.source_id, entry_id, RENDER_VERSION, &mut self.problems);
         self.rows.extend(built);
@@ -448,13 +443,13 @@ mod tests {
             panic!("{:?}", doc.data_nodes)
         };
         assert!(node.is_place && node.read_together, "{node:?}");
-        assert_eq!(node.uuid, doc.markdown_uuid);
+        assert_eq!(node.uuid, doc.document_uuid);
         assert_eq!(doc.render_unit_key.as_deref(), Some("11"));
         assert!(doc
             .rows
             .iter()
             .filter(|r| !r.is_document)
-            .all(|r| r.parent_uuid.as_deref() == Some(doc.markdown_uuid.as_str())));
+            .all(|r| r.parent_uuid.as_deref() == Some(doc.document_uuid.as_str())));
         let nursed = md.find("nursed").unwrap();
         let diary = md.find("grabbed").unwrap();
         assert!(nursed < diary, "{md}");

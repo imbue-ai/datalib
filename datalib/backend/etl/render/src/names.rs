@@ -20,13 +20,13 @@ use datalib_schema::edges::EdgeRow;
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::search_terms::SearchTerm;
 
-use crate::grid_index::RenderedMarkdown;
+use crate::grid_index::RenderedDocument;
 use crate::html::{is_bidi_control, without_bidi_controls};
 
 /// `md` as it is stored. Borrowed when nothing needed changing, which is
 /// nearly always, so a document's sections are copied only when it
 /// changes.
-pub(crate) fn cleaned(md: &RenderedMarkdown) -> Cow<'_, RenderedMarkdown> {
+pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
     let mut changed = false;
     let mut rows = md.rows.clone();
     for row in &mut rows {
@@ -52,16 +52,15 @@ pub(crate) fn cleaned(md: &RenderedMarkdown) -> Cow<'_, RenderedMarkdown> {
     if !changed {
         return Cow::Borrowed(md);
     }
-    Cow::Owned(RenderedMarkdown {
-        markdown_uuid: md.markdown_uuid.clone(),
+    Cow::Owned(RenderedDocument {
+        document_uuid: md.document_uuid.clone(),
         source_id: md.source_id.clone(),
         upstream_cursor: md.upstream_cursor.clone(),
         render_unit_key: md.render_unit_key.clone(),
         render_version: md.render_version,
         rows,
         sections: md.sections.clone(),
-        searchable: md.searchable,
-        content_hash: md.content_hash.clone(),
+        text_hash_blake3: md.text_hash_blake3.clone(),
         front: md.front.clone(),
         edges,
         contacts,
@@ -222,7 +221,7 @@ mod tests {
 
     /// What the store gives back for `md` once it is written, the way
     /// every caller of the store writes one.
-    fn stored(md: RenderedMarkdown) -> RenderedMarkdown {
+    fn stored(md: RenderedDocument) -> RenderedDocument {
         let td = tempfile::tempdir().unwrap();
         let dir = td.path();
         let st = IndexedMarkdownStore::open(dir).unwrap();
@@ -238,9 +237,9 @@ mod tests {
         docs.pop().expect("one document")
     }
 
-    fn doc(row: GridRow) -> RenderedMarkdown {
-        RenderedMarkdown {
-            markdown_uuid: "md-1".into(),
+    fn doc(row: GridRow) -> RenderedDocument {
+        RenderedDocument {
+            document_uuid: "md-1".into(),
             source_id: "src".into(),
             upstream_cursor: None,
             render_unit_key: None,
@@ -248,8 +247,7 @@ mod tests {
             rows: vec![row],
             sections: Vec::new(),
             front: Default::default(),
-            searchable: true,
-            content_hash: None,
+            text_hash_blake3: None,
             edges: Vec::new(),
             contacts: Vec::new(),
             data_nodes: Vec::new(),
@@ -263,11 +261,10 @@ mod tests {
         GridRow::builder()
             .uuid("row-1")
             .provider(Provider::Test)
-            .kind("Event")
+            .kind(datalib_schema::kinds::Kind::new("Event"))
             .source_label("Test")
             .conversation_uuid("md-1")
-            .markdown_uuid(Some("md-1".to_string()))
-            .entire_chat("/chat/md-1")
+            .document_uuid(Some("md-1".to_string()))
             .body("Orders \u{202E}exe.live stays as written in a body")
             .is_document(true)
             .item_count(Some(1))
@@ -284,8 +281,18 @@ mod tests {
             .build()
             .unwrap());
         d.data_nodes = vec![
-            DataNodeRow::new("md-1", "row-1", "src", "Chat"),
-            DataNodeRow::new("md-1", "channel", "src", "Channel"),
+            DataNodeRow::new(
+                "md-1",
+                "row-1",
+                "src",
+                datalib_schema::kinds::Kind::new("Chat"),
+            ),
+            DataNodeRow::new(
+                "md-1",
+                "channel",
+                "src",
+                datalib_schema::kinds::Kind::new("Channel"),
+            ),
         ];
         let cleaned_doc = cleaned(&d);
         let keys: Vec<&str> = cleaned_doc
@@ -295,8 +302,13 @@ mod tests {
             .collect();
         assert_eq!(keys, ["2026-03-01T14:00:00.000000Z", ""]);
 
-        d.data_nodes =
-            vec![DataNodeRow::new("md-1", "row-1", "src", "Chat").sort_key(Some("0007".into()))];
+        d.data_nodes = vec![DataNodeRow::new(
+            "md-1",
+            "row-1",
+            "src",
+            datalib_schema::kinds::Kind::new("Chat"),
+        )
+        .sort_key(Some("0007".into()))];
         assert!(matches!(super::cleaned(&d), Cow::Borrowed(_)));
     }
 
@@ -356,7 +368,7 @@ mod tests {
         troi.names = vec![format!("Deanna {RLO}Troi"), "Deanna\u{200F}".into()];
         troi.org = Some(format!("{RLO}Betazed"));
         troi.groups = vec![format!("Bridge{RLO}")];
-        let got = stored(RenderedMarkdown {
+        let got = stored(RenderedDocument {
             contacts: vec![troi],
             ..doc(r)
         });
@@ -387,15 +399,15 @@ mod tests {
             "Q".into(),
             "q@continuum.test".into(),
         ];
-        let got = stored(RenderedMarkdown {
+        let got = stored(RenderedDocument {
             contacts: vec![q],
             ..doc(row().build().unwrap())
         });
         assert_eq!(got.contacts[0].names, ["Q", "q@continuum.test"]);
     }
 
-    /// A storage report and a diff group's documents are written straight
-    /// to the store, never through `emit_doc`, and kept their controls.
+    /// A diff group's documents are written straight to the store, never
+    /// through `emit_doc`, and kept their controls.
     #[test]
     fn a_document_written_straight_to_the_store_is_cleaned_too() {
         let r = row().author(format!("Pic{RLO}ard")).build().unwrap();
@@ -408,7 +420,7 @@ mod tests {
     #[test]
     fn a_row_s_email_phone_kind_and_source_label_lose_their_controls() {
         let r = row()
-            .kind(format!("Ev{RLO}ent"))
+            .stored_kind(format!("Ev{RLO}ent"))
             .source_label(format!("Te{RLO}st"))
             .email(Some(format!("worf{RLO}@enterprise.org")))
             .phone(Some(format!("+1 202 555 {RLO}0101")))
@@ -453,9 +465,9 @@ mod tests {
         d.edges = vec![EdgeRow {
             kind: datalib_schema::edges::EdgeKind::Link.as_i64(),
             edge_uuid: "e-1".into(),
-            src_markdown_uuid: "md-1".into(),
+            src_document_uuid: "md-1".into(),
             src_anchor_uuid: None,
-            dst_markdown_uuid: "md-2".into(),
+            dst_document_uuid: "md-2".into(),
             dst_anchor_uuid: None,
             label: Some(format!("url{RLO}-target")),
         }];
@@ -541,9 +553,8 @@ mod tests {
             "sort_key",
             "read_uuid",
             "place_uuid",
-            "entire_chat",
             "preview",
-            "content_hash",
+            "body_hash_blake3",
             "source_id",
             "source_url",
             "git_sha",
@@ -552,7 +563,7 @@ mod tests {
             "upstream_account",
             "notion_page_uuid",
             "notion_block_uuid",
-            "markdown_uuid",
+            "document_uuid",
             "diff_status",
             "diff_changed_columns",
             "image",

@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `whatsapp` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name `WhatsappConfig`
+//! (serde + anyhow), so `datalib-step` can name `WhatsappConfig`
 //! without linking the provider.
 
 use std::path::PathBuf;

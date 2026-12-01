@@ -62,11 +62,11 @@ shape.
 | core | shell that feeds it | what it decides |
 |---|---|---|
 | `supervisor::tick::tick(shape, intent, facts) -> Tick` in `dag/src/supervisor/tick.rs` | the loop in `supervisor/round.rs` | what each step is doing, and what to start, stop and close |
-| `RenderPlan::decide(stored, params, version_changed)` in `datalib_step/src/render.rs` | `render_source` | diff from the cursor, or render everything |
+| `RenderPlan::decide(stored, params, version_changed)` in `datalib_step/lib/src/render.rs` | `render_source` | diff from the cursor, or render everything |
 | `select_targets` in `slack/src/ingest/mod.rs` | `fetch` | which conversations to walk |
 | `coverage::gaps(want, held)` in `etl/web/src/coverage.rs` | each provider's walk | which stretches of a range are still owed |
 | `Scan::changes_since(prev) -> Changes` in `etl/files/src/file_changes_scan.rs` | `scan` | which files were added, modified, moved, removed |
-| `config::check_text(text) -> ConfigCheck` in `dag/src/config.rs` | `load_graded` | what a config means and every problem in it |
+| `config_check::check_text(text) -> ConfigCheck` in `dag/src/config_check.rs` | `load_graded` | what a config means and every problem in it |
 | `ui/src/config/{rowMenu,sourceSteps,browsePresets}.ts` | the Vue components | which menu entries, which steps, which columns a Browse card opens with |
 
 Every one of these has synchronous tests, and the tick's tests walk a
@@ -91,7 +91,7 @@ Concretely:
   an argument; the shell reads the clock once (`DATALIB_DAG_NOW`
   where a step has it).
 - **A value that already carries the bytes should not also write
-  them.** `RenderedMarkdown` holds `sections` that concatenate to the
+  them.** `RenderedDocument` holds `sections` that concatenate to the
   `.md`; the write belongs in the sink that receives it, not in the
   renderer that built it.
 - **A plan before a loop.** When a walk has passes — a forward walk

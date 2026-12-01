@@ -33,8 +33,8 @@ pub struct ProbeRequest {
     pub source_type: String,
     /// The provider's **download** params, exactly as they would be
     /// written under `[steps.params]`. Download-shaped even when the
-    /// wizard is filling in a render step: a render step's own params
-    /// hold no credentials, and the labels its filter can name are the
+    /// wizard is filling in a render step: the probe signs in as the
+    /// download does, and the labels a render's filter can name are the
     /// ones the account has.
     #[serde(default)]
     pub params: Value,
@@ -86,9 +86,9 @@ pub async fn start_probe(
         cmd.arg("--list").arg(list.as_str());
     }
     let params = serde_json::to_string(&req.params).unwrap_or_else(|_| "{}".to_string());
-    // In the environment, as the runner hands a step its params: the
-    // wizard's typed credentials are in here, and argv is readable by
-    // every user on the machine.
+    // In the environment, as the runner hands a step its params, so the
+    // probe reads them where the step does. They hold no credential:
+    // latchkey keeps those, and a backup's key is named by a variable.
     cmd.env(datalib_step_protocol::env::DATALIB_DAG_PARAMS, &params)
         .current_dir(s.root.as_path())
         .stdin(Stdio::null())
@@ -127,15 +127,30 @@ fn probe_command(
     root: &std::path::Path,
     source_type: &str,
 ) -> Result<Command, (StatusCode, Json<Value>)> {
-    let text =
-        std::fs::read_to_string(datalib_dag::config::root_config_path(root)).unwrap_or_default();
-    let installed: Vec<(String, datalib_packages::Manifest)> =
-        datalib_dag::config::check_text(&text)
-            .cfg
-            .packages
-            .iter()
-            .filter_map(|p| Some((p.dir_rel(), datalib_packages::installed(root, &p.sha256)?)))
-            .collect();
+    let text = std::fs::read_to_string(datalib_config::root_config_path(root)).unwrap_or_default();
+    let cfg = datalib_dag::config_check::check_text(&text).cfg;
+    let mut cmd = program_command(root, &cfg, source_type)?;
+    // The `PATH` a step gets, so a probe finds the programs its steps do.
+    let path = datalib_dag::supervisor::host::step_path(
+        &cfg,
+        crate::binaries::resolve_binary_dir().as_deref(),
+        root,
+    )
+    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")))?;
+    cmd.env("PATH", path);
+    Ok(cmd)
+}
+
+fn program_command(
+    root: &std::path::Path,
+    cfg: &datalib_config::DagConfig,
+    source_type: &str,
+) -> Result<Command, (StatusCode, Json<Value>)> {
+    let installed: Vec<(String, datalib_packages::Manifest)> = cfg
+        .packages
+        .iter()
+        .filter_map(|p| Some((p.dir_rel(), datalib_packages::installed(root, &p.sha256)?)))
+        .collect();
     if let Some(command) = package_probe(&installed, source_type)? {
         let argv = shlex::split(&command)
             .filter(|a| !a.is_empty())

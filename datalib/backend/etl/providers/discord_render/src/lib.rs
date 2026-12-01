@@ -3,6 +3,7 @@
 
 pub mod embeds;
 pub mod ids;
+pub mod kinds;
 pub mod markdown;
 pub mod processor;
 pub mod render;

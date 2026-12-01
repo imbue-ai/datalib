@@ -44,10 +44,8 @@ pub fn book(source_id: &str, book_n: &str) -> Identity {
     IDS.mint(source_id, KIND_BOOK, passage_urn(None, book_n), None)
 }
 
-/// One (book, chapter, edition) — each edition variant gets its own
-/// row so the UI can resolve `/api/chat/{uuid}` to a specific
-/// edition's markdown. `version` is the edition id (`perseus-grc2`,
-/// `1st1K-eng1`, …).
+/// One (book, chapter, edition): each edition is a document of its own.
+/// `version` is the edition id (`perseus-grc2`, `1st1K-eng1`, …).
 pub fn chapter(source_id: &str, book_n: &str, ch_n: &str, version: &str) -> Identity {
     IDS.mint(
         source_id,

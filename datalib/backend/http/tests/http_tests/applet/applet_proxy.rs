@@ -15,8 +15,8 @@ use super::{applet_command, seed_doc};
 use crate::support::{get_json, state_with_applets, TEST_TOKEN};
 
 async fn state_with(root: &Path, config_toml: &str) -> AppState {
-    let cfg = datalib_dag::config::parse(config_toml).expect("fixture config parses");
-    datalib_dag::config::validate_applets(&cfg).expect("fixture config is valid");
+    let cfg = datalib_config::parse(config_toml).expect("fixture config parses");
+    datalib_config::validate_applets(&cfg).expect("fixture config is valid");
     let applets = AppletRegistry::build(cfg.applets, root.to_path_buf(), None);
     state_with_applets(root, applets).await
 }
@@ -114,7 +114,7 @@ workspace = "Work"
     let threads = body["threads"].as_array().unwrap();
     assert_eq!(threads.len(), 2);
     // Oldest first, the way a channel reads.
-    assert_eq!(threads[0]["markdown_uuid"], "md1");
+    assert_eq!(threads[0]["document_uuid"], "md1");
     assert_eq!(threads[0]["author"], "ann");
     assert_eq!(threads[0]["text"], "first thread");
     assert_eq!(
@@ -273,7 +273,7 @@ async fn forwards_the_callers_content_type_verbatim() {
     assert!(req.contains("Content-Type: text/csv\r\n"), "{req:?}");
     assert!(req.contains("Content-Length: 7\r\n"), "{req:?}");
     assert!(
-        req.contains("X-Datalib-Applet-Secret: s3cret\r\n"),
+        req.contains("x-datalib-applet-secret: s3cret\r\n"),
         "{req:?}"
     );
     assert!(req.ends_with("a,b\n1,2"), "{req:?}");

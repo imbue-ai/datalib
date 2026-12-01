@@ -28,7 +28,10 @@ taken out of the JSON that is stored (`shape::take_image_links`). The
 image bytes, which do not change, are stored by where each link was.
 An image larger than one plain request takes (1 GiB) is left out: its
 part has no bytes, the rest of the capture is kept, and a warning on the
-file says how many were left out.
+file says how many were left out. So is an image whose link is not
+https on `docs.google.com` or `googleusercontent.com`, written exactly
+as it parses (`datalib_etl_web::google::is_google_image_link`): it is
+never asked for, and the warning names its scheme, host and path.
 
 A refusal from one service (latchkey has no sign-in for it, the token
 lacks a scope, or the API is off for the OAuth project) ends that kind
@@ -165,7 +168,7 @@ Drive's:
 | `revisions` | `{file}#{revision}` | each revision Drive listed: number, time, author, its `exportLinks` |
 | `comments` | `{file}#{comment}` | each thread with its replies inline, deleted ones marked `deleted` |
 | `captures` | `{file}#{version}` | one row per version captured: the listing's `modifiedTime`, the native JSON's own `revisionId` (Docs and Slides), and the newest Drive revision listed |
-| `capture_parts` | `{capture}#{part}` | a CAS edge per part: `native.json.gz`, `export.<ext>`, `image:<JSON pointer>` |
+| `capture_parts` | `{capture}#{part}` | a CAS edge per part: `native.json.gz`, `export.<ext>`, `image:<file id><JSON pointer>` (rung 1 of the ladder added the file id, so a page's key for an image is the file's own) |
 | `revision_exports` | `{file}#{revision}#export.<ext>` | a CAS edge per old revision's export, NULL `blake3` for one Drive no longer has |
 | `folders` | folder id | `{id, name, parents, driveId}` as listed, `parents` sorted; My Drive's root among them |
 | `drives` | drive id | `{id, name}`, each shared drive the account belongs to |

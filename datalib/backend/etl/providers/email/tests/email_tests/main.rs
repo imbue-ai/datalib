@@ -29,4 +29,5 @@ mod jmap_whole_threads;
 mod live;
 mod playback_roundtrip;
 mod progress_countdown;
+mod remote_images;
 mod support;

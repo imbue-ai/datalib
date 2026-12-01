@@ -80,7 +80,7 @@ reached **677 first-party source files**, including:
     `contacts`, `perseus`, `email`, `yolink`)
   - shared infra (`doltlite_raw`, `blob_cas`, `load`, `latchkey`,
     `obs`, `signal-backup` crypto + writer)
-  - the `datalib-pipeline` orchestrator and `datalib-step` step binary
+  - the DAG runner `datalib-pipeline` and the step binary `datalib-step`
     themselves
 
 That last point is the hard part: `datalib_dag` and `datalib_step` are

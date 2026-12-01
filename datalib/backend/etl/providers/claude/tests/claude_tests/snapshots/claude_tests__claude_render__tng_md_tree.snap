@@ -8,7 +8,7 @@ title: "Holodeck Malfunction Report"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-8305-8a74-7d4a860e0d82
-markdown_uuid: 00000000-0000-8305-8a74-7d4a860e0d82
+document_uuid: 00000000-0000-8305-8a74-7d4a860e0d82
 display: "Holodeck Malfunction Report"
 account: "jlpicard@enterprise.starfleet.test"
 external_id: "c0000008-1701-4d00-8000-00000000c008"
@@ -277,7 +277,7 @@ Sent 1 file.
 
 Here is the chart, and the script that drew it.
 
-📎 *[holodeck_chart.py (not yet fetched)]*
+📎 [holodeck_chart.py](/data/claude_export/ingest/ref/claude_attachments/f8000004-1701-4d00-8000-0000000f8004) — size unknown
 
 </div>
 
@@ -287,11 +287,11 @@ Here is the chart, and the script that drew it.
 
 Here is the away team report and two photos from the holodeck. What do they show?
 
-🖼 *[arch.png (not yet fetched)]*
+![arch.png](/data/claude_export/ingest/ref/claude_attachments/f8000001-1701-4d00-8000-0000000f8001)
 
-🖼 *[sherwood.png (not yet fetched)]*
+![sherwood.png](/data/claude_export/ingest/ref/claude_attachments/f8000002-1701-4d00-8000-0000000f8002)
 
-📎 *[Away Team Report.pdf (not yet fetched)]*
+📎 [Away Team Report.pdf](/data/claude_export/ingest/ref/claude_attachments/f8000003-1701-4d00-8000-0000000f8003) — size unknown
 
 </div>
 
@@ -365,7 +365,7 @@ title: "Claude Project · Stellar Cartography"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-83ab-b990-357eea87eda5
-markdown_uuid: 00000000-0000-83ab-b990-357eea87eda5
+document_uuid: 00000000-0000-83ab-b990-357eea87eda5
 display: "Stellar Cartography"
 account: "jlpicard@enterprise.starfleet.test"
 project: "Stellar Cartography"
@@ -411,7 +411,7 @@ title: "Poisoned: a message with an unreadable stamp"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-84d9-a07c-75bb3c93c654
-markdown_uuid: 00000000-0000-84d9-a07c-75bb3c93c654
+document_uuid: 00000000-0000-84d9-a07c-75bb3c93c654
 display: "Poisoned: a message with an unreadable stamp"
 account: "jlpicard@enterprise.starfleet.test"
 external_id: "c0000006-1701-4d00-8000-00000000c006"
@@ -443,7 +443,7 @@ title: "Klingon Diplomatic Greeting Drafting"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-856b-944c-412bf8dca640
-markdown_uuid: 00000000-0000-856b-944c-412bf8dca640
+document_uuid: 00000000-0000-856b-944c-412bf8dca640
 display: "Klingon Diplomatic Greeting Drafting"
 account: "jlpicard@enterprise.starfleet.test"
 project: "Bridge Operations"
@@ -544,7 +544,7 @@ title: "Warp Field Recalibration"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-8731-b6c5-2d66a2c4265c
-markdown_uuid: 00000000-0000-8731-b6c5-2d66a2c4265c
+document_uuid: 00000000-0000-8731-b6c5-2d66a2c4265c
 display: "Warp Field Recalibration"
 account: "jlpicard@enterprise.starfleet.test"
 external_id: "c0000007-1701-4d00-8000-00000000c007"
@@ -767,7 +767,7 @@ title: "Borg Encryption Signature Lookup"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-882d-b21e-5e54f3f20dbb
-markdown_uuid: 00000000-0000-882d-b21e-5e54f3f20dbb
+document_uuid: 00000000-0000-882d-b21e-5e54f3f20dbb
 display: "Borg Encryption Signature Lookup"
 account: "jlpicard@enterprise.starfleet.test"
 external_id: "c0000005-1701-4d00-8000-00000000c005"
@@ -869,7 +869,7 @@ title: "Tricorder Image Diagnostic"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-8b06-828d-f59d39f6190d
-markdown_uuid: 00000000-0000-8b06-828d-f59d39f6190d
+document_uuid: 00000000-0000-8b06-828d-f59d39f6190d
 display: "Tricorder Image Diagnostic"
 account: "bcrusher@enterprise.starfleet.test"
 external_id: "c0000004-1701-4d00-8000-00000000c004"
@@ -884,7 +884,7 @@ item_count: 2
 
 What's wrong with this medical-tricorder readout?
 
-🖼 *[tricorder-readout.png (not yet fetched)]*
+![tricorder-readout.png](/data/claude_export/ingest/ref/claude_attachments/f0000001-1701-4d00-8000-0000000f0001)
 
 </div>
 
@@ -903,7 +903,7 @@ title: "Claude Project · Bridge Operations"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-8da1-84c9-7ed998e5bd85
-markdown_uuid: 00000000-0000-8da1-84c9-7ed998e5bd85
+document_uuid: 00000000-0000-8da1-84c9-7ed998e5bd85
 display: "Bridge Operations"
 account: "jlpicard@enterprise.starfleet.test"
 project: "Bridge Operations"

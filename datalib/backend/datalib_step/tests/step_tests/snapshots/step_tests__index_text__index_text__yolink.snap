@@ -2,21 +2,6 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
-=== yolink 00000000-0000-882b-9a1a-116060d6a7ed yolink storage
---- chunk 0
-title: yolink storage | text: Source: yolink
-
-# yolink — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `yolink/ingest` | <size> | 2 files | `00000000` |
-| Store | ingest | `yolink/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `yolink/ingest/entities.doltlite_db#coverage` |  | 0 rows | `00000000` |
-| Table | ingest | `yolink/ingest/entities.doltlite_db#yolink_devices` |  | 4 rows | `00000000` |
-| Table | ingest | `yolink/ingest/entities.doltlite_db#yolink_readings` |  | 2304 rows | `00000000` |
-
 === yolink 00000000-0000-8bfa-9046-e6e84f594bf2 YoLink sensors — yolink
 --- chunk 0
 title: YoLink sensors — yolink | text: Source: YoLink

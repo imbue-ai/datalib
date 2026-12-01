@@ -27,7 +27,9 @@ impl Drop for RunnerLock {
 }
 
 /// The runner's claim, relative to the data root. A sibling of
-/// `system/supervisor.sqlite`, which only the lock's holder writes.
+/// `system/supervisor.sqlite`, whose loop tables only the lock's holder
+/// writes. Any process, the server among them, writes requests,
+/// turn-offs and jobs there too.
 pub const RUNNER_LOCK_REL_PATH: &str = "system/runner-lock";
 
 /// How long a starting runner keeps trying a lock someone holds. The

@@ -2,23 +2,6 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
-=== ship-air 00000000-0000-8376-8138-98b5e3d7ae50 ship-air storage
---- chunk 0
-title: ship-air storage | text: Source: ship-air
-
-# ship-air — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `ship-air/ingest` | <size> | 2 files | `00000000` |
-| Store | ingest | `ship-air/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `ship-air/ingest/entities.doltlite_db#airvisual_clock_changes` |  | 3 rows | `00000000` |
-| Table | ingest | `ship-air/ingest/entities.doltlite_db#airvisual_devices` |  | 2 rows | `00000000` |
-| Table | ingest | `ship-air/ingest/entities.doltlite_db#airvisual_samples` |  | 81 rows | `00000000` |
-| Table | ingest | `ship-air/ingest/entities.doltlite_db#airvisual_unplaced_samples` |  | 2 rows | `00000000` |
-| Table | ingest | `ship-air/ingest/entities.doltlite_db#ingested_files` |  | 9 rows | `00000000` |
-
 === ship-air 00000000-0000-88da-b36e-289718ab00fd AirVisual monitors — ship-air
 --- chunk 0
 title: AirVisual monitors — ship-air | text: Source: AirVisual

@@ -1,5 +1,8 @@
 //! WhatsApp's "backup encryption" key derivation.
 
+// WhatsApp's key derivation is HMAC-SHA256 (AGENTS.md §"Hashes").
+#![allow(clippy::disallowed_types)]
+
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 

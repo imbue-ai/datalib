@@ -21,7 +21,7 @@ use super::parse::{ParsedChat, ParsedChatItem, ParsedRecipient, ParsedSignal};
 /// `problems` row on that document rather than a skip nobody sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unrendered {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub why: String,
 }
 
@@ -34,7 +34,7 @@ pub fn to_chats(parsed: &ParsedSignal, source_id: &str) -> (Vec<NormalizedChat>,
     for doc in &parsed.docs {
         let Some(chat) = parsed.chats.get(&doc.chat_id) else {
             unrendered.push(Unrendered {
-                markdown_uuid: ids::chat(source_id, &doc.chat_id).uuid,
+                document_uuid: ids::chat(source_id, &doc.chat_id).uuid,
                 why: format!(
                     "its messages name chat {}, which the parse did not read",
                     doc.chat_id
@@ -95,7 +95,7 @@ pub fn to_chats(parsed: &ParsedSignal, source_id: &str) -> (Vec<NormalizedChat>,
             org_name: None,
             render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
-                markdown_uuid: chat_id.uuid,
+                document_uuid: chat_id.uuid,
                 source_ref: None,
                 items,
             }],
@@ -150,6 +150,9 @@ fn to_item(
             byte_len: None,
             source_url: None,
             ref_id: Some(a.ref_id.clone()),
+            key: Some(datalib_etl_chat_common::FileKey::of::<
+                datalib_etl_signal::ingest::schema_raw::ChatItemAttachmentRow,
+            >(&a.ref_id)),
         })
         .collect();
 
@@ -367,7 +370,7 @@ mod tests {
         assert_eq!(chats[0].chat_uuid, ids::chat("signal", "1").uuid);
         assert_eq!(unrendered.len(), 1);
         assert_eq!(
-            unrendered[0].markdown_uuid,
+            unrendered[0].document_uuid,
             ids::chat("signal", "1701").uuid
         );
         assert!(unrendered[0].why.contains("1701"), "{}", unrendered[0].why);

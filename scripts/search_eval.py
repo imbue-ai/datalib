@@ -16,11 +16,11 @@ since each answer leaves the others cached. `first-pages` times the eval set's
 `orderings`, searches that sort many rows no index helps with, and checks the
 rows really come in that order.
 
-The eval set is JSON: {"targets": [{"id", "uuid", "markdown_uuid", "note",
+The eval set is JSON: {"targets": [{"id", "uuid", "document_uuid", "note",
 "queries": [{"q", "style"}]}], "orderings": [{"q", "sort"}]}; a target may
 add "at" (where it sits in its page, 0 to 1) and "region" (a passage copied
 from its page, for a page that is one long section). A row counts as the target when it is the
-target or another row of the same document (same `markdown_uuid`), since a
+target or another row of the same document (same `document_uuid`), since a
 search answers with the message it landed on. An optional "tz" (an IANA
 zone) is the zone the applet runs in, so a bare date in a query
 (`after:2369-04-15`) names the same day wherever the run is. An eval set
@@ -348,7 +348,7 @@ def read_answer(get: Callable[[str], Any], path: str) -> dict[str, Any]:
     rows = [
         {
             "uuid": r["uuid"],
-            "markdown_uuid": r.get("markdown_uuid"),
+            "document_uuid": r.get("document_uuid"),
             "source_id": r.get("source_id"),
             "kind": r.get("kind"),
             "title": (r.get("conversation_name") or "")[:80],
@@ -372,8 +372,8 @@ def ms_since(started: float) -> int:
 def rank_of(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
     for i, r in enumerate(rows, 1):
         if r["uuid"] == target["uuid"] or (
-            target.get("markdown_uuid")
-            and r["markdown_uuid"] == target["markdown_uuid"]
+            target.get("document_uuid")
+            and r["document_uuid"] == target["document_uuid"]
         ):
             return i
     return None
@@ -389,7 +389,7 @@ def section_of(row: dict[str, Any]) -> str:
     else the row itself, for an answer from a build without links."""
     link = row.get("link") or ""
     if link.startswith(DOC):
-        return link.partition("#")[2] or row.get("markdown_uuid") or row["uuid"]
+        return link.partition("#")[2] or row.get("document_uuid") or row["uuid"]
     return row["uuid"]
 
 
@@ -467,10 +467,10 @@ def landing(
     section or not, how many sections off, and whether the words shown came
     from the target section, or from near the passage."""
     region = target.get("region")
-    whole_page = target["uuid"] == target.get("markdown_uuid")
+    whole_page = target["uuid"] == target.get("document_uuid")
     if whole_page and not region:
         return None
-    order, text, whole = pages.of(target["markdown_uuid"])
+    order, text, whole = pages.of(target["document_uuid"])
     shown = set(WORD_RE.findall(row["snippet"].lower()))
     out: dict[str, Any] = {"section": None, "off": None}
     if not whole_page:

@@ -23,7 +23,7 @@ use datalib_etl_chat_common::types::{
 };
 use datalib_etl_chat_common::unread::{integer_order, is_unread, Marks, ReadMark};
 use datalib_etl_chat_common::TextFormat;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Inputs, RawRange};
 use datalib_handle::Handle;
 use datalib_id::{entity_id_str, IdNamespace};
@@ -96,9 +96,9 @@ fn profile() -> RenderProfile {
         stamp_precision: STAMP_PRECISION,
         provider: Provider::AppleMessages,
         source_label: "Messages".to_string(),
-        chat_kind: "Messages Chat".to_string(),
-        message_kind: "Messages Message".to_string(),
-        reaction_kind: "Messages Tapback".to_string(),
+        chat_kind: crate::kinds::MESSAGES_CHAT,
+        message_kind: crate::kinds::MESSAGES_MESSAGE,
+        reaction_kind: crate::kinds::MESSAGES_TAPBACK,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
@@ -148,7 +148,7 @@ pub fn render(
     source_id: &str,
     progress: &Progress,
     range: RawRange<'_>,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<Rendered> {
     let db_path = doltlite_raw::db_path_for(raw_dir);
     if !db_path.exists() {
@@ -191,6 +191,7 @@ pub fn render(
         &profile(),
         &changed.chats,
         source_id,
+        &datalib_etl::blob_cas::step_of_tree(raw_dir),
         &HashMap::new(),
         progress,
         on_doc_complete,
@@ -349,6 +350,7 @@ async fn load(
                 byte_len: r.get::<Option<i64>, _>("total_bytes").filter(|n| *n > 0),
                 source_url: filename,
                 ref_id: None,
+                key: None,
             });
     }
 
@@ -567,7 +569,7 @@ impl ChatBuild {
         }
         let chat_uuid = chat_uuid(source_id, &self.guid);
         let whole = NormalizedDoc {
-            markdown_uuid: chat_uuid.clone(),
+            document_uuid: chat_uuid.clone(),
             source_ref: None,
             items: self.items,
             orphan_reactions: Vec::new(),

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
 
-use crate::config::ConfigCheck;
+use crate::config_check::ConfigCheck;
 use crate::scheduler::Runner;
 use crate::supervisor::host;
 use crate::supervisor::loop_host::{LoopHost, OpenRunSink};
@@ -47,7 +47,7 @@ impl ServeOptions {
     fn config_path(&self) -> PathBuf {
         self.config
             .clone()
-            .unwrap_or_else(|| crate::config::root_config_path(&self.root))
+            .unwrap_or_else(|| datalib_config::root_config_path(&self.root))
     }
 }
 
@@ -223,7 +223,7 @@ async fn run_the_loop(
 
 /// The config as the loop would run it, or why it cannot.
 pub fn load_config(root: &Path) -> Result<ConfigCheck, String> {
-    load_config_at(root, &crate::config::root_config_path(root))
+    load_config_at(root, &datalib_config::root_config_path(root))
 }
 
 /// The config at `path`, for the library at `root`, as the loop would run it, or why it cannot.
@@ -236,7 +236,7 @@ fn load_config_at(root: &Path, path: &Path) -> Result<ConfigCheck, String> {
             root.display()
         ));
     }
-    let (checked, _) = crate::config::load_graded(path).map_err(|e| format!("{e:#}"))?;
+    let (checked, _) = crate::config_check::load_graded(path).map_err(|e| format!("{e:#}"))?;
     if checked.is_fatal() {
         return Err(format!(
             "{} is not a config: nothing in it could be read\n{}",
@@ -289,24 +289,11 @@ pub const UPGRADE_REQUESTER: &str = "upgrade";
 /// The environment every step of one run gets.
 fn steps_env(
     opts: &ServeOptions,
-    cfg: &crate::config::DagConfig,
+    cfg: &datalib_config::DagConfig,
     now: &str,
     run_id: &str,
 ) -> anyhow::Result<host::StepEnv> {
-    host::step_env(
-        cfg,
-        opts.binary_dir.as_deref(),
-        &extra_path(&opts.root),
-        now,
-        run_id,
-    )
-}
-
-/// Where the loop's steps find the library's own programs, whether or not
-/// the directory exists yet: an agent may make it between runs, and a
-/// missing entry costs nothing.
-fn extra_path(root: &Path) -> Vec<PathBuf> {
-    vec![root.join(datalib_runtime::layout::BIN_DIR_REL)]
+    host::step_env(cfg, opts.binary_dir.as_deref(), &opts.root, now, run_id)
 }
 
 fn now(opts: &ServeOptions) -> String {

@@ -30,8 +30,8 @@ use crate::processor::Owner;
 
 pub fn comments_profile() -> RenderProfile {
     profile(
-        "Facebook Comments",
-        "Facebook Comment",
+        crate::kinds::FACEBOOK_COMMENTS,
+        crate::kinds::FACEBOOK_COMMENT,
         ids::KIND_FEED,
         TextFormat::Markdown,
     )
@@ -39,8 +39,8 @@ pub fn comments_profile() -> RenderProfile {
 
 pub fn reactions_profile() -> RenderProfile {
     profile(
-        "Facebook Reactions",
-        "Facebook Reaction",
+        crate::kinds::FACEBOOK_REACTIONS,
+        crate::kinds::FACEBOOK_REACTION,
         ids::KIND_FEED,
         TextFormat::Plain,
     )
@@ -137,8 +137,12 @@ pub fn build_comments(
         match history.target {
             Some(i) => {
                 let earlier: Vec<&Version> = history.earlier(&texts[i].0).collect();
-                let items =
-                    version_items(&earlier, ids::KIND_COMMENT_VERSION, COMMENT_VERSION, owner);
+                let items = version_items(
+                    &earlier,
+                    ids::KIND_COMMENT_VERSION,
+                    crate::kinds::FACEBOOK_COMMENT_VERSION,
+                    owner,
+                );
                 if let Some(item) = groups[i].items.last_mut() {
                     item.problems.extend(history.unshown_problems(&texts[i].0));
                 }
@@ -147,10 +151,18 @@ pub fn build_comments(
             None => {
                 let all: Vec<&Version> = history.versions.iter().collect();
                 let (shown, earlier) = all.split_last().expect("a history has a version");
-                let mut items =
-                    version_items(earlier, ids::KIND_COMMENT_VERSION, COMMENT_VERSION, owner);
-                let mut last =
-                    version_items(&[*shown], ids::KIND_COMMENT_VERSION, COMMENT_VERSION, owner);
+                let mut items = version_items(
+                    earlier,
+                    ids::KIND_COMMENT_VERSION,
+                    crate::kinds::FACEBOOK_COMMENT_VERSION,
+                    owner,
+                );
+                let mut last = version_items(
+                    &[*shown],
+                    ids::KIND_COMMENT_VERSION,
+                    crate::kinds::FACEBOOK_COMMENT_VERSION,
+                    owner,
+                );
                 for item in &mut last {
                     item.branch.clear();
                     item.problems.push(noted(
@@ -173,8 +185,6 @@ pub fn build_comments(
     }
     vec![feed_chat(COMMENTS_CHAT, "Comments", groups, inputs, owner)]
 }
-
-const COMMENT_VERSION: &str = "Facebook Comment Version";
 
 /// Items that read together, ordered by one time: a comment and the
 /// versions folded in above it go where the comment was made.
@@ -365,7 +375,7 @@ fn feed_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: feed.uuid,
+            document_uuid: feed.uuid,
             source_ref: None,
             items,
         }],
@@ -420,7 +430,7 @@ mod tests {
         let [doc] = chats[0].render_units.as_slice() else {
             panic!("one document: {:?}", chats[0].render_units)
         };
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         let first = &doc.items[0];
         assert_eq!(
             first.text.as_deref(),

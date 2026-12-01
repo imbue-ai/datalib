@@ -102,10 +102,7 @@ async fn main() -> Result<()> {
         cache.path().display(),
         cache.count().await.unwrap_or(-1)
     );
-    // Live terminal bar attached to obs's shared MultiProgress (same
-    // wiring the pipeline gives each source). Falls back to
-    // tracing-only when obs::init didn't publish a MultiProgress. Held
-    // here so we can stamp a final summary line on it after the scan.
+    // Held here to write a final summary line on the bar after the scan.
     let progress = Progress::indicatif_message_only(source_id.clone());
     let opts = FetchOptions {
         db: db.clone(),

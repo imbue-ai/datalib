@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `todoist` source. Schema-only
-//! (serde + anyhow), so the orchestrator and `http` can name
+//! (serde + anyhow), so `datalib-step` can name
 //! `TodoistConfig` without linking the provider.
 
 use datalib_source_common::{LatchkeySettings, SourceCommon};

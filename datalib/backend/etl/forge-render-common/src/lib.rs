@@ -9,14 +9,17 @@ mod grid_rows;
 mod markdown;
 mod tree;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
+use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_handle::Handle;
+use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 
@@ -28,7 +31,7 @@ pub struct ForgeProfile {
     pub tag: &'static str,
     pub source_label: &'static str,
     /// `grid_rows.kind` of the change request's own row.
-    pub doc_kind: &'static str,
+    pub doc_kind: Kind,
     /// `upstream_entity_kind` of the change request's own row.
     pub doc_entity_kind: &'static str,
     /// The raw table the change requests are read from.
@@ -80,7 +83,7 @@ pub struct ChangeRequest {
 pub struct Container {
     pub uuid: String,
     /// What it is, for a person: "GitHub repository".
-    pub kind: &'static str,
+    pub kind: Kind,
     /// Its upstream record, as the provider's ids module spells it.
     pub entity_kind: &'static str,
     pub upstream_id: String,
@@ -106,7 +109,7 @@ pub struct Comment {
     pub row_id: String,
     /// The `row_id` of the change request it belongs to.
     pub parent_row_id: String,
-    pub kind: &'static str,
+    pub kind: Kind,
     /// `upstream_entity_kind`: what the forge's id is an id of.
     pub entity_kind: &'static str,
     pub section: Section,
@@ -139,7 +142,14 @@ pub struct Parsed {
     pub render: Option<HashSet<String>>,
     /// The signed-in user, by the handle their own posts carry.
     pub account: Option<Handle>,
+    /// Every repository or project a stored change request is in, by
+    /// uuid, with its name: taken before [`Parsed::narrow`] drops the
+    /// change requests this pass does not render.
+    pub places: BTreeMap<String, (Container, String)>,
 }
+
+/// The render unit every repository or project is emitted under.
+pub const CONTAINERS_RENDER_UNIT: &str = "repositories";
 
 impl Parsed {
     /// Narrow to what changed since the cursor. A change request's row
@@ -164,6 +174,14 @@ impl Parsed {
             }
             out
         });
+        self.places = self
+            .change_requests
+            .iter()
+            .filter_map(|cr| {
+                let c = cr.container_node.as_ref()?;
+                Some((c.uuid.clone(), (c.clone(), cr.container.clone())))
+            })
+            .collect();
         self.render = range.narrow(forward.as_ref());
         if let Some(render) = self.render.as_ref() {
             self.change_requests
@@ -174,6 +192,37 @@ impl Parsed {
             self.comments.retain(|c| render.contains(&c.parent_row_id));
         }
     }
+}
+
+/// Each repository or project a stored change request is in, once, when
+/// their render unit is stale. It reads the change requests' table whole:
+/// a repository goes once no change request is in it.
+pub fn emit_containers(
+    ctx: &RenderCtx<'_>,
+    profile: &ForgeProfile,
+    parsed: &Parsed,
+    stanza: &str,
+) -> Result<()> {
+    ctx.emit_containers(
+        &Containers {
+            render_unit_key: CONTAINERS_RENDER_UNIT,
+            reads: &[profile.table],
+            provider: profile.provider,
+            source_label: profile.source_label,
+            render_version: profile.render_version,
+        },
+        || Ok(containers(parsed, stanza)),
+    )?;
+    Ok(())
+}
+
+/// Each repository or project in [`Parsed::places`], as a node.
+pub fn containers(parsed: &Parsed, stanza: &str) -> Vec<DataNodeRow> {
+    parsed
+        .places
+        .values()
+        .map(|(c, name)| tree::container(c, name, stanza))
+        .collect()
 }
 
 #[derive(Debug, Default, Clone)]
@@ -210,7 +259,7 @@ pub fn render_all(
     parsed: &Parsed,
     stanza: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
     tracing::info!(
@@ -231,10 +280,9 @@ pub fn render_all(
         let mut problems: Vec<ProblemRow> = Vec::new();
         let tree = tree::of(profile, cr, stanza);
         let rows = grid_rows::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
-        on_doc_complete(RenderedMarkdown {
-            searchable: true,
-            content_hash: None,
-            markdown_uuid: cr.uuid.clone(),
+        on_doc_complete(RenderedDocument {
+            text_hash_blake3: None,
+            document_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),
             upstream_cursor: None,
             render_unit_key: Some(cr.row_id.clone()),
@@ -363,7 +411,7 @@ mod tests {
             table: "t",
             row_id: format!("r{id}"),
             parent_row_id: "pr".into(),
-            kind: "k",
+            kind: datalib_schema::kinds::Kind::new("k"),
             entity_kind: "e",
             section,
             external_id: id,
@@ -391,7 +439,7 @@ mod tests {
             provider: Provider::Github,
             tag: "github",
             source_label: "GitHub",
-            doc_kind: "GitHub PR",
+            doc_kind: datalib_schema::kinds::Kind::new("GitHub PR"),
             doc_entity_kind: "pull_request",
             table: "pull_requests",
             container_key: "repo",
@@ -408,7 +456,7 @@ mod tests {
             container: "enterprise-d/warp".into(),
             container_node: Some(Container {
                 uuid: "repo".into(),
-                kind: "GitHub repository",
+                kind: datalib_schema::kinds::Kind::new("GitHub repository"),
                 entity_kind: "repository",
                 upstream_id: "1701".into(),
             }),
@@ -463,10 +511,8 @@ mod tests {
             .collect();
         assert_eq!(
             data_nodes,
-            vec![
-                ("repo", None, true, false),
-                ("pr", Some("repo"), false, true)
-            ]
+            vec![("pr", Some("repo"), false, true)],
+            "the change request carries its own node alone"
         );
         type At<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
         let at: Vec<At<'_>> = doc

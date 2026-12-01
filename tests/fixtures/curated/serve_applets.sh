@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Serve the two applets that write `datalib_curated/` (the contacts app
-# and the grid and search index, which writes the mutes) on a data root,
+# and the grid and search index, which writes the mutes and Home) on a data root,
 # as the gateway would, without datalib-http and so without its sync
 # loop. For curating a root by hand through the applets' routes; see
 # datalib/backend/curated_overlay/README.md.

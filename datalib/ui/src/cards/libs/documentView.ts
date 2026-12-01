@@ -9,19 +9,29 @@ import DocTitleBar from "../DocTitleBar.ce.vue";
 import chipCss from "../chip.css?inline";
 import { vueCard } from "../vueCard";
 import type { CardRender } from "../types";
+import { isUuid } from "@/uri";
 
 const STYLES = { styleSources: [ChatBody, ChipMenu, DocTitleBar, chipCss] };
 
+const uuidOrNone = (id: unknown) => id === undefined || id === null || isUuid(id);
+
 export function documentView(
-  markdownUuid?: string | null,
+  documentUuid?: string | null,
   sectionUuid?: string | null,
 ): CardRender {
+  // Both go into the request for the document, and card source can come
+  // from a link.
+  if (!uuidOrNone(documentUuid) || !uuidOrNone(sectionUuid)) {
+    throw new Error(
+      'documentView takes a document\'s uuid and a message\'s, as in documentView("<uuid>", "<uuid>")',
+    );
+  }
   // The card titles itself in DocCard via ctx.setTitle: "Document"
   // while loading (the uuid means nothing to a human), then the
   // document's actual name once the fetch lands.
   return vueCard(
     DocCard,
-    { markdownUuid: markdownUuid ?? null, sectionUuid: sectionUuid ?? null },
+    { documentUuid: documentUuid ?? null, sectionUuid: sectionUuid ?? null },
     STYLES,
   );
 }
@@ -30,9 +40,9 @@ export function documentView(
  *  title bar offers to open it as a card, and titles it by `people`
  *  when the list does. Not a card source: nothing but a list makes one. */
 export function documentPreview(
-  markdownUuid: string,
+  documentUuid: string,
   sectionUuid: string | null,
   people: { handle: string; shownAs: string }[],
 ): CardRender {
-  return vueCard(DocCard, { markdownUuid, sectionUuid, preview: true, people }, STYLES);
+  return vueCard(DocCard, { documentUuid, sectionUuid, preview: true, people }, STYLES);
 }

@@ -16,8 +16,8 @@ use crate::processor::Owner;
 
 pub fn albums_profile() -> RenderProfile {
     profile(
-        "Facebook Album",
-        "Facebook Album Message",
+        crate::kinds::FACEBOOK_ALBUM,
+        crate::kinds::FACEBOOK_ALBUM_MESSAGE,
         ids::KIND_ALBUM,
         TextFormat::Plain,
     )
@@ -63,7 +63,7 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
         let date_ms = ts_ms(photo, "creation_timestamp");
         let item_id = ids::photo(&owner.source_id, row_id, &uri, date_ms);
         items.push(NormalizedChatItem {
-            kind_label: Some("Facebook Photo".to_string()),
+            kind_label: Some(crate::kinds::FACEBOOK_PHOTO),
             ..chat_item(
                 item_id,
                 owner.author(),
@@ -99,7 +99,7 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: album.uuid,
+            document_uuid: album.uuid,
             source_ref: None,
             items,
         }],

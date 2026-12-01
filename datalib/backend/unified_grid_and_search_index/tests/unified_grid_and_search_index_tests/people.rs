@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
-use datalib_etl_render::grid_index::{apply_one, seal, RenderedMarkdown, WriteLock};
+use datalib_etl_render::grid_index::{apply_one, seal, RenderedDocument, WriteLock};
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
@@ -30,14 +30,14 @@ fn record(address: &str, names: &[&str]) -> NormalizedContact {
 }
 
 /// `md` with `n` messages `handle` wrote in it, the newest at `at`.
-fn wrote(mut md: RenderedMarkdown, handle: &str, n: usize, at: &str) -> RenderedMarkdown {
-    let document = md.markdown_uuid.clone();
+fn wrote(mut md: RenderedDocument, handle: &str, n: usize, at: &str) -> RenderedDocument {
+    let document = md.document_uuid.clone();
     for i in 0..n {
         let uuid = format!("{document}-{handle}-{i}");
         let row = GridRow::builder()
             .uuid(uuid.as_str())
             .provider(Provider::Email)
-            .kind("Email")
+            .kind(datalib_schema::kinds::Kind::new("Email"))
             .source_label("Mail")
             .created_at(Some(
                 if i + 1 == n {
@@ -49,9 +49,8 @@ fn wrote(mut md: RenderedMarkdown, handle: &str, n: usize, at: &str) -> Rendered
             ))
             .author_handle(Some(handle.to_string()))
             .conversation_uuid(document.as_str())
-            .entire_chat(format!("/chat/{document}"))
             .body("")
-            .markdown_uuid(Some(document.clone()))
+            .document_uuid(Some(document.clone()))
             .build()
             .expect("a valid row");
         md.rows.push(row);
@@ -59,24 +58,22 @@ fn wrote(mut md: RenderedMarkdown, handle: &str, n: usize, at: &str) -> Rendered
     md
 }
 
-fn document(uuid: &str, contacts: Vec<NormalizedContact>) -> RenderedMarkdown {
+fn document(uuid: &str, contacts: Vec<NormalizedContact>) -> RenderedDocument {
     let row = GridRow::builder()
         .uuid(uuid)
         .provider(Provider::Email)
-        .kind("Email Thread")
+        .kind(datalib_schema::kinds::Kind::new("Email Thread"))
         .source_label("Mail")
         .is_document(true)
         .created_at(Some("2369-01-01T10:00:00+00:00".to_string()))
         .conversation_uuid(uuid)
-        .entire_chat(format!("/chat/{uuid}"))
         .body("")
-        .markdown_uuid(Some(uuid.to_string()))
+        .document_uuid(Some(uuid.to_string()))
         .build()
         .expect("a valid row");
-    RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
-        markdown_uuid: uuid.to_string(),
+    RenderedDocument {
+        text_hash_blake3: None,
+        document_uuid: uuid.to_string(),
         source_id: "mail".into(),
         upstream_cursor: None,
         render_unit_key: None,
@@ -93,7 +90,7 @@ fn document(uuid: &str, contacts: Vec<NormalizedContact>) -> RenderedMarkdown {
     }
 }
 
-async fn index_of(documents: &[RenderedMarkdown]) -> (DoltRepo, sqlx::SqlitePool) {
+async fn index_of(documents: &[RenderedDocument]) -> (DoltRepo, sqlx::SqlitePool) {
     let root = Arc::new(unique_db_path().parent().unwrap().to_path_buf());
     let pool = writer(&root).await;
     let lock = WriteLock::for_index(pool.clone());
@@ -168,7 +165,7 @@ async fn a_person_is_counted_from_the_rows_they_wrote() {
 #[tokio::test]
 async fn a_document_that_only_names_a_person_credits_the_name_once() {
     let a = "riker@enterprise.org";
-    let mut documents: Vec<RenderedMarkdown> = (0..5)
+    let mut documents: Vec<RenderedDocument> = (0..5)
         .map(|i| document(&format!("t-{i}"), vec![record(a, &["Will Riker"])]))
         .collect();
     documents.push(wrote(
@@ -306,7 +303,7 @@ async fn who_a_handle_is_is_read_by_its_handle() {
             vec![
                 "SEARCH d USING COVERING INDEX document_contacts_by_record (record_id=?)",
                 "SEARCH g USING COVERING INDEX grid_rows_by_author \
-                 (author_handle=? AND source_id=? AND markdown_uuid=?)",
+                 (author_handle=? AND source_id=? AND document_uuid=?)",
             ],
         ),
         (

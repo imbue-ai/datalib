@@ -274,10 +274,11 @@ fn local_file(href: &str) -> Option<String> {
 }
 
 fn attach(acc: &mut CasEdgeAccumulator, cell_dir: &Path, owning: &str, file_name: &str) {
+    let attachment = GeminiAttachmentRow::attachment(owning, file_name);
     let Some(path) = on_disk(cell_dir, file_name) else {
         acc.add_skipped(
             owning,
-            file_name,
+            &attachment,
             Reason::NotFound,
             format!(
                 "{} is not in the export",
@@ -289,11 +290,11 @@ fn attach(acc: &mut CasEdgeAccumulator, cell_dir: &Path, owning: &str, file_name
     match std::fs::read(&path) {
         Ok(bytes) => {
             let ct = guess_content_type(Path::new(file_name));
-            acc.add_fetched(owning, file_name, bytes, ct);
+            acc.add_fetched(owning, &attachment, bytes, ct);
         }
         Err(e) => acc.add_failed(
             owning,
-            file_name,
+            &attachment,
             format!("read {}: {e}", super::shape::shape_name(file_name)),
         ),
     }
@@ -333,7 +334,7 @@ async fn flush(db: &RawDb, acc: &mut CasEdgeAccumulator) -> Result<usize> {
         GeminiAttachmentRow {
             id: GeminiAttachmentRow::pk_recipe(owning, ref_id),
             activity_id: owning.to_string(),
-            filename: ref_id.to_string(),
+            attachment: ref_id.to_string(),
             blake3: blake3.map(str::to_string),
         }
     })
@@ -346,7 +347,7 @@ async fn flush(db: &RawDb, acc: &mut CasEdgeAccumulator) -> Result<usize> {
 async fn retry_unfetched_attachments(db: &RawDb, cell_dir: &Path) -> Result<usize> {
     let unfetched: Vec<(String, String)> = sql!(
         "google_takeout.list_gemini_attachments_unfetched",
-        "SELECT activity_id, filename FROM gemini_attachments WHERE blake3 IS NULL"
+        "SELECT activity_id, attachment FROM gemini_attachments WHERE blake3 IS NULL"
     )
     .query_as()
     .fetch_all(db.pool())
@@ -356,8 +357,10 @@ async fn retry_unfetched_attachments(db: &RawDb, cell_dir: &Path) -> Result<usiz
         return Ok(0);
     }
     let mut acc = CasEdgeAccumulator::new();
-    for (activity_id, file_name) in &unfetched {
-        attach(&mut acc, cell_dir, activity_id, file_name);
+    for (activity_id, attachment) in &unfetched {
+        if let Some(file_name) = attachment.strip_prefix(&format!("{activity_id}/")) {
+            attach(&mut acc, cell_dir, activity_id, file_name);
+        }
     }
     flush(db, &mut acc).await
 }

@@ -99,7 +99,7 @@ async fn open_read_only(path: &std::path::Path) -> SqliteConnection {
 /// A grid row's source and document.
 struct Row {
     source_id: String,
-    markdown_uuid: Option<String>,
+    document_uuid: Option<String>,
 }
 
 /// Every grid row, and, `with_texts`, each document's text: what the
@@ -114,15 +114,14 @@ async fn read_rows(
     struct Read {
         uuid: String,
         source_id: String,
-        markdown_uuid: Option<String>,
+        document_uuid: Option<String>,
         is_document: bool,
-        searchable: Option<bool>,
         group_id: Option<String>,
     }
     let read: Vec<Read> = test_sql!(
-        "SELECT g.uuid, g.source_id, g.markdown_uuid, g.is_document, m.searchable, \
+        "SELECT g.uuid, g.source_id, g.document_uuid, g.is_document, \
                 m.source_id AS group_id \
-           FROM grid_rows g LEFT JOIN markdowns m ON m.markdown_uuid = g.markdown_uuid"
+           FROM grid_rows g LEFT JOIN documents m ON m.document_uuid = g.document_uuid"
     )
     .query_as()
     .fetch_all(&mut grid)
@@ -132,19 +131,15 @@ async fn read_rows(
     let mut rows = HashMap::new();
     let mut searched: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for r in read {
-        // A document kept for the grid alone has no text in the search.
-        if let (true, Some(md), Some(true), Some(group)) =
-            (r.is_document, &r.markdown_uuid, r.searchable, &r.group_id)
-        {
-            // The group whose store holds it, which for a storage report
-            // is not the source its row is filed under.
+        if let (true, Some(md), Some(group)) = (r.is_document, &r.document_uuid, &r.group_id) {
+            // The group whose store holds it.
             searched.entry(group.clone()).or_default().push(md.clone());
         }
         rows.insert(
             r.uuid,
             Row {
                 source_id: r.source_id,
-                markdown_uuid: r.markdown_uuid,
+                document_uuid: r.document_uuid,
             },
         );
     }
@@ -173,7 +168,7 @@ fn drawn_texts(
         .unwrap_or_else(|| panic!("{source}'s render store has a commit"));
         for doc in store.index_docs(source, uuids).unwrap() {
             let text: String = doc.sections.iter().map(|s| s.text.as_str()).collect();
-            texts.insert(doc.markdown_uuid, text);
+            texts.insert(doc.document_uuid, text);
         }
         store.close();
     }
@@ -324,7 +319,7 @@ impl Fixture {
     fn source_of_document(&self, md: &str) -> String {
         self.rows
             .values()
-            .find(|r| r.markdown_uuid.as_deref() == Some(md))
+            .find(|r| r.document_uuid.as_deref() == Some(md))
             .map(|r| r.source_id.clone())
             .expect("a document has rows")
     }
@@ -357,7 +352,6 @@ async fn every_row_is_found_by_what_it_holds() {
         tokio::spawn(by_each_id_pasted(f.clone())),
         tokio::spawn(by_each_number_however_written(f.clone())),
         tokio::spawn(by_the_rarest_word_on_the_words(f.clone())),
-        tokio::spawn(the_table_of_contents_not_on_the_words(f.clone())),
         tokio::spawn(by_the_opening_words_on_the_meaning(f.clone())),
     ];
     let mut failures: Vec<String> = Vec::new();
@@ -708,7 +702,7 @@ async fn by_each_id_pasted(f: Arc<Fixture>) -> Findings {
     // A row inside a document answers to the document's id through the
     // document's own row, which alone holds it: read from the column, so
     // what is expected does not come from how the terms are laid out.
-    for (document, holding) in values_of(&f.root, "markdown_uuid").await {
+    for (document, holding) in values_of(&f.root, "document_uuid").await {
         let got: HashSet<String> = every_uuid(&s, &document, None)
             .await
             .into_iter()
@@ -743,7 +737,7 @@ async fn by_the_rarest_word_on_the_words(f: Arc<Fixture>) -> Findings {
         let got = every_uuid(&s, &word, Some(Part::Words)).await;
         if !got
             .iter()
-            .any(|r| r.markdown_uuid.as_deref() == Some(md.as_str()))
+            .any(|r| r.document_uuid.as_deref() == Some(md.as_str()))
         {
             found
                 .failures
@@ -752,23 +746,6 @@ async fn by_the_rarest_word_on_the_words(f: Arc<Fixture>) -> Findings {
         found
             .coverage
             .checked("words: its rarest word", &f.source_of_document(&md));
-    }
-    found
-}
-
-/// Notion's table of contents is filed for the grid alone: the words,
-/// which read the search index, do not return it.
-async fn the_table_of_contents_not_on_the_words(f: Arc<Fixture>) -> Findings {
-    let s = index_over(&f.root).await;
-    let mut found = Findings::default();
-    let by_words = every_uuid(&s, "Table-of-Contents", Some(Part::Words)).await;
-    if by_words
-        .iter()
-        .any(|r| r.kind == "Notion Table of Contents")
-    {
-        found
-            .failures
-            .push("the words returned the table of contents".to_string());
     }
     found
 }
@@ -792,7 +769,7 @@ async fn by_the_opening_words_on_the_meaning(f: Arc<Fixture>) -> Findings {
         let hit = got
             .rows
             .iter()
-            .any(|r| r.markdown_uuid.as_deref() == Some(md.as_str()));
+            .any(|r| r.document_uuid.as_deref() == Some(md.as_str()));
         let source = f.source_of_document(md);
         let tally = meaning.entry(source.clone()).or_default();
         tally.0 += usize::from(hit);

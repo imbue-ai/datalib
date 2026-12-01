@@ -97,7 +97,7 @@ The file then declares those two locks in `[[locks]]` entries
 (`embedder` with 1 slot, `index` with 2), since a
 step that holds an undeclared lock is dropped, and lists the verbs
 `datalib-step` takes in a `[[programs]]` entry. `datalib-step`'s own
-code for all of this is `datalib_step/src/step_entry.rs`, which the
+code for all of this is `datalib_step/lib/src/step_entry.rs`, which the
 examples and `examples --append` share.
 
 `[env]` is a table of variables handed to every step, below each
@@ -174,14 +174,14 @@ package's programs by its path under the data root, in its `command`;
   `ingest`,
   `render_markdown`, `render_time_series`, `render_occurrences`,
   `embed`, `unified_grid_and_search_index`, `embedding_map`, `time_series_index`
-  (`datalib_step/src/function.rs`, tested against the layout constants
+  (`datalib_step/lib/src/function.rs`, tested against the layout constants
   the render and index crates use). `unified_grid_and_search_index` and `embedding_map`
   write `unified_grid_and_search_index/<function>`, and
   `time_series_index` writes `unified_time_series_index/time_series_index`,
   and nothing else, because the applet that reads each finds it from the
   data root alone.
 - A source whose type has time series (`SourceType::renders_time_series`
-  in `datalib_step/src/source_type.rs`: `garmin`, `yolink`,
+  in `datalib_step/lib/src/source_type.rs`: `garmin`, `yolink`,
   `airvisual`) has a `render_time_series` step beside
   its `render_markdown`, reading its ingest, and the
   `time_series_index` reads every such step (`*/render_time_series`).
@@ -415,10 +415,15 @@ ingest driver only logs the reach.
 
 ## What the loader checks
 
-The rules sit in `datalib/backend/dag/src/config.rs` (`accept_groups`,
-`accept_steps`, `accept_programs`, `accept_applets`) and `graph.rs`;
-`diagnostics.rs` explains the severities. A bad entry is dropped and
-the rest of the file runs.
+The rules sit in `datalib/backend/config/src/lib.rs` (`accept_groups`,
+`accept_steps`, `accept_programs`, `accept_applets`) and the runner's
+`datalib/backend/dag/src/graph.rs`; `datalib/backend/config/src/diagnostics.rs`
+explains the severities. A bad entry is dropped and
+the rest of the file runs. The app shows a dropped entry on its Sources
+row. A `datalib-pipeline` verb that runs the loop (`sync`, `reset`,
+`free-disk-space`) prints why before it starts, does the rest, ends by
+saying how many entries were dropped, and exits 2, so a script reading
+the exit code learns that part of the config never ran.
 
 | the entry | is dropped when |
 |---|---|
@@ -542,7 +547,7 @@ is missing, and only once it has a document to cut or a chunk to
 embed. Each `embed` reports the chunks of its own source it left
 without vectors, as the metric `search_chunks_not_embedded{source=…}`:
 the chunks the cache had no vector for when it began, less those it
-embedded (`datalib_step/src/index_steps.rs`). Nothing of a source's reads a step that reads
+embedded (`datalib_step/lib/src/index_steps.rs`). Nothing of a source's reads a step that reads
 every source, and that is what lets each source's `embed` finish on its
 own: the runner does not count a step as finished while anything
 upstream of it is still running, so a step downstream of a fan-in would finish only
@@ -581,11 +586,14 @@ reads.
 One row per group, its steps and applets under a chevron. Of a group
 row:
 
-- its status is running if any child is, else waiting, else failed,
-  else queued, else stopped, else the last step's, passing over a child
-  turned off (the group reads off only when every child is) and one
-  that has never run while a sibling has (it reads never run only when
-  nothing under it has run);
+- its status is its worst child's: running if any child is, else
+  waiting, failed, not loaded, interrupted, queued, stopped, blocked,
+  can't run, never run, in that order, else the last step's. A child
+  turned off is passed over (the group reads off only when every child
+  is). So is one that has never run unless a step after it has run: an
+  Import that never ran under a render that did reads never run, while
+  an `embed` step the sync has not reached yet does not unsay the sync
+  before it (`manage/group.rs::group_status`);
 - last synced and last success are the ingest step's instants, else
   the newest child's;
 - bytes are the group directory's own measured series, never a sum
@@ -604,8 +612,9 @@ Render fields and everything no section of the form names go under
 Advanced options. Editing renames the group in place and rewrites both
 steps where the first of them stood; a source missing one of its two
 steps gets it back on save. A download-only source (Linear, media,
-Lightroom, Apple Photos) still gets its render step: it renders no documents, only
-the source's storage report, which is what puts the source in the grid.
+Lightroom, Apple Photos) still gets its render step: it renders no documents, and
+counts the source's items for the Manage screen and carries the
+download's problems into the index.
 Its form offers no Rendering section.
 
 The screen lists groups, and the steps under each, in file order. So

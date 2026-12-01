@@ -7,8 +7,8 @@ const SENTENCE: &str = "the quarterly budget review moved to thursday afternoon"
 fn doc(uuid: &str, hash: &str, title: &str, sections: &[(Option<&str>, &str)]) -> IndexDoc {
     IndexDoc {
         source_id: "mail".into(),
-        markdown_uuid: uuid.into(),
-        content_hash: hash.into(),
+        document_uuid: uuid.into(),
+        key: crate::IndexKey::drawn_now(hash),
         title: title.into(),
         head: None,
         sections: sections
@@ -47,10 +47,10 @@ async fn open() -> (tempfile::TempDir, Index) {
 async fn hits(index: &Index, query: &str) -> Vec<(String, Option<String>)> {
     sql!(
         "search_index.test.list_fts_hits",
-        "SELECT d.markdown_uuid, s.uuid FROM search_fts f \
+        "SELECT d.document_uuid, s.uuid FROM search_fts f \
            JOIN search_sections s ON s.section_id = f.rowid \
            JOIN search_documents d ON d.doc_id = s.doc_id \
-          WHERE search_fts MATCH ? ORDER BY d.markdown_uuid, s.seq"
+          WHERE search_fts MATCH ? ORDER BY d.document_uuid, s.seq"
     )
     .query_as()
     .bind(query)
@@ -152,7 +152,7 @@ async fn a_changed_hash_replaces_a_document() {
     assert_eq!(hits(&index, "dinner").await, [hit("d1", Some("m3"))]);
     assert_eq!(
         index.indexed("mail").await.unwrap(),
-        BTreeMap::from([("d1".to_string(), "h2".to_string())])
+        BTreeMap::from([("d1".to_string(), crate::IndexKey::drawn_now("h2"))])
     );
 }
 
@@ -176,7 +176,7 @@ async fn indexed_names_only_its_own_source() {
     index.put(&[thread("h1"), chat]).await.unwrap();
     assert_eq!(
         index.indexed("chat").await.unwrap(),
-        BTreeMap::from([("c1".to_string(), "h9".to_string())])
+        BTreeMap::from([("c1".to_string(), crate::IndexKey::drawn_now("h9"))])
     );
 }
 
@@ -323,7 +323,8 @@ async fn held(
 ) {
     let docs = sql!(
         "search_index.test.list_documents_whole",
-        "SELECT doc_id, markdown_uuid, content_hash, conversation FROM search_documents ORDER BY doc_id"
+        "SELECT doc_id, document_uuid, text_hash_blake3, conversation FROM search_documents \
+          ORDER BY doc_id"
     )
     .query_as()
     .fetch_all(index.pool())

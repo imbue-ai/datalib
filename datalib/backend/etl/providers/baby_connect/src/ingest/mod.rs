@@ -70,7 +70,7 @@ pub struct FetchSummary {
     pub kids: usize,
     /// Days asked for, and of those, the ones recorded as read for good.
     pub days: usize,
-    pub days_settled: usize,
+    pub days_recorded_read: usize,
     /// Entries the days' answers carried for their own day.
     pub entries: usize,
     pub requests: u64,
@@ -79,8 +79,8 @@ pub struct FetchSummary {
 impl FetchSummary {
     pub fn line(&self) -> String {
         format!(
-            "kids={} days={} days_settled={} entries={} requests={}",
-            self.kids, self.days, self.days_settled, self.entries, self.requests
+            "kids={} days={} days_recorded_read={} entries={} requests={}",
+            self.kids, self.days, self.days_recorded_read, self.entries, self.requests
         )
     }
 }
@@ -195,7 +195,19 @@ impl Ctx<'_> {
                     continue;
                 }
             };
-            if let Some(span) = self.store_day(d, &answer, &held, s).await? {
+            let Some(day) = days::entries_of(&answer, d) else {
+                self.found.listing(
+                    ENTRIES.table,
+                    format!(
+                        "the answer for {} holds no list of entries, so that day was not read; \
+                         the next run asks for it again",
+                        days::key(d)
+                    ),
+                );
+                self.opts.progress.inc(1);
+                continue;
+            };
+            if let Some(span) = self.store_day(d, &day, &answer, &held, s).await? {
                 held.push(span);
                 held = coverage::merged(held);
             }
@@ -206,26 +218,43 @@ impl Ctx<'_> {
 
     /// One day's entries and the people who logged them, and the day
     /// recorded as read when it is more than a day old
-    /// (`days::may_record_as_read`), in one transaction. Returns the span
-    /// recorded.
+    /// (`days::may_record_as_read`) and every entry in its answer names
+    /// its day, in one transaction. Returns the span recorded.
     async fn store_day(
         &mut self,
         d: NaiveDate,
+        day: &days::DayEntries,
         answer: &Value,
         held: &[Span],
         s: &mut FetchSummary,
     ) -> Result<Option<Span>> {
-        let entries = days::entries_of(answer, d);
+        if !day.undated.is_empty() {
+            let ids: Vec<String> = day
+                .undated
+                .iter()
+                .map(|e| e.get("Id").map_or("no id".to_string(), Value::to_string))
+                .collect();
+            self.found.listing(
+                ENTRIES.table,
+                format!(
+                    "the answer for {} holds entries whose day (`Pdt`) is not a number, so \
+                     they were not stored and the day is asked for again next run: {}",
+                    days::key(d),
+                    ids.join(", ")
+                ),
+            );
+        }
+        let entries = &day.entries;
         let users = days::users_of(answer);
         let now = IsoOffsetTimestamp::now_local();
-        let recorded_as_read = days::may_record_as_read(d, self.today);
+        let recorded_as_read = day.undated.is_empty() && days::may_record_as_read(d, self.today);
         let tx = self.writes.tx().await?;
         let mut n = db::write(tx, USERS, &users, &now).await?;
-        n += db::write(tx, ENTRIES, &entries, &now).await?;
+        n += db::write(tx, ENTRIES, entries, &now).await?;
         let span = recorded_as_read.then(|| days::span_for(d, held));
         if let Some(span) = &span {
             coverage::cover(tx, DAYS_SCOPE, span.clone()).await?;
-            s.days_settled += 1;
+            s.days_recorded_read += 1;
         }
         s.days += 1;
         s.entries += entries.len();
@@ -242,7 +271,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
-    let _ = datalib_etl_web::latchkey::ensure_curl_router();
     let db = opts.db.clone();
     let run_config = json!({
         "since": opts.sync.since,

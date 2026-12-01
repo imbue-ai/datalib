@@ -26,10 +26,10 @@ export type DiffStatus = "added" | "removed" | "modified" | "unchanged";
 export type SearchRow = {
   uuid: string;
   conversation_uuid: string;
-  // FK into the markdowns table: the rendered document the row is part
-  // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{markdown_uuid}` is
+  // FK into the documents table: the rendered document the row is part
+  // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{document_uuid}` is
   // asked for when the user clicks a row in the preview pane.
-  markdown_uuid: string | null;
+  document_uuid: string | null;
   message_index: number | null;
   snippet: string;
   sender: string;
@@ -57,7 +57,6 @@ export type SearchRow = {
   org_uuid: string;
   // Human-readable org name (from /api/organizations). Empty when missing.
   org_name: string;
-  entire_chat: string;
   // The provider's human label ("Slack") — a property of the source
   // *type*. Two Slack workspaces both say "Slack"; source_id is what
   // separates them.
@@ -214,9 +213,9 @@ export type SearchResponse = RowsResponse<SearchRow> & { query_echo: QueryEcho }
 // corresponding side is the whole document.
 export type EdgeOut = {
   edge_uuid: string;
-  src_markdown_uuid: string;
+  src_document_uuid: string;
   src_anchor_uuid: string | null;
-  dst_markdown_uuid: string;
+  dst_document_uuid: string;
   dst_anchor_uuid: string | null;
   label: string | null;
   dst_title: string | null;
@@ -276,7 +275,7 @@ export type BodyFold = { fold: string; summary: string; pieces: BodyNode[] };
 export type BodyNode = BodyPiece | BodyFold;
 
 export type ChatResponse = {
-  markdown_uuid: string;
+  document_uuid: string;
   name: string | null;
   account: string | null;
   project: string | null;
@@ -310,11 +309,11 @@ export type ChatResponse = {
   errors?: string[];
 };
 
-// One rendered document (a `markdowns` row), as listed by the applet
-// for the document-picker card. `markdown_uuid` is the same UUID
+// One rendered document (its document row), as listed by the applet
+// for the document-picker card. `document_uuid` is the same UUID
 // `documentView(...)` / `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{uuid}` take.
 export type DocEntry = {
-  markdown_uuid: string;
+  document_uuid: string;
   title: string | null;
   kind: string;
   provider: string;
@@ -329,12 +328,12 @@ export type DocEntry = {
 // served from there. Mirrors `app_schema::remote_media` and
 // `http/src/remote_media.rs`.
 
-export type AllowScope = "url" | "document" | "host" | "source";
+export type AllowScope = "url" | "document" | "host" | "source" | "record";
 
 export type RemoteAllow = {
   allow_uuid: string;
   scope: AllowScope;
-  /// The URL, the document's markdown uuid, the host, or the source's id.
+  /// The URL, the document's document uuid, the host, or the source's id.
   key: string;
   created_at_utc: string;
   tz_offset: string | null;
@@ -362,6 +361,21 @@ function remoteContextParams(ctx: RemoteContext): string {
 /// reach no remote host itself (`cards/remoteMedia.ts`).
 export function remoteMediaUrl(url: string, ctx: RemoteContext): string {
   return `/api/remote_media?url=${encodeURIComponent(url)}${remoteContextParams(ctx)}`;
+}
+
+/// Which of the file keys a body names hold bytes in their source's blob
+/// store, by address (`datalib/backend/blob_store/README.md`).
+export async function checkKeys(addresses: string[], signal?: AbortSignal): Promise<Set<string>> {
+  if (addresses.length === 0) return new Set();
+  const r = await fetch("/api/data/held", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ addresses }),
+    signal,
+  });
+  if (!r.ok) throw new Error(`POST /api/data/held → ${r.status}: ${await r.text()}`);
+  const { held } = (await r.json()) as { held: string[] };
+  return new Set(held);
 }
 
 /// Which of `urls` a row lets load for `ctx`, each with its row. A
@@ -421,50 +435,129 @@ export function fetchDocs(signal?: AbortSignal): Promise<DocEntry[]> {
   return getJson<DocEntry[]>(`${UNIFIED_GRID_AND_SEARCH_INDEX}/docs`, signal);
 }
 
-// --- The places of a library's tree ------------------------------------------
-// `GET /places/{parent}` (applets/src/unified_grid_and_search_index/places.rs;
-// docs/user/applets.md § "Places"). Hand-kept in step with it.
-
-/// One place, as `/places` lists it.
-export type Place = {
+/// One node of the tree, by uuid: what a `datalib:node/…` link opens.
+export type TreeNodeAbout = {
   uuid: string;
-  sort_key: string;
+  source_id: string;
   kind: string;
   name: string | null;
-  preview: string | null;
-  /// The document it is; null for a place that is none.
-  markdown_uuid: string | null;
-  link: string | null;
-  /// Whether places lie below it.
-  places_below: boolean;
+  /// The document it is, or null for a node that is none.
+  document_uuid: string | null;
 };
 
-export type PlacesPage = {
-  places: Place[];
-  /// The cursor past the page, null at the end of the level.
-  after: string | null;
-  at: string | null;
-};
-
-/// A page of the places directly in `parent`: its uuid, or `source:<id>`
-/// for those at a source's top (`cards/library.ts::sourceTop`).
-export function fetchPlaces(
-  parent: string,
-  opts: { after?: string; limit?: number },
-  signal?: AbortSignal,
-): Promise<PlacesPage> {
-  const q = new URLSearchParams();
-  if (opts.after) q.set("after", opts.after);
-  if (opts.limit) q.set("limit", String(opts.limit));
-  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/places/${encodeURIComponent(parent)}`;
-  return getJson<PlacesPage>(`${path}?${q}`, signal);
+/// The node `uuid` names; an `ApiError` with status 404 when the index
+/// holds none.
+export function fetchNode(uuid: string, signal?: AbortSignal): Promise<TreeNodeAbout> {
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/node/${encodeURIComponent(uuid)}`;
+  return getJson<TreeNodeAbout>(path, signal, { toast: false });
 }
 
-/// The sources that hold places at their top, by id: the ones a library's
-/// tree opens.
-export async function fetchSourcesWithPlaces(signal?: AbortSignal): Promise<string[]> {
-  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/sources_with_places`;
-  return (await getJson<{ sources: string[] }>(path, signal)).sources;
+/// One node of the Library tree, as `GET …/library/children` answers it
+/// (`applets/src/unified_grid_and_search_index/library.rs`). Hand-kept in
+/// step with it.
+export type LibraryChild = {
+  /// The `datalib:` name it is called by: what to ask for to open it.
+  name: string;
+  label: string;
+  kind?: string;
+  /// A word drawn after the label: how many contacts carry a label.
+  description?: string;
+  has_children: boolean;
+  /// The document a place is, when it is one.
+  doc?: string;
+  /// A source's mark, by its icon name.
+  mark?: string;
+  /// The source whose data this node is, or a link names: drawn as that
+  /// source's group, which lives under Manage › Sources.
+  source?: string;
+  /// A folder or a link a person keeps under Home.
+  home?: boolean;
+  /// What a link names, a `datalib:` name.
+  target?: string;
+  /// A link whose target the library no longer has.
+  gone?: boolean;
+};
+
+/// What lies directly under one node of the Library tree, whatever kind
+/// it is; `null` asks for the top.
+export async function fetchLibraryChildren(
+  node: string | null,
+  signal?: AbortSignal,
+): Promise<LibraryChild[]> {
+  const query = node === null ? "" : `?node=${encodeURIComponent(node)}`;
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/children${query}`;
+  return (await getJson<{ children: LibraryChild[] }>(path, signal)).children;
+}
+
+/// One node of the Library tree itself, as the level holding it lists it;
+/// an `ApiError` with status 404 when the library has none.
+export async function fetchLibraryNode(node: string, signal?: AbortSignal): Promise<LibraryChild> {
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/node?node=${encodeURIComponent(node)}`;
+  return (await getJson<{ node: LibraryChild }>(path, signal, { toast: false })).node;
+}
+
+/// Where a node of the Library tree lives, its canonical path: the nodes
+/// to open from the top down to it, and, for one the tree does not list
+/// (a thread, a contact), its name, to show at the last of them. A link
+/// of Home answers where what it names lives. An `ApiError` with status
+/// 404 for a node the library does not have.
+export async function fetchLibraryPath(node: string, signal?: AbortSignal): Promise<LibraryPath> {
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/path?node=${encodeURIComponent(node)}`;
+  return getJson<LibraryPath>(path, signal, { toast: false });
+}
+
+export type LibraryPath = { path: string[]; open?: string };
+
+/// One change to Home (`applets/src/unified_grid_and_search_index/home.rs`):
+/// `POST …/library/<what>`, answered with what it made or did, or refused
+/// with why (`{"error": …}`).
+async function changeHome<T>(what: string, body: unknown): Promise<T> {
+  const url = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/${what}`;
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await r.text();
+  if (!r.ok) {
+    let why = text.trim();
+    try {
+      why = (JSON.parse(text) as { error?: string }).error ?? why;
+    } catch {
+      // Not the applet's own JSON: say what came.
+    }
+    throw new Error(why || `POST ${url} → ${r.status}`);
+  }
+  return JSON.parse(text) as T;
+}
+
+/// Makes a folder in `parent` (null: Home itself); answers its uuid.
+export async function makeHomeFolder(parent: string | null, name: string): Promise<string> {
+  return (await changeHome<{ uuid: string }>("folder", { parent, name })).uuid;
+}
+
+/// Puts a link to `target` in `parent`, called `name` until the target is
+/// gone; answers its uuid.
+export async function makeHomeLink(
+  parent: string | null,
+  target: string,
+  name: string,
+): Promise<string> {
+  return (await changeHome<{ uuid: string }>("link", { parent, target, name })).uuid;
+}
+
+export async function renameHomeEntry(uuid: string, name: string): Promise<void> {
+  await changeHome("rename", { uuid, name });
+}
+
+export async function moveHomeEntry(uuid: string, parent: string | null): Promise<void> {
+  await changeHome("move", { uuid, parent });
+}
+
+/// Removes a folder or a link, and everything in a folder; answers how
+/// many entries went.
+export async function removeHomeEntry(uuid: string): Promise<number> {
+  return (await changeHome<{ removed: number }>("remove", { uuid })).removed;
 }
 
 // --- The embedding map ------------------------------------------------------
@@ -475,7 +568,7 @@ export async function fetchSourcesWithPlaces(signal?: AbortSignal): Promise<stri
 export const EMBEDDING_MAP_STEP = "unified_grid_and_search_index/embedding_map";
 
 export type MapPoint = {
-  markdown_uuid: string;
+  document_uuid: string;
   x: number;
   y: number;
   title: string;
@@ -515,12 +608,12 @@ export async function fetchEmbeddingMap(signal?: AbortSignal): Promise<Embedding
 /// The documents a filter matches, in the grid's search-bar grammar.
 export async function fetchMapMatches(q: string, signal?: AbortSignal): Promise<Set<string>> {
   const params = new URLSearchParams({ q });
-  const r = await getJson<{ markdown_uuids: string[]; errors?: string[] }>(
+  const r = await getJson<{ document_uuids: string[]; errors?: string[] }>(
     `${UNIFIED_GRID_AND_SEARCH_INDEX}/embedding_map/matches?${params.toString()}`,
     signal,
   );
   for (const e of r.errors ?? []) pushToast(e);
-  return new Set(r.markdown_uuids);
+  return new Set(r.document_uuids);
 }
 
 // --- search index state ----------------------------------------------------
@@ -537,7 +630,7 @@ export type IndexStateResponse = {
   // index.sqlite, so every document is legitimately un-indexed.
   index_present: boolean;
   summary: { documents: number; embedded: number };
-  // markdown_uuid → state. Every requested uuid appears.
+  // document_uuid → state. Every requested uuid appears.
   docs: Record<string, DocIndexState>;
   errors?: string[];
 };
@@ -546,13 +639,13 @@ export type IndexStateResponse = {
 // because the uuid list is as long as the grid's result set; the
 // backend dedupes and caps it.
 export async function fetchIndexState(
-  markdownUuids: string[],
+  documentUuids: string[],
   signal?: AbortSignal,
 ): Promise<IndexStateResponse> {
   const r = await fetch(`${UNIFIED_GRID_AND_SEARCH_INDEX}/index_state`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ markdown_uuids: markdownUuids }),
+    body: JSON.stringify({ document_uuids: documentUuids }),
     signal,
   });
   if (!r.ok) {
@@ -578,6 +671,9 @@ export type Health = {
   // to. Used to tell a coding agent where to read it (see handoff.ts) —
   // the token itself never enters the UI.
   token_file: string;
+  // This library's id, which a copied `datalib:` link carries
+  // (`outsideLink.ts`).
+  library_id: string | null;
   // A person's terminal cannot reach this library's sign-ins, so the
   // wizard offers no command to run.
   protected_library: boolean;
@@ -831,7 +927,7 @@ export async function fetchGroups<Row = SearchRow>(
 export type ChatPage = { limit: number; at?: string; before?: number; after?: number };
 
 export function fetchChat(
-  markdownUuid: string,
+  documentUuid: string,
   page?: ChatPage,
   signal?: AbortSignal,
 ): Promise<ChatResponse> {
@@ -844,15 +940,15 @@ export function fetchChat(
     if (page.after !== undefined) q.set("after", String(page.after));
   }
   return getJson<ChatResponse>(
-    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(markdownUuid)}?${q}`,
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(documentUuid)}?${q}`,
     signal,
   );
 }
 
 /// A document's markdown whole, as one string.
-export async function fetchChatBody(markdownUuid: string, signal?: AbortSignal): Promise<string> {
+export async function fetchChatBody(documentUuid: string, signal?: AbortSignal): Promise<string> {
   const doc = await getJson<{ body?: string }>(
-    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(markdownUuid)}`,
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(documentUuid)}`,
     signal,
   );
   return doc.body ?? "";
@@ -861,7 +957,7 @@ export async function fetchChatBody(markdownUuid: string, signal?: AbortSignal):
 // --- Config / setup API ----------------------------------------------------
 
 // One thing wrong with the config, and how much of it that costs.
-// Mirrors `datalib_dag::diagnostics` — see that module for why there
+// Mirrors `datalib_config::diagnostics` — see that module for why there
 // are four severities and not two. In short:
 export type Severity = "fatal" | "rejected" | "blocked" | "warning";
 
@@ -939,6 +1035,11 @@ export type PassRow = {
 };
 
 export type Upgrade = {
+  // The upgrade is not over: the prepare pass runs, or a step it marked
+  // `needs_rerun` has not run again (or been turned off), or the request
+  // re-running them is still open. What the app shows may be incomplete
+  // meanwhile; the upgrade pill says so.
+  upgrading: boolean;
   // The prepare pass is running: a step it has not reached, and what
   // reads one, waits for it.
   migrating: boolean;
@@ -950,6 +1051,9 @@ export type Upgrade = {
   // The steps whose `--prepare` run reported `needs_rerun`: the roots of
   // the re-render the app offers. Empty while migrating.
   rerender: string[];
+  // The request the server opened to re-run them, while it is open. It
+  // reaches the index below them, and every other sync waits for it.
+  request: string | null;
 };
 
 /// Mirrors `supervisor::FreeSpace` (dag/README.md §"Resets and purges").

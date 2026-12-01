@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   browseQuery,
   entityCardSource,
+  entityCell,
   entityCopyText,
   entityLogSource,
   entityLook,
@@ -47,20 +48,87 @@ describe("entityLook", () => {
     expect(after.ariaLabel).toBe("Work Slack, Slack source, Succeeded");
   });
 
-  it("marks a status worth noticing, and only that", () => {
-    expect(
-      entityLook(INGEST, "", view("Work Slack · Ingest", "step:ingest", "failed"), null).classes,
-    ).toContain("entity-failed");
-    expect(
-      entityLook(INGEST, "", view("Work Slack · Ingest", "step:ingest", "succeeded"), null).classes,
-    ).not.toContain("entity-succeeded");
+  /** Every source and step chip carries its status as the Status column
+   *  draws it, in the colour every other screen gives that state: a
+   *  chip's waiting was blue and its blocked red, against yellow and
+   *  amber everywhere else. */
+  it("marks every status in the tone the other screens give it", () => {
+    const look = (key: string) =>
+      entityLook(INGEST, "", view("Work Slack · Ingest", "step:ingest", key), null);
+    expect(look("failed").classes).toContain("entity-failed");
+    expect(look("failed").status).toEqual({ key: "failed", label: "Failed", tone: "error" });
+    expect(look("succeeded").classes).toContain("entity-succeeded");
+    expect(look("succeeded").status?.tone).toBe("ok");
+    expect(look("waiting").status?.tone).toBe("wait");
+    expect(look("queued").status?.tone).toBe("wait");
+    expect(look("blocked").status?.tone).toBe("warn");
+    expect(look("interrupted").status?.tone).toBe("warn");
+    expect(look("running").status?.tone).toBe("run");
     // Beside a status of its own, the chip leaves the status to it.
-    expect(
-      entityLook(INGEST, "", view("Work Slack · Ingest", "step:ingest", "failed"), null, {
+    const quiet = entityLook(
+      INGEST,
+      "",
+      view("Work Slack · Ingest", "step:ingest", "failed"),
+      null,
+      {
         quiet: true,
-      }).classes,
-    ).not.toContain("entity-failed");
+      },
+    );
+    expect(quiet.classes).not.toContain("entity-failed");
+    expect(quiet.status).toBeUndefined();
     expect(entityLook(INGEST, "", undefined, null).text).toBe("slack/ingest");
+  });
+
+  /** The Sources card's red and amber numbers follow the source onto its
+   *  chip, so the Library tree and a document say what the table does. */
+  it("carries the error and warning counts, and says them", () => {
+    const v: EntityView = {
+      ...view("Work Slack", "slack", "succeeded"),
+      row: {
+        problems: [
+          { kind: "error", text: "1", title: "1 error in the problems list" },
+          { kind: "warning", text: "6", title: "6 warnings in the problems list" },
+          { kind: "metric", text: "2", title: "2 passes failed" },
+        ],
+      } as EntityView["row"],
+    };
+    const look = entityLook(SLACK, "", v, null);
+    expect(look.counts).toEqual([
+      { kind: "error", text: "1" },
+      { kind: "warning", text: "6" },
+    ]);
+    expect(look.ariaLabel).toBe("Work Slack, Slack source, Succeeded, 1 error, 6 warnings");
+    expect(look.title.split("\n")).toContain("Problems: 1 error, 6 warnings");
+    expect(entityLook(SLACK, "", v, null, { quiet: true }).counts).toBeUndefined();
+  });
+
+  it("draws the mark after the name, then the counts, and hides both from a reader", () => {
+    const running = entityCell(
+      INGEST,
+      "",
+      view("Work Slack · Ingest", "step:ingest", "running"),
+      null,
+    );
+    const mark = running.querySelector(".chip-status")!;
+    expect(mark.classList).toContain("tone-run");
+    expect(mark.querySelector(".chip-spinner")).not.toBeNull();
+    expect(mark.getAttribute("aria-hidden")).toBe("true");
+    expect(running.querySelector(".chip-text")?.nextElementSibling).toBe(mark);
+
+    const failed = entityCell(
+      SLACK,
+      "",
+      {
+        ...view("Work Slack", "slack", "failed"),
+        row: { problems: [{ kind: "error", text: "3", title: "" }] } as EntityView["row"],
+      },
+      null,
+    );
+    expect(failed.querySelector(".chip-status.tone-error svg")).not.toBeNull();
+    const pill = failed.querySelector(".chip-count-error")!;
+    expect(pill.textContent).toBe("3");
+    expect(pill.previousElementSibling).toBe(failed.querySelector(".chip-status"));
+    expect(failed.textContent).toBe("Work Slack3");
   });
 
   /** A step under its group in the Sources table or its group's

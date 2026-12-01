@@ -7,7 +7,7 @@
 //! `grid_rows`.
 //!
 //! `config.toml` is the only config this side reads, in the shape the
-//! loader in `datalib_dag::config` accepts today; a root written in an
+//! loader in `datalib_config` accepts today; a root written in an
 //! earlier shape is rewritten out of band by `datalib-migrate-config`.
 
 use crate::starter::STARTER_CONFIG;
@@ -23,11 +23,11 @@ use axum::{
 use datalib_core::repo::DynAppRepo;
 use datalib_supervisor_store::store::RequestRow;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod allowed_hosts;
 pub mod applet_memory;
 pub mod applets;
 pub mod auth;
@@ -41,6 +41,7 @@ mod embed;
 pub mod frontend;
 pub mod history;
 pub mod library_bin;
+pub mod library_id;
 pub mod lock;
 pub mod logging;
 pub mod loop_guard;
@@ -62,6 +63,7 @@ pub mod ui_state;
 pub mod usage;
 pub mod watch;
 
+pub use allowed_hosts::AllowedHosts;
 pub use auth::ApiToken;
 pub use boot::build_state;
 pub use embed::FrameAncestors;
@@ -99,6 +101,9 @@ pub struct AppState {
     /// Who may frame the app page (`$DATALIB_FRAME_ANCESTORS`); nobody,
     /// unless Imbue Studio's launcher names its frames.
     pub frame_ancestors: FrameAncestors,
+    /// The `Host` names the server answers to besides the loopback ones
+    /// (`$DATALIB_ALLOWED_HOSTS`); see [`crate::allowed_hosts`].
+    pub allowed_hosts: AllowedHosts,
     /// Bytes on disk, over time. A background task folds what it finds in
     /// here so `GET /api/pipeline/storage` reads a snapshot rather than
     /// walking the disk per open tab. See [`crate::usage`].
@@ -145,7 +150,7 @@ impl AppState {
     /// the app bootstrap from an empty directory with no external
     /// `~/.config` file.
     pub fn config_path(&self) -> PathBuf {
-        datalib_dag::config::root_config_path(&self.root)
+        datalib_config::root_config_path(&self.root)
     }
 }
 
@@ -163,6 +168,9 @@ pub struct Health {
     /// can tell a coding agent where to read it (see `handoff.ts`);
     /// reaching this response already required holding the token.
     pub token_file: String,
+    /// The library's id (`library_id`), which a copied `datalib:` link
+    /// carries. `None` only for a state no boot built.
+    pub library_id: Option<String>,
     /// A latchkey run from a person's terminal signs in to `~/.latchkey`,
     /// not this library, so the wizard offers no command to run.
     pub protected_library: bool,
@@ -204,6 +212,7 @@ pub fn router(state: AppState) -> Router {
 fn routes(state: AppState) -> Router {
     // Cloned out before `state` is moved into `with_state` below.
     let gate = state.api_token.clone();
+    let allowed_hosts = state.allowed_hosts.clone();
     let echoes = state.echoes.clone();
     Router::new()
         .route("/api/health", get(health))
@@ -286,7 +295,7 @@ fn routes(state: AppState) -> Router {
         .route("/api/frontend", get(get_frontend))
         // Remote media a document was let load (remote_media.rs): the
         // bytes, fetched once into the CAS, and the allow-list.
-        .route("/api/remote_media", get(remote_media::get_media))
+        .route(remote_media::ROUTE, get(remote_media::get_media))
         .route(
             "/api/remote_media/allow",
             get(remote_media::list_allows).post(remote_media::post_allow),
@@ -297,6 +306,8 @@ fn routes(state: AppState) -> Router {
         )
         .route("/api/remote_media/fetched", get(remote_media::list_media))
         .route("/api/remote_media/check", post(remote_media::check))
+        // Which keys a document names hold bytes (data.rs).
+        .route("/api/data/held", post(data::post_held))
         // Component code, addressed by content. Flat across every
         // namespace, so byte-identical components resolve to one URL
         // and the browser evaluates them once. See frontend.rs.
@@ -337,7 +348,11 @@ fn routes(state: AppState) -> Router {
             gate,
             auth::require_token,
         ))
-        // Outside the token gate, so a refused request is logged too.
+        .layer(axum::middleware::from_fn_with_state(
+            allowed_hosts,
+            allowed_hosts::only_allowed_hosts,
+        ))
+        // Outside both gates, so a refused request is logged too.
         .layer(axum::middleware::from_fn_with_state(
             echoes,
             request_log::record,
@@ -369,6 +384,7 @@ async fn health(State(s): State<AppState>) -> Json<Health> {
         root: s.root.display().to_string(),
         root_exists: s.root.exists(),
         token_file: s.api_token.token_file().display().to_string(),
+        library_id: crate::library_id::read(&s.root).ok().flatten(),
         protected_library: protected_library(),
     })
 }
@@ -561,17 +577,6 @@ pub struct LibEntry {
     pub meta: frontend::Meta,
 }
 
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    let digest = h.finalize();
-    let mut hash = String::with_capacity(64);
-    for b in digest.iter() {
-        hash.push_str(&format!("{b:02x}"));
-    }
-    hash
-}
-
 /// `GET /api/lib/{name}` — the source behind `comp.user.{name}`.
 ///
 /// A convenience for an agent about to edit a component: the store
@@ -593,7 +598,7 @@ async fn get_lib(
     let store = frontend::FrontendStore::scan(&s.root);
     let ns = store
         .view()
-        .get(frontend::USER_NAMESPACE)
+        .get(datalib_config::RESERVED_APPLET_ID)
         .ok_or(StatusCode::NOT_FOUND)?;
     let hash = match ns.entries.get(&name) {
         Some(frontend::Meta::Component { component_hash, .. }) => component_hash.clone(),
@@ -620,13 +625,13 @@ async fn put_lib(
     if !frontend::valid_name(&name) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let dir = frontend::frontend_dir(&s.root).join(frontend::USER_NAMESPACE);
+    let dir = frontend::frontend_dir(&s.root).join(datalib_config::RESERVED_APPLET_ID);
     if let Err(e) = std::fs::create_dir_all(&dir) {
         tracing::error!("put_lib: mkdir {}: {e}", dir.display());
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
 
-    let hash = sha256_hex(req.source.as_bytes());
+    let hash = frontend::component_hash(req.source.as_bytes());
     let js = dir.join(format!("{hash}.js"));
     // Content-addressed: identical source is already the right file.
     if !js.exists() {
@@ -715,7 +720,7 @@ async fn rename_lib(
     if name == new_name {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let dir = frontend::frontend_dir(&s.root).join(frontend::USER_NAMESPACE);
+    let dir = frontend::frontend_dir(&s.root).join(datalib_config::RESERVED_APPLET_ID);
     let meta = match read_user_meta(&dir, &name) {
         Some(m @ frontend::Meta::Component { .. }) => m,
         _ => return Err(StatusCode::NOT_FOUND),
@@ -807,15 +812,17 @@ pub struct SourceInfo {
 
 // --- Config / setup --------------------------------------------------------
 
-fn load_dag_config(path: &std::path::Path) -> anyhow::Result<datalib_dag::config::ConfigCheck> {
-    let (checked, _root) = datalib_dag::config::load_graded(path)?;
+fn load_dag_config(
+    path: &std::path::Path,
+) -> anyhow::Result<datalib_dag::config_check::ConfigCheck> {
+    let (checked, _root) = datalib_dag::config_check::load_graded(path)?;
     Ok(checked)
 }
 
 /// The source step ids of a checked config: the steps with no declared
 /// `inputs`, which is exactly what a sync can name. Their real input is
 /// outside the DAG — a remote service, a user-staged tree.
-fn source_ids(checked: &datalib_dag::config::ConfigCheck) -> Vec<String> {
+fn source_ids(checked: &datalib_dag::config_check::ConfigCheck) -> Vec<String> {
     checked
         .graph
         .ids_without_inputs()
@@ -859,7 +866,7 @@ pub struct ConfigResponse {
     /// why, and where. Empty for a clean config. This is what the UI
     /// renders — inline in the editor by `span`, and per-row in the
     /// pipeline table by the entry's `id`.
-    pub diagnostics: Vec<datalib_dag::Diagnostic>,
+    pub diagnostics: Vec<datalib_config::Diagnostic>,
     /// Whether the app can serve its own views at all. False in three
     /// cases: the file is not a config, or it declares no usable
     /// `unified_grid_and_search_index` applet — one screen for both, because they have
@@ -884,7 +891,7 @@ pub struct ConfigResponse {
     pub latchkey_cli: String,
     /// The launch's upgrade: the steps the loop runs `--prepare` for, and
     /// the ones whose `--prepare` reported `needs_rerun`, which the loop
-    /// runs and the page waits on.
+    /// runs before the upgrade is over.
     pub upgrade: UpgradeView,
     /// The newest "Free up disk space" since this server started, while
     /// it runs and after: how each step it runs with `--compact` or
@@ -957,7 +964,7 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
             !c.is_fatal(),
             c.diagnostics
                 .iter()
-                .find(|d| d.severity == datalib_dag::Severity::Fatal)
+                .find(|d| d.severity == datalib_config::Severity::Fatal)
                 .map(|d| d.describe()),
             configured_source_count(&source_ids(c)),
             c.diagnostics.clone(),
@@ -1035,7 +1042,7 @@ pub struct ConfigCheckResponse {
     pub error: Option<String>,
     /// Every problem, so an editor can show them all at once instead of
     /// one save per typo.
-    pub diagnostics: Vec<datalib_dag::Diagnostic>,
+    pub diagnostics: Vec<datalib_config::Diagnostic>,
     pub source_count: usize,
 }
 
@@ -1053,7 +1060,7 @@ async fn check_config(
 /// and the text is written.
 async fn full_verdict(root: &std::path::Path, text: &str) -> ConfigCheckResponse {
     let mut verdict = config_verdict(text);
-    let checked = datalib_dag::config::check_text(text);
+    let checked = datalib_dag::config_check::check_text(text);
     let binary_dir = crate::binaries::resolve_binary_dir();
     let asked = datalib_dag::check::check_params(&checked, root, binary_dir.as_deref()).await;
     if let Some(refusal) = asked.iter().find(|d| d.severity.drops_the_entry()) {
@@ -1067,7 +1074,7 @@ async fn full_verdict(root: &std::path::Path, text: &str) -> ConfigCheckResponse
 }
 
 fn config_verdict(text: &str) -> ConfigCheckResponse {
-    let checked = datalib_dag::config::check_text(text);
+    let checked = datalib_dag::config_check::check_text(text);
     ConfigCheckResponse {
         ok: checked.nothing_dropped(),
         error: checked.diagnostics.first().map(|d| d.describe()),
@@ -1444,8 +1451,14 @@ pub async fn dag_snapshot(
         &datalib_runs::latest_metric(root, datalib_problems::METRIC).await?,
         &datalib_runs::latest_metric(root, datalib_metrics::FAILED_PROCESSES).await?,
     );
-    // Read-only, from the index and the mutes store (problem_mutes/README.md).
-    let problem_rows = datalib_problem_mutes::counts(root)
+    // Read-only, from every step's stores and the mutes store; a running
+    // step's own stores are not opened (problem_mutes/README.md).
+    let writing = manage::writing(
+        &state.steps,
+        run.as_ref().map(|r| r.run_id.as_str()),
+        &problems,
+    );
+    let problem_rows = datalib_problem_mutes::counts(root, &writing)
         .await
         .unwrap_or_else(|e| {
             tracing::warn!("could not count the problems in the index, so none are drawn: {e:#}");
@@ -1508,8 +1521,6 @@ async fn live_progress(
 /// Graph::build chain), so the visualization can never drift from
 /// execution. Steps come back in topological order.
 async fn get_dag(State(s): State<AppState>) -> Result<Json<DagResponse>, Refusal> {
-    use datalib_dag::config;
-
     let DagSnapshot {
         run,
         states,
@@ -1524,13 +1535,13 @@ async fn get_dag(State(s): State<AppState>) -> Result<Json<DagResponse>, Refusal
     } = dag_snapshot(&s.root, &s.sync).await.map_err(unread)?;
 
     let build = || -> anyhow::Result<Vec<DagStepInfo>> {
-        let (cfg, _root) = config::load(&s.config_path())?;
+        let (cfg, _root) = datalib_config::load(&s.config_path())?;
         let commands: std::collections::HashMap<String, String> = cfg
             .steps
             .iter()
             .map(|e| (e.id.clone(), e.command.clone()))
             .collect();
-        let specs = config::to_specs(&cfg)?;
+        let specs = datalib_dag::config_check::to_specs(&cfg)?;
         let graph = datalib_dag::Graph::build(specs)?;
         Ok(graph
             .topo
@@ -2482,7 +2493,7 @@ mod tests {
     }
 
     fn source_ids_of(text: &str) -> Vec<String> {
-        let checked = datalib_dag::config::check_text(text);
+        let checked = datalib_dag::config_check::check_text(text);
         assert!(
             checked.is_clean(),
             "expected a clean config, got {:?}",
@@ -2497,7 +2508,7 @@ mod tests {
     #[test]
     fn scaffold_is_valid_toml() {
         let text = STARTER_CONFIG;
-        let checked = datalib_dag::config::check_text(text);
+        let checked = datalib_dag::config_check::check_text(text);
         assert!(
             checked.is_clean(),
             "scaffold rejected: {}\n---\n{text}",
@@ -2562,7 +2573,7 @@ mod tests {
             assert!(!v.ok, "{legacy:?} should be rejected");
             assert_eq!(
                 v.diagnostics[0].severity,
-                datalib_dag::Severity::Fatal,
+                datalib_config::Severity::Fatal,
                 "YAML is not a config at all, not a config with a bad entry"
             );
         }
@@ -2580,7 +2591,7 @@ mod tests {
             STARTER_CONFIG
         );
         // The loader keeps everything but the bad step…
-        let checked = datalib_dag::config::check_text(&text);
+        let checked = datalib_dag::config_check::check_text(&text);
         assert!(!checked.is_fatal());
         assert_eq!(checked.dropped(), 1);
         assert!(checked

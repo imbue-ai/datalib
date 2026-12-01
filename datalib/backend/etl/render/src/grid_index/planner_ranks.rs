@@ -57,8 +57,8 @@ const RANKS: &[(&str, Rank)] = &[
     ("grid_rows_by_subject", Rank::Few),
     ("grid_rows_by_notion_page", Rank::Few),
     ("grid_rows_by_h3", Rank::Few),
-    ("grid_rows_by_markdown", Rank::Few),
-    ("grid_rows_by_markdown_source", Rank::Few),
+    ("grid_rows_by_document", Rank::Few),
+    ("grid_rows_by_document_source", Rank::Few),
     ("grid_rows_by_upstream_id", Rank::One),
 ];
 
@@ -208,7 +208,7 @@ mod tests {
             .await
             .unwrap();
         assert_ne!(plan().await, by_channel);
-        crate::grid_index::create_search_indexes(&mut conn)
+        crate::grid_index::create_search_indexes(&mut conn, &|_: &str| {})
             .await
             .unwrap();
         assert_eq!(plan().await, by_channel);

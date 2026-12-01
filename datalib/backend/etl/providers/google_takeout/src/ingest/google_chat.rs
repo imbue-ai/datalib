@@ -222,7 +222,7 @@ pub async fn ingest(
         ChatAttachmentRow {
             id: ChatAttachmentRow::pk_recipe(owning, ref_id),
             message_id: owning.to_string(),
-            export_name: ref_id.to_string(),
+            attachment: ref_id.to_string(),
             blake3: blake3.map(str::to_string),
         }
     })
@@ -316,36 +316,29 @@ fn attached_export_names(msg: &Value) -> impl Iterator<Item = &str> {
         .filter(move |name| seen.insert(*name))
 }
 
-/// Google truncates long on-disk names while keeping the full name in the
-/// JSON, so the name is resolved by prefix rather than joined (issue #64).
 fn attach(acc: &mut CasEdgeAccumulator, group_dir: &Path, owning: &str, export_name: &str) {
-    let resolved = match attachment_path::resolve(group_dir, export_name) {
-        attachment_path::Resolved::Exact(p) | attachment_path::Resolved::Truncated(p) => p,
+    let shown = super::shape::shape_name(export_name);
+    let attachment = ChatAttachmentRow::attachment(owning, export_name);
+    let resolved = match attachment_path::resolve(group_dir, export_name, "json") {
+        attachment_path::Resolved::Found(p) => p,
         attachment_path::Resolved::Missing => {
-            acc.add_skipped(
-                owning,
-                export_name,
-                Reason::NotFound,
-                format!(
-                    "{} is not in the export",
-                    super::shape::shape_name(export_name)
-                ),
-            );
+            let detail = format!("{shown} is not in the export");
+            acc.add_skipped(owning, &attachment, Reason::NotFound, detail);
+            return;
+        }
+        attachment_path::Resolved::Ambiguous(n) => {
+            let detail = format!("{shown} could be any of {n} files in the export");
+            acc.add_skipped(owning, &attachment, Reason::NotFound, detail);
             return;
         }
     };
     match std::fs::read(&resolved) {
         Ok(bytes) => {
-            // Truncation keeps the extension, so the resolved name says
-            // what the bytes are.
+            // The file on disk has the extension, where the name may not.
             let ct = guess_content_type(&resolved);
-            acc.add_fetched(owning, export_name, bytes, ct);
+            acc.add_fetched(owning, &attachment, bytes, ct);
         }
-        Err(e) => acc.add_failed(
-            owning,
-            export_name,
-            format!("read {}: {e}", super::shape::shape_name(export_name)),
-        ),
+        Err(e) => acc.add_failed(owning, &attachment, format!("read {shown}: {e}")),
     }
 }
 
@@ -359,7 +352,7 @@ async fn retry_unfetched_attachments(
 ) -> Result<()> {
     let unfetched: Vec<(String, String, String)> = sql!(
         "google_takeout.list_chat_attachments_unfetched",
-        "SELECT a.message_id, a.export_name, m.group_id \
+        "SELECT a.message_id, a.attachment, m.group_id \
          FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id \
          WHERE a.blake3 IS NULL"
     )
@@ -376,12 +369,15 @@ async fn retry_unfetched_attachments(
         .filter(|f| file_changes_scan::is_under(&f.rel, "Google Chat/Groups"))
         .filter_map(|f| Some((parent_dir_name(f)?, f.path.parent()?)))
         .collect();
-    for (message_id, export_name, group) in unfetched {
+    for (message_id, attachment, group) in unfetched {
         if reread_groups.contains(&group) {
             continue;
         }
+        let Some(export_name) = attachment.strip_prefix(&format!("{message_id}/")) else {
+            continue;
+        };
         if let Some(dir) = group_dirs.get(&group) {
-            attach(acc, dir, &message_id, &export_name);
+            attach(acc, dir, &message_id, export_name);
         }
     }
     Ok(())

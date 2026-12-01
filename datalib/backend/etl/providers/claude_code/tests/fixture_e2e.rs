@@ -10,7 +10,7 @@ use datalib_etl::progress::{Progress, ProgressSink};
 use datalib_etl_claude_code::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_claude_code_render::render::render;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::PageSize;
 use datalib_etl_render::section::join;
@@ -20,6 +20,21 @@ const STANZA: &str = "claude-code";
 const SESSION_1: &str = "91ad7d3f-2915-5956-995d-cba3754abadc";
 const SESSION_2: &str = "16e654a6-fc21-5e23-a5a4-def9b696c409";
 const AGENT_1: &str = "ae0c430478585517d";
+
+/// The hashes of the files `md` links by their `record_blobs` key, each
+/// looked up in the edges the download wrote.
+fn linked_blobs(
+    md: &str,
+    blob_of: &std::collections::HashMap<String, String>,
+) -> std::collections::BTreeSet<String> {
+    md.split("](")
+        .skip(1)
+        .filter_map(|rest| rest.split(')').next())
+        .filter_map(datalib_blob_store::parse_ref_address)
+        .filter(|key| key.edge == "record_blobs")
+        .filter_map(|key| blob_of.get(&key.r).cloned())
+        .collect()
+}
 
 fn fixture_dir() -> PathBuf {
     if let Ok(d) = std::env::var("CLAUDE_CODE_FIXTURE_DIR") {
@@ -59,7 +74,53 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!((s.transcripts, s.subagents), (3, 1));
     assert_eq!(s.malformed_lines, 1, "the non-JSON line is stepped over");
     assert_eq!((s.not_transcripts, s.unreadable), (0, 0));
+    // The pasted screenshot is one image; the one Read returned is held
+    // twice, in the tool result and in `toolUseResult`, as one blob.
+    assert_eq!(s.images, 3, "every inline image moves to the blob store");
     let pool = db.pool();
+    let png = datalib_etl::blob_cas::blake3_hex(b"\x89PNG\r\n\x1a\n");
+    let gif = datalib_etl::blob_cas::blake3_hex(b"GIF89a");
+    let blob_of: std::collections::HashMap<String, String> =
+        test_sql!("SELECT ref_id, blake3 FROM record_blobs")
+            .query_as()
+            .fetch_all(pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
+    let mut edges: Vec<(String, String)> = test_sql!(
+        "SELECT substr(ref_id, instr(ref_id, '/') + 1), blake3 FROM record_blobs ORDER BY ref_id"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    edges.sort();
+    let mut want = vec![
+        ("image0".to_string(), png.clone()),
+        ("image0".to_string(), gif.clone()),
+        ("image1".to_string(), gif.clone()),
+    ];
+    want.sort();
+    assert_eq!(edges, want);
+    for hash in [&png, &gif] {
+        assert!(
+            db.cas().get(hash).await.unwrap().is_some(),
+            "{hash} is stored"
+        );
+    }
+    assert_eq!(
+        count(
+            pool,
+            test_sql!(
+                "SELECT COUNT(*) FROM records WHERE instr(json(payload), 'iVBORw0KGgo') > 0 \
+                 OR instr(json(payload), 'R0lGODlh') > 0"
+            )
+        )
+        .await,
+        0,
+        "no record keeps the base64"
+    );
     assert_eq!(
         count(pool, test_sql!("SELECT COUNT(*) FROM transcripts")).await,
         3
@@ -143,7 +204,7 @@ async fn the_tng_fixture_ingests_and_renders() {
         .unwrap();
     db.close().await;
 
-    let mut docs: Vec<RenderedMarkdown> = Vec::new();
+    let mut docs: Vec<RenderedDocument> = Vec::new();
     let outcome = render(
         &raw_path,
         STANZA,
@@ -161,7 +222,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!(outcome.rendered, 3);
     assert_eq!(docs.len(), 3);
 
-    let title_of = |d: &RenderedMarkdown| {
+    let title_of = |d: &RenderedDocument| {
         d.rows
             .iter()
             .find_map(|r| r.conversation_name.clone())
@@ -218,7 +279,14 @@ async fn the_tng_fixture_ingests_and_renders() {
     let s2 = by_title("cold Earl Grey");
     let md = join(&s2.sections);
     assert!(md.contains("Tool result: Bash (error)"));
-    assert!(md.contains("1 image(s) not shown"));
+    assert_eq!(
+        linked_blobs(&md, &blob_of),
+        [png.clone(), gif.clone()].into(),
+        "the pasted screenshot and the one Read returned are linked by their keys: {md}"
+    );
+    assert!(!md.contains("/blob/"), "{md}");
+    assert!(md.contains("Tool result: Read"));
+    assert!(!md.contains("not shown"));
     assert!(md.contains("claude-sonnet-5"));
 }
 

@@ -192,8 +192,7 @@ const PHOTOS: Sql = test_sql!(
      JOIN google_photos_bookkeeping b ON b.id = p.id WHERE p.blake3 IS NOT NULL ORDER BY p.id"
 );
 const PROBLEMS: Sql = test_sql!("SELECT scope_key FROM problems ORDER BY scope_key");
-const TOKEN: Sql =
-    test_sql!("SELECT last_seen_at_utc FROM sync_scope_state WHERE scope LIKE '%:sync_token'");
+const TOKEN: Sql = test_sql!("SELECT token FROM sync_scope_state WHERE scope LIKE '%:sync_token'");
 
 fn dirs(d: &tempfile::TempDir, n: usize) -> (Vec<PathBuf>, PathBuf) {
     let tapes: Vec<PathBuf> = (0..n).map(|i| d.path().join(format!("run{i}"))).collect();

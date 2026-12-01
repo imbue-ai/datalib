@@ -19,7 +19,8 @@ use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
 
 use super::db::RawDb;
-use super::schema_raw::MapsPhotoRow;
+use super::schema_raw::{MapsPhotoFileRow, MapsPhotoRow};
+use datalib_etl::bulk::BulkUpsertable as _;
 use datalib_etl::doltlite_raw::WirePayload;
 
 pub(crate) const DIR_REL: &str = "Maps/Photos and videos";
@@ -122,12 +123,18 @@ pub async fn ingest(
         })
         .collect();
     let stored = db.cas().put_many(cas).await?;
-    for row in &mut complete {
-        row.blake3 = stored.get(row.id_and_payload.id.as_str()).cloned();
-    }
+    // Each complete photo's media, under the key the CAS gave its bytes.
+    let files: Vec<MapsPhotoFileRow> = complete
+        .iter()
+        .map(|row| {
+            let id = row.id_and_payload.id.as_str();
+            MapsPhotoFileRow::new(id, stored.get(id).map(String::as_str))
+        })
+        .collect();
     let now = IsoOffsetTimestamp::now_local();
     let mut tx = db.pool().begin().await.context("begin maps_photos tx")?;
     bulk_upsert_in_tx(&mut tx, &complete, &now).await?;
+    bulk_upsert_in_tx(&mut tx, &files, &now).await?;
     // Without the bookkeeping a complete row gets: the attempt below is
     // its stamp, and it keeps when the problem was first seen.
     let rows: Vec<MapsPhotoRow> = without_media.iter().map(|(r, _)| r.clone()).collect();
@@ -163,9 +170,9 @@ pub async fn ingest(
             .filter_map(stem)
             .map(str::to_string)
             .collect();
-        prune::prune_scope(db.pool(), TABLE, &[], &present)
-            .await?
-            .len()
+        let gone = prune::prune_scope(db.pool(), TABLE, &[], &present).await?;
+        prune::delete_owned(db.pool(), MapsPhotoFileRow::TABLE, "photo_id", &gone).await?;
+        gone.len()
     } else {
         0
     };
@@ -233,8 +240,6 @@ fn ingest_one(json_path: &Path, bytes: &[u8]) -> Result<Option<Photo>> {
                 payload: payload_str,
             },
             when_ts,
-            // The CAS's key for the media, once `ingest` has stored it.
-            blake3: None,
         },
         cas,
         media_problem,

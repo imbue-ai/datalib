@@ -4,6 +4,8 @@
 mod datalib_contacts;
 mod gate;
 #[cfg(test)]
+mod gate_tests;
+#[cfg(test)]
 mod hangup_tests;
 mod photos;
 mod slack;
@@ -28,6 +30,10 @@ const EXAMPLES: &[Example] = &[
     Example {
         what: "the same search's next page, by the words of the documents",
         command: "datalib-applet search ~/datalib 'warp core semantic:off' --offset 20",
+    },
+    Example {
+        what: "print the Library tree with every level opened, and how many items each place holds",
+        command: "datalib-applet tree ~/datalib --counted",
     },
 ];
 
@@ -91,6 +97,20 @@ enum Which {
     /// Search a data root the way the app's search box does, with no
     /// server, and print the answer `/search` would give, as JSON.
     Search(SearchArgs),
+    /// Print the Library tree of a data root with every level opened, as
+    /// the app's tree opens each, and under each place what it holds.
+    /// Opens *Home* as the app does, so stop the app first.
+    Tree(TreeArgs),
+}
+
+#[derive(clap::Args)]
+struct TreeArgs {
+    /// The data root: the directory holding `config.toml`.
+    data_root: PathBuf,
+    /// Under each place, how many items of each kind, rather than each
+    /// item by name.
+    #[arg(long)]
+    counted: bool,
 }
 
 /// `/search`'s parameters as flags, read the same way.
@@ -142,7 +162,7 @@ fn main() {
     // unwraps a step's, so each line is stored at its own level. No
     // OTLP: its exporter needs a runtime this process builds later.
     // A search run by hand says on stderr only what went wrong.
-    let quiet = matches!(cli.applet, Which::Search(_)).then(|| "warn".to_string());
+    let quiet = matches!(cli.applet, Which::Search(_) | Which::Tree(_)).then(|| "warn".to_string());
     let obs = datalib_obs::ObsArgs {
         log_level: std::env::var("RUST_LOG").ok().or(quiet),
         ..Default::default()
@@ -214,7 +234,22 @@ fn run(cli: Cli) -> Result<()> {
             photos::serve(port)
         }
         Which::Search(args) => search(args),
+        Which::Tree(args) => tree(args),
     }
+}
+
+fn tree(args: TreeArgs) -> Result<()> {
+    use std::io::Write;
+    let contents = if args.counted {
+        unified_grid_and_search_index::TreeContents::Counted
+    } else {
+        unified_grid_and_search_index::TreeContents::Named
+    };
+    let text = unified_grid_and_search_index::tree_once(args.data_root, contents)?;
+    std::io::stdout()
+        .lock()
+        .write_all(text.as_bytes())
+        .context("write the tree")
 }
 
 /// Prints the answer on stdout, and exits 1 with each reason on stderr
@@ -274,7 +309,7 @@ mod cli_tests {
         let mut commands: Vec<String> = super::Cli::command()
             .get_subcommands()
             .map(|c| c.get_name().to_string())
-            .filter(|name| name != "search" && name != "help")
+            .filter(|name| !["search", "tree", "help"].contains(&name.as_str()))
             .collect();
         let mut listed: Vec<String> = datalib_agent_docs::APPLETS
             .iter()

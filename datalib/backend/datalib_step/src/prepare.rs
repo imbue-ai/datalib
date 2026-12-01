@@ -10,7 +10,8 @@
 //! compare shapes with. What each function writes is its own business:
 //! the runner reads only the exit status and the outcome line.
 
-use std::path::Path;
+use std::fs::FileType;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::raw_layout::entities_db;
@@ -26,6 +27,7 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
         return prepare_raw_store(env, &tree, emitter).await;
     }
     remove_cache_tags(env, data_root, &tree)?;
+    delete_leftovers(env, data_root, &tree);
     if env.function == Function::EmbeddingMap {
         return prepare_embedding_map(env, data_root, emitter);
     }
@@ -82,6 +84,187 @@ fn remove_cache_tags(env: &StepEnv, data_root: &Path, tree: &Path) -> Result<()>
             .with_context(|| format!("remove the cache tag in {}", dir.display()))?;
     }
     Ok(())
+}
+
+/// What earlier builds wrote into a step's tree and nothing reads now,
+/// each named by its place in one of their layouts; anything else stays.
+#[derive(Debug, Default)]
+struct Leftovers {
+    files: Vec<PathBuf>,
+    /// Deleted with everything in them.
+    folders: Vec<PathBuf>,
+    /// Deleted when nothing is left in them, in this order.
+    emptied: Vec<PathBuf>,
+}
+
+/// The grid index's files before it was plain SQLite in `db.sqlite`: the
+/// doltlite store it was, with its locks, and the search terms file it
+/// now holds. Relative to the index step's tree.
+const RETIRED_GRID_FILES: &[&str] = &[
+    "db.doltlite_db",
+    "db.doltlite_db.lock",
+    ".db.doltlite_db-lock",
+    "search_terms.sqlite",
+    "search_terms.sqlite-wal",
+    "search_terms.sqlite-shm",
+];
+/// The search index's own file, before its tables moved into the grid
+/// index's; relative to the index's `search_index/`.
+const RETIRED_SEARCH_FILES: &[&str] = &["index.sqlite", "index.sqlite-wal", "index.sqlite-shm"];
+/// The retired `qmd_aggregator` step's tree, under the index's group.
+const RETIRED_QMD_DIR: &str = "qmd_aggregator";
+
+/// Deletes the [`Leftovers`] of this step's function. A library already
+/// clean costs a listing of the tree. Says how many entries went and how
+/// many bytes they held.
+fn delete_leftovers(env: &StepEnv, data_root: &Path, tree: &Path) -> (usize, u64) {
+    let found = match env.function {
+        Function::RenderMarkdown => render_leftovers(tree),
+        Function::UnifiedGridAndSearchIndex => index_leftovers(data_root),
+        _ => return (0, 0),
+    };
+    let (entries, bytes) = delete(&found);
+    if entries > 0 {
+        tracing::info!(
+            step = %env.step,
+            entries,
+            bytes,
+            "prepare: deleted files earlier builds left, which nothing reads"
+        );
+    }
+    (entries, bytes)
+}
+
+/// A render tree before the render store was a document's one copy: a
+/// `.md` per document in a folder named for the last two hex digits of
+/// its id, the same under `unindexed/` (and in `unindexed/` itself), a
+/// `blobs/` folder beside them, and `blobs/` and `plots/` at the top.
+fn render_leftovers(tree: &Path) -> Leftovers {
+    let mut found = Leftovers::default();
+    for (name, kind, path) in entries(tree) {
+        if !kind.is_dir() {
+            continue;
+        }
+        match name.as_str() {
+            "blobs" | "plots" => found.folders.push(path),
+            datalib_core::layout::UNINDEXED_DIR => page_folder(path, true, &mut found),
+            shard if is_shard(shard) => page_folder(path, false, &mut found),
+            _ => {}
+        }
+    }
+    found
+}
+
+fn page_folder(dir: PathBuf, holds_shards: bool, found: &mut Leftovers) {
+    for (name, kind, path) in entries(&dir) {
+        if kind.is_file() && name.ends_with(".md") {
+            found.files.push(path);
+        } else if kind.is_dir() && name == "blobs" {
+            found.folders.push(path);
+        } else if kind.is_dir() && holds_shards && is_shard(&name) {
+            page_folder(path, false, found);
+        }
+    }
+    found.emptied.push(dir);
+}
+
+fn is_shard(name: &str) -> bool {
+    name.len() == 2 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The index's group before the grid index was plain SQLite and the
+/// search index lived in its file.
+fn index_leftovers(data_root: &Path) -> Leftovers {
+    use datalib_core::layout::{
+        index_step_dir, unified_grid_and_search_index_dir, SEARCH_INDEX_DIR,
+    };
+    let group = unified_grid_and_search_index_dir(data_root);
+    let step = index_step_dir(data_root);
+    let search = group.join(SEARCH_INDEX_DIR);
+    let is = |path: &Path, want: fn(&FileType) -> bool| {
+        std::fs::symlink_metadata(path).is_ok_and(|m| want(&m.file_type()))
+    };
+    let files = RETIRED_GRID_FILES
+        .iter()
+        .map(|name| step.join(name))
+        .chain(RETIRED_SEARCH_FILES.iter().map(|name| search.join(name)))
+        .filter(|path| is(path, FileType::is_file))
+        .collect();
+    let qmd = group.join(RETIRED_QMD_DIR);
+    let folders = if is(&qmd, FileType::is_dir) {
+        vec![qmd]
+    } else {
+        Vec::new()
+    };
+    Leftovers {
+        files,
+        folders,
+        emptied: Vec::new(),
+    }
+}
+
+/// `dir`'s entries, symlinks as themselves. None where it is missing.
+fn entries(dir: &Path) -> Vec<(String, FileType, PathBuf)> {
+    let listing = match std::fs::read_dir(dir) {
+        Ok(listing) => listing,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            tracing::warn!(path = %dir.display(), error = %e, "prepare: could not list a folder");
+            return Vec::new();
+        }
+    };
+    listing
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            Some((name, entry.file_type().ok()?, entry.path()))
+        })
+        .collect()
+}
+
+/// How many entries `path` is, itself included, and the bytes of the
+/// files in it, following no symlink.
+fn measure(path: &Path) -> (usize, u64) {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return (0, 0);
+    };
+    if !meta.is_dir() {
+        return (1, if meta.is_file() { meta.len() } else { 0 });
+    }
+    entries(path)
+        .iter()
+        .map(|(_, _, child)| measure(child))
+        .fold((1, 0), |(n, b), (cn, cb)| (n + cn, b + cb))
+}
+
+fn delete(found: &Leftovers) -> (usize, u64) {
+    let (mut entries, mut bytes) = (0, 0);
+    let mut gone = |path: &Path, done: std::io::Result<()>, size: (usize, u64)| match done {
+        Ok(()) => {
+            entries += size.0;
+            bytes += size.1;
+        }
+        Err(e) => tracing::warn!(
+            path = %path.display(),
+            error = %e,
+            "prepare: could not delete a file an earlier build left"
+        ),
+    };
+    for path in &found.files {
+        let size = measure(path);
+        gone(path, std::fs::remove_file(path), size);
+    }
+    for path in &found.folders {
+        let size = measure(path);
+        gone(path, std::fs::remove_dir_all(path), size);
+    }
+    for path in &found.emptied {
+        // A folder still holding something not on the list stays.
+        if std::fs::remove_dir(path).is_ok() {
+            entries += 1;
+        }
+    }
+    (entries, bytes)
 }
 
 /// The one thing of the inference cache's shape prepare moves itself: its
@@ -299,7 +482,7 @@ pub(crate) fn opened_by_this_build(stored: &Meta) -> bool {
 /// The shape a raw store of `source_type` is in at this build: read off a
 /// new one made in a scratch directory, since only the provider's open
 /// knows its DDL and its ladders. Made once per process and type. What a
-/// render requires of the raw store it reads (`crate::render`).
+/// render requires of the raw store it reads (`require_raw_shape`).
 pub(crate) async fn raw_shape(source_type: &str) -> Result<datalib_store_meta::Shape> {
     static MADE: std::sync::Mutex<std::collections::BTreeMap<String, datalib_store_meta::Shape>> =
         std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -319,10 +502,68 @@ pub(crate) async fn raw_shape(source_type: &str) -> Result<datalib_store_meta::S
     Ok(shape)
 }
 
-/// The source's own migration, then its older problems named.
+/// The raw store a render reads is in this build's shape, or the render
+/// is refused before any provider reads it, naming the download step that
+/// brings it there: the launch's prepare pass migrates every raw store, so
+/// a refusal here is one that pass could not migrate. A store this very
+/// build opened is in its shape by construction; any other is compared
+/// with a new store made in scratch. No store yet is nothing to read.
+pub(crate) async fn require_raw_shape(raw_db: &Path, source_type: &str) -> Result<()> {
+    if !raw_db.exists() {
+        return Ok(());
+    }
+    let meta = datalib_store_meta::guard::read_at(raw_db)
+        .await
+        .with_context(|| format!("read {}'s _datalib_meta", raw_db.display()))?;
+    if meta.as_ref().is_some_and(opened_by_this_build) {
+        return Ok(());
+    }
+    let want = raw_shape(source_type).await?;
+    let step = datalib_store_meta::step_of(raw_db);
+    datalib_store_meta::require(raw_db, step.as_deref(), meta.as_ref(), &want)
+}
+
+/// The source's own migration, then its older problems named, then the
+/// keys of what it holds.
 async fn bring_raw_store_up_to_date(source_type: &str, group: &str, tree: &Path) -> Result<()> {
     crate::dispatch::migrate(source_type, tree).await?;
-    adopt_sourceless_problems(group, tree).await
+    adopt_sourceless_problems(group, tree).await?;
+    fill_keys(tree).await
+}
+
+/// Fills the blob store's `refs` from every edge of the raw store that
+/// holds its bytes, a page at a time, so a document naming one of what an
+/// older build stored finds it, and a seal whose keys did not land is
+/// made whole. A source with no blob store has no keys.
+async fn fill_keys(tree: &Path) -> Result<()> {
+    let cas_path = datalib_etl::blob_cas::cas_path_for(&entities_db(tree));
+    if !cas_path.is_file() {
+        return Ok(());
+    }
+    let raw = datalib_etl::doltlite_raw::open_bare(&entities_db(tree)).await?;
+    let cas = match datalib_etl::blob_cas::BlobCas::open(&cas_path).await {
+        Ok(cas) => cas,
+        Err(e) => {
+            raw.close().await;
+            return Err(e);
+        }
+    };
+    let filled = async {
+        let edges = datalib_etl::blob_cas::edges_of(&raw).await?;
+        datalib_etl::blob_cas::sync_refs(
+            &raw,
+            cas.pool(),
+            &edges,
+            datalib_etl::blob_cas::Since::Everything,
+        )
+        .await
+    }
+    .await;
+    cas.close().await;
+    raw.close().await;
+    let n = filled.with_context(|| format!("fill the keys of {}", cas_path.display()))?;
+    tracing::debug!(keys = n, "prepare: filled the blob store's keys");
+    Ok(())
 }
 
 /// Name the source on the problems an older build wrote naming none, so
@@ -601,20 +842,25 @@ mod tests {
     /// Insert a row whose every column holds a value of its declared type.
     /// A column named for a stamp holds one; other text is `{}`, which
     /// passes a JSON check, and on a second try 64 hex digits, which pass
-    /// a hash-length check.
+    /// a hash-length check. A third try leaves every nullable column but
+    /// a stamp null, for a check that one of two columns is empty
+    /// (`sync_scope_state`'s token or time).
     async fn one_row(pool: &sqlx::SqlitePool, table: &str) {
-        let columns: Vec<(String, String)> =
-            test_sql!("SELECT name, upper(type) FROM pragma_table_info(?) ORDER BY cid")
-                .query_as()
-                .bind(table)
-                .fetch_all(pool)
-                .await
-                .unwrap();
+        let columns: Vec<(String, String, bool)> = test_sql!(
+            "SELECT name, upper(type), \"notnull\" = 1 OR pk > 0 \
+             FROM pragma_table_info(?) ORDER BY cid"
+        )
+        .query_as()
+        .bind(table)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        let hex = format!("'{}'", "a".repeat(64));
         let mut last_error = None;
-        for text in ["'{}'", &format!("'{}'", "a".repeat(64))] {
+        for (text, nulls) in [("'{}'", false), (hex.as_str(), false), ("'{}'", true)] {
             let values: Vec<String> = columns
                 .iter()
-                .map(|(name, ty)| match ty.as_str() {
+                .map(|(name, ty, required)| match ty.as_str() {
                     _ if name.ends_with("_at") || name.ends_with("_utc") => {
                         "'2024-03-20T18:28:51Z'".to_string()
                     }
@@ -622,11 +868,12 @@ mod tests {
                     t if t.contains("REAL") || t.contains("FLOA") || t.contains("DOUB") => {
                         "1.5".to_string()
                     }
+                    _ if nulls && !required => "NULL".to_string(),
                     t if t.contains("BLOB") => "x'00'".to_string(),
                     _ => text.to_string(),
                 })
                 .collect();
-            let names: Vec<String> = columns.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+            let names: Vec<String> = columns.iter().map(|(n, _, _)| format!("\"{n}\"")).collect();
             let sql = Sql::dynamic(
                 test_sql_id!(),
                 format!(
@@ -886,6 +1133,54 @@ mod tests {
         pool.close().await;
     }
 
+    /// What an older build stored has no keys; the prepare pass that brings
+    /// its store to this build fills them from the edges that hold their
+    /// bytes, so a document naming one finds it before the next download.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn prepare_fills_the_keys_of_what_an_older_build_stored() {
+        let root = tempfile::tempdir().unwrap();
+        let tree = root.path().join("mail/ingest");
+        crate::dispatch::migrate("email", &tree).await.unwrap();
+        let cas_path = datalib_etl::blob_cas::cas_path_for(&entities_db(&tree));
+        // Written as a download writes, but with no keys: an older build's.
+        let db = datalib_etl_email::ingest::RawDb::open(&entities_db(&tree))
+            .await
+            .unwrap();
+        let eml = db
+            .cas()
+            .put(
+                b"Subject: Away team\r\n\r\nMake it so.",
+                Some("message/rfc822"),
+            )
+            .await
+            .unwrap();
+        let mut edge = datalib_etl_email::ingest::schema_raw::EmlBlobRow::new("e1", "b1");
+        edge.blake3 = Some(eml);
+        let mut tx = db.pool().begin().await.unwrap();
+        datalib_etl_email::ingest::db::write_eml_edges_in_tx(&mut tx, &[edge])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "an older build stored an email")
+            .await
+            .unwrap();
+        db.close().await;
+        let read = || datalib_blob_store::read_ref(&cas_path, "email_blobs", "b1", None);
+        assert_eq!(
+            read().await.unwrap(),
+            None,
+            "no key before the prepare pass"
+        );
+
+        super::bring_raw_store_up_to_date("email", "mail", &tree)
+            .await
+            .unwrap();
+        assert_eq!(
+            read().await.unwrap().map(|s| s.content_type),
+            Some(Some("message/rfc822".to_string()))
+        );
+    }
+
     /// A render reads a raw store only in this build's shape: one this
     /// build opened passes on that alone, one another build wrote in the
     /// same shape passes on the comparison, and one in another shape is
@@ -896,17 +1191,11 @@ mod tests {
         let tree = root.path().join("mail/ingest");
         crate::dispatch::migrate("email", &tree).await.unwrap();
         let db = entities_db(&tree);
-        crate::render::require_raw_shape(&db, "email")
-            .await
-            .unwrap();
+        super::require_raw_shape(&db, "email").await.unwrap();
         set_meta(&db, "git_hash", "another-commit").await;
-        crate::render::require_raw_shape(&db, "email")
-            .await
-            .unwrap();
+        super::require_raw_shape(&db, "email").await.unwrap();
         set_meta(&db, "schema_hash", "an older shape").await;
-        let e = crate::render::require_raw_shape(&db, "email")
-            .await
-            .unwrap_err();
+        let e = super::require_raw_shape(&db, "email").await.unwrap_err();
         let refused = datalib_store_meta::other_shape(&e).expect("refused for its shape");
         assert_eq!(refused.step.as_deref(), Some("mail/ingest"));
     }
@@ -1120,7 +1409,7 @@ mod tests {
         .unwrap();
         let db = datalib_etl_render::indexed_markdown::path_for(&tree);
         let pool = plain_pool(&db).await;
-        test_sql!("DROP INDEX markdowns_by_render_unit")
+        test_sql!("DROP INDEX documents_by_render_unit")
             .query()
             .execute(&pool)
             .await
@@ -1148,7 +1437,7 @@ mod tests {
         let pool = plain_pool(&db).await;
         let made: i64 = test_sql!(
             "SELECT count(*) FROM sqlite_master WHERE type = 'index' \
-             AND name = 'markdowns_by_render_unit'"
+             AND name = 'documents_by_render_unit'"
         )
         .query_scalar()
         .fetch_one(&pool)
@@ -1228,7 +1517,7 @@ mod tests {
         assert!(!run_prepare().await, "this build's shape");
 
         // Made before an index this build reads by: prepare makes it.
-        edit("DROP INDEX markdowns_searchable").await;
+        edit("DROP INDEX grid_rows_by_author").await;
         edit("UPDATE _datalib_meta SET value = 'fewer' WHERE key = 'index_hash'").await;
         assert!(!run_prepare().await, "an index alone is made in place");
         let meta = datalib_store_meta::guard::read_at(&db).await.unwrap();
@@ -1383,15 +1672,15 @@ mod tests {
             !run_prepare().await,
             "a grid in this build's shape, nothing searched yet"
         );
-        let put = |key: String| async {
+        let put = |key: datalib_search_index::IndexKey| async {
             let path = datalib_core::layout::grid_index_db(root.path());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let index = datalib_search_index::Index::open(&path).await.unwrap();
             index
                 .put(&[datalib_search_index::IndexDoc {
                     source_id: "mail".into(),
-                    markdown_uuid: "d".into(),
-                    content_hash: key,
+                    document_uuid: "d".into(),
+                    key,
                     title: "Ten Forward".into(),
                     head: None,
                     sections: Vec::new(),
@@ -1400,9 +1689,13 @@ mod tests {
                 .unwrap();
             index.close().await;
         };
-        put("h.t0".to_string()).await;
+        put(datalib_search_index::IndexKey {
+            text_hash_blake3: "h".into(),
+            text_version: 0,
+        })
+        .await;
         assert!(run_prepare().await, "drawn by an older version");
-        put(format!("h{}", datalib_search_index::text::key_suffix())).await;
+        put(datalib_search_index::IndexKey::drawn_now("h")).await;
         assert!(!run_prepare().await, "this build's version");
     }
 
@@ -1439,6 +1732,163 @@ mod tests {
                 "{dir} is still tagged"
             );
         }
+    }
+
+    fn touch(root: &Path, rel: &str, bytes: usize) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![b'x'; bytes]).unwrap();
+    }
+
+    /// Every path under `root`, folders included, relative and sorted,
+    /// following no symlink.
+    fn listing(root: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                out.push(
+                    path.strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+                if entry.file_type().unwrap().is_dir() {
+                    pending.push(path);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// A render tree an upgrade from a November build left: the `.md`
+    /// copies in their shard folders and under `unindexed/`, the
+    /// `blobs/` and `plots/` pages. They go; the store, its lock, and
+    /// everything not in one of those layouts stay, and so does what a
+    /// symlink in them points at. A second prepare finds nothing.
+    #[test]
+    fn a_render_tree_loses_the_markdown_files_earlier_builds_wrote() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        touch(outside.path(), "photo.png", 5);
+        let tree = root.path().join("mail/render_markdown");
+        for kept in [
+            "indexed_markdown.doltlite_db",
+            "indexed_markdown.doltlite_db.lock",
+            "notes.md",
+            "md-1/all.md",
+            "5g/a.md",
+            "AB/a.md",
+        ] {
+            touch(&tree, kept, 1);
+        }
+        for old in [
+            "55/00000000-0000-85ee-bff7-b3a1f5972355.md",
+            "55/00000000-0000-85ee-bff7-b3a1f5972455.md",
+            "55/blobs/photo-1.png",
+            "ff/00000000-0000-85ee-bff7-b3a1f59723ff.md",
+            "unindexed/0a/00000000-0000-85ee-bff7-b3a1f597230a.md",
+            "unindexed/00000000-0000-85ee-bff7-b3a1f5972300.md",
+            "blobs/photo-2.png",
+            "plots/pm25.html",
+        ] {
+            touch(&tree, old, 10);
+        }
+        std::os::unix::fs::symlink(outside.path(), tree.join("blobs/linked")).unwrap();
+        std::fs::create_dir_all(tree.join("0c")).unwrap();
+        let env = env_of("mail/render_markdown", Function::RenderMarkdown);
+
+        let (entries, bytes) = delete_leftovers(&env, root.path(), &tree);
+        assert_eq!(
+            listing(&tree),
+            [
+                "5g",
+                "5g/a.md",
+                "AB",
+                "AB/a.md",
+                "indexed_markdown.doltlite_db",
+                "indexed_markdown.doltlite_db.lock",
+                "md-1",
+                "md-1/all.md",
+                "notes.md",
+            ]
+        );
+        assert!(outside.path().join("photo.png").exists());
+        // Five `.md` files; 55/blobs, blobs and plots with the three
+        // pictures and the link in them; and the folders 55, ff, 0a, 0c and
+        // unindexed, left empty. Eight files of ten bytes.
+        assert_eq!((entries, bytes), (5 + 7 + 5, 80));
+        assert_eq!(delete_leftovers(&env, root.path(), &tree), (0, 0));
+    }
+
+    /// A file an earlier build did not write as a document, in a shard
+    /// folder, stays, and so does its folder.
+    #[test]
+    fn a_shard_folder_keeps_a_file_that_is_not_markdown() {
+        let root = tempfile::tempdir().unwrap();
+        let tree = root.path().join("mail/render_markdown");
+        touch(&tree, "55/00000000-0000-85ee-bff7-b3a1f5972355.md", 10);
+        touch(&tree, "55/kept.json", 1);
+        let env = env_of("mail/render_markdown", Function::RenderMarkdown);
+        assert_eq!(delete_leftovers(&env, root.path(), &tree), (1, 10));
+        assert_eq!(listing(&tree), ["55", "55/kept.json"]);
+    }
+
+    /// The index's group as a build before the grid index was plain SQLite
+    /// left it: the doltlite store and its locks, the search terms file,
+    /// the search index's own file, and the retired aggregator's tree with
+    /// its link to the shared models. They go; the index, the cache and
+    /// the models stay. A second prepare finds nothing.
+    #[test]
+    fn the_index_loses_the_files_earlier_builds_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let models = tempfile::tempdir().unwrap();
+        touch(models.path(), "m.gguf", 7);
+        let group = root.path().join("unified_grid_and_search_index");
+        let tree = group.join("unified_grid_and_search_index");
+        for kept in [
+            "unified_grid_and_search_index/db.sqlite",
+            "unified_grid_and_search_index/db.sqlite-wal",
+            "search_index/inference_cache.sqlite",
+        ] {
+            touch(&group, kept, 1);
+        }
+        for old in [
+            "unified_grid_and_search_index/db.doltlite_db",
+            "unified_grid_and_search_index/db.doltlite_db.lock",
+            "unified_grid_and_search_index/.db.doltlite_db-lock",
+            "unified_grid_and_search_index/search_terms.sqlite",
+            "unified_grid_and_search_index/search_terms.sqlite-wal",
+            "search_index/index.sqlite",
+            "qmd_aggregator/qmd/index.sqlite",
+        ] {
+            touch(&group, old, 10);
+        }
+        std::os::unix::fs::symlink(models.path(), group.join("qmd_aggregator/models")).unwrap();
+        let env = env_of(
+            "unified_grid_and_search_index/unified_grid_and_search_index",
+            Function::UnifiedGridAndSearchIndex,
+        );
+
+        let (entries, bytes) = delete_leftovers(&env, root.path(), &tree);
+        assert_eq!(
+            listing(&group),
+            [
+                "search_index",
+                "search_index/inference_cache.sqlite",
+                "unified_grid_and_search_index",
+                "unified_grid_and_search_index/db.sqlite",
+                "unified_grid_and_search_index/db.sqlite-wal",
+            ]
+        );
+        assert!(models.path().join("m.gguf").exists());
+        // Six files, and the aggregator's two folders with its index and
+        // the link. Seven files of ten bytes.
+        assert_eq!((entries, bytes), (6 + 4, 70));
+        assert_eq!(delete_leftovers(&env, root.path(), &tree), (0, 0));
     }
 
     /// A source that has never downloaded gets no store from a prepare:

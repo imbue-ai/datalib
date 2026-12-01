@@ -51,14 +51,15 @@ GitHub; then its body as its author wrote it.
   → Inline by `(path, line)`), with `message_index` counting from 0.
 
 Every row shares the PR's `conversation_uuid` and
-`markdown_uuid`. `upstream_id` is (repo, PR number) for the PR's row and
+`document_uuid`. `upstream_id` is (repo, PR number) for the PR's row and
 (repo, comment or review id) for the rest. A row that will not validate
 is dropped and recorded as a problem rather than failing the render.
 
 **Where a row sits** (`grid_rows.md` §"`parent_uuid`…"). The repository
 is a place, keyed by the id GitHub gives it on the PR's `base.repo`,
-which a rename keeps (its full name where the payload has no id). The
-PR is read together inside it, and its own row is the container's: the
+which a rename keeps (its full name where the payload has no id),
+emitted once for every repository a stored PR is in (render unit
+`repositories`). The PR is read together inside it, and its own row is the container's: the
 description is that row's text, so it has no row of its own. Every
 comment sits in the PR. A review comment's `in_reply_to_id` is a
 `ReplyTo` edge to the comment it answers, not a parent.

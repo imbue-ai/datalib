@@ -8,7 +8,7 @@ title: "#bridge: Mr. Data, status report."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8317-9ef9-393bf7346f79
-markdown_uuid: 00000000-0000-8317-9ef9-393bf7346f79
+document_uuid: 00000000-0000-8317-9ef9-393bf7346f79
 display: "#bridge"
 account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000100.000100"
@@ -52,7 +52,7 @@ title: "@William T. Riker: Captain, the away team roster is ready for your revie
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-83bc-ae17-f15c9ea6dbb3
-markdown_uuid: 00000000-0000-83bc-ae17-f15c9ea6dbb3
+document_uuid: 00000000-0000-83bc-ae17-f15c9ea6dbb3
 display: "@William T. Riker"
 account: "picard@enterprise.starfleet"
 external_id: "D_RIKER#12604000900.000900"
@@ -80,7 +80,7 @@ title: "#bridge: I recommend raising shields, Captain."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-85ce-ad38-deac11f57f93
-markdown_uuid: 00000000-0000-85ce-ad38-deac11f57f93
+document_uuid: 00000000-0000-85ce-ad38-deac11f57f93
 display: "#bridge"
 account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000400.000400"
@@ -104,7 +104,7 @@ title: "@William T. Riker, Worf: @Jean-Luc Picard, I must object to beaming down
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-86e8-a93e-c2df52701153
-markdown_uuid: 00000000-0000-86e8-a93e-c2df52701153
+document_uuid: 00000000-0000-86e8-a93e-c2df52701153
 display: "@William T. Riker, Worf"
 account: "picard@enterprise.starfleet"
 external_id: "G_AWAYTEAM#12604000903.000903"
@@ -132,7 +132,7 @@ title: "#ten-forward: Anyone up for poker tonight?"
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8752-b0c1-474a169fdb3c
-markdown_uuid: 00000000-0000-8752-b0c1-474a169fdb3c
+document_uuid: 00000000-0000-8752-b0c1-474a169fdb3c
 display: "#ten-forward"
 account: "picard@enterprise.starfleet"
 external_id: "C_TENFWD#12604000600.000600"
@@ -168,7 +168,7 @@ title: "#engineering: Long-range sensor sweep 🛰️ *complete*"
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8856-b2d7-ca58cf9370ca
-markdown_uuid: 00000000-0000-8856-b2d7-ca58cf9370ca
+document_uuid: 00000000-0000-8856-b2d7-ca58cf9370ca
 display: "#engineering"
 account: "picard@enterprise.starfleet"
 external_id: "C_ENG#12604000450.000450"
@@ -206,7 +206,7 @@ title: "#engineering: Warp core efficiency at 99.7%."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8948-9dff-ce3daf102bd8
-markdown_uuid: 00000000-0000-8948-9dff-ce3daf102bd8
+document_uuid: 00000000-0000-8948-9dff-ce3daf102bd8
 display: "#engineering"
 account: "picard@enterprise.starfleet"
 external_id: "C_ENG#12604000500.000500"
@@ -237,7 +237,7 @@ title: "#bridge: New combadge prototypes — thoughts?"
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8a4c-aff9-7a14aadb2344
-markdown_uuid: 00000000-0000-8a4c-aff9-7a14aadb2344
+document_uuid: 00000000-0000-8a4c-aff9-7a14aadb2344
 display: "#bridge"
 account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000700.000700"
@@ -262,8 +262,7 @@ New combadge prototypes — thoughts?
 
 > <https://starfleet.example/specs/combadge-2369>
 
-🖼 *[Delta shield prototype (not yet fetched)]*
-*(source: https://files.slack.com/files-pri/T_NCC1701D-F_DELTA_SHIELD/delta_shield.png)*
+![Delta shield prototype](/data/slack_api/ingest/ref/slack_attachments/F_DELTA_SHIELD)
 
 </div>
 
@@ -274,7 +273,7 @@ title: "@William T. Riker, Worf: Noted, Mr. Worf. Phasers on stun."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8ad6-bdfa-3f1529359a94
-markdown_uuid: 00000000-0000-8ad6-bdfa-3f1529359a94
+document_uuid: 00000000-0000-8ad6-bdfa-3f1529359a94
 display: "@William T. Riker, Worf"
 account: "picard@enterprise.starfleet"
 external_id: "G_AWAYTEAM#12604000904.000904"
@@ -298,7 +297,7 @@ title: "@William T. Riker: Thank you, Number One. Make it so."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8c74-8f5e-10f7cfb23eb4
-markdown_uuid: 00000000-0000-8c74-8f5e-10f7cfb23eb4
+document_uuid: 00000000-0000-8c74-8f5e-10f7cfb23eb4
 display: "@William T. Riker"
 account: "picard@enterprise.starfleet"
 external_id: "D_RIKER#12604000901.000901"
@@ -327,7 +326,7 @@ title: "@Lt. Cmdr. Data: Sir, I have completed my analysis of the Romulan signat
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8c86-9536-e7d7234af0ca
-markdown_uuid: 00000000-0000-8c86-9536-e7d7234af0ca
+document_uuid: 00000000-0000-8c86-9536-e7d7234af0ca
 display: "@Lt. Cmdr. Data"
 account: "picard@enterprise.starfleet"
 external_id: "D_DATA#12604000902.000902"
@@ -362,7 +361,7 @@ title: "#bridge: Captain's Log, Stardate 47988.1. Sensors detect a Romulan sig
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8d68-b7dc-08d9ae2795f6
-markdown_uuid: 00000000-0000-8d68-b7dc-08d9ae2795f6
+document_uuid: 00000000-0000-8d68-b7dc-08d9ae2795f6
 display: "#bridge"
 account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000800.000800"

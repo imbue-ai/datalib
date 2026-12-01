@@ -52,6 +52,9 @@ instead from `bazel run //:precommit` and as a plain step in
      the files `_SERVER_STEP_PROGRAM_FILES` lists, each for an open item
      of `docs/dev/plans/decoupling_followups.md`; a listed file that no
      longer names it must leave the list.
+ 25. Every SQL statement's name (`sql!`, `sql_id!`) is written in one
+     place.
+ 26. `Kind::interned` is called only in a file named `kinds.rs`.
 
 Checks 4, 5 and 6 — a render read must be pinned, a reader must not
 open writably, a download takes its store rather than opening one —
@@ -367,6 +370,7 @@ def main() -> int:
     rc |= _check_runner_names_no_step_program(root)
     rc |= _check_sql_names_are_unique(root)
     rc |= _check_server_names_step_program_where_listed(root)
+    rc |= _check_kinds_are_composed_in_kinds_rs(root)
     return rc
 
 
@@ -1572,20 +1576,24 @@ def _check_no_playback_set_var(root: Path) -> int:
 # page's CSP has no 'unsafe-eval' (docs/dev/cards.md § "Card source").
 # An evaluator anywhere in datalib/ui/src would need the CSP widened
 # again and would undo that, so none is allowed: `Function`, with or
-# without `new`, `eval`, and a timer handed a string. A string drawn as
-# HTML — set as markup, parsed into a document or a fragment, or made a
-# frame's document — or a module imported from a computed URL, is
-# allowed only where the entry below says why the string is not data
-# someone else wrote. And every SlickGrid spreads `TEXT_ONLY_GRID`
-# (datalib/ui/src/grid/textOnly.ts), or a cell's formatter output is
-# drawn as HTML; nothing else turns HTML rendering on or swaps the
-# grid's sanitizer.
+# without `new`, reached through the global object or not, `eval`, and a
+# timer handed a string. A string drawn as HTML — set as markup however
+# the property is named, inserted by the editing commands, parsed into a
+# document or a fragment, or made a frame's document — or a module
+# imported from a computed URL, is allowed only on a line the entry below
+# names, with why the string is not data someone else wrote. And every
+# SlickGrid spreads `TEXT_ONLY_GRID` (datalib/ui/src/grid/textOnly.ts),
+# or a cell's formatter output is drawn as HTML; nothing else turns HTML
+# rendering on or swaps the grid's sanitizer.
 _UI_EVAL = re.compile(
     r"(?<![\w$.])Function\s*\(|\bnew\s+Function\b|\beval\s*\("
+    r"|\b(?:globalThis|window|self|top|parent|frames)\s*"
+    r"(?:\.\s*Function\b|\[\s*[\"'`]Function[\"'`]\s*\])"
     r"|\bset(?:Timeout|Interval)\s*\(\s*[\"'`]"
 )
 _UI_HTML_OR_IMPORT = re.compile(
     r"\.(?:inner|outer)HTML\s*\+?=(?!=)|\bv-html\b|\binsertAdjacentHTML\b"
+    r"|[\"'`](?:inner|outer)HTML[\"'`]|[\"'`]insertHTML[\"'`]"
     r"|\bdocument\.write(?:ln)?\s*\(|\bimport\s*\(\s*(?![\"'])"
     r"|\bsetHTMLUnsafe\b|\bcreateContextualFragment\b|\bparseFromString\b"
     r"|\b(?:inner|outer)HTML\s*:|:(?:inner|outer)-?html\s*=|v-bind:(?:inner|outer)-?html\b"
@@ -1597,18 +1605,77 @@ _UI_SLICKGRID = re.compile(r"\bnew\s+SlickVanillaGridBundle\b")
 _UI_SLICKGRID_TEXT_ONLY = re.compile(r"\.\.\.TEXT_ONLY_GRID\b")
 _UI_SLICKGRID_TEXT_ONLY_HOME = "datalib/ui/src/grid/textOnly.ts"
 _UI_SLICKGRID_HTML_OPTION = re.compile(r"\benableHtmlRendering\s*:|\bsanitizer\s*:")
+_UI_DOCUMENT_BODY = (
+    "a document body, through the sanitizer, into the document frame, "
+    "whose CSP has script-src 'none'"
+)
+# (file, the line as written, stripped) -> why it is not someone else's data.
 _UI_SINK_ALLOWED = {
-    "datalib/ui/src/cards/ChatBody.ce.vue": "a document body, through the "
-    "sanitizer, into the document frame, whose CSP has script-src 'none'",
-    "datalib/ui/src/components/CardControls.vue": "a card's help, which only "
-    "the card's own code sets (cards/help.ts)",
-    "datalib/ui/src/cards/frontendRegistry.ts": "a component from "
-    "/modules/<hash>, which only the token holder or a configured applet writes",
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        "el.innerHTML = s.html;",
+    ): _UI_DOCUMENT_BODY,
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        'el.insertAdjacentHTML("beforeend", below.html);',
+    ): _UI_DOCUMENT_BODY,
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        'el.insertAdjacentHTML("afterbegin", above.html);',
+    ): _UI_DOCUMENT_BODY,
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        ':srcdoc="DOC_FRAME_SRCDOC"',
+    ): "the frame's own fixed document (cards/docFrame.ts)",
+    (
+        "datalib/ui/src/cards/sanitize.ts",
+        "t.innerHTML = clean;",
+    ): "DOMPurify's own output, parsed again in an inert template to draw "
+    "the file keys that are not held",
+    (
+        "datalib/ui/src/components/CardControls.vue",
+        '<div class="card-help-body" v-html="help" />',
+    ): "a card's help, which only the card's own code sets (cards/help.ts)",
+    (
+        "datalib/ui/src/cards/frontendRegistry.ts",
+        "const mod = await import(/* @vite-ignore */ `/modules/${meta.component_hash}`);",
+    ): "a component from /modules/<hash>, which only the token holder or a "
+    "configured applet writes",
 }
+
+
+def ui_code_sinks(rel: str, text: str) -> tuple[list[str], set[tuple[str, str]]]:
+    hits: list[str] = []
+    allowed_seen: set[tuple[str, str]] = set()
+    for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith(("//", "*", "/*")):
+            continue
+        html = _UI_HTML_OR_IMPORT.search(line)
+        if html and (rel, stripped) in _UI_SINK_ALLOWED:
+            allowed_seen.add((rel, stripped))
+            html = None
+        sink = (
+            _UI_EVAL.search(line)
+            or html
+            or (
+                rel != _UI_SLICKGRID_TEXT_ONLY_HOME
+                and _UI_SLICKGRID_HTML_OPTION.search(line)
+            )
+        )
+        if sink:
+            hits.append(f"  {rel}:{lineno}: {stripped}")
+    grids = len(_UI_SLICKGRID.findall(text))
+    if grids > len(_UI_SLICKGRID_TEXT_ONLY.findall(text)):
+        hits.append(
+            f"  {rel}: {grids} SlickGrid(s), not each spreading `TEXT_ONLY_GRID`"
+        )
+    return hits, allowed_seen
 
 
 def _check_no_ui_code_sinks(root: Path) -> int:
     hits: list[str] = []
+    seen: set[tuple[str, str]] = set()
     for rel in _git_ls_files(root, "datalib/ui/src"):
         if not rel.endswith((".ts", ".js", ".mjs", ".vue")) or ".test." in rel:
             continue
@@ -1616,24 +1683,11 @@ def _check_no_ui_code_sinks(root: Path) -> int:
             text = (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if line.strip().startswith(("//", "*", "/*")):
-                continue
-            sink = (
-                _UI_EVAL.search(line)
-                or (rel not in _UI_SINK_ALLOWED and _UI_HTML_OR_IMPORT.search(line))
-                or (
-                    rel != _UI_SLICKGRID_TEXT_ONLY_HOME
-                    and _UI_SLICKGRID_HTML_OPTION.search(line)
-                )
-            )
-            if sink:
-                hits.append(f"  {rel}:{lineno}: {line.strip()}")
-        grids = len(_UI_SLICKGRID.findall(text))
-        if grids > len(_UI_SLICKGRID_TEXT_ONLY.findall(text)):
-            hits.append(
-                f"  {rel}: {grids} SlickGrid(s), not each spreading `TEXT_ONLY_GRID`"
-            )
+        found, allowed = ui_code_sinks(rel, text)
+        hits += found
+        seen |= allowed
+    for rel, line in sorted(_UI_SINK_ALLOWED.keys() - seen):
+        hits.append(f"  _UI_SINK_ALLOWED names a line {rel} no longer has: {line}")
     if not hits:
         print(
             "OK: no evaluator in datalib/ui/src, and HTML from strings only where allowed."
@@ -1645,7 +1699,7 @@ def _check_no_ui_code_sinks(root: Path) -> int:
         + "\n\n  `new Function` and `eval` are never allowed: the page's CSP has no\n"
         "  'unsafe-eval', and neither are `Function(...)` or a timer given a string.\n"
         "  For HTML, set `textContent` instead; if the string\n"
-        "  really is the app's own markup, add the file to _UI_SINK_ALLOWED in\n"
+        "  really is the app's own markup, add the line to _UI_SINK_ALLOWED in\n"
         "  scripts/lint_repo.py with the reason it is not someone else's data.",
         file=sys.stderr,
     )
@@ -1786,20 +1840,23 @@ def _check_runner_names_no_step_program(root: Path) -> int:
 
 # --- Check 24: the server names datalib's own step program where listed --
 #
-# `datalib-http` should give `datalib-step` nothing a package's program
-# could not get the same way (docs/dev/plans/decoupling_followups.md).
-# It still does in a few places, each an open item of that plan; this is
-# the list of them, and it only shrinks: a file that no longer names the
-# program has to leave it, and a file not on it may not start.
+# `datalib-http` gives `datalib-step` nothing a package's program could
+# not get the same way, but for what AGENTS.md §"Three programs, one
+# repo" allows: knowing the sources it offers and how to write and probe
+# them, finding it by name, and the starter config. This lists the files
+# where the server does that. A file not on it may not name the program,
+# and a listed file that no longer does has to leave the list.
 _SERVER_SRC = "datalib/backend/http/src/"
 _SERVER_STEP_PROGRAM_FILES = {
-    # Item 2: "Check connection" runs `datalib-step probe`, found by name.
-    "datalib/backend/http/src/binaries.rs": "item 2",
-    "datalib/backend/http/src/probe.rs": "item 2",
-    # Item 3: the app writes datalib-step's steps; the starter config is
-    # one of them.
-    "datalib/backend/http/src/starter.rs": "item 3",
-    "datalib/backend/http/src/step_program.rs": "items 2 and 3",
+    # Finding `datalib-step` by name, to run `datalib-step probe <type>`
+    # for "Check connection".
+    "datalib/backend/http/src/binaries.rs": "finding it by name",
+    "datalib/backend/http/src/probe.rs": "probing its sources",
+    # The starter config names it in its `[[programs]]` entry and steps.
+    "datalib/backend/http/src/starter.rs": "the starter config",
+    # How a command that runs it is recognized, and the group types and
+    # ids its configs give meaning to.
+    "datalib/backend/http/src/step_program.rs": "writing its steps",
 }
 
 
@@ -1814,7 +1871,7 @@ def server_step_program_problems(mentions: dict[str, list[int]]) -> list[str]:
         for line in lines
     ]
     problems += [
-        f"  {rel}: no longer names {_STEP_PROGRAM} ({why} is done there); take it off "
+        f"  {rel}: no longer names {_STEP_PROGRAM} (listed for {why}); take it off "
         "_SERVER_STEP_PROGRAM_FILES"
         for rel, why in sorted(_SERVER_STEP_PROGRAM_FILES.items())
         if not mentions.get(rel)
@@ -1890,6 +1947,55 @@ def _check_sql_names_are_unique(root: Path) -> int:
         + "\n".join(lines)
         + "\n\n  A statement's name says what that one statement does, and its work\n"
         "  is counted under it. Give each its own. See lint_repo.py check 25.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 26: a kind is composed only in a crate's `kinds.rs` -----------
+#
+# A row's or a data node's kind is a `datalib_schema::kinds::Kind`,
+# defined once by the crate that knows it (AGENTS.md §"Name a closed set
+# of strings"). `Kind::new` takes a `&'static str`, so a constant is the
+# easy way; `Kind::interned` takes a `String`, for a kind composed from
+# what upstream names (Beeper's network and event type). Called anywhere
+# else, it would let a label be spelled again away from its crate's list,
+# which is what the type is there to stop. So it is called only in a
+# file named `kinds.rs`.
+_INTERNED = re.compile(r"\bKind::interned\s*\(")
+
+
+def interned_outside_kinds_rs(files: dict[str, str]) -> list[str]:
+    """Each `Kind::interned(` call outside a `kinds.rs`, as `path:line`.
+    A comment's mention is not a call."""
+    hits = []
+    for rel, text in sorted(files.items()):
+        if Path(rel).name == "kinds.rs":
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("//"):
+                continue
+            if _INTERNED.search(line):
+                hits.append(f"{rel}:{lineno}")
+    return hits
+
+
+def _check_kinds_are_composed_in_kinds_rs(root: Path) -> int:
+    files = {}
+    for rel in _git_ls_files(root, "datalib/*.rs"):
+        path = root / rel
+        if path.is_file():
+            files[rel] = path.read_text(encoding="utf-8")
+    hits = interned_outside_kinds_rs(files)
+    if not hits:
+        print("OK: every composed kind is composed in a kinds.rs.")
+        return 0
+    print(
+        "ERROR: Kind::interned called outside a kinds.rs:\n\n"
+        + "\n".join(f"  {h}" for h in hits)
+        + "\n\n  A kind is defined by the crate that knows it, in its kinds.rs:\n"
+        "  a `pub const` for a fixed label, or a function there that composes\n"
+        "  one. Call that instead. See lint_repo.py check 26.",
         file=sys.stderr,
     )
     return 1

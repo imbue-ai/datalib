@@ -5,6 +5,8 @@
 //! vanishes keeps its rows: the agent deletes old sessions on its own
 //! schedule, and outliving that is half the point of a mirror.
 
+pub mod blobs;
+
 use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
@@ -12,12 +14,18 @@ use datalib_problems::{Outcome, Problem, Reason};
 use serde::Serialize;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
+use datalib_etl::blob_cas::BlobCas;
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, BulkUpsertable};
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
+
+pub use blobs::{
+    move_stored_images, ImageRung, MovedImages, RecordBlobRow, SessionBlob,
+    RECORD_BLOBS_PROJECTION, REF_KEY,
+};
 
 /// The two tables every agent-session raw store keeps: `transcripts`,
 /// one row per session file, and `records`, one per line it keeps from
@@ -60,6 +68,9 @@ pub struct SessionCounts {
     pub is_subagent: bool,
     /// [`SkippedLines::summary`]: what the file's problem row says.
     pub skipped: Option<String>,
+    /// Inline images whose base64 did not decode, left in their record
+    /// as written.
+    pub undecodable_images: usize,
 }
 
 /// The lines of one session file a parser stepped over.
@@ -101,6 +112,8 @@ pub struct FetchSummary {
     pub transcripts: usize,
     pub subagents: usize,
     pub records: usize,
+    /// Inline images moved into the blob store.
+    pub images: usize,
     pub malformed_lines: usize,
     /// Files that parsed as nothing: nothing in them named a session.
     pub not_transcripts: usize,
@@ -111,13 +124,14 @@ impl FetchSummary {
     /// The step's one-line run summary.
     pub fn line(&self) -> String {
         format!(
-            "files={} read={} transcripts={} subagents={} records={} malformed_lines={} \
-             not_transcripts={} unreadable={}",
+            "files={} read={} transcripts={} subagents={} records={} images={} \
+             malformed_lines={} not_transcripts={} unreadable={}",
             self.files,
             self.files_read,
             self.transcripts,
             self.subagents,
             self.records,
+            self.images,
             self.malformed_lines,
             self.not_transcripts,
             self.unreadable,
@@ -131,6 +145,8 @@ type FileProblem = (Outcome, Problem);
 pub struct ParsedSession<T, R> {
     pub transcript: T,
     pub records: Vec<R>,
+    /// The bytes the records no longer carry, by the refs they now name.
+    pub blobs: Vec<SessionBlob>,
     pub counts: SessionCounts,
 }
 
@@ -146,6 +162,7 @@ const BATCH_BYTES: u64 = 64 * 1024 * 1024;
 struct Batch<T, R> {
     transcripts: Vec<T>,
     records: Vec<R>,
+    blobs: Vec<SessionBlob>,
     files: u64,
     bytes: u64,
 }
@@ -155,12 +172,22 @@ impl<T: BulkUpsertable, R: BulkUpsertable> Batch<T, R> {
         Self {
             transcripts: Vec::new(),
             records: Vec::new(),
+            blobs: Vec::new(),
             files: 0,
             bytes: 0,
         }
     }
 
-    async fn write(&mut self, tx: &mut Transaction<'_, Sqlite>, bar: &RunBar) -> Result<()> {
+    async fn write(
+        &mut self,
+        tx: &mut Transaction<'_, Sqlite>,
+        cas: Option<&BlobCas>,
+        bar: &RunBar,
+    ) -> Result<()> {
+        if !self.blobs.is_empty() {
+            let cas = cas.context("a session carried images and this store keeps no blob store")?;
+            blobs::store(cas, tx, &self.blobs).await?;
+        }
         bulk_upsert_entity_in_tx(tx, &self.transcripts).await?;
         bulk_upsert_entity_in_tx(tx, &self.records).await?;
         bar.did(self.files);
@@ -172,16 +199,24 @@ impl<T: BulkUpsertable, R: BulkUpsertable> Batch<T, R> {
 /// What a file's stamp says it could not use: lines its parser stepped
 /// over, and bytes that were not UTF-8, read as U+FFFD so one stray byte
 /// costs its line's text rather than the whole file.
-fn file_problem(lossy: bool, skipped: Option<String>) -> Option<FileProblem> {
+fn file_problem(
+    lossy: bool,
+    skipped: Option<String>,
+    undecodable_images: usize,
+) -> Option<FileProblem> {
     let outcome = if skipped.is_some() {
         Outcome::Dropped
     } else {
         Outcome::Nulled
     };
+    let undecodable = (undecodable_images > 0).then(|| {
+        format!("{undecodable_images} image(s) whose base64 did not decode are kept as written")
+    });
     let detail: Vec<String> = lossy
         .then(|| "bytes that are not UTF-8 were replaced".to_string())
         .into_iter()
         .chain(skipped)
+        .chain(undecodable)
         .collect();
     (!detail.is_empty()).then(|| {
         (
@@ -192,8 +227,9 @@ fn file_problem(lossy: bool, skipped: Option<String>) -> Option<FileProblem> {
 }
 
 /// Read every changed `.jsonl` under `trees`, hand each to `parse`
-/// with the path its rows keep, and write the rows it makes. `parse`
-/// returns `None` when the file is not a session.
+/// with the path its rows keep, and write the rows it makes, the bytes
+/// it moved out of them into `cas`. `parse` returns `None` when the
+/// file is not a session.
 ///
 /// A file that could not be read is left unstamped, so the next run
 /// tries it again. One that was read is stamped whether or not it was a
@@ -207,8 +243,10 @@ fn file_problem(lossy: bool, skipped: Option<String>) -> Option<FileProblem> {
 /// Every run walks every tree and re-reads every file it could not read
 /// before, so an unreadable file's row stands only where this run could
 /// not look: under an entry a walk could not read, or a tree that is gone.
+#[allow(clippy::too_many_arguments)]
 pub async fn read_changed<T: BulkUpsertable, R: BulkUpsertable>(
     pool: &SqlitePool,
+    cas: Option<&BlobCas>,
     cache: &FingerprintCache,
     trees: &[SessionTree],
     progress: &Progress,
@@ -291,13 +329,15 @@ pub async fn read_changed<T: BulkUpsertable, R: BulkUpsertable>(
                     let counts = session.counts;
                     summary.transcripts += 1;
                     summary.records += counts.records;
+                    summary.images += session.blobs.len();
                     summary.malformed_lines += counts.malformed_lines;
                     if counts.is_subagent {
                         summary.subagents += 1;
                     }
                     batch.transcripts.push(session.transcript);
                     batch.records.extend(session.records);
-                    file_problem(lossy, counts.skipped)
+                    batch.blobs.extend(session.blobs);
+                    file_problem(lossy, counts.skipped, counts.undecodable_images)
                 }
             };
             file_checkpoint::record_file_with_problem(&mut tx, &tree.scope, &read.file, problem)
@@ -307,11 +347,11 @@ pub async fn read_changed<T: BulkUpsertable, R: BulkUpsertable>(
                 summary.transcripts, summary.records, summary.files_read, summary.files,
             ));
             if batch.bytes >= BATCH_BYTES {
-                batch.write(&mut tx, &bar).await?;
+                batch.write(&mut tx, cas, &bar).await?;
             }
         }
     }
-    batch.write(&mut tx, &bar).await?;
+    batch.write(&mut tx, cas, &bar).await?;
     for (tree, changes) in &changes {
         for rel in changes.gone() {
             file_checkpoint::delete_file_stamp(&mut tx, &tree.scope, rel).await?;

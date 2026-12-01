@@ -57,6 +57,8 @@ pub enum WaitKind {
     /// The prepare pass at the loop's start has not yet reached it, or a
     /// step it reads.
     Prepare,
+    /// It is wanted only by a sync asked for while an upgrade runs.
+    Upgrade,
 }
 
 impl WaitKind {

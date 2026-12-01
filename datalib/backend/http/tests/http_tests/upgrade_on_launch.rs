@@ -18,8 +18,9 @@ const TOKEN: &str = "upgrade-on-launch-test-token";
 /// invoked, and as `b`'s render's `--prepare` reports `needs_rerun`. While
 /// a `hold` file is in the root, a prepare waits for it to go.
 const FAKE_STEP: &str = r#"#!/bin/sh
-case " $* " in *" --prepare "*) mode=prepare ;; *) mode=sync ;; esac
+case " $* " in *" --prepare "*) mode=prepare ;; *" --compact "*) mode=compact ;; *) mode=sync ;; esac
 echo "$mode $DATALIB_DAG_STEP" >> "$DATALIB_DAG_DATA_ROOT/invoked"
+[ "$mode" = compact ] && exit 0
 if [ "$mode" = prepare ]; then
     while [ -e "$DATALIB_DAG_DATA_ROOT/hold" ]; do sleep 0.05; done
     if [ "$DATALIB_DAG_STEP" = b/render_markdown ]; then
@@ -68,6 +69,7 @@ async fn boot(root: &Path, bin: &Path) -> AppState {
         Some(bin.to_path_buf()),
         None,
         ApiToken::from_value(TOKEN, root),
+        Default::default(),
         Default::default(),
     )
     .await
@@ -221,12 +223,67 @@ async fn a_launch_prepares_every_step_before_it_or_a_reader_syncs_at_every_start
     state.sync.shutdown(Duration::from_secs(10)).await;
 }
 
-/// The upgrade once nothing is left to re-run, waiting for it.
+/// A re-run after an upgrade rewrites its store whole, and the old
+/// version stayed in the file until a person freed the space: one
+/// library's render stores held 12.5 GB of them. Once the upgrade's
+/// request is done, the steps it re-ran are compacted, and only they.
+#[tokio::test]
+async fn the_steps_an_upgrade_re_ran_are_compacted_once_it_is_done() {
+    let td = tempfile::tempdir().unwrap();
+    let root = td.path().join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let bin = bin_dir_with_fake_step(td.path());
+    std::fs::write(
+        root.join("config.toml"),
+        PROGRAMS.to_string() + &source("a") + &source("b"),
+    )
+    .unwrap();
+    // A library that has synced once, so the re-run has a download to read.
+    sync_before_boot(&root, &["a", "b"]).await;
+    let state = boot(&root, &bin).await;
+    until_invoked(&root, "sync b/render_markdown").await;
+    until_caught_up(&state).await;
+    assert!(state.sync.shutdown(Duration::from_secs(10)).await);
+    std::fs::remove_file(root.join("invoked")).unwrap();
+
+    let state = boot(&root, &bin).await;
+    until_invoked(&root, "compact b/render_markdown").await;
+    let lines = invoked(&root);
+    let at = |line: &str| {
+        lines
+            .iter()
+            .position(|l| l == line)
+            .unwrap_or_else(|| panic!("no {line:?} in {lines:?}"))
+    };
+    assert!(
+        at("sync b/render_markdown") < at("compact b/render_markdown"),
+        "compacted only after its re-run: {lines:?}"
+    );
+    let jobs = datalib_dag::supervisor::store::Store::open(&root)
+        .await
+        .unwrap();
+    let compacts: Vec<_> = jobs
+        .jobs()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|j| j.kind == Some(datalib_dag::supervisor::store::JobKind::Compact))
+        .map(|j| j.targets)
+        .collect();
+    jobs.close().await;
+    assert_eq!(compacts, [vec!["b/render_markdown".to_string()]]);
+    state.sync.shutdown(Duration::from_secs(10)).await;
+}
+
+/// The upgrade once it is over, waiting for it; by then nothing is left
+/// to re-run.
 async fn until_caught_up(state: &AppState) -> serde_json::Value {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let upgrade = config(state).await["upgrade"].clone();
-        if upgrade["rerender"] == serde_json::json!([]) && upgrade["settled"] == true {
+        if upgrade["upgrading"] == false && upgrade["settled"] == true {
+            assert_eq!(upgrade["rerender"], serde_json::json!([]), "{upgrade}");
+            assert_eq!(upgrade["request"], serde_json::Value::Null, "{upgrade}");
             return upgrade;
         }
         assert!(Instant::now() < deadline, "never caught up: {upgrade}");
@@ -282,13 +339,12 @@ async fn the_prepare_run_lists_every_step_it_will_prepare_from_the_start() {
     state.sync.shutdown(Duration::from_secs(10)).await;
 }
 
-/// While the pass runs, Sync stays offered. A sync of a source the pass
-/// has not reached waits for it, its step reading as waiting on the
-/// upgrade, and a step the pass is not keeping from starting runs at once.
-/// Before, every Sync was disabled until the whole pass was over, and the
-/// loop served no request at all until then.
+/// A sync asked for while the pass runs waits for the whole upgrade: each
+/// step it reaches reads as waiting for the upgrade, a step the pass does
+/// not hold included, and none runs until the pass is over. Before, such a
+/// step ran at once, writing beside an upgrade that was rewriting stores.
 #[tokio::test]
-async fn a_sync_waits_only_for_the_steps_the_pass_has_not_reached() {
+async fn a_sync_asked_for_during_the_pass_waits_for_the_upgrade() {
     use datalib_supervisor_store::state::WaitKind;
     let td = tempfile::tempdir().unwrap();
     let root = td.path().join("root");
@@ -306,8 +362,6 @@ async fn a_sync_waits_only_for_the_steps_the_pass_has_not_reached() {
     let state = boot(&root, &bin).await;
     until_invoked(&root, "prepare a/ingest").await;
     assert_eq!(config(&state).await["upgrade"]["migrating"], true);
-    let rows = get(&state, "/api/manage/rows").await;
-    assert_eq!(rows["sync_paused"], serde_json::Value::Null, "{rows}");
 
     let supervisor_store = datalib_supervisor_store::store::Store::open(&root)
         .await
@@ -317,27 +371,19 @@ async fn a_sync_waits_only_for_the_steps_the_pass_has_not_reached() {
         .await
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
-    while !root.join("c/out/f").exists() {
+    loop {
+        let steps = supervisor_store.load_state().await.unwrap().steps;
+        let waits = |s: &str| steps[s].waiting_for == Some(WaitKind::Upgrade);
+        if waits("a/ingest") && waits("c/out") {
+            break;
+        }
         assert!(
             Instant::now() < deadline,
-            "the step the pass does not hold never ran"
+            "the sync's steps never read as waiting for the upgrade"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    while supervisor_store.load_state().await.unwrap().steps["a/ingest"].waiting_for
-        != Some(WaitKind::Prepare)
-    {
-        assert!(
-            Instant::now() < deadline,
-            "a/ingest never read as waiting on the upgrade"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(
-        !invoked(&root).iter().any(|l| l == "sync a/ingest"),
-        "{:?}",
-        invoked(&root)
-    );
+    assert!(!root.join("c/out/f").exists(), "a step ran during the pass");
     assert_eq!(
         supervisor_store.request(&id).await.unwrap().unwrap().closed,
         None
@@ -345,6 +391,10 @@ async fn a_sync_waits_only_for_the_steps_the_pass_has_not_reached() {
 
     std::fs::remove_file(root.join("hold")).unwrap();
     until_invoked(&root, "sync a/ingest").await;
+    while !root.join("c/out/f").exists() {
+        assert!(Instant::now() < deadline, "c/out never ran after the pass");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     supervisor_store.close().await;
     state.sync.shutdown(Duration::from_secs(10)).await;
 }

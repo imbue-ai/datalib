@@ -1,8 +1,8 @@
 //! End-to-end integration test for the grid index's reader, `DoltRepo`.
 
 use datalib_query::table::SearchTable;
+use datalib_schema::data_nodes::PLACE_INDEX;
 use datalib_schema::grid_rows::{GridRow, GridRowColumn, INDEXES as GRID_INDEXES};
-use datalib_schema::nodes::PLACE_INDEX;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql, test_sql_id, Sql};
@@ -74,17 +74,16 @@ fn chat_row_at(uuid: &str, source: &str, created_at: &str) -> GridRow {
     let row = GridRow::builder()
         .uuid(uuid)
         .provider(Provider::Claude)
-        .kind("Chat")
+        .kind(datalib_schema::kinds::Kind::new("Chat"))
         .source_label("Claude")
         .is_document(true)
         .created_at(Some(created_at.to_string()))
         .account(Some("acct-a".to_string()))
         .conversation_name(Some("Test conv".to_string()))
         .conversation_uuid(uuid)
-        .entire_chat(format!("/chat/{uuid}"))
         .body("summary")
         .source_url(Some(format!("https://claude.ai/chat/{uuid}")))
-        .markdown_uuid(Some(uuid.to_string()))
+        .document_uuid(Some(uuid.to_string()))
         .build()
         .expect("a valid chat row");
     GridRow {
@@ -201,11 +200,11 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
 
     commit(&writer, "schema").await;
     // For Anthropic chats the rendered file is 1:1 with the
-    // conversation, so markdown_uuid == conversation_uuid here.
+    // conversation, so document_uuid == conversation_uuid here.
     let message = GridRow::builder()
         .uuid("m-1")
         .provider(Provider::Claude)
-        .kind("User Input")
+        .kind(datalib_schema::kinds::Kind::new("User Input"))
         .source_label("Claude")
         .created_at(Some("2026-04-01T10:01:00+00:00".to_string()))
         .author(Some("acct-a".to_string()))
@@ -213,21 +212,19 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
         .conversation_name(Some("Test conv".to_string()))
         .conversation_uuid("c-1")
         .message_index(Some(0))
-        .entire_chat("/chat/c-1")
         .body("hello there")
-        .markdown_uuid(Some("c-1".to_string()))
+        .document_uuid(Some("c-1".to_string()))
         .build()
         .unwrap();
     insert_rows(&writer, &[chat_row("c-1", "chats"), message]).await;
     test_sql!(
-        "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title, searchable) \
-         VALUES ('c-1','test','claude','chat','test-v1','Test conv',1)"
+        "INSERT INTO documents (document_uuid, source_id, renderer_version) \
+         VALUES ('c-1','test','test-v1')"
     )
     .query()
     .execute(&writer)
     .await
-    .expect("insert markdown row");
+    .expect("insert a documents row");
     commit(&writer, "rows").await;
 
     let rows = repo.search(&parse_query(""), 100).await.unwrap();
@@ -523,72 +520,6 @@ async fn a_repo_opened_before_the_first_commit_reads_after_it() {
     let _ = std::fs::remove_file(&db_path);
 }
 
-/// A source's storage report is written into that source's own render
-/// store, and filed under `datalib` there (`grid_rows::filed_under`), so
-/// `source:` has to answer `datalib` for it and the measured source's own
-/// name has to leave it out. Checked against a real store, through the
-/// column the writer fills and the SQL filter that reads it.
-#[tokio::test]
-async fn storage_rows_are_filed_under_datalib_not_the_measured_source() {
-    let db_path = unique_db_path();
-    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
-    let repo = DoltRepo::open(root.clone()).await.expect("open doltlite");
-    let writer = writer(&root).await;
-
-    commit(&writer, "schema").await;
-    // Both rows sit under `claude-work/render_markdown/`: the chat is
-    // that source's data, the measurement is datalib describing it.
-    let storage = GridRow::builder()
-        .uuid("s-1")
-        .provider(Provider::Datalib)
-        .kind("Store")
-        .source_label("Storage")
-        .created_at(Some("2026-04-01T10:00:00+00:00".to_string()))
-        .account(Some("claude-work".to_string()))
-        .conversation_uuid("s-1")
-        .entire_chat("/chat/s-1")
-        .body("claude-work/ingest/entities.doltlite_db")
-        .markdown_uuid(Some("s-1".to_string()))
-        .build()
-        .unwrap();
-    let storage = GridRow {
-        source_id: Some(datalib_schema::grid_rows::filed_under(
-            &storage.provider,
-            "claude-work",
-        )),
-        ..storage
-    };
-    insert_rows(&writer, &[chat_row("c-1", "claude-work"), storage]).await;
-    commit(&writer, "rows").await;
-
-    let all = repo.search(&parse_query(""), 100).await.unwrap();
-    assert_eq!(all.len(), 2, "{all:?}");
-    let storage = all.iter().find(|r| r.uuid == "s-1").expect("storage row");
-    assert_eq!(storage.source_id, "datalib");
-
-    let measured = repo
-        .search(&parse_query("source:claude-work"), 100)
-        .await
-        .unwrap();
-    assert_eq!(
-        measured.iter().map(|r| &r.uuid).collect::<Vec<_>>(),
-        vec!["c-1"],
-        "the measured source's name must not pull in what measures it"
-    );
-
-    let datalibs = repo
-        .search(&parse_query("source:datalib"), 100)
-        .await
-        .unwrap();
-    assert_eq!(
-        datalibs.iter().map(|r| &r.uuid).collect::<Vec<_>>(),
-        vec!["s-1"]
-    );
-
-    drop(repo);
-    let _ = std::fs::remove_file(&db_path);
-}
-
 /// The SELECT list in `dolt_repo` is hand-written and the row mapper
 /// reads each column with `try_get(..).unwrap_or_default()`, so a
 /// column left out of the list comes back as a blank rather than an
@@ -607,7 +538,7 @@ async fn every_wire_field_survives_the_round_trip() {
     let row = GridRow::builder()
         .uuid("row-1")
         .provider(Provider::Claude)
-        .kind("Chat")
+        .kind(datalib_schema::kinds::Kind::new("Chat"))
         .source_label("Claude")
         .is_document(true)
         .created_at(Some("2026-06-02T13:00:00-07:00".to_string()))
@@ -625,7 +556,6 @@ async fn every_wire_field_survives_the_round_trip() {
         .conversation_name(Some("Captain's Log".to_string()))
         .conversation_uuid("row-1")
         .message_index(Some(0))
-        .entire_chat("/chat/row-1")
         .body("Stardate 47988.1")
         .source_url(Some("https://claude.ai/chat/row-1".to_string()))
         .git_sha(Some("abc123".to_string()))
@@ -634,7 +564,7 @@ async fn every_wire_field_survives_the_round_trip() {
         .upstream_account(Some("org-1701".to_string()))
         .notion_page_uuid(Some("page-1".to_string()))
         .notion_block_uuid(Some("block-1".to_string()))
-        .markdown_uuid(Some("row-1".to_string()))
+        .document_uuid(Some("row-1".to_string()))
         .byte_size(Some(4096))
         .item_count(Some(7))
         .image(Some("datalib:photo/row-1".to_string()))
@@ -1131,9 +1061,9 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
     }
 }
 
-/// The problems banner and table read the index's `problems` through the
-/// same read transaction as the grid: a problem the step committed is
-/// there, by query and by document.
+/// The problems banner and table read the problems a source's step
+/// keeps, located through the same read transaction as the grid: a
+/// problem the step recorded is there, by query and by document.
 #[tokio::test]
 async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     let db_path = unique_db_path();
@@ -1141,14 +1071,18 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     let repo = DoltRepo::open(root.clone()).await.unwrap();
     let writer = writer(&root).await;
     test_sql!(
-        "INSERT INTO markdowns (markdown_uuid, source_id, provider, kind, \
-         renderer_version, title, searchable) \
-         VALUES ('md-1','slack','slack','thread','test-v1','Away team',1)"
+        "INSERT INTO documents (document_uuid, source_id, renderer_version) \
+         VALUES ('md-1','slack','test-v1')"
     )
     .query()
     .execute(&writer)
     .await
-    .expect("insert markdown row");
+    .expect("insert a documents row");
+    let document = GridRow {
+        conversation_name: Some("Away team".to_string()),
+        ..chat_row("md-1", "slack")
+    };
+    insert_rows(&writer, &[document]).await;
     let row = ProblemRow::new(
         "slack",
         Stage::GridRow,
@@ -1158,8 +1092,10 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
         Problem::field("created_at", Reason::CoercionFailed, "yesterday"),
         Some(1),
     );
-    insert_problems(&writer, std::slice::from_ref(&row)).await;
-    commit(&writer, "problems").await;
+    commit(&writer, "rows").await;
+    let row = step_problems(&root, "slack/render_markdown", &[row])
+        .await
+        .remove(0);
 
     let listing = repo
         .problem_keys(&ProblemsQuery::parse(""), &Ids::Any, &[], &[])
@@ -1170,7 +1106,7 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
         all,
         vec![LocatedProblem {
             row: row.clone(),
-            markdown_uuid: Some("md-1".into()),
+            document_uuid: Some("md-1".into()),
             document_title: Some("Away team".into()),
         }]
     );
@@ -1178,21 +1114,30 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     assert!(repo.document_problems("md-2").await.unwrap().is_empty());
 }
 
-async fn insert_problems(writer: &sqlx::SqlitePool, rows: &[ProblemRow]) {
-    let columns = std::iter::once(ProblemRow::ID_COLUMN)
-        .chain(ProblemRow::TYPED_COLUMNS.iter().copied())
-        .collect::<Vec<_>>();
-    let sql = format!(
-        "INSERT INTO problems ({}) VALUES ({})",
-        columns.join(", "),
-        vec!["?"; columns.len()].join(", ")
-    );
-    for row in rows {
-        row.bind_into(Sql::dynamic(test_sql_id!(), sql.clone()).query())
-            .execute(writer)
-            .await
-            .unwrap();
-    }
+/// `rows` in `step`'s own `problems.sqlite`, written as a step that
+/// sends `problem` lines has the runner write them; each as stored,
+/// stamped, in the order given.
+async fn step_problems(root: &Path, step: &str, rows: &[ProblemRow]) -> Vec<ProblemRow> {
+    let stamp = datalib_time::split_stamp("2370-01-01T00:00:00+02:00");
+    let mut file = datalib_step_problems::StepFile::open(root, step, stamp)
+        .await
+        .unwrap();
+    file.record(rows.to_vec()).await.unwrap();
+    file.finish(&[], datalib_step_problems::Ended::Succeeded)
+        .await
+        .unwrap();
+    let stored = datalib_step_problems::read(&datalib_step_problems::file_of(root, step))
+        .await
+        .unwrap();
+    rows.iter()
+        .map(|r| {
+            stored
+                .iter()
+                .find(|s| s.problem_uuid == r.problem_uuid)
+                .cloned()
+                .expect("stored")
+        })
+        .collect()
 }
 
 /// A download's problem knows only its raw entity; the one whose item is
@@ -1207,12 +1152,11 @@ async fn an_entity_problem_is_located_at_its_items_document() {
     let message = GridRow::builder()
         .uuid("msg-2")
         .provider(Provider::Slack)
-        .kind("Slack Message")
+        .kind(datalib_schema::kinds::Kind::new("Slack Message"))
         .source_label("Slack")
         .conversation_uuid("md-2")
-        .entire_chat("/chat/md-2")
         .body("a file")
-        .markdown_uuid(Some("md-2".to_string()))
+        .document_uuid(Some("md-2".to_string()))
         .build()
         .unwrap();
     insert_rows(&writer, &[chat_row("md-2", "slack"), message]).await;
@@ -1229,8 +1173,9 @@ async fn an_entity_problem_is_located_at_its_items_document() {
     };
     let located = fetch_failed("slack_attachments:T1#C1#1.1#F1", "msg-2");
     let lost = fetch_failed("slack_attachments:T1#C1#2.2#F2", "not-in-the-index");
-    insert_problems(&writer, &[located.clone(), lost.clone()]).await;
-    commit(&writer, "problems").await;
+    commit(&writer, "rows").await;
+    let stored = step_problems(&root, "slack/ingest", &[located, lost]).await;
+    let (located, lost) = (stored[0].clone(), stored[1].clone());
 
     let keys = [located.problem_uuid.clone(), lost.problem_uuid.clone()];
     let documents: Vec<Option<String>> = repo
@@ -1238,7 +1183,7 @@ async fn an_entity_problem_is_located_at_its_items_document() {
         .await
         .unwrap()
         .into_iter()
-        .map(|p| p.markdown_uuid)
+        .map(|p| p.document_uuid)
         .collect();
     assert_eq!(documents, [Some("md-2".to_string()), None]);
     assert_eq!(repo.document_problems("md-2").await.unwrap(), vec![located]);
@@ -1275,7 +1220,7 @@ async fn a_cell_finds_the_rows_located_in_it() {
         GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Lightroom)
-            .kind("Photo")
+            .kind(datalib_schema::kinds::Kind::new("Photo"))
             .source_label("Lightroom")
             .is_document(true)
             .geo(geo)

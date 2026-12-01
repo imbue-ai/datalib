@@ -6,8 +6,9 @@ use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_chatgpt_config::ChatgptRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
 /// The render step's one processor, always planned: it renders whatever
@@ -61,10 +62,21 @@ impl SourceRender for ChatgptRender {
             &parsed.unparsed,
             Some(self.render_version()),
         )?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: crate::render::render::CONTAINERS_RENDER_UNIT,
+                reads: crate::render::render::CONTAINERS_READ,
+                provider: Provider::Chatgpt,
+                source_label: crate::render::render::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            || Ok(crate::render::render::containers(&parsed, ctx.name)),
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let render_units = render_all(
             &parsed,
             ctx.name,
+            &datalib_etl::blob_cas::step_of_tree(raw_path),
             ctx.progress,
             &mut on_doc,
             ctx.page_size.bytes,

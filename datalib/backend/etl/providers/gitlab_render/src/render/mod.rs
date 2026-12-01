@@ -8,7 +8,7 @@ pub mod parse;
 use anyhow::Result;
 use datalib_etl::progress::Progress;
 use datalib_etl_forge_render_common::{render_all, ForgeProfile};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_schema::providers::Provider;
 
 pub use datalib_etl_forge_render_common::{Parsed, RenderSummary, Section};
@@ -29,13 +29,15 @@ pub use parse::parse_api_dir;
 /// v11: the description and each comment open with the one message
 ///      header every renderer writes, the review's state and `reply` as
 ///      tags in it.
-pub const RENDER_VERSION: u32 = 11;
+/// v12: the repository or project is emitted once, not copied into every
+///      change request.
+pub const RENDER_VERSION: u32 = 12;
 
 pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Gitlab,
     tag: "gitlab",
     source_label: "GitLab",
-    doc_kind: "GitLab MR",
+    doc_kind: crate::kinds::GITLAB_MR,
     doc_entity_kind: ids::KIND_MR,
     table: "merge_requests",
     container_key: "project",
@@ -51,7 +53,7 @@ pub fn render_gitlab(
     parsed: &Parsed,
     stanza: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     render_all(&PROFILE, parsed, stanza, progress, on_doc_complete)
 }

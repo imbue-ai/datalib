@@ -14,7 +14,7 @@ const KEYS: SearchKeySpec[] = [
 /** `|` marks the cursor. */
 function at(typed: string) {
   const pos = typed.indexOf("|");
-  return completingAt(typed.replace("|", ""), pos);
+  return completingAt(typed.slice(0, pos) + typed.slice(pos + 1), pos);
 }
 
 describe("words", () => {

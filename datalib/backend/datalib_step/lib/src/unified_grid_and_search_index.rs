@@ -1,0 +1,340 @@
+//! The `unified_grid_and_search_index` function: every source's render store, stacked into
+//! the unified grid table at `unified_grid_and_search_index/unified_grid_and_search_index`,
+//! then each searched source's documents into the search index's keyword
+//! tables in the same file. It keeps the inference cache to the vectors a
+//! chunk still names, and reports what search holds of each source.
+
+use futures::future::BoxFuture;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use datalib_etl::progress::Progress;
+use datalib_etl::stop::StopFlag;
+use datalib_etl_render::grid_index::{build_grid_index_for, open_index, IndexProgress};
+use datalib_schema::problems::{metric_label, Severity, METRIC};
+use serde::Deserialize;
+
+use crate::events::{Emitter, OutputClaim};
+use crate::function::Function;
+use crate::source::StepEnv;
+
+/// The one tree this step writes, `unified_grid_and_search_index/unified_grid_and_search_index`, as the
+/// applet that reads it resolves it from the data root.
+pub fn out_rel() -> String {
+    format!(
+        "{}/{}",
+        datalib_core::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR,
+        datalib_core::layout::INDEX_STEP_DIR
+    )
+}
+
+/// What a config may say to `unified_grid_and_search_index`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Params {
+    /// Sources kept out of search: in the grid, and not found by their
+    /// words or their meaning. Every other source this step reads is
+    /// searched.
+    #[serde(default)]
+    pub not_searched: Vec<String>,
+}
+
+impl Params {
+    pub fn from_json(params: serde_json::Value) -> Result<Params> {
+        if params.is_null() {
+            return Ok(Params::default());
+        }
+        serde_json::from_value(params).context("read unified_grid_and_search_index's params")
+    }
+
+    /// `sources` less the ones kept out of search.
+    fn searched(&self, sources: &[String]) -> Vec<String> {
+        sources
+            .iter()
+            .filter(|s| !self.not_searched.contains(s))
+            .cloned()
+            .collect()
+    }
+}
+
+/// The inputs whose render store this step indexes: not a source's
+/// time-series or occurrences step, which a config an older build wrote
+/// names here for their problems; a reader finds those in the steps' own
+/// stores.
+fn render_inputs(inputs: &[String]) -> Vec<String> {
+    inputs
+        .iter()
+        .filter(|input| {
+            let function = input.rsplit_once('/').map_or("", |(_, f)| f);
+            !matches!(
+                Function::parse(function),
+                Some(Function::RenderTimeSeries | Function::RenderOccurrences)
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+/// The load's status line, and how far it has read each source's render
+/// store, as `read{from=<that render step>}`: the runner takes it off the
+/// queue it keeps for this step from that render, so a pass over one large
+/// seal shows its queue falling and an ETA while it runs.
+struct Loading<'a> {
+    progress: &'a Progress,
+    inputs: &'a [String],
+}
+
+impl IndexProgress for Loading<'_> {
+    fn message(&self, msg: &str) {
+        self.progress.set_message(msg);
+    }
+
+    fn loaded(&self, source: &str, documents: usize) {
+        let from = format!("{source}/{}", datalib_etl::layout::RENDER_MARKDOWN_DIR);
+        if self.inputs.contains(&from) {
+            self.progress
+                .metric(datalib_metrics::READ, &[("from", &from)], documents as i64);
+        }
+    }
+
+    /// Said where the Sources card shows it, and counted, so a row whose
+    /// queue stands still while the indexes are made reads as working,
+    /// not stalled.
+    fn search_indexes_built(&self, built: usize, of: usize) {
+        self.progress
+            .set_message(&datalib_etl_render::grid_index::building_search_indexes(
+                built, of,
+            ));
+        self.progress
+            .metric("search_indexes_built", &[], built as i64);
+    }
+}
+
+/// The step. It needs no embedding model: its keyword pass is SQLite's
+/// FTS5, and each source's `embed` cuts the chunks the model reads.
+pub fn run<'a>(
+    data_root: &'a Path,
+    env: &'a StepEnv,
+    params: &'a Params,
+    now: Option<&'a str>,
+    emitter: &'a Emitter,
+    stop: &'a StopFlag,
+) -> BoxFuture<'a, Result<Vec<OutputClaim>>> {
+    Box::pin(run_unboxed(data_root, env, params, now, emitter, stop))
+}
+
+async fn run_unboxed(
+    data_root: &Path,
+    env: &StepEnv,
+    params: &Params,
+    now: Option<&str>,
+    emitter: &Emitter,
+    stop: &StopFlag,
+) -> Result<Vec<OutputClaim>> {
+    let db_path = datalib_core::layout::grid_index_db(data_root);
+    if let Some(parent) = db_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let pool = open_index(&db_path).await?;
+
+    // The stores to read come from the graph, not from a directory scan:
+    // the same rule the search step follows, so the two indexes agree on
+    // what a source is.
+    let render_inputs = render_inputs(&env.inputs);
+    let sources = crate::index_steps::groups_from_inputs(&render_inputs);
+    tracing::debug!(sources = %sources.join(", "), "the render stores the graph names");
+    let progress = emitter.progress();
+    let summary = build_grid_index_for(
+        &pool,
+        data_root,
+        &sources,
+        Loading {
+            progress: &progress,
+            inputs: &render_inputs,
+        },
+        now,
+        stop,
+    )
+    .await
+    .context("stack the per-source render stores")?;
+    tracing::info!(
+        // `read` is the one that says whether the cursors are working:
+        // it is how many documents were pulled out of the per-source
+        // stores at all, and on a steady-state run it should be 0.
+        read = summary.documents_read,
+        loaded = summary.documents_loaded,
+        removed = summary.documents_removed,
+        rows = summary.rows_inserted,
+        "the index is built"
+    );
+
+    // What this pass did, not a running total: the next pass reports
+    // its own, so each is a gauge, and its name says which pass.
+    for (name, n) in [
+        ("last_pass_documents_read", summary.documents_read),
+        ("last_pass_documents_loaded", summary.documents_loaded),
+        ("last_pass_documents_removed", summary.documents_removed),
+        ("last_pass_rows_inserted", summary.rows_inserted),
+        ("last_pass_search_terms_written", summary.terms_written),
+        (
+            "last_pass_search_indexes_remade",
+            summary.search_indexes_remade,
+        ),
+    ] {
+        progress.metric(name, &[], n as i64);
+    }
+    // The problems the index recorded itself, the way every step reports
+    // what it found: what the Manage row for the index shows.
+    let counts = datalib_etl_render::grid_index::own_problem_counts(&pool).await?;
+    for severity in [Severity::Error, Severity::Warning] {
+        progress.metric(
+            METRIC,
+            &[metric_label(severity)],
+            counts.get(&severity).copied().unwrap_or(0),
+        );
+    }
+
+    datalib_etl_render::grid_index::close_index(pool).await?;
+
+    let searched = params.searched(&sources);
+    for source in &searched {
+        if stop.requested() {
+            break;
+        }
+        let done = crate::search_index::update_keywords(data_root, source, &progress, stop)
+            .await
+            .with_context(|| format!("keyword-index {source}"))?;
+        progress.metric(
+            "search_index_unsettled",
+            &[("source", source.as_str())],
+            done.left_for_next_pass as i64,
+        );
+        if done != crate::search_index::Done::default() {
+            tracing::info!(
+                source = %source,
+                put = done.put,
+                removed = done.removed,
+                unsettled = done.left_for_next_pass,
+                "the source's keywords are done"
+            );
+        }
+    }
+    if !stop.requested() {
+        let dropped = crate::search_index::keep_searched(data_root, &searched).await?;
+        if dropped > 0 {
+            tracing::info!(
+                dropped,
+                "documents of sources no longer searched left the search index"
+            );
+        }
+        // No embed runs beside this step: each reads it, off disk, so the
+        // runner keeps this step waiting while one does.
+        let swept = crate::search_index::sweep(data_root, &searched).await?;
+        if swept > 0 {
+            tracing::info!(swept, "vectors no chunk names left the inference cache");
+        }
+        let held = datalib_search_index::holdings(data_root, &searched).await?;
+        for h in &held {
+            let labels = [("source", h.source.as_str())];
+            progress.metric("search_documents", &labels, h.documents as i64);
+            progress.metric(
+                "search_documents_not_embedded",
+                &labels,
+                h.not_embedded as i64,
+            );
+        }
+        progress.set_message(&holdings_summary(&held));
+    }
+
+    // The version, whether or not this pass changed anything: a pass that
+    // moved nothing must still report the version it left, or the runner
+    // takes it as new.
+    let version = version(data_root).await?;
+
+    // Every other source is sealed by now; this one is still a failure,
+    // and the Manage row should say so.
+    if !summary.sources_failed.is_empty() {
+        let failed: Vec<String> = summary
+            .sources_failed
+            .iter()
+            .map(|(source, why)| format!("{source}: {why}"))
+            .collect();
+        anyhow::bail!(
+            "indexed every other source, but could not read {}:\n{}",
+            summary.sources_failed.len(),
+            failed.join("\n")
+        );
+    }
+
+    match version {
+        Some(version) => Ok(vec![OutputClaim {
+            path: out_rel(),
+            version,
+            rows: None,
+        }]),
+        None => Ok(vec![]),
+    }
+}
+
+/// The step's one-line account of what search holds.
+fn holdings_summary(held: &[datalib_search_index::Holding]) -> String {
+    let documents: usize = held.iter().map(|h| h.documents).sum();
+    let left: usize = held.iter().map(|h| h.not_embedded).sum();
+    format!(
+        "{documents} documents in {} searched sources; {left} not embedded",
+        held.len()
+    )
+}
+
+/// What the step has published: the grid's generation, which the builder
+/// raises once per source that moved, and the search index's, which every
+/// keyword write raises. Each embed reads this step, so a keyword change
+/// alone must move it too. `None` before the grid has a file.
+pub async fn version(data_root: &Path) -> Result<Option<String>> {
+    let path = datalib_core::layout::grid_index_db(data_root);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let pool = datalib_pin::open_reader(&path).await?;
+    let grid = datalib_pin::generation(&pool).await;
+    pool.close().await;
+    let Some(grid) = grid? else {
+        return Ok(None);
+    };
+    let reader = datalib_search_index::Reader::open(
+        &path,
+        &datalib_core::layout::inference_cache_db(data_root),
+    )
+    .await?;
+    let search = match reader {
+        Some(reader) => {
+            let generation = reader.generation().await;
+            reader.close().await;
+            Some(generation?)
+        }
+        None => None,
+    };
+    Ok(Some(match search {
+        Some(search) => format!("{grid}+search{search}"),
+        None => grid,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the step's Manage row says about the whole search index.
+    #[test]
+    fn the_summary_adds_up_every_source() {
+        let h = |source: &str, documents, not_embedded| datalib_search_index::Holding {
+            source: source.to_string(),
+            documents,
+            not_embedded,
+        };
+        assert_eq!(
+            holdings_summary(&[h("mail", 12, 0), h("notes", 3, 7)]),
+            "15 documents in 2 searched sources; 7 not embedded"
+        );
+    }
+}

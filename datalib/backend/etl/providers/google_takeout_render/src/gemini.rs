@@ -2,9 +2,8 @@
 //! Gemini's response. The files a prompt attached are the prompt
 //! item's attachments, the images Gemini drew the response item's.
 
-use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::bulk::BulkUpsertable;
-use datalib_etl_chat_common::types::{NormalizedAttachment, NormalizedChat};
+use datalib_etl_chat_common::types::{FileKey, NormalizedAttachment, NormalizedChat};
 use datalib_etl_google_takeout::ingest::schema_raw::{GeminiActivityRow, GeminiAttachmentRow};
 use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::Inputs;
@@ -33,7 +32,7 @@ pub fn build(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
         let prompt = feeds::own_item(
             ids::feed_item(source_id, ids::KIND_GEMINI_PROMPT, &row.id, date_ms),
             date_ms,
-            "Gemini Prompt",
+            crate::kinds::GEMINI_PROMPT,
             problems,
         );
         let prompt_text = feeds::str_at(&row.payload, "/promptText").map(escape_md_block);
@@ -58,7 +57,7 @@ pub fn build(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
             ids::feed_item(source_id, ids::KIND_GEMINI_RESPONSE, &row.id, date_ms),
             GEMINI,
             date_ms,
-            "Gemini Response",
+            crate::kinds::GEMINI_RESPONSE,
             Vec::new(),
         );
         items.push(feeds::with_attachments(
@@ -81,7 +80,7 @@ pub fn attachment_ids(row: &Row) -> Vec<String> {
     files(&row.payload, "attachedFiles")
         .map(|(file, _)| file)
         .chain(generated_images(&row.payload))
-        .map(|file| GeminiAttachmentRow::pk_recipe(&row.id, file))
+        .map(|file| GeminiAttachmentRow::edge_id(&row.id, file))
         .collect()
 }
 
@@ -109,9 +108,10 @@ fn generated_images(payload: &Value) -> impl Iterator<Item = &str> {
 
 fn attachment(activity_id: &str, file: &str, name: &str) -> NormalizedAttachment {
     feeds::attachment(
-        GeminiAttachmentRow::pk_recipe(activity_id, file),
+        GeminiAttachmentRow::edge_id(activity_id, file),
         name,
         file,
+        FileKey::of::<GeminiAttachmentRow>(GeminiAttachmentRow::attachment(activity_id, file)),
     )
 }
 
@@ -167,23 +167,31 @@ mod tests {
         let [doc] = chat.render_units.as_slice() else {
             panic!("one document: {:?}", chat.render_units)
         };
-        assert_eq!(doc.markdown_uuid, chat.chat_uuid);
+        assert_eq!(doc.document_uuid, chat.chat_uuid);
         let [prompt, response, _, drawn] = doc.items.as_slice() else {
             panic!("{:?}", doc.items)
         };
         assert_eq!(prompt.author_display, "Me");
         assert_eq!(prompt.author_kind, AuthorKind::Account);
-        assert_eq!(prompt.kind_label.as_deref(), Some("Gemini Prompt"));
+        assert_eq!(
+            prompt.kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("Gemini Prompt")
+        );
         assert_eq!(
             prompt.attachments[0].file_name.as_deref(),
             Some("Prime Directive.txt")
         );
         assert_eq!(
             prompt.attachments[0].ref_id,
-            Some(GeminiAttachmentRow::pk_recipe(
-                "a1",
-                "Prime Directive-17.txt"
-            ))
+            Some(GeminiAttachmentRow::edge_id("a1", "Prime Directive-17.txt"))
+        );
+        assert_eq!(
+            prompt.attachments[0].key,
+            Some(FileKey {
+                edge: "gemini_attachments",
+                file: "a1/Prime Directive-17.txt".to_string()
+            }),
+            "linked by its key, its activity and its name"
         );
         assert_eq!(response.author_display, "Gemini");
         let md = response.text.as_deref().unwrap();

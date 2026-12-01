@@ -49,7 +49,7 @@ pub(crate) fn render(
         &Title {
             suffix: None,
             text: &title_text,
-            markdown_uuid: Some(&cr.uuid),
+            document_uuid: Some(&cr.uuid),
             source_url: cr.url.as_deref(),
         }
         .render(),
@@ -213,7 +213,7 @@ mod tests {
             provider: Provider::Github,
             tag: "github",
             source_label: "GitHub",
-            doc_kind: "GitHub PR",
+            doc_kind: datalib_schema::kinds::Kind::new("GitHub PR"),
             doc_entity_kind: "pull_request",
             table: "pull_requests",
             container_key: "repo",
@@ -256,7 +256,7 @@ mod tests {
             table: "t",
             row_id: "c1".into(),
             parent_row_id: "r".into(),
-            kind: "k",
+            kind: datalib_schema::kinds::Kind::new("k"),
             entity_kind: "e",
             section: Section::Inline,
             external_id: 1,

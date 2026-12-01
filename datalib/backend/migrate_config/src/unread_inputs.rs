@@ -3,7 +3,7 @@
 //! (`*/render_time_series`) or by id. They were wired in so the step
 //! could copy their problem rows; problems are now read in each step's
 //! own store, and the step passes over those inputs (`render_inputs` in
-//! `datalib_step/src/unified_grid_and_search_index.rs`). All they still
+//! `datalib_step/lib/src/unified_grid_and_search_index.rs`). All they still
 //! did was run the step again after every such render. The rewrite takes
 //! them out of the step's `inputs`, and changes nothing else. It runs
 //! after `index_step_name.rs`, so it finds the step by its current
@@ -11,7 +11,7 @@
 
 use crate::retired::names_datalib_step;
 use anyhow::{Context as _, Result};
-use datalib_dag::config_array::edit_string_array;
+use datalib_config::array::edit_string_array;
 use serde::Deserialize;
 
 use crate::index_name::NEW as UNIFIED_GRID_AND_SEARCH_INDEX_DIR;
@@ -167,13 +167,13 @@ command = "datalib-step"
 inputs = ["*/render_time_series"]
 "#;
 
-    fn check(text: &str) -> datalib_dag::config::ConfigCheck {
+    fn check(text: &str) -> datalib_dag::config_check::ConfigCheck {
         let check = crate::check_as_current(text);
         assert_eq!(check.dropped(), 0, "{}", check.render("c.toml".as_ref()));
         check
     }
 
-    fn inputs_of(check: &datalib_dag::config::ConfigCheck, id: &str) -> Vec<String> {
+    fn inputs_of(check: &datalib_dag::config_check::ConfigCheck, id: &str) -> Vec<String> {
         let step = check.cfg.steps.iter().find(|s| s.id == id).unwrap();
         step.inputs.clone()
     }

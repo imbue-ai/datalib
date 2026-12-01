@@ -2,13 +2,15 @@
 //! `chat-common` normalized model, and leave writing the markdown and
 //! the grid rows to [`datalib_etl_chat_common::render::ChatRenderer`].
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::ids;
 use super::parse::{EmailStore, EmailThreadRenderUnit, Shared};
 use anyhow::{Context, Result};
+use datalib_blob_store::ref_address;
 use datalib_contact_schema::NormalizedContact;
 use datalib_etl::blob_cas::{blake3_hex, BlobBundle, Described};
+use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::normalize::iso_to_ms;
 use datalib_etl_chat_common::people;
@@ -21,16 +23,18 @@ use datalib_etl_chat_common::unread::{is_unread, Marks};
 use datalib_etl_chat_common::TextFormat;
 use datalib_etl_email::ingest::db::{LoadedAttachment, LoadedEmail};
 use datalib_etl_email::ingest::labels;
+use datalib_etl_email::ingest::remote_refs;
+use datalib_etl_email::ingest::schema_raw::{EmlBlobRow, REMOTE_MEDIA};
 use datalib_etl_email::mailbox_labels::MailboxNode;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{
     code_span_parts, escape_md_block, escape_md_inline, escape_text, md_code_block,
     without_bidi_controls,
 };
-use datalib_etl_render::inputs::Lookup;
+use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::pages::{batches, PageSize};
 use datalib_handle::Handle;
-use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::plain_text::plain_text;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
@@ -77,7 +81,12 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 /// v25: a body loses its preheader padding, runs of characters that show
 ///     nothing; a link around blocks or around another link is written
 ///     on one line.
-pub const RENDER_VERSION: u32 = 25;
+/// v26: every account and mailbox is emitted once, an empty one too, and a
+///     thread carries its own node alone.
+/// v27: a remote image names its key, held or not, not its copy or the
+///     sender's host; a part is linked inside its `.eml` by the `.eml`'s
+///     key, not its hash.
+pub const RENDER_VERSION: u32 = 27;
 
 /// Which webmail to build each email's `↗` outlink for. Mirrors
 /// `datalib_etl_email_config::EmailOutlink`; `outlink_format` in this
@@ -147,14 +156,17 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
+/// What a person calls the source, on every row.
+pub const SOURCE_LABEL: &str = "Mail";
+
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Email,
-        source_label: "Mail".to_string(),
-        chat_kind: "Email Thread".to_string(),
-        message_kind: "Email".to_string(),
-        reaction_kind: "Email Reaction".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
+        chat_kind: crate::kinds::EMAIL_THREAD,
+        message_kind: crate::kinds::EMAIL,
+        reaction_kind: crate::kinds::EMAIL_REACTION,
         chat_entity_kind: ids::KIND_THREAD,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -298,7 +310,7 @@ pub fn render_store(
     outlink: Option<OutlinkFormat>,
     size: PageSize,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     on_page: &mut dyn FnMut(PageEnd) -> Result<()>,
 ) -> Result<()> {
     let elapsed_ms = store.scan.scan_elapsed.map(|d| d.as_millis() as u64);
@@ -329,6 +341,7 @@ pub fn render_store(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        &store.blob_step,
         store.threads,
         progress,
         on_doc_complete,
@@ -363,14 +376,21 @@ pub fn render_all(
     shared: &Shared,
     docs: &[EmailThreadRenderUnit],
     source_id: &str,
+    blob_step: &str,
     outlink: Option<OutlinkFormat>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<Rendered> {
     let lookups = Lookups::new(shared);
     let profile = profile();
-    let mut renderer =
-        ChatRenderer::new(&profile, source_id, docs.len(), progress, on_doc_complete);
+    let mut renderer = ChatRenderer::new(
+        &profile,
+        source_id,
+        blob_step,
+        docs.len(),
+        progress,
+        on_doc_complete,
+    );
     render_page(
         &lookups,
         docs,
@@ -414,7 +434,13 @@ fn render_page(
             None => batch.to_vec(),
         };
         for render_unit in batch {
-            let (chat, bundle) = build_chat(source_id, render_unit, lookups, outlink);
+            let (chat, bundle) = build_chat(
+                source_id,
+                renderer.blob_step(),
+                render_unit,
+                lookups,
+                outlink,
+            );
             renderer
                 .render_chat(&chat, &bundle)
                 .context("email chat-common render")?;
@@ -441,6 +467,7 @@ fn account_contact(source_id: &str, label: Option<&String>) -> Option<Normalized
 
 fn build_chat(
     source_id: &str,
+    blob_step: &str,
     render_unit: &EmailThreadRenderUnit,
     lookups: &Lookups,
     outlink: Option<OutlinkFormat>,
@@ -469,6 +496,8 @@ fn build_chat(
 
     for em in &render_unit.emails {
         let eml = render_unit.blobs.get(&em.blob_id);
+        // A part is linked inside its `.eml`, by the `.eml`'s key.
+        let eml_key = (EmlBlobRow::TABLE, em.blob_id.as_str());
         let parsed_eml = eml
             .map(|b| ParsedEml::from_eml_bytes(b.bytes.as_deref().unwrap_or_default()))
             .unwrap_or_default();
@@ -501,7 +530,7 @@ fn build_chat(
                     content_type: a.content_type.clone(),
                 };
                 let name = a.name.as_deref().map(without_bidi_controls);
-                render_bundle.add_part(a.blob_id.clone(), eml, part, name);
+                render_bundle.add_part(a.blob_id.clone(), eml, eml_key, part, name);
             }
         }
 
@@ -517,7 +546,9 @@ fn build_chat(
                 byte_len: inline.bytes.len() as u64,
                 content_type: inline.content_type.clone(),
             };
-            if !eml.is_some_and(|eml| render_bundle.add_part(ref_id.clone(), eml, part, None)) {
+            if !eml
+                .is_some_and(|eml| render_bundle.add_part(ref_id.clone(), eml, eml_key, part, None))
+            {
                 continue;
             }
             match &inline.cid {
@@ -552,7 +583,7 @@ fn build_chat(
 
         // Body markdown (HTML → md, cid → the part's address), then fold
         // the quoted reply history.
-        let body = email_body_markdown(&parsed_eml, atts, &linked, &inline_cid_to_href)
+        let body = email_body_markdown(&parsed_eml, atts, &linked, &inline_cid_to_href, blob_step)
             .unwrap_or_default();
         let (fresh, quoted) = split_quoted(&body);
         // Only the fresh part: a quoted reply repeats the mentions of the
@@ -719,7 +750,7 @@ fn build_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: tuid,
+            document_uuid: tuid,
             source_ref: None,
             items,
         }],
@@ -756,15 +787,58 @@ fn message_id_key(header: &str) -> Option<&str> {
     (!id.is_empty()).then_some(id)
 }
 
-const LABEL_KIND: &str = "Email Label";
-
-/// The account a thread is in, and the place its labels hang from.
+/// The account a thread is in, and the place its labels hang from. It
+/// owns itself, as every label does: each is emitted once
+/// ([`containers`]), and a thread only says where it sits.
 fn account_node(source_id: &str, account_id: &str, label: Option<String>) -> DataNodeRow {
     let id = ids::account(source_id, account_id);
-    DataNodeRow::new("", id.uuid, source_id, "Email Account")
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::EMAIL_ACCOUNT)
         .named(label)
         .upstream(id.entity_kind, id.natural_key, account_id.to_string())
         .place()
+        .owning_itself()
+}
+
+/// The render unit every account and label is emitted under. It reads both
+/// tables whole, so any change to either names it.
+pub const CONTAINERS_RENDER_UNIT: &str = "accounts and mailboxes";
+pub const CONTAINERS_READ: &[&str] = &["accounts", "mailboxes"];
+
+/// Every account and every mailbox the store holds, each once, under its
+/// account and the labels above it: an empty mailbox too, as the mail
+/// client lists it. An mbox lists no mailboxes of its own, so its labels
+/// are the ones its messages carry.
+pub fn containers(source_id: &str, shared: &Shared) -> Vec<DataNodeRow> {
+    let lookups = Lookups::new(shared);
+    let inputs = Inputs::default();
+    let mailboxes = inputs.lookup("mailboxes", &lookups.mailboxes.by_id);
+    let accounts: BTreeSet<&str> = shared
+        .accounts
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .chain(shared.mailbox_accounts.values().map(String::as_str))
+        .collect();
+    let account = |id: &str| account_node(source_id, id, lookups.account_label.get(id).cloned());
+    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
+    for id in accounts {
+        let node = account(id);
+        out.insert(node.uuid.clone(), node);
+    }
+    for (mailbox_id, account_id) in &shared.mailbox_accounts {
+        let mut at = Lineage::top().below(&account(account_id));
+        for node in label_path(
+            source_id,
+            account_id,
+            mailbox_id,
+            &lookups.mailboxes.by_name,
+            mailboxes,
+        ) {
+            let node = node.under(&at);
+            at = at.below(&node);
+            out.entry(node.uuid.clone()).or_insert(node);
+        }
+    }
+    out.into_values().collect()
 }
 
 /// One path for each mailbox any of the thread's emails is in, from the
@@ -818,10 +892,11 @@ fn label_path(
 ) -> Vec<DataNodeRow> {
     let node = |id: &str, name: &str| {
         let i = ids::mailbox(source_id, account_id, id);
-        DataNodeRow::new("", i.uuid, source_id, LABEL_KIND)
+        DataNodeRow::new("", i.uuid, source_id, crate::kinds::EMAIL_LABEL)
             .named((!name.is_empty()).then(|| name.to_string()))
             .upstream(i.entity_kind, i.natural_key, account_id.to_string())
             .place()
+            .owning_itself()
     };
     let Some(leaf) = mailboxes.get(mailbox_id) else {
         return vec![node(mailbox_id, "")];
@@ -839,9 +914,10 @@ fn label_path(
                 }
                 None => {
                     let i = ids::label_path(source_id, account_id, &prefix);
-                    DataNodeRow::new("", i.uuid, source_id, LABEL_KIND)
+                    DataNodeRow::new("", i.uuid, source_id, crate::kinds::EMAIL_LABEL)
                         .named(Some(name.to_string()))
                         .place()
+                        .owning_itself()
                 }
             });
         }
@@ -1151,6 +1227,7 @@ fn email_body_markdown(
     attachments: &[LoadedAttachment],
     linked: &HashMap<String, String>,
     inline_cid_to_href: &HashMap<String, String>,
+    blob_step: &str,
 ) -> Option<String> {
     let mut cid_to_blob = inline_cid_to_href.clone();
     for a in attachments {
@@ -1165,23 +1242,30 @@ fn email_body_markdown(
         .iter()
         .any(|p| matches!(p, BodyPart::Html(_)));
     if has_html {
-        let md = body_list_markdown(&parsed.html_body, &cid_to_blob);
+        let md = body_list_markdown(&parsed.html_body, &cid_to_blob, blob_step);
         if !md.trim().is_empty() {
             return Some(md);
         }
     }
-    let md = body_list_markdown(&parsed.text_body, &cid_to_blob);
+    let md = body_list_markdown(&parsed.text_body, &cid_to_blob, blob_step);
     (!md.trim().is_empty()).then_some(md)
 }
 
 /// Each part as markdown by its own kind: HTML through htmd after its
-/// `cid:` srcs point at the parts' addresses, plain text escaped; either
-/// without its preheader padding.
-fn body_list_markdown(parts: &[BodyPart], cid_to_blob: &HashMap<String, String>) -> String {
+/// `cid:` srcs point at the parts' addresses and its remote images at
+/// their keys, plain text escaped; either without its preheader padding.
+fn body_list_markdown(
+    parts: &[BodyPart],
+    cid_to_blob: &HashMap<String, String>,
+    blob_step: &str,
+) -> String {
     parts
         .iter()
         .map(|part| match part {
-            BodyPart::Html(html) => html_markdown(&rewrite_cid_srcs(html, cid_to_blob)),
+            BodyPart::Html(html) => html_markdown(&remote_refs::rewrite(
+                &rewrite_cid_srcs(html, cid_to_blob),
+                |url| ref_address(blob_step, REMOTE_MEDIA, url),
+            )),
             BodyPart::Plain(text) => plain_body_markdown(text),
         })
         .map(|md| super::padding::without_padding(&md))
@@ -1426,6 +1510,13 @@ fn autolink_bare_urls(s: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The page holds a remote image back until it is held only when its
+    /// edge's name says it is a third party's.
+    #[test]
+    fn a_remote_image_is_keyed_under_a_third_partys_edge() {
+        assert!(REMOTE_MEDIA.ends_with(datalib_blob_store::REMOTE_EDGE_SUFFIX));
+    }
+
     /// A misspelled `only_render_labels` entry could render nothing, and
     /// only the log said why. The label a mailbox has is not reported, and
     /// a path resolves through its parent, as the download filter's does.
@@ -1437,6 +1528,7 @@ mod tests {
                 serde_json::json!({"id": "M1", "name": "Bridge"}),
                 serde_json::json!({"id": "M2", "name": "Logs", "parentId": "M1"}),
             ],
+            mailbox_accounts: BTreeMap::new(),
         };
         let labels = ["Bridge/Logs".to_string(), "Holodek".to_string()];
         let rows = unmatched_label_rows(&shared, "mail", &labels, 9);
@@ -1782,13 +1874,26 @@ mod tree_tests {
         }
     }
 
+    /// The store's mailboxes, all in the one account.
+    fn shared(mailboxes: Vec<serde_json::Value>) -> Shared {
+        let mailbox_accounts = mailboxes
+            .iter()
+            .filter_map(|m| Some((m.get("id")?.as_str()?.to_string(), ACCT.to_string())))
+            .collect();
+        Shared {
+            accounts: vec![(ACCT.into(), json!({"name": ACCT}))],
+            mailboxes,
+            mailbox_accounts,
+        }
+    }
+
     /// The thread's one document, rendered from `emails` filed as
     /// `filed` (email id, mailbox ids) against `mailboxes`.
     fn render(
         mailboxes: Vec<serde_json::Value>,
         emails: Vec<LoadedEmail>,
         filed: &[(&str, &[&str])],
-    ) -> RenderedMarkdown {
+    ) -> RenderedDocument {
         let mut render_unit = EmailThreadRenderUnit {
             account_id: ACCT.into(),
             thread_id: "T1".into(),
@@ -1801,15 +1906,13 @@ mod tree_tests {
                 in_mailboxes.iter().map(|m| m.to_string()).collect(),
             );
         }
-        let shared = Shared {
-            accounts: vec![(ACCT.into(), json!({"name": ACCT}))],
-            mailboxes,
-        };
+        let shared = shared(mailboxes);
         let mut docs = Vec::new();
         render_all(
             &shared,
             &[render_unit],
             "mail",
+            "mail/ingest",
             None,
             &Progress::noop(),
             &mut |d| {
@@ -1826,31 +1929,36 @@ mod tree_tests {
         ids::mailbox("mail", ACCT, id).uuid
     }
 
-    /// Each node's (uuid, parent, name), for the data_nodes of `kind`.
+    /// Each node's (uuid, parent, name), for the nodes of `kind`.
     fn of_kind<'a>(
-        doc: &'a RenderedMarkdown,
+        nodes: &'a [DataNodeRow],
         kind: &str,
     ) -> Vec<(&'a str, Option<&'a str>, Option<&'a str>)> {
-        doc.data_nodes
+        nodes
             .iter()
             .filter(|n| n.kind == kind)
             .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref(), n.name.as_deref()))
             .collect()
     }
 
-    /// A thread sits in its account, the place; it is filed under every
-    /// label any of its emails carries, and a Gmail label nests by the `/`
-    /// in its name. `Work/Clients` has no label of its own, so it is a node
-    /// keyed by its path; `Work` is Google's label.
+    /// Every account and label is listed once, an empty one too, and a
+    /// Gmail label nests by the `/` in its name: `Work/Clients` has no
+    /// label of its own, so it is a node keyed by its path; `Work` is
+    /// Google's label. A thread carries its own node alone: it sits in its
+    /// account, the place, and is filed under every label any of its
+    /// emails carries.
     #[test]
     fn a_thread_is_in_its_account_and_filed_under_its_emails_nested_labels() {
         let gmail = |label: &str| labels::gmail_mailbox_id(ACCT, label);
+        let mailboxes = vec![
+            json!({"id": gmail("INBOX"), "name": "Inbox", "role": "inbox"}),
+            json!({"id": gmail("Label_1"), "name": "Work"}),
+            json!({"id": gmail("Label_3"), "name": "Work/Clients/Acme"}),
+            json!({"id": gmail("Label_9"), "name": "Shore leave"}),
+        ];
+        let listed = containers("mail", &shared(mailboxes.clone()));
         let doc = render(
-            vec![
-                json!({"id": gmail("INBOX"), "name": "Inbox", "role": "inbox"}),
-                json!({"id": gmail("Label_1"), "name": "Work"}),
-                json!({"id": gmail("Label_3"), "name": "Work/Clients/Acme"}),
-            ],
+            mailboxes,
             vec![email("E1", "one@x", None), email("E2", "two@x", None)],
             &[
                 ("E1", &[gmail("INBOX").as_str()]),
@@ -1860,33 +1968,37 @@ mod tree_tests {
         let account = ids::account("mail", ACCT).uuid;
         let thread = ids::thread("mail", ACCT, "T1").uuid;
         assert_eq!(
-            of_kind(&doc, "Email Account"),
+            of_kind(&listed, "Email Account"),
             [(account.as_str(), None, Some(ACCT))]
         );
-        let chat = doc.data_nodes.iter().find(|n| n.uuid == thread).unwrap();
+        let [chat] = doc.data_nodes.as_slice() else {
+            panic!(
+                "the thread carries its own node alone: {:?}",
+                doc.data_nodes
+            )
+        };
+        assert_eq!(chat.uuid, thread);
         assert_eq!(chat.parent_uuid.as_deref(), Some(account.as_str()));
         assert!(chat.read_together && !chat.is_place, "{chat:?}");
         let implied = ids::label_path("mail", ACCT, "Work/Clients").uuid;
-        let (inbox, work, acme) = (
+        let (inbox, work, acme, shore) = (
             mailbox(&gmail("INBOX")),
             mailbox(&gmail("Label_1")),
             mailbox(&gmail("Label_3")),
+            mailbox(&gmail("Label_9")),
         );
-        let mut labels = of_kind(&doc, "Email Label");
+        let mut labels = of_kind(&listed, "Email Label");
         labels.sort();
         let mut want = vec![
             (inbox.as_str(), Some(account.as_str()), Some("Inbox")),
             (work.as_str(), Some(account.as_str()), Some("Work")),
             (implied.as_str(), Some(work.as_str()), Some("Clients")),
             (acme.as_str(), Some(implied.as_str()), Some("Acme")),
+            (shore.as_str(), Some(account.as_str()), Some("Shore leave")),
         ];
         want.sort();
         assert_eq!(labels, want);
-        assert!(doc
-            .data_nodes
-            .iter()
-            .filter(|n| n.kind == "Email Label")
-            .all(|n| n.is_place));
+        assert!(listed.iter().all(|n| n.is_place && n.owns_itself()));
         let mut filed: Vec<(&str, &str)> = doc
             .filings
             .iter()
@@ -1910,18 +2022,17 @@ mod tree_tests {
     /// `/` in its name is just a character.
     #[test]
     fn a_jmap_mailbox_nests_by_its_parent_id() {
-        let doc = render(
-            vec![
+        let listed = containers(
+            "mail",
+            &shared(vec![
                 json!({"id": "M0", "name": "Work"}),
                 json!({"id": "M1", "name": "Clients", "parentId": "M0"}),
                 json!({"id": "M2", "name": "Q1/Q2"}),
-            ],
-            vec![email("E1", "one@x", None)],
-            &[("E1", &["M1", "M2"])],
+            ]),
         );
         let account = ids::account("mail", ACCT).uuid;
         let (work, clients, quarters) = (mailbox("M0"), mailbox("M1"), mailbox("M2"));
-        let mut labels = of_kind(&doc, "Email Label");
+        let mut labels = of_kind(&listed, "Email Label");
         labels.sort();
         let mut want = vec![
             (work.as_str(), Some(account.as_str()), Some("Work")),
@@ -1930,7 +2041,7 @@ mod tree_tests {
         ];
         want.sort();
         assert_eq!(labels, want);
-        let clients_node = doc.data_nodes.iter().find(|n| n.uuid == clients).unwrap();
+        let clients_node = listed.iter().find(|n| n.uuid == clients).unwrap();
         assert_eq!(
             (
                 clients_node.upstream_entity_kind.as_deref(),

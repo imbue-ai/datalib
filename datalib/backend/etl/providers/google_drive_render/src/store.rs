@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read as _;
 
 use anyhow::{Context, Result};
-use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl_google_drive::ingest::api::FOLDER_MIME;
 use datalib_etl_google_drive::ingest::schema_raw::{
     CAPTURES, CAPTURE_PARTS, COMMENTS, DRIVES, FILES, FILE_PARENTS, FOLDERS, PART_NATIVE,
@@ -59,6 +58,10 @@ pub struct Listing {
     /// The files to render; `None` renders every Doc.
     pub render: Option<HashSet<String>>,
     pub places: Places,
+    /// Every Doc that renders, in scope or not, with the parents its
+    /// listing entry names: what the folders a Doc is in are worked out
+    /// from.
+    pub rendered_docs: BTreeMap<String, Vec<String>>,
 }
 
 impl Listing {
@@ -113,6 +116,7 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
         render: range.narrow(forward.as_ref()),
         ..Listing::default()
     };
+    let mut doc_parents: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for row in sql!(
         "google_drive_render.list_files",
         "SELECT id, json(payload) AS payload FROM files"
@@ -131,6 +135,10 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
             .as_ref()
             .and_then(|e| e.get("mimeType"))
             .and_then(Value::as_str);
+        if mime == Some(DOC_MIME) {
+            let parents = entry.as_ref().map(crate::tree::parents).unwrap_or_default();
+            doc_parents.insert(id.clone(), parents);
+        }
         if mime != Some(DOC_MIME) && mime != Some(FOLDER_MIME) {
             let kind = mime
                 .unwrap_or("unknown")
@@ -161,6 +169,9 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
     .context("read captures")?
     {
         let file: String = row.try_get("file_id")?;
+        if let Some(parents) = doc_parents.remove(&file) {
+            out.rendered_docs.insert(file.clone(), parents);
+        }
         if !out.docs.contains_key(&file) {
             continue;
         }
@@ -294,22 +305,3 @@ pub async fn native(db: &RawDb, capture: &Capture) -> Result<Result<Value, Probl
     }
     Ok(serde_json::from_slice(&json).map_err(|e| unreadable(format!("{blake3} is not JSON: {e}"))))
 }
-
-/// The capture's images, keyed by their part row id.
-pub async fn images(db: &RawDb, capture: &Capture) -> Result<BlobBundle> {
-    let refs: Vec<String> = capture
-        .parts
-        .iter()
-        .filter(|(_, part, _)| part.starts_with("image:"))
-        .map(|(id, _, _)| id.clone())
-        .collect();
-    let mut bundles = BlobBundle::load_many(db.pool(), Some(db.cas()), IMAGES_SQL, [((), refs)])
-        .await
-        .context("load images")?;
-    Ok(bundles.remove(&()).unwrap_or_default())
-}
-
-const IMAGES_SQL: &str = "
-    SELECT id AS ref_id, blake3, NULL AS content_type, NULL AS upstream_name
-      FROM capture_parts
-     WHERE id IN ({placeholders}) AND blake3 IS NOT NULL";
