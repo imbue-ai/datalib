@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn a_hit_on_ids_alone_shows_nothing_of_its_own() {
         let raw = "@@ -1,3 @@ (0 before, 56 after)\n---\n\
-                   markdown_uuid: 00000000-0000-8000-8000-000000000002\nsource_id: sickbay";
+                   document_uuid: 00000000-0000-8000-8000-000000000002\nsource_id: sickbay";
         assert_eq!(display_snippet(raw), "");
     }
 

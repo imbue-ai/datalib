@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use datalib_config::Verb;
+
 use crate::artifact::ArtifactPath;
 use crate::events::StepProgress;
 
@@ -74,7 +76,7 @@ pub struct StepSpec {
     /// The named locks it holds while it runs (`supervisor::locks`);
     /// `None` for the default one its shape gives it. Not in the
     /// fingerprint: it changes when the step may run, not what it makes.
-    pub locks: Option<Vec<(String, crate::supervisor::locks::Hold)>>,
+    pub locks: Option<Vec<(String, datalib_config::locks::Hold)>>,
     /// The `[[groups]]` entry its id's first part names, when one does.
     /// Labels what the step reports; the runner does nothing else with it.
     pub group: Option<String>,

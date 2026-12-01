@@ -47,7 +47,7 @@ pub(crate) fn row(uuid: &str, parent: &str, markdown: &str, created_at: &str) ->
         .author(Some("Geordi La Forge".to_string()))
         .conversation_uuid(markdown)
         .body(format!("about {uuid}"))
-        .markdown_uuid(Some(markdown.to_string()))
+        .document_uuid(Some(markdown.to_string()))
         .parent_uuid(Some(parent.to_string()))
         .build()
         .expect("a valid row")
@@ -110,7 +110,7 @@ pub(crate) fn thread_in(ws: &str, channel_uuid: &str, t: &str, minute: u32) -> R
     own.place_uuid = in_channel.place_uuid.clone();
     RenderedMarkdown {
         text_hash_blake3: None,
-        markdown_uuid: t.to_string(),
+        document_uuid: t.to_string(),
         source_id: SOURCE.to_string(),
         upstream_cursor: None,
         render_unit_key: None,
@@ -339,7 +339,7 @@ async fn a_level_holds_only_places() {
             kind: "Slack workspace".into(),
             name: Some("#ws".into()),
             preview: Some(String::new()),
-            markdown_uuid: None,
+            document_uuid: None,
             places_below: true,
         }]
     );
@@ -366,7 +366,7 @@ async fn a_level_holds_only_places() {
     library.sync(vec![], vec![wiki], vec![]).await;
     let page = level(repo, "bridge", 10).await;
     assert_eq!(page.len(), 1, "{page:?}");
-    assert_eq!(page[0].markdown_uuid.as_deref(), Some("wiki"));
+    assert_eq!(page[0].document_uuid.as_deref(), Some("wiki"));
     assert_eq!(page[0].preview.as_deref(), Some("about wiki"));
 }
 
@@ -402,7 +402,7 @@ async fn a_node_is_read_by_its_uuid() {
             kind: "Slack channel".into(),
             name: Some("#bridge".into()),
             preview: Some(String::new()),
-            markdown_uuid: None,
+            document_uuid: None,
             places_below: false,
         })
     );
@@ -411,7 +411,7 @@ async fn a_node_is_read_by_its_uuid() {
         .await
         .expect("read t1")
         .expect("t1 is a node");
-    assert_eq!(thread.markdown_uuid.as_deref(), Some("t1"), "{thread:?}");
+    assert_eq!(thread.document_uuid.as_deref(), Some("t1"), "{thread:?}");
     assert_eq!(repo.node("nowhere").await.expect("read nowhere"), None);
 }
 

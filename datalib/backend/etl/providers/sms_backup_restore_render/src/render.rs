@@ -289,7 +289,7 @@ fn build_chats(
         }];
         let conversation = ids::conversation(source_id, &id);
         let whole = NormalizedDoc {
-            markdown_uuid: conversation.uuid.clone(),
+            document_uuid: conversation.uuid.clone(),
             source_ref: None,
             items,
             orphan_reactions: Vec::new(),
@@ -631,7 +631,7 @@ mod tests {
             "one document, not one a month"
         );
         let doc = &chats[0].render_units[0];
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         assert!(doc.source_ref.is_none(), "the chat's own backpointer");
         let natives: Vec<_> = doc
             .items

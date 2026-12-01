@@ -348,7 +348,7 @@ fn build_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: id.uuid,
+            document_uuid: id.uuid,
             // A subagent's transcript is its own kind of document; the
             // profile's `chat_entity_kind` names the session's.
             source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
@@ -1226,7 +1226,7 @@ mod tree_tests {
         session: &str,
         subagent: &str,
     ) {
-        let doc = |uuid: &str| docs.iter().find(|d| d.markdown_uuid == uuid).unwrap();
+        let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
         let s = |x: &str| x.to_string();
         // Each document carries its own node alone; the project is emitted
         // once, and the session is its own document.

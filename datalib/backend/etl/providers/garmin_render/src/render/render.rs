@@ -42,7 +42,7 @@ const KIND_ACTIVITY: &str = "activity";
 const KIND_LISTINGS: &str = "listings";
 const KIND_ITEM: &str = "item";
 
-/// The page's `markdown_uuid`: one page per source and no Garmin-side
+/// The page's `document_uuid`: one page per source and no Garmin-side
 /// object behind it, so its key is the source id. No stamp: the page's
 /// `created_at` is its first weigh-in, not the page's own.
 pub fn document_uuid(source_id: &str) -> String {
@@ -147,7 +147,7 @@ impl Out<'_> {
         let data_nodes = place(self.source_id, kind, m_uuid, &mut rows);
         (self.on_doc)(RenderedMarkdown {
             text_hash_blake3: None,
-            markdown_uuid: m_uuid.to_string(),
+            document_uuid: m_uuid.to_string(),
             source_id: self.source_id.to_string(),
             // Not the raw HEAD: it moves on every ingest, and a row whose
             // content did not change may carry nothing per-run.
@@ -197,7 +197,7 @@ fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [GridRow]) -> Vec
 /// matter drawn, then the title.
 fn head(m_uuid: &str, source_id: &str, title: &str, created_at: Option<&str>) -> (Front, String) {
     let front = Front::new()
-        .plain("markdown_uuid", m_uuid)
+        .plain("document_uuid", m_uuid)
         .plain("source_id", source_id)
         .plain("provider", Provider::Garmin)
         .name("title", title)
@@ -208,7 +208,7 @@ fn head(m_uuid: &str, source_id: &str, title: &str, created_at: Option<&str>) ->
         &Title {
             suffix: None,
             text: title,
-            markdown_uuid: Some(m_uuid),
+            document_uuid: Some(m_uuid),
             source_url: None,
         }
         .render(),
@@ -369,7 +369,7 @@ fn render_family(
                 .conversation_name(Some(title.clone()))
                 .conversation_uuid(m_uuid.clone())
                 .body(text)
-                .markdown_uuid(Some(m_uuid.clone()))
+                .document_uuid(Some(m_uuid.clone()))
                 .upstream_id(Some(family.slug().to_string()))
                 .upstream_entity_kind(Some(KIND_METRIC_PAGE.to_string()))
                 .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
@@ -432,7 +432,7 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
             .conversation_name(Some(title.clone()))
             .conversation_uuid(m_uuid.clone())
             .body(format!("{title}\n{count} days"))
-            .markdown_uuid(Some(m_uuid.clone()))
+            .document_uuid(Some(m_uuid.clone()))
             .upstream_id(Some(source_id.to_string()))
             .upstream_entity_kind(Some(KIND_DAILY_LOG.to_string()))
             .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
@@ -457,7 +457,7 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
                     .body(format!("{date}\n{}", text.join("\n")))
                     .upstream_id(Some((*date).clone()))
                     .upstream_entity_kind(Some(KIND_DAY.to_string()))
-                    .markdown_uuid(Some(m_uuid.clone()))
+                    .document_uuid(Some(m_uuid.clone()))
                     .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems),
             );
         }
@@ -503,7 +503,7 @@ fn render_activity(
                 .conversation_name(Some(name.clone()))
                 .conversation_uuid(m_uuid.clone())
                 .body(activities::row_text(a))
-                .markdown_uuid(Some(m_uuid.clone()))
+                .document_uuid(Some(m_uuid.clone()))
                 .upstream_id(Some(a.id.clone()))
                 .upstream_entity_kind(Some(KIND_ACTIVITY.to_string()))
                 .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
@@ -566,7 +566,7 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
             .conversation_name(Some(title.clone()))
             .conversation_uuid(m_uuid.clone())
             .body(format!("{title}\n{count} entries"))
-            .markdown_uuid(Some(m_uuid.clone()))
+            .document_uuid(Some(m_uuid.clone()))
             .upstream_id(Some(source_id.to_string()))
             .upstream_entity_kind(Some(KIND_LISTINGS.to_string()))
             .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
@@ -587,7 +587,7 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
                     .body(format!("{name}\n{said}"))
                     .upstream_id(Some(item.id.clone()))
                     .upstream_entity_kind(Some(KIND_ITEM.to_string()))
-                    .markdown_uuid(Some(m_uuid.clone()))
+                    .document_uuid(Some(m_uuid.clone()))
                     .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems),
             );
         }
@@ -746,7 +746,7 @@ fn build_grid_rows(
         .conversation_name(Some(title.clone()))
         .conversation_uuid(m_uuid.to_string())
         .body(text)
-        .markdown_uuid(Some(m_uuid.to_string()))
+        .document_uuid(Some(m_uuid.to_string()))
         .upstream_id(Some(source_id.to_string()))
         .upstream_entity_kind(Some(KIND_PAGE.to_string()))
         .build_or_record(source_id, m_uuid, RENDER_VERSION, problems)
@@ -767,7 +767,7 @@ fn build_grid_rows(
                 .body(format!("{} (device {})", d.name, d.id))
                 .upstream_id(Some(d.id.clone()))
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))
-                .markdown_uuid(Some(m_uuid.to_string()))
+                .document_uuid(Some(m_uuid.to_string()))
                 .build_or_record(source_id, m_uuid, RENDER_VERSION, problems),
         );
     }
@@ -861,7 +861,7 @@ mod tests {
                 .body("b".to_string())
                 .upstream_id(Some("g".to_string()))
                 .upstream_entity_kind(Some(KIND_PAGE.to_string()))
-                .markdown_uuid(Some("page".to_string()))
+                .document_uuid(Some("page".to_string()))
                 .build()
                 .unwrap()
         };

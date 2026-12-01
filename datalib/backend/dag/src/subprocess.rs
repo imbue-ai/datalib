@@ -39,10 +39,10 @@ pub enum Shrink {
 }
 
 impl Shrink {
-    pub fn verb(self) -> crate::step::Verb {
+    pub fn verb(self) -> datalib_config::Verb {
         match self {
-            Shrink::Collect => crate::step::Verb::Collect,
-            Shrink::Compact => crate::step::Verb::Compact,
+            Shrink::Collect => datalib_config::Verb::Collect,
+            Shrink::Compact => datalib_config::Verb::Compact,
         }
     }
 }
@@ -779,7 +779,8 @@ mod tests {
     use super::*;
     use crate::graph::Graph;
     use crate::scheduler::{Runner, StepStatus};
-    use crate::step::{StepRun, StepSpec, Verb};
+    use crate::step::{StepRun, StepSpec};
+    use datalib_config::Verb;
 
     #[derive(Default)]
     struct Recorder(Mutex<Vec<Event>>);
@@ -1273,7 +1274,7 @@ mod tests {
         let mut runner = Runner::new(root.path()).stop_on(stop_rx);
         runner
             .lock_slots
-            .insert(crate::supervisor::locks::NETWORK.into(), 1);
+            .insert(datalib_config::locks::NETWORK.into(), 1);
         let round = tokio::spawn(async move { runner.run(&g).await });
 
         let count = || std::fs::read_dir(&started).unwrap().count();
@@ -2305,7 +2306,7 @@ mod tests {
     /// The request that re-runs what the pass marked, and the prepare job
     /// naming it, are one write. Written apart, a reader between them saw
     /// the pass over and nothing re-running what it marked, which the
-    /// upgrade screen draws as a re-run that failed. Refusing the request
+    /// upgrade pill draws as a re-run that failed. Refusing the request
     /// stands in for that reader without a race: the write fails, and the
     /// job names no request and stays open.
     #[tokio::test]
@@ -2354,7 +2355,7 @@ mod tests {
     /// The upgrade is one job: it stays open while a step the pass marked
     /// `needs_rerun` has not run again, even once the request the loop
     /// opened for it has closed failed, and it closes when a later sync
-    /// runs the step. The library waits on that one job.
+    /// runs the step. The app's upgrade pill reads that one job.
     #[tokio::test]
     async fn the_upgrade_stays_open_until_what_it_marked_has_run_again() {
         use crate::supervisor::store::RequestOutcome;

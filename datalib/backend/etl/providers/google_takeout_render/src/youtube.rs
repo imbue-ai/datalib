@@ -106,7 +106,7 @@ mod tests {
         }];
         let chats = build_history("gt", &rows);
         let item = &chats[0].render_units[0].items[0];
-        assert_eq!(chats[0].render_units[0].markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(chats[0].render_units[0].document_uuid, chats[0].chat_uuid);
         assert_eq!(
             item.text.as_deref(),
             Some(
@@ -127,7 +127,7 @@ mod tests {
         let [doc] = chats[0].render_units.as_slice() else {
             panic!("one document")
         };
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         let titles: Vec<_> = doc.items.iter().map(|i| i.text.as_deref()).collect();
         assert_eq!(titles, [Some("Data"), Some("Riker")]);
     }

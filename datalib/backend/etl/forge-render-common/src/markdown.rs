@@ -49,7 +49,7 @@ pub(crate) fn render(
         &Title {
             suffix: None,
             text: &title_text,
-            markdown_uuid: Some(&cr.uuid),
+            document_uuid: Some(&cr.uuid),
             source_url: cr.url.as_deref(),
         }
         .render(),

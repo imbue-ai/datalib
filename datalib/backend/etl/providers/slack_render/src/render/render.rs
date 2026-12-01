@@ -399,7 +399,7 @@ fn build_chat(
         org_name: lookups.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: thread_uuid,
+            document_uuid: thread_uuid,
             source_ref: None,
             items,
         }],

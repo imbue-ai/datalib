@@ -26,18 +26,18 @@ async function openADocument(page: Page): Promise<string> {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { markdown_uuid: string | null; provider: string }[];
+    rows: { document_uuid: string | null; provider: string }[];
   };
   // An email: the content this frame is most for.
-  const pick = rows.find((r) => r.markdown_uuid && r.provider === "email");
+  const pick = rows.find((r) => r.document_uuid && r.provider === "email");
   expect(pick, "fixture must have an email").toBeTruthy();
-  await page.goto(`/chat/${pick!.markdown_uuid}`);
+  await page.goto(`/chat/${pick!.document_uuid}`);
   // The copy button is the app's decoration, so the body is painted and
   // the app's code has been in the frame.
   await expect(
     page.frameLocator("iframe.doc-frame").locator("button.copy-link").first(),
   ).toBeAttached({ timeout: 10_000 });
-  return pick!.markdown_uuid!;
+  return pick!.document_uuid!;
 }
 
 test("a document's frame runs no inline script", async ({ page }) => {
@@ -258,11 +258,11 @@ async function quarksUuid(page: Page): Promise<string> {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { markdown_uuid: string | null; conversation_name: string }[];
+    rows: { document_uuid: string | null; conversation_name: string }[];
   };
-  const prize = rows.find((r) => r.markdown_uuid && /holosuite/i.test(r.conversation_name));
+  const prize = rows.find((r) => r.document_uuid && /holosuite/i.test(r.conversation_name));
   expect(prize, "the fixture must have Quark's prize email").toBeTruthy();
-  return prize!.markdown_uuid!;
+  return prize!.document_uuid!;
 }
 
 /** What the email managed to do, read from every window and frame of the context. */
@@ -555,11 +555,11 @@ async function barTabHref(page: Page): Promise<string> {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { markdown_uuid: string | null; conversation_name: string }[];
+    rows: { document_uuid: string | null; conversation_name: string }[];
   };
-  const tab = rows.find((r) => r.markdown_uuid && /bar tab/i.test(r.conversation_name));
+  const tab = rows.find((r) => r.document_uuid && /bar tab/i.test(r.conversation_name));
   expect(tab, "the fixture must have Quark's bar tab").toBeTruthy();
-  await page.goto(`/chat/${tab!.markdown_uuid}`);
+  await page.goto(`/chat/${tab!.document_uuid}`);
   const link = page.frameLocator("iframe.doc-frame").getByRole("link", { name: "bar_tab.xsl" });
   await expect(link).toBeAttached({ timeout: 10_000 });
   const href = await link.getAttribute("href");

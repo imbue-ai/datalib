@@ -23,7 +23,8 @@ use super::ids;
 use super::parse::{Blob, DocRenderUnit, Event, ParsedBeeper, Person, Room};
 use super::RENDER_VERSION;
 
-/// Each avatar the blob store holds as an image, by blake3.
+/// Each avatar the blob store holds as an image, by its path under
+/// `media/`, linked by its key.
 pub type Avatars = HashMap<String, Photo>;
 
 /// Everything one network's chats need to render: the profile that
@@ -37,7 +38,7 @@ pub struct NetworkChats {
 /// `problems` row on that document rather than a skip nobody sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unrendered {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub why: String,
 }
 
@@ -56,7 +57,7 @@ pub fn to_networks(
         // on its document, and the rest of the run goes on.
         let Some(room) = parsed.rooms.get(&doc.room_uuid) else {
             unrendered.push(Unrendered {
-                markdown_uuid: ids::room(source_id, &doc.room_uuid).uuid,
+                document_uuid: ids::room(source_id, &doc.room_uuid).uuid,
                 why: format!(
                     "its events name room {}, which the parse did not read",
                     doc.room_uuid
@@ -203,7 +204,7 @@ fn to_chat(
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: ids::room(source_id, &room.native_room_id).uuid,
+            document_uuid: ids::room(source_id, &room.native_room_id).uuid,
             source_ref: None,
             items,
             orphan_reactions,
@@ -309,7 +310,11 @@ fn contact(source_id: &str, p: &Person, avatars: &Avatars) -> Option<NormalizedC
     let mut c = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
     c.names = p.names.clone();
     c.handles = p.handles.clone();
-    c.photo = p.avatar.as_ref().and_then(|h| avatars.get(h)).cloned();
+    c.photo = p
+        .avatar
+        .as_ref()
+        .and_then(|(path, _)| avatars.get(path))
+        .cloned();
     c.account = p.is_self;
     Some(c)
 }
@@ -431,7 +436,7 @@ mod tests {
         assert_eq!(networks[0].chats.len(), 1);
         assert_eq!(unrendered.len(), 1);
         assert_eq!(
-            unrendered[0].markdown_uuid,
+            unrendered[0].document_uuid,
             ids::room("beeper", "!enterprise:beeper.local").uuid
         );
     }

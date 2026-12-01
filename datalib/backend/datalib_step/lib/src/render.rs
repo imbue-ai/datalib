@@ -364,7 +364,7 @@ pub fn render_source(
             Emitted::Document(md) => {
                 store
                     .put_document(md)
-                    .with_context(|| format!("store document {}", md.markdown_uuid))?;
+                    .with_context(|| format!("store document {}", md.document_uuid))?;
                 docs += 1;
                 progress.metric("documents_rendered_total", &[], docs as i64);
             }
@@ -445,9 +445,9 @@ pub fn render_source(
             ReadScope::Partial => store
                 .put_entity_problems(&[], rows)
                 .context("record the parse's entity problems"),
-            ReadScope::Document(markdown_uuid) => store
-                .put_document_problems(markdown_uuid, rows)
-                .with_context(|| format!("record problems of document {markdown_uuid}")),
+            ReadScope::Document(document_uuid) => store
+                .put_document_problems(document_uuid, rows)
+                .with_context(|| format!("record problems of document {document_uuid}")),
         }
     };
     // The raw commit each processor rendered from, or `None` for one
@@ -786,7 +786,7 @@ pub(crate) struct Sealed {
 /// The problem a document of a kept render unit carries. Scoped to the
 /// document, so it reaches the document's banner, and it clears when
 /// the render unit next renders it, or removes it.
-fn kept_problem(source_id: &str, markdown_uuid: &str, ending: &Ending) -> Option<ProblemRow> {
+fn kept_problem(source_id: &str, document_uuid: &str, ending: &Ending) -> Option<ProblemRow> {
     use datalib_schema::problems::{Outcome, Problem, Reason, Scope};
     let Fate::Kept(why) = &ending.fate else {
         return None;
@@ -794,14 +794,14 @@ fn kept_problem(source_id: &str, markdown_uuid: &str, ending: &Ending) -> Option
     Some(match why {
         Kept::Failed(why) => datalib_etl_render::processor::document_failed(
             source_id,
-            markdown_uuid,
+            document_uuid,
             why,
             ending.render_version,
         ),
         Kept::Unexplained => ProblemRow::new(
             source_id,
             Stage::Render,
-            Scope::Markdown(markdown_uuid),
+            Scope::Markdown(document_uuid),
             None,
             Outcome::Ok,
             Problem::explained(
@@ -1523,7 +1523,7 @@ mod plan_tests {
             .source_label("Test")
             .conversation_uuid(uuid)
             .body("body")
-            .markdown_uuid(Some(uuid.to_string()))
+            .document_uuid(Some(uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
             .build()
@@ -1531,7 +1531,7 @@ mod plan_tests {
         store
             .put_document(&RenderedMarkdown {
                 text_hash_blake3: None,
-                markdown_uuid: uuid.to_string(),
+                document_uuid: uuid.to_string(),
                 source_id: "src".into(),
                 upstream_cursor: None,
                 render_unit_key: render_unit_key.map(String::from),
@@ -1812,7 +1812,7 @@ mod stale_tree_tests {
             .source_label("Test")
             .conversation_uuid(chat_uuid)
             .body("body")
-            .markdown_uuid(Some(chat_uuid.to_string()))
+            .document_uuid(Some(chat_uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
             .build()
@@ -1820,7 +1820,7 @@ mod stale_tree_tests {
         store
             .put_document(&RenderedMarkdown {
                 text_hash_blake3: None,
-                markdown_uuid: chat_uuid.to_string(),
+                document_uuid: chat_uuid.to_string(),
                 source_id: "claude_web".into(),
                 upstream_cursor: None,
                 render_unit_key: None,

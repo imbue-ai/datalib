@@ -95,7 +95,7 @@ impl SourceRender for SignalRender {
         )
         .context("signal render_all")?;
         for u in &summary.unrendered {
-            ctx.report_document_failed(&u.markdown_uuid, &u.why, Some(self.render_version()))?;
+            ctx.report_document_failed(&u.document_uuid, &u.why, Some(self.render_version()))?;
         }
         // A chat this run looked at that came back with no items builds
         // no chat at all, so chat-common never sees it: declared with

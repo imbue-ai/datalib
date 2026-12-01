@@ -325,7 +325,7 @@ fn render_one(
 
     RenderedMarkdown {
         text_hash_blake3: None,
-        markdown_uuid: doc_uuid.to_string(),
+        document_uuid: doc_uuid.to_string(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         // The render unit is the raw row, not the document: the id carries a

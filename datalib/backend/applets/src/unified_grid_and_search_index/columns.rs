@@ -142,7 +142,7 @@ pub fn rows_spec() -> RowsSpec {
     RowsSpec {
         row_key: G::Uuid.as_str(),
         document: DocumentLink {
-            fields: &["markdown_uuid", "uuid"],
+            fields: &["document_uuid", "uuid"],
             anchor: "uuid",
             link: Some("link"),
         },
@@ -405,9 +405,9 @@ pub const UNTITLED_DOCUMENT: &str = "Untitled document";
 /// A document as its chip: its title, led by the mark of the source it
 /// came from, named by its `datalib:doc` URI so the viewer draws, opens
 /// and copies it as a document (docs/dev/chips.md §"A document").
-pub fn document_identity(markdown_uuid: &str, title: Option<&str>, source: &Identity) -> Identity {
+pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Identity) -> Identity {
     Identity {
-        id: markdown_uuid.to_string(),
+        id: document_uuid.to_string(),
         label: title
             .map(str::trim)
             .filter(|t| !t.is_empty())
@@ -415,7 +415,7 @@ pub fn document_identity(markdown_uuid: &str, title: Option<&str>, source: &Iden
             .to_string(),
         icon: source.icon.clone(),
         detail: Some(source.label.clone()),
-        entity: Some(datalib_uri::Name::doc(markdown_uuid, None).write()),
+        entity: Some(datalib_uri::Name::doc(document_uuid, None).write()),
     }
 }
 
@@ -594,7 +594,7 @@ impl Sources {
             row.contact_page.as_deref(),
         );
         row.document_ref = row
-            .markdown_uuid
+            .document_uuid
             .as_deref()
             .map(|doc| document_identity(doc, row.document_title.as_deref(), &source));
         row.subject_ref = subject_identities(
@@ -889,7 +889,7 @@ mod tests {
         let mut row = SearchRow {
             uuid: "u".into(),
             conversation_uuid: "c".into(),
-            markdown_uuid: Some("m".into()),
+            document_uuid: Some("m".into()),
             message_index: Some(0),
             snippet: "s".into(),
             sender: "who".into(),
@@ -943,7 +943,7 @@ mod tests {
         const NOT_A_COLUMN: &[&str] = &[
             "uuid",
             "conversation_uuid",
-            "markdown_uuid",
+            "document_uuid",
             "message_index",
             "sender",
             "author",
