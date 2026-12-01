@@ -2018,7 +2018,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
 
         # ── WhatsApp attachments reach the CAS ──────────────────
-        # The fixture's three on-disk media files each live in the
+        # The fixture's four on-disk media files each live in the
         # subtree WhatsApp really puts them in (`Media/WhatsApp Images`,
         # `Media/WhatsApp Video/Private`, `Media/WhatsApp Voice
         # Notes/<id>`) and msgstore names them with the `Media/` prefix
@@ -2040,11 +2040,24 @@ class IngestedTngPipelineTest(unittest.TestCase):
         held, not_held = self._whatsapp_attachments()
         self.assertEqual(
             len(held),
-            3,
+            4,
             "each WhatsApp media file whose bytes are on disk must be linked "
             f"by a key its blob store resolves; got {held}",
         )
-        # The fourth media message names a file the phone deleted. Its key
+        # The viewscreen capture Picard forwarded to Data is a second file
+        # with the same bytes, as WhatsApp files a forward under `Sent/`.
+        # The registry was keyed by those bytes, so it kept the first file
+        # only and the forward's message found none; both resolve now.
+        forwarded = "Media/WhatsApp Images/Sent/bridge-viewscreen.jpg"
+        self.assertIn("Media/WhatsApp Images/bridge-viewscreen.jpg", held)
+        self.assertIn(forwarded, held, "the forwarded copy resolves")
+        data = self._markdown("whatsapp", "a question about humour")
+        self.assertIn(
+            "/ref/wa_media_files/" + urllib.parse.quote(forwarded, safe=""),
+            data,
+            "Data's chat links the forward by its own path's key",
+        )
+        # The fifth media message names a file the phone deleted. Its key
         # must not resolve — otherwise the assertion above could be
         # satisfied by a store that answers every key.
         self.assertEqual(
