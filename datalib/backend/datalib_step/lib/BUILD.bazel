@@ -32,6 +32,7 @@ rust_library(
         "//datalib/backend/search_index:datalib_search_index",
         "//datalib/backend/embedder:datalib_embedder",
         "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/source_common:datalib_source_common",
         "//datalib/backend/time:datalib_time",

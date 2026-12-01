@@ -1486,3 +1486,13 @@ why = "Each email run finds the stored `.eml`s not yet read for remote images. I
 statement = "/* sql:etl.render.store.sum_text_bytes */ SELECT COALESCE(SUM(text_bytes), 0) FROM document_sizes"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "The index sums every document's size once a pass that reads a source's store whole (a first index, or a rebuild), which reads every row anyway; the table is two columns, one row a document."
+
+[[scan]]
+statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT id FROM meetings WHERE id IS NOT NULL ORDER BY id LIMIT ?1"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A full render pages through every meeting, by design; a narrowed pass names its meetings."
+
+[[scan]]
+statement = "/* sql:granola_render.list_meeting_ids */ SELECT id FROM meetings ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE. The render lists every meeting it holds once a pass, so a meeting gone from the store has its document taken away; one id per meeting."

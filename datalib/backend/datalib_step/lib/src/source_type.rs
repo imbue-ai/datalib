@@ -86,6 +86,9 @@ pub enum SourceType {
     /// where a person finds them, and where the other kinds will come from.
     GoogleDrive,
     GoogleTakeout,
+    /// Granola's meeting notes, over the MCP server Granola runs for
+    /// AI clients, signed in through latchkey's `granola-mcp`.
+    Granola,
     Lightroom,
     /// A Linear workspace, over its GraphQL API. Download-only: the raw
     /// tables of Linear's objects are the mirror.
@@ -137,6 +140,7 @@ impl SourceType {
                 | SourceType::Github
                 | SourceType::Gitlab
                 | SourceType::GoogleDrive
+                | SourceType::Granola
                 | SourceType::Linear
                 | SourceType::Notion
                 | SourceType::Slack

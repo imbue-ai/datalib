@@ -13,7 +13,7 @@ use datalib_etl_render::pages::PageSize;
 use datalib_etl_render::processor::{
     Emitted, Input, ReadScope, RenderCtx, RenderProcessor, RenderUnitEnd,
 };
-use datalib_schema::problems::{ProblemRow, Severity, Stage, METRIC};
+use datalib_schema::problems::{metric_label, ProblemRow, Severity, Stage, METRIC};
 use datalib_schema::render_cursor::RenderCursorRow;
 
 use crate::events::{Emitter, OutputClaim};
@@ -165,8 +165,8 @@ async fn run_unboxed(
 fn report_problems(progress: &Progress, counts: &HashMap<Severity, i64>) -> (i64, i64) {
     let of = |s| counts.get(&s).copied().unwrap_or(0);
     let (errors, warnings) = (of(Severity::Error), of(Severity::Warning));
-    progress.metric(METRIC, &[Severity::Error.metric_label()], errors);
-    progress.metric(METRIC, &[Severity::Warning.metric_label()], warnings);
+    progress.metric(METRIC, &[metric_label(Severity::Error)], errors);
+    progress.metric(METRIC, &[metric_label(Severity::Warning)], warnings);
     (errors, warnings)
 }
 

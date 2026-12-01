@@ -25,6 +25,7 @@ expression: overlay
         "discord",
         "github",
         "google-takeout",
+        "granola",
         "linkedin",
         "signal",
         "slack",
@@ -37,6 +38,7 @@ expression: overlay
       ],
       "email:data@enterprise.starfleet": [
         "google-takeout",
+        "granola",
         "tng_contacts-diff"
       ],
       "github:data-soong": [
@@ -65,6 +67,7 @@ expression: overlay
     "Deanna Troi": {
       "contact:Deanna Troi": [
         "discord",
+        "granola",
         "signal",
         "sms-backup-restore",
         "tng_email",
@@ -74,6 +77,7 @@ expression: overlay
         "discord"
       ],
       "email:troi@enterprise.starfleet": [
+        "granola",
         "tng_email"
       ],
       "signal_aci:0195683a-d140-87f9-bdf6-234da6d68814": {
@@ -101,6 +105,7 @@ expression: overlay
       "contact:Geordi La Forge": [
         "discord",
         "google-drive",
+        "granola",
         "notion",
         "signal",
         "sms-backup-restore",
@@ -119,6 +124,7 @@ expression: overlay
       ],
       "email:laforge@enterprise.starfleet": [
         "google-drive",
+        "granola",
         "tng_contacts",
         "tng_email"
       ],
@@ -222,6 +228,7 @@ expression: overlay
         "github",
         "gitlab",
         "google-takeout",
+        "granola",
         "linkedin",
         "signal",
         "slack",
@@ -238,6 +245,7 @@ expression: overlay
       ],
       "email:riker@enterprise.starfleet": [
         "google-takeout",
+        "granola",
         "tng_contacts",
         "tng_email"
       ],
@@ -360,6 +368,7 @@ expression: overlay
       "gitlab",
       "google-drive",
       "google-takeout",
+      "granola",
       "linkedin",
       "notion",
       "signal",

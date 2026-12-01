@@ -1115,6 +1115,62 @@ export const CATALOG: CatalogEntry[] = [
   },
 
   {
+    type: "granola",
+    method: "mcp",
+    label: "Granola",
+    blurb: "Copy your meeting notes: Granola's summaries, your notes and the transcripts.",
+    keywords: ["granola", "meetings", "meeting notes", "transcripts", "calls", "notes"],
+    kind: "api",
+    icon: "granola",
+    defaultName: "granola",
+    nameHint: "Work Granola",
+    wizard: true,
+    intro:
+      "Each meeting becomes a document you can read and search: Granola's summary, the " +
+      "notes you typed, and the transcript. On Granola's free plan only the last 30 days " +
+      "come, without transcripts.",
+    credentialService: "granola-mcp",
+    canProbe: true,
+    sections: [
+      {
+        heading: "Whose meetings?",
+        answers: [
+          {
+            label: "Mine and the ones shared with me",
+            sets: { "mcp.workspace_notes": false },
+          },
+          {
+            label: "Also every note my workspace can see",
+            help: "Brings colleagues' meetings you were not in.",
+            sets: { "mcp.workspace_notes": true },
+          },
+        ],
+      },
+      {
+        heading: "How far back?",
+        answers: [
+          { label: "Everything" },
+          { label: "Only meetings since a date I choose", fields: ["mcp.since"] },
+        ],
+      },
+    ],
+    fields: [
+      {
+        kind: "bool",
+        target: "mcp.workspace_notes",
+        label: "Copy the workspace's notes",
+        default: false,
+      },
+      {
+        kind: "date",
+        target: "mcp.since",
+        label: "Meetings since",
+        help: "Empty copies every meeting Granola keeps.",
+      },
+    ],
+  },
+
+  {
     type: "baby_connect",
     method: "api",
     label: "Baby Connect",

@@ -36,6 +36,7 @@ pub fn ingest_methods(source_type: SourceType) -> &'static [IngestMethod] {
         SourceType::GoogleTakeout => {
             datalib_etl_google_takeout_config::GoogleTakeoutConfig::METHODS
         }
+        SourceType::Granola => datalib_etl_granola_config::GranolaConfig::METHODS,
         SourceType::Lightroom => datalib_etl_lightroom_config::LightroomConfig::METHODS,
         SourceType::Airvisual => datalib_etl_airvisual_config::AirvisualConfig::METHODS,
         SourceType::BabyConnect => datalib_etl_baby_connect_config::BabyConnectConfig::METHODS,

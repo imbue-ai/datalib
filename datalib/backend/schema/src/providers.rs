@@ -62,6 +62,8 @@ pub enum Provider {
     /// Docs, Sheets and Slides through Drive's and each editor's API.
     GoogleDrive,
     GoogleTakeout,
+    /// Granola: one meeting's notes, AI summary and transcript.
+    Granola,
     /// Adobe Lightroom Classic: a catalog's photos and videos.
     Lightroom,
     Linkedin,
@@ -116,6 +118,7 @@ impl Provider {
             Provider::Gitlab => "GitLab",
             Provider::GoogleDrive => "Google Drive",
             Provider::GoogleTakeout => "Google Takeout",
+            Provider::Granola => "Granola",
             Provider::Lightroom => "Lightroom",
             Provider::Linkedin => "LinkedIn",
             Provider::Markdown => "Markdown",

@@ -11,9 +11,9 @@ use datalib_runs::{RunKind, RunStart};
 
 use crate::run_state::RunState;
 use crate::runs_sink::RunStoreSink;
-use crate::subprocess::{ENV_NOW, ENV_RUN_ID};
 use crate::supervisor::store::{JobKind, JobRow, RequestRow, Store};
 use datalib_config::DagConfig;
+use datalib_step_protocol::env::{DATALIB_DAG_NOW, DATALIB_DAG_RUN_ID};
 use strum::VariantArray;
 
 /// The environment every step of one run gets on top of the
@@ -35,8 +35,8 @@ pub fn step_env(
 ) -> Result<StepEnv> {
     let mut vars = BTreeMap::new();
     vars.insert("PATH".into(), step_path(cfg, binary_dir, data_root)?);
-    vars.insert(ENV_RUN_ID.into(), run_id.to_string());
-    vars.insert(ENV_NOW.into(), now.to_string());
+    vars.insert(DATALIB_DAG_RUN_ID.into(), run_id.to_string());
+    vars.insert(DATALIB_DAG_NOW.into(), now.to_string());
     // A step's stdout is a pipe, and Python block-buffers a pipe by
     // default: its progress lines would arrive in 4KB lumps, long after
     // the stderr they belong beside. Rust and sh need no help.

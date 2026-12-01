@@ -18,6 +18,7 @@ rust_binary(
     deps = [
         "//datalib/backend/datalib_step/lib:datalib_step_lib",
         "//datalib/backend/step_problems:datalib_step_problems",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
         "//datalib/backend/agent_docs:datalib_agent_docs",
         "//datalib/backend/core:datalib_core",
         "//datalib/backend/config:datalib_config",
@@ -68,6 +69,9 @@ rust_binary(
         "//datalib/backend/etl/providers/file_inventory:datalib_etl_file_inventory",
         "//datalib/backend/etl/providers/file_inventory_config:datalib_etl_file_inventory_config",
         "//datalib/backend/etl/providers/garmin:datalib_etl_garmin",
+        "//datalib/backend/etl/providers/granola:datalib_etl_granola",
+        "//datalib/backend/etl/providers/granola_config:datalib_etl_granola_config",
+        "//datalib/backend/etl/providers/granola_render:datalib_etl_granola_render",
         "//datalib/backend/etl/providers/garmin_render:datalib_etl_garmin_render",
         "//datalib/backend/etl/providers/garmin_config:datalib_etl_garmin_config",
         "//datalib/backend/etl/providers/lightroom:datalib_etl_lightroom",
