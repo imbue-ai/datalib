@@ -963,8 +963,8 @@ impl Store {
     pub async fn recent_jobs(&self, limit: u32) -> Result<Vec<JobRow>> {
         let rows = sql!(
             "dag.supervisor.list_recent_jobs",
-            "SELECT id, kind, targets, opened_by, opened_at_utc, tz_offset, closed_at_utc, error \
-             FROM jobs ORDER BY opened_at_utc DESC, id DESC LIMIT ?"
+            "SELECT id, kind, targets, opened_by, opened_at_utc, tz_offset, closed_at_utc, error, \
+             request FROM jobs ORDER BY opened_at_utc DESC, id DESC LIMIT ?"
         )
         .query()
         .bind(limit)
@@ -1241,6 +1241,28 @@ mod tests {
         turned_off_by TEXT, requests TEXT, needs_rerun INTEGER NOT NULL DEFAULT 0)";
     const LAUNCH_PASSES: &str = "CREATE TABLE launch_passes (build TEXT PRIMARY KEY, \
         finished_at_utc TEXT NOT NULL, tz_offset TEXT NOT NULL)";
+
+    /// Every query that reads a job reads every column the row is built
+    /// from. The Runs list's read of the recent jobs left `request` out,
+    /// and every `GET /api/runs` on a root with a job answered 500.
+    #[tokio::test]
+    async fn every_read_of_a_job_reads_the_whole_row() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        let id = store
+            .open_job(JobKind::Reset, &["slack/ingest".into()], "ui")
+            .await
+            .unwrap();
+        let recent = store.recent_jobs(10).await.unwrap();
+        assert_eq!(recent.iter().map(|j| &j.id).collect::<Vec<_>>(), [&id]);
+        assert_eq!(
+            store.job(&id).await.unwrap().map(|j| j.id),
+            Some(id.clone())
+        );
+        assert_eq!(store.jobs().await.unwrap().len(), 1);
+        assert_eq!(store.open_jobs().await.unwrap().len(), 1);
+        store.close().await;
+    }
 
     /// A store as a release before the ladder left it reaches this
     /// build's shape at its first open: every step's `steps` row and every
