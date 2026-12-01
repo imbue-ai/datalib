@@ -221,8 +221,8 @@ impl Runner {
     }
 
     /// One invocation of `step` with `verb` appended to its argv, outside
-    /// any run of the loop: no inputs, no retries, no stop. Its params go
-    /// with it, as with any run.
+    /// any run of the loop: no retries, no stop. Its params and its inputs
+    /// go with it, as with any run.
     async fn invoke_once(
         &self,
         graph: &Graph,
@@ -233,19 +233,23 @@ impl Runner {
             .by_id
             .get(step)
             .ok_or_else(|| InvokeError::Failed("no such step".to_string()))?;
-        let outcome = self.verb_task(&graph.steps[i], verb).await?;
+        let outcome = self.verb_task(graph, i, verb).await?;
         Ok((i, outcome))
     }
 
     /// [`Runner::invoke_once`] of one step, owning what it needs, so the
     /// loop can run it beside the steps it runs.
+    /// The step's inputs go with it: a verb may read what the step reads
+    /// (the index's `--prepare` checks the render stores it read).
     pub(crate) fn verb_task(
         &self,
-        spec: &crate::step::StepSpec,
+        graph: &Graph,
+        i: usize,
         verb: Verb,
     ) -> impl std::future::Future<Output = std::result::Result<StepOutcome, InvokeError>> + Send + 'static
     {
-        let spec = spec.clone();
+        let spec = graph.steps[i].clone();
+        let inputs = graph.resolved_inputs[i].clone();
         let data_root = self.data_root.clone();
         let sink = self.sink.clone();
         let child_env = self.steps_env();
@@ -256,7 +260,7 @@ impl Runner {
             let ctx = StepCtx {
                 step_id: spec.id.clone(),
                 data_root,
-                inputs: vec![],
+                inputs,
                 changed_inputs: vec![],
                 failed_inputs: vec![],
                 reads: BTreeMap::new(),

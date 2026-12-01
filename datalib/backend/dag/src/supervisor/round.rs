@@ -1200,10 +1200,7 @@ impl Runner {
             store
                 .set_job_step(&pass.job, pass.ord(&step), PassState::Running, None, None)
                 .await?;
-            let task = self.verb_task(
-                &graph.steps[graph.by_id[&step]],
-                datalib_config::Verb::Prepare,
-            );
+            let task = self.verb_task(graph, graph.by_id[&step], datalib_config::Verb::Prepare);
             pass.running.insert(step.clone());
             tasks.push(async move { Done::PrepareExited(step, task.await) });
         }
