@@ -450,7 +450,7 @@ test.describe("Quark's prize email", () => {
     const w = watch(context);
     const uuid = await quarksUuid(page);
     const asSent = quarksHtml();
-    const chat = `/applet/unified_grid_and_search_index/chat/${uuid}`;
+    const chat = `/applet/unified_grid_and_search_index/doc/${uuid}`;
     await page.route(
       (url) => url.pathname === chat,
       async (route) => {

@@ -13,9 +13,9 @@ type BodyNode = {
   fold?: string;
   pieces?: BodyNode[];
 };
-type ChatResponse = { pieces: BodyNode[]; before?: number | null; after?: number | null };
+type DocumentResponse = { pieces: BodyNode[]; before?: number | null; after?: number | null };
 
-const chatRoute = (uuid: string) => `/applet/unified_grid_and_search_index/chat/${uuid}`;
+const docRoute = (uuid: string) => `/applet/unified_grid_and_search_index/doc/${uuid}`;
 
 /// The messages at the top level of a document, in its order.
 const topMessages = (nodes: BodyNode[]): string[] =>
@@ -28,9 +28,9 @@ async function aLongDocument(page: Page): Promise<{ uuid: string; order: string[
   const { rows } = (await resp.json()) as { rows: { document_uuid: string | null }[] };
   const uuids = [...new Set(rows.flatMap((r) => (r.document_uuid ? [r.document_uuid] : [])))];
   for (const uuid of uuids) {
-    const got = await page.request.get(`${chatRoute(uuid)}?pieces=true`);
+    const got = await page.request.get(`${docRoute(uuid)}?pieces=true`);
     if (!got.ok()) continue;
-    const order = topMessages(((await got.json()) as ChatResponse).pieces);
+    const order = topMessages(((await got.json()) as DocumentResponse).pieces);
     if (order.length >= 8) return { uuid, order };
   }
   throw new Error("the fixture must have a document of eight top-level messages");
@@ -38,15 +38,15 @@ async function aLongDocument(page: Page): Promise<{ uuid: string; order: string[
 
 /// Every page the viewer asks for comes two nodes long; the answers are
 /// kept to read.
-async function smallPages(page: Page, uuid: string): Promise<ChatResponse[]> {
-  const answers: ChatResponse[] = [];
+async function smallPages(page: Page, uuid: string): Promise<DocumentResponse[]> {
+  const answers: DocumentResponse[] = [];
   await page.route(
-    (url) => url.pathname === chatRoute(uuid) && url.searchParams.has("limit"),
+    (url) => url.pathname === docRoute(uuid) && url.searchParams.has("limit"),
     async (route) => {
       const url = new URL(route.request().url());
       url.searchParams.set("limit", "2");
       const resp = await route.fetch({ url: url.toString() });
-      const json = (await resp.json()) as ChatResponse;
+      const json = (await resp.json()) as DocumentResponse;
       answers.push(json);
       await route.fulfill({ response: resp, json });
     },

@@ -27,7 +27,7 @@ export type SearchRow = {
   uuid: string;
   conversation_uuid: string;
   // FK into the documents table: the rendered document the row is part
-  // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{document_uuid}` is
+  // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{document_uuid}` is
   // asked for when the user clicks a row in the preview pane.
   document_uuid: string | null;
   message_index: number | null;
@@ -206,7 +206,7 @@ export type SearchResponse = RowsResponse<SearchRow> & { query_echo: QueryEcho }
 // the same as the grid row's `uuid` column.
 // One row from the `edges` table joined with the destination
 // markdown's title. The backend produces this list on every
-// `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{uuid}` response — see `EdgeRowOut` in
+// `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{uuid}` response — see `EdgeRowOut` in
 // `datalib/backend/core/src/repo.rs`. `src_anchor_uuid`/
 // `dst_anchor_uuid` reference values the renderer emits as
 // `data-section-uuid` attributes in the body; null means the
@@ -274,7 +274,7 @@ export type BodyPiece = { uuid: string | null; class?: string | null; md: string
 export type BodyFold = { fold: string; summary: string; pieces: BodyNode[] };
 export type BodyNode = BodyPiece | BodyFold;
 
-export type ChatResponse = {
+export type DocumentResponse = {
   document_uuid: string;
   name: string | null;
   account: string | null;
@@ -311,7 +311,7 @@ export type ChatResponse = {
 
 // One rendered document (its document row), as listed by the applet
 // for the document-picker card. `document_uuid` is the same UUID
-// `documentView(...)` / `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{uuid}` take.
+// `documentView(...)` / `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{uuid}` take.
 export type DocEntry = {
   document_uuid: string;
   title: string | null;
@@ -924,13 +924,13 @@ export async function fetchGroups<Row = SearchRow>(
 
 /// Where a page of a document starts: at an item's piece, or before or
 /// after a cursor a page gave; the first page with none.
-export type ChatPage = { limit: number; at?: string; before?: number; after?: number };
+export type DocumentPage = { limit: number; at?: string; before?: number; after?: number };
 
-export function fetchChat(
+export function fetchDocument(
   documentUuid: string,
-  page?: ChatPage,
+  page?: DocumentPage,
   signal?: AbortSignal,
-): Promise<ChatResponse> {
+): Promise<DocumentResponse> {
   // A document's id names it alone — no disambiguation needed.
   const q = new URLSearchParams({ pieces: "true" });
   if (page) {
@@ -939,16 +939,19 @@ export function fetchChat(
     if (page.before !== undefined) q.set("before", String(page.before));
     if (page.after !== undefined) q.set("after", String(page.after));
   }
-  return getJson<ChatResponse>(
-    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(documentUuid)}?${q}`,
+  return getJson<DocumentResponse>(
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/doc/${encodeURIComponent(documentUuid)}?${q}`,
     signal,
   );
 }
 
 /// A document's markdown whole, as one string.
-export async function fetchChatBody(documentUuid: string, signal?: AbortSignal): Promise<string> {
+export async function fetchDocumentBody(
+  documentUuid: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const doc = await getJson<{ body?: string }>(
-    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(documentUuid)}`,
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/doc/${encodeURIComponent(documentUuid)}`,
     signal,
   );
   return doc.body ?? "";

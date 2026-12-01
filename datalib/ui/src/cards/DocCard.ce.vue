@@ -1,10 +1,10 @@
 <script setup lang="ts">
-// Document card: fetches the unified_grid_and_search_index applet's /chat/{documentUuid} and renders it via
+// Document card: fetches the unified_grid_and_search_index applet's /doc/{documentUuid} and renders it via
 // ChatBody. Fully determined by its props (which come from the card
 // source, e.g. `documentView("md-uuid", "section-uuid")`):
 // - a title bar that does not scroll (`DocTitleBar`) offers what the
 //   document does as a whole (`documentMenu.ts`); this card runs it;
-// - navigation (edge clicks, inline /chat/<uuid> links) opens a new
+// - navigation (edge clicks, a `datalib:` name a link carries) opens a new
 //   card via ctx.host.openCards — never a bus message;
 // - hovering an edge source advertises the destination on the bus
 //   (`edge.hover`); every doc card subscribes and puts a transient
@@ -14,7 +14,7 @@ import {
   REMOTE_ALLOW_TABLE,
   REMOTE_FETCHED_TABLE,
   type AllowScope,
-  type ChatResponse,
+  type DocumentResponse,
   type DocProblem,
   type EdgeOut,
   type RemoteAllow,
@@ -28,12 +28,9 @@ import ChatBody from "./ChatBody.ce.vue";
 import { absoluteRemote, type RemoteRef } from "./remoteMedia";
 import { bodyOf, renderDocument } from "./renderDocument";
 import { PAGE, holds, withPage } from "./pieceWindow";
-import {
-  chatSectionFromHref,
-  chatUuidFromHref,
-  isBrowserClick,
-  type ClickedLink,
-} from "./chatLink";
+import { isBrowserClick, type ClickedLink } from "./chatLink";
+import { cardOfName } from "@/router/cardOfName";
+import { pathOfLink, routeOfLink } from "@/router/names";
 import { asElement } from "./docFrame";
 import { messageAncestor } from "./chatSections.js";
 import { fetchKeys, fetchMissingFile, missingFileAt, type MissingFile } from "./fetchFile";
@@ -56,13 +53,13 @@ import { photoCardSource } from "./photos";
 import { parsePhoto } from "@/uri";
 import { TOPIC_EDGE_HOVER, type CardCtx, type EdgeHoverPayload } from "./types";
 
-const { allowRemote, checkKeys, checkRemote, fetchChat, fetchChatBody, deleteRemoteAllow } =
+const { allowRemote, checkKeys, checkRemote, fetchDocument, fetchDocumentBody, deleteRemoteAllow } =
   useApi();
 
 const props = defineProps<{
   ctx: CardCtx;
   // The document this card fetches and displays. Same value the
-  // applet's `/chat/{document_uuid}` takes.
+  // applet's `/doc/{document_uuid}` takes.
   documentUuid: string | null;
   // Section uuid inside the doc to highlight and scroll to. Matches
   // the renderer-emitted `data-section-uuid` attributes.
@@ -83,19 +80,24 @@ function openDoc(md: string, anchor: string | null) {
   props.ctx.host.openCards(docSource(md, anchor));
 }
 
-/// A link clicked in the document frame, which never navigates itself:
-/// another document opens beside this card, a page of this app in a
-/// tab, anything else in the browser the person uses.
-function onFrameLink(link: ClickedLink) {
-  const uuid = chatUuidFromHref(link.href);
-  const section = chatSectionFromHref(link.href);
-  if (uuid && !link.browserClick) {
-    openDoc(uuid, section);
+/// A link clicked in the document frame, which never navigates itself.
+/// A `datalib:` name (another page, a node) opens its card beside this
+/// one, or its `/name/…` address in a tab when the click asked for one;
+/// a page of this app opens in a tab; anything else in the browser the
+/// person uses.
+async function onFrameLink(link: ClickedLink) {
+  const address = pathOfLink(link.href);
+  if (address && !link.browserClick) {
+    const route = routeOfLink(link.href, null);
+    if ("refused" in route) {
+      pushToast(route.refused);
+      return;
+    }
+    const card = await cardOfName(route.open);
+    if (card) props.ctx.host.openCards(card);
     return;
   }
-  const url = uuid
-    ? new URL(props.ctx.host.hrefFor(docSource(uuid, section)), location.href).href
-    : link.resolved;
+  const url = address ? new URL(address, location.href).href : link.resolved;
   if (new URL(url).origin === location.origin) window.open(url, "_blank", "noopener");
   else void openExternal(url);
 }
@@ -176,7 +178,7 @@ const docLevelOutgoing = computed<EdgeOut[]>(() => {
   return (chat.value.outgoing_edges ?? []).filter((e) => !e.src_anchor_uuid);
 });
 
-const chat = ref<ChatResponse | null>(null);
+const chat = ref<DocumentResponse | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 
@@ -236,7 +238,7 @@ const remoteCovered = ref<Map<string, RemoteAllow>>(new Map());
 const remoteBusy = ref(false);
 const remoteError = ref<string | null>(null);
 
-function contextOf(doc: ChatResponse): RemoteContext {
+function contextOf(doc: DocumentResponse): RemoteContext {
   return { document: doc.document_uuid, source: doc.source_ref?.id ?? null };
 }
 const remoteContext = computed<RemoteContext>(() =>
@@ -251,7 +253,7 @@ function unique(items: string[]): string[] {
 /// The server's answers about `doc`'s body: the row covering each remote
 /// URL it lets load, and which of the file keys the body names hold bytes.
 async function askAbout(
-  doc: ChatResponse,
+  doc: DocumentResponse,
 ): Promise<{ covered: Map<string, RemoteAllow>; held: Set<string> }> {
   const drawn = renderDocument(doc.pieces);
   keysNamed.value = unique([...keysNamed.value, ...drawn.keys]);
@@ -503,7 +505,7 @@ async function onDocAction(id: DocumentAction) {
     case "copy-both":
       return copy(documentCopyText(doc));
     case "copy-markdown":
-      return copy(await fetchChatBody(doc.document_uuid), "the Markdown");
+      return copy(await fetchDocumentBody(doc.document_uuid), "the Markdown");
   }
 }
 
@@ -527,15 +529,15 @@ function shown(outcome: "shown" | "failed", more = {}) {
 /// The page of `uuid` that holds item `at`, else its first page. An item
 /// the document draws inside another's piece (a reaction) has no page of
 /// its own, so the document comes whole for it.
-async function windowOf(uuid: string, at: string | null): Promise<ChatResponse> {
-  const doc = await fetchChat(uuid, at ? { limit: PAGE, at } : { limit: PAGE });
+async function windowOf(uuid: string, at: string | null): Promise<DocumentResponse> {
+  const doc = await fetchDocument(uuid, at ? { limit: PAGE, at } : { limit: PAGE });
   const partial = doc.before != null || doc.after != null;
-  return at && partial && !holds(doc.pieces, at) ? fetchChat(uuid) : doc;
+  return at && partial && !holds(doc.pieces, at) ? fetchDocument(uuid) : doc;
 }
 
 /// Show `doc` in place of what is shown, under the server's answer about
 /// its remote media.
-async function showWindow(doc: ChatResponse) {
+async function showWindow(doc: DocumentResponse) {
   const answers = await askAbout(doc);
   remoteCovered.value = answers.covered;
   keysHeld.value = answers.held;
@@ -616,7 +618,7 @@ async function onNeedMore(where: "above" | "below") {
   if (!uuid || !doc || cursor == null || paging || loading.value) return;
   paging = true;
   try {
-    const page = await fetchChat(
+    const page = await fetchDocument(
       uuid,
       where === "above" ? { limit: PAGE, before: cursor } : { limit: PAGE, after: cursor },
     );
@@ -650,7 +652,7 @@ const refresh = oneAtATime(async () => {
   try {
     const limit = Math.min(Math.max(PAGE, was.pieces.length), 1000);
     const partial = was.before != null || was.after != null;
-    const doc = await fetchChat(
+    const doc = await fetchDocument(
       uuid,
       partial ? { limit, ...(was.before != null ? { after: was.before } : {}) } : undefined,
     );
@@ -682,7 +684,7 @@ const keysAwaited = computed(() =>
 
 /// Asks again about the keys the body names but are not held, and draws
 /// the body anew if one has landed since.
-async function askKeysAgain(uuid: string, was: ChatResponse | null) {
+async function askKeysAgain(uuid: string, was: DocumentResponse | null) {
   const unheld = keysNamed.value.filter((k) => !keysHeld.value.has(k));
   if (unheld.length === 0) return;
   const landed = await checkKeys(unheld);

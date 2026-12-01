@@ -57,7 +57,7 @@ impl Context<'_> {
                     Some(TreeKind::Page) => {
                         let uuid =
                             super::ids::page(self.stanza, &id, row.created_time.as_deref()).uuid;
-                        format!("/chat/{uuid}")
+                        datalib_uri::Name::doc(&uuid, None).write()
                     }
                     _ => url.to_string(),
                 };
@@ -511,11 +511,12 @@ fn mention(c: &Captures, cx: &Context<'_>, html: bool) -> String {
     }
 }
 
-/// The `/chat/{uuid}` link `Context::target` makes for a mirrored page.
+/// The `datalib:doc/…` name `Context::target` makes for a mirrored page.
 fn is_document_link(href: &str) -> bool {
-    href.strip_prefix("/chat/").is_some_and(|uuid| {
-        !uuid.is_empty() && uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
-    })
+    matches!(
+        datalib_uri::Name::parse(href),
+        Some(datalib_uri::Name::Doc { .. })
+    )
 }
 
 static MD_LINK: LazyLock<Regex> =
@@ -751,7 +752,7 @@ mod tests {
             super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
         assert!(
             md.contains(&format!(
-                "<a href=\"/chat/{handbook}\">Bridge Operations Handbook</a>"
+                "<a href=\"datalib:doc/{handbook}\">Bridge Operations Handbook</a>"
             )),
             "a mirrored page opens its document: {md}"
         );
@@ -805,7 +806,9 @@ mod tests {
             "a person is a chip: {md}"
         );
         assert!(
-            md.contains(&format!("[Bridge Operations Handbook](/chat/{handbook})")),
+            md.contains(&format!(
+                "[Bridge Operations Handbook](datalib:doc/{handbook})"
+            )),
             "a mirrored page opens its document: {md}"
         );
         assert!(
@@ -926,7 +929,7 @@ mod tests {
         assert_eq!(
             md,
             format!(
-                "📄 [Handbook](/chat/{handbook})\n\n\
+                "📄 [Handbook](datalib:doc/{handbook})\n\n\
                  📎 [Attachment](/data/notion/ingest/blob/abc)\n\n\
                  <video controls src=\"/data/notion/ingest/blob/def\"></video>\n"
             )

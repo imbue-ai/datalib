@@ -2,7 +2,7 @@
 // its top-level nodes, grown a page at a time at either end as the reader
 // scrolls (docs/dev/plans/completed/document_viewer_from_blocks.md §"Step 6"). Pure:
 // the card fetches, and the chat body draws what changed.
-import type { BodyNode, ChatResponse } from "@/api";
+import type { BodyNode, DocumentResponse } from "@/api";
 import { isFold } from "./renderDocument";
 
 /// Top-level nodes asked for at a time. A document with no more comes
@@ -36,10 +36,10 @@ export function growth(drawn: readonly BodyNode[], next: readonly BodyNode[]): G
 /// The window with a page added above or below it, the window's nodes
 /// kept as they are so the chat body sees them grow.
 export function withPage(
-  win: ChatResponse,
-  page: ChatResponse,
+  win: DocumentResponse,
+  page: DocumentResponse,
   where: "above" | "below",
-): ChatResponse {
+): DocumentResponse {
   return where === "above"
     ? { ...win, pieces: [...page.pieces, ...win.pieces], before: page.before ?? null }
     : { ...win, pieces: [...win.pieces, ...page.pieces], after: page.after ?? null };

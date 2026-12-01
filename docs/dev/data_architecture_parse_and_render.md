@@ -987,7 +987,7 @@ problem, so one render unit that will not build neither fails the step nor
 makes every later run a full walk.
 
 A removed document goes from the store whole, its text with its rows,
-so nothing of it is left for `/applet/unified_grid_and_search_index/chat/{uuid}`
+so nothing of it is left for `/applet/unified_grid_and_search_index/doc/{uuid}`
 or an export to show. `unified_grid_and_search_index` needs no part in
 this — it learns of a removal from the render store's own diff.
 

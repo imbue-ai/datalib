@@ -233,35 +233,7 @@ pub fn serve(port: u16) -> Result<()> {
         let bound = listener.local_addr().context("read the bound address")?;
         // Outermost, so every route is behind it, `/health` included.
         let gate = Arc::new(crate::gate::Gate::from_env(bound.port())?);
-        let app = Router::new()
-            .route("/search", get(search_handler))
-            .route("/search/groups", get(groups_handler))
-            .route("/search/keys", get(search_keys))
-            .route("/search/values", get(search_values))
-            .route("/index_state", post(index_state))
-            .route("/docs", get(list_docs))
-            .route("/people", post(people))
-            .route("/people/contacts", get(people_list::contact_counts))
-            .route("/people/unfiled", get(people_list::unfiled))
-            .route("/embedding_map", get(map::handler))
-            .route("/embedding_map/matches", get(map::matches_handler))
-            .route("/problems", get(problems::handler))
-            .route("/problems/groups", get(problems::groups_handler))
-            .route("/problems/keys", get(problems::keys_handler))
-            .route("/problems/values", get(problems::values_handler))
-            .route("/problems/mute", post(mutes::handler))
-            .route("/chat/{document_uuid}", get(chat))
-            .route("/node/{uuid}", get(places::node_handler))
-            .route("/library/children", get(library::handler))
-            .route("/library/node", get(library::node_handler))
-            .route("/library/path", get(library::path_handler))
-            .route("/library/folder", post(home::folder))
-            .route("/library/link", post(home::link))
-            .route("/library/rename", post(home::rename))
-            .route("/library/move", post(home::move_to))
-            .route("/library/remove", post(home::remove))
-            .route("/sql", post(sql::handler))
-            .route("/sql/stores", get(sql::stores_handler))
+        let app = routes()
             .route(
                 "/health",
                 get(|| async { Json(serde_json::json!({"ok": true})) }),
@@ -277,6 +249,42 @@ pub fn serve(port: u16) -> Result<()> {
         crate::print_port(bound.port());
         axum::serve(listener, app).await.context("serve")
     })
+}
+
+/// Every route the applet answers, without the gateway check `run` puts
+/// in front of them.
+fn routes() -> Router<Index> {
+    Router::new()
+        .route("/search", get(search_handler))
+        .route("/search/groups", get(groups_handler))
+        .route("/search/keys", get(search_keys))
+        .route("/search/values", get(search_values))
+        .route("/index_state", post(index_state))
+        .route("/docs", get(list_docs))
+        .route("/people", post(people))
+        .route("/people/contacts", get(people_list::contact_counts))
+        .route("/people/unfiled", get(people_list::unfiled))
+        .route("/embedding_map", get(map::handler))
+        .route("/embedding_map/matches", get(map::matches_handler))
+        .route("/problems", get(problems::handler))
+        .route("/problems/groups", get(problems::groups_handler))
+        .route("/problems/keys", get(problems::keys_handler))
+        .route("/problems/values", get(problems::values_handler))
+        .route("/problems/mute", post(mutes::handler))
+        .route("/doc/{document_uuid}", get(document))
+        // The route's first name, which agents and scripts were taught.
+        .route("/chat/{document_uuid}", get(document))
+        .route("/node/{uuid}", get(places::node_handler))
+        .route("/library/children", get(library::handler))
+        .route("/library/node", get(library::node_handler))
+        .route("/library/path", get(library::path_handler))
+        .route("/library/folder", post(home::folder))
+        .route("/library/link", post(home::link))
+        .route("/library/rename", post(home::rename))
+        .route("/library/move", post(home::move_to))
+        .route("/library/remove", post(home::remove))
+        .route("/sql", post(sql::handler))
+        .route("/sql/stores", get(sql::stores_handler))
 }
 
 #[derive(Debug, Deserialize)]
@@ -374,13 +382,13 @@ impl SearchResponse {
     }
 }
 
-/// Response shape for `/applet/unified_grid_and_search_index/chat/{document_uuid}`:
+/// Response shape for `/applet/unified_grid_and_search_index/doc/{document_uuid}`:
 /// the rendered markdown minus the YAML frontmatter, as one `body` or, asked
 /// with `?pieces=true`, as the renderer's `pieces`, each message its own.
 /// Per-message scrolling uses the `<div id="m-{uuid}" data-section-uuid="…">`
 /// wrappers the renderer draws.
 #[derive(Debug, Serialize)]
-pub struct ChatResponse {
+pub struct DocumentResponse {
     pub document_uuid: String,
     pub name: Option<String>,
     pub account: Option<String>,
@@ -1737,7 +1745,7 @@ async fn list_docs(State(s): State<Index>) -> Result<Json<Vec<DocRow>>, StatusCo
 }
 
 #[derive(Debug, Default, Deserialize)]
-pub struct ChatParams {
+pub struct DocumentParams {
     /// Answer with `pieces` rather than `body`.
     #[serde(default)]
     pieces: bool,
@@ -1754,7 +1762,7 @@ pub struct ChatParams {
 
 const MAX_PAGE: usize = 1000;
 
-impl ChatParams {
+impl DocumentParams {
     /// The page asked for, if one is: `Err` names a request that cannot be
     /// answered.
     fn page(&self) -> Result<Option<(PageAsk, usize)>, &'static str> {
@@ -1781,11 +1789,11 @@ impl ChatParams {
     }
 }
 
-async fn chat(
+async fn document(
     State(s): State<Index>,
     Path(document_uuid): Path<String>,
-    Query(p): Query<ChatParams>,
-) -> Result<Json<ChatResponse>, StatusCode> {
+    Query(p): Query<DocumentParams>,
+) -> Result<Json<DocumentResponse>, StatusCode> {
     let page = p.page().map_err(|why| {
         tracing::warn!(document = %document_uuid, why, "a document asked for in a way it cannot be answered");
         StatusCode::BAD_REQUEST
@@ -1900,7 +1908,7 @@ async fn chat(
             vec![format!("could not read this document's problems: {e}")],
         ),
     };
-    Ok(Json(ChatResponse {
+    Ok(Json(DocumentResponse {
         document_uuid,
         name: meta.name,
         account: meta.account,
@@ -2161,10 +2169,10 @@ mod tests {
             ],
             "front matter dropped, a message what is inside its box, a fold around its pieces"
         );
-        let Json(whole) = chat(
+        let Json(whole) = document(
             State(s.clone()),
             Path(uuid.to_string()),
-            Query(ChatParams::default()),
+            Query(DocumentParams::default()),
         )
         .await
         .unwrap();
@@ -2200,6 +2208,42 @@ mod tests {
         assert_eq!(body_pieces::joined(&got), "\nrewritten since\n");
     }
 
+    /// Agents and scripts were taught the route's first name, so
+    /// `/chat/{uuid}` answers what `/doc/{uuid}` does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_document_answers_by_its_route_and_by_the_routes_first_name() {
+        use tower::ServiceExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let uuid = "00000000-0000-4000-8000-0000000000d3";
+        let mut doc = own_document(
+            document_row(uuid, "2026-01-01T00:00:00Z", "Chat")
+                .build()
+                .unwrap(),
+        );
+        doc.sections = vec![
+            datalib_etl_render::section::Section::unkeyed("# Ten Forward\n\n".into()),
+            datalib_etl_render::section::Section::boxed("m1", "msg".into(), "m1 said\n\n"),
+        ];
+        render_and_index(root, vec![doc]).await;
+        let app = routes().with_state(index_over(root).await);
+        let mut bodies = Vec::new();
+        for path in [format!("/doc/{uuid}"), format!("/chat/{uuid}")] {
+            let asked = axum::http::Request::get(&path)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let answer = app.clone().oneshot(asked).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::OK, "{path}");
+            bodies.push(
+                axum::body::to_bytes(answer.into_body(), usize::MAX)
+                    .await
+                    .unwrap(),
+            );
+        }
+        assert_eq!(bodies[0], bodies[1]);
+    }
+
     /// Asked a page at a time, the route walks a document in its own
     /// order, by the cursors each page gives, and the pages joined are the
     /// body; a fold comes whole, a page around an item holds it, and a
@@ -2229,11 +2273,11 @@ mod tests {
         ];
         render_and_index(root, vec![doc]).await;
         let s = index_over(root).await;
-        let ask = |params: ChatParams| {
+        let ask = |params: DocumentParams| {
             let s = s.clone();
-            async move { chat(State(s), Path(uuid.to_string()), Query(params)).await }
+            async move { document(State(s), Path(uuid.to_string()), Query(params)).await }
         };
-        let page = |at: Option<&str>, after: Option<i64>| ChatParams {
+        let page = |at: Option<&str>, after: Option<i64>| DocumentParams {
             pieces: true,
             limit: Some(1),
             at: at.map(str::to_string),
@@ -2241,7 +2285,7 @@ mod tests {
             ..Default::default()
         };
 
-        let Json(whole) = ask(ChatParams::default()).await.unwrap();
+        let Json(whole) = ask(DocumentParams::default()).await.unwrap();
         let mut pages = vec![ask(page(None, None)).await.unwrap().0];
         while let Some(after) = pages.last().unwrap().after {
             pages.push(ask(page(None, Some(after))).await.unwrap().0);
@@ -2262,12 +2306,12 @@ mod tests {
         let around = ask(page(Some("m3"), None)).await.unwrap().0;
         assert!(matches!(&around.pieces.unwrap()[..], [Node::Fold { .. }]));
 
-        let both = ChatParams {
+        let both = DocumentParams {
             before: Some(1),
             ..page(None, Some(2))
         };
         assert_eq!(ask(both).await.unwrap_err(), StatusCode::BAD_REQUEST);
-        let no_limit = ChatParams {
+        let no_limit = DocumentParams {
             at: Some("m1".into()),
             pieces: true,
             ..Default::default()
@@ -2277,10 +2321,10 @@ mod tests {
 
     /// The document's pieces, as the route answers them when asked.
     async fn pieces_of(s: &Index, uuid: &str) -> Vec<Node> {
-        let Json(got) = chat(
+        let Json(got) = document(
             State(s.clone()),
             Path(uuid.to_string()),
-            Query(ChatParams {
+            Query(DocumentParams {
                 pieces: true,
                 ..Default::default()
             }),

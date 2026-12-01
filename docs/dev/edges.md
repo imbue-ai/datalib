@@ -63,7 +63,7 @@ clickable spans in the body, so their `label` can be metadata
 
 ## Consumers
 
-- `GET /applet/unified_grid_and_search_index/chat/{document_uuid}` returns
+- `GET /applet/unified_grid_and_search_index/doc/{document_uuid}` returns
   the document's `Link` edges as `outgoing_edges`, each with the
   destination's title (`dst_title`). `ReplyTo` edges are not returned.
 - `DocCard.ce.vue` lists the whole-doc outgoing edges at the top of the

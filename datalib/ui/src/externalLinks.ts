@@ -61,7 +61,7 @@ export function isExternalHref(href: string, base: string, origin: string): bool
   }
   if (url.protocol === "http:" || url.protocol === "https:") {
     // Same-origin http(s) is the app itself — routes, asset URLs,
-    // `/#/chat/<uuid>` — and must keep navigating in place.
+    // a `/name/…` address — and must keep navigating in place.
     return url.origin !== origin;
   }
   return LEAVING_SCHEMES.has(url.protocol);

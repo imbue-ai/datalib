@@ -58,7 +58,7 @@ test("clicked grid row highlights the section with the matching uuid", async ({
     const cached = bodyCache.get(conv);
     if (cached !== undefined) return cached;
     const r = await request.get(
-      `/applet/unified_grid_and_search_index/chat/${encodeURIComponent(conv)}`,
+      `/applet/unified_grid_and_search_index/doc/${encodeURIComponent(conv)}`,
     );
     if (!r.ok()) {
       bodyCache.set(conv, "");
