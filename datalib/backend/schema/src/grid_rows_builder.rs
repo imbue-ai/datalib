@@ -27,7 +27,7 @@ pub fn preview(body: &str) -> String {
     out
 }
 
-pub fn content_hash(body: &str) -> String {
+pub fn body_hash_blake3(body: &str) -> String {
     blake3::hash(body.as_bytes()).to_hex().to_string()
 }
 
@@ -407,7 +407,7 @@ impl GridRowBuilder {
             message_index: self.message_index,
             entire_chat: self.entire_chat,
             preview: preview(&self.body),
-            content_hash: content_hash(&self.body),
+            body_hash_blake3: body_hash_blake3(&self.body),
             source_id: None,
             source_url: self.source_url,
             git_sha: self.git_sha,
@@ -516,7 +516,7 @@ mod builder_tests {
         let a = ok_builder().body(format!("{head} one")).build().unwrap();
         let b = ok_builder().body(format!("{head} two")).build().unwrap();
         assert_eq!(a.preview, b.preview);
-        assert_ne!(a.content_hash, b.content_hash);
+        assert_ne!(a.body_hash_blake3, b.body_hash_blake3);
     }
 
     #[test]

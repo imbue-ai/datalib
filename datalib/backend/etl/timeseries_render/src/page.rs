@@ -247,7 +247,7 @@ pub fn write_page(
     let rows = build_rows(&mut problems);
 
     on_doc_complete(RenderedMarkdown {
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: m_uuid.to_string(),
         source_id: source_id.to_string(),
         // Not the raw HEAD: it moves on every ingest, and a row whose

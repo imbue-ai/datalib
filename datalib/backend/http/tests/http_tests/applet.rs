@@ -60,7 +60,7 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     let store = IndexedMarkdownStore::open(tree).unwrap();
     store
         .put_document(&RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: md.to_string(),
             source_id: "slack".into(),
             upstream_cursor: None,

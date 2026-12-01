@@ -684,11 +684,22 @@ impl Runner {
                     }
                 }
                 if let Some(pass) = prepare.take_if(|p| p.is_over()) {
-                    store.close_job(&pass.job, None).await?;
-                    // A verb run from the command line does what it was
-                    // told and says what needs to run again; the app's
-                    // loop runs it.
-                    if !until_idle && self.open_the_reruns(graph, store, &state).await? {
+                    // The app's loop runs what the pass marked
+                    // `needs_rerun` without waiting for a person to ask:
+                    // nothing reads a store in another shape, and none of
+                    // those steps downloads. A verb run from the command
+                    // line does what it was told and names them instead.
+                    let reruns = match until_idle {
+                        true => Vec::new(),
+                        false => rerun_offer(graph, &state),
+                    };
+                    let by = super::serve::UPGRADE_REQUESTER;
+                    if let Some(id) = store.close_pass(&pass.job, &reruns, by).await? {
+                        tracing::info!(
+                            request = %id,
+                            steps = %reruns.join(", "),
+                            "supervisor: running the steps the prepare pass could not bring up to date"
+                        );
                         intent_reader.seen = None;
                         continue;
                     }
@@ -1191,35 +1202,6 @@ impl Runner {
                 .await?;
         }
         Ok(())
-    }
-
-    /// Run what the pass marked `needs_rerun`, without waiting for a
-    /// person to ask: nothing reads a store in another shape, so what those steps
-    /// wrote is not shown until they run, and none of them downloads. One
-    /// request, unless one this requester opened is still open. Whether it
-    /// opened one.
-    async fn open_the_reruns(
-        &self,
-        graph: &Graph,
-        store: &Store,
-        state: &LoopState,
-    ) -> Result<bool> {
-        use super::serve::UPGRADE_REQUESTER;
-        let roots = rerun_offer(graph, state);
-        if roots.is_empty() {
-            return Ok(false);
-        }
-        let open = store.open_requests().await?;
-        if open.iter().any(|r| r.opened_by == UPGRADE_REQUESTER) {
-            return Ok(false);
-        }
-        let id = store.open_request(&roots, UPGRADE_REQUESTER).await?;
-        tracing::info!(
-            request = %id,
-            steps = %roots.join(", "),
-            "supervisor: running the steps the prepare pass could not bring up to date"
-        );
-        Ok(true)
     }
 
     /// The run opened: its plan sent, its run id and "now" recorded as the

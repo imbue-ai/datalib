@@ -433,7 +433,7 @@ pub fn render_notion(
         let sections = vec![Section::frame(front.draw()), Section::keyed(page_row, out)];
 
         on_doc_complete(RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: markdown_uuid.clone(),
             source_id: stanza.to_string(),
             upstream_cursor: None,
@@ -487,7 +487,7 @@ pub fn render_notion(
         let (front, sections) = thread_sections(stanza, page_title, members, anchor, &author_of);
         let rows = doc.rows.clone();
         on_doc_complete(RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: markdown_uuid.clone(),
             source_id: stanza.to_string(),
             upstream_cursor: None,

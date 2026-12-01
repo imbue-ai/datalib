@@ -2012,7 +2012,7 @@ mod tests {
             .clone()
             .unwrap_or_else(|| "enterprise".to_string());
         datalib_etl_render::grid_index::RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: row.uuid.clone(),
             source_id: source,
             upstream_cursor: None,
@@ -2349,7 +2349,7 @@ mod tests {
             .put(&[IndexDoc {
                 source_id: doc.source_id.clone(),
                 markdown_uuid: uuid.into(),
-                content_hash: "h".into(),
+                key: datalib_search_index::IndexKey::drawn_now("h"),
                 title: "Engineering".into(),
                 head: None,
                 sections: sections
@@ -2446,7 +2446,7 @@ mod tests {
                 IndexDoc {
                     source_id: doc.source_id.clone(),
                     markdown_uuid: doc.markdown_uuid.clone(),
-                    content_hash: "h".into(),
+                    key: datalib_search_index::IndexKey::drawn_now("h"),
                     title: title.into(),
                     head: None,
                     sections,
