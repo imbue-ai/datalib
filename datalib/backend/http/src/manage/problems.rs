@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use datalib_columns::{Chip, ChipKind};
 use datalib_problem_mutes::{Counted, Counter, Tally};
-use datalib_problems::{severity_in_metric_labels, CountedBy, Severity, METRIC};
+use datalib_problems::{severity_in_metric_labels, Severity, METRIC};
 use datalib_runs::MetricRow;
 
 /// What one step last reported of itself, from the run store.

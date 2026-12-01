@@ -437,7 +437,7 @@ async fn a_store_its_step_is_writing_is_not_opened() {
     let store = dir.path().join(step).join("entities.doltlite_db");
     std::fs::create_dir_all(store.parent().unwrap()).unwrap();
     let pool = datalib_etl::doltlite_raw::open(&store, &[]).await.unwrap();
-    insert(&pool, &found("messages:1", "404").into_row("riker")).await;
+    insert(&pool, &row_of(found("messages:1", "404"), "riker")).await;
     datalib_etl::doltlite_raw::commit_run(&pool, "seal")
         .await
         .unwrap();
@@ -447,7 +447,7 @@ async fn a_store_its_step_is_writing_is_not_opened() {
     assert!(!at_rest[0].held_back);
     assert_eq!(times_opened(&store), 1);
 
-    insert(&pool, &found("messages:2", "404").into_row("riker")).await;
+    insert(&pool, &row_of(found("messages:2", "404"), "riker")).await;
     datalib_etl::doltlite_raw::commit_run(&pool, "seal again")
         .await
         .unwrap();
