@@ -49,7 +49,6 @@ rust_library(
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:shlex",
-        "@datalib_crates//:strum",
         "@datalib_crates//:sysinfo",
         "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
@@ -64,6 +63,7 @@ rust_test(
     edition = "2021",
     deps = [
         "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:strum",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "@datalib_crates//:toml",
@@ -284,7 +284,6 @@ rust_test(
         "//datalib/backend/metrics:datalib_metrics",
         "//datalib/backend/runs:datalib_runs",
         "//datalib/backend/supervisor_store:datalib_supervisor_store",
-        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:libc",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",

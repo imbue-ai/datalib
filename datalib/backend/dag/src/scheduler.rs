@@ -23,6 +23,7 @@ use crate::step::{
 };
 use crate::subprocess::Shrink;
 use datalib_supervisor_store::record::{LastInvocation, LoopState};
+use datalib_supervisor_store::run_state::RunState;
 
 /// What the loop starts an invocation for: the open requests it serves,
 /// or the one job, and the `DATALIB_DAG_NOW` that gives it.
@@ -1462,7 +1463,8 @@ mod tests {
                                 .steps
                                 .get("unified_grid_and_search_index/grid")
                                 .is_some_and(|s| {
-                                    s.state == Some(datalib_supervisor_store::state::StateKind::Waiting)
+                                    s.state
+                                        == Some(datalib_supervisor_store::state::StateKind::Waiting)
                                 })
                         };
                         while !waits().await && std::time::Instant::now() < deadline {
@@ -3253,7 +3255,10 @@ mod tests {
         .await
         .expect("a step in flight must be readable as running from the record");
 
-        assert_eq!(seen.0, Some(datalib_supervisor_store::state::StateKind::Running));
+        assert_eq!(
+            seen.0,
+            Some(datalib_supervisor_store::state::StateKind::Running)
+        );
         let last = seen
             .1
             .expect("a dispatched step has an open last_invocation");

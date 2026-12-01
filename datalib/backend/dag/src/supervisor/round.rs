@@ -29,12 +29,10 @@ use crate::scheduler::{
 };
 use crate::step::{FailureKind, StepCtx, StepError, StepId, StepOutcome, StopSignal};
 use crate::subprocess::Shrink;
-use datalib_supervisor_store::record::{LoopState, RequestStep};
 use crate::version::UNKNOWN;
 use datalib_supervisor_store::announce::{Listener, CONFIG_CHANGED};
 use datalib_supervisor_store::pass::PassState;
-use datalib_supervisor_store::record::{CurrentRun, LoopState};
-use datalib_supervisor_store::record::{InvocationEnd, InvocationRow};
+use datalib_supervisor_store::record::{InvocationEnd, InvocationRow, LoopState, RequestStep};
 use datalib_supervisor_store::run_state::RunState;
 use datalib_supervisor_store::store::{JobKind, JobRow, RequestOutcome, Store};
 
@@ -2344,6 +2342,7 @@ mod tests {
     use crate::step::{StepRun, StepSpec};
     use crate::supervisor::reload::GraphSource;
     use crate::EventSink;
+    use datalib_sql::test_sql;
     use datalib_supervisor_store::record::StepRow;
     use datalib_supervisor_store::state::{StateKind, WaitKind};
 

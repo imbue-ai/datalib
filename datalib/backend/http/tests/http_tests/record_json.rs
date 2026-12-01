@@ -5,10 +5,10 @@
 
 use std::path::Path;
 
-use datalib_supervisor_store::record::{LastInvocation, LoopState, StepRow};
-use datalib_supervisor_store::store::{RequestOutcome, Store};
-use datalib_supervisor_store::state::StateKind;
 use datalib_step_protocol::FailureKind;
+use datalib_supervisor_store::record::{LastInvocation, LoopState, StepRow};
+use datalib_supervisor_store::state::StateKind;
+use datalib_supervisor_store::store::{RequestOutcome, Store};
 use serde_json::Value;
 
 fn text(v: &Value, key: &str) -> Option<String> {

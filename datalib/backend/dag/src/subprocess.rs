@@ -789,10 +789,10 @@ mod tests {
 
     use super::*;
     use crate::graph::Graph;
-    use datalib_supervisor_store::run_state::RunState;
     use crate::scheduler::Runner;
     use crate::step::{StepRun, StepSpec};
     use datalib_config::Verb;
+    use datalib_supervisor_store::run_state::RunState;
 
     #[derive(Default)]
     struct Recorder(Mutex<Vec<Event>>);

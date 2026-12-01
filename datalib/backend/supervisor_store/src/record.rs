@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use crate::run_state::RunState;
 use crate::state::{StateKind, WaitKind};
 use crate::store::{RequestOutcome, Store};
-use datalib_step_protocol::FailureKind;
 use datalib_sql::{sql, Sql};
 use datalib_step_protocol::FailureKind;
 
