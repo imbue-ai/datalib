@@ -1795,10 +1795,10 @@ wa_db_contacts
     jid
     rows
 wa_media_files
-    blake3
+    id
+    folder
     relative_path
-    size_bytes
-    mime_type
+    blake3
 
 == yolink/raw ==
 coverage

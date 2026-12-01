@@ -44,6 +44,7 @@ import subprocess
 import sys
 import tomllib
 import unittest
+import urllib.parse
 import uuid as uuidlib
 from datetime import datetime
 from pathlib import Path
@@ -1023,43 +1024,54 @@ class IngestedTngPipelineTest(unittest.TestCase):
             out[source] = self._count(store, "grid_rows")
         return out
 
-    def _whatsapp_attachments(self) -> tuple[list[str], list[str], list[str]]:
-        """WhatsApp's rendered attachments, as (linked, missing, placeholders).
+    def _whatsapp_attachments(self) -> tuple[list[str], list[str]]:
+        """WhatsApp's rendered attachments, as (held, not held).
 
-        `linked` is every `/data/<step>/blob/<hash>` address the markdown
-        points at, `missing` the subset whose step's blob store does not
-        hold that hash, and `placeholders` every attachment that rendered
-        as a `file-missing` placeholder instead of a link.
+        Each is a key address, `/data/<step>/ref/wa_media_files/<path>`,
+        the markdown links an attachment by; `held` are those whose
+        step's blob store resolves the key to bytes, `not held` the rest.
 
         WhatsApp is the source where a broken attachment is invisible
         from the outside: ingest registers the bytes in the CAS whether
         or not anything can reach them, so a registry keyed on a path
-        msgstore never uses leaves every attachment a placeholder while
-        the store still looks full and the pipeline still exits 0. The
+        msgstore never uses leaves every attachment unresolved while the
+        store still looks full and the pipeline still exits 0. The
         fixture carries three reachable files and one the phone deleted,
         which is what makes both halves of this assertable.
         """
-        linked: list[str] = []
-        missing: list[str] = []
-        placeholders: list[str] = []
+        held: list[str] = []
+        not_held: list[str] = []
         for md in self._query(
             self._index_db,
             "SELECT document_uuid FROM documents WHERE source_id = 'whatsapp' "
             "ORDER BY document_uuid;",
         ):
             body = self._spelled("whatsapp", md)
-            placeholders += [
-                line.strip()
-                for line in body.splitlines()
-                if 'class="file-missing"' in line
-            ]
-            for step, digest in re.findall(
-                r"\(/data/([^/)]+/[^/)]+)/blob/([0-9a-f]{64})\)", body
+            for step, ref in re.findall(
+                r"\(/data/([^/)]+/[^/)]+)/ref/wa_media_files/([^/)\s]+)\)", body
             ):
-                linked.append(digest)
-                if not self._blob_held(step, digest):
-                    missing.append(f"{md} -> /data/{step}/blob/{digest}")
-        return linked, missing, placeholders
+                path = urllib.parse.unquote(ref)
+                (
+                    held if self._key_held(step, "wa_media_files", path) else not_held
+                ).append(path)
+        return held, not_held
+
+    def _key_held(self, step: str, edge: str, ref: str) -> bool:
+        """Whether `step`'s blob store resolves the key `(edge, ref)` to
+        bytes, as the server answers a key address."""
+        store = self.workspace / step / "blobs.sqlite"
+        if not store.is_file():
+            return False
+        con = sqlite3.connect(f"file:{store}?mode=ro", uri=True)
+        try:
+            row = con.execute(
+                "SELECT 1 FROM refs AS k JOIN cas_objects AS o ON o.blake3 = k.blake3 "
+                "WHERE k.edge = ? AND k.ref = ?",
+                (edge, ref),
+            ).fetchone()
+        finally:
+            con.close()
+        return row is not None
 
     def _blob_held(self, step: str, digest: str) -> bool:
         """Whether `step`'s blob store holds the bytes `digest` names."""
@@ -2006,7 +2018,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
 
         # ── WhatsApp attachments reach the CAS ──────────────────
-        # The fixture's three on-disk media files each live in the
+        # The fixture's four on-disk media files each live in the
         # subtree WhatsApp really puts them in (`Media/WhatsApp Images`,
         # `Media/WhatsApp Video/Private`, `Media/WhatsApp Voice
         # Notes/<id>`) and msgstore names them with the `Media/` prefix
@@ -2025,22 +2037,34 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertIn("first-unread", unread[0].split(">", 1)[0])
         self.assertIn("Sensor sweep complete", unread[0])
 
-        linked, missing, placeholders = self._whatsapp_attachments()
+        held, not_held = self._whatsapp_attachments()
         self.assertEqual(
-            len(linked),
-            3,
-            "each WhatsApp media file whose bytes are on disk must render "
-            f"as a link into its blob store; got {linked}",
+            len(held),
+            4,
+            "each WhatsApp media file whose bytes are on disk must be linked "
+            f"by a key its blob store resolves; got {held}",
         )
-        self.assertEqual(missing, [], "a rendered attachment link points at no file")
-        # The fourth media message names a file the phone deleted. It
-        # must stay a placeholder — otherwise the assertion above could
-        # be satisfied by a renderer that links everything blindly.
+        # The viewscreen capture Picard forwarded to Data is a second file
+        # with the same bytes, as WhatsApp files a forward under `Sent/`.
+        # The registry was keyed by those bytes, so it kept the first file
+        # only and the forward's message found none; both resolve now.
+        forwarded = "Media/WhatsApp Images/Sent/bridge-viewscreen.jpg"
+        self.assertIn("Media/WhatsApp Images/bridge-viewscreen.jpg", held)
+        self.assertIn(forwarded, held, "the forwarded copy resolves")
+        data = self._markdown("whatsapp", "a question about humour")
+        self.assertIn(
+            "/ref/wa_media_files/" + urllib.parse.quote(forwarded, safe=""),
+            data,
+            "Data's chat links the forward by its own path's key",
+        )
+        # The fifth media message names a file the phone deleted. Its key
+        # must not resolve — otherwise the assertion above could be
+        # satisfied by a store that answers every key.
         self.assertEqual(
-            len(placeholders),
+            len(not_held),
             1,
-            "the one media message with no file behind it must render as "
-            f"a placeholder; got {placeholders}",
+            "the one media message with no file behind it must be linked "
+            f"by a key that resolves to nothing; got {not_held}",
         )
 
         # Only the records in `EXPECTED_PROBLEMS` may land in the problem
