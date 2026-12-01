@@ -10,7 +10,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl_contact_common::{
     card_node, chip_handle, render_all as cc_render_all, ContactDoc, ContactRenderProfile,
 };
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{keys_reading, RawRange, RenderUnit, RenderUnits};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -83,7 +83,7 @@ pub fn render_all(
     source_id: &str,
     progress: &Progress,
     range: RawRange<'_>,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderUnits> {
     let profile = |contact_kind: datalib_schema::kinds::Kind| ContactRenderProfile {
         provider: Provider::Contacts,

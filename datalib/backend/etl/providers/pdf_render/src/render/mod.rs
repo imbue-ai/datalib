@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{close_open_blocks, escape_name_inline};
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
@@ -137,7 +137,7 @@ pub fn render_targets(
     targets: &[RenderTarget],
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary {
         converted: 0,
@@ -201,7 +201,7 @@ pub async fn render(
     raw_dir: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     // An unreadable store renders nothing. This wrapper does no deleting,
     // so unlike the processor's path it can treat the two alike.
@@ -252,7 +252,7 @@ fn render_one(
     content: Content,
     source_id: &str,
     doc_uuid: &str,
-) -> RenderedMarkdown {
+) -> RenderedDocument {
     let title = grid_rows::display_title(t.title.as_deref(), &t.rel_path);
 
     let front = front(t, &title);
@@ -323,7 +323,7 @@ fn render_one(
     let rows = grid_rows::rows_for_document(source_id, &meta, &page_rows, &folders.at);
     let node = grid_rows::document_node(source_id, &meta, &folders.at);
 
-    RenderedMarkdown {
+    RenderedDocument {
         text_hash_blake3: None,
         document_uuid: doc_uuid.to_string(),
         source_id: source_id.to_string(),

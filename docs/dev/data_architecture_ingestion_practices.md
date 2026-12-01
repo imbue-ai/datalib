@@ -75,7 +75,7 @@ Reach for the simplest existing provider that's shaped like yours,
    nothing else uses yet goes in `datalib/backend/Cargo.toml`.
 3. Implement `ingest::fetch(...)` and the render side. The render side
    hands each finished document to `ctx.emit_doc` as a
-   [`RenderedMarkdown`](../../datalib/backend/etl/render/src/grid_index.rs);
+   [`RenderedDocument`](../../datalib/backend/etl/render/src/grid_index.rs);
    the render step writes it into that source's store. In `fetch`,
    read `opts.control.stop` before starting each unit of work, and
    write every claim of completeness — cursor, state token, scope

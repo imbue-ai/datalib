@@ -6,7 +6,7 @@
 //! store handle, the metrics scope and the interrupt hooks. In one
 //! struct every field would be an `Option` and half the accessors
 //! would panic on the wrong phase — and, because the sinks carry
-//! `RenderedMarkdown`, it would put `datalib_schema` in front of every
+//! `RenderedDocument`, it would put `datalib_schema` in front of every
 //! downloader.
 
 use std::collections::HashSet;
@@ -20,7 +20,7 @@ use datalib_etl::processor::PlanContext;
 use datalib_etl::progress::Progress;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 
-use crate::grid_index::{RenderedMarkdown, RenderedNode};
+use crate::grid_index::{RenderedDocument, RenderedNode};
 pub use crate::indexed_markdown::Input;
 use crate::inputs::{RawRange, RenderUnit};
 use crate::pages::PageSize;
@@ -164,7 +164,7 @@ pub struct Containers<'a> {
 /// they name.
 #[derive(Debug, Clone)]
 pub enum Emitted {
-    Document(RenderedMarkdown),
+    Document(RenderedDocument),
     Node(RenderedNode),
 }
 
@@ -460,7 +460,7 @@ impl<'a> RenderCtx<'a> {
         Ok(())
     }
 
-    pub fn emit_doc(&self, md: RenderedMarkdown) -> Result<()> {
+    pub fn emit_doc(&self, md: RenderedDocument) -> Result<()> {
         let mut cb = self.emit.cb.lock().unwrap();
         (cb)(Emitted::Document(md))
     }
@@ -504,7 +504,7 @@ impl<'a> RenderCtx<'a> {
     /// What this run could not do with raw entities, before it knew
     /// which documents they were for; `scope` says which tables the
     /// report is complete for. A problem that belongs to a document
-    /// goes on the document's `RenderedMarkdown::problems` instead,
+    /// goes on the document's `RenderedDocument::problems` instead,
     /// where its sweep is.
     pub fn report_entity_problems(&self, scope: &ReadScope, rows: &[ProblemRow]) -> Result<()> {
         let mut cb = self.problems.cb.lock().unwrap();

@@ -348,7 +348,7 @@ pub fn render_source(
     // (the batch), and each is written whole inside it — rows, edges,
     // markdown and problems together — so a commit landing between
     // two documents never publishes a fraction of one. The providers
-    // hand us a `RenderedMarkdown` through `ctx.emit_doc`, the same
+    // hand us a `RenderedDocument` through `ctx.emit_doc`, the same
     // value `grid_index::apply_one` consumes.
     store.begin_batch()?;
     let mut on_doc = |out: Emitted| -> Result<()> {
@@ -1379,7 +1379,7 @@ pub(crate) fn every_stored_version_must_be_declared(
                 "renderer must: it is what lets the next run tell a tree this build produced ",
                 "from one an older build left behind, and a tree whose ids were re-keyed cannot ",
                 "be merged into, only replaced. Return the same constant the render path passes ",
-                "into each `RenderedMarkdown`."
+                "into each `RenderedDocument`."
             ),
             source = source,
             on_disk = on_disk,
@@ -1439,7 +1439,7 @@ mod render_pages_tests {
 #[cfg(test)]
 mod plan_tests {
     use super::*;
-    use datalib_etl_render::grid_index::RenderedMarkdown;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use serde_json::json;
 
     fn cursor(raw_commit: &str, params: serde_json::Value) -> RenderCursorRow {
@@ -1529,7 +1529,7 @@ mod plan_tests {
             .build()
             .unwrap();
         store
-            .put_document(&RenderedMarkdown {
+            .put_document(&RenderedDocument {
                 text_hash_blake3: None,
                 document_uuid: uuid.to_string(),
                 source_id: "src".into(),
@@ -1791,7 +1791,7 @@ mod stale_tree_tests {
     use std::path::Path;
 
     use anyhow::Result;
-    use datalib_etl_render::grid_index::RenderedMarkdown;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
     use datalib_etl_render::processor::{RenderCtx, RenderProcessor};
     use datalib_schema::grid_rows::GridRow;
@@ -1818,7 +1818,7 @@ mod stale_tree_tests {
             .build()
             .unwrap();
         store
-            .put_document(&RenderedMarkdown {
+            .put_document(&RenderedDocument {
                 text_hash_blake3: None,
                 document_uuid: chat_uuid.to_string(),
                 source_id: "claude_web".into(),

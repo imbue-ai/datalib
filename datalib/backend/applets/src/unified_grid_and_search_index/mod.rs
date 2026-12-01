@@ -2005,12 +2005,12 @@ mod tests {
     /// `enterprise`.
     fn own_document(
         row: datalib_schema::grid_rows::GridRow,
-    ) -> datalib_etl_render::grid_index::RenderedMarkdown {
+    ) -> datalib_etl_render::grid_index::RenderedDocument {
         let source = row
             .source_id
             .clone()
             .unwrap_or_else(|| "enterprise".to_string());
-        datalib_etl_render::grid_index::RenderedMarkdown {
+        datalib_etl_render::grid_index::RenderedDocument {
             text_hash_blake3: None,
             document_uuid: row.uuid.clone(),
             source_id: source,
@@ -2035,7 +2035,7 @@ mod tests {
     /// document's text.
     async fn render_and_index(
         root: &std::path::Path,
-        docs: Vec<datalib_etl_render::grid_index::RenderedMarkdown>,
+        docs: Vec<datalib_etl_render::grid_index::RenderedDocument>,
     ) {
         let sources: std::collections::BTreeSet<String> =
             docs.iter().map(|d| d.source_id.clone()).collect();
@@ -2076,7 +2076,7 @@ mod tests {
             .unwrap();
     }
 
-    fn sources_of(docs: &[datalib_etl_render::grid_index::RenderedMarkdown]) -> Vec<String> {
+    fn sources_of(docs: &[datalib_etl_render::grid_index::RenderedDocument]) -> Vec<String> {
         let set: std::collections::BTreeSet<String> =
             docs.iter().map(|d| d.source_id.clone()).collect();
         set.into_iter().collect()
@@ -2401,7 +2401,7 @@ mod tests {
     /// with no messages one page.
     async fn index_with_text(
         root: &std::path::Path,
-        docs: &[datalib_etl_render::grid_index::RenderedMarkdown],
+        docs: &[datalib_etl_render::grid_index::RenderedDocument],
         title: &str,
         text: &str,
     ) {

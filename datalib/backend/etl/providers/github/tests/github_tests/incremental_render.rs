@@ -10,7 +10,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl_github::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_github::synthesize::GithubSynth;
 use datalib_etl_github_render::render::{parse_api_dir, render_github};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
@@ -111,7 +111,7 @@ fn render_once(
     raw: &Path,
     cursor: Option<&str>,
 ) -> (
-    Vec<RenderedMarkdown>,
+    Vec<RenderedDocument>,
     Option<HashSet<String>>,
     Option<String>,
 ) {

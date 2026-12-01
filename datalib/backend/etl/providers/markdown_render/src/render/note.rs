@@ -4,7 +4,7 @@ use std::path::Path;
 
 use datalib_etl_markdown::ingest::schema_raw::MarkdownFileRow;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{close_open_blocks, md_code_block};
 use datalib_etl_render::section::Section;
 use datalib_etl_render::title::Title;
@@ -86,7 +86,7 @@ pub fn render_note(
     source_id: &str,
     note: &MarkdownFileRow,
     root: Option<&Path>,
-) -> RenderedMarkdown {
+) -> RenderedDocument {
     let id = note_id(source_id, &note.id);
     let title = title_of(&note.id);
     let url = root.and_then(|r| file_url(r, &note.id));
@@ -148,7 +148,7 @@ pub fn render_note(
         .upstream(id.entity_kind, id.natural_key.clone(), None)
         .read_together();
 
-    RenderedMarkdown {
+    RenderedDocument {
         text_hash_blake3: None,
         document_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
