@@ -123,7 +123,7 @@ A <b>red or yellow number</b> after a name counts the errors and warnings that s
 found in its last run; a source's is the sum of its steps'. A row with none shows
 nothing. <b>Double-click the number</b> for the list.
 While a row has work queued, its Status goes on to say how much the step says is
-still ahead of it (<i>1,204 to go</i>), and when
+still ahead of it (<i>1,204 to go</i>; the search index says it in bytes of text, <i>1.4 GB to go</i>), and when
 that work is done (<i>3m left</i>) at the pace work has come off the queue over the last two minutes
 (since the step started, when nothing came off in those two) — or a word when there
 is no pace to go by: <i>stalled</i> (nothing has moved for a minute),

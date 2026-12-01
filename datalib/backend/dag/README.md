@@ -341,7 +341,10 @@ is nothing to do. What the process reports is one of four things:
    render store or the grid index in another shape reports this, and so
    does `unified_grid_and_search_index` when a source it reads was drawn
    into the search index by another version of the index text or its
-   chunking (`INDEX_TEXT_VERSION`), which no render moved. Unlike any
+   chunking (`INDEX_TEXT_VERSION`), which no render moved, or when a
+   render store it read, at the commit it read, is in a shape this build
+   does not read (the document viewer reads each document at that
+   commit, `grid_index::sources_read_in_another_shape`). Unlike any
    other request, it reaches only those steps and the steps between them
    (`tick::Request::ends_at_roots`), not what reads the last of them: the
    library is in this build's shape once they have run, and an `embed`

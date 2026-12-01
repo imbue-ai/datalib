@@ -325,8 +325,9 @@ describe("the upgrade's re-run, as the Sources card's rows say it", () => {
       id: "slack/render_markdown",
       kind: "step",
       group: "slack",
+      function: "render_markdown",
       stop_request_ids: ["up"],
-      status: { key: "running", label: "Running", at: null, detail: null },
+      status: { key: "running", label: "Running", at: null, detail: "2,000 of 12,446 threads" },
       queue: { value: 10446, unit: "count" },
     }),
     row({ id: "unified_grid_and_search_index", kind: "group", stop_request_ids: ["up"] }),
@@ -334,8 +335,14 @@ describe("the upgrade's re-run, as the Sources card's rows say it", () => {
       id: "unified_grid_and_search_index/unified_grid_and_search_index",
       kind: "step",
       group: "unified_grid_and_search_index",
+      function: "unified_grid_and_search_index",
       stop_request_ids: ["up"],
-      status: { key: "waiting", label: "Waiting", at: null, detail: null },
+      status: {
+        key: "queued",
+        label: "Queued",
+        at: null,
+        detail: "waiting for slack/render_markdown",
+      },
     }),
     // Done with the upgrade, so no longer listed.
     row({ id: "gmail", kind: "group" }),
@@ -344,11 +351,13 @@ describe("the upgrade's re-run, as the Sources card's rows say it", () => {
   ];
 
   /// The screen said only "Re-running…" for each source, and lifted once
-  /// the renders were done though the index was still being built.
-  it("lists what is left, with how much is queued and when it is done", () => {
+  /// the renders were done though the index was still being built. Then it
+  /// said "Re-running" and "Waiting" without saying which step, doing
+  /// what, or waiting for what.
+  it("lists what is left: which step, what it says, how much is queued and when it is done", () => {
     expect(reRunRows("up", rows).map((r) => [r.source, r.state, r.said])).toEqual([
-      ["slack", "running", "Re-running · 10,446 to go · 29 min left"],
-      ["Search index", "waiting", "Waiting"],
+      ["slack", "running", "Rendering: 2,000 of 12,446 threads · 10,446 to go · 29 min left"],
+      ["Search index", "waiting", "Indexing: waiting for slack/render_markdown"],
     ]);
     const view = upgradingView(
       { upgrading: true, migrating: false, settled: true, steps: [], rerender: [], request: "up" },
@@ -356,5 +365,26 @@ describe("the upgrade's re-run, as the Sources card's rows say it", () => {
     );
     expect(view.label).toBe("Re-running 2 sources");
     expect(view.blurb).toContain("syncs wait");
+  });
+
+  /// The index's queue is in bytes of text while it runs.
+  it("says a queue in bytes as a size", () => {
+    const indexing = rows.map((r) =>
+      r.kind === "step" && r.group === "unified_grid_and_search_index"
+        ? {
+            ...r,
+            status: {
+              key: "running",
+              label: "Running",
+              at: null,
+              detail: "slack: writing search terms, 30,000 of 584,885 rows",
+            },
+            queue: { value: 1_400_000_000, unit: "bytes" },
+          }
+        : r,
+    );
+    expect(reRunRows("up", indexing)[1].said).toBe(
+      "Indexing: slack: writing search terms, 30,000 of 584,885 rows · 1.4 GB to go",
+    );
   });
 });
