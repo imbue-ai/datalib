@@ -36,7 +36,7 @@ use datalib_schema::filings::{FilingRow, DDL as FILINGS_DDL};
 use datalib_schema::grid_rows::{GridRow, DDL as GRID_ROWS_DDL, INDEXES as GRID_ROWS_INDEXES};
 use datalib_schema::problems::{ProblemRow, Severity, DDL as PROBLEMS_DDL};
 use datalib_schema::providers::Provider;
-use datalib_schema::rendered_nodes::{RenderedNodeRow, DDL as RENDERED_NODES_DDL};
+use datalib_schema::rendered_nodes::RenderedNodeRow;
 use datalib_schema::search_terms::{TERMS_DDL, TERMS_SHAPE};
 use datalib_schema::source_cursors::{SourceCursorRow, DDL as SOURCE_CURSORS_DDL};
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
@@ -712,7 +712,6 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
         .chain(std::iter::once(EDGE_KINDS_DDL))
         .chain(DATA_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(FILINGS_DDL.iter().map(|(_table, ddl)| *ddl))
-        .chain(RENDERED_NODES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_PHOTOS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(PROBLEMS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_CURSORS_DDL.iter().map(|(_table, ddl)| *ddl))
@@ -2579,12 +2578,16 @@ async fn load_source(
     }))
 }
 
-/// Every document the index holds, read once a pass: the work grows with
-/// the whole index, not with what changed.
+/// Every document and every node that owns itself the index holds, read
+/// once a pass: the work grows with the whole index, not with what
+/// changed. A document's own node owns itself too, so a node is read here
+/// only when it is no document.
 const INDEXED_DOCUMENTS: Sql = sql!(
     "etl.render.grid.list_documents_by_source",
     "SELECT source_id, markdown_uuid FROM documents \
-     UNION ALL SELECT source_id, uuid AS markdown_uuid FROM rendered_nodes"
+     UNION ALL SELECT n.source_id, n.uuid AS markdown_uuid FROM data_nodes n \
+      WHERE n.owner_uuid = n.uuid \
+        AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.markdown_uuid = n.uuid)"
 );
 
 async fn load_markdown_uuids_by_source(
@@ -2700,11 +2703,15 @@ pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
         "etl.render.grid.delete_documents_rows",
         "DELETE FROM documents WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
     ),
-    sql!(
-        "etl.render.grid.delete_rendered_nodes",
-        "DELETE FROM rendered_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
-    ),
 ];
+
+/// What removes the owner record of a node that owns itself, which only a
+/// render store keeps: the index writes such a node's grid row when it
+/// applies the node, and keeps nothing else of it.
+const RENDER_NODE_DELETES: &[Sql] = &[sql!(
+    "etl.render.store.delete_rendered_nodes",
+    "DELETE FROM rendered_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
+)];
 
 const RENDER_CONTACT_DELETES: &[Sql] = &[
     sql!(
@@ -2731,6 +2738,15 @@ impl Store {
             Store::Index => INDEX_CONTACT_DELETES,
         }
     }
+
+    /// What removes the owner records of a set of nodes that own
+    /// themselves, beside their `data_nodes` rows.
+    pub(crate) fn delete_node_owners(self) -> &'static [Sql] {
+        match self {
+            Store::Render => RENDER_NODE_DELETES,
+            Store::Index => &[],
+        }
+    }
 }
 
 /// What removing documents took with it, which the grid index derives
@@ -2751,8 +2767,8 @@ impl Removed {
 
 /// The rows the documents own: their grid rows, their outgoing edges and
 /// their `documents` rows; and of a node that owns itself, its
-/// `rendered_nodes` row, since an owner's uuid is a document's or a
-/// node's, never both. Not their `problems`, which say why a document
+/// `rendered_nodes` row in a render store, since an owner's uuid is a
+/// document's or a node's, never both. Not their `problems`, which say why a document
 /// is the way it is and outlive one that ends with nothing.
 pub(crate) async fn delete_document_rows(
     conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
@@ -2775,7 +2791,11 @@ pub(crate) async fn delete_document_rows(
             .await
             .with_context(|| format!("delete {} document(s): {sql}", markdown_uuids.len()))?;
     }
-    for sql in DELETE_DOCUMENTS.iter().chain(store.delete_contacts()) {
+    for sql in DELETE_DOCUMENTS
+        .iter()
+        .chain(store.delete_contacts())
+        .chain(store.delete_node_owners())
+    {
         sql.query()
             .bind(&set)
             .execute(&mut **conn)
@@ -2957,6 +2977,7 @@ mod open_index_tests {
         let mut statements = vec![DELETE_DOCUMENT_GRID_ROWS, DELETE_DOCUMENT_NODES];
         statements.extend_from_slice(DELETE_DOCUMENTS);
         statements.extend_from_slice(Store::Index.delete_contacts());
+        statements.extend_from_slice(Store::Index.delete_node_owners());
         assert_searched_by_index(&pool, &statements).await;
         pool.close().await;
     }

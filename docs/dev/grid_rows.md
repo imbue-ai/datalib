@@ -329,8 +329,10 @@ under its **owner** in `owner_uuid`:
    account, a Notion database. Its owner record is its `rendered_nodes`
    row, as a document's is its `documents` row: which source and render
    unit made it, under which version; and the provider and label its grid
-   row takes, which a document takes from its own row. Its render unit removes it by not emitting it again, as a
-   thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
+   row takes, which a document takes from its own row. Only the render
+   store keeps it: the index writes the node's grid row from it when it
+   applies the node, and keeps nothing else of it. Its render unit removes
+   it by not emitting it again, as a thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
 3. **A document carries no copy of a container above it.** A container
    is emitted on its own, as above, or is a document of its own (a
    Notion page, a Todoist project, a Claude project, a contact group's
@@ -396,9 +398,10 @@ account, a folder, a project, a calendar, an address book) are written
 by the `unified_grid_and_search_index` step from `data_nodes`, one row per
 container: its `kind`, its name as `conversation_name`, its place in the
 tree and its upstream id, and no author, time or text
-(`etl/render/src/grid_index/nodes.rs`). Its `provider` and
-`source_label` are its `rendered_nodes` row's when it owns itself, else
-its owner's document row's. Such a row has no `markdown_uuid`,
+(`etl/render/src/grid_index/nodes.rs`). A node that owns itself gets its
+row when the index applies it, with the `provider` and `source_label`
+its render store's `rendered_nodes` row gives; a node a document holds
+gets its owner's document row's. Such a row has no `markdown_uuid`,
 because it is no document's: it is kept while its node is, and deleted
 with it. So a container's uuid opens a row like any other.
 

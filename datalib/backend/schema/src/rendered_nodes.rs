@@ -4,6 +4,8 @@
 // its own uuid, and a render unit that stops emitting it removes it, as a
 // thread deleted upstream goes. A document is a data node too, with its
 // owner facts in `documents`; these are the ones that are no document.
+// Held by the render store alone: the grid index writes such a node's
+// grid row when it applies the node, and keeps nothing else of it.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
