@@ -382,7 +382,6 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
                 .kind(datalib_schema::kinds::Kind::new("Synth"))
                 .source_label("Synth")
                 .conversation_uuid(id)
-                .entire_chat(format!("/chat/{id}"))
                 .body(text)
                 .markdown_uuid(Some(id.to_string()))
                 // The synthetic document's first row stands for it.

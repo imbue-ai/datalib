@@ -53,7 +53,6 @@ pub struct SearchRow {
     /// Human-readable org name corresponding to `org_uuid`. Empty when
     /// the upstream payload didn't carry one.
     pub org_name: String,
-    pub entire_chat: String,
     /// The provider's human label ("Slack", "Claude") — a property of
     /// the source *type*, not of the configured source. Two Slack
     /// workspaces both say "Slack" here; `source_id` is what tells them

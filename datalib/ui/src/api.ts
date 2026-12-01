@@ -57,7 +57,6 @@ export type SearchRow = {
   org_uuid: string;
   // Human-readable org name (from /api/organizations). Empty when missing.
   org_name: string;
-  entire_chat: string;
   // The provider's human label ("Slack") — a property of the source
   // *type*. Two Slack workspaces both say "Slack"; source_id is what
   // separates them.

@@ -490,7 +490,6 @@ mod tests {
             .conversation_uuid(uuid)
             .conversation_name(Some(title.to_string()))
             .author_handle(Some(handle.to_string()))
-            .entire_chat(format!("/chat/{uuid}"))
             .body("")
             .markdown_uuid(Some(uuid.to_string()))
             .build()

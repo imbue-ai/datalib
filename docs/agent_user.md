@@ -470,7 +470,8 @@ Pick the surface that fits the question:
   message/document/entity across all sources, with `provider`, `kind`,
   `created_at`, `modified_at`, `touched_at`, `author`, `channel`, `conversation_uuid`,
   `preview` (the first 240 characters of the row's text; the whole text
-  is in the document's markdown), `entire_chat`, etc. `is_document = 1`
+  is in the document's markdown), `markdown_uuid` (the document the row is
+  in), etc. `is_document = 1`
   picks the one row per rendered document — the thread, the
   conversation, the PR, the page — and leaves out the messages inside
   them, which is usually the row count you meant. Every column:

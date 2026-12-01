@@ -2036,7 +2036,6 @@ grid_rows
     read_uuid
     place_uuid
     message_index
-    entire_chat
     preview
     body_hash_blake3
     source_id

@@ -3070,7 +3070,6 @@ mod insert_round_trip_tests {
             read_uuid: Some("read-everything".into()),
             place_uuid: Some("place-everything".into()),
             message_index: Some(3),
-            entire_chat: "/chat/conv-1701".into(),
             preview: "Tea. Earl Grey. Hot.".into(),
             body_hash_blake3: body_hash_blake3("Tea. Earl Grey. Hot."),
             source_id: Some("claude_web".into()),
@@ -3208,7 +3207,6 @@ mod write_lock_tests {
             read_uuid: None,
             place_uuid: None,
             message_index: None,
-            entire_chat: format!("/chat/{uuid}"),
             preview: format!("body for {uuid}"),
             body_hash_blake3: body_hash_blake3(&format!("body for {uuid}")),
             source_id: Some("test".into()),
@@ -4099,7 +4097,6 @@ mod source_cursor_tests {
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
             .conversation_uuid(uuid)
-            .entire_chat(format!("/chat/{uuid}"))
             .body(text)
             .markdown_uuid(Some(uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))

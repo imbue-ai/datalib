@@ -2419,7 +2419,6 @@ mod tests {
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
             .conversation_uuid(markdown_uuid)
-            .entire_chat(format!("/chat/{markdown_uuid}"))
             .body("hello")
             .markdown_uuid(Some(markdown_uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))

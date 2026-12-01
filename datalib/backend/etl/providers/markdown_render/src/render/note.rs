@@ -137,7 +137,6 @@ pub fn render_note(
         .modified_at(note.modified_at.clone())
         .conversation_name(Some(title.clone()))
         .conversation_uuid(id.uuid.clone())
-        .entire_chat(format!("/chat/{}", id.uuid))
         .body(format!("{title}\n{}", note.text))
         .source_url(url)
         .upstream_id(Some(id.natural_key.clone()))
