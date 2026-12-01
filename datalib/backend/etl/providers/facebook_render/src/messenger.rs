@@ -27,6 +27,7 @@ pub fn messenger_profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::MESSENGER_STAMP_PRECISION,
         layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
         ..profile(
             crate::kinds::FACEBOOK_CONVERSATION,
             crate::kinds::FACEBOOK_MESSAGE,

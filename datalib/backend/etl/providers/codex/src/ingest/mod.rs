@@ -16,10 +16,14 @@ use datalib_etl::control::DownloadControl;
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::{self, RunProblems};
-use datalib_etl_agent_sessions::{read_changed, ParsedSession, SessionCounts, SessionTree};
+use datalib_etl_agent_sessions::{
+    read_changed, ParsedSession, SessionCounts, SessionTree, TranscriptMedia,
+};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 
-pub use datalib_etl_agent_sessions::{FetchSummary, RECORD_BLOBS_PROJECTION, REF_KEY};
+pub use datalib_etl_agent_sessions::{
+    FetchSummary, RECORD_BLOBS_PROJECTION, REF_KEY, REMOTE_MEDIA,
+};
 use datalib_etl_codex_config::SESSION_DIRS;
 
 use self::parse::{parse_rollout, record_id, ParsedRollout};
@@ -113,6 +117,7 @@ fn rows(parsed: &ParsedRollout) -> ParsedSession<TranscriptRow, RecordRow> {
         .collect();
     ParsedSession {
         transcript,
+        remote_media: TranscriptMedia::of(&parsed.thread_id, parsed.records.iter().map(|r| &r.raw)),
         records,
         blobs,
         counts: SessionCounts {

@@ -455,3 +455,89 @@ async fn a_render_reads_a_page_at_a_time_and_only_what_changed() {
     assert_eq!(*counts.lengths.lock().unwrap(), vec![Some(1)]);
     assert_eq!(*counts.done.lock().unwrap(), 1);
 }
+
+/// A message that loads an image from another host lists it as the
+/// transcript's remote media when its file is read, and its document
+/// draws it by its key; once the file no longer names it, it is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_image_a_message_loads_is_listed_and_drawn_by_its_key() {
+    const WARP: &str = "https://cdn.example/warp-core.png";
+    let td = tempfile::tempdir().unwrap();
+    let input = td.path().join("projects");
+    copy_tree(&fixture_dir(), &input);
+    let file = input
+        .join("-Users-picard-src-enterprise")
+        .join(format!("{SESSION_2}.jsonl"));
+    let as_written = std::fs::read_to_string(&file).unwrap();
+    let reply = serde_json::json!({
+        "type": "assistant", "sessionId": SESSION_2, "cwd": "/Users/picard/src/enterprise",
+        "uuid": "a7a7a7a7-0000-4000-8000-000000001701", "timestamp": "2364-04-11T14:31:00.000Z",
+        "message": {"role": "assistant", "content": [
+            {"type": "text", "text": format!("The schematic: ![warp core]({WARP})")},
+        ]},
+    });
+    std::fs::write(&file, format!("{as_written}{reply}\n")).unwrap();
+    let raw_path = td.path().join(STANZA).join("raw");
+    std::fs::create_dir_all(&raw_path).unwrap();
+    let cache = FingerprintCache::open(&td.path().join("fp.sqlite"))
+        .await
+        .unwrap();
+    let sync = || async {
+        let db = RawDb::open(&db_path_for(&raw_path)).await.unwrap();
+        fetch(FetchOptions {
+            db: db.clone(),
+            input_path: input.clone(),
+            cache: cache.clone(),
+            progress: Progress::default(),
+            control: DownloadControl::default(),
+        })
+        .await
+        .unwrap();
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "sync")
+            .await
+            .unwrap();
+        let listed: Vec<String> =
+            test_sql!("SELECT transcript_id || ' ' || url FROM record_remote_media ORDER BY id")
+                .query_scalar()
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        db.close().await;
+        listed
+    };
+
+    assert_eq!(sync().await, [format!("{SESSION_2} {WARP}")]);
+    let mut bodies = Vec::new();
+    render(
+        &raw_path,
+        STANZA,
+        &Progress::default(),
+        &mut |doc| {
+            bodies.push(join(&doc.sections));
+            Ok(())
+        },
+        &mut |_| Ok(()),
+        RawRange::cold(),
+        PageSize::DEFAULT,
+        16 * 1024,
+    )
+    .unwrap();
+    let key = datalib_blob_store::ref_address(
+        &datalib_etl::blob_cas::step_of_store(&db_path_for(&raw_path)),
+        "record_remote_media",
+        WARP,
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|md| md.contains(&format!("![warp core]({key})"))),
+        "the image is drawn by its key"
+    );
+    assert!(!bodies.iter().any(|md| md.contains(WARP)));
+
+    std::fs::write(&file, as_written).unwrap();
+    assert!(
+        sync().await.is_empty(),
+        "a transcript read again lists what it loads now"
+    );
+}

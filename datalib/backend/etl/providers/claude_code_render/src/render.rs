@@ -54,7 +54,8 @@ use datalib_sql::{sql, Sql};
 /// v12: an image in a prompt or a tool's result is drawn from the blob
 ///     store.
 /// v13: an image is linked by its key, held or not.
-pub const RENDER_VERSION: u32 = 13;
+/// v14: so is an image on another host a message loads.
+pub const RENDER_VERSION: u32 = 14;
 
 /// Who the harness's own rows are by: what it writes in the person's place,
 /// a tool's result, its system notes. A tool's name is not a person, and
@@ -74,6 +75,7 @@ pub fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: Some(datalib_etl_claude_code::ingest::REMOTE_MEDIA),
     }
 }
 
@@ -186,11 +188,7 @@ const LOAD_RECORDS_SQL: Sql = sql!(
 
 /// The document id for a raw transcript id, with no row in hand.
 fn chat_uuid_of(source_id: &str, tid: &str) -> String {
-    let (session_id, agent_id) = match tid.split_once('#') {
-        Some((s, a)) => (s, Some(a)),
-        None => (tid, None),
-    };
-    ids::transcript(source_id, session_id, agent_id).uuid
+    ids::transcript_document(source_id, tid)
 }
 
 fn build_chats(

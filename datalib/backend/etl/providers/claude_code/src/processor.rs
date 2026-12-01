@@ -54,13 +54,18 @@ impl DataProcessor for ClaudeCodeIngest {
         ctx.run_store(pool, Some(cas_pool), |_| async {
             let s = ingest::fetch(ingest::FetchOptions {
                 cache: FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?,
-                db,
+                db: db.clone(),
                 input_path: self.input_path.clone(),
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
             })
             .await?;
-            Ok(s.line())
+            let media =
+                datalib_etl_agent_sessions::remote_media::fetch(db.pool(), db.cas(), ctx, |tid| {
+                    crate::ids::transcript_document(ctx.name, tid)
+                })
+                .await?;
+            Ok(format!("{} {}", s.line(), media.line()))
         })
         .await
     }

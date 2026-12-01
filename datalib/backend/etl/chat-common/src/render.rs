@@ -88,6 +88,7 @@ pub fn layout_params_with(own: serde_json::Value) -> serde_json::Value {
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
+use datalib_etl::remote_media::Text;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::item::{self, Item};
 use datalib_etl_render::message::{chip_link, timestamp_html};
@@ -159,6 +160,10 @@ pub struct RenderProfile {
     pub text_format: TextFormat,
     /// How its documents are laid out for reading.
     pub layout: Layout,
+    /// The edge of its remote media (`<source>_remote_media`), for a
+    /// provider whose download lists what its markdown loads from other
+    /// hosts: each such image is named by its key, held or not.
+    pub remote_media: Option<&'static str>,
 }
 
 /// How a provider's documents are laid out for reading
@@ -403,7 +408,13 @@ fn render_one(
     let doc = &resolved_doc;
 
     let chat_title = chat_heading(chat);
-    let sections = render_markdown(profile, chat, doc, &chat_title);
+    let sections = match (profile.remote_media, profile.text_format) {
+        (Some(edge), TextFormat::Markdown) => {
+            let shown = with_remote_media_named(doc, files.step, edge);
+            render_markdown(profile, chat, &shown, &chat_title)
+        }
+        _ => render_markdown(profile, chat, doc, &chat_title),
+    };
 
     let mut problems: Vec<ProblemRow> = Vec::new();
     let mut rows = build_grid_rows(profile, chat, doc, &chat_title, source_id, &mut problems);
@@ -477,6 +488,21 @@ fn link_attachments(doc: &NormalizedDoc, files: &Files<'_>) -> NormalizedDoc {
             if att.byte_len.is_none() {
                 att.byte_len = held.map(|(_, blob)| blob.byte_len as i64);
             }
+        }
+    }
+    out
+}
+
+/// `doc` as it is drawn, each remote image a message's markdown loads
+/// pointing at its key; its grid rows keep the text as written.
+fn with_remote_media_named(doc: &NormalizedDoc, step: &str, edge: &str) -> NormalizedDoc {
+    let mut out = doc.clone();
+    for item in &mut out.items {
+        if let Some(text) = &item.text {
+            let named = datalib_etl::remote_media::rewrite(Text::Markdown, text, |url| {
+                Some(datalib_blob_store::ref_address(step, edge, url))
+            });
+            item.text = Some(named);
         }
     }
     out
@@ -2268,6 +2294,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            remote_media: None,
         };
         let chat = mk_chat();
         let md = join(&render_markdown(
@@ -2400,6 +2427,7 @@ mod tests {
         let profile = RenderProfile {
             text_format: TextFormat::Plain,
             layout: Layout::Conversation,
+            remote_media: None,
             ..test_profile()
         };
         let mut chat = mk_chat();
@@ -2485,6 +2513,53 @@ mod tests {
             "Test · Bridge Crew",
         ));
         assert!(md.contains("\n**Engage** `warp(9)`\n"), "{md}");
+    }
+
+    /// A provider that lists its remote media draws each remote image a
+    /// message loads by its key, held or not; a link is left alone, and
+    /// the message's grid row keeps the text as written.
+    #[test]
+    fn a_remote_image_is_drawn_by_its_key_and_the_grid_keeps_the_text() {
+        let typed = "Status: ![viewscreen](https://cdn.example/v.png) and [the log](https://example.com/log)";
+        let mut chat = whole(mk_chat());
+        chat.render_units[0].items[0].text = Some(typed.to_string());
+        let profile = RenderProfile {
+            remote_media: Some("test_remote_media"),
+            ..test_profile()
+        };
+        let mut docs = Vec::new();
+        render_all(
+            &profile,
+            &[chat],
+            "test",
+            "test/ingest",
+            &HashMap::new(),
+            &Progress::noop(),
+            &mut |doc| {
+                docs.push(doc);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let md = join(&docs[0].sections);
+        let key = datalib_blob_store::ref_address(
+            "test/ingest",
+            "test_remote_media",
+            "https://cdn.example/v.png",
+        );
+        assert!(
+            md.contains(&format!(
+                "![viewscreen]({key}) and [the log](https://example.com/log)"
+            )),
+            "{md}"
+        );
+        assert!(
+            docs[0]
+                .rows
+                .iter()
+                .any(|r| r.body_hash_blake3 == datalib_schema::grid_rows::body_hash_blake3(typed)),
+            "the grid's text is the text as typed"
+        );
     }
 
     /// Every stamp in a rendered document is hoverable, not just the
@@ -2687,6 +2762,7 @@ mod tests {
         };
         let chat_profile = RenderProfile {
             layout: Layout::Chat,
+            remote_media: None,
             ..test_profile()
         };
         let continued: Vec<&str> = ["a", "b", "c", "d", "event", "e", "f", "g", "h"]
@@ -2827,6 +2903,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            remote_media: None,
         };
         let md = join(&render_markdown(
             &profile,
@@ -3057,6 +3134,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            remote_media: None,
         };
         let mut chat = mk_chat();
         chat.source_url = Some("https://example.com/post/42".to_string());
@@ -3097,6 +3175,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            remote_media: None,
         };
         let mut chat = mk_chat();
         let mut next = chat.render_units[0].items[0].clone();
@@ -3142,6 +3221,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            remote_media: None,
         };
         let mut chat = mk_chat();
         chat.render_units[0].items[0].source_url = Some("https://slack.example/p123".to_string());
@@ -3183,6 +3263,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            remote_media: None,
         };
         let mut chat = mk_chat();
         chat.render_units[0].items[0].kind_label = Some(Kind::new("LLM Response"));
@@ -3205,6 +3286,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            remote_media: None,
         }
     }
 
@@ -3343,6 +3425,7 @@ mod tests {
             render_version: 1,
             text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
+            remote_media: None,
         };
         let mut chat = mk_chat();
         chat.org_uuid = Some("org-123".to_string());

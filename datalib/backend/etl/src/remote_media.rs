@@ -42,13 +42,15 @@ static MD_IMAGE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// A reference as it is fetched: absolute, `http` or `https`, its
-/// character references decoded. A protocol-relative one is `https`, as
-/// a page reads it. `None` for anything that loads nothing remote.
+/// character references decoded and its fragment, which no request
+/// sends, gone. A protocol-relative one is `https`, as a page reads it.
+/// `None` for anything that loads nothing remote.
 fn absolute(raw: &str) -> Option<String> {
-    let value = datalib_html_entities::decode(raw.trim()).into_owned();
+    let decoded = datalib_html_entities::decode(raw.trim());
+    let value = decoded.split('#').next().unwrap_or("");
     let lower = value.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
-        Some(value)
+        Some(value.to_string())
     } else {
         value.starts_with("//").then(|| format!("https:{value}"))
     }
@@ -148,6 +150,29 @@ pub fn rewrite(kind: Text, text: &str, address: impl Fn(&str) -> Option<String>)
     out
 }
 
+/// What any string in `value` loads, each read as markdown: everything a
+/// render can show of a record made of its strings, and perhaps more.
+pub fn urls_in_json(value: &serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
+    push_json(value, &mut out);
+    out
+}
+
+fn push_json(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(text) if text.contains("//") => {
+            for url in urls(Text::Markdown, text) {
+                if !out.contains(&url) {
+                    out.push(url);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|v| push_json(v, out)),
+        serde_json::Value::Object(fields) => fields.values().for_each(|v| push_json(v, out)),
+        _ => {}
+    }
+}
+
 /// Lists `urls`, what `owner`'s texts load, as `E`'s edges: one without
 /// bytes for each that is new. When `whole`, they are everything `owner`
 /// loads, and the edge of one they no longer name is deleted. Called
@@ -209,7 +234,7 @@ mod tests {
     const BODY: &str = r#"<p>Away team report</p>
 <img src="https://cdn.example/a.png" alt="a">
 <img alt=b src='http://cdn.example/b.png?x=1&amp;y=2'>
-<img src=//cdn.example/c.png>
+<img src=//cdn.example/c.png#top>
 <img srcset="https://cdn.example/d1.png 1x, https://cdn.example/d2.png 2x">
 <video poster="https://cdn.example/e.jpg"></video>
 <table background="https://cdn.example/f.gif"></table>
@@ -275,6 +300,22 @@ mod tests {
         ] {
             assert!(out.contains(written), "{written} in {out}");
         }
+    }
+
+    /// Every string of a record is read, however deep, each URL once.
+    #[test]
+    fn every_string_of_a_record_is_read() {
+        let record = serde_json::json!({
+            "message": {"content": [
+                {"type": "text", "text": "![a](https://cdn.example/a.png)"},
+                {"type": "tool_result", "content": "<img src=\"https://cdn.example/b.png\">"},
+            ]},
+            "again": ["![a](https://cdn.example/a.png)", 3, null],
+        });
+        assert_eq!(
+            urls_in_json(&record),
+            ["https://cdn.example/a.png", "https://cdn.example/b.png"]
+        );
     }
 
     /// HTML is read for its elements alone: a markdown image in it is
