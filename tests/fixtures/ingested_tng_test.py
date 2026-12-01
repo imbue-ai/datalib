@@ -1785,7 +1785,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "Data": ("removed", ""),
                 "Jean-Luc Picard": (
                     "modified",
-                    "content_hash|modified_at|preview|touched_at",
+                    "body_hash_blake3|modified_at|preview|touched_at",
                 ),
                 "Kalita": ("removed", ""),
                 "Ro Laren": ("removed", ""),
@@ -1851,11 +1851,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._diff_rows_by_text(SLACK_DIFF_GROUP, "raising shields"),
             [
-                ("Slack Message", "modified", "byte_size|content_hash|preview"),
+                ("Slack Message", "modified", "body_hash_blake3|byte_size|preview"),
                 (
                     "Slack Thread",
                     "modified",
-                    "byte_size|content_hash|preview|supplied_terms",
+                    "body_hash_blake3|byte_size|preview|supplied_terms",
                 ),
             ],
             "the edited message names its text (and its length), and its thread "
@@ -1869,7 +1869,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     "Slack Thread",
                     "modified",
                     (
-                        "byte_size|content_hash|item_count|modified_at|preview"
+                        "body_hash_blake3|byte_size|item_count|modified_at|preview"
                         "|supplied_terms|touched_at"
                     ),
                 ),
@@ -2135,7 +2135,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 self._index_db,
                 "SELECT g.provider, COUNT(*) FROM documents m "
                 "JOIN grid_rows g ON g.markdown_uuid = m.markdown_uuid AND g.is_document = 1 "
-                "WHERE m.front IS NULL OR m.content_hash IS NULL "
+                "WHERE m.front IS NULL OR m.text_hash_blake3 IS NULL "
                 "GROUP BY g.provider ORDER BY g.provider;",
             ),
             [],

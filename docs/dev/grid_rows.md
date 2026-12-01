@@ -405,7 +405,7 @@ gets its owner's document row's. Such a row has no `markdown_uuid`,
 because it is no document's: it is kept while its node is, and deleted
 with it. So a container's uuid opens a row like any other.
 
-### `conversation_uuid`, `preview`, `content_hash`
+### `conversation_uuid`, `preview`, `body_hash_blake3`
 
 `conversation_uuid` is the conversation's id on every row in it, the
 conversation's own row included. A sub-agent's transcript is a
@@ -416,8 +416,9 @@ A producer hands the builder the row's whole text (`.body(…)`), and the
 builder keeps two things from it: `preview`, the first 240 characters
 of it as plain text on one line (`PREVIEW_CHARS`), which is the grid's
 Contents cell; and
-`content_hash`, blake3 of the whole body, so a change past the preview
-still changes the row. The body itself is not stored — the rendered
+`body_hash_blake3`, blake3 of the whole body, so a change past the
+preview still changes the row. (A document's own text, its sections end
+to end, has a hash of its own: `documents.text_hash_blake3`.) The body itself is not stored — the rendered
 markdown holds it, and the search index of that markdown is how free
 text finds it.
 

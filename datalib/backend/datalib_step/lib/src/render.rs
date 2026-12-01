@@ -1531,7 +1531,7 @@ mod plan_tests {
             .unwrap();
         store
             .put_document(&RenderedMarkdown {
-                content_hash: None,
+                text_hash_blake3: None,
                 markdown_uuid: uuid.to_string(),
                 source_id: "src".into(),
                 upstream_cursor: None,
@@ -1821,7 +1821,7 @@ mod stale_tree_tests {
             .unwrap();
         store
             .put_document(&RenderedMarkdown {
-                content_hash: None,
+                text_hash_blake3: None,
                 markdown_uuid: chat_uuid.to_string(),
                 source_id: "claude_web".into(),
                 upstream_cursor: None,

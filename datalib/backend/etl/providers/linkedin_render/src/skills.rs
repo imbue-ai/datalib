@@ -196,7 +196,7 @@ pub fn build(
             render_version: RENDER_VERSION,
             rows: rows_out,
             sections,
-            content_hash: None,
+            text_hash_blake3: None,
             edges: Vec::new(),
             contacts: Vec::new(),
             data_nodes: vec![node],

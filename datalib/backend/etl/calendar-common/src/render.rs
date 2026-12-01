@@ -103,7 +103,7 @@ fn render_one(
         &mut problems,
     );
     Ok(RenderedMarkdown {
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: event.modified_at.clone(),

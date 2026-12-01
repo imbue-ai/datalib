@@ -725,15 +725,15 @@ async fn put_documents(
     let rows = kept
         .iter()
         .map(|md| {
-            let content_hash = if md.sections.is_empty() {
-                md.content_hash.clone()
+            let text_hash_blake3 = if md.sections.is_empty() {
+                md.text_hash_blake3.clone()
             } else {
-                Some(crate::section::content_hash(&md.sections))
+                Some(crate::section::text_hash_blake3(&md.sections))
             };
             DocumentsRow {
                 md,
                 version: format!("{RENDERER_VERSION}.{}", md.render_version),
-                content_hash,
+                text_hash_blake3,
                 front: (!md.front.is_empty()).then(|| md.front.to_json()),
             }
         })
@@ -743,7 +743,7 @@ async fn put_documents(
         sql_id!("etl.render.grid.insert_documents_rows"),
         "INSERT INTO documents \
          (markdown_uuid, source_id, upstream_cursor, renderer_version, render_unit_key, \
-          content_hash, front)",
+          text_hash_blake3, front)",
         7,
         "",
         &rows,
@@ -753,7 +753,7 @@ async fn put_documents(
                 .bind(r.md.upstream_cursor.as_deref())
                 .bind(&r.version)
                 .bind(&r.md.render_unit_key)
-                .bind(&r.content_hash)
+                .bind(&r.text_hash_blake3)
                 .bind(&r.front)
         },
     )
@@ -765,7 +765,7 @@ async fn put_documents(
 struct DocumentsRow<'a> {
     md: &'a RenderedMarkdown,
     version: String,
-    content_hash: Option<String>,
+    text_hash_blake3: Option<String>,
     front: Option<String>,
 }
 

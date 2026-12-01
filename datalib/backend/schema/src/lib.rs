@@ -145,7 +145,7 @@ mod tests {
     upstream_cursor VARCHAR(64),
     renderer_version VARCHAR(32),
     render_unit_key VARCHAR(256),
-    content_hash VARCHAR(64),
+    text_hash_blake3 VARCHAR(64),
     front TEXT,
     PRIMARY KEY (markdown_uuid)
 )"#;

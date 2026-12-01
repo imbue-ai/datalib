@@ -1408,9 +1408,9 @@ pub struct RenderedMarkdown {
     /// concatenated they are the document's markdown. Empty when read
     /// back from the store for indexing.
     pub sections: Vec<Section>,
-    /// The `content_hash` the store holds for this document, when it is
+    /// The `text_hash_blake3` the store holds for this document, when it is
     /// read back; `None` from a renderer, whose sections give it.
-    pub content_hash: Option<String>,
+    pub text_hash_blake3: Option<String>,
     /// Its front matter as facts: what its first section draws, kept as
     /// data (`documents.front`).
     pub front: crate::front_matter::Front,
@@ -3031,7 +3031,7 @@ mod insert_round_trip_tests {
     //! reports success, which is how `org_uuid` / `org_name` shipped. So every
     //! column gets a distinct sentinel and nothing may read back NULL.
     use super::*;
-    use datalib_schema::grid_rows::{content_hash, GridRow};
+    use datalib_schema::grid_rows::{body_hash_blake3, GridRow};
     use datalib_schema::providers::Provider;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use sqlx::{Column, Row, ValueRef};
@@ -3072,7 +3072,7 @@ mod insert_round_trip_tests {
             message_index: Some(3),
             entire_chat: "/chat/conv-1701".into(),
             preview: "Tea. Earl Grey. Hot.".into(),
-            content_hash: content_hash("Tea. Earl Grey. Hot."),
+            body_hash_blake3: body_hash_blake3("Tea. Earl Grey. Hot."),
             source_id: Some("claude_web".into()),
             source_url: Some("https://claude.ai/chat/conv-1701".into()),
             git_sha: Some("0123456789abcdef".into()),
@@ -3170,7 +3170,7 @@ mod write_lock_tests {
     //! and the losers time out. No artificial sleeps — the contention is real,
     //! from the same code path production uses.
     use super::*;
-    use datalib_schema::grid_rows::{content_hash, GridRow};
+    use datalib_schema::grid_rows::{body_hash_blake3, GridRow};
     use datalib_schema::providers::Provider;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::str::FromStr;
@@ -3210,7 +3210,7 @@ mod write_lock_tests {
             message_index: None,
             entire_chat: format!("/chat/{uuid}"),
             preview: format!("body for {uuid}"),
-            content_hash: content_hash(&format!("body for {uuid}")),
+            body_hash_blake3: body_hash_blake3(&format!("body for {uuid}")),
             source_id: Some("test".into()),
             source_url: None,
             git_sha: None,
@@ -3231,7 +3231,7 @@ mod write_lock_tests {
             h3: None,
         };
         RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: uuid.clone(),
             source_id: "test".into(),
             upstream_cursor: None,
@@ -3565,11 +3565,18 @@ mod shape_tests {
         crate::grid_index::close_index(pool).await.unwrap();
     }
 
+    fn read_at_c1() -> datalib_search_index::ReadAt {
+        datalib_search_index::ReadAt {
+            commit: "c1".into(),
+            text_version: datalib_search_index::text::INDEX_TEXT_VERSION,
+        }
+    }
+
     fn search_doc(uuid: &str) -> datalib_search_index::IndexDoc {
         datalib_search_index::IndexDoc {
             source_id: "claude_web".into(),
             markdown_uuid: uuid.into(),
-            content_hash: format!("hash-{uuid}"),
+            key: datalib_search_index::IndexKey::drawn_now(format!("hash-{uuid}")),
             title: "Ten Forward".into(),
             head: None,
             sections: vec![datalib_search_index::IndexSection {
@@ -3767,7 +3774,10 @@ mod shape_tests {
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         let many: Vec<_> = (0..2000).map(|i| search_doc(&format!("md-{i}"))).collect();
         search.put(&many).await.unwrap();
-        search.set_read_at("claude_web", Some("c1")).await.unwrap();
+        search
+            .set_read_at("claude_web", Some(&read_at_c1()))
+            .await
+            .unwrap();
         search.close().await;
         let before = generation(&pool).await;
         recorded_by_another_build(&pool, &["", ".keywords"]).await;
@@ -3815,7 +3825,10 @@ mod shape_tests {
         .unwrap();
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         search.put(&[search_doc("md-1")]).await.unwrap();
-        search.set_read_at("claude_web", Some("c1")).await.unwrap();
+        search
+            .set_read_at("claude_web", Some(&read_at_c1()))
+            .await
+            .unwrap();
         search.close().await;
         recorded_by_another_build(&pool, &["", ".grid"]).await;
         crate::grid_index::close_index(pool).await.unwrap();
@@ -3836,8 +3849,8 @@ mod shape_tests {
         assert_eq!(keyword_documents(&db).await, ["md-1"]);
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         assert_eq!(
-            search.read_at("claude_web").await.unwrap().as_deref(),
-            Some("c1")
+            search.read_at("claude_web").await.unwrap(),
+            Some(read_at_c1())
         );
         search.close().await;
     }
@@ -4095,7 +4108,7 @@ mod source_cursor_tests {
             .build()
             .unwrap();
         RenderedMarkdown {
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: uuid.to_string(),
             source_id: source.to_string(),
             // Fingerprint follows the text, the way a renderer's does.
@@ -4214,7 +4227,7 @@ mod source_cursor_tests {
             .await
             .unwrap();
         let hash: Option<String> =
-            test_sql!("SELECT content_hash FROM documents WHERE markdown_uuid = 'md-s'")
+            test_sql!("SELECT text_hash_blake3 FROM documents WHERE markdown_uuid = 'md-s'")
                 .query_scalar()
                 .fetch_one(&pool)
                 .await
