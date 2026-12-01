@@ -31,8 +31,10 @@ Granola. Its items, in order:
 4. **The transcript**, one item a turn. A turn a page break cut in two
    is joined.
 
-The summary and the notes are headed by their name, a stand-in
-(`AuthorKind::Unknown`), not a person: no one wrote them as a turn.
+The summary and the notes are headed by their name
+(`AuthorKind::NoAuthor`), not a person: no one wrote them as a turn,
+and their rows have no `author`. So is an invitation with no organizer,
+headed "Meeting".
 
 A turn's clock (`[09:00:04]`) is on the meeting's date and in its
 offset, read off `meeting_at`; a turn on another date carries a full

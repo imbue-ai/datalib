@@ -1396,13 +1396,17 @@ impl IndexedMarkdownStore {
 
     /// What the store keeps of these documents' sections, in order, each
     /// with the author and time of the row it is: what the search index
-    /// draws a document's text from.
+    /// draws a document's text from. An item no one wrote has no author on
+    /// its row, and takes what its header shows in its place
+    /// ("Description", "3 people"): that still says what the item is, and
+    /// an item with a lead starts a chunk of its own.
     pub fn kept_sections(&self, document_uuids: &[String]) -> Result<Vec<KeptSection>> {
         blocking(async {
             sql!(
                 "etl.render.store.read_kept_sections",
                 "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.framed, s.addressed, \
-                        s.labels, g.author, g.author_handle, g.created_at \
+                        s.labels, COALESCE(g.author, s.author) AS author, \
+                        g.author_handle, g.created_at \
                  FROM sections s LEFT JOIN grid_rows g ON g.uuid = s.uuid \
                  WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
                  ORDER BY s.document_uuid, s.seq"
@@ -3186,7 +3190,9 @@ mod tests {
 
     /// The search index reads a document's kept sections with the author
     /// and time of the row each is, in order, and only the documents it
-    /// asks for, at the commit the reader opened.
+    /// asks for, at the commit the reader opened. An item whose row names
+    /// no author takes the label its header shows ("Description"), which
+    /// leads its chunk.
     #[test]
     fn a_reader_gets_kept_sections_with_their_rows_facts() {
         use crate::section::Section;
@@ -3199,10 +3205,13 @@ mod tests {
                     Section::item(
                         id,
                         "msg".into(),
-                        crate::item::Item::new(
-                            datalib_schema::sections::ItemForm::Message,
-                            "hi".into(),
-                        ),
+                        crate::item::Item {
+                            author: Some("Description".into()),
+                            ..crate::item::Item::new(
+                                datalib_schema::sections::ItemForm::Message,
+                                "hi".into(),
+                            )
+                        },
                     ),
                 ],
                 ..doc(id, "fp")
@@ -3232,7 +3241,13 @@ mod tests {
             shape,
             vec![
                 (0, None, true, None, None),
-                (1, Some("a"), false, None, Some("2026-01-01T00:00:00+00:00")),
+                (
+                    1,
+                    Some("a"),
+                    false,
+                    Some("Description"),
+                    Some("2026-01-01T00:00:00+00:00")
+                ),
             ]
         );
         let to_index = rd.documents_to_index(&["b".to_string()]).unwrap();

@@ -123,10 +123,14 @@ author is nobody `with:` finds.
 
 Where a provider has no person to show, it shows a stand-in: "Me" for
 the account's own messages, "Unknown" for a sender the source does not
-name, a heading on a page whose sections have no author. Say so with
-the item's `author_kind` (a reaction's `reactor_kind`): `Account` or
-`Unknown` rather than `Named`. The label is still drawn, but it is not
-a participant; only a handle behind it is. Whatever stand-in the source
+name. Say so with the item's `author_kind` (a reaction's
+`reactor_kind`): `Account` or `Unknown` rather than `Named`. Where no
+one wrote the item at all, the label says what it is instead: a heading
+("Description", a file's name) on a page whose sections have no author,
+or how many reacted ("3 people") where the source names no one. That is
+`NoAuthor`, and its row's `author` stays empty; a count's row keeps the
+count in `item_count`. Every one of these labels is still drawn, but
+none is a participant; only a handle behind it is. Whatever stand-in the source
 uses for the account, chat-common writes "Me", by the `me:self` handle
 where the source gave none, which is not a participant either
 (`the_account_as_me`). A phone's backup names the account as the
@@ -220,7 +224,8 @@ message just before it, at most five minutes later, continues that
 run: its box carries `msg--cont` and it has no `##` header, only its
 time and `↗`, which the UI shows on hover. The same person means the
 same handle; with no handle, the same name, and never two stand-ins
-(`AuthorKind::Unknown`), which may be two people. A system event, a
+(`AuthorKind::Unknown`), which may be two people, and never two
+headings (`NoAuthor`). A system event, a
 fold or the first unread message starts a new run. A divider for each
 day is the UI's (`decorateChatDays` in `ui/src/cards/dates.ts`), since
 where a day ends depends on the reader's clock.
