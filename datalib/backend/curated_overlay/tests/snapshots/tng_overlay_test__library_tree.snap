@@ -241,6 +241,11 @@ Data  [area]
     @Ship's Computer  [Discord Chat] · document
     @William T. Riker  [Discord Chat] · document
     @Guinan  [Discord Chat] · document
+  granola  [data]
+    Ten Forward: poker night  [Granola meeting] · document
+    Ready room: Lieutenant Barclay  [Granola meeting] · document
+    Engineering status: warp core  [Granola meeting] · document
+    Senior staff: the Dyson sphere  [Granola meeting] · document
 Applets  [area]
   Contacts  [applet]
     Senior staff (Datalib)  [Contact label] · 7 contacts
@@ -353,6 +358,10 @@ Manage  [area]
       render_markdown  [step]
       embed  [step]
     discord  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    granola  [group]
       ingest  [step]
       render_markdown  [step]
       embed  [step]

@@ -1,0 +1,136 @@
+---
+source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
+expression: text
+---
+=== granola 00000000-0000-8598-80dd-5b1cacaf5065 Senior staff: the Dyson sphere
+--- chunk 0
+title: Senior staff: the Dyson sphere | text: Me to William Riker <riker@enterprise.starfleet>, Data <data@enterprise.starfleet>, Geordi La Forge <laforge@enterprise.starfleet> — Sat 12 Apr 2369 09:00
+
+Until Sat Apr 12th, 2369 at 09:40 · 38 min recorded
+
+
+--- chunk 1
+title: Senior staff: the Dyson sphere | text: Summary — Sat 12 Apr 2369 09:00
+
+### The Dyson sphere
+
+- The sphere is about 200 million km across; its star is unstable
+- The USS Jenolan crashed on its hull 75 years ago, and its transporter buffer still runs
+
+### Next steps
+
+- La Forge takes an away team to the Jenolan
+- Data to map the sphere's entrance & its hailing frequencies
+
+
+--- chunk 2
+title: Senior staff: the Dyson sphere | text: Me — Sat 12 Apr 2369 09:00
+
+Let us begin. Mister Data, what did the away team find?
+
+
+--- chunk 3
+title: Senior staff: the Dyson sphere | text: System audio (spk1) — Sat 12 Apr 2369 09:00
+
+A Dyson sphere, Captain, some two hundred million kilometres across. Its inner surface is as large as two hundred fifty million Class M planets.
+
+
+--- chunk 4
+title: Senior staff: the Dyson sphere | text: System audio (spk2) — Sat 12 Apr 2369 09:01
+
+And a transport crashed on its hull, the Jenolan, seventy-five years overdue. Its transporter buffer is still running a diagnostic cycle. Someone may still be inside it.
+
+
+--- chunk 5
+title: Senior staff: the Dyson sphere | text: Me — Sat 12 Apr 2369 09:01
+
+Then we will find out who. Mister La Forge, take an away team.
+
+
+--- chunk 6
+title: Senior staff: the Dyson sphere | text: System audio (spk2) — Sat 12 Apr 2369 09:02
+
+Aye, sir.
+
+
+=== granola 00000000-0000-85b1-a9c9-fe9572345fe4 Ready room: Lieutenant Barclay
+--- chunk 0
+title: Ready room: Lieutenant Barclay | text: Me to Reginald Barclay <barclay@enterprise.starfleet> — Sat 5 Apr 2369 10:00
+
+Until Sat Apr 5th, 2369 at 10:20
+
+
+--- chunk 1
+title: Ready room: Lieutenant Barclay | text: Summary — Sat 5 Apr 2369 10:00
+
+### Transporter rota
+
+- Lieutenant Barclay is off the rota for a week
+- Dr. Crusher will see him before he returns to it
+
+
+--- chunk 2
+title: Ready room: Lieutenant Barclay | text: Notes — Sat 5 Apr 2369 10:00
+
+- Barclay asks to stay off the transporter rota until his fear of it passes
+- Agreed, for one week; Dr. Crusher to see him first
+
+
+=== granola 00000000-0000-8c28-b543-44e24cae971b Ten Forward: poker night
+--- chunk 0
+title: Ten Forward: poker night | text: William Riker <riker@enterprise.starfleet> to William Riker <riker@enterprise.starfleet>, Me, Deanna Troi <troi@enterprise.starfleet>, Guinan — Sun 30 Mar 2369 19:00
+
+Until Sun Mar 30th, 2369 at 19:15 · 12 min recorded
+
+
+--- chunk 1
+title: Ten Forward: poker night | text: Summary — Sun 30 Mar 2369 19:00
+
+### Poker night
+
+- Thursday at 19:00 in Commander Riker's quarters
+- Five-card stud; Guinan brings the cards
+
+
+--- chunk 2
+title: Ten Forward: poker night | text: Speaker A — Sun 30 Mar 2369 19:00
+
+Five-card stud, nothing wild. Captain, are you in?
+
+
+--- chunk 3
+title: Ten Forward: poker night | text: Me — Sun 30 Mar 2369 19:00
+
+Only if the Counselor promises not to read the table.
+
+
+--- chunk 4
+title: Ten Forward: poker night | text: Speaker B — Sun 30 Mar 2369 19:00
+
+I make no promises, Captain.
+
+
+--- chunk 5
+title: Ten Forward: poker night | text: Speaker A — Sun 30 Mar 2369 19:00
+
+Then bring your best bluff, sir. Guinan is dealing.
+
+
+=== granola 00000000-0000-8c84-9eac-641a3815ab34 Engineering status: warp core
+--- chunk 0
+title: Engineering status: warp core | text: Geordi La Forge <laforge@enterprise.starfleet> to Geordi La Forge <laforge@enterprise.starfleet>, Me, Data <data@enterprise.starfleet> — Tue 8 Apr 2369 14:00
+
+Until Tue Apr 8th, 2369 at 14:30 · 27 min recorded
+
+
+--- chunk 1
+title: Engineering status: warp core | text: Summary — Tue 8 Apr 2369 14:00
+
+### Warp core
+
+- Dilithium matrix realigned after the last run at warp 9
+- The plasma conduit on deck 36 is replaced
+
+### Next steps
+
+- A level-three diagnostic before the ship leaves orbit
