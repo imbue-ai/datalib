@@ -211,21 +211,43 @@ export function reRunRows(request: string, rows: ManageRow[]): PassViewRow[] {
     .filter((g) => g.kind === "group" && inIt(g))
     .map((g) => {
       const steps = rows.filter((s) => s.kind === "step" && s.group === g.id && inIt(s));
-      const running = steps.some((s) => s.status.key === "running");
-      const queued = steps.find((s) => s.queue.value);
+      const running = steps.find((s) => s.status.key === "running");
+      const next = running ?? steps.find((s) => s.status.key !== "idle");
       const said = [
-        running ? "Re-running" : "Waiting",
-        queued && `${quantityText(queued.queue)} to go`,
-        quantityText(g.eta) && `${quantityText(g.eta)} left`,
+        next ? `${doing(next)}: ${next.status.detail ?? (running ? "running" : "waiting")}` : null,
+        running?.queue.value && `${quantityText(running.queue)} to go`,
+        running && quantityText(g.eta) && `${quantityText(g.eta)} left`,
       ];
       return {
         ...stepSource(`${g.id}/`),
         state: running ? "running" : "waiting",
         error: null,
         freed: null,
-        said: said.filter(Boolean).join(" · "),
+        said: said.filter(Boolean).join(" · ") || "Waiting",
       };
     });
+}
+
+/// What a source's step is doing, as the upgrade pill names it.
+function doing(step: ManageRow): string {
+  switch (step.function) {
+    case "ingest":
+      return "Updating its download";
+    case "render_markdown":
+    case "render_occurrences":
+      return "Rendering";
+    case "render_time_series":
+      return "Charting";
+    case "unified_grid_and_search_index":
+    case "time_series_index":
+      return "Indexing";
+    case "embed":
+      return "Embedding";
+    case "embedding_map":
+      return "Mapping";
+    default:
+      return step.name?.label ?? step.id;
+  }
 }
 
 const FREE_SAID: Record<PassState, string> = {

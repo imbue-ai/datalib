@@ -1488,6 +1488,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Each email run finds the stored `.eml`s not yet read for remote images. It walks `email_blobs` by email id, one row per email, and stops at the batch size; once every email is read, a run walks the table once and finds none. Each row's check is a primary-key lookup in `email_remote_scans`."
 
 [[scan]]
+statement = "/* sql:etl.render.store.sum_text_bytes */ SELECT COALESCE(SUM(text_bytes), 0) FROM document_sizes"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "The index sums every document's size once a pass that reads a source's store whole (a first index, or a rebuild), which reads every row anyway; the table is two columns, one row a document."
+
+[[scan]]
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT id FROM meetings WHERE id IS NOT NULL ORDER BY id LIMIT ?1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A full render pages through every meeting, by design; a narrowed pass names its meetings."

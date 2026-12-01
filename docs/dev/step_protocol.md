@@ -281,6 +281,14 @@ owe nothing. So a download that gives up with work left must end
 `incomplete`, not succeed. Every series you report is charted on the
 group's sync dashboard.
 
+When what you count varies a great deal in how long each takes (one
+document a message, the next a coding session of thousands), say it in
+bytes instead: **`queued_bytes`**, a gauge of the bytes still ahead of
+you, and **`done_bytes_total`**, the running total of bytes done. While
+you run, the Status column shows those (as a size, "1.4 GB to go") and
+takes the ETA from their pace, in place of every `queued` series. The
+grid index does this, with the bytes of text its pass reads.
+
 Three more are read by name. **`items`** is how many things your output
 store holds (messages, readings, events; the whole store, not this run),
 and fills the Manage screen's Items column and its sparkline;
@@ -717,11 +725,15 @@ provider's migration ladder and closes it: every rung, the additive DDL
 and an old blob store's conversion run, and each is sealed to `main`. A
 render step and the grid index report `needs_rerun` when their store's
 tables or ladders differ from this build's (`_datalib_meta`); a derived
-store is rebuilt, never migrated. When only its indexes differ
-(`index_hash`), the step opens the store as its owner, which makes
-them, and reports nothing. The grid index also reports `needs_rerun` when the search
-index's keyword tables are in another shape or a source's documents
-were drawn by another version, which its keyword pass reads again.
+store is rebuilt, never migrated, but for one case. When only its
+indexes differ (`index_hash`), or a render store records the shape this
+build writes at a lower rung of its ladder (`indexed_markdown::shape_at`),
+the step opens the store as its owner, which makes the indexes or climbs
+the rest of the ladder, and reports nothing. The grid index also reports
+`needs_rerun` when the search index's keyword tables are in another
+shape, a source's documents were drawn by another version, which its
+keyword pass reads again, or a render store it read is, at the commit it
+read, in a shape this build does not read.
 `embedding_map` deletes a map this build does not read and reports
 `needs_rerun`, which lays it out afresh; `embed` keeps no store to
 bring up to date, and reports nothing.
