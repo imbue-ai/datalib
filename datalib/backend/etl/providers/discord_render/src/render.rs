@@ -35,7 +35,7 @@ use crate::store::{Channel, Conversation, Message, Shared, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 2;
+pub const RENDER_VERSION: u32 = 3;
 
 /// Conversations read at once: a busy channel is a great many messages,
 /// so far fewer than the shared page of render units.
@@ -462,7 +462,7 @@ impl Building<'_> {
                     (false, 1) => "1 person".to_string(),
                     (false, n) => format!("{n} people"),
                 };
-                push("", display, AuthorKind::Unknown, None, others);
+                push("", display, AuthorKind::NoAuthor, None, others);
             }
         }
         out
@@ -772,7 +772,7 @@ mod tests {
                 (":borg:", "1 person", 1)
             ]
         );
-        assert_eq!(got[1].reactor_kind, AuthorKind::Unknown);
+        assert_eq!(got[1].reactor_kind, AuthorKind::NoAuthor);
     }
 
     #[test]

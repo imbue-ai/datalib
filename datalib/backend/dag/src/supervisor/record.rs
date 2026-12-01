@@ -1,53 +1,47 @@
-//! The tables of `system/supervisor.sqlite` only the loop writes: what
-//! each step last read and published, what happened the last time a run
-//! reached it, the run in flight, and one row per process the loop
-//! started. The loop keeps a copy in memory as a [`LoopState`] and saves what
-//! [`changes`] finds into the file. Only the process holding `runner-lock`
-//! writes them; anyone may read them, with any `sqlite3`.
+//! The loop's record: what each step last read and published, what
+//! happened the last time a request reached it, and one row per process
+//! the loop started. The loop holds it in memory as a
+//! [`LoopState`] and saves what [`changes`] finds into
+//! `system/supervisor.sqlite`. Only the process holding `runner-lock`
+//! writes it; anyone may read it, with any `sqlite3`.
 
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
 use sqlx::Row;
 
-use super::store::Store;
+use serde::{Deserialize, Serialize};
+
+use super::store::{RequestOutcome, Store};
 use super::tick::{StateKind, WaitKind};
+use crate::run_state::RunState;
 use crate::step::{FailureKind, StepId};
 use datalib_sql::{sql, Sql};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LoopState {
     pub steps: BTreeMap<StepId, StepRow>,
-    /// The run in flight, or the one that finished last.
-    pub current_run: Option<CurrentRun>,
 }
 
-/// One run of the loop: from when it starts serving a request or a job
-/// to when it has none left.
+/// What a step did the last time a request reached it: "what happened,
+/// and when", beside [`StepRow`]'s "is it up to date". Its last
+/// invocation, or, when a request found it up to date or blocked and ran
+/// nothing, that outcome over the invocation before.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct CurrentRun {
-    pub run_id: String,
-    pub started_at: String,
-    /// `None` while the run is in flight.
-    pub finished_at: Option<String>,
-    /// Step id → what it is doing in this run, as `RunState::as_str`. A
-    /// step the run has not reached has no entry.
-    pub states: BTreeMap<StepId, String>,
-}
-
-/// What a step did the last time a run reached it: "what happened, and
-/// when", beside [`StepRow`]'s "is it up to date".
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct LastRun {
-    /// The run this happened in — the key into `system/runs/runs.sqlite`,
-    /// where the step's log lines and metrics for it live.
-    pub run_id: String,
+pub struct LastInvocation {
+    /// The step's last invocation — the key into
+    /// `system/runs/runs.sqlite`, where its log lines and metrics live.
+    /// Empty for a step no invocation of this build has run.
+    pub invocation_id: String,
+    /// The requests (or the job) it served; for an outcome with no
+    /// invocation, the requests that reached the step.
+    pub requests: Vec<String>,
     pub started_at: String,
     /// `None` while it is running.
     pub finished_at: Option<String>,
     /// How it ended, as `RunState::as_str`; empty while it runs.
     pub status: String,
-    /// How many attempts this took, retries included.
+    /// Which attempt it was, from 1: a retry is the next invocation.
     pub attempts: u32,
     pub error: Option<String>,
     /// Why it failed, when it did.
@@ -75,13 +69,13 @@ pub struct StepRow {
     /// tick treats it as due, and the loop runs it after the pass, until
     /// it next succeeds.
     pub needs_rerun: bool,
-    /// What happened the last time a run reached it, whatever the
+    /// What happened the last time a request reached it, whatever the
     /// outcome: what "last synced" says.
-    pub last_run: Option<LastRun>,
-    /// When a run last left it current: succeeded, or checked and found
-    /// up to date. Kept here rather than read from the run store, which
-    /// ages runs out, and the source failing longest is the one whose last
-    /// success matters most.
+    pub last_invocation: Option<LastInvocation>,
+    /// When a request last left it current: succeeded, or checked and
+    /// found up to date. Kept here rather than read from the run store,
+    /// which ages invocations out, and the source failing longest is the
+    /// one whose last success matters most.
     pub last_success_at: Option<String>,
     /// What the loop's last tick made of it; `None` for a step no loop
     /// has ticked, or a word this build does not know.
@@ -100,8 +94,6 @@ pub struct StepRow {
 /// One thing the store must write to hold `next` where it held `prev`.
 #[derive(Debug, PartialEq)]
 pub enum Change<'a> {
-    /// The run, and every step's state in it.
-    Run(&'a CurrentRun),
     Step(&'a str, &'a StepRow),
     /// A step whose entry was removed, by a purge: its `steps` and
     /// `sinks` rows are deleted.
@@ -112,11 +104,6 @@ pub enum Change<'a> {
 /// else: the loop saves after every event, and most change one step.
 pub fn changes<'a>(prev: &'a LoopState, next: &'a LoopState) -> Vec<Change<'a>> {
     let mut out = Vec::new();
-    if let Some(run) = next.current_run.as_ref() {
-        if prev.current_run.as_ref() != Some(run) {
-            out.push(Change::Run(run));
-        }
-    }
     for (id, step) in &next.steps {
         if prev.steps.get(id) != Some(step) {
             out.push(Change::Step(id, step));
@@ -165,13 +152,13 @@ pub async fn running(data_root: &std::path::Path) -> Result<std::collections::BT
 
 /// What a step read at its last success (`reads`, input path to
 /// version), under which definition, and what happened the last time a
-/// run reached it.
+/// request reached it.
 pub(super) const STEPS: &str = "CREATE TABLE IF NOT EXISTS steps (
         step TEXT PRIMARY KEY,
         succeeded INTEGER NOT NULL,
         fingerprint TEXT NOT NULL,
         reads TEXT NOT NULL,
-        last_run_id TEXT,
+        last_invocation_id TEXT,
         last_started_at_utc TEXT,
         last_finished_at_utc TEXT,
         last_status TEXT,
@@ -185,26 +172,11 @@ pub(super) const STEPS: &str = "CREATE TABLE IF NOT EXISTS steps (
         waiting_for TEXT,
         turned_off_by TEXT,
         requests TEXT,
-        needs_rerun INTEGER NOT NULL DEFAULT 0
+        needs_rerun INTEGER NOT NULL DEFAULT 0,
+        last_requests TEXT
     )";
 
-pub(super) const DDL: [&str; 5] = [
-    // One per run of the loop; the newest is the run in flight,
-    // or the one that finished last.
-    "CREATE TABLE IF NOT EXISTS runs (
-        run_id TEXT PRIMARY KEY,
-        started_at_utc TEXT NOT NULL,
-        finished_at_utc TEXT,
-        tz_offset TEXT
-    )",
-    // What each step is doing in the newest run; a step the run has not
-    // reached has no row.
-    "CREATE TABLE IF NOT EXISTS run_steps (
-        run_id TEXT NOT NULL,
-        step TEXT NOT NULL,
-        state TEXT NOT NULL,
-        PRIMARY KEY (run_id, step)
-    )",
+pub(super) const DDL: [&str; 4] = [
     STEPS,
     // The version each tree was last published at, by its path (a
     // step's tree is its id).
@@ -213,10 +185,10 @@ pub(super) const DDL: [&str; 5] = [
         version TEXT NOT NULL
     )",
     // One per process the loop started. `outcome` is NULL while it runs.
+    // The run store's `invocations` has the same id, and what it did.
     "CREATE TABLE IF NOT EXISTS invocations (
         id TEXT PRIMARY KEY,
         step TEXT NOT NULL,
-        run_id TEXT NOT NULL,
         started_at_utc TEXT NOT NULL,
         finished_at_utc TEXT,
         tz_offset TEXT,
@@ -226,6 +198,19 @@ pub(super) const DDL: [&str; 5] = [
         attempts INTEGER,
         exit_code INTEGER,
         signal INTEGER
+    )",
+    // How each step a request reached ended for it, written as the loop
+    // closes the request. `outcome` is a `RunState` word.
+    "CREATE TABLE IF NOT EXISTS request_steps (
+        request_id TEXT NOT NULL,
+        step TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        failure_kind TEXT,
+        error TEXT,
+        attempts INTEGER NOT NULL,
+        failed_before INTEGER NOT NULL,
+        changed INTEGER NOT NULL,
+        PRIMARY KEY (request_id, step)
     )",
 ];
 
@@ -242,7 +227,7 @@ pub(super) const CLOSE_ABANDONED_INVOCATIONS: Sql = sql!(
 
 pub(super) const RUNNING_INVOCATIONS: Sql = sql!(
     "dag.supervisor.list_running_invocations",
-    "SELECT id, step, run_id, started_at_utc FROM invocations INDEXED BY invocations_open \
+    "SELECT id, step, started_at_utc FROM invocations INDEXED BY invocations_open \
      WHERE outcome IS NULL ORDER BY started_at_utc, id"
 );
 
@@ -251,7 +236,6 @@ pub(super) const RUNNING_INVOCATIONS: Sql = sql!(
 pub struct InvocationRow {
     pub id: String,
     pub step: String,
-    pub run_id: String,
     pub started_at_utc: String,
 }
 
@@ -267,45 +251,155 @@ pub struct InvocationEnd {
     pub signal: Option<i32>,
 }
 
+/// How one step's part in one request ended: its `request_steps` row, and
+/// a line of `datalib-pipeline sync`'s report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestStep {
+    pub step: StepId,
+    pub outcome: RunState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<FailureKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Of its last invocation for the request; 0 when none ran for it.
+    pub attempts: u32,
+    /// Its invocations for the request that failed before the last one.
+    pub failed_before: u32,
+    /// An invocation for the request moved the version of what it writes.
+    pub changed: bool,
+}
+
+impl RequestStep {
+    /// A step the request reached and ran nothing of.
+    pub fn unrun(step: &str, outcome: RunState) -> RequestStep {
+        RequestStep {
+            step: step.to_string(),
+            outcome,
+            failure: None,
+            error: None,
+            attempts: 0,
+            failed_before: 0,
+            changed: false,
+        }
+    }
+
+    /// Its line in `datalib-pipeline sync`'s report: the step, the
+    /// [`RunState`] word, then what else there is to say.
+    pub fn line(&self) -> String {
+        let mut said = self.outcome.as_str().to_string();
+        match self.outcome {
+            RunState::Succeeded if self.changed => said.push_str(", changed its output"),
+            RunState::Succeeded => said.push_str(", output unchanged"),
+            RunState::Blocked => said.push_str(": a step it reads has published nothing"),
+            _ => {}
+        }
+        if let Some(kind) = self.failure.filter(|_| self.outcome == RunState::Failed) {
+            said.push_str(&format!(" ({}", kind.as_str()));
+            if self.attempts > 1 {
+                said.push_str(&format!(", {} attempts", self.attempts));
+            }
+            said.push(')');
+        }
+        if let Some(error) = &self.error {
+            said.push_str(&format!(": {error}"));
+        }
+        match self.failed_before {
+            0 => {}
+            1 => said.push_str(
+                "; 1 invocation failed before the last, and its error is in the step's log",
+            ),
+            n => said.push_str(&format!(
+                "; {n} invocations failed before the last, and their errors are in the step's log"
+            )),
+        }
+        format!("{:<32} {said}", self.step)
+    }
+}
+
 impl Store {
-    /// The loop's tables as the last save left them.
-    pub async fn load_state(&self) -> Result<LoopState> {
-        let run = sql!(
-            "dag.supervisor.read_latest_run",
-            "SELECT run_id, started_at_utc, finished_at_utc, tz_offset FROM runs \
-             ORDER BY rowid DESC LIMIT 1"
+    /// Close a request with how each step it reached ended for it, in one
+    /// transaction, so a reader that sees it closed finds them too. The
+    /// loop's to call, and only the loop's.
+    pub async fn close_request_with_steps(
+        &self,
+        id: &str,
+        outcome: RequestOutcome,
+        failed_step: Option<&str>,
+        steps: &[RequestStep],
+    ) -> Result<()> {
+        let (now, _) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
+        let mut tx = self.pool().begin().await?;
+        for s in steps {
+            sql!(
+                "dag.supervisor.insert_request_step",
+                "INSERT OR REPLACE INTO request_steps (request_id, step, outcome, failure_kind, \
+                 error, attempts, failed_before, changed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+            )
+            .query()
+            .bind(id)
+            .bind(&s.step)
+            .bind(s.outcome.as_str())
+            .bind(s.failure.map(FailureKind::as_str))
+            .bind(&s.error)
+            .bind(i64::from(s.attempts))
+            .bind(i64::from(s.failed_before))
+            .bind(s.changed)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sql!(
+            "dag.supervisor.close_request_with_steps",
+            "UPDATE requests SET closed_at_utc = ?, outcome = ?, failed_step = ? \
+             WHERE id = ? AND closed_at_utc IS NULL"
         )
         .query()
-        .fetch_optional(self.pool())
+        .bind(now)
+        .bind(outcome.as_str())
+        .bind(failed_step)
+        .bind(id)
+        .execute(&mut *tx)
         .await?;
-        let current_run = match run {
-            None => None,
-            Some(r) => {
-                let run_id: String = r.try_get("run_id")?;
-                let offset: Option<String> = r.try_get("tz_offset")?;
-                let joined = |utc: String| datalib_time::join_stamp(&utc, offset.as_deref());
-                let states = sql!(
-                    "dag.supervisor.list_run_step_states",
-                    "SELECT step, state FROM run_steps WHERE run_id = ?"
-                )
-                .query()
-                .bind(&run_id)
-                .fetch_all(self.pool())
-                .await?
-                .iter()
-                .map(|r| Ok((r.try_get("step")?, r.try_get("state")?)))
-                .collect::<Result<BTreeMap<String, String>>>()?;
-                Some(CurrentRun {
-                    run_id,
-                    started_at: joined(r.try_get("started_at_utc")?),
-                    finished_at: r
-                        .try_get::<Option<String>, _>("finished_at_utc")?
-                        .map(joined),
-                    states,
-                })
-            }
-        };
+        tx.commit().await?;
+        self.announce(&format!("request closed {id}"));
+        Ok(())
+    }
 
+    /// How each step a closed request reached ended for it.
+    pub async fn request_steps(&self, request: &str) -> Result<Vec<RequestStep>> {
+        sql!(
+            "dag.supervisor.list_request_steps",
+            "SELECT step, outcome, failure_kind, error, attempts, failed_before, changed \
+             FROM request_steps WHERE request_id = ? ORDER BY step"
+        )
+        .query()
+        .bind(request)
+        .fetch_all(self.pool())
+        .await?
+        .iter()
+        .map(|r| {
+            let outcome: String = r.try_get("outcome")?;
+            Ok(RequestStep {
+                step: r.try_get("step")?,
+                outcome: RunState::parse(&outcome)
+                    .with_context(|| format!("a request's step ended {outcome:?}"))?,
+                failure: r
+                    .try_get::<Option<String>, _>("failure_kind")?
+                    .as_deref()
+                    .and_then(FailureKind::parse),
+                error: r.try_get("error")?,
+                attempts: r.try_get::<i64, _>("attempts")?.try_into().unwrap_or(0),
+                failed_before: r
+                    .try_get::<i64, _>("failed_before")?
+                    .try_into()
+                    .unwrap_or(0),
+                changed: r.try_get::<i64, _>("changed")? != 0,
+            })
+        })
+        .collect()
+    }
+
+    /// The loop's tables as the last save left them.
+    pub async fn load_state(&self) -> Result<LoopState> {
         let mut versions: BTreeMap<String, String> = BTreeMap::new();
         for r in sql!(
             "dag.supervisor.list_sink_versions",
@@ -330,10 +424,16 @@ impl Store {
                 Ok(r.try_get::<Option<String>, _>(column)?
                     .map(|utc| datalib_time::join_stamp(&utc, offset.as_deref())))
             };
-            let last_run = match r.try_get::<Option<String>, _>("last_run_id")? {
+            let last_invocation = match r.try_get::<Option<String>, _>("last_invocation_id")? {
                 None => None,
-                Some(run_id) => Some(LastRun {
-                    run_id,
+                Some(invocation_id) => Some(LastInvocation {
+                    invocation_id,
+                    requests: match r.try_get::<Option<String>, _>("last_requests")? {
+                        Some(json) => {
+                            serde_json::from_str(&json).context("a step's last requests")?
+                        }
+                        None => Vec::new(),
+                    },
                     started_at: joined("last_started_at_utc")?.unwrap_or_default(),
                     finished_at: joined("last_finished_at_utc")?,
                     status: r
@@ -357,7 +457,7 @@ impl Store {
                 succeeded: r.try_get::<i64, _>("succeeded")? != 0,
                 fingerprint: r.try_get("fingerprint")?,
                 needs_rerun: r.try_get::<i64, _>("needs_rerun")? != 0,
-                last_run,
+                last_invocation,
                 last_success_at: joined("last_success_at_utc")?,
                 state: r
                     .try_get::<Option<String>, _>("state")?
@@ -376,7 +476,7 @@ impl Store {
             };
             steps.insert(id, state);
         }
-        Ok(LoopState { steps, current_run })
+        Ok(LoopState { steps })
     }
 
     /// Write what changed from `prev` to `next`, in one transaction. The
@@ -389,47 +489,10 @@ impl Store {
         let mut tx = self.pool().begin().await?;
         for change in changes {
             match change {
-                Change::Run(run) => {
-                    let started = datalib_time::split_stamp(&run.started_at);
-                    let finished = run
-                        .finished_at
-                        .as_deref()
-                        .map(|f| datalib_time::split_stamp(f).utc);
-                    sql!(
-                        "dag.supervisor.upsert_run",
-                        "INSERT INTO runs (run_id, started_at_utc, finished_at_utc, tz_offset) \
-                         VALUES (?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET \
-                         finished_at_utc = excluded.finished_at_utc"
-                    )
-                    .query()
-                    .bind(&run.run_id)
-                    .bind(&started.utc)
-                    .bind(finished)
-                    .bind(&started.tz_offset)
-                    .execute(&mut *tx)
-                    .await?;
-                    // Only the newest run's states are ever read.
-                    sql!("dag.supervisor.delete_run_steps", "DELETE FROM run_steps")
-                        .query()
-                        .execute(&mut *tx)
-                        .await?;
-                    for (step, state) in &run.states {
-                        sql!(
-                            "dag.supervisor.insert_run_step",
-                            "INSERT INTO run_steps (run_id, step, state) VALUES (?, ?, ?)"
-                        )
-                        .query()
-                        .bind(&run.run_id)
-                        .bind(step)
-                        .bind(state)
-                        .execute(&mut *tx)
-                        .await?;
-                    }
-                }
                 Change::Step(id, st) => {
                     let utc =
                         |s: &Option<String>| s.as_deref().map(|s| datalib_time::split_stamp(s).utc);
-                    let last = st.last_run.as_ref();
+                    let last = st.last_invocation.as_ref();
                     let offset = last
                         .map(|l| datalib_time::split_stamp(&l.started_at).tz_offset)
                         .or_else(|| {
@@ -441,18 +504,18 @@ impl Store {
                     sql!(
                         "dag.supervisor.upsert_step_record",
                         "INSERT OR REPLACE INTO steps (step, succeeded, fingerprint, reads, \
-                         last_run_id, last_started_at_utc, last_finished_at_utc, last_status, \
-                         last_attempts, last_error, last_failure_kind, last_success_at_utc, \
-                         tz_offset, state, state_detail, waiting_for, turned_off_by, requests, \
-                         needs_rerun) \
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                         last_invocation_id, last_started_at_utc, last_finished_at_utc, \
+                         last_status, last_attempts, last_error, last_failure_kind, \
+                         last_success_at_utc, tz_offset, state, state_detail, waiting_for, \
+                         turned_off_by, requests, needs_rerun, last_requests) \
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     )
                     .query()
                     .bind(id)
                     .bind(st.succeeded)
                     .bind(&st.fingerprint)
                     .bind(serde_json::to_string(&st.reads)?)
-                    .bind(last.map(|l| &l.run_id))
+                    .bind(last.map(|l| &l.invocation_id))
                     .bind(last.map(|l| datalib_time::split_stamp(&l.started_at).utc))
                     .bind(last.and_then(|l| utc(&l.finished_at)))
                     .bind(last.map(|l| &l.status))
@@ -471,6 +534,12 @@ impl Store {
                         Some(serde_json::to_string(&st.requests)?)
                     })
                     .bind(st.needs_rerun)
+                    .bind(match last.map(|l| &l.requests) {
+                        Some(requests) if !requests.is_empty() => {
+                            Some(serde_json::to_string(requests)?)
+                        }
+                        _ => None,
+                    })
                     .execute(&mut *tx)
                     .await?;
                     match &st.version {
@@ -500,11 +569,11 @@ impl Store {
                 Change::Remove(id) => {
                     for stmt in [
                         sql!(
-                            "dag.save_record.delete_steps",
+                            "dag.save_state.delete_steps",
                             "DELETE FROM steps WHERE step = ?"
                         ),
                         sql!(
-                            "dag.save_record.delete_sinks",
+                            "dag.save_state.delete_sinks",
                             "DELETE FROM sinks WHERE path = ?"
                         ),
                     ] {
@@ -532,13 +601,11 @@ impl Store {
         let started = datalib_time::split_stamp(&row.started_at_utc);
         sql!(
             "dag.supervisor.insert_invocation",
-            "INSERT INTO invocations (id, step, run_id, started_at_utc, tz_offset) \
-             VALUES (?, ?, ?, ?, ?)"
+            "INSERT INTO invocations (id, step, started_at_utc, tz_offset) VALUES (?, ?, ?, ?)"
         )
         .query()
         .bind(&row.id)
         .bind(&row.step)
-        .bind(&row.run_id)
         .bind(&started.utc)
         .bind(&started.tz_offset)
         .execute(self.pool())
@@ -587,7 +654,7 @@ impl Store {
     pub async fn invocations(&self) -> Result<Vec<(InvocationRow, Option<InvocationEnd>)>> {
         let rows = sql!(
             "dag.supervisor.list_invocations",
-            "SELECT id, step, run_id, started_at_utc, outcome, failure_kind, error, attempts, \
+            "SELECT id, step, started_at_utc, outcome, failure_kind, error, attempts, \
              exit_code, signal FROM invocations ORDER BY rowid"
         )
         .query()
@@ -598,7 +665,6 @@ impl Store {
                 let row = InvocationRow {
                     id: r.try_get("id")?,
                     step: r.try_get("step")?,
-                    run_id: r.try_get("run_id")?,
                     started_at_utc: r.try_get("started_at_utc")?,
                 };
                 let outcome: Option<String> = r.try_get("outcome")?;
@@ -629,7 +695,6 @@ impl Store {
                 Ok(InvocationRow {
                     id: r.try_get("id")?,
                     step: r.try_get("step")?,
-                    run_id: r.try_get("run_id")?,
                     started_at_utc: r.try_get("started_at_utc")?,
                 })
             })
@@ -679,8 +744,9 @@ mod tests {
                     succeeded: true,
                     fingerprint: "fp-1".into(),
                     needs_rerun: true,
-                    last_run: Some(LastRun {
-                        run_id: "run-1".into(),
+                    last_invocation: Some(LastInvocation {
+                        invocation_id: "inv-1".into(),
+                        requests: vec!["req-0".into()],
                         started_at: "2026-08-31T10:00:00+01:00".into(),
                         finished_at: Some("2026-08-31T10:00:09+01:00".into()),
                         status: "failed".into(),
@@ -696,12 +762,6 @@ mod tests {
                     requests: vec!["req-1".into(), "req-2".into()],
                 },
             )]),
-            current_run: Some(CurrentRun {
-                run_id: "run-1".into(),
-                started_at: "2026-08-31T10:00:00+01:00".into(),
-                finished_at: Some("2026-08-31T10:00:10+01:00".into()),
-                states: BTreeMap::from([("slack/raw".into(), "succeeded".into())]),
-            }),
         }
     }
 
@@ -715,22 +775,15 @@ mod tests {
                 ("b/raw".into(), step("fp-b")),
                 ("c/raw".into(), step("fp-c")),
             ]),
-            current_run: Some(CurrentRun {
-                run_id: "r1".into(),
-                ..Default::default()
-            }),
         };
         assert!(changes(&prev, &prev).is_empty());
 
         let mut next = prev.clone();
         next.steps.insert("b/raw".into(), step("fp-b2"));
         next.steps.remove("c/raw");
-        next.current_run.as_mut().unwrap().states =
-            BTreeMap::from([("b/raw".into(), "running".into())]);
         assert_eq!(
             changes(&prev, &next),
             [
-                Change::Run(next.current_run.as_ref().unwrap()),
                 Change::Step("b/raw", &next.steps["b/raw"]),
                 Change::Remove("c/raw"),
             ]
@@ -776,7 +829,6 @@ mod tests {
         let row = InvocationRow {
             id: "i1".into(),
             step: "a/raw".into(),
-            run_id: "r1".into(),
             started_at_utc: "2026-09-24T10:00:00+02:00".into(),
         };
         store.open_invocation(&row).await.unwrap();

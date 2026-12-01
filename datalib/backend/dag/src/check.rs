@@ -54,18 +54,15 @@ pub async fn check_params(
     if checked_steps.is_empty() {
         return Vec::new();
     }
-    let now = datalib_time::IsoOffsetTimestamp::now_local().to_string();
-    let env =
-        match crate::supervisor::host::step_env(&checked.cfg, binary_dir, data_root, &now, "check")
-        {
-            Ok(env) => env,
-            Err(e) => {
-                return vec![Diagnostic::new(
-                    Severity::Warning,
-                    format!("no step's params were checked: {e:#}"),
-                )]
-            }
-        };
+    let env = match crate::supervisor::host::step_env(&checked.cfg, binary_dir, data_root) {
+        Ok(env) => env,
+        Err(e) => {
+            return vec![Diagnostic::new(
+                Severity::Warning,
+                format!("no step's params were checked: {e:#}"),
+            )]
+        }
+    };
     let runner = Runner::new(data_root).child_env(env.vars);
     // Collected first: a stream over a closure that borrows is not one an
     // axum handler's future can hold.

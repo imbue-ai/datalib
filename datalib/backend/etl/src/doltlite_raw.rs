@@ -887,6 +887,32 @@ pub async fn open_derived_indexed(
     .await
 }
 
+/// [`open_derived_indexed`] for a derived store with a migration ladder:
+/// the rungs above its `schema_version` run first, one commit each, as
+/// [`open_migrating`]'s do, on a store that records `written_for` of its
+/// version; any other store is rebuilt. A ladder lets a table filled
+/// from what the store already holds reach a store without rebuilding it.
+pub async fn open_derived_laddered(
+    db_path: &Path,
+    ddl: &[&str],
+    lookup_indexes: &[&str],
+    kind: StoreKind,
+    ladder: &[Migration],
+    written_for: fn(u32) -> datalib_store_meta::Shape,
+) -> Result<SqlitePool> {
+    open_climbing(
+        db_path,
+        ddl,
+        lookup_indexes,
+        false,
+        kind,
+        OnSchemaBreak::Rebuild,
+        ladder,
+        Some(written_for),
+    )
+    .await
+}
+
 /// The shape an owner's open records in `_datalib_meta.schema_hash` for a
 /// store opened with `ddl`: blake3 over `_datalib_meta`'s own DDL, then
 /// `ddl`, in order.
@@ -899,6 +925,19 @@ pub fn recorded_shape<'a>(ddl: impl IntoIterator<Item = &'a str>) -> String {
 /// (`datalib_store_meta::require`).
 pub fn derived_shape(ddl: &[&str], lookup_indexes: &[&str]) -> datalib_store_meta::Shape {
     shape_opened_with(ddl, lookup_indexes, false, &[])
+}
+
+/// [`derived_shape`] for a store at rung `ladder_version` of its ladder,
+/// `ddl` being what it holds there: what [`open_derived_laddered`]
+/// recorded for it, when that was the ladder's top.
+pub fn derived_shape_at(
+    ddl: &[&str],
+    lookup_indexes: &[&str],
+    ladder_version: u32,
+) -> datalib_store_meta::Shape {
+    let mut shape = derived_shape(ddl, lookup_indexes);
+    shape.versions.schema = ladder_version;
+    shape
 }
 
 /// The whole shape [`open_curated`] gives a store opened with `ddl` and
@@ -1132,6 +1171,35 @@ async fn open_inner(
     on_break: OnSchemaBreak,
     ladder: &[Migration],
 ) -> Result<SqlitePool> {
+    open_climbing(
+        db_path,
+        extra_ddl,
+        lookup_indexes,
+        include_shared,
+        kind,
+        on_break,
+        ladder,
+        None,
+    )
+    .await
+}
+
+/// [`open_inner`], where `written_for` says the shape the store records at
+/// each rung of `ladder`: its rungs then run only on a store that records
+/// exactly that shape, since each was written for it. Any other store is
+/// rebuilt by the open ([`OnSchemaBreak::Rebuild`]), which fills what the
+/// rungs would have.
+#[allow(clippy::too_many_arguments)]
+async fn open_climbing(
+    db_path: &Path,
+    extra_ddl: &[&str],
+    lookup_indexes: &[&str],
+    include_shared: bool,
+    kind: StoreKind,
+    on_break: OnSchemaBreak,
+    ladder: &[Migration],
+    written_for: Option<fn(u32) -> datalib_store_meta::Shape>,
+) -> Result<SqlitePool> {
     // Logged at every call so a stray second open against an already-open
     // file is attributable in the run log.
     let started = std::time::Instant::now();
@@ -1190,6 +1258,20 @@ async fn open_inner(
             );
         }
         if !has_tables {
+            continue;
+        }
+        let climbs_from_here = match (which, written_for) {
+            (Ladder::Own, Some(at)) => {
+                written_by.as_ref().map(|m| m.schema_hash.as_str())
+                    == Some(at(stored).tables.as_str())
+            }
+            _ => true,
+        };
+        if !climbs_from_here {
+            tracing::info!(
+                store,
+                "the store is not in the shape its ladder starts from; it is rebuilt instead"
+            );
             continue;
         }
         for rung in datalib_store_meta::ladder::pending(rungs_of, stored)? {
@@ -2021,9 +2103,9 @@ async fn has_dolt_extensions_on(conn: &mut sqlx::SqliteConnection) -> bool {
     matches!(res, Ok(n) if n > 0)
 }
 
-/// The run a step belongs to, from the runner's environment
-/// (`docs/dev/step_protocol.md`), or `None` outside a run.
-pub const RUN_ID_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_RUN_ID;
+/// The invocation a step is, from the runner's environment
+/// (`docs/dev/step_protocol.md`), or `None` outside the runner.
+pub const INVOCATION_ID_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_INVOCATION_ID;
 
 /// The data root, from the same environment.
 pub const DATA_ROOT_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT;
@@ -2039,16 +2121,17 @@ fn path_label(path: &Path) -> String {
     under_root.unwrap_or(path).display().to_string()
 }
 
-/// A commit message with the run stamped on its end — `… run=<id>` —
-/// so the commit can be joined back to the run's log. The history
-/// reader parses exactly this suffix.
-pub fn stamp_run(msg: &str) -> String {
-    stamp_run_with(msg, std::env::var(RUN_ID_ENV).ok().as_deref())
+/// A commit message with the invocation stamped on its end —
+/// `… invocation=<id>` — so the commit can be joined back to the
+/// invocation's log. The history reader parses exactly this suffix, and
+/// the ` run=<id>` older builds wrote.
+pub fn stamp_invocation(msg: &str) -> String {
+    stamp_invocation_with(msg, std::env::var(INVOCATION_ID_ENV).ok().as_deref())
 }
 
-fn stamp_run_with(msg: &str, run_id: Option<&str>) -> String {
-    match run_id {
-        Some(id) if !id.trim().is_empty() => format!("{msg} run={}", id.trim()),
+fn stamp_invocation_with(msg: &str, invocation: Option<&str>) -> String {
+    match invocation {
+        Some(id) if !id.trim().is_empty() => format!("{msg} invocation={}", id.trim()),
         _ => msg.to_string(),
     }
 }
@@ -2170,13 +2253,13 @@ pub(crate) async fn commit_on(
             "SELECT dolt_commit('-Am', ?)"
         )
         .query_scalar::<Option<String>>()
-        .bind(stamp_run(msg)),
+        .bind(stamp_invocation(msg)),
         Some(date) => sql!(
             "etl.doltlite_raw.commit_all_at_date",
             "SELECT dolt_commit('-Am', ?, '--date', ?)"
         )
         .query_scalar::<Option<String>>()
-        .bind(stamp_run(msg))
+        .bind(stamp_invocation(msg))
         .bind(date),
     };
     // "nothing to commit" is a legitimate outcome: a pass that fetched
@@ -3800,16 +3883,16 @@ mod tests {
     }
 
     /// The stamp is what `datalib_history` parses back out, so its
-    /// shape is a contract: one trailing ` run=<id>`, and nothing when
-    /// there is no run.
+    /// shape is a contract: one trailing ` invocation=<id>`, and nothing
+    /// outside the runner.
     #[test]
-    fn commit_messages_carry_the_run_id_as_a_trailing_stamp() {
+    fn commit_messages_carry_the_invocation_id_as_a_trailing_stamp() {
         assert_eq!(
-            stamp_run_with("download slack: msgs=4", Some("0199-abc")),
-            "download slack: msgs=4 run=0199-abc"
+            stamp_invocation_with("download slack: msgs=4", Some("0199-abc")),
+            "download slack: msgs=4 invocation=0199-abc"
         );
-        assert_eq!(stamp_run_with("seal", Some("  ")), "seal");
-        assert_eq!(stamp_run_with("seal", None), "seal");
+        assert_eq!(stamp_invocation_with("seal", Some("  ")), "seal");
+        assert_eq!(stamp_invocation_with("seal", None), "seal");
     }
 
     const WIDGETS_DDL: &str = "CREATE TABLE IF NOT EXISTS widgets (

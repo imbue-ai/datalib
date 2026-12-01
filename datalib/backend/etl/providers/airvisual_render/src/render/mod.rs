@@ -25,4 +25,5 @@ pub mod units;
 ///     UTC.
 /// v9: a device's box is a part of the page (`PAGE_PART`), drawn flat.
 /// v10: a reading's time, which names no clock, is written `Z`.
-pub const RENDER_VERSION: u32 = 10;
+/// v11: a device's row has no `author`; its name is its `channel`.
+pub const RENDER_VERSION: u32 = 11;

@@ -611,7 +611,6 @@ fn build_grid_rows(
                 .kind(crate::kinds::SENSOR_DEVICE)
                 .source_label(profile.source_label)
                 .created_at(when)
-                .author(Some(dev.name.clone()))
                 .channel(Some(dev.name.clone()))
                 .conversation_name(Some(title.clone()))
                 .conversation_uuid(m_uuid.to_string())

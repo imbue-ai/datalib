@@ -1581,6 +1581,36 @@ async fn a_reset_raw_store_is_looked_up_without_diffing_its_emptied_tables() {
     assert_store_is(&world, &BTreeMap::new(), "after the reset");
 }
 
+/// A raw store replaced since the last render no longer holds the
+/// commit the render's cursor names: the runner resets a step whose
+/// program takes no `--reset` by deleting its tree, and its next run
+/// writes a new file. The provider's diff cannot start from that commit
+/// and reads everything; the run has to be a full render too, or nothing
+/// sweeps the documents of records the new store does not have.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_raw_store_replaced_since_the_cursor_is_rendered_in_full_and_swept() {
+    let td = tempfile::tempdir().unwrap();
+    let mut world = World::new(td.path()).await;
+    let synth = SynthRender::new(world.raw_db.clone());
+    two_rendered_with_children(&mut world, &synth).await;
+
+    let raw_dir = world.raw_db.parent().unwrap().to_path_buf();
+    std::fs::remove_dir_all(&raw_dir).unwrap();
+    std::fs::create_dir_all(&raw_dir).unwrap();
+    world.model = Model::default();
+    world
+        .commit(&[Mutation::RenameAuthor("a0".into(), "ann".into()), parent(1)])
+        .await;
+
+    let report = world.render_report(&synth, false).await.unwrap();
+    assert_eq!(report.removed, 1, "p2's document went with its record");
+    assert_store_is(
+        &world,
+        &expected(&world.model, synth.params()),
+        "after the raw store was replaced",
+    );
+}
+
 /// One table emptied beside others that changed: the emptied one is
 /// answered from what was declared, the rest are diffed as before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

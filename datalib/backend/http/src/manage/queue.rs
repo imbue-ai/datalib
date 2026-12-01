@@ -12,8 +12,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use datalib_columns::Quantity;
-use datalib_metrics::{DEQUEUED, DONE, OWED, QUEUED};
-use datalib_runs::{MetricRow, MetricSampleRow};
+use datalib_metrics::{DEQUEUED, DONE, DONE_BYTES, OWED, QUEUED, QUEUED_BYTES};
+use datalib_runs::{MetricSample, MetricValue};
 use serde::Serialize;
 
 use crate::{secs_between, series_key, DagStepProgress};
@@ -68,6 +68,58 @@ fn is_queued(key: &str) -> bool {
     is_named(key, QUEUED)
 }
 
+/// What a step's queue counts while it runs: the `queued` series, or the
+/// bytes of text it said it has ahead of it ([`QUEUED_BYTES`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unit {
+    Count,
+    Bytes,
+}
+
+impl Unit {
+    /// Bytes once the step has reported them; they say how long its work
+    /// takes better than any count.
+    fn of(current: &BTreeMap<String, i64>) -> Self {
+        if current.contains_key(QUEUED_BYTES) {
+            Unit::Bytes
+        } else {
+            Unit::Count
+        }
+    }
+
+    fn is_queue(self, key: &str) -> bool {
+        match self {
+            Unit::Count => is_queued(key),
+            Unit::Bytes => key == QUEUED_BYTES,
+        }
+    }
+
+    /// The running total of what came off the queue. `done_total` counts
+    /// the step's own bar, so it is the pace only of the step's own queue,
+    /// and says nothing about one the runner keeps.
+    fn is_taken(self, key: &str, has_own_queue: bool) -> bool {
+        match self {
+            Unit::Count => is_named(key, DEQUEUED) || (has_own_queue && key == DONE),
+            Unit::Bytes => key == DONE_BYTES,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Unit::Count => "count",
+            Unit::Bytes => "bytes",
+        }
+    }
+
+    /// `n` as the cells' hovers say it.
+    fn say(self, n: i64) -> String {
+        match self {
+            Unit::Count => grouped(n),
+            Unit::Bytes => super::human_bytes(n.max(0) as u64),
+        }
+    }
+}
+
 /// How fast a step's queues have been worked off lately.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct QueueDrain {
@@ -92,12 +144,13 @@ pub struct QueueDrain {
 /// its current values (`name{labels}` → value), when it started, and
 /// `now`. `None` for a step with no queue, or nothing to measure from.
 pub fn queue_drain(
-    samples: &[&MetricSampleRow],
+    samples: &[&MetricSample],
     current: &BTreeMap<String, i64>,
     started: Option<&str>,
     now: &str,
 ) -> Option<QueueDrain> {
-    let queues: Vec<&String> = current.keys().filter(|k| is_queued(k)).collect();
+    let unit = Unit::of(current);
+    let queues: Vec<&String> = current.keys().filter(|k| unit.is_queue(k)).collect();
     if queues.is_empty() {
         return None;
     }
@@ -123,12 +176,10 @@ pub fn queue_drain(
     let queued_then = queues.iter().map(|k| value_at(k, start)).sum();
     let secs = secs_between(start, now)?.max(0.0);
 
-    // `done_total` counts the step's own bar, so it is the pace only of the
-    // step's own queue, and says nothing about one the runner keeps.
     let has_own_queue = current.contains_key(QUEUED);
     let counters: Vec<&String> = current
         .keys()
-        .filter(|k| is_named(k, DEQUEUED) || (has_own_queue && k.as_str() == DONE))
+        .filter(|k| unit.is_taken(k, has_own_queue))
         .collect();
     if !counters.is_empty() {
         let taken_since =
@@ -222,10 +273,14 @@ pub fn step_cells(p: Option<&DagStepProgress>, activity: Activity) -> Cells {
             eta: blank("seconds"),
         };
     };
+    let unit = match activity {
+        Activity::Running => Unit::of(&p.metrics),
+        Activity::CaughtUp | Activity::Idle => Unit::Count,
+    };
     let queued: Vec<(&String, i64)> = p
         .metrics
         .iter()
-        .filter(|(n, _)| is_queued(n))
+        .filter(|(n, _)| unit.is_queue(n))
         .map(|(n, v)| (n, *v))
         .collect();
     let total: i64 = queued.iter().map(|(_, v)| v).sum();
@@ -237,12 +292,21 @@ pub fn step_cells(p: Option<&DagStepProgress>, activity: Activity) -> Cells {
     }
     let queue = Quantity {
         value: Some(total),
-        unit: "count".into(),
+        unit: unit.name().into(),
         note: None,
-        detail: Some(queue_detail(&queued)),
+        detail: Some(match unit {
+            Unit::Count => queue_detail(&queued),
+            Unit::Bytes => "Bytes of document text the step has still to work through.".into(),
+        }),
     };
     let eta = if activity == Activity::Running {
-        eta(total, p.queue_drain, p.progress_age_secs, p.log_age_secs)
+        eta(
+            unit,
+            total,
+            p.queue_drain,
+            p.progress_age_secs,
+            p.log_age_secs,
+        )
     } else {
         blank("seconds")
     };
@@ -270,6 +334,7 @@ fn queue_detail(queued: &[(&String, i64)]) -> String {
 }
 
 fn eta(
+    unit: Unit,
     total: i64,
     drain: Option<QueueDrain>,
     progress_age: Option<i64>,
@@ -320,14 +385,14 @@ fn eta(
                 format!(
                     "{} queued, and none of it has come off yet this run; the estimate starts \
                      with the first that does.",
-                    grouped(total)
+                    unit.say(total)
                 ),
             );
         }
         let (note, how) = if total > d.queued_then {
             (
                 GROWING,
-                format!("grew by {}", grouped(total - d.queued_then)),
+                format!("grew by {}", unit.say(total - d.queued_then)),
             )
         } else {
             (FLAT, "did not move".to_string())
@@ -337,7 +402,7 @@ fn eta(
             format!(
                 "{} queued. Nothing came off the queue {over} \u{2014} it {how} \u{2014} so there \
                  is no pace to finish at yet.",
-                grouped(total)
+                unit.say(total)
             ),
         );
     }
@@ -349,24 +414,25 @@ fn eta(
         note: None,
         detail: Some(format!(
             "{} queued; {} came off it {over}. At that pace it is empty in about {}.",
-            grouped(total),
-            grouped(d.taken),
+            unit.say(total),
+            unit.say(d.taken),
             duration(secs)
         )),
     }
 }
 
-/// What a step's own queue still held when its last run ended — the
-/// runner's `owed`, which the runner does not empty with the queue.
+/// What a step's own queue still held when its last invocation ended —
+/// the runner's `owed`, which the runner does not empty with the queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Owed {
     pub count: i64,
-    /// The run that ended with it.
-    pub run_id: String,
+    /// The invocation that ended with it (or an older build's run), as a
+    /// hover names it.
+    pub ended: String,
 }
 
 /// `step id → what it owes`, from the newest [`OWED`] sample per step.
-pub fn owed_by_step(latest: &[MetricRow]) -> HashMap<String, Owed> {
+pub fn owed_by_step(latest: &[MetricValue]) -> HashMap<String, Owed> {
     latest
         .iter()
         .filter(|m| m.name == OWED && m.labels.is_empty())
@@ -375,7 +441,7 @@ pub fn owed_by_step(latest: &[MetricRow]) -> HashMap<String, Owed> {
                 m.step.clone(),
                 Owed {
                     count: m.value,
-                    run_id: m.run_id.clone(),
+                    ended: m.reported_in.to_string(),
                 },
             )
         })
@@ -392,10 +458,10 @@ pub fn owed_cell(owed: Option<&Owed>, activity: Activity) -> Quantity {
             unit: "count".into(),
             note: None,
             detail: Some(format!(
-                "{} the step saw waiting and did not get to before run {} ended: what its \
+                "{} the step saw waiting and did not get to before {} ended: what its \
                  own queue still held. The next sync starts on it.",
                 grouped(o.count),
-                o.run_id
+                o.ended
             )),
         },
     }
@@ -519,8 +585,8 @@ mod tests {
         format!("2026-09-30T10:{mm_ss}.000000+00:00")
     }
 
-    fn sample(name: &str, labels: &str, mm_ss: &str, value: i64) -> MetricSampleRow {
-        MetricSampleRow {
+    fn sample(name: &str, labels: &str, mm_ss: &str, value: i64) -> MetricSample {
+        MetricSample {
             name: name.into(),
             labels: labels.into(),
             ts_utc: at(mm_ss),
@@ -532,7 +598,7 @@ mod tests {
     /// A consumer's queue as the runner keeps it: seals pile on, and the
     /// end of one process takes the whole pile off at once. 40 came off in
     /// the last two minutes (at 03:40), and 60 are on it now.
-    fn sawtooth() -> Vec<MetricSampleRow> {
+    fn sawtooth() -> Vec<MetricSample> {
         let from = "from=a/ingest";
         vec![
             sample("queued", from, "02:30", 10),
@@ -551,7 +617,7 @@ mod tests {
     #[test]
     fn a_sawtooth_is_paced_by_what_came_off_it_not_by_its_net_change() {
         let samples = sawtooth();
-        let refs: Vec<&MetricSampleRow> = samples.iter().collect();
+        let refs: Vec<&MetricSample> = samples.iter().collect();
         let now = current(&[
             ("queued{from=a/ingest}", 60),
             ("dequeued_total{from=a/ingest}", 40),
@@ -573,7 +639,7 @@ mod tests {
 
         // A step that reports only the queue: the fall at 03:40 is summed
         // from its samples, and reads the same.
-        let queue_only: Vec<&MetricSampleRow> =
+        let queue_only: Vec<&MetricSample> =
             samples.iter().filter(|m| m.name == "queued").collect();
         let d = queue_drain(
             &queue_only,
@@ -595,10 +661,63 @@ mod tests {
             sample("queued", "from=a", "01:00", 0),
             sample("queued", "from=a", "02:00", 50),
         ];
-        let refs: Vec<&MetricSampleRow> = samples.iter().collect();
+        let refs: Vec<&MetricSample> = samples.iter().collect();
         let now = current(&[("queued{from=a}", 50), ("dequeued_total{from=a}", 100)]);
         let d = queue_drain(&refs, &now, Some(STARTED), NOW).unwrap();
         assert_eq!((d.taken, d.secs, d.since_start), (100, 300.0, true));
+    }
+
+    /// The index's queue counted documents, and the first source it read
+    /// held its largest: "1.9 h left" for a pass that took 14 minutes. A
+    /// step that says its bytes is queued and paced in them while it runs,
+    /// and its document queues are left out of both cells.
+    #[test]
+    fn a_running_step_that_reports_bytes_is_queued_and_paced_in_bytes() {
+        let from = "from=a/render_markdown";
+        let started = at("04:30");
+        let samples = [
+            sample("queued", from, "04:30", 1000),
+            sample("queued_bytes", "", "04:30", 900_000),
+            sample("done_bytes_total", "", "04:30", 0),
+            sample("queued_bytes", "", "04:45", 600_000),
+            sample("done_bytes_total", "", "04:45", 300_000),
+        ];
+        let refs: Vec<&MetricSample> = samples.iter().collect();
+        let metrics = [
+            ("queued{from=a/render_markdown}", 990),
+            ("queued_bytes", 600_000),
+            ("done_bytes_total", 300_000),
+        ];
+        let d = queue_drain(&refs, &current(&metrics), Some(&started), NOW).unwrap();
+        assert_eq!((d.taken, d.secs), (300_000, 30.0));
+        let running = step_cells(
+            Some(&DagStepProgress {
+                queue_drain: Some(d),
+                ..progress(&metrics, None)
+            }),
+            Activity::Running,
+        );
+        // 300 kB in 30 s is 10 kB a second; 600 kB left is 60 s.
+        assert_eq!(
+            (running.queue.value, running.queue.unit.as_str()),
+            (Some(600_000), "bytes")
+        );
+        assert_eq!(running.eta.value, Some(60));
+        assert!(
+            running
+                .eta
+                .detail
+                .as_deref()
+                .unwrap()
+                .contains("600 kB queued"),
+            "{:?}",
+            running.eta.detail
+        );
+        let waiting = step_cells(Some(&progress(&metrics, None)), Activity::CaughtUp);
+        assert_eq!(
+            (waiting.queue.value, waiting.queue.unit.as_str()),
+            (Some(990), "count")
+        );
     }
 
     /// A consumer 30 seconds into one long process over a seal of 1,000,
@@ -616,7 +735,7 @@ mod tests {
             sample("queued", from, "04:45", 850),
             sample("dequeued_total", from, "04:45", 150),
         ];
-        let refs: Vec<&MetricSampleRow> = samples.iter().collect();
+        let refs: Vec<&MetricSample> = samples.iter().collect();
         let now = current(&[
             ("queued{from=lightroom/render_markdown}", 700),
             ("dequeued_total{from=lightroom/render_markdown}", 300),
@@ -642,7 +761,7 @@ mod tests {
             sample("done_total", "", "02:00", 10),
             sample("queued", "from=a", "02:00", 5),
         ];
-        let refs: Vec<&MetricSampleRow> = samples.iter().collect();
+        let refs: Vec<&MetricSample> = samples.iter().collect();
         let own = queue_drain(
             &refs,
             &current(&[("queued", 5), ("done_total", 70)]),
@@ -668,7 +787,7 @@ mod tests {
                 ("rows", 1234),
                 ("queued", 5),
                 ("queued{from=a/ingest}", 7),
-                ("queued_bytes", 9),
+                ("queued_rows", 9),
             ],
             None,
         );
@@ -791,7 +910,7 @@ mod tests {
     fn what_a_step_owes_shows_at_rest_and_a_group_shows_its_first() {
         let owed = |count| Owed {
             count,
-            run_id: "r7".into(),
+            ended: "run r7".into(),
         };
         let at_rest = owed_cell(Some(&owed(412)), Activity::Idle);
         assert_eq!(at_rest.value, Some(412));

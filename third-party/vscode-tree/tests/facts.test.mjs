@@ -206,6 +206,20 @@ describe('upstream', () => {
     assert.match((await page.evaluate(() => window.harness.pageErrors))[0], /reading 'size'/);
     await page.close();
   });
+
+  test('a_twistie_click_moves_the_focus', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountUpstream());
+    await row(page, 'Starfleet').locator('.monaco-tl-contents').click();
+    await row(page, 'Personal').locator('.monaco-tl-twistie').dispatchEvent('click');
+    await row(page, 'ChatGPT').waitFor({ timeout: 5000 });
+    const state = await page.evaluate(() => ({
+      focus: window.upstream.getFocus().map((n) => n.id),
+      selection: window.upstream.getSelection().map((n) => n.id),
+    }));
+    assert.deepEqual(state, { focus: ['folder/personal'], selection: ['folder/work'] });
+    await page.close();
+  });
 });
 
 describe('vs-tree', () => {
@@ -388,6 +402,28 @@ describe('vs-tree', () => {
     await row(page, 'Personal').dragTo(row(page, 'Slack'));
     const drops = await page.evaluate(() => window.harness.drops);
     assert.deepEqual(drops, [{ target: 'folder/personal', nodes: ['src/slack'], text: 'tng:src/slack' }]);
+    await page.close();
+  });
+
+  /// A twistie click focuses its row and leaves another selected; the
+  /// focused row was once filled as well as outlined, and read as a
+  /// second selection.
+  test('focus_is_an_outline_only', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountElement());
+    await openRow(page, 'Starfleet', 'Slack');
+    await row(page, 'Personal').click();
+    await row(page, 'Slack').locator('.monaco-tl-twistie').click();
+    await row(page, 'Enterprise-D').waitFor({ timeout: 5000 });
+    // Off the rows, so no hover colour.
+    await page.mouse.move(0, 0);
+    const look = (label) =>
+      row(page, label).evaluate((r) => {
+        const s = getComputedStyle(r);
+        return { focused: r.classList.contains('focused'), bg: s.backgroundColor, outline: s.outlineStyle };
+      });
+    assert.deepEqual(await look('Slack'), { focused: true, bg: 'rgba(0, 0, 0, 0)', outline: 'solid' });
+    assert.notEqual((await look('Personal')).bg, 'rgba(0, 0, 0, 0)');
     await page.close();
   });
 

@@ -77,8 +77,9 @@ fn render_inputs(inputs: &[String]) -> Vec<String> {
 
 /// The load's status line, and how far it has read each source's render
 /// store, as `read{from=<that render step>}`: the runner takes it off the
-/// queue it keeps for this step from that render, so a pass over one large
-/// seal shows its queue falling and an ETA while it runs.
+/// queue it keeps for this step from that render. The pass's own queue is
+/// in bytes of text (`queued_bytes`, `done_bytes_total`), which the Queue
+/// and ETA cells read while it runs.
 struct Loading<'a> {
     progress: &'a Progress,
     inputs: &'a [String],
@@ -107,6 +108,12 @@ impl IndexProgress for Loading<'_> {
             ));
         self.progress
             .metric("search_indexes_built", &[], built as i64);
+    }
+
+    fn bytes(&self, done: i64, total: i64) {
+        self.progress
+            .metric(datalib_metrics::QUEUED_BYTES, &[], total - done);
+        self.progress.metric(datalib_metrics::DONE_BYTES, &[], done);
     }
 }
 

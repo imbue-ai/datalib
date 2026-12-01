@@ -16,16 +16,28 @@ use sqlx::SqliteConnection;
 
 /// Rewrite the terms of the grid rows `uuids` names, as `grid_rows` holds
 /// them on `conn` now: a row it no longer holds only loses its terms.
-/// Returns the terms written.
-pub(crate) async fn write_rows(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usize> {
+/// Says after each part how many of the rows are done, of how many: a
+/// source that changed every row takes minutes here. Returns the terms
+/// written.
+pub(crate) async fn write_rows(
+    conn: &mut SqliteConnection,
+    uuids: &[String],
+    mut done: impl FnMut(usize, usize),
+) -> Result<usize> {
     let mut written = 0;
+    let mut rows = 0;
     // A part at a time, so a source that changed every row does not hold
     // all of their terms in memory at once.
-    for part in uuids.chunks(10_000) {
+    for part in uuids.chunks(TERMS_PART) {
         written += write_part(conn, part).await?;
+        rows += part.len();
+        done(rows, uuids.len());
     }
     Ok(written)
 }
+
+/// The rows whose terms one statement batch rewrites.
+const TERMS_PART: usize = 10_000;
 
 async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usize> {
     let rows = rows_by_uuid(conn, uuids).await?;
