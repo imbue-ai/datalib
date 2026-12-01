@@ -16,8 +16,8 @@ The `unified_grid_and_search_index` applet serves the documents, and
 
 - `GET /applet/unified_grid_and_search_index/search?q=…` finds them. Each row
   names its document by `document_uuid`.
-- `GET /applet/unified_grid_and_search_index/chat/{document_uuid}` answers one,
-  as JSON. `body` is the markdown, without its front matter; beside it
+- `GET /applet/unified_grid_and_search_index/doc/{document_uuid}` answers one,
+  as JSON. (`/chat/{document_uuid}`, its first name, answers the same.) `body` is the markdown, without its front matter; beside it
   are what the index knows of the document (`name`, `created_at`,
   `source_url`, `problems`, its links to other documents). Add
   `?pieces=true` for the same markdown as `pieces` in place of `body`,
@@ -259,6 +259,14 @@ its sender pointed it. Datalib's viewer loads no other remote image
 until its reader asks.
 
 ## Other links Datalib writes
+
+A link from one page to another is the other's name,
+`datalib:doc/<document_uuid>`, and one to a node with no page of its own
+(a Notion database, a page this source does not mirror) is
+`datalib:node/<uuid>`. Each has an address on the library's server,
+`/name/doc/<document_uuid>` and `/name/node/<uuid>`, which opens it in
+the app, and `GET /applet/unified_grid_and_search_index/doc/{document_uuid}`
+answers the page as JSON.
 
 The app's own grids name a source group as `datalib:group/<id>` and a step as
 `datalib:step/<group>/<function>`; the contacts app names one of its

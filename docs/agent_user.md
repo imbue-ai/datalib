@@ -528,7 +528,7 @@ Pick the surface that fits the question:
   markdown: `datalib-step markdown <data root> --source <group> --document
   <document_uuid>` prints one, `--out <folder>` writes every one as
   `<folder>/<group>/<document_uuid>.md`, and `GET
-  /applet/unified_grid_and_search_index/chat/{document_uuid}` serves it.
+  /applet/unified_grid_and_search_index/doc/{document_uuid}` serves it.
   The render store keeps every document; there are no `.md` files under
   `<group>/render_markdown/` to read.
 - **Raw stores** — the per-source doltlite stores under
@@ -570,7 +570,7 @@ Pick the surface that fits the question:
 - **HTTP API** — `datalib-http <data_root>` serves the app and, under
   `/applet/unified_grid_and_search_index/`, the search (`/search?q=…`,
   in [the query language](user/searching.md)), each document
-  (`/chat/{uuid}`), the accounts, channels, labels and folders to look in
+  (`/doc/{uuid}`), the accounts, channels, labels and folders to look in
   (`/library/children?node=datalib:node/<uuid>`), who a handle is (`POST /people`) and `/sql`
   above: [the applets](user/applets.md) lists every route and what each
   answers. Beside them, `GET /data/<group>/<function>/blob/<hash>` and

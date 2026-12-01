@@ -61,8 +61,10 @@ use datalib_etl_notion::ingest::schema_raw::TreeKind;
 ///      not its unsigned slot.
 /// v21: a date mention Notion wrote in `Z` keeps it.
 /// v22: an upload is linked by its key, held or not.
-/// v23: so is a remote image or video the body loads.
-pub const RENDER_VERSION: u32 = 23;
+/// v23: a link to another page is its `datalib:doc/…` name, and one to a
+///      node its `datalib:node/…` name, not a `/chat/` or `/name/` path.
+/// v24: a remote image or video the body loads is linked by its key.
+pub const RENDER_VERSION: u32 = 24;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -136,12 +138,11 @@ fn breadcrumb(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>, stanza:
         if let Some(title) = tree::shown_title(row) {
             let page = || super::ids::page(stanza, &id, row.created_time.as_deref()).uuid;
             let href = match row.kind {
-                Some(TreeKind::Page) => Some(format!("/chat/{}", page())),
-                Some(TreeKind::UnmirroredPage) => Some(format!("/name/node/{}", page())),
-                Some(TreeKind::Database) => Some(format!(
-                    "/name/node/{}",
-                    super::ids::database(stanza, &id).uuid
-                )),
+                Some(TreeKind::Page) => Some(datalib_uri::Name::doc(&page(), None).write()),
+                Some(TreeKind::UnmirroredPage) => Some(datalib_uri::Name::node(&page()).write()),
+                Some(TreeKind::Database) => {
+                    Some(datalib_uri::Name::node(&super::ids::database(stanza, &id).uuid).write())
+                }
                 Some(TreeKind::Block) | None => None,
             };
             let name = escape_name_inline(title);
@@ -689,7 +690,9 @@ mod tests {
         let db = super::super::ids::database("notion", "db").uuid;
         assert_eq!(
             line,
-            format!("[Bridge](/chat/{bridge}) › [Crew \\[manifest\\]](/name/node/{db})\n\n")
+            format!(
+                "[Bridge](datalib:doc/{bridge}) › [Crew \\[manifest\\]](datalib:node/{db})\n\n"
+            )
         );
         let read: Vec<String> = inputs.declared().into_iter().map(|i| i.id).collect();
         assert_eq!(read, ["bridge", "col", "db", "row"]);
@@ -725,7 +728,7 @@ mod tests {
         let wiki = super::super::ids::page("notion", "wiki", None).uuid;
         assert_eq!(
             breadcrumb("debrief", inputs.lookup("tree", &tree), "notion"),
-            format!("[Wiki](/name/node/{wiki}) › Agenda\n\n")
+            format!("[Wiki](datalib:node/{wiki}) › Agenda\n\n")
         );
         let listed: Vec<String> = tree::containers("notion", &tree)
             .into_iter()

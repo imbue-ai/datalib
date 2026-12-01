@@ -20,6 +20,7 @@ rust_library(
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/schema:datalib_schema",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:regex",
         "@datalib_crates//:serde_json",

@@ -1,21 +1,10 @@
-// Links clicked in a rendered markdown body: which link, and whether it
-// is one of the internal `/chat/<uuid>` links renderers emit. The
-// document card decides where each goes. Also the link a 🔗 button
+// Links clicked in a rendered document's body: which link, and how it
+// was clicked. The document card decides where each goes: a page links
+// another page or a node by its `datalib:` name. Also the link a 🔗 button
 // copies.
 
 import { outsideLink } from "@/outsideLink";
 import { writeDoc } from "@/uri";
-
-// Accepts the three internal-link shapes our renderers emit:
-//   /chat/<uuid>       — bare path (older claude / chatgpt / etc.)
-//   #/chat/<uuid>      — bare hash (vue-router hash form)
-//   /#/chat/<uuid>     — hash-prefixed absolute URL (perseus); a plain
-//                        `<a href>` of this form would normally navigate
-//                        to "/" + set the hash, which trips through to
-//                        Vue Router but as a page-replace from the
-//                        miller view's perspective.
-// A `#<section>` after any of them names a section of that document.
-const CHAT_HREF_RE = /^(?:#|\/#?)?\/chat\/([^/?#]+)(?:\?[^#]*)?(?:#(.+))?/;
 
 /**
  * A click the browser should keep: a modifier or a non-primary button
@@ -27,7 +16,7 @@ export function isBrowserClick(ev: MouseEvent): boolean {
 }
 
 /** A link a click in a rendered body landed on: the href as written
- *  (`/chat/<uuid>` is matched on that), the URL the browser resolved,
+ *  (a `datalib:` name is read from that), the URL the browser resolved,
  *  and whether the click asked for a new tab. Null when the click is
  *  not on a link, or on a same-page anchor, which the body scrolls to
  *  itself. Reads the target by node type: inside the document frame it
@@ -40,7 +29,7 @@ export function linkFromClick(ev: MouseEvent): ClickedLink | null {
   const a = el?.closest<HTMLAnchorElement>("a[href]");
   if (!a) return null;
   const href = a.getAttribute("href") ?? "";
-  if (href.startsWith("#") && !chatUuidFromHref(href)) return null;
+  if (href.startsWith("#")) return null;
   return { href, resolved: a.href, browserClick: isBrowserClick(ev) };
 }
 
@@ -69,7 +58,7 @@ function keepsDefault(el: Element): boolean {
 
 function samePageTarget(el: Element): Element | null {
   const href = el.closest("a[href]")?.getAttribute("href") ?? "";
-  if (!href.startsWith("#") || chatUuidFromHref(href)) return null;
+  if (!href.startsWith("#")) return null;
   let id: string;
   try {
     id = decodeURIComponent(href.slice(1));
@@ -78,17 +67,6 @@ function samePageTarget(el: Element): Element | null {
   }
   const doc = el.ownerDocument;
   return doc.getElementById(id) ?? doc.getElementsByName(id)[0] ?? null;
-}
-
-/** The document uuid an internal `/chat/<uuid>` href names, or null. */
-export function chatUuidFromHref(href: string): string | null {
-  const m = CHAT_HREF_RE.exec(href);
-  return m ? m[1] : null;
-}
-
-/** The section of that document the href names, or null. */
-export function chatSectionFromHref(href: string): string | null {
-  return CHAT_HREF_RE.exec(href)?.[2] ?? null;
 }
 
 /** The link a 🔗 button (`chatSections.js`) copies: the document, or
