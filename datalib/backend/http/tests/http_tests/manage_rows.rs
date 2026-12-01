@@ -1304,3 +1304,88 @@ async fn the_contacts_and_time_series_apps_can_be_browsed_and_another_applet_can
     assert_eq!(time_series["label"], "Browse time series");
     assert_eq!(browse("unified_grid_and_search_index")["enabled"], false);
 }
+
+/// A Manage refresh opened the store of a download that was writing it,
+/// on every poll, and each reopen of a large store took seconds. While
+/// a step runs, its count is what it reported of its store in this run,
+/// less what was muted; its store is not opened. Once it has ended, its
+/// store's rows are the count again.
+#[tokio::test]
+async fn a_running_steps_count_is_its_report_and_its_store_is_not_opened() {
+    use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+    use datalib_table::BulkUpsertable;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let running = r#"{
+      "steps": {"slack/ingest": {"state": "running"}},
+      "current_run": {
+        "run_id": "r2",
+        "started_at": "2026-08-31T11:00:00+01:00",
+        "states": {"slack/ingest": "running"}
+      }
+    }"#;
+    write_root(tmp.path(), CONFIG, Some(running)).await;
+    let store = tmp.path().join("slack/ingest/entities.doltlite_db");
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    let pool = datalib_etl::doltlite_raw::open(&store, &[]).await.unwrap();
+    let row = ProblemRow::new(
+        "slack",
+        Stage::Fetch,
+        Scope::Entity("messages:1"),
+        None,
+        Outcome::Dropped,
+        Problem::record(Reason::Undeserializable, "messages:1").severity(Severity::Warning),
+        None,
+    );
+    row.bind_into(Sql::dynamic(test_sql_id!(), datalib_table::insert_sql::<ProblemRow>()).query())
+        .execute(&pool)
+        .await
+        .unwrap();
+    datalib_etl::doltlite_raw::commit_run(&pool, "seal")
+        .await
+        .unwrap();
+    {
+        let w = datalib_runs::RunWriter::start(
+            tmp.path(),
+            "r2",
+            "r2",
+            None,
+            datalib_runs::Retention::default(),
+        )
+        .unwrap();
+        for (labels, value) in [("severity=error", 0), ("severity=warning", 3)] {
+            w.metric(datalib_runs::MetricRow {
+                run_id: "r2".into(),
+                step: "slack/ingest".into(),
+                name: datalib_problems::METRIC.into(),
+                labels: labels.into(),
+                value,
+                updated_at_utc: "2026-08-31T10:00:00+00:00".into(),
+                tz_offset: None,
+            });
+        }
+    }
+
+    let rows = by_key(&get_rows(tmp.path()).await);
+    assert_eq!(
+        chips_of(&rows, "slack/ingest"),
+        vec![chip("warning", "3")],
+        "what it reported in this run"
+    );
+    assert_eq!(datalib_step_problems::times_opened(&store), 0);
+
+    write_root(
+        tmp.path(),
+        CONFIG,
+        Some(r#"{"steps": {"slack/ingest": {"succeeded": true}}}"#),
+    )
+    .await;
+    let rows = by_key(&get_rows(tmp.path()).await);
+    pool.close().await;
+    assert_eq!(
+        chips_of(&rows, "slack/ingest"),
+        vec![chip("warning", "1")],
+        "at rest, the store's rows"
+    );
+    assert_eq!(datalib_step_problems::times_opened(&store), 1);
+}

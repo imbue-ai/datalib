@@ -111,7 +111,7 @@ fn saved_list_item(source_id: &str, row: &Row) -> NormalizedChatItem {
     let mut item = feeds::own_item(
         ids::feed_item(source_id, ids::KIND_SAVED_LIST_ITEM, &row.id, None),
         None,
-        "Google Maps Saved Item",
+        crate::kinds::GOOGLE_MAPS_SAVED_ITEM,
         problems,
     );
     item.text = (!parts.is_empty()).then(|| parts.join("\n\n"));
@@ -215,11 +215,14 @@ fn placemark_item(source_id: &str, row: &Row) -> NormalizedChatItem {
 
 /// What the placemark is, and a line saying where: a pin links to its
 /// spot, a line or a shape says how many points it has.
-fn geometry(pm: &Value, problems: &mut Vec<Problem>) -> (&'static str, Option<String>) {
+fn geometry(
+    pm: &Value,
+    problems: &mut Vec<Problem>,
+) -> (datalib_schema::kinds::Kind, Option<String>) {
     for (key, label) in [
-        ("Point", "My Maps Pin"),
-        ("LineString", "My Maps Line"),
-        ("Polygon", "My Maps Shape"),
+        ("Point", crate::kinds::MY_MAPS_PIN),
+        ("LineString", crate::kinds::MY_MAPS_LINE),
+        ("Polygon", crate::kinds::MY_MAPS_SHAPE),
     ] {
         let Some(g) = pm.get(key) else { continue };
         problems.extend(unread_keys(g, GEOMETRY_KEYS, &format!("/placemark/{key}")));
@@ -241,7 +244,7 @@ fn geometry(pm: &Value, problems: &mut Vec<Problem>) -> (&'static str, Option<St
         };
         return (label, line);
     }
-    ("My Maps Placemark", None)
+    (crate::kinds::MY_MAPS_PLACEMARK, None)
 }
 
 /// `ExtendedData`'s `gx_media_links`: the pictures attached to a pin, as
@@ -330,10 +333,10 @@ fn entry_item(source_id: &str, row: &Row) -> NormalizedChatItem {
     let note = str_of(&fields, "annotation-text");
     let position = str_of(&fields, "document-position-text");
     let kind_label = match (str_of(p, "section"), note) {
-        (Some("My notes"), Some(_)) => "Play Books Note",
-        (Some("My notes"), None) => "Play Books Highlight",
-        (Some("My bookmarks"), _) => "Play Books Bookmark",
-        (Some("Listening History"), _) => "Play Books Listening Position",
+        (Some("My notes"), Some(_)) => crate::kinds::PLAY_BOOKS_NOTE,
+        (Some("My notes"), None) => crate::kinds::PLAY_BOOKS_HIGHLIGHT,
+        (Some("My bookmarks"), _) => crate::kinds::PLAY_BOOKS_BOOKMARK,
+        (Some("Listening History"), _) => crate::kinds::PLAY_BOOKS_LISTENING_POSITION,
         (section, _) => {
             problems.push(noted(
                 "section",
@@ -345,7 +348,7 @@ fn entry_item(source_id: &str, row: &Row) -> NormalizedChatItem {
                     ))
                 ),
             ));
-            "Play Books Entry"
+            crate::kinds::PLAY_BOOKS_ENTRY
         }
     };
     let mut parts: Vec<String> = Vec::new();
@@ -465,7 +468,10 @@ mod tests {
         let items = &chats[0].render_units[0].items;
         assert_eq!(chats[0].display, "Away missions");
         assert_eq!(items[0].labels, ["Shore leave"]);
-        assert_eq!(items[0].kind_label.as_deref(), Some("My Maps Pin"));
+        assert_eq!(
+            items[0].kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("My Maps Pin")
+        );
         let text = items[0].text.as_deref().unwrap();
         assert!(text.starts_with("**Risa**\n\nHorga'hn optional."), "{text}");
         assert!(text.contains("📍 [37.8, -122.4]("), "{text}");
@@ -508,12 +514,18 @@ mod tests {
         let items = &chats[0].render_units[0].items;
         assert_eq!(chats[0].display, "The Art of Diplomacy");
         assert_eq!(items[0].system_note.as_deref(), Some("By Jean-Luc Picard"));
-        assert_eq!(items[1].kind_label.as_deref(), Some("Play Books Note"));
+        assert_eq!(
+            items[1].kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("Play Books Note")
+        );
         assert_eq!(
             items[1].text.as_deref(),
             Some("> Make it so.\n\nThe captain's motto.")
         );
-        assert_eq!(items[2].kind_label.as_deref(), Some("Play Books Highlight"));
+        assert_eq!(
+            items[2].kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("Play Books Highlight")
+        );
         assert!(items[1].date_ms < items[2].date_ms);
     }
 }

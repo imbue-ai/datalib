@@ -166,8 +166,8 @@ directly in it: a channel's threads and their messages, the threads
 filed under a label, a page and the pages in it. It also takes a thread
 or a chat, for what is in that. What is in a place below it is not
 directly in it, so a Slack workspace, which holds only channels, finds
-no thread. The Library lists a place with it; `GET /places/{uuid}`
-([the route](applets.md#places)) lists the ids.
+no thread. The Library lists a place with it; `GET
+/library/children` ([the route](applets.md#places)) lists the ids.
 
 ### Writing a time
 
@@ -237,7 +237,7 @@ The value can be:
   finds Riker under every spelling a source used, and anyone else whose
   name holds it.
 - **`contact:<id>`**: every handle linked to that contact in the
-  contacts app, and its members' for a group. The app writes this for
+  contacts app. The app writes this for
   you when you pick a person from the search box's suggestions.
 - **`me`**: you. See below.
 

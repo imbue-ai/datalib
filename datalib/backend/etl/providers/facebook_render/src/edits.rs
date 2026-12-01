@@ -127,7 +127,7 @@ pub fn histories(versions: Vec<Version>, targets: &[Target<'_>]) -> Vec<History>
 pub fn version_items(
     versions: &[&Version],
     entity_kind: &'static str,
-    kind_label: &str,
+    kind_label: datalib_schema::kinds::Kind,
     owner: &Owner,
 ) -> Vec<NormalizedChatItem> {
     let Some(first) = versions.first() else {
@@ -140,7 +140,7 @@ pub fn version_items(
             let id = ids::version(&owner.source_id, entity_kind, &v.row_id, v.date_ms);
             let text = escape_md_block(&strip_mentions(&v.text));
             NormalizedChatItem {
-                kind_label: Some(kind_label.to_string()),
+                kind_label: Some(kind_label),
                 branch: vec![branch.clone()],
                 problems: v.problems.clone(),
                 ..chat_item(id, owner.author(), v.date_ms, Some(text), Vec::new())

@@ -115,7 +115,12 @@ them, so re-fetch both from the release's tag when you bump.
 
 Steps:
 
-1. Find the new release: <https://github.com/dolthub/doltlite/releases>.
+1. Find the new release: <https://github.com/dolthub/doltlite/releases>,
+   the newest one published **at least 7 days ago**. Nothing bumps
+   doltlite for us, so this is the same wait Dependabot's `cooldown`
+   (`.github/dependabot.yml`) and `cargo-update.yml` keep for the
+   dependencies they bump ([`first_time_dev.md`](../../docs/dev/first_time_dev.md)
+   § "Version policy").
 2. You need **two** assets, at the same version:
    - `doltlite-amalgamation-X.Y.Z.zip` — the library (`doltlite.{c,h}`).
    - `doltlite-autoconf-X.Y.Z.tar.gz` — for its pre-generated `shell.c`
@@ -159,7 +164,15 @@ Steps:
    brought.
    A failed count assertion elsewhere may be upstream getting *more*
    right; check before calling it a regression.
-10. Then `bazelisk test //...`: every store open goes through the new
+10. Classify every function the new engine registers.
+   `//datalib/backend/sql_guard:sql_guard_unittests` lists them on a
+   guarded connection and fails on any name that is on neither
+   `ALLOWED_FUNCTIONS` (what `/sql` may call) nor the test's
+   `REFUSED_FUNCTIONS`. Read what a new one does in `doltlite.c` before
+   allowing it: a read-only open does not stop a function writing
+   (`dolt_dump` writes a file at any path), so the allowlist is the only
+   thing that does.
+11. Then `bazelisk test //...`: every store open goes through the new
    engine.
 
 ## Files in this package
@@ -170,7 +183,7 @@ Steps:
 | `amalgamation.BUILD`        | BUILD file injected into the `@doltlite_amalgamation//` external repo. |
 | `blake3.BUILD`              | BUILD file injected into the `@blake3_c//` external repo: BLAKE3's header and test vectors, for `blake3_kernels_test`. |
 | `blake3_kernels_test.c`     | doltlite's BLAKE3 against BLAKE3's test vectors, with a SIMD kernel to dispatch to. |
-| `autoconf.BUILD`            | BUILD file injected into the `@doltlite_autoconf//` external repo; exports `shell.c`. |
+| `autoconf.BUILD`            | BUILD file injected into the `@doltlite_autoconf//` external repo; `:shell_c` is `shell.c` copied away from the tarball's own `sqlite3.h`. |
 | `cli_version_test.sh`       | Smoke-tests the built CLI: that it links, runs, and has a real dolt-SQL surface. Its `--version` check compares `DOLTLITE_VERSION` with itself, so pin drift is `//tools:version_pins_test`'s job. |
 | `libsqlite3-sys.patch`      | Absolutize `$(BINDIR)`-derived paths inside libsqlite3-sys's build.rs. |
 | `LICENSE.md`, `APACHE_LICENSE` | Upstream's notices at the pinned version; shipped in every release's `licenses/doltlite/`. |

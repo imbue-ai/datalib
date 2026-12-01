@@ -12,8 +12,8 @@
       "section": "0190a5e1-0000-7000-8000-00000000000c"
     }
   },
-  { "name": "another scheme", "link": "mailto:riker@enterprise.org", "doc": null },
-  { "name": "the old copied-id form", "link": "datalib://chat/abc-123?msg=def-456", "doc": null },
+  { "name": "another scheme", "link": "https://memory-alpha.example/wiki/Riker", "doc": null },
+  { "name": "a datalib:// link, which no build reads", "link": "datalib://chat/abc-123?msg=def-456", "doc": null },
   { "name": "a kind this build does not know", "link": "datalib:ship/enterprise", "doc": null },
   { "name": "no page", "link": "datalib:doc/", "doc": null },
   { "name": "a page with a slash", "link": "datalib:doc/a/b", "doc": null },
@@ -95,5 +95,54 @@
   { "name": "no node", "link": "datalib:node/", "doc": null },
   { "name": "a node with a slash", "link": "datalib:node/a/b", "doc": null },
   { "name": "a node that climbs out", "link": "datalib:node/..", "doc": null },
-  { "name": "a node named for its source", "link": "datalib:node/source:slack", "doc": null }
+  { "name": "a node named for its source", "link": "datalib:node/source:slack", "doc": null },
+  {
+    "name": "a page in a library",
+    "link": "datalib:doc/00000000-0000-8000-a000-000000000001?library=9b1d0000-0000-4000-8000-0000000000aa",
+    "doc": { "page": "00000000-0000-8000-a000-000000000001", "section": null },
+    "library": "9b1d0000-0000-4000-8000-0000000000aa"
+  },
+  {
+    "name": "a message on a page in a library, the library before the message",
+    "link": "datalib:doc/Ten-Forward-00000000-0000-8000-a000-000000000001?library=9b1d0000-0000-4000-8000-0000000000aa#0190a5e1-0000-7000-8000-00000000000c",
+    "title": "Ten Forward",
+    "doc": { "page": "00000000-0000-8000-a000-000000000001", "section": "0190a5e1-0000-7000-8000-00000000000c" },
+    "library": "9b1d0000-0000-4000-8000-0000000000aa"
+  },
+  {
+    "name": "a message on an untitled page in a library",
+    "link": "datalib:doc/00000000-0000-8000-a000-000000000001?library=9b1d0000-0000-4000-8000-0000000000aa#0190a5e1-0000-7000-8000-00000000000c",
+    "doc": { "page": "00000000-0000-8000-a000-000000000001", "section": "0190a5e1-0000-7000-8000-00000000000c" },
+    "library": "9b1d0000-0000-4000-8000-0000000000aa"
+  },
+  {
+    "name": "a node in a library",
+    "link": "datalib:node/00000000-0000-8000-a000-000000000003?library=9b1d0000-0000-4000-8000-0000000000aa",
+    "doc": null,
+    "node": "00000000-0000-8000-a000-000000000003",
+    "library": "9b1d0000-0000-4000-8000-0000000000aa"
+  },
+  { "name": "a library named, not by its id", "link": "datalib:node/00000000-0000-8000-a000-000000000003?library=Default", "doc": null },
+  { "name": "a library after the message", "link": "datalib:doc/00000000-0000-8000-a000-000000000001#0190a5e1-0000-7000-8000-00000000000c?library=9b1d0000-0000-4000-8000-0000000000aa", "doc": null },
+  { "name": "a library and more", "link": "datalib:node/00000000-0000-8000-a000-000000000003?library=9b1d0000-0000-4000-8000-0000000000aa&x=1", "doc": null },
+  { "name": "an empty query", "link": "datalib:node/00000000-0000-8000-a000-000000000003?", "doc": null },
+  { "name": "a source", "link": "datalib:group/slack", "doc": null, "group": "slack" },
+  { "name": "a group whose id has a dot", "link": "datalib:group/tng.email", "doc": null, "group": "tng.email" },
+  { "name": "a group that climbs", "link": "datalib:group/../x", "doc": null },
+  { "name": "no group", "link": "datalib:group/", "doc": null },
+  { "name": "a step", "link": "datalib:step/slack/render_markdown", "doc": null, "step": "slack/render_markdown" },
+  { "name": "a step with no function", "link": "datalib:step/slack", "doc": null },
+  { "name": "a step that climbs", "link": "datalib:step/slack/..", "doc": null },
+  { "name": "an applet", "link": "datalib:applet/datalib_contacts", "doc": null, "applet": "datalib_contacts" },
+  { "name": "an applet with a slash", "link": "datalib:applet/a/b", "doc": null },
+  { "name": "a source in a library", "link": "datalib:group/slack?library=9b1d0000-0000-4000-8000-0000000000aa", "doc": null, "group": "slack", "library": "9b1d0000-0000-4000-8000-0000000000aa" },
+  { "name": "a contact", "link": "datalib:contact/4b1d0000-0000-4000-8000-000000000005", "doc": null, "contact": "4b1d0000-0000-4000-8000-000000000005" },
+  { "name": "a contact whose id is not a uuid", "link": "datalib:contact/riker", "doc": null },
+  { "name": "a contact that climbs", "link": "datalib:contact/..", "doc": null },
+  { "name": "a contact in a library", "link": "datalib:contact/4b1d0000-0000-4000-8000-000000000005?library=9b1d0000-0000-4000-8000-0000000000aa", "doc": null, "contact": "4b1d0000-0000-4000-8000-000000000005", "library": "9b1d0000-0000-4000-8000-0000000000aa" },
+  { "name": "an email address", "link": "mailto:riker@enterprise.org", "doc": null, "handle": "email:riker@enterprise.org" },
+  { "name": "a phone number", "link": "tel:+15550101701", "doc": null, "handle": "tel:+15550101701" },
+  { "name": "a Slack member, whose link has a query of its own", "link": "slack://user?team=T1701D&id=U0RIKER", "doc": null, "handle": "slack:T1701D/U0RIKER" },
+  { "name": "a handle with no scheme of its own", "link": "datalib:handle/discord/170100000000000001", "doc": null, "handle": "discord:170100000000000001" },
+  { "name": "a handle of a kind this build does not know", "link": "datalib:handle/subspace/riker", "doc": null }
 ]

@@ -9,12 +9,16 @@ use super::parse::Item;
 
 /// The listings in page order: `garmin_items.kind`, the heading, and
 /// the grid's Kind for one of its rows.
-pub const KINDS: &[(&str, &str, &str)] = &[
-    ("personal_records", "Personal records", "Garmin Record"),
-    ("badges", "Badges", "Garmin Badge"),
-    ("gear", "Gear", "Garmin Gear"),
-    ("workouts", "Workouts", "Garmin Workout"),
-    ("goals", "Goals", "Garmin Goal"),
+pub const KINDS: &[(&str, &str, datalib_schema::kinds::Kind)] = &[
+    (
+        "personal_records",
+        "Personal records",
+        crate::kinds::GARMIN_RECORD,
+    ),
+    ("badges", "Badges", crate::kinds::GARMIN_BADGE),
+    ("gear", "Gear", crate::kinds::GARMIN_GEAR),
+    ("workouts", "Workouts", crate::kinds::GARMIN_WORKOUT),
+    ("goals", "Goals", crate::kinds::GARMIN_GOAL),
 ];
 
 enum RecordUnit {

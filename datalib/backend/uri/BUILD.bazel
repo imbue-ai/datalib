@@ -1,15 +1,25 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//tools:insta.bzl", "insta_update")
 
-# Datalib's names, `datalib:<kind>/<id>` (docs/dev/plans/datalib_uris.md):
-# written by whatever links to a thing, read by whatever opens one. Its
-# one dependency, uuid_text, has none, so anything can link it. Bazel-only.
+# Datalib's names, `datalib:<kind>/<id>` (README.md):
+# written by whatever links to a thing, read by whatever opens one, and
+# the Library tree's own areas, whose uuids `datalib_id` mints. Its
+# dependencies are small, so anything can link it. Bazel-only.
 rust_library(
     name = "datalib_uri",
-    srcs = ["src/lib.rs"],
+    srcs = [
+        "src/lib.rs",
+        "src/library.rs",
+    ],
     crate_name = "datalib_uri",
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
-    deps = ["//datalib/backend/uuid_text:datalib_uuid_text"],
+    deps = [
+        "//datalib/backend/handle:datalib_handle",
+        "//datalib/backend/id:datalib_id",
+        "//datalib/backend/uuid_text:datalib_uuid_text",
+        "@datalib_crates//:strum",
+    ],
 )
 
 rust_test(
@@ -18,9 +28,20 @@ rust_test(
     # The cases the UI's `uri.ts` is tested against too.
     compile_data = ["//datalib/ui:tests/uri-fixtures.json"],
     crate = ":datalib_uri",
+    # The UI's copy of the areas' names, which `library.rs` checks.
+    data = ["//datalib/ui:src/generated/libraryAreas.ts"],
     edition = "2021",
+    env = {"INSTA_WORKSPACE_ROOT": "."},
     deps = [
+        "@datalib_crates//:runfiles",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
     ],
+)
+
+# Regenerates datalib/ui/src/generated/libraryAreas.ts from `Area`.
+insta_update(
+    name = "library_areas.update",
+    test = ":uri_unittests",
+    test_args = ["library_areas_ts_matches_the_rust"],
 )

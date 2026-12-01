@@ -131,15 +131,44 @@ on each run, so its rows replace the store's whole
 unchanged. `unified_grid_and_search_index` keeps only its own rows, about a render store
 it could not read, and drops a source's when it reads that store again.
 
-The Manage screen counts every step's error and warning rows, read
-where each step keeps them, less the ones a person muted. Which step a
-row counts toward, and why a count opens exactly the rows it counted,
-is [`problem_mutes/README.md`](../problem_mutes/README.md). A reader
-keeps each file's rows until the file changes, so a refresh reopens
-only what moved. A step still reports whole-store counts of the rows
-it found itself as `problems{severity=…}` metrics, and those are what
-a step that writes no rows (a package's own program) is drawn from, in
-grey.
+Three readers read problems, and each reads what its answer needs:
+
+1. **A document's banner** (`datalib_step_problems::of_document`)
+   opens only the stores of the document's own source's steps. In each
+   it looks up by `problems_by_scope` the rows about the document, then
+   the download rows of the raw records its rows were rendered from,
+   whose keys come from the render store's `entity_items`, looked up by
+   `entity_items_by_item`. A step's own `problems.sqlite` has no index, and only it
+   can hold an entity row that names its item (a `problem` line may
+   carry one), so it is read in one statement over the file.
+2. **The Manage counts** (`datalib_step_problems::counts_of_steps_but_writing`)
+   count each store's error and warning rows with one `COUNT … GROUP BY`,
+   less the ones a person muted; no row is read. Which step a row
+   counts toward, and why a count opens exactly the rows it counted, is
+   [`problem_mutes/README.md`](../problem_mutes/README.md).
+3. **The problems grid** keeps every step's rows on the
+   `unified_grid_and_search_index` applet's connection, a source at a
+   time, and reads a source's stores again only when one of them has
+   moved (`DoltRepo::pinned_problems`).
+
+The counts and the grid keep what they read of each file until the file
+changes, so a refresh reopens only what moved. No reader opens a
+`.doltlite_db` whose step is running (`steps.state` in
+`system/supervisor.sqlite`): such a store changes at every seal, so each
+refresh would reopen it, and reopening a large store during a sync has
+taken seconds ([`doltlite.md`](/docs/dev/doltlite.md#not-yet-measured)).
+What stands in for it is what that process last read of it; a banner
+whose source's render is running shows the rows the grid last read, and
+none if the grid has not read them. A step reports whole-store counts of
+the rows it found itself as `problems{severity=…}` metrics — a download
+at each seal, a render at each checkpoint, every step at its end — and
+those are what a running step's count is, and what a step that writes
+no rows (a package's own program) is drawn from, in grey.
+
+A test of any of these reads seeds problems the request has no business
+with and checks the request's statements against a
+`datalib_sql_work::Budget`: the rows they walked and how often each ran
+(`unified_grid_and_search_index_tests/problems_work.rs`).
 
 ## Volatile fields: split them out, don't diff them
 
@@ -569,15 +598,17 @@ write the new one, and it clears a cursor table itself (`DELETE FROM
 sync_scope_state`) when the change alters what the cursor means. The
 test for a rung is always the same shape: build the store at
 `version - 1` by hand, open with the ladder, assert the rows —
-`app_store.rs`'s `a_store_from_before_the_utc_columns_is_migrated_on_open`
-is the template. A provider's `RawDb` takes its ladder as the third
+email's `ingest/listed.rs`
+`the_third_rung_carries_what_was_held_into_the_sidecar` is the
+template. A provider's `RawDb` takes its ladder as the third
 argument of `raw_db!` (email's `schema_raw::LADDER`); contacts, which
 opens by hand, passes it to `open_migrating`. The contacts app's store
 (`datalib_contacts::LADDER`) passes its own to `open_curated`: a rung
 there is how a change to the handle rules reaches the links a person
-made, and its test fails until one is added. The app stores' rungs
-(`core/src/app_store_migrate.rs`) are applied by `AppStore::open`
-itself rather than through `open_migrating`.
+made, and its test fails until one is added. The app stores
+`AppStore::open` opens (disk stats, remote media) have no ladder yet:
+it refuses one that records a schema version above 0, as it refuses one
+a newer build wrote.
 
 **The shared ladder.** A table every store holds rather than one an
 owner declares — `problems`, in every raw and render store — is
@@ -771,7 +802,7 @@ So:
   is walked whole, without an error, so the plan test below still
   applies. A named index has to exist wherever the statement runs: make
   it on every open, outside the store's shape hash when it changes no
-  row (`grid_index::AUTHORS_INDEX`, `data_nodes::BY_UUID_INDEX`,
+  row (`grid_index::AUTHORS_INDEX`, `data_nodes::BY_OWNER_INDEX`,
   `datalib_problems::BY_SCOPE_INDEX`).
 - **Don't reach for `ANALYZE`.** Its statistics are a guess drawn from
   whatever rows a store held when it ran, so two libraries can plan one
@@ -842,15 +873,17 @@ time").
 
 **A page links an attachment where the CAS holds it, and render never
 copies it.** The CAS's shape is a contract `datalib-http` reads
-(`datalib/backend/blob_store/README.md`): a page links an attachment at
-`/data/<group>/<function>/blob/<hash>` (`BlobBundle::href_for`), and the
-server answers that from the file. So `load_many` reads each blob's hash,
-size and type and leaves its bytes where they are; a blob remembers which
-step's CAS holds it (`Blob::held`, from where the file sits). Email
-alone reads the bytes (`load_many_with_bytes`), to render each message
-from its `.eml`. An attachment or inline image is a MIME part of that
-`.eml`, and the page links it inside the stored message, at
-`/data/<group>/<function>/blob/<eml hash>/part/<part hash>`
+(`datalib/backend/blob_store/README.md`): a page links a file by its
+key, `/data/<group>/<function>/ref/<edge table>/<ref>`, held or not, or,
+for a source not on keys yet, at `/data/<group>/<function>/blob/<hash>`
+(`BlobBundle::href_for`), and the server answers either from the file.
+So `load_many` reads each blob's hash, size and type and leaves its
+bytes where they are; a blob remembers which step's CAS holds it
+(`Blob::held`, from where the file sits). Email alone reads the bytes
+(`load_many_with_bytes`), to render each message from its `.eml`. An
+attachment or inline image is a MIME part of that `.eml`, and the page
+links it inside the stored message by the message's key,
+`/data/<group>/<function>/ref/email_blobs/<blob id>/part/<part hash>`
 (`BlobBundle::add_part`), where the part hash is the blake3 of the part's
 decoded bytes. A bundle holds only what a CAS holds, so render writes no
 file beside a page.

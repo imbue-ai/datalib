@@ -33,8 +33,8 @@ pub struct ProbeRequest {
     pub source_type: String,
     /// The provider's **download** params, exactly as they would be
     /// written under `[steps.params]`. Download-shaped even when the
-    /// wizard is filling in a render step: a render step's own params
-    /// hold no credentials, and the labels its filter can name are the
+    /// wizard is filling in a render step: the probe signs in as the
+    /// download does, and the labels a render's filter can name are the
     /// ones the account has.
     #[serde(default)]
     pub params: Value,
@@ -86,9 +86,9 @@ pub async fn start_probe(
         cmd.arg("--list").arg(list.as_str());
     }
     let params = serde_json::to_string(&req.params).unwrap_or_else(|_| "{}".to_string());
-    // In the environment, as the runner hands a step its params: the
-    // wizard's typed credentials are in here, and argv is readable by
-    // every user on the machine.
+    // In the environment, as the runner hands a step its params, so the
+    // probe reads them where the step does. They hold no credential:
+    // latchkey keeps those, and a backup's key is named by a variable.
     cmd.env(datalib_step_protocol::env::DATALIB_DAG_PARAMS, &params)
         .current_dir(s.root.as_path())
         .stdin(Stdio::null())

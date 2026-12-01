@@ -25,7 +25,7 @@ pub use chunked::{ChunkedDoc, FiledChunk};
 pub use holdings::{holdings, Holding};
 pub use owed::{owed, Owed};
 pub use read::{Held, HeldChunk, HeldDoc, KeptRows, MessageHit, Reader};
-pub use store::{Index, DDL as KEYWORD_DDL};
+pub use store::{Index, ReadAt, DDL as KEYWORD_DDL};
 
 /// What every table of the index starts with. The index shares the grid
 /// index's file as one of its parts, and the grid index's writer knows its
@@ -41,6 +41,27 @@ pub fn model_key() -> String {
     format!("{}@{}", model.file, model.sha256)
 }
 
+/// The rendering of a document the search index filed, and the drawing it
+/// was made with. The keyword index and the chunks each file a document
+/// under one, and draw it again when either part moves.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IndexKey {
+    /// The rendering: its `documents.text_hash_blake3`.
+    pub text_hash_blake3: String,
+    /// The drawing: the [`text::INDEX_TEXT_VERSION`] it was drawn with.
+    pub text_version: u32,
+}
+
+impl IndexKey {
+    /// `text_hash_blake3`, drawn by this build.
+    pub fn drawn_now(text_hash_blake3: impl Into<String>) -> Self {
+        IndexKey {
+            text_hash_blake3: text_hash_blake3.into(),
+            text_version: text::INDEX_TEXT_VERSION,
+        }
+    }
+}
+
 /// A rendered document, its sections in order. Laid end to end, the
 /// sections' texts are the document; every offset the index stores is a
 /// byte offset into that.
@@ -48,8 +69,8 @@ pub fn model_key() -> String {
 pub struct IndexDoc {
     pub source_id: String,
     pub markdown_uuid: String,
-    /// What the render store records for this rendering of the document.
-    pub content_hash: String,
+    /// The rendering the render store records, and this build's drawing.
+    pub key: IndexKey,
     pub title: String,
     /// What every chunk of it says first, as its title frames it: a
     /// page's facts line ([`text::head`]). The first chunk has it in its

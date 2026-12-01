@@ -4,7 +4,6 @@ use datalib_etl::doltlite_raw::{Migration, WirePayload, WirePayloadRow};
 use datalib_etl::read_marks::ReadMarkRow;
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_sql::{sql, sql_id, Sql};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 /// Entity tables — each gets a paired `<table>_bookkeeping` sidecar.
@@ -29,13 +28,10 @@ pub fn ns_id(recipe: &str) -> String {
         .to_string()
 }
 
-pub fn sha8(s: &str) -> String {
-    let digest = Sha256::digest(s.as_bytes());
-    let mut out = String::with_capacity(8);
-    for b in digest.iter().take(4) {
-        out.push_str(&format!("{b:02x}"));
-    }
-    out
+/// The first 8 hex characters of the blake3 of `s`: what tells apart two
+/// messages a recipe's other parts leave alike.
+pub fn hash8(s: &str) -> String {
+    blake3::hash(s.as_bytes()).to_hex()[..8].to_string()
 }
 
 /// `sms_messages` — one row per text (`<sms>`) or multimedia (`<mms>`)
@@ -84,11 +80,42 @@ pub struct SmsAttachmentRow {
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "a message's read flag moves to read_marks",
-    apply: |conn| Box::pin(move_read_flags_to_read_marks(conn)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "a message's read flag moves to read_marks",
+        apply: |conn| Box::pin(move_read_flags_to_read_marks(conn)),
+    },
+    Migration {
+        version: 2,
+        name: "every backup is read again: a message's id hashes its text with blake3",
+        apply: |conn| Box::pin(read_every_backup_again(conn)),
+    },
+];
+
+/// The store holds what the backups hold and nothing more, so the next
+/// sync reading every file writes each message under its new id and
+/// deletes it under the old one. Deleting the file stamps is what makes
+/// it read every file.
+async fn read_every_backup_again(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    let has_stamps: bool = sql!(
+        "sms_backup_restore.rung_blake3_ids.has_ingested_files",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingested_files')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if has_stamps {
+        sql!(
+            "sms_backup_restore.rung_blake3_ids.forget_file_stamps",
+            "DELETE FROM ingested_files WHERE scope LIKE 'sms_backup_restore/%'"
+        )
+        .query()
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
 
 /// The table is created here rather than by the DDL, which would clear
 /// the file cursors and leave it empty until every backup changed.
@@ -167,10 +194,8 @@ mod tests {
     }
 
     #[test]
-    fn sha8_is_8_hex() {
-        let h = sha8("Hello personal Thad, this is imbue Thad.");
-        assert_eq!(h.len(), 8);
-        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+    fn hash8_is_the_first_8_hex_of_blake3() {
+        assert_eq!(hash8(""), "af1349b9");
     }
 
     #[test]

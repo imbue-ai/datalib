@@ -50,7 +50,8 @@ impl DataProcessor for ClaudeCodeIngest {
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let entity_db = ingest::db_path_for(&self.raw_path);
         let db = ingest::RawDb::open(&entity_db).await?;
-        ctx.run_store(db.pool().clone(), None, |_| async {
+        let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
+        ctx.run_store(pool, Some(cas_pool), |_| async {
             let s = ingest::fetch(ingest::FetchOptions {
                 cache: FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?,
                 db,

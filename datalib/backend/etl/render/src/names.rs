@@ -60,8 +60,7 @@ pub(crate) fn cleaned(md: &RenderedMarkdown) -> Cow<'_, RenderedMarkdown> {
         render_version: md.render_version,
         rows,
         sections: md.sections.clone(),
-        searchable: md.searchable,
-        content_hash: md.content_hash.clone(),
+        text_hash_blake3: md.text_hash_blake3.clone(),
         front: md.front.clone(),
         edges,
         contacts,
@@ -248,8 +247,7 @@ mod tests {
             rows: vec![row],
             sections: Vec::new(),
             front: Default::default(),
-            searchable: true,
-            content_hash: None,
+            text_hash_blake3: None,
             edges: Vec::new(),
             contacts: Vec::new(),
             data_nodes: Vec::new(),
@@ -263,11 +261,10 @@ mod tests {
         GridRow::builder()
             .uuid("row-1")
             .provider(Provider::Test)
-            .kind("Event")
+            .kind(datalib_schema::kinds::Kind::new("Event"))
             .source_label("Test")
             .conversation_uuid("md-1")
             .markdown_uuid(Some("md-1".to_string()))
-            .entire_chat("/chat/md-1")
             .body("Orders \u{202E}exe.live stays as written in a body")
             .is_document(true)
             .item_count(Some(1))
@@ -284,8 +281,18 @@ mod tests {
             .build()
             .unwrap());
         d.data_nodes = vec![
-            DataNodeRow::new("md-1", "row-1", "src", "Chat"),
-            DataNodeRow::new("md-1", "channel", "src", "Channel"),
+            DataNodeRow::new(
+                "md-1",
+                "row-1",
+                "src",
+                datalib_schema::kinds::Kind::new("Chat"),
+            ),
+            DataNodeRow::new(
+                "md-1",
+                "channel",
+                "src",
+                datalib_schema::kinds::Kind::new("Channel"),
+            ),
         ];
         let cleaned_doc = cleaned(&d);
         let keys: Vec<&str> = cleaned_doc
@@ -295,8 +302,13 @@ mod tests {
             .collect();
         assert_eq!(keys, ["2026-03-01T14:00:00.000000Z", ""]);
 
-        d.data_nodes =
-            vec![DataNodeRow::new("md-1", "row-1", "src", "Chat").sort_key(Some("0007".into()))];
+        d.data_nodes = vec![DataNodeRow::new(
+            "md-1",
+            "row-1",
+            "src",
+            datalib_schema::kinds::Kind::new("Chat"),
+        )
+        .sort_key(Some("0007".into()))];
         assert!(matches!(super::cleaned(&d), Cow::Borrowed(_)));
     }
 
@@ -394,8 +406,8 @@ mod tests {
         assert_eq!(got.contacts[0].names, ["Q", "q@continuum.test"]);
     }
 
-    /// A storage report and a diff group's documents are written straight
-    /// to the store, never through `emit_doc`, and kept their controls.
+    /// A diff group's documents are written straight to the store, never
+    /// through `emit_doc`, and kept their controls.
     #[test]
     fn a_document_written_straight_to_the_store_is_cleaned_too() {
         let r = row().author(format!("Pic{RLO}ard")).build().unwrap();
@@ -408,7 +420,7 @@ mod tests {
     #[test]
     fn a_row_s_email_phone_kind_and_source_label_lose_their_controls() {
         let r = row()
-            .kind(format!("Ev{RLO}ent"))
+            .stored_kind(format!("Ev{RLO}ent"))
             .source_label(format!("Te{RLO}st"))
             .email(Some(format!("worf{RLO}@enterprise.org")))
             .phone(Some(format!("+1 202 555 {RLO}0101")))
@@ -541,9 +553,8 @@ mod tests {
             "sort_key",
             "read_uuid",
             "place_uuid",
-            "entire_chat",
             "preview",
-            "content_hash",
+            "body_hash_blake3",
             "source_id",
             "source_url",
             "git_sha",

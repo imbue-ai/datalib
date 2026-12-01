@@ -110,12 +110,33 @@ pub fn retryability(resp: &HttpResponse) -> Retryability {
 /// An https link on `googleusercontent.com`, where Google serves bytes
 /// to whoever holds the link: it goes out plain, with no credential.
 pub fn is_googleusercontent(link: &str) -> bool {
+    https_on(link, |host| {
+        host == "googleusercontent.com" || host.ends_with(".googleusercontent.com")
+    })
+}
+
+/// An image link in a Doc's or a deck's native JSON, on a host the Docs
+/// and Slides APIs put images on: `docs.google.com` or
+/// `googleusercontent.com`. It goes out plain, with no credential.
+pub fn is_google_image_link(link: &str) -> bool {
+    is_googleusercontent(link) || https_on(link, |host| host == "docs.google.com")
+}
+
+/// `link` is https on a host `allowed` takes, with no user, password or
+/// port, and is written exactly as it parses. The caller hands curl the
+/// text, and curl parses it by rules of its own, so text that parses to
+/// something else (a `\`, a tab, an upper-case host) could reach a host
+/// this check never saw.
+fn https_on(link: &str, allowed: impl Fn(&str) -> bool) -> bool {
     let Ok(url) = url::Url::parse(link) else {
         return false;
     };
-    let host = url.host_str().unwrap_or("");
-    url.scheme() == "https"
-        && (host == "googleusercontent.com" || host.ends_with(".googleusercontent.com"))
+    url.as_str() == link
+        && url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.host_str().is_some_and(allowed)
 }
 
 #[cfg(test)]
@@ -204,6 +225,49 @@ mod tests {
             "/export/a",
         ] {
             assert!(!is_googleusercontent(no), "{no}");
+        }
+    }
+
+    /// The check parsed the link and curl was handed the text it was
+    /// read from, which curl parses by rules of its own: a `\` is a `/`
+    /// to the check and may be part of the user name to curl, which then
+    /// asks the host after the `@`. A link is taken only as it parses.
+    #[test]
+    fn a_link_curl_could_read_another_way_is_refused() {
+        for no in [
+            "https://lh3.googleusercontent.com\\@evil.example/a",
+            "https://lh3.googleusercontent.com\\.evil.example/a",
+            "https://lh3.google\tusercontent.com/a",
+            "https://LH3.googleusercontent.com/a",
+            "https://lh3.googleusercontent.com:443/a",
+            "https://lh3.googleusercontent.com:8443/a",
+            "https://picard@lh3.googleusercontent.com/a",
+            "https://lh3.googleusercontent.com/a/../b",
+            " https://lh3.googleusercontent.com/a",
+        ] {
+            assert!(!is_googleusercontent(no), "{no:?}");
+        }
+    }
+
+    /// The Docs and Slides APIs put a file's images on `docs.google.com`
+    /// as well as on `googleusercontent.com`; nothing else is fetched.
+    #[test]
+    fn an_image_link_is_fetched_only_from_googles_content_hosts() {
+        for yes in [
+            "https://docs.google.com/docs-images-rt/enterprise-d",
+            "https://lh7-rt.googleusercontent.com/docsz/AD_4nX?key=k",
+        ] {
+            assert!(is_google_image_link(yes), "{yes}");
+        }
+        for no in [
+            "https://evil.example/docs-images-rt/a",
+            "https://docs.google.com.evil.example/a",
+            "https://www.googleapis.com/a",
+            "http://docs.google.com/docs-images-rt/a",
+            "https://docs.google.com\\@evil.example/a",
+            "https://192.168.1.1/a.png",
+        ] {
+            assert!(!is_google_image_link(no), "{no:?}");
         }
     }
 }

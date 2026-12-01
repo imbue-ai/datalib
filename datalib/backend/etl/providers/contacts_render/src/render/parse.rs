@@ -88,6 +88,8 @@ pub struct ParsedContacts {
     /// Each card photo the blob store holds, by hash. A card's photo
     /// missing here is one the store lacks.
     pub held_photos: HashMap<String, Photo>,
+    /// Every address book the store lists, by id, with its label.
+    pub addressbooks: Vec<(String, String)>,
 }
 
 /// The raw tables a card's `inputs` name rows of.
@@ -116,6 +118,7 @@ pub fn parse(db_path: &Path, range: RawRange<'_>) -> Result<Option<ParsedContact
             };
             let loaded = async {
                 let rows = db.load_all_for_render_and_index_md().await?;
+                let addressbooks = db.load_addressbooks().await?;
                 let people = db.load_google_people().await?;
                 let groups = db.load_google_groups().await?;
                 let login = db.google_login().await?;
@@ -126,6 +129,7 @@ pub fn parse(db_path: &Path, range: RawRange<'_>) -> Result<Option<ParsedContact
                     .contacts
                     .extend(google::parse(&people, &groups, login.as_deref()));
                 parsed.login = login;
+                parsed.addressbooks = addressbooks;
                 parsed.changed = changed;
                 parsed.head = Some(pin.commit().to_string());
                 if let Some(cas) = db.cas() {

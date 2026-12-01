@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `pdf` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name [`PdfConfig`] without
+//! (serde + anyhow), so `datalib-step` can name [`PdfConfig`] without
 //! linking the provider.
 
 use datalib_source_common::{byte_size, LocalPath, SourceCommon};
@@ -24,8 +24,8 @@ pub const EXAMPLES: &[datalib_source_common::ConfigExample] = &[
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PdfConfig {
-    /// Shared per-source envelope (paths + cross-source tunables),
-    /// resolved by the orchestrator's `normalize()`.
+    /// Settings every download takes: the attachment size limit, when
+    /// to give up, the JSONL tape, and whether to download at all.
     #[serde(default)]
     pub common: SourceCommon,
 

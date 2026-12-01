@@ -28,10 +28,11 @@ use crate::ids;
 use crate::store::{id_of, str_of, Store};
 
 /// v2: one document per child, where v1 had one per child per month.
-pub const RENDER_VERSION: u32 = 2;
+/// v3: an entry of a category this build does not know is an `Entry`, not
+///     `Entry (<code>)`.
+pub const RENDER_VERSION: u32 = 3;
 
 const SOURCE_LABEL: &str = "Baby Connect";
-const KIND_KID: &str = "Child";
 
 /// When an entry was logged for: its day (`Pdt`) and its clock time
 /// (`Utm`, `HHMM`), a reading with no zone.
@@ -73,10 +74,7 @@ fn entry_time(entry: &Value, zone: Option<&NamedZone>) -> Option<(String, String
         None => {
             let ms = wall.and_utc().timestamp_millis();
             let t = IsoOffsetTimestamp::from_unix_millis(ms)?;
-            Some((
-                datalib_time::with_unknown_offset(t.to_rfc3339_secs()),
-                timestamp_html(Some(ms), None),
-            ))
+            Some((t.to_rfc9557_secs(), timestamp_html(Some(ms), None)))
         }
     }
 }
@@ -131,7 +129,7 @@ pub fn build(
     entries.sort_by_key(|(id, e)| (wall_clock(e), id.to_string()));
 
     // The child is both the place and what is read together, as a chat is.
-    let kid_node = DataNodeRow::new(&id.uuid, id.uuid.clone(), source_id, KIND_KID)
+    let kid_node = DataNodeRow::new(&id.uuid, id.uuid.clone(), source_id, crate::kinds::CHILD)
         .named(Some(kid_name.clone()))
         .upstream(ids::KIND_KID, kid, None)
         .place()
@@ -187,7 +185,7 @@ pub fn build(
     let doc_row = GridRow::builder()
         .uuid(id.uuid.clone())
         .provider(Provider::BabyConnect)
-        .kind(KIND_KID)
+        .kind(crate::kinds::CHILD)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(items))
@@ -196,7 +194,6 @@ pub fn build(
         .channel(Some(kid_name.clone()))
         .conversation_name(Some(title.clone()))
         .conversation_uuid(id.uuid.clone())
-        .entire_chat(format!("/chat/{}", id.uuid))
         .body(title.clone())
         .upstream_id(Some(id.natural_key.clone()))
         .upstream_entity_kind(Some(id.entity_kind.to_string()))
@@ -205,8 +202,7 @@ pub fn build(
         .build_or_record(source_id, &id.natural_key, RENDER_VERSION, &mut problems);
     rows.splice(0..0, doc_row);
     RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
@@ -335,7 +331,7 @@ impl Out<'_> {
         let built = GridRow::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::BabyConnect)
-            .kind(category)
+            .kind(crate::kinds::of_category(cat))
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
             .created_at(at)
@@ -345,7 +341,6 @@ impl Out<'_> {
             .conversation_name(Some(self.title.to_string()))
             .conversation_uuid(self.doc.uuid.clone())
             .message_index(Some(index))
-            .entire_chat(format!("/chat/{}", self.doc.uuid))
             .body(body)
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))

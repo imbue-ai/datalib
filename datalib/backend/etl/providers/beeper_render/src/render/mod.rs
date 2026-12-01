@@ -12,7 +12,5 @@ pub mod ids;
 #[allow(clippy::module_inception)]
 pub mod render;
 
-// Public re-exports for the sync orchestrator
-
 pub use parse::ParsedBeeper;
 pub use render::{render_all, RenderSummary, RENDER_VERSION};

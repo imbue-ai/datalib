@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
+  parseApplet,
+  parseContact,
   parseDoc,
+  parseHandle,
+  parseGroup,
   parseNode,
+  parseStep,
+  writeApplet,
+  writeContact,
+  writeGroup,
+  writeHandle,
+  writeStep,
   parsePhoto,
+  splitLibrary,
   titleSlug,
+  withLibrary,
   writeDoc,
   writeNode,
   writePhoto,
@@ -21,39 +33,94 @@ type Fixture = {
   title?: string;
   photo?: string;
   node?: string;
+  group?: string;
+  step?: string;
+  applet?: string;
+  contact?: string;
+  handle?: string;
+  library?: string;
 };
 
 describe("datalib names", () => {
   for (const f of fixtures as Fixture[]) {
+    const split = splitLibrary(f.link);
+    const name = split?.name ?? "";
     it(`reads ${f.name}`, () => {
-      expect(parseDoc(f.link)).toEqual(f.doc);
+      expect(parseDoc(name)).toEqual(f.doc);
     });
     it(`reads ${f.name} as a photo or not`, () => {
-      expect(parsePhoto(f.link)).toEqual(f.photo ?? null);
+      expect(parsePhoto(name)).toEqual(f.photo ?? null);
     });
     it(`reads ${f.name} as a node or not`, () => {
-      expect(parseNode(f.link)).toEqual(f.node ?? null);
+      expect(parseNode(name)).toEqual(f.node ?? null);
     });
+    const inLibrary = (written: string) => (f.library ? withLibrary(written, f.library) : written);
+    it(`reads ${f.name} as a group, a step or an applet, or none`, () => {
+      expect(parseGroup(name)).toEqual(f.group ?? null);
+      expect(parseStep(name)).toEqual(f.step ?? null);
+      expect(parseApplet(name)).toEqual(f.applet ?? null);
+    });
+    it(`reads ${f.name} as a contact, a handle, or neither`, () => {
+      expect(parseContact(name)).toEqual(f.contact ?? null);
+      expect(parseHandle(name)).toEqual(f.handle ?? null);
+    });
+    for (const [id, write] of [
+      [f.group, writeGroup],
+      [f.step, writeStep],
+      [f.applet, writeApplet],
+      [f.contact, writeContact],
+      [f.handle, writeHandle],
+    ] as const) {
+      if (id) {
+        it(`writes ${f.name}`, () => {
+          expect(inLibrary(write(id) ?? "")).toBe(f.link);
+        });
+      }
+    }
+    if (f.doc || f.photo || f.node || f.group || f.step || f.applet || f.contact || f.handle) {
+      it(`reads ${f.name}'s library`, () => {
+        expect(split?.library ?? null).toEqual(f.library ?? null);
+      });
+    }
     if (f.doc) {
       const doc = f.doc;
       it(`writes ${f.name}`, () => {
-        expect(writeDoc(doc, f.title)).toBe(f.link);
+        expect(inLibrary(writeDoc(doc, f.title))).toBe(f.link);
       });
     }
     if (f.photo) {
       const photo = f.photo;
       it(`writes ${f.name}`, () => {
-        expect(writePhoto(photo)).toBe(f.link);
+        expect(inLibrary(writePhoto(photo))).toBe(f.link);
       });
     }
     if (f.node) {
       const node = f.node;
       it(`writes ${f.name}`, () => {
-        expect(writeNode(node)).toBe(f.link);
+        expect(inLibrary(writeNode(node))).toBe(f.link);
       });
     }
   }
+
+  /// A reader that has not split the library off refuses the link
+  /// rather than reading the library's uuid as the page's.
+  it("a name reader refuses a link that carries a library", () => {
+    const link = withLibrary(writeDoc({ page: PAGE, section: null }), LIB);
+    expect(parseDoc(link)).toBeNull();
+    expect(parseNode(withLibrary(writeNode(PAGE), LIB))).toBeNull();
+  });
+
+  /// A Slack member's link has a query of its own, which is not a
+  /// library, and a link another app opens carries none.
+  it("a handle's link carries no library", () => {
+    const slack = "slack://user?team=T1701D&id=U0RIKER";
+    expect(withLibrary(slack, LIB)).toBe(slack);
+    expect(splitLibrary(slack)).toEqual({ name: slack, library: null });
+  });
 });
+
+const PAGE = "00000000-0000-8000-a000-000000000001";
+const LIB = "9b1d0000-0000-4000-8000-0000000000aa";
 
 describe("titleSlug", () => {
   /// A long title stops at a whole word, and one long word is cut.

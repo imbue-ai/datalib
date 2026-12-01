@@ -1,5 +1,6 @@
-# The license notices of the third-party binaries a release ships, in
-# one directory: `scripts/third_party_notices.sh` copies it into the
+# The license notices of the third-party binaries a release ships, and
+# the Gemma notice for the embedding model they fetch, in one
+# directory: `scripts/third_party_notices.sh` copies it into the
 # tarball's and the .app's `licenses/`, beside what cargo-about and the
 # UI build generate for the Rust crates and the npm bundle.
 
@@ -21,6 +22,7 @@ genrule(
         "//third-party/latchkey-curl-shims:licenses",
         "//third-party/doltlite:licenses",
         "//third-party/emoji-data:LICENSE",
+        "//third-party/embedding_models:NOTICE",
         "//third-party/latchkey-garmin:LICENSE",
         "@llama_cpp//:LICENSE",
         # llamafile's matrix kernels, Mozilla's copyright, carry their
@@ -35,6 +37,7 @@ genrule(
         "bundled_licenses/doltlite/APACHE_LICENSE",
         "bundled_licenses/doltlite/LICENSE.md",
         "bundled_licenses/emoji-data/LICENSE",
+        "bundled_licenses/gemma/NOTICE",
         "bundled_licenses/latchkey-garmin/LICENSE",
         "bundled_licenses/llama.cpp/LICENSE",
         "bundled_licenses/llama.cpp/LICENSE-llamafile-sgemm",
@@ -42,11 +45,12 @@ genrule(
     ],
     cmd = """
         out=$(RULEDIR)/bundled_licenses
-        mkdir -p $$out/curl-impersonate $$out/doltlite $$out/emoji-data $$out/latchkey-garmin $$out/llama.cpp $$out/node
+        mkdir -p $$out/curl-impersonate $$out/doltlite $$out/emoji-data $$out/gemma $$out/latchkey-garmin $$out/llama.cpp $$out/node
         cp $(location @llama_cpp//:LICENSE) $$out/llama.cpp/LICENSE
         awk 'NR==1,/^$$/' $(location @llama_cpp//:ggml/src/ggml-cpu/llamafile/sgemm.cpp) > $$out/llama.cpp/LICENSE-llamafile-sgemm
         grep -q Copyright $$out/llama.cpp/LICENSE-llamafile-sgemm
         cp $(location //third-party/emoji-data:LICENSE) $$out/emoji-data/LICENSE
+        cp $(location //third-party/embedding_models:NOTICE) $$out/gemma/NOTICE
         cp $(location //third-party/latchkey-garmin:LICENSE) $$out/latchkey-garmin/LICENSE
         for f in $(locations //third-party/latchkey-curl-shims:licenses); do
             cp $$f $$out/curl-impersonate/$$(basename $$f)

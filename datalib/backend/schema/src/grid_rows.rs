@@ -81,38 +81,35 @@ pub struct GridRow {
     /// Null means the source has no timestamp — some entities aren't
     /// event-shaped, and we never fabricate one.
     ///
-    /// `created_at_utc` and `created_offset` are derived from this at index
-    /// time and live in the DB but not on this struct. The Created column
-    /// sorts on `created_at_utc`, where one zone and a fixed width make
-    /// lexical order match chronological order; `created_offset` recovers
-    /// the local wall-clock for display. This column itself stays as the
-    /// source wrote it — it is the record's stamp — which is why it is
-    /// not `created_at_utc` + `tz_offset` like the stamps we mint
-    /// (AGENTS.md, "Timestamp convention").
+    /// `created_at_utc` is derived from this at index time and lives in the
+    /// DB but not on this struct. The Created column sorts on it, where one
+    /// zone and a fixed width make lexical order match chronological order.
+    /// This column itself stays as the source wrote it, offset and all — it
+    /// is the record's stamp, and the wall clock it was written on is read
+    /// from it (a `Z` names none) — which is why it is not
+    /// `created_at_utc` + `tz_offset` like the stamps we mint (AGENTS.md,
+    /// "Timestamp convention").
     #[col(sql = "VARCHAR(40)", search, sort_by = "created_at_utc")]
     #[derived(name = "created_at_utc", sql = "VARCHAR(40)")]
-    #[derived(name = "created_offset", sql = "VARCHAR(8)")]
     pub created_at: Option<String>,
     /// When the thing this row describes last changed, as the source wrote
     /// it. For a document row the latest moment in it — the last message
     /// of a thread, a PR's `updated_at`, a page's `last_edited_time`. For
     /// an inner row, the edit stamp where the source keeps one, else null:
     /// null means "not known to have changed since `created_at`", never a
-    /// copy of it. Same form and the same derived twins as `created_at`.
+    /// copy of it. Same form and the same derived twin as `created_at`.
     #[col(sql = "VARCHAR(40)", search, sort_by = "modified_at_utc")]
     #[derived(name = "modified_at_utc", sql = "VARCHAR(40)")]
-    #[derived(name = "modified_offset", sql = "VARCHAR(8)")]
     pub modified_at: Option<String>,
     /// When the record was last active, as the source wrote it: what the
     /// grid's newest-first order sorts on and what `before:`/`after:`
     /// filter on. `modified_at`, else `created_at`, unless the provider
     /// knows better — a calendar event is active when it happens, so its
     /// `touched_at` is its start, ahead of now for a meeting to come. Same
-    /// form and derived twins as `created_at`; a null row is excluded by
+    /// form and derived twin as `created_at`; a null row is excluded by
     /// `before:`/`after:`.
     #[col(sql = "VARCHAR(40)", search, sort_by = "touched_at_utc")]
     #[derived(name = "touched_at_utc", sql = "VARCHAR(40)")]
-    #[derived(name = "touched_offset", sql = "VARCHAR(8)")]
     pub touched_at: Option<String>,
     /// True on the one row per rendered markdown document that *is* that
     /// document — the thread, the conversation, the PR, the page, the PDF
@@ -212,9 +209,6 @@ pub struct GridRow {
     /// renders messages. Null for thread-level rows.
     #[col(sql = "INT")]
     pub message_index: Option<i64>,
-    /// Preview-pane path for the whole thread: `/chat/{conversation_uuid}`.
-    #[col(sql = "VARCHAR(255)")]
-    pub entire_chat: String,
     /// The start of the row's body as plain text on one line: what the grid's
     /// Contents column shows when there is no search term. Cut from the
     /// body the producer hands the builder (`GridRowBuilder::body`); the
@@ -225,11 +219,10 @@ pub struct GridRow {
     /// blake3 of the whole body, hex. A change past the preview still
     /// changes the row, so a diff and doltlite's own dedup both see it.
     #[col(sql = "VARCHAR(64)")]
-    pub content_hash: String,
+    pub body_hash_blake3: String,
     /// The id of the configured source the row is filed under: its
     /// group's directory under the data root, never the name a person gave
-    /// it. A storage row is filed under `datalib` whatever source it
-    /// measures ([`filed_under`]). Set when the row is written
+    /// it. Set when the row is written
     /// (`grid_index::apply_one`), not by a renderer; the `source:` filter
     /// compares it.
     #[col(sql = "VARCHAR(96)", search = "source", alias = "source_id")]
@@ -245,11 +238,11 @@ pub struct GridRow {
     /// The key `uuid` was minted from: the upstream's own id for the
     /// record, verbatim, where it has one (a Slack `ts`, a Message-ID, a
     /// CTS URN); the key datalib chose where it composes the row (a period
-    /// render unit's period, a storage report's path). `uuid` is a one-way
+    /// render unit's period). `uuid` is a one-way
     /// hash, so this is what lets a row be taken back to the provider.
     ///
     /// With `upstream_entity_kind`, `upstream_account`, `created_at_utc`
-    /// and the document's `markdowns.source_id` this is the whole
+    /// and the document's `documents.source_id` this is the whole
     /// `entity_id` recipe minus the provider, so
     /// `entity_id(provider, source_id, upstream_account, upstream_entity_kind, upstream_id, stamp) == uuid`
     /// holds by construction, with `stamp` the row's `created_at_utc` or
@@ -291,7 +284,7 @@ pub struct GridRow {
     /// or the block a discussion hangs off. Null for page-level rows.
     #[col(sql = "VARCHAR(96)")]
     pub notion_block_uuid: Option<String>,
-    /// FK into `markdowns`: every rendered document gets a row there, and
+    /// FK into `documents`: every rendered document gets a row there, and
     /// every grid row inside that document points at it. Many-to-one,
     /// because a provider may shard one conversation across documents
     /// (beeper renders one per period). The addressing primitive behind `/api/chat/{uuid}`, and

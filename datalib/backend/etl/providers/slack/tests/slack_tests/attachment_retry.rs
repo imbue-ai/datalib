@@ -2,13 +2,15 @@
 //! moment its message is stored, and every run fetches the edges without
 //! bytes from the stored message, which the second run never lists again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl_slack::ingest::{db_path_for, FetchOptions, RawDb, MESSAGES_PER_PAGE};
 use datalib_etl_slack::recorded::{record_call, History};
 use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
+use datalib_etl_web::owed_files::SizeLimit;
 use datalib_etl_web::synthesize::write_fixture;
 use serde_json::{json, Value};
 
@@ -147,9 +149,13 @@ fn landed() -> Attachment {
 }
 
 async fn run(playback: &Path, out: &Path, limit: Option<u64>) -> usize {
+    run_limited(playback, out, SizeLimit::bytes(limit)).await
+}
+
+async fn run_limited(playback: &Path, out: &Path, size_limit: SizeLimit) -> usize {
     let summary = fetch_into(playback, out, |o| FetchOptions {
         media: true,
-        blob_size_limit_bytes: limit,
+        size_limit,
         ..o
     })
     .await
@@ -196,6 +202,31 @@ async fn a_raised_size_limit_fetches_a_skipped_file_without_a_rewalk() {
     let second = second_world();
     assert_eq!(
         run(&second.playback, &t.out, None).await,
+        0,
+        "the message is not listed again"
+    );
+    assert_eq!(attachment(&t.out).await, landed());
+}
+
+/// A file skipped for being over the size limit is fetched once a person
+/// asks for it, while the limit stays as it was and nothing is walked
+/// again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_a_person_asked_for_is_fetched_over_the_limit() {
+    let t = first_world(200);
+    run(&t.playback, &t.out, Some(4)).await;
+    assert_eq!(
+        attachment(&t.out).await.problem,
+        Some(("warning".to_string(), "over_size_limit".to_string()))
+    );
+
+    let second = second_world();
+    let asked = SizeLimit {
+        bytes: Some(4),
+        asked_for: Arc::new(HashSet::from([FILE_ID.to_string()])),
+    };
+    assert_eq!(
+        run_limited(&second.playback, &t.out, asked).await,
         0,
         "the message is not listed again"
     );

@@ -239,7 +239,7 @@ async fn scan_tree(opts: FetchOptions, found: RunProblems) -> Result<FetchSummar
     // the directory rows and, for any dir whose `.file_inventory.toml` cascade
     // opts in, drop a UUID breadcrumb and UPDATE its `identity_uuid` —
     // all in the same pre-commit working tree, so it lands in the one
-    // scan commit the orchestrator makes.
+    // commit `run_store` makes when the scan ends.
     if !opts.no_stamp {
         summary.stamped_directories =
             stamp_directories(&db, &opts.root, &mut walker_errors).await?;

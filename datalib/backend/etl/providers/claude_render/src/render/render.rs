@@ -34,8 +34,10 @@ use super::parse::{
     shred, AttachmentRow, ContentBlockRow, MessageRow, ParsedExport, ProjectRow,
     ShreddedConversation, ATTACHMENTS_PROJECTION_SQL,
 };
+use datalib_etl_chat_common::kinds as chat_kinds;
 use datalib_id::Identity;
 use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::providers::Provider;
 
 /// Bump when the item-shape / column mapping changes meaningfully.
@@ -70,17 +72,21 @@ use datalib_schema::providers::Provider;
 /// v15: a conversation in a project sits in the project.
 /// v16: text written before a message's last tool call or thought is an
 ///     item of its own, where it was written, not joined to the answer.
-pub const RENDER_VERSION: u32 = 16;
+/// v17: a conversation carries no copy of its project: a stored one's
+///     page owns its node, and one with no page is emitted once.
+pub const RENDER_VERSION: u32 = 17;
+
+pub const SOURCE_LABEL: &str = "Claude";
 
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Claude,
-        source_label: "Claude".to_string(),
-        chat_kind: "Chat".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
+        chat_kind: datalib_etl_chat_common::kinds::CHAT,
         // Per-item kind is always set via `kind_label`; nominal fallback.
-        message_kind: "LLM Response".to_string(),
-        reaction_kind: "Claude Reaction".to_string(),
+        message_kind: datalib_etl_chat_common::kinds::LLM_RESPONSE,
+        reaction_kind: crate::kinds::CLAUDE_REACTION,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -98,11 +104,11 @@ fn project_profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Claude,
-        source_label: "Claude".to_string(),
-        chat_kind: "Project".to_string(),
-        message_kind: "Project Knowledge".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
+        chat_kind: crate::kinds::PROJECT,
+        message_kind: crate::kinds::PROJECT_KNOWLEDGE,
         // Projects have no reactions; chat-common needs the field set.
-        reaction_kind: "Claude Reaction".to_string(),
+        reaction_kind: crate::kinds::CLAUDE_REACTION,
         // A project page is not a conversation, and its id was minted
         // as `KIND_PROJECT`. Leaving the chat-common default here
         // stamped a `"conversation"` backpointer that regenerated a
@@ -133,6 +139,7 @@ impl Default for RenderOptions {
 pub fn render_all(
     parsed: &ParsedExport,
     source_id: &str,
+    blob_step: &str,
     options: RenderOptions,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
@@ -171,6 +178,7 @@ pub fn render_all(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        blob_step,
         chats.iter().map(|c| c.render_units.len()).sum(),
         progress,
         &mut *on_doc_complete,
@@ -204,6 +212,7 @@ pub fn render_all(
             &project_profile(),
             &project_chats,
             source_id,
+            blob_step,
             &no_blobs,
             progress,
             on_doc_complete,
@@ -266,16 +275,20 @@ fn build_chat(
         let sender = m.sender.as_deref().unwrap_or("unknown");
         let kind_label = kind_for_sender(sender);
         let author_display = match kind_label {
-            "LLM Response" => filter_nonempty(model.clone()).unwrap_or_else(|| "Assistant".into()),
+            chat_kinds::LLM_RESPONSE => {
+                filter_nonempty(model.clone()).unwrap_or_else(|| "Assistant".into())
+            }
             _ => capitalize(sender),
         };
         let author_kind = match (kind_label, &m.sender) {
-            ("User Input", _) => AuthorKind::Account,
+            (chat_kinds::USER_INPUT, _) => AuthorKind::Account,
             (_, None) => AuthorKind::Unknown,
             _ => AuthorKind::Named,
         };
         let author_handle = match kind_label {
-            "LLM Response" => filter_nonempty(model.clone()).and_then(|m| Handle::ai_model(&m)),
+            chat_kinds::LLM_RESPONSE => {
+                filter_nonempty(model.clone()).and_then(|m| Handle::ai_model(&m))
+            }
             _ => None,
         };
 
@@ -333,7 +346,6 @@ fn build_chat(
                     .and_then(Value::as_str);
                 body_parts.push(render_extracted_attachment(name.unwrap_or(""), extracted));
             } else if let Some(id) = id {
-                // Downloadable file → chat-common materializes via ref_id.
                 norm_atts.push(NormalizedAttachment {
                     href: None,
                     file_name: name.map(str::to_string),
@@ -341,6 +353,9 @@ fn build_chat(
                     byte_len: None,
                     source_url: None,
                     ref_id: Some(id.to_string()),
+                    key: Some(datalib_etl_chat_common::FileKey::of::<
+                        datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow,
+                    >(id)),
                 });
             }
         }
@@ -411,7 +426,7 @@ fn build_chat(
                 labels: Vec::new(),
                 system_note: None,
                 source_url: None,
-                kind_label: Some(block_kind.to_string()),
+                kind_label: Some(block_kind),
                 source_ref: Some(UpstreamRef::new(
                     block_id.entity_kind,
                     block_id.natural_key.clone(),
@@ -451,7 +466,7 @@ fn build_chat(
             labels: Vec::new(),
             system_note: None,
             source_url: None,
-            kind_label: Some(kind_label.to_string()),
+            kind_label: Some(kind_label),
             source_ref: Some(UpstreamRef::new(
                 msg_id.entity_kind,
                 msg_id.natural_key.clone(),
@@ -538,8 +553,9 @@ fn source_url(raw: &Value, id: &str) -> String {
 }
 
 /// The project a conversation is in: the same node as the project's own
-/// page, which chat-common makes read together and a place, so every
-/// document that names it says the same of it.
+/// page, which chat-common makes read together and a place. It owns
+/// itself: a stored project is its page's, and one the store holds no row
+/// of is emitted once ([`containers`]).
 fn project_node(source_id: &str, project_uuid: &str, name: Option<String>) -> DataNodeRow {
     let id = ids::project(source_id, project_uuid);
     DataNodeRow::new("", id.uuid, source_id, project_profile().chat_kind)
@@ -547,6 +563,23 @@ fn project_node(source_id: &str, project_uuid: &str, name: Option<String>) -> Da
         .upstream(id.entity_kind, id.natural_key, None)
         .read_together()
         .place()
+        .owning_itself()
+}
+
+/// The render unit the projects with no page are emitted under: which
+/// projects conversations are in, less the ones the store holds.
+pub const CONTAINERS_RENDER_UNIT: &str = "projects with no page";
+pub const CONTAINERS_READ: &[&str] = &["conversations", "projects"];
+
+/// Each project a stored conversation is in that the store holds no row
+/// of, so no page, once. Its name is on the project's row, so it has none.
+pub fn containers(parsed: &ParsedExport, source_id: &str) -> Vec<DataNodeRow> {
+    parsed
+        .conversation_projects
+        .iter()
+        .filter(|p| !parsed.stored_projects.contains(*p))
+        .map(|p| project_node(source_id, p, None))
+        .collect()
 }
 
 fn build_project_page(
@@ -584,7 +617,7 @@ fn build_project_page(
         items.push(project_item(
             ids::project_description(source_id, &project_uuid, base_ms.map(|b| b + 1)),
             "Description",
-            "Project Description",
+            crate::kinds::PROJECT_DESCRIPTION,
             text,
         ));
     }
@@ -592,7 +625,7 @@ fn build_project_page(
         items.push(project_item(
             ids::project_instructions(source_id, &project_uuid, base_ms.map(|b| b + 2)),
             "Custom instructions",
-            "Project Instructions",
+            crate::kinds::PROJECT_INSTRUCTIONS,
             text,
         ));
     }
@@ -632,7 +665,7 @@ fn build_project_page(
             labels: Vec::new(),
             system_note: None,
             source_url: None,
-            kind_label: Some("Project Knowledge".to_string()),
+            kind_label: Some(crate::kinds::PROJECT_KNOWLEDGE),
             source_ref: Some(UpstreamRef::new(
                 doc_id.entity_kind,
                 doc_id.natural_key.clone(),
@@ -713,7 +746,7 @@ fn clamp_doc_text(content: &str, max_bytes: Option<usize>) -> String {
     )
 }
 
-fn project_item(id: Identity, heading: &str, kind_label: &str, text: String) -> NormalizedChatItem {
+fn project_item(id: Identity, heading: &str, kind_label: Kind, text: String) -> NormalizedChatItem {
     NormalizedChatItem {
         reply_to: None,
         message_uuid: id.uuid,
@@ -729,7 +762,7 @@ fn project_item(id: Identity, heading: &str, kind_label: &str, text: String) -> 
         labels: Vec::new(),
         system_note: None,
         source_url: None,
-        kind_label: Some(kind_label.to_string()),
+        kind_label: Some(kind_label),
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside: false,
         branch: Vec::new(),
@@ -741,19 +774,19 @@ fn project_item(id: Identity, heading: &str, kind_label: &str, text: String) -> 
     }
 }
 
-fn kind_for_sender(sender: &str) -> &'static str {
+fn kind_for_sender(sender: &str) -> Kind {
     match sender.to_ascii_lowercase().as_str() {
-        "human" | "user" => "User Input",
-        "assistant" => "LLM Response",
-        _ => "Tool Call",
+        "human" | "user" => chat_kinds::USER_INPUT,
+        "assistant" => chat_kinds::LLM_RESPONSE,
+        _ => chat_kinds::TOOL_CALL,
     }
 }
 
-fn kind_for_block(block_type: &str) -> &'static str {
+fn kind_for_block(block_type: &str) -> Kind {
     if block_type == "thinking" {
-        "LLM Thinking"
+        chat_kinds::LLM_THINKING
     } else {
-        "Tool Call"
+        chat_kinds::TOOL_CALL
     }
 }
 
@@ -1540,13 +1573,19 @@ mod tree_tests {
                 inputs: Inputs::default(),
             }],
             project_name_by_uuid: [("p1".to_string(), "Holodeck".to_string())].into(),
-            conversations: vec![conversation("c1", Some("p1")), conversation("c2", None)],
+            stored_projects: ["p1".to_string()].into(),
+            conversations: vec![
+                conversation("c1", Some("p1")),
+                conversation("c2", None),
+                conversation("c3", Some("p2")),
+            ],
             ..Default::default()
         };
         let mut docs = Vec::new();
         render_all(
             &parsed,
             "cl",
+            "cl/ingest",
             RenderOptions::default(),
             &Progress::noop(),
             &mut |d| {
@@ -1566,24 +1605,43 @@ mod tree_tests {
         };
         assert_eq!(roles(page_node), (None, true, true));
 
+        // The page owns the project's node; a conversation in it only
+        // points there.
         let in_project = doc(&ids::conversation("cl", "c1").uuid);
-        let [above, chat] = in_project.data_nodes.as_slice() else {
+        let [chat] = in_project.data_nodes.as_slice() else {
             panic!("{:?}", in_project.data_nodes)
         };
-        assert_eq!(above.uuid, project);
-        assert_eq!(roles(above), roles(page_node));
+        assert_eq!(roles(chat), (Some(project.clone()), true, false));
+
+        // A project the store holds no row of has no page: the conversation
+        // only points at it, and it is emitted once, with no name.
+        let in_unstored = doc(&ids::conversation("cl", "c3").uuid);
+        let unstored = ids::project("cl", "p2").uuid;
+        let [chat] = in_unstored.data_nodes.as_slice() else {
+            panic!("{:?}", in_unstored.data_nodes)
+        };
+        assert_eq!(roles(chat), (Some(unstored.clone()), true, false));
+        let parsed = ParsedExport {
+            conversation_projects: vec!["p1".into(), "p2".into()],
+            ..parsed
+        };
+        let [above] = containers(&parsed, "cl")
+            .try_into()
+            .unwrap_or_else(|n| panic!("{n:?}"));
+        assert_eq!(above.uuid, unstored);
+        assert_eq!(roles(&above), roles(page_node));
+        assert!(above.owns_itself());
         assert_eq!(
             (above.kind.as_str(), above.name.as_deref()),
-            (page_node.kind.as_str(), Some("Holodeck"))
+            (page_node.kind.as_str(), None)
         );
         assert_eq!(
             (
                 above.upstream_entity_kind.as_deref(),
                 above.upstream_id.as_deref()
             ),
-            (page_node.upstream_entity_kind.as_deref(), Some("p1"))
+            (page_node.upstream_entity_kind.as_deref(), Some("p2"))
         );
-        assert_eq!(roles(chat), (Some(project.clone()), true, false));
 
         let alone = doc(&ids::conversation("cl", "c2").uuid);
         let [chat] = alone.data_nodes.as_slice() else {

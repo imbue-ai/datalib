@@ -13,9 +13,12 @@ use datalib_sql::values::fetch as values;
 use datalib_sql::{sql, sql_id};
 use sqlx::{Row, SqliteConnection};
 
+use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::rendered_nodes::RenderedNodeRow;
+
 use super::{
-    contact_records, delete_document_rows, doc_kind_for, document_row, first_repeated, misfiled,
-    uuids_one_way, RenderedMarkdown, Store, WriteLock, RENDERER_VERSION,
+    contact_records, delete_document_rows, document_row, first_repeated, misfiled, uuids_one_way,
+    RenderedMarkdown, RenderedNode, Store, WriteLock, RENDERER_VERSION,
 };
 
 /// Write `page`, replacing what the store held for each of its documents.
@@ -36,6 +39,72 @@ pub(super) async fn apply_page(write_lock: &WriteLock, page: &[RenderedMarkdown]
     }
     rows += apply_run(write_lock, &run).await?;
     Ok(rows)
+}
+
+/// Write `nodes`, each replacing whatever the store held under its uuid: a
+/// node's earlier self, or the document that uuid was, whose rows go. A
+/// render store keeps each node's `rendered_nodes` row; the index writes
+/// its grid row instead, from the provider and label that row gave.
+pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) -> Result<()> {
+    if nodes.is_empty() {
+        return Ok(());
+    }
+    let mut owners: Vec<String> = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        if n.node.source_id.is_empty() {
+            bail!("node {} names no source", n.uuid());
+        }
+        if n.node.owner_uuid != n.node.uuid {
+            bail!(
+                "node {} is filed under {}, not under itself",
+                n.uuid(),
+                n.node.owner_uuid
+            );
+        }
+        owners.push(n.uuid().to_string());
+    }
+    if let Some(twice) = first_repeated(&owners.iter().map(String::as_str).collect::<Vec<_>>()) {
+        bail!("node {twice} was emitted twice in one page");
+    }
+    let mut guard = write_lock.acquire().await?;
+    let pool_conn = guard.conn();
+    delete_document_rows(pool_conn, write_lock.store(), &owners)
+        .await?
+        .note(write_lock);
+    let conn: &mut SqliteConnection = pool_conn;
+    let data_nodes: Vec<&DataNodeRow> = nodes.iter().map(|n| &n.node).collect();
+    insert_data_nodes(conn, write_lock, &data_nodes).await?;
+    if write_lock.store() == Store::Index {
+        let rows = nodes
+            .iter()
+            .map(|n| {
+                super::nodes::node_row(&n.node, n.provider, n.source_label.clone())
+                    .with_context(|| format!("node {} makes no grid row", n.uuid()))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        return write_grid_rows(conn, write_lock, &rows).await;
+    }
+    let rows: Vec<RenderedNodeRow> = nodes.iter().map(RenderedNode::row).collect();
+    values(
+        conn,
+        sql_id!("etl.render.grid.insert_rendered_nodes"),
+        "INSERT INTO rendered_nodes \
+         (uuid, source_id, provider, source_label, renderer_version, render_unit_key)",
+        6,
+        "",
+        &rows,
+        |q, r| {
+            q.bind(&r.uuid)
+                .bind(&r.source_id)
+                .bind(&r.provider)
+                .bind(&r.source_label)
+                .bind(&r.renderer_version)
+                .bind(&r.render_unit_key)
+        },
+    )
+    .await
+    .context("insert rendered nodes")?;
+    Ok(())
 }
 
 /// What a run of documents, each named once, writes: the checks every
@@ -80,25 +149,21 @@ fn check<'a>(run: &[&'a RenderedMarkdown]) -> Result<Checked<'a>> {
         if let Some(node) = md
             .data_nodes
             .iter()
-            .find(|n| n.markdown_uuid != md.markdown_uuid)
+            .find(|n| n.owner_uuid != md.markdown_uuid)
         {
             bail!(
                 "document {} carries container {} under document {}",
                 md.markdown_uuid,
                 node.uuid,
-                node.markdown_uuid
+                node.owner_uuid
             );
         }
-        if let Some(f) = md
-            .filings
-            .iter()
-            .find(|f| f.markdown_uuid != md.markdown_uuid)
-        {
+        if let Some(f) = md.filings.iter().find(|f| f.owner_uuid != md.markdown_uuid) {
             bail!(
                 "document {} carries a filing of {} under document {}",
                 md.markdown_uuid,
                 f.node_uuid,
-                f.markdown_uuid
+                f.owner_uuid
             );
         }
         checked.kept.push(md);
@@ -142,7 +207,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedMarkdown]) -> Result<
     put_filings(conn, kept, &documents).await?;
     put_contacts(conn, write_lock.store(), kept, &documents).await?;
     put_photos(conn, kept, &documents).await?;
-    put_markdowns(conn, kept, &documents).await?;
+    put_documents(conn, write_lock.store(), kept, &documents).await?;
     for md in kept {
         write_lock.note_written(&md.markdown_uuid);
     }
@@ -188,10 +253,7 @@ async fn put_grid_rows(
         .iter()
         .flat_map(|md| {
             md.rows.iter().map(|row| GridRow {
-                source_id: Some(datalib_schema::grid_rows::filed_under(
-                    &row.provider,
-                    &md.source_id,
-                )),
+                source_id: Some(md.source_id.clone()),
                 ..row.clone()
             })
         })
@@ -383,8 +445,8 @@ async fn put_nodes(
 ) -> Result<()> {
     let carried: Vec<String> = sql!(
         "etl.render.grid.delete_nodes_of_page",
-        "DELETE FROM data_nodes WHERE markdown_uuid IN (SELECT value FROM json_each(?)) \
-         RETURNING uuid"
+        "DELETE FROM data_nodes INDEXED BY data_nodes_by_owner \
+         WHERE owner_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
     )
     .query_scalar()
     .bind(documents)
@@ -393,17 +455,26 @@ async fn put_nodes(
     .context("delete prior containers")?;
     write_lock.touch_nodes(carried);
     let nodes: Vec<_> = kept.iter().flat_map(|md| &md.data_nodes).collect();
+    insert_data_nodes(conn, write_lock, &nodes).await
+}
+
+async fn insert_data_nodes(
+    conn: &mut SqliteConnection,
+    write_lock: &WriteLock,
+    nodes: &[&DataNodeRow],
+) -> Result<()> {
+    one_owner_each(conn, nodes).await?;
     values(
         conn,
-        sql_id!("etl.render.grid.upsert_data_nodes"),
-        "INSERT OR REPLACE INTO data_nodes \
-         (markdown_uuid, uuid, source_id, kind, name, parent_uuid, sort_key, read_together, \
+        sql_id!("etl.render.grid.insert_data_nodes"),
+        "INSERT INTO data_nodes \
+         (owner_uuid, uuid, source_id, kind, name, parent_uuid, sort_key, read_together, \
           is_place, read_uuid, place_uuid, upstream_entity_kind, upstream_id, upstream_account)",
         14,
         "",
-        &nodes,
+        nodes,
         |q, n| {
-            q.bind(&n.markdown_uuid)
+            q.bind(&n.owner_uuid)
                 .bind(&n.uuid)
                 .bind(&n.source_id)
                 .bind(&n.kind)
@@ -420,9 +491,53 @@ async fn put_nodes(
         },
     )
     .await
-    .context("insert containers")?;
+    .context("insert data nodes")?;
     write_lock.touch_nodes(nodes.iter().map(|n| n.uuid.clone()));
     Ok(())
+}
+
+/// Refuses `nodes` unless each is told of once: a node has one owner,
+/// and an owner tells of it once. Their owners' earlier rows are already
+/// gone, so a row of one of them still in the store is another owner's.
+/// The key would refuse it too; this names both owners.
+async fn one_owner_each(conn: &mut SqliteConnection, nodes: &[&DataNodeRow]) -> Result<()> {
+    let mut owner_of: HashMap<&str, &str> = HashMap::with_capacity(nodes.len());
+    for n in nodes {
+        if let Some(other) = owner_of.insert(&n.uuid, &n.owner_uuid) {
+            bail!("{}", two_owners(&n.uuid, other, &n.owner_uuid));
+        }
+    }
+    if nodes.is_empty() {
+        return Ok(());
+    }
+    let uuids = serde_json::to_string(&owner_of.keys().collect::<Vec<_>>())?;
+    let held: Vec<(String, String)> = sql!(
+        "etl.render.grid.find_owners_of_nodes",
+        "SELECT d.uuid, d.owner_uuid FROM json_each(?) \
+         CROSS JOIN data_nodes d INDEXED BY sqlite_autoindex_data_nodes_1 \
+            ON d.uuid = json_each.value"
+    )
+    .query_as()
+    .bind(&uuids)
+    .fetch_all(&mut *conn)
+    .await
+    .context("find the owners of the nodes being written")?;
+    if let Some((uuid, held_by)) = held.first() {
+        bail!("{}", two_owners(uuid, held_by, owner_of[uuid.as_str()]));
+    }
+    Ok(())
+}
+
+/// The error a node told of twice is refused with.
+pub(super) fn two_owners(node: &str, first: &str, second: &str) -> String {
+    if first == second {
+        format!("{first} tells of node {node} twice; an owner tells of each of its nodes once")
+    } else {
+        format!(
+            "node {node} is told of by both {first} and {second}; a node has one owner: \
+             the document it is in, or itself"
+        )
+    }
 }
 
 async fn put_filings(
@@ -432,7 +547,7 @@ async fn put_filings(
 ) -> Result<()> {
     sql!(
         "etl.render.grid.delete_filings_of_page",
-        "DELETE FROM filings WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM filings WHERE owner_uuid IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(documents)
@@ -443,15 +558,11 @@ async fn put_filings(
     values(
         conn,
         sql_id!("etl.render.grid.insert_filings"),
-        "INSERT OR IGNORE INTO filings (markdown_uuid, node_uuid, under_uuid)",
+        "INSERT OR IGNORE INTO filings (owner_uuid, node_uuid, under_uuid)",
         3,
         "",
         &filings,
-        |q, f| {
-            q.bind(&f.markdown_uuid)
-                .bind(&f.node_uuid)
-                .bind(&f.under_uuid)
-        },
+        |q, f| q.bind(&f.owner_uuid).bind(&f.node_uuid).bind(&f.under_uuid),
     )
     .await
     .context("insert filings")?;
@@ -587,78 +698,74 @@ async fn put_photos(
     Ok(())
 }
 
-/// Each document's `markdowns` row, made from its document row.
-async fn put_markdowns(
+/// Each document's `documents` row. What the grid shows of a document is
+/// on its document row, which [`check`] made sure it has.
+async fn put_documents(
     conn: &mut SqliteConnection,
+    store: Store,
     kept: &[&RenderedMarkdown],
     documents: &str,
 ) -> Result<()> {
     sql!(
-        "etl.render.grid.delete_markdowns_of_page",
-        "DELETE FROM markdowns WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "etl.render.grid.delete_documents_of_page",
+        "DELETE FROM documents WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(documents)
     .execute(&mut *conn)
     .await
-    .context("delete prior markdowns rows")?;
+    .context("delete prior documents rows")?;
+    for sql in store.delete_node_owners() {
+        sql.query()
+            .bind(documents)
+            .execute(&mut *conn)
+            .await
+            .context("delete the nodes these documents now are")?;
+    }
     let rows = kept
         .iter()
         .map(|md| {
-            let canonical = document_row(&md.rows, &md.markdown_uuid)?;
-            let content_hash = if md.sections.is_empty() {
-                md.content_hash.clone()
+            let text_hash_blake3 = if md.sections.is_empty() {
+                md.text_hash_blake3.clone()
             } else {
-                Some(crate::section::content_hash(&md.sections))
+                Some(crate::section::text_hash_blake3(&md.sections))
             };
-            Ok(MarkdownsRow {
+            DocumentsRow {
                 md,
-                canonical,
-                kind: doc_kind_for(&canonical.kind),
                 version: format!("{RENDERER_VERSION}.{}", md.render_version),
-                content_hash,
+                text_hash_blake3,
                 front: (!md.front.is_empty()).then(|| md.front.to_json()),
-            })
+            }
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     values(
         conn,
-        sql_id!("etl.render.grid.insert_markdowns_rows"),
-        "INSERT INTO markdowns \
-         (markdown_uuid, source_id, provider, kind, title, created_at, modified_at, \
-          item_count, upstream_cursor, renderer_version, render_unit_key, content_hash, front, \
-          searchable)",
-        14,
+        sql_id!("etl.render.grid.insert_documents_rows"),
+        "INSERT INTO documents \
+         (markdown_uuid, source_id, upstream_cursor, renderer_version, render_unit_key, \
+          text_hash_blake3, front)",
+        7,
         "",
         &rows,
         |q, r| {
             q.bind(&r.md.markdown_uuid)
                 .bind(&r.md.source_id)
-                .bind(&r.canonical.provider)
-                .bind(r.kind)
-                .bind(&r.canonical.conversation_name)
-                .bind(r.canonical.created_at.as_deref())
-                .bind(r.canonical.modified_at.as_deref())
-                .bind(r.canonical.item_count)
                 .bind(r.md.upstream_cursor.as_deref())
                 .bind(&r.version)
                 .bind(&r.md.render_unit_key)
-                .bind(&r.content_hash)
+                .bind(&r.text_hash_blake3)
                 .bind(&r.front)
-                .bind(r.md.searchable)
         },
     )
     .await
-    .context("insert markdowns rows")?;
+    .context("insert documents rows")?;
     Ok(())
 }
 
-struct MarkdownsRow<'a> {
+struct DocumentsRow<'a> {
     md: &'a RenderedMarkdown,
-    canonical: &'a GridRow,
-    kind: &'static str,
     version: String,
-    content_hash: Option<String>,
+    text_hash_blake3: Option<String>,
     front: Option<String>,
 }
 
@@ -702,7 +809,7 @@ mod tests {
 
     fn node(md: &str, uuid: &str) -> DataNodeRow {
         DataNodeRow {
-            markdown_uuid: md.into(),
+            owner_uuid: md.into(),
             uuid: uuid.into(),
             source_id: "src".into(),
             kind: "Channel".into(),

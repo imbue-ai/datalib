@@ -6,6 +6,9 @@
 //! defaults to `"0" * 64` (the fixture AEP) so the extractor sees a
 //! real backup it can decrypt with a known-public passphrase.
 
+// Signal's backup format is HMAC-SHA256 and SHA-256 (AGENTS.md §"Hashes").
+#![allow(clippy::disallowed_types)]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

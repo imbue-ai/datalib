@@ -66,6 +66,7 @@ async fn boot(root: &Path, bin: &Path) -> AppState {
         None,
         ApiToken::from_value(TOKEN, root),
         Default::default(),
+        Default::default(),
     )
     .await
     .expect("the server boots");

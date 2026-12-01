@@ -95,7 +95,7 @@ pub async fn record(
 ) -> Response {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
-    let query = req.uri().query().and_then(crate::auth::query_without_token);
+    let query = logged_query(&path, req.uri().query());
     let page = header_text(&req, crate::ui_events::PAGE_HEADER);
     let card = header_text(&req, crate::ui_events::CARD_HEADER);
     let card_type = header_text(&req, crate::ui_events::CARD_TYPE_HEADER);
@@ -198,6 +198,28 @@ fn cost(ms: u64, rows_read: Option<u64>, bytes: Option<u64>) -> String {
     parts.join(", ")
 }
 
+/// The query as the line keeps it: without the token, and on the remote
+/// media route with the URL cut to its host, as `url_host=`, since the rest
+/// of an image's URL can be its sender's tracking token.
+fn logged_query(path: &str, query: Option<&str>) -> Option<String> {
+    let rest = query.and_then(crate::auth::query_without_token)?;
+    if path != crate::remote_media::ROUTE {
+        return Some(rest);
+    }
+    let pairs = url::form_urlencoded::parse(rest.as_bytes()).map(|(k, v)| match &*k {
+        "url" => (
+            "url_host".into(),
+            crate::remote_media::logged_host(&v).into(),
+        ),
+        _ => (k, v),
+    });
+    Some(
+        url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(pairs)
+            .finish(),
+    )
+}
+
 fn header_text(req: &Request<Body>, name: &str) -> Option<String> {
     req.headers()
         .get(name)
@@ -283,6 +305,29 @@ mod tests {
         );
         assert_eq!(cost(3, Some(0), None), "3ms, 0 rows read");
         assert_eq!(cost(3, None, None), "3ms");
+    }
+
+    /// The line kept a remote image's whole URL, its sender's tracking
+    /// token included, while the fetch itself logged only the host.
+    #[test]
+    fn a_remote_images_url_is_logged_as_its_host() {
+        let url = "url=https%3A%2F%2Fpixel.example%3A8443%2Fo.gif%3Fm%3Dtrack-me";
+        assert_eq!(
+            logged_query(
+                "/api/remote_media",
+                Some(&format!("{url}&document=a&token=t"))
+            ),
+            Some("url_host=pixel.example%3A8443&document=a".to_string())
+        );
+        assert_eq!(
+            logged_query("/api/remote_media", Some("url=not%20a%20url")),
+            Some("url_host=".to_string())
+        );
+        assert_eq!(
+            logged_query("/api/health", Some("token=t&x=1")),
+            Some("x=1".to_string())
+        );
+        assert_eq!(logged_query("/api/health", None), None);
     }
 
     #[test]

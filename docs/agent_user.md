@@ -24,6 +24,12 @@ the sandboxed way to try it, with a demo library already loaded.
 
 ## The mental model
 
+Two ideas you already know organize all of it: everything has a
+`datalib:` link, as a web page has an address, and everything has a
+place in one tree, the Library, whose folders hold links the way a
+file system's directories hold symlinks ([`AGENTS.md`](../AGENTS.md)
+§"Names and places").
+
 Everything lives under one **data root** directory. A sync is a DAG of
 steps run by `datalib-pipeline`: per source (a `[[groups]]` entry) a
 `<group>/ingest` step (bring the raw data in) and a
@@ -291,7 +297,8 @@ sqlite3 <data_root>/system/supervisor.sqlite \
 ```
 
 `state` is `running`, `waiting` (for what kind of thing: `waiting_for`,
-one of `upstream`, `reader`, `lock`, `disk_space`, `config`; for which:
+one of `upstream`, `reader`, `lock`, `disk_space`, `config`,
+`prepare`, `upgrade`; for which:
 `state_detail`), `off`,
 `blocked`, `failed`, or at rest (`idle`, `stale`, `fresh`); `requests` is
 the open requests it is being run for, a JSON list of their ids. Each request and each step turned
@@ -463,7 +470,8 @@ Pick the surface that fits the question:
   message/document/entity across all sources, with `provider`, `kind`,
   `created_at`, `modified_at`, `touched_at`, `author`, `channel`, `conversation_uuid`,
   `preview` (the first 240 characters of the row's text; the whole text
-  is in the document's markdown), `entire_chat`, etc. `is_document = 1`
+  is in the document's markdown), `markdown_uuid` (the document the row is
+  in), etc. `is_document = 1`
   picks the one row per rendered document — the thread, the
   conversation, the PR, the page — and leaves out the messages inside
   them, which is usually the row count you meant. Every column:
@@ -531,9 +539,14 @@ Pick the surface that fits the question:
   `json(payload)`), how to read one commit and follow changes, and
   each table and column, with the ids that trip people up. An
   attachment or a person's photo a page links as
-  `/data/<group>/<function>/blob/<hash>` is a row of that step's
+  `/data/<group>/<function>/blob/<hash>`, as a source not yet on keys
+  links one, is a row of that step's
   `blobs.sqlite`: fetch the path from `datalib-http` with the token, or
   read the row (`SELECT bytes FROM cas_objects WHERE blake3 = '<hash>'`).
+  One linked by its key, `…/ref/<edge table>/<ref>`, is a row of that
+  store's `refs` once it is held (`SELECT blake3 FROM refs WHERE edge = ?
+  AND ref = ?`), and answers 404 from the server until then
+  ([rendered documents](user/rendered_documents.md#attachments-and-images)).
 - **A calendar's occurrences** — what Google's
   `events.list?singleEvents=true` returns: a `calendar` source's
   `render_occurrences` step writes every occurrence of every event in a
@@ -558,10 +571,11 @@ Pick the surface that fits the question:
   `/applet/unified_grid_and_search_index/`, the search (`/search?q=…`,
   in [the query language](user/searching.md)), each document
   (`/chat/{uuid}`), the accounts, channels, labels and folders to look in
-  (`/places/{uuid}`), who a handle is (`POST /people`) and `/sql`
+  (`/library/children?node=datalib:node/<uuid>`), who a handle is (`POST /people`) and `/sql`
   above: [the applets](user/applets.md) lists every route and what each
-  answers. Beside them, `GET /data/<group>/<function>/blob/<hash>` is an
-  attachment or photo a page links, `GET /api/log?q=…` the log in the
+  answers. Beside them, `GET /data/<group>/<function>/blob/<hash>` and
+  `…/ref/<edge table>/<ref>` are an attachment or photo a page links,
+  `POST /api/data/held` which of those keys hold bytes, `GET /api/log?q=…` the log in the
   search's grammar ([logging](dev/logging.md) §"Reading it"), `GET
   /api/dag` the step graph, and the sync routes above.
 

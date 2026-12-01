@@ -7,10 +7,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::{
-    body::Body,
     extract::{Path, Query, State},
-    http::{header, Response, StatusCode},
-    middleware::{self, Next},
+    http::StatusCode,
+    middleware,
     response::Json,
     routing::{get, post},
     Router,
@@ -18,6 +17,9 @@ use axum::{
 mod body_pieces;
 pub(crate) mod columns;
 mod grouping;
+mod home;
+mod library;
+mod library_tree;
 mod local_embedder;
 mod map;
 mod models;
@@ -81,6 +83,9 @@ struct Index {
     /// The problem rows a person muted: this applet is the store's one
     /// writer (`problem_mutes/README.md`).
     mutes: mutes::Mutes,
+    /// The folders and links a person keeps under *Home*: this applet is
+    /// the store's one writer (`home/README.md`).
+    home: home::Home,
 }
 
 type GridSources = (Option<String>, Arc<Vec<String>>);
@@ -105,6 +110,7 @@ impl Index {
             grid_sources: Arc::default(),
             sql_slots: Arc::new(tokio::sync::Semaphore::new(sql::AT_ONCE)),
             mutes: mutes::Mutes::new(&root),
+            home: home::Home::new(&root),
             repo: Arc::new(repo),
             root,
         })
@@ -135,6 +141,32 @@ pub fn search_once(root: PathBuf, p: SearchParams) -> Result<SearchResponse> {
             Index::open(root, models, ONE_SEARCH_DEADLINE).await?
         };
         Ok(answer_search(&s, p).await)
+    })
+}
+
+pub use library_tree::Contents as TreeContents;
+
+/// The Library tree over `root`, every level opened as the app opens it,
+/// with what each place holds: `datalib-applet tree`. It opens *Home* as
+/// this applet does, so on a root the app is serving, the store's lock
+/// refuses it.
+pub fn tree_once(root: PathBuf, contents: TreeContents) -> Result<String> {
+    let grid = datalib_runtime::layout::grid_index_db(&root);
+    anyhow::ensure!(
+        grid.exists(),
+        "{} has no grid index (no {}): is it a data root, and has a sync built its index?",
+        root.display(),
+        grid.display()
+    );
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("build tokio runtime")?;
+    rt.block_on(async move {
+        let models = models::ModelGate::new(&root);
+        let s = Index::open(root, models, ONE_SEARCH_DEADLINE).await?;
+        let config = columns::Sources::read(&s.root);
+        library_tree::text(&s, &config, contents).await
     })
 }
 
@@ -219,8 +251,15 @@ pub fn serve(port: u16) -> Result<()> {
             .route("/problems/values", get(problems::values_handler))
             .route("/problems/mute", post(mutes::handler))
             .route("/chat/{markdown_uuid}", get(chat))
-            .route("/places/{parent}", get(places::handler))
-            .route("/sources_with_places", get(places::sources_handler))
+            .route("/node/{uuid}", get(places::node_handler))
+            .route("/library/children", get(library::handler))
+            .route("/library/node", get(library::node_handler))
+            .route("/library/path", get(library::path_handler))
+            .route("/library/folder", post(home::folder))
+            .route("/library/link", post(home::link))
+            .route("/library/rename", post(home::rename))
+            .route("/library/move", post(home::move_to))
+            .route("/library/remove", post(home::remove))
             .route("/sql", post(sql::handler))
             .route("/sql/stores", get(sql::stores_handler))
             .route(
@@ -228,45 +267,16 @@ pub fn serve(port: u16) -> Result<()> {
                 get(|| async { Json(serde_json::json!({"ok": true})) }),
             )
             .with_state(state)
-            .layer(middleware::from_fn_with_state(gate, require_gateway));
+            .layer(middleware::from_fn_with_state(
+                gate,
+                crate::gate::require_gateway,
+            ));
         tracing::info!(address = %bound, "listening");
         // There was nothing to write first, so binding is all this one
         // owes before the gateway may look.
         crate::print_port(bound.port());
         axum::serve(listener, app).await.context("serve")
     })
-}
-
-pub(crate) async fn require_gateway(
-    State(gate): State<Arc<crate::gate::Gate>>,
-    req: axum::extract::Request,
-    next: Next,
-) -> Response<Body> {
-    // Decided in its own block: a borrow of `req` alive across the
-    // `.await` below would make this future `!Send`.
-    let admitted = {
-        let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok());
-        gate.admits(header("host"), header(crate::gate::SECRET_HEADER))
-    };
-    if admitted {
-        let (mut resp, counted) = datalib_sql_work::counted(next.run(req)).await;
-        if let Some(c) = counted {
-            resp.headers_mut()
-                .insert(datalib_sql_work::ROWS_READ_HEADER, c.rows.into());
-            if let Ok(v) = datalib_sql_work::header_value(&c.statements).parse() {
-                resp.headers_mut()
-                    .insert(datalib_sql_work::SQL_WORK_HEADER, v);
-            }
-        }
-        return resp;
-    }
-    Response::builder()
-        .status(StatusCode::UNAUTHORIZED)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            r#"{"error":"this port answers only to the Datalib gateway"}"#,
-        ))
-        .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1981,12 +1991,11 @@ mod tests {
         datalib_schema::grid_rows::GridRow::builder()
             .uuid(uuid)
             .provider(datalib_schema::providers::Provider::Claude)
-            .kind(kind)
+            .stored_kind(kind)
             .source_label("Claude")
             .is_document(true)
             .created_at(Some(created_at.to_string()))
             .conversation_uuid(uuid)
-            .entire_chat(format!("/chat/{uuid}"))
             .body("")
             .markdown_uuid(Some(uuid.to_string()))
             .item_count(Some(1))
@@ -2002,8 +2011,7 @@ mod tests {
             .clone()
             .unwrap_or_else(|| "enterprise".to_string());
         datalib_etl_render::grid_index::RenderedMarkdown {
-            searchable: true,
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: row.uuid.clone(),
             source_id: source,
             upstream_cursor: None,
@@ -2057,7 +2065,7 @@ mod tests {
             &pool,
             root,
             &sources,
-            |_| {},
+            |_: &str| {},
             None,
             &datalib_etl::stop::StopFlag::new(),
         )
@@ -2340,7 +2348,7 @@ mod tests {
             .put(&[IndexDoc {
                 source_id: doc.source_id.clone(),
                 markdown_uuid: uuid.into(),
-                content_hash: "h".into(),
+                key: datalib_search_index::IndexKey::drawn_now("h"),
                 title: "Engineering".into(),
                 head: None,
                 sections: sections
@@ -2437,7 +2445,7 @@ mod tests {
                 IndexDoc {
                     source_id: doc.source_id.clone(),
                     markdown_uuid: doc.markdown_uuid.clone(),
-                    content_hash: "h".into(),
+                    key: datalib_search_index::IndexKey::drawn_now("h"),
                     title: title.into(),
                     head: None,
                     sections,
@@ -2795,7 +2803,7 @@ mod tests {
     /// it back.
     #[tokio::test]
     async fn me_reaches_the_contacts_marked_as_me() {
-        use datalib_contacts::{store_path, ContactKind, Store};
+        use datalib_contacts::{store_path, Store};
         let tmp = tempfile::tempdir().unwrap();
         mail(tmp.path()).await;
         let s = index_over(tmp.path()).await;
@@ -2813,7 +2821,6 @@ mod tests {
         let ann = store
             .create(
                 "Ann",
-                ContactKind::Person,
                 &[datalib_handle::Handle::email("ann@example.com").unwrap()],
             )
             .await
@@ -3055,13 +3062,13 @@ mod tests {
         }
     }
 
-    /// A contact is every handle linked to it, a merged-away contact's and
-    /// a group's members' too, read when the search runs: a link made after
+    /// A contact is every handle linked to it, a merged-away contact's
+    /// too, read when the search runs: a link made after
     /// a search changes the next one. A contact the store lacks, or a root
     /// with no contacts app, is refused by name.
     #[tokio::test]
     async fn a_contact_is_every_handle_linked_to_it() {
-        use datalib_contacts::{store_path, ContactKind, Store};
+        use datalib_contacts::{store_path, Store};
         let tmp = tempfile::tempdir().unwrap();
         bridge(tmp.path()).await;
         let s = index_over(tmp.path()).await;
@@ -3075,18 +3082,9 @@ mod tests {
         let email = |s: &str| datalib_handle::Handle::email(s).unwrap();
         let store = Store::open(&store_path(tmp.path())).await.unwrap();
         let picard = store
-            .create("Captain", ContactKind::Person, &[email("jlp@e.org")])
+            .create("Captain", &[email("jlp@e.org")])
             .await
             .unwrap();
-        let couple = store
-            .create("Riker and Troi", ContactKind::Group, &[])
-            .await
-            .unwrap();
-        let riker = store
-            .create("Riker", ContactKind::Person, &[email("wtr@e.org")])
-            .await
-            .unwrap();
-        store.add_member(&couple, &riker).await.unwrap();
         store.close().await;
 
         let found = |q: String| {
@@ -3101,11 +3099,6 @@ mod tests {
         assert_eq!(
             found(format!("with:contact:{picard}")).await,
             ["b-3", "b-1"]
-        );
-        assert_eq!(
-            found(format!("with:contact:{couple}")).await,
-            ["b-4", "b-3"],
-            "a group reaches its members"
         );
 
         // Linking his Slack handle widens the next search at once.

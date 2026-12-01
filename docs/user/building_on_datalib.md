@@ -111,9 +111,12 @@ on yet), `running`, or `done` (nothing left for it). Once a root is
 or `stopped`. A step turned off is done without running, and its
 `state` says `off`. A step whose `state` is `waiting` names what
 kind of thing holds it in `waiting_for` (`upstream`, `reader`, `lock`,
-`disk_space`, `config`) and which one in `state_detail`. `disk_space`
+`disk_space`, `config`, `prepare`, `upgrade`) and which one in `state_detail`. `disk_space`
 means the data root's disk is under the config's `[disk_space]` floor:
 nothing starts until space is freed, so say so rather than wait.
+`upgrade` means a new build is re-running what it must and then the
+index: the sync starts once that is done, which can take a while on a
+large library.
 `progress` is what the step has reported in the
 loop's current run: the same numbers as `GET /api/runs/{run}/steps`
 (see "How fresh is the mirror?").
@@ -233,8 +236,11 @@ sqlite3 <data_root>/system/runs/runs.sqlite \
 
 `metrics` holds each series' newest value per run, and `metric_samples`
 holds the same series over time, for a rate or an ETA of your own. A
-`queued` with a `from=<step>` label is something else: the seals of
-that producer this step has not read yet. Other ways to watch the same
+`queued` with a `from=<step>` label is something else: the rows that
+producer has sealed and this step has not read yet, which fall as the
+step reports reading them (its `read` series with the same label), and
+`dequeued_total` with that label counts the ones that came off. Other
+ways to watch the same
 numbers:
 
 - The `datalib-pipeline` that runs the loop prints `progress_length` and

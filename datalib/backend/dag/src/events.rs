@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::run_state::RunState;
 use crate::step::{FailureKind, StepId, StepSpec};
 
-/// One event on the stream. `step` tags every event so a single
-/// multiplexed stream (the orchestrator's view) stays attributable.
+/// One event on the stream. `step` tags every event so the one stream
+/// the runner merges every step's events into stays attributable.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
@@ -275,8 +275,9 @@ pub struct OutputSummary {
 /// The vocabularies the run store keeps, named once, in the schema crate.
 pub use app_schema::runs::{LogLevel, Stream};
 
-/// Where events go. Object-safe so the orchestrator can fan out to a
-/// terminal renderer + an NDJSON file + tests' recorders.
+/// Where events go. Object-safe so the runner can send each event to
+/// several sinks through [`FanOutSink`]: the run store, an NDJSON stream,
+/// a test's recorder.
 pub trait EventSink: Send + Sync {
     fn emit(&self, event: &Event);
 }

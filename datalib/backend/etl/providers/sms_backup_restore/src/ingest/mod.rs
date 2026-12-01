@@ -19,6 +19,7 @@ use datalib_etl::read_marks::{self, ReadMarkRow};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
+use datalib_etl_files::fswalk;
 use datalib_problems::{Outcome, Problem, Reason, Severity};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
@@ -27,7 +28,7 @@ use sqlx::{Sqlite, Transaction};
 
 use self::parse::{CallRecord, MmsRecord, RootKind, SmsRecord};
 use self::schema_raw::{
-    full_ddl, ns_id, sha8, SmsAttachmentRow, SmsCallRow, SmsMessageRow, LADDER,
+    full_ddl, hash8, ns_id, SmsAttachmentRow, SmsCallRow, SmsMessageRow, LADDER,
 };
 use datalib_sql::sql;
 
@@ -84,6 +85,8 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         &opts.cache,
         &opts.input_path,
         &file_changes_scan::ScanOptions {
+            // An export can be made by anyone (`etl/files/README.md`).
+            links: fswalk::Links::Refused,
             progress: opts.progress.clone(),
             ..Default::default()
         },
@@ -382,7 +385,7 @@ fn ingest_sms(s: &SmsRecord, rows: &mut Vec<SmsMessageRow>, reads: &mut Vec<Read
         "sms:{tel}:{}:{}:{}",
         s.date_ms,
         s.type_,
-        sha8(&s.body)
+        hash8(&s.body)
     ));
     let payload = json!({
         "id": id,
@@ -432,7 +435,7 @@ fn ingest_mms(
         .m_id
         .clone()
         .or_else(|| m.tr_id.clone())
-        .unwrap_or_else(|| sha8(&m.text));
+        .unwrap_or_else(|| hash8(&m.text));
     let id = ns_id(&format!("mms:{tel}:{}:{stable}", m.date_ms));
 
     let mut attachment_refs: Vec<String> = Vec::new();

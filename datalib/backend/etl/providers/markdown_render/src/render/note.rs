@@ -18,9 +18,8 @@ use super::RENDER_VERSION;
 
 pub const PROVIDER: Provider = Provider::Markdown;
 pub const SOURCE_LABEL: &str = "Markdown";
-pub const KIND_NOTE: &str = "Note";
 
-/// The `entity_kind` of a note's id. Unlike [`KIND_NOTE`], which is the
+/// The `entity_kind` of a note's id. Unlike [`crate::kinds::NOTE`], which is the
 /// grid's label and may be reworded, this is part of the uuid.
 pub const ENTITY_KIND_NOTE: &str = "note";
 
@@ -131,28 +130,26 @@ pub fn render_note(
     let row = GridRow::builder()
         .uuid(id.uuid.clone())
         .provider(PROVIDER)
-        .kind(KIND_NOTE)
+        .kind(crate::kinds::NOTE)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(1))
         .modified_at(note.modified_at.clone())
         .conversation_name(Some(title.clone()))
         .conversation_uuid(id.uuid.clone())
-        .entire_chat(format!("/chat/{}", id.uuid))
         .body(format!("{title}\n{}", note.text))
         .source_url(url)
         .upstream_id(Some(id.natural_key.clone()))
         .upstream_entity_kind(Some(id.entity_kind.to_string()))
         .markdown_uuid(Some(id.uuid.clone()))
         .build_or_record(source_id, &note.id, RENDER_VERSION, &mut problems);
-    let node = DataNodeRow::new(&id.uuid, &id.uuid, source_id, KIND_NOTE)
+    let node = DataNodeRow::new(&id.uuid, &id.uuid, source_id, crate::kinds::NOTE)
         .named(Some(title))
         .upstream(id.entity_kind, id.natural_key.clone(), None)
         .read_together();
 
     RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,

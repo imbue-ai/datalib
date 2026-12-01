@@ -18,7 +18,6 @@ pub(crate) fn rows_for(
     tree: &Tree,
     problems: &mut Vec<ProblemRow>,
 ) -> Vec<GridRow> {
-    let entire_chat = format!("/chat/{}", cr.uuid);
     let version = profile.render_version;
 
     let comments: Vec<&Comment> = ordered(comments).flat().collect();
@@ -38,7 +37,6 @@ pub(crate) fn rows_for(
             .project(Some(cr.container.clone()))
             .conversation_name(Some(cr.title.clone()))
             .conversation_uuid(cr.uuid.clone())
-            .entire_chat(entire_chat.clone())
             .body(if cr.body.is_empty() {
                 cr.title.clone()
             } else {
@@ -75,7 +73,6 @@ pub(crate) fn rows_for(
                 .conversation_name(Some(cr.title.clone()))
                 .conversation_uuid(cr.uuid.clone())
                 .message_index(Some(idx as i64))
-                .entire_chat(entire_chat.clone())
                 .body(c.body.clone())
                 .source_url(c.url.clone())
                 .git_sha(c.commit_sha.clone())

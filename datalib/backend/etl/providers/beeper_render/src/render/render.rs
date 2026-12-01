@@ -42,7 +42,8 @@ use super::parse::{DocRenderUnit, ParsedBeeper};
 /// v9: chats on an account no bridge here reads get a `problems` row.
 /// v10: a room is one document, under the room's own uuid; a reply is a
 ///      reply edge to the message it answers.
-pub const RENDER_VERSION: u32 = 10;
+/// v11: an attachment is linked by its key, its path under `media/`.
+pub const RENDER_VERSION: u32 = 11;
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {
@@ -72,6 +73,7 @@ pub fn render_all(
     let rendered = render_open(
         parsed,
         source_id,
+        &blob_cas::step_of_store(raw_db_path),
         progress,
         on_doc_complete,
         cas.as_ref(),
@@ -88,6 +90,7 @@ pub fn render_all(
 fn render_open(
     parsed: &ParsedBeeper,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
     cas: Option<&blob_cas::BlobCas>,
@@ -110,6 +113,7 @@ fn render_open(
         let mut renderer = ChatRenderer::new(
             &network.profile,
             source_id,
+            blob_step,
             network.chats.len(),
             progress,
             &mut *on_doc_complete,

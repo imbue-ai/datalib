@@ -219,12 +219,18 @@ a.contacts("POST", "/review/reject", {"subjects": ["tel:+12025550153"]})
 
 senior = [f"contact:{c}" for c in (picard, riker, data, troi, worf, geordi, beverly)]
 a.contacts(
-    "POST", "/label", {"subjects": senior, "label": "Senior staff", "applies": True}
+    "POST",
+    "/label",
+    {"subjects": senior, "label": "Senior staff (Datalib)", "applies": True},
 )
 a.contacts(
     "POST",
     "/label",
-    {"subjects": ["tel:+12025550142"], "label": "Senior staff", "applies": False},
+    {
+        "subjects": ["tel:+12025550142"],
+        "label": "Senior staff (Datalib)",
+        "applies": False,
+    },
 )
 
 # Minor problems, muted: two by Picard, one by an agent, and an info row.
@@ -239,3 +245,23 @@ print(
 print(
     a.mute(["4a7fcf9d-734b-5848-8e07-f0cd6bcd7491"], agent="tng-curator")
 )  # whatsapp: a missing photo
+
+# Home: a folder of links to places across sources, a folder in it with
+# nothing in it yet, and a link straight under Home.
+away = a.folder("Away missions")
+a.folder("Senior staff folder", parent=away)
+for path, name in [
+    (("Sources", "tng_email", "picard@enterprise.starfleet", "Missions"), "Missions"),
+    (("Sources", "slack", "USS Enterprise NCC-1701-D", "#bridge"), "#bridge"),
+    (("Sources", "notion", "Bridge Operations Handbook"), "Bridge Operations Handbook"),
+]:
+    a.link(a.place(*path), name, parent=away)
+a.link("datalib:group/tng_email", "tng_email", parent=away)
+ten_forward = a.place("Sources", "slack", "USS Enterprise NCC-1701-D", "#ten-forward")
+a.link(ten_forward, "#ten-forward")
+# An applet and a contact label under Home: links the tree resolves outside
+# the index, the applet from the config and the label from the contacts
+# store.
+a.link("datalib:applet/datalib_contacts", "Contacts")
+senior_label = a.place("Applets", "Contacts", "Senior staff (Datalib)")
+a.link(senior_label, "Senior staff (Datalib)")

@@ -6,6 +6,7 @@
 //! BUILD.bazel: the package's test skips it, and its own target runs it
 //! alone from this same binary.
 
+mod allowed_hosts;
 mod applet;
 mod auth_endpoint;
 mod compact_endpoint;
