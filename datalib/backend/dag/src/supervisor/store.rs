@@ -91,14 +91,17 @@ const LADDER: &[datalib_store_meta::Migration] = &[
         name: "a prepare job names the request that re-runs what it marked",
         apply: |conn| {
             Box::pin(async move {
-                let jobs: i64 = sql!(
-                    "dag.supervisor.migrate_v8_has_jobs",
-                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'jobs'"
+                // A store being made by another process at once can be
+                // read as version 0 while its `jobs` already has the column.
+                let lacking: i64 = sql!(
+                    "dag.supervisor.migrate_v8_jobs_lacks_request",
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'jobs' \
+                     AND NOT EXISTS (SELECT 1 FROM pragma_table_info('jobs') WHERE name = 'request')"
                 )
                 .query_scalar()
                 .fetch_one(&mut *conn)
                 .await?;
-                if jobs > 0 {
+                if lacking > 0 {
                     sql!(
                         "dag.supervisor.migrate_v8_add_job_request",
                         "ALTER TABLE jobs ADD COLUMN request TEXT"
@@ -1507,6 +1510,27 @@ mod tests {
             .await
             .unwrap();
         assert_ne!(loop_side.data_version().await.unwrap(), before);
+    }
+
+    /// A store records its version a row at a time, so a process opening
+    /// it while another makes it can read the version as missing, 0, and
+    /// run every rung over tables already in this build's shape: seven
+    /// processes making the store at once failed with "duplicate column
+    /// name: request". Every rung is a no-op on a store already there.
+    #[tokio::test]
+    async fn every_rung_leaves_a_store_in_this_builds_shape_as_it_is() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        let want = columns(&store, "jobs").await;
+        test_sql!("DELETE FROM _datalib_meta WHERE key = 'schema_version'")
+            .query()
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        store.close().await;
+        let store = Store::open(root.path()).await.unwrap();
+        assert_eq!(columns(&store, "jobs").await, want);
+        store.close().await;
     }
 
     #[tokio::test]
