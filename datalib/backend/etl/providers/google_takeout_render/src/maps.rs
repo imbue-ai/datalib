@@ -3,9 +3,9 @@
 
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
-use datalib_etl_chat_common::types::{NormalizedChat, NormalizedChatItem};
+use datalib_etl_chat_common::types::{FileKey, NormalizedChat, NormalizedChatItem};
 use datalib_etl_google_takeout::ingest::schema_raw::{
-    MapsPhotoRow, MapsReviewRow, MapsSavedPlaceRow,
+    MapsPhotoFileRow, MapsPhotoRow, MapsReviewRow, MapsSavedPlaceRow,
 };
 use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_link_dest};
 use datalib_etl_render::inputs::Inputs;
@@ -93,7 +93,12 @@ pub fn build(
         let name = feeds::str_at(&row.payload, "/title").unwrap_or(&row.id);
         items.push(feeds::with_attachments(
             feeds::with_text(item, caption),
-            vec![feeds::attachment(row.id.clone(), name, &row.id)],
+            vec![feeds::attachment(
+                row.id.clone(),
+                name,
+                &row.id,
+                FileKey::of::<MapsPhotoFileRow>(row.id.clone()),
+            )],
         ));
     }
     vec![feeds::timeline(
@@ -326,7 +331,7 @@ mod tests {
         let [doc] = chat.render_units.as_slice() else {
             panic!("one document: {:?}", chat.render_units)
         };
-        assert_eq!(doc.markdown_uuid, chat.chat_uuid);
+        assert_eq!(doc.document_uuid, chat.chat_uuid);
         let [review, photo, pin] = doc.items.as_slice() else {
             panic!("{:?}", doc.items)
         };

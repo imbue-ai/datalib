@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{
     escape_md_block, escape_md_inline, escape_name_inline, md_code_span, md_link_dest,
 };
@@ -52,7 +52,7 @@ pub fn render_all(
     events: &[NormalizedEvent],
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
     progress.set_length(Some(events.len() as u64));
@@ -74,7 +74,7 @@ fn render_one(
     profile: &CalendarRenderProfile,
     event: &NormalizedEvent,
     source_id: &str,
-) -> Result<RenderedMarkdown> {
+) -> Result<RenderedDocument> {
     let uuid = &event.event_uuid;
     let mut problems: Vec<ProblemRow> = event
         .problems
@@ -102,9 +102,9 @@ fn render_one(
         &in_calendar,
         &mut problems,
     );
-    Ok(RenderedMarkdown {
+    Ok(RenderedDocument {
         text_hash_blake3: None,
-        markdown_uuid: uuid.clone(),
+        document_uuid: uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: event.modified_at.clone(),
         render_unit_key: Some(uuid.clone()),
@@ -261,7 +261,7 @@ fn front(
     start_instant: Option<&str>,
 ) -> Front {
     let mut front = Front::new()
-        .plain("markdown_uuid", &event.event_uuid)
+        .plain("document_uuid", &event.event_uuid)
         .plain("source_id", source_id)
         .plain("provider", profile.provider)
         .plain("kind", kind_of(event).label())
@@ -290,7 +290,7 @@ fn render_markdown(
         &Title {
             suffix: None,
             text: title_of(event),
-            markdown_uuid: Some(uuid),
+            document_uuid: Some(uuid),
             source_url: event.source_url.as_deref(),
         }
         .render(),
@@ -527,7 +527,7 @@ fn build_grid_row(
         .source_url(event.source_url.clone())
         .upstream_id(Some(event.upstream_id.clone()))
         .upstream_entity_kind(Some(event.upstream_entity_kind.to_string()))
-        .markdown_uuid(Some(event.event_uuid.clone()))
+        .document_uuid(Some(event.event_uuid.clone()))
         .lineage(at)
         .build_or_record(
             source_id,
@@ -582,9 +582,9 @@ fn edges(event: &NormalizedEvent) -> Vec<EdgeRow> {
         EdgeRow {
             kind: datalib_schema::edges::EdgeKind::Link.as_i64(),
             edge_uuid: datalib_id::edge_id(src, None, dst, None, Some(&label)),
-            src_markdown_uuid: src.clone(),
+            src_document_uuid: src.clone(),
             src_anchor_uuid: None,
-            dst_markdown_uuid: dst.to_string(),
+            dst_document_uuid: dst.to_string(),
             dst_anchor_uuid: None,
             label: Some(label),
         }
@@ -1091,7 +1091,7 @@ mod tests {
     fn a_series_and_its_changed_occurrence_link_both_ways() {
         let out = edges(&series());
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].dst_markdown_uuid, MOVED);
+        assert_eq!(out[0].dst_document_uuid, MOVED);
         assert_eq!(out[0].label.as_deref(), Some("Changed: Thu 12 Mar 2026"));
         let moved = base(
             MOVED,
@@ -1104,7 +1104,7 @@ mod tests {
             },
         );
         let back = edges(&moved);
-        assert_eq!(back[0].dst_markdown_uuid, SERIES);
+        assert_eq!(back[0].dst_document_uuid, SERIES);
         assert_eq!(
             back[0].label.as_deref(),
             Some("Series: Senior staff briefing")
@@ -1134,7 +1134,7 @@ mod tests {
     /// A sink that returns an error for a document fails the render.
     #[test]
     fn a_sink_that_refuses_fails_the_render() {
-        let mut refuse = |_: RenderedMarkdown| -> Result<()> { anyhow::bail!("no room") };
+        let mut refuse = |_: RenderedDocument| -> Result<()> { anyhow::bail!("no room") };
         let err = render_all(
             &profile(),
             &[series()],

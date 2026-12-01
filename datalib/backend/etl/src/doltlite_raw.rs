@@ -2023,10 +2023,10 @@ async fn has_dolt_extensions_on(conn: &mut sqlx::SqliteConnection) -> bool {
 
 /// The invocation a step is, from the runner's environment
 /// (`docs/dev/step_protocol.md`), or `None` outside the runner.
-pub const INVOCATION_ID_ENV: &str = datalib_env::DATALIB_DAG_INVOCATION_ID;
+pub const INVOCATION_ID_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_INVOCATION_ID;
 
 /// The data root, from the same environment.
-pub const DATA_ROOT_ENV: &str = datalib_env::DATALIB_DAG_DATA_ROOT;
+pub const DATA_ROOT_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT;
 
 /// A store's path as a log line names it: under the data root when the
 /// runner said where that is, since every store's is the same prefix.

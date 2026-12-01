@@ -3,12 +3,11 @@ import type { FreeSpace, ManageRow, PassRow, PassState, Upgrade } from "@/api";
 import {
   freeSpaceView,
   keepsItsName,
+  missingData,
   reRunRows,
   rerenderSources,
   sourceRows,
   upgradeView,
-  upgrading,
-  upgradingView,
 } from "@/pass";
 
 const step = (
@@ -37,6 +36,7 @@ describe("upgradeView", () => {
         rerender: [],
         request: null,
       },
+      null,
       false,
     );
     expect(view).toMatchObject({ tone: "updating", label: "Updating data · 1 of 3" });
@@ -52,14 +52,14 @@ describe("upgradeView", () => {
       rerender: [],
       request: null,
     };
-    const view = upgradeView(upgrade, false);
+    const view = upgradeView(upgrade, null, false);
     expect(view).toMatchObject({ tone: "failed", label: "1 source could not be updated" });
     expect(view?.rows.map((r) => r.group)).toEqual(["holodeck-slack"]);
-    expect(upgradeView(upgrade, true)).toBeNull();
+    expect(upgradeView(upgrade, null, true)).toBeNull();
   });
 
-  /// Once the gate is lifted, a step the launch found in another shape
-  /// and that has not run again keeps the offer to run it.
+  /// Once nothing re-runs a step the launch found in another shape (its
+  /// re-run failed or was stopped), the pill offers to run it.
   it("offers to re-run what the launch found in another shape", () => {
     const steps = [
       "slack/render_markdown",
@@ -74,6 +74,7 @@ describe("upgradeView", () => {
         rerender: steps,
         request: null,
       },
+      null,
       false,
     );
     expect(view?.action).toEqual({ label: "Re-run now", steps });
@@ -91,6 +92,7 @@ describe("upgradeView", () => {
         rerender: ["slack/render_markdown"],
         request: null,
       },
+      null,
       false,
     );
     expect(view?.tone).toBe("failed");
@@ -108,6 +110,7 @@ describe("upgradeView", () => {
           rerender: [],
           request: null,
         },
+        null,
         false,
       ),
     ).toBeNull();
@@ -121,6 +124,7 @@ describe("upgradeView", () => {
           rerender: [],
           request: null,
         },
+        null,
         false,
       ),
     ).toBeNull();
@@ -247,60 +251,64 @@ describe("the sources of a pass", () => {
   });
 });
 
-describe("upgrading", () => {
-  /// The library waits on the server's one field, which it keeps true
-  /// while the pass runs, while anything the pass found in another shape
-  /// has not run again, and while the request re-running them is open. The
-  /// page pieced that together from three fields read apart, and saw a
-  /// re-run as stuck in the moment between the pass and its request.
-  it("waits on the upgrade's one field", () => {
-    const base: Upgrade = {
-      upgrading: false,
-      migrating: false,
-      settled: true,
-      steps: [],
-      rerender: [],
-      request: null,
-    };
-    expect(upgrading({ ...base, upgrading: true, migrating: true, settled: false })).toBe(true);
-    // The pass is over and nothing is re-running yet: still upgrading.
-    expect(upgrading({ ...base, upgrading: true, rerender: ["a/render_markdown"] })).toBe(true);
-    // Every re-run is done and the index below them is still being built:
-    // until it is, it answers from part of the library.
-    expect(upgrading({ ...base, upgrading: true, request: "r1" })).toBe(true);
-    expect(upgrading(base)).toBe(false);
-    expect(upgrading({ ...base, steps: [step("a/ingest", "failed", "x")] })).toBe(false);
-  });
+describe("the upgrade, while the app stays open", () => {
+  const base: Upgrade = {
+    upgrading: true,
+    migrating: false,
+    settled: true,
+    steps: [],
+    rerender: [],
+    request: null,
+  };
 
-  it("says how each source stands, in the pass and then in its re-run", () => {
-    const passing = upgradingView(
+  /// The app no longer closes for an upgrade, so the pill is where it
+  /// is seen, and it says what may be missing meanwhile.
+  it("says what may be incomplete, in the pass and in its re-run", () => {
+    const passing = upgradeView(
       {
-        upgrading: true,
+        ...base,
         migrating: true,
         settled: false,
         steps: [step("a/ingest", "done"), step("b/ingest", "running")],
-        rerender: [],
-        request: null,
       },
       null,
+      false,
     );
-    expect(passing.rows.map((r) => r.said)).toEqual(["Done", "Updating…"]);
-    const rerunning = upgradingView(
+    expect(passing?.rows.map((r) => r.said)).toEqual(["Done", "Updating…"]);
+    expect(passing?.blurb).toContain("may be incomplete");
+    const rerunning = upgradeView(
       {
-        upgrading: true,
-        migrating: false,
-        settled: true,
-        steps: [],
+        ...base,
         rerender: ["a/render_markdown", "a/render_time_series", "b/render_markdown"],
-        request: null,
+        request: "up",
       },
       null,
+      false,
     );
-    expect(rerunning.rows.map((r) => [r.group, r.said])).toEqual([
+    expect(rerunning?.rows.map((r) => [r.group, r.said])).toEqual([
       ["a", "Re-running…"],
       ["b", "Re-running…"],
     ]);
-    expect(rerunning.blurb).toContain("Nothing is downloaded");
+    expect(rerunning).toMatchObject({ tone: "updating", running: true });
+    expect(rerunning?.blurb).toContain("search may be incomplete");
+    expect(rerunning?.blurb).toContain("Nothing is downloaded");
+  });
+
+  /// Every launch runs a pass, mostly finding nothing to do, so the
+  /// warning waits for the pass to find a step to run again, and stays
+  /// until the upgrade is over, a re-run left owed included.
+  it("warns of missing data once the pass has found a step to run again", () => {
+    expect(missingData({ ...base, migrating: true, settled: false })).toBe(false);
+    expect(missingData({ ...base, request: "up" })).toBe(true);
+    expect(missingData({ ...base, rerender: ["a/render_markdown"] })).toBe(true);
+    expect(missingData({ ...base, upgrading: false })).toBe(false);
+  });
+
+  /// Dismissing the pill hides a finished upgrade's news, never one
+  /// still running.
+  it("cannot be dismissed while it runs", () => {
+    expect(upgradeView({ ...base, migrating: true }, null, true)).not.toBeNull();
+    expect(upgradeView({ ...base, request: "up" }, null, true)).not.toBeNull();
   });
 });
 
@@ -343,18 +351,20 @@ describe("the upgrade's re-run, as the Sources card's rows say it", () => {
     row({ id: "fastmail", kind: "group", stop_request_ids: ["held"] }),
   ];
 
-  /// The screen said only "Re-running…" for each source, and lifted once
-  /// the renders were done though the index was still being built.
+  /// The upgrade screen said only "Re-running…" for each source, and
+  /// lifted once the renders were done though the index was still being
+  /// built.
   it("lists what is left, with how much is queued and when it is done", () => {
     expect(reRunRows("up", rows).map((r) => [r.source, r.state, r.said])).toEqual([
       ["slack", "running", "Re-running · 10,446 to go · 29 min left"],
       ["Search index", "waiting", "Waiting"],
     ]);
-    const view = upgradingView(
+    const view = upgradeView(
       { upgrading: true, migrating: false, settled: true, steps: [], rerender: [], request: "up" },
       rows,
+      false,
     );
-    expect(view.label).toBe("Re-running 2 sources");
-    expect(view.blurb).toContain("syncs wait");
+    expect(view?.label).toBe("Updating · re-running 2 sources");
+    expect(view?.blurb).toContain("syncs wait");
   });
 });

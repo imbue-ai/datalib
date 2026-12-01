@@ -24,7 +24,7 @@ fn paragraph_uuid(b: &str, c: &str, s: &str, e: &str) -> String {
 }
 use datalib_etl_perseus_render::render::align::PerseusAlignments;
 use datalib_etl_perseus_render::render::{parse, render};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::section::join;
 
 const GRC: &str = "perseus-grc2";
@@ -37,14 +37,14 @@ fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/perseus_tiny")
 }
 
-fn render_fixture(parsed: &parse::ParsedPerseus) -> (render::RenderSummary, Vec<RenderedMarkdown>) {
-    let mut emitted: Vec<RenderedMarkdown> = Vec::new();
+fn render_fixture(parsed: &parse::ParsedPerseus) -> (render::RenderSummary, Vec<RenderedDocument>) {
+    let mut emitted: Vec<RenderedDocument> = Vec::new();
     let summary = render::render_all(
         parsed,
         &PerseusAlignments::default(),
         "perseus",
         &Progress::noop(),
-        &mut |r: RenderedMarkdown| {
+        &mut |r: RenderedDocument| {
             emitted.push(r);
             Ok(())
         },
@@ -69,8 +69,8 @@ fn renders_all_books_chapters_and_editions() {
     let (summary, emitted) = render_fixture(&parsed);
 
     // 2 books + 4 chapters × 2 editions = 10 docs.
-    assert_eq!(summary.markdowns_total, 10);
-    assert_eq!(summary.markdowns_rendered, 10);
+    assert_eq!(summary.documents_total, 10);
+    assert_eq!(summary.documents_rendered, 10);
     assert_eq!(emitted.len(), 10);
     // One render unit for the whole tree, so the driver's sweep of what a
     // run did not emit reaches every document; and the files it names
@@ -90,7 +90,7 @@ fn renders_all_books_chapters_and_editions() {
     let page = |uuid: String| {
         let doc = emitted
             .iter()
-            .find(|d| d.markdown_uuid == uuid)
+            .find(|d| d.document_uuid == uuid)
             .unwrap_or_else(|| panic!("no document {uuid}"));
         join(&doc.sections)
     };
@@ -123,7 +123,7 @@ fn documents_carry_stable_uuids_and_provider_metadata() {
     let expected = chapter_uuid("1", "1", GRC);
     let chapter = emitted
         .iter()
-        .find(|d| d.markdown_uuid == expected)
+        .find(|d| d.document_uuid == expected)
         .expect("the grc chapter was emitted");
     assert!(chapter.render_version > 0);
 
@@ -132,7 +132,7 @@ fn documents_carry_stable_uuids_and_provider_metadata() {
     assert_eq!(row.provider, "perseus");
     assert_eq!(row.kind, "Chapter");
     assert_eq!(row.source_label, "Perseus");
-    assert_eq!(row.markdown_uuid.as_deref(), Some(expected.as_str()));
+    assert_eq!(row.document_uuid.as_deref(), Some(expected.as_str()));
     // conversation_name carries the "<b>.<c> <edition-title>" form;
     // with no CTS the title is the short id.
     assert_eq!(row.conversation_name.as_deref(), Some("1.1 grc2"));
@@ -140,14 +140,14 @@ fn documents_carry_stable_uuids_and_provider_metadata() {
 
     let book = emitted
         .iter()
-        .find(|d| d.markdown_uuid == book_uuid("1"))
+        .find(|d| d.document_uuid == book_uuid("1"))
         .expect("the book index was emitted");
     assert_eq!(book.rows[0].uuid, book_uuid("1"));
     assert_eq!(book.rows[0].kind, "Book");
 }
 
 #[test]
-fn chapter_doc_carries_chapter_and_section_rows_sharing_markdown_uuid() {
+fn chapter_doc_carries_chapter_and_section_rows_sharing_document_uuid() {
     let parsed = parse::parse(&fixture_dir()).unwrap();
     let (_, emitted) = render_fixture(&parsed);
 
@@ -155,14 +155,14 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_markdown_uuid() {
     let ch11_grc = chapter_uuid("1", "1", GRC);
     let doc = emitted
         .iter()
-        .find(|d| d.markdown_uuid == ch11_grc)
+        .find(|d| d.document_uuid == ch11_grc)
         .expect("ch1.1 grc doc not emitted");
     assert_eq!(doc.rows.len(), 3, "expected chapter + 2 section rows");
     assert_eq!(doc.rows[0].kind, "Chapter");
     assert_eq!(doc.rows[1].kind, "Section");
     assert_eq!(doc.rows[2].kind, "Section");
     assert_eq!(
-        doc.rows[1].markdown_uuid.as_deref(),
+        doc.rows[1].document_uuid.as_deref(),
         Some(ch11_grc.as_str())
     );
     assert_eq!(doc.rows[1].uuid, paragraph_uuid("1", "1", "1", GRC));
@@ -174,7 +174,7 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_markdown_uuid() {
     let ch11_eng = chapter_uuid("1", "1", ENG);
     let doc_e = emitted
         .iter()
-        .find(|d| d.markdown_uuid == ch11_eng)
+        .find(|d| d.document_uuid == ch11_eng)
         .unwrap();
     assert_eq!(doc_e.rows.len(), 2);
 
@@ -185,7 +185,7 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_markdown_uuid() {
         assert!(
             chapter_md.contains(&needle),
             "{} missing div anchor for section row uuid={}",
-            doc.markdown_uuid,
+            doc.document_uuid,
             r.uuid
         );
     }
@@ -200,7 +200,7 @@ fn unaligned_corpus_emits_no_edges() {
         assert!(
             d.edges.is_empty(),
             "{} unexpectedly has edges",
-            d.markdown_uuid
+            d.document_uuid
         );
     }
 }

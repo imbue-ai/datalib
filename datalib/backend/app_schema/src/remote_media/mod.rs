@@ -18,7 +18,7 @@ pub mod media {
 }
 
 /// What an allow row covers. Its `key` is the thing named: the URL,
-/// the document's `markdown_uuid`, the host, the source's id, or for a
+/// the document's `document_uuid`, the host, the source's id, or for a
 /// `record`, [`record_key`].
 #[derive(
     Debug,

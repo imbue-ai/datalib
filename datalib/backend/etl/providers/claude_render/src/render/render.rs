@@ -21,7 +21,7 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::{render_batched_at, TextFormat};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{
     escape_md_block, escape_md_inline, escape_text, md_code_block, md_code_span, md_link_dest,
 };
@@ -142,7 +142,7 @@ pub fn render_all(
     blob_step: &str,
     options: RenderOptions,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     blob_bytes: u64,
 ) -> Result<RenderUnits> {
     let elapsed_ms = parsed.scan.scan_elapsed.map(|d| d.as_millis() as u64);
@@ -527,7 +527,7 @@ fn build_chat(
         org_name: conv.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: chat_uuid,
+            document_uuid: chat_uuid,
             source_ref: None,
             items,
         }],
@@ -712,7 +712,7 @@ fn build_project_page(
         org_name: project.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: page_uuid,
+            document_uuid: page_uuid,
             source_ref: None,
             items,
         }],
@@ -1596,7 +1596,7 @@ mod tree_tests {
         )
         .unwrap();
         let project = ids::project("cl", "p1").uuid;
-        let doc = |uuid: &str| docs.iter().find(|d| d.markdown_uuid == uuid).unwrap();
+        let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
         let roles = |n: &DataNodeRow| (n.parent_uuid.clone(), n.read_together, n.is_place);
 
         let page = doc(&project);

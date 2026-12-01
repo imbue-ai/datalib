@@ -78,6 +78,12 @@ fn person(
         inputs.push(Input::new("google_photos", id));
         blake3.clone()
     });
+    // The edge's id is `<person>#<photo source>`, and the source is its ref.
+    let photo_source = p
+        .photo
+        .as_ref()
+        .and_then(|(id, _)| id.rsplit_once('#'))
+        .map(|(_, source)| source.to_string());
     let emails = distinct(items(v, "emailAddresses").filter_map(|e| {
         let value = str_of(e, "value")?;
         Some(ContactHandle::email(which(e), value))
@@ -110,6 +116,7 @@ fn person(
         note: primary(v, "biographies").and_then(|b| str_of(b, "value")),
         photo,
         photo_url: None,
+        photo_source,
         source_url: person_page(&p.resource_name, login),
         inputs,
     }
@@ -139,6 +146,7 @@ fn label(g: &LoadedGoogleGroup, members: Vec<String>, login: Option<&str>) -> Pa
         note: None,
         photo: None,
         photo_url: None,
+        photo_source: None,
         source_url: label_page(&g.resource_name, login),
         inputs: vec![
             Input::new("google_contact_groups", &g.id),
@@ -359,7 +367,7 @@ fn items<'a>(person: &'a Value, field: &str) -> impl Iterator<Item = &'a Value> 
 mod tests {
     use super::*;
     use datalib_etl::progress::Progress;
-    use datalib_etl_render::grid_index::RenderedMarkdown;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::inputs::RawRange;
     use datalib_etl_render::section::join;
     use serde_json::json;
@@ -546,7 +554,7 @@ mod tests {
         assert_eq!(one(person("c9", json!({}))).display_name, None);
     }
 
-    fn rendered(people: Vec<LoadedGooglePerson>) -> Vec<RenderedMarkdown> {
+    fn rendered(people: Vec<LoadedGooglePerson>) -> Vec<RenderedDocument> {
         let parsed = ParsedContacts {
             contacts: parse(&people, &groups(), Some("picard@enterprise.test")),
             login: Some("picard@enterprise.test".into()),
@@ -567,7 +575,7 @@ mod tests {
         out
     }
 
-    fn named<'a>(docs: &'a [RenderedMarkdown], name: &str) -> &'a RenderedMarkdown {
+    fn named<'a>(docs: &'a [RenderedDocument], name: &str) -> &'a RenderedDocument {
         docs.iter()
             .find(|d| d.rows[0].contact.as_deref() == Some(name))
             .unwrap_or_else(|| panic!("no page for {name}"))
@@ -609,7 +617,7 @@ mod tests {
             .iter()
             .map(|f| f.under_uuid.as_str())
             .collect();
-        assert!(filed.contains(&label.markdown_uuid.as_str()), "{filed:?}");
+        assert!(filed.contains(&label.document_uuid.as_str()), "{filed:?}");
     }
 
     /// What a page reads decides what a change renders again: a contact
@@ -645,7 +653,7 @@ mod tests {
     #[test]
     fn a_problem_about_a_photo_opens_the_contacts_page() {
         let docs = rendered(vec![riker()]);
-        let page = &named(&docs, "William Riker").markdown_uuid;
+        let page = &named(&docs, "William Riker").document_uuid;
         for (table, id) in [
             ("google_people", format!("{BOOK}#people/c1")),
             ("google_photos", format!("{BOOK}#people/c1#PROFILE/1c1")),

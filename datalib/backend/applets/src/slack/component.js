@@ -189,11 +189,11 @@ export default function channels(appletId) {
             "sv-replies",
             `${plural(t.replies, "reply", "replies")} →`,
           );
-          link.addEventListener("click", () => openThread(t.markdown_uuid));
+          link.addEventListener("click", () => openThread(t.document_uuid));
           msg.appendChild(link);
         } else {
           const link = el("div", "sv-open", "open →");
-          link.addEventListener("click", () => openThread(t.markdown_uuid));
+          link.addEventListener("click", () => openThread(t.document_uuid));
           msg.appendChild(link);
         }
         nodes.push(msg);
@@ -222,8 +222,8 @@ export default function channels(appletId) {
     // Opening a document is a host command, and the source it opens is
     // a builtin view — an applet composes with the rest of the app
     // through card source like anything else.
-    function openThread(markdownUuid) {
-      ctx.host.openCards(`documentView(${JSON.stringify(markdownUuid)})`);
+    function openThread(documentUuid) {
+      ctx.host.openCards(`documentView(${JSON.stringify(documentUuid)})`);
     }
 
     ctx.setTitle("Slack");

@@ -9,7 +9,7 @@ import {
 } from "./documentMenu";
 
 const CHAT: DocumentAbout = {
-  markdown_uuid: "4c1e7b20-0000-4000-8000-000000009a07",
+  document_uuid: "4c1e7b20-0000-4000-8000-000000009a07",
   name: "Risa Survey Briefing",
   source_label: "ChatGPT",
   source_url: "https://chatgpt.com/c/4c1e7b20-0000-4000-8000-000000009a07",

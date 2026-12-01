@@ -2457,16 +2457,10 @@ feed of. The Add source form ticks it; in a hand-written config, set
   wrote beside `messages.json` are stored. Cause: the export format,
   and this source makes no network requests.
 - **An attachment the export does not hold is a warning, looked for
-  again every run.** It is a `chat_attachments:<message>#<name>` row
+  again every run.** It is a `chat_attachments:<message>#<message>/<name>` row
   with reason `not_found`, and its `chat_attachments.blake3` stays NULL.
   Cause: the export format (Takeout sometimes names files it did not
   include).
-- **Two attachments with the same file name in two conversations,
-  read in one sync, can end up with the same bytes.** The bytes read in
-  one run are held by file name, so the later file of that name replaces
-  the earlier, and both messages' attachment rows point at it. Cause:
-  Datalib's implementation (an accidental limitation; not covered by a
-  test). Nothing in the config changes it.
 
 ## Google Contacts
 

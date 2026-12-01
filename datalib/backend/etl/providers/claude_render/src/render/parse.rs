@@ -213,9 +213,6 @@ pub struct ParsedExport {
     pub conversations: Vec<ClaudeConversation>,
     /// Conversations whose rows would not build, by raw id, and why.
     pub failed: Vec<(String, String)>,
-    /// Count of docs (conversations + projects) `dolt_diff` reported as
-    /// unchanged.
-    pub docs_skipped: usize,
     pub scan: ScanResult,
     /// Where render reads the conversations' attachment bytes, a batch
     /// at a time. `None` when no store was read.
@@ -314,7 +311,6 @@ async fn parse_open(
     let first_user_uuid = db::first_user_uuid_from(&pool).await?;
     let all_convs = db::load_conversations_from(&pool).await?;
     let all_cowork = db::load_cowork_sessions_from(&pool).await?;
-    let total = all_convs.len() + all_cowork.len();
     let all_projects = load_project_rows(&pool).await?;
 
     let scan = scan_diff(
@@ -328,8 +324,8 @@ async fn parse_open(
     )
     .await?;
 
-    let (filtered, cowork, docs_skipped) = match &scan.render {
-        None => (all_convs, all_cowork, 0usize),
+    let (filtered, cowork) = match &scan.render {
+        None => (all_convs, all_cowork),
         Some(changed) => {
             let kept: Vec<LoadedConversation> = all_convs
                 .into_iter()
@@ -339,8 +335,7 @@ async fn parse_open(
                 .into_iter()
                 .filter(|s| changed.contains(&s.id))
                 .collect();
-            let skipped = total.saturating_sub(kept.len() + cowork.len());
-            (kept, cowork, skipped)
+            (kept, cowork)
         }
     };
 
@@ -355,7 +350,6 @@ async fn parse_open(
 
     let mut parsed = parse_loaded(raw);
     parse_cowork(&mut parsed, cowork);
-    parsed.docs_skipped = docs_skipped;
 
     // Projects go through the same changed-render-unit filter as
     // conversations.
@@ -374,15 +368,10 @@ async fn parse_open(
         .context("list the projects conversations are in")?;
     parsed.projects = match &scan.render {
         None => all_projects,
-        Some(changed) => {
-            let before = all_projects.len();
-            let kept: Vec<ProjectRow> = all_projects
-                .into_iter()
-                .filter(|p| changed.contains(&p.project_uuid))
-                .collect();
-            parsed.docs_skipped += before.saturating_sub(kept.len());
-            kept
-        }
+        Some(changed) => all_projects
+            .into_iter()
+            .filter(|p| changed.contains(&p.project_uuid))
+            .collect(),
     };
     parsed.scan = scan;
 

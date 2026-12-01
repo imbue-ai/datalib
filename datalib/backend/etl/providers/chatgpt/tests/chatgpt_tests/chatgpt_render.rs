@@ -36,7 +36,7 @@ fn renders_tng_fixture() {
 
     let md: BTreeMap<&str, String> = docs
         .iter()
-        .map(|d| (d.markdown_uuid.as_str(), join(&d.sections)))
+        .map(|d| (d.document_uuid.as_str(), join(&d.sections)))
         .collect();
     let mut bundle = String::new();
     for (uuid, body) in &md {
@@ -51,13 +51,13 @@ fn renders_tng_fixture() {
     insta::assert_snapshot!("tng_rendered_docs", docs_bundle(&docs));
 }
 
-fn docs_bundle(docs: &[datalib_etl_render::grid_index::RenderedMarkdown]) -> String {
-    let mut sorted: Vec<&datalib_etl_render::grid_index::RenderedMarkdown> = docs.iter().collect();
-    sorted.sort_by(|a, b| a.markdown_uuid.cmp(&b.markdown_uuid));
+fn docs_bundle(docs: &[datalib_etl_render::grid_index::RenderedDocument]) -> String {
+    let mut sorted: Vec<&datalib_etl_render::grid_index::RenderedDocument> = docs.iter().collect();
+    sorted.sort_by(|a, b| a.document_uuid.cmp(&b.document_uuid));
     let mut out = String::new();
     for d in sorted {
         out.push_str("=== ");
-        out.push_str(&d.markdown_uuid);
+        out.push_str(&d.document_uuid);
         out.push_str(" ===\n");
         let v = serde_json::json!({
             "render_version": d.render_version,

@@ -106,7 +106,7 @@ async fn every_photo_becomes_a_document_row() {
         assert!(row.is_document);
         assert_eq!(row.kind, "Photo");
         assert_eq!(row.item_count, Some(1));
-        assert_eq!(row.markdown_uuid.as_deref(), Some(row.uuid.as_str()));
+        assert_eq!(row.document_uuid.as_deref(), Some(row.uuid.as_str()));
         assert_eq!(row.image, Some(format!("datalib:photo/{}", row.uuid)));
         assert_eq!(b.photo.kind, MediaKind::Photo);
     }

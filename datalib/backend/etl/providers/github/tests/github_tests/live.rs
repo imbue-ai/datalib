@@ -54,7 +54,7 @@ async fn github_live_single_pr_snapshot() {
     let pr = &parsed.change_requests[0];
 
     let stanza = "github_live";
-    let mut docs: Vec<datalib_etl_render::grid_index::RenderedMarkdown> = Vec::new();
+    let mut docs: Vec<datalib_etl_render::grid_index::RenderedDocument> = Vec::new();
     render_github(
         &parsed,
         stanza,
@@ -66,7 +66,7 @@ async fn github_live_single_pr_snapshot() {
     )
     .expect("render_github failed");
 
-    let document_rendered = docs.iter().any(|d| d.markdown_uuid == pr.uuid);
+    let document_rendered = docs.iter().any(|d| d.document_uuid == pr.uuid);
     assert!(document_rendered, "no document rendered for {}", pr.uuid);
     assert!(
         docs.iter().any(|d| !d.rows.is_empty()),

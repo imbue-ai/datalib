@@ -49,7 +49,7 @@ pub(crate) fn rows_for(
                 &cr.number.to_string(),
             ])))
             .upstream_entity_kind(Some(profile.doc_entity_kind.to_string()))
-            .markdown_uuid(Some(cr.uuid.clone()))
+            .document_uuid(Some(cr.uuid.clone()))
             .lineage(&tree.change_request)
             .build_or_record(stanza, &cr.uuid, version, problems),
     );
@@ -81,7 +81,7 @@ pub(crate) fn rows_for(
                     &c.external_id.to_string(),
                 ])))
                 .upstream_entity_kind(Some(c.entity_kind.to_string()))
-                .markdown_uuid(Some(cr.uuid.clone()))
+                .document_uuid(Some(cr.uuid.clone()))
                 .lineage(&tree.inside)
                 .build_or_record(stanza, &cr.uuid, version, problems),
         );

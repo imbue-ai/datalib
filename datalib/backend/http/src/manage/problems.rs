@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use datalib_columns::{Chip, ChipKind};
 use datalib_problem_mutes::{Counted, Counter, Tally};
-use datalib_problems::{Severity, METRIC};
+use datalib_problems::{severity_in_metric_labels, Severity, METRIC};
 use datalib_runs::MetricValue;
 
 /// What one step last reported of itself, from the run store.
@@ -57,7 +57,7 @@ pub fn counts_by_step(
         entry.failed_processes_reported_in = m.reported_in.to_string();
     }
     for m in problems.iter().filter(|m| m.name == METRIC) {
-        let Some(severity) = Severity::from_metric_labels(&m.labels) else {
+        let Some(severity) = severity_in_metric_labels(&m.labels) else {
             continue;
         };
         let entry = out.entry(m.step.clone()).or_default();
@@ -278,11 +278,11 @@ fn draw(d: &Drawn) -> Vec<Chip> {
 /// The System row's chip: the config's warnings, each in words on
 /// hover. A warning drops nothing, so no entry's row says it; this is
 /// where the app shows what `datalib-pipeline check` would print.
-pub fn config_warning_chips(diagnostics: &[datalib_dag::Diagnostic]) -> Vec<Chip> {
+pub fn config_warning_chips(diagnostics: &[datalib_config::Diagnostic]) -> Vec<Chip> {
     let warnings: Vec<String> = diagnostics
         .iter()
-        .filter(|d| d.severity == datalib_dag::Severity::Warning)
-        .map(datalib_dag::Diagnostic::describe)
+        .filter(|d| d.severity == datalib_config::Severity::Warning)
+        .map(datalib_config::Diagnostic::describe)
         .collect();
     if warnings.is_empty() {
         return Vec::new();

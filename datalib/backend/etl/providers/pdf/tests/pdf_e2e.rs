@@ -108,7 +108,7 @@ impl Harness {
         &self,
     ) -> Result<(
         render::RenderSummary,
-        Vec<datalib_etl_render::grid_index::RenderedMarkdown>,
+        Vec<datalib_etl_render::grid_index::RenderedDocument>,
     )> {
         let mut emitted = Vec::new();
         let mut sink = |md| {
@@ -541,12 +541,12 @@ async fn render_emits_markdown_with_page_anchors_matching_grid_rows() -> Result<
                 body.contains(&format!(r#"data-section-uuid="{}""#, r.uuid)),
                 "page row {} has no anchor in {}",
                 r.uuid,
-                m.markdown_uuid
+                m.document_uuid
             );
         }
         // What the `unified_grid_and_search_index` step consumes rides on the emitted
         // document itself.
-        assert!(!m.rows.is_empty(), "{} projected no rows", m.markdown_uuid);
+        assert!(!m.rows.is_empty(), "{} projected no rows", m.document_uuid);
     }
 
     // The two-page v2 log specifically: it is the revision, so it has
@@ -593,8 +593,8 @@ async fn every_row_names_the_document_it_rides_on() -> Result<()> {
         assert!(!m.rows.is_empty(), "a rendered doc must emit rows");
         for r in &m.rows {
             assert_eq!(
-                r.markdown_uuid.as_deref(),
-                Some(m.markdown_uuid.as_str()),
+                r.document_uuid.as_deref(),
+                Some(m.document_uuid.as_str()),
                 "{} row {} names a different document",
                 r.kind,
                 r.uuid

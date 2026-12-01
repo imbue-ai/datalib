@@ -476,7 +476,7 @@ Pick the surface that fits the question:
   message/document/entity across all sources, with `provider`, `kind`,
   `created_at`, `modified_at`, `touched_at`, `author`, `channel`, `conversation_uuid`,
   `preview` (the first 240 characters of the row's text; the whole text
-  is in the document's markdown), `markdown_uuid` (the document the row is
+  is in the document's markdown), `document_uuid` (the document the row is
   in), etc. `is_document = 1`
   picks the one row per rendered document — the thread, the
   conversation, the PR, the page — and leaves out the messages inside
@@ -532,9 +532,9 @@ Pick the surface that fits the question:
     that, history, diffs and a crashed writer.
 - **Markdown** — each conversation or document as human-readable
   markdown: `datalib-step markdown <data root> --source <group> --document
-  <markdown_uuid>` prints one, `--out <folder>` writes every one as
-  `<folder>/<group>/<markdown_uuid>.md`, and `GET
-  /applet/unified_grid_and_search_index/chat/{markdown_uuid}` serves it.
+  <document_uuid>` prints one, `--out <folder>` writes every one as
+  `<folder>/<group>/<document_uuid>.md`, and `GET
+  /applet/unified_grid_and_search_index/chat/{document_uuid}` serves it.
   The render store keeps every document; there are no `.md` files under
   `<group>/render_markdown/` to read.
 - **Raw stores** — the per-source doltlite stores under

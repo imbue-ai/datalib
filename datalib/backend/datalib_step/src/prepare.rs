@@ -1300,7 +1300,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             crate::hints::classify(&err),
-            datalib_dag::FailureKind::Incompatible,
+            datalib_step_protocol::FailureKind::Incompatible,
             "{err:#}"
         );
         assert_eq!(
@@ -1331,7 +1331,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             crate::hints::classify(&err),
-            datalib_dag::FailureKind::Incompatible
+            datalib_step_protocol::FailureKind::Incompatible
         );
     }
 
@@ -1679,7 +1679,7 @@ mod tests {
             index
                 .put(&[datalib_search_index::IndexDoc {
                     source_id: "mail".into(),
-                    markdown_uuid: "d".into(),
+                    document_uuid: "d".into(),
                     key,
                     title: "Ten Forward".into(),
                     head: None,

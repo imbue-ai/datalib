@@ -7,7 +7,7 @@
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{
     escape_attr, escape_name_inline, escape_name_text, escape_text, without_bidi_controls,
 };
@@ -75,7 +75,7 @@ pub fn render_all(
     contacts: &[ContactDoc],
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary {
         contacts_total: contacts.len(),
@@ -101,7 +101,7 @@ pub fn render_into(
     contacts: &[ContactDoc],
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     for doc in contacts {
         summary.documents.push(doc.doc_uuid.clone());
@@ -124,7 +124,7 @@ fn render_one(
     profile: &ContactRenderProfile,
     doc: &ContactDoc,
     source_id: &str,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let m_uuid = &doc.doc_uuid;
     let contact = &doc.contact;
@@ -158,9 +158,9 @@ fn render_one(
 
     // `row` reaches the index through `on_doc_complete` below; the
     // renderer writes no projection of its own.
-    on_doc_complete(RenderedMarkdown {
+    on_doc_complete(RenderedDocument {
         text_hash_blake3: None,
-        markdown_uuid: m_uuid.clone(),
+        document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: contact
             .modified_at
@@ -416,7 +416,7 @@ fn summary(contact: &NormalizedContact) -> String {
 fn front(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> Front {
     let contact = &doc.contact;
     let mut front = Front::new()
-        .plain("markdown_uuid", &doc.doc_uuid)
+        .plain("document_uuid", &doc.doc_uuid)
         .plain("source_id", source_id)
         .plain("provider", profile.provider)
         .text("group", &doc.group_label);
@@ -630,7 +630,7 @@ fn build_grid_row(
         .upstream_id(Some(contact.key.clone()).filter(|k| !k.is_empty()))
         .upstream_entity_kind(Some(profile.contact_entity_kind.to_string()))
         .upstream_account(doc.upstream_account.clone())
-        .markdown_uuid(Some(doc.doc_uuid.clone()))
+        .document_uuid(Some(doc.doc_uuid.clone()))
         .build_or_record(source_id, &doc.doc_uuid, profile.render_version, problems)
 }
 
@@ -1011,8 +1011,8 @@ mod tests {
         let mut opaque = mk_contact();
         opaque.doc_uuid = "44444444-4444-4444-4444-444444444444".to_string();
         opaque.contact.photo = Some(stored("application/octet-stream"));
-        let mut got: Vec<RenderedMarkdown> = Vec::new();
-        let mut sink = |r: RenderedMarkdown| -> Result<()> {
+        let mut got: Vec<RenderedDocument> = Vec::new();
+        let mut sink = |r: RenderedDocument| -> Result<()> {
             got.push(r);
             Ok(())
         };
@@ -1029,7 +1029,7 @@ mod tests {
             .map(|r| r.contacts[0].photo_url.clone())
             .collect();
         assert_eq!(urls, [Some(address.clone()), None, None]);
-        let page = |r: &RenderedMarkdown| join(&r.sections);
+        let page = |r: &RenderedDocument| join(&r.sections);
         assert!(page(&got[0]).contains(&format!("]({address})")));
         assert!(page(&got[2]).contains(&format!("]({address})")));
         assert!(!page(&got[1]).contains("contact-photo"));
@@ -1045,7 +1045,7 @@ mod tests {
             datalib_schema::problems::Reason::BlobMissing,
             &"ab".repeat(32),
         )];
-        let mut got: Vec<RenderedMarkdown> = Vec::new();
+        let mut got: Vec<RenderedDocument> = Vec::new();
         render_all(
             &mk_profile(),
             &[doc],
@@ -1238,7 +1238,7 @@ mod tests {
     /// logged and left out.
     #[test]
     fn a_sink_that_refuses_fails_the_render() {
-        let mut refuse = |_: RenderedMarkdown| -> Result<()> { anyhow::bail!("no room") };
+        let mut refuse = |_: RenderedDocument| -> Result<()> { anyhow::bail!("no room") };
         let err = render_all(
             &mk_profile(),
             &[mk_contact()],

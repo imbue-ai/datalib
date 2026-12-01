@@ -25,7 +25,7 @@ fn page(id: &str, title: &str) -> serde_json::Value {
 fn render(parsed: &ParsedNotion) -> Vec<String> {
     let mut emitted = Vec::new();
     {
-        let mut on_doc = |md: datalib_etl_render::grid_index::RenderedMarkdown| {
+        let mut on_doc = |md: datalib_etl_render::grid_index::RenderedDocument| {
             emitted.push(join(&md.sections));
             Ok(())
         };

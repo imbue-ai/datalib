@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use datalib_dag::config::{ConfigCheck, DagConfig};
+use datalib_config::DagConfig;
+use datalib_dag::config_check::ConfigCheck;
 use datalib_dag::supervisor::announce::Listener;
 use datalib_dag::supervisor::pass::PassRow;
 use datalib_dag::supervisor::serve::{self, ServeEvent};
@@ -37,7 +38,7 @@ const WIPE_WAIT: Duration = Duration::from_secs(10);
 /// marked `needs_rerun` has run again or been turned off.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Upgrade {
-    /// The upgrade is not over: the library waits on this alone.
+    /// The upgrade is not over; what the app shows may be incomplete.
     pub upgrading: bool,
     /// The pass is running: a step it has not reached, and what reads
     /// one, waits for it.
@@ -48,8 +49,8 @@ pub struct Upgrade {
     pub settled: bool,
     /// The request the loop opened to re-run what the pass marked, while
     /// it is open: every step it reaches, the index below them included,
-    /// runs before the library opens, and every other request waits for
-    /// it.
+    /// runs before the upgrade is over, and every other request waits
+    /// for it.
     pub request: Option<String>,
     /// Every step the pass runs `--prepare` for, in the order it runs
     /// them.
@@ -490,10 +491,7 @@ fn purge_refusal(cfg: &DagConfig, groups: &[String]) -> Option<String> {
     if groups.is_empty() {
         return Some("no groups to delete".into());
     }
-    if let Some(bad) = groups
-        .iter()
-        .find(|g| !datalib_dag::config::usable_group_id(g))
-    {
+    if let Some(bad) = groups.iter().find(|g| !datalib_config::usable_group_id(g)) {
         return Some(format!("{bad:?} is not a group id"));
     }
     let named: BTreeSet<&str> = cfg
@@ -642,7 +640,7 @@ mod tests {
     fn root_keeping_one_group() -> tempfile::TempDir {
         let td = tempfile::tempdir().unwrap();
         std::fs::write(
-            datalib_dag::config::root_config_path(td.path()),
+            datalib_config::root_config_path(td.path()),
             "[[groups]]\nid = \"keep\"\n[[steps]]\nid = \"keep/raw\"\ncommand = \"x\"\n",
         )
         .unwrap();

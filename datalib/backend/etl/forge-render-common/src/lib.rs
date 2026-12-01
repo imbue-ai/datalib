@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::Result;
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_handle::Handle;
@@ -259,7 +259,7 @@ pub fn render_all(
     parsed: &Parsed,
     stanza: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
     tracing::info!(
@@ -280,9 +280,9 @@ pub fn render_all(
         let mut problems: Vec<ProblemRow> = Vec::new();
         let tree = tree::of(profile, cr, stanza);
         let rows = grid_rows::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
-        on_doc_complete(RenderedMarkdown {
+        on_doc_complete(RenderedDocument {
             text_hash_blake3: None,
-            markdown_uuid: cr.uuid.clone(),
+            document_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),
             upstream_cursor: None,
             render_unit_key: Some(cr.row_id.clone()),

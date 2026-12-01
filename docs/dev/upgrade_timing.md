@@ -144,7 +144,8 @@ start, end and peak RSS) and from the lines each step logs to `log`.
   closing (`run`: to when the loop went quiet).
 - **Upgrade screen up** runs from the pass opening to the upgrade's
   end: the later of the `prepare` job's close and its request's, as long
-  as the app stands its upgrade screen in front of the library. A build
+  as the app's upgrade pill is up and what it shows may be incomplete
+  (earlier builds put a screen in front of the library for it). A build
   that keeps the job open until its re-runs are done closes the job
   last; an earlier one closed it with the pass.
 - **Prepare pass**: from the `prepare` job's open to the upgrade's

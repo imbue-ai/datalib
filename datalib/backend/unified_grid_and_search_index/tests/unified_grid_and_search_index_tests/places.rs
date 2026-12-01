@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use datalib_etl::stop::StopFlag;
 use datalib_etl_render::grid_index::{
-    build_grid_index_for, close_index, RenderedMarkdown, RenderedNode,
+    build_grid_index_for, close_index, RenderedDocument, RenderedNode,
 };
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_schema::data_nodes::TREE_INDEXES;
@@ -47,13 +47,13 @@ pub(crate) fn row(uuid: &str, parent: &str, markdown: &str, created_at: &str) ->
         .author(Some("Geordi La Forge".to_string()))
         .conversation_uuid(markdown)
         .body(format!("about {uuid}"))
-        .markdown_uuid(Some(markdown.to_string()))
+        .document_uuid(Some(markdown.to_string()))
         .parent_uuid(Some(parent.to_string()))
         .build()
         .expect("a valid row")
 }
 
-fn thread(t: &str, minute: u32) -> RenderedMarkdown {
+fn thread(t: &str, minute: u32) -> RenderedDocument {
     thread_in("ws", "bridge", t, minute)
 }
 
@@ -93,7 +93,7 @@ pub(crate) fn channel(ws: &str, channel: &str) -> DataNodeRow {
 /// Thread `t` at `minute`, in `channel` of workspace `ws`, which are
 /// emitted on their own: the thread's document tells of its own node
 /// alone, as Slack's renderer does.
-pub(crate) fn thread_in(ws: &str, channel_uuid: &str, t: &str, minute: u32) -> RenderedMarkdown {
+pub(crate) fn thread_in(ws: &str, channel_uuid: &str, t: &str, minute: u32) -> RenderedDocument {
     let in_channel = Lineage::top()
         .below(&workspace(ws))
         .below(&channel(ws, channel_uuid));
@@ -108,9 +108,9 @@ pub(crate) fn thread_in(ws: &str, channel_uuid: &str, t: &str, minute: u32) -> R
     .under(&in_channel);
     let mut own = row(t, channel_uuid, t, &stamp(minute));
     own.place_uuid = in_channel.place_uuid.clone();
-    RenderedMarkdown {
+    RenderedDocument {
         text_hash_blake3: None,
-        markdown_uuid: t.to_string(),
+        document_uuid: t.to_string(),
         source_id: SOURCE.to_string(),
         upstream_cursor: None,
         render_unit_key: None,
@@ -149,7 +149,7 @@ fn containers() -> Vec<DataNodeRow> {
 /// Threads `t1`..`t3` in `bridge`, each a document. `t1` holds messages
 /// `m1`..`m5` a minute apart from minute 10. `t2` and `t3` are filed under
 /// the label `lbl`, and `t2` under the workspace too.
-fn documents() -> Vec<RenderedMarkdown> {
+fn documents() -> Vec<RenderedDocument> {
     let (mut t1, mut t2, mut t3) = (thread("t1", 1), thread("t2", 2), thread("t3", 3));
     for i in 1..=5 {
         let m = format!("m{i}");
@@ -177,7 +177,7 @@ async fn seeded() -> Library {
 }
 
 impl Library {
-    async fn sync(&self, nodes: Vec<DataNodeRow>, docs: Vec<RenderedMarkdown>, gone: Vec<&str>) {
+    async fn sync(&self, nodes: Vec<DataNodeRow>, docs: Vec<RenderedDocument>, gone: Vec<&str>) {
         sync(&self.root, nodes, docs, gone).await;
     }
 }
@@ -187,7 +187,7 @@ impl Library {
 pub(crate) async fn sync(
     root: &Path,
     nodes: Vec<DataNodeRow>,
-    docs: Vec<RenderedMarkdown>,
+    docs: Vec<RenderedDocument>,
     gone: Vec<&str>,
 ) {
     let rendered = datalib_etl::layout::render_markdown_root(root, SOURCE);
@@ -339,7 +339,7 @@ async fn a_level_holds_only_places() {
             kind: "Slack workspace".into(),
             name: Some("#ws".into()),
             preview: Some(String::new()),
-            markdown_uuid: None,
+            document_uuid: None,
             places_below: true,
         }]
     );
@@ -366,7 +366,7 @@ async fn a_level_holds_only_places() {
     library.sync(vec![], vec![wiki], vec![]).await;
     let page = level(repo, "bridge", 10).await;
     assert_eq!(page.len(), 1, "{page:?}");
-    assert_eq!(page[0].markdown_uuid.as_deref(), Some("wiki"));
+    assert_eq!(page[0].document_uuid.as_deref(), Some("wiki"));
     assert_eq!(page[0].preview.as_deref(), Some("about wiki"));
 }
 
@@ -402,7 +402,7 @@ async fn a_node_is_read_by_its_uuid() {
             kind: "Slack channel".into(),
             name: Some("#bridge".into()),
             preview: Some(String::new()),
-            markdown_uuid: None,
+            document_uuid: None,
             places_below: false,
         })
     );
@@ -411,7 +411,7 @@ async fn a_node_is_read_by_its_uuid() {
         .await
         .expect("read t1")
         .expect("t1 is a node");
-    assert_eq!(thread.markdown_uuid.as_deref(), Some("t1"), "{thread:?}");
+    assert_eq!(thread.document_uuid.as_deref(), Some("t1"), "{thread:?}");
     assert_eq!(repo.node("nowhere").await.expect("read nowhere"), None);
 }
 

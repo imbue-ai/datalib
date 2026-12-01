@@ -678,8 +678,18 @@ const nothing = computed(() => {
   }
 });
 
+/// The photos that would not load: a source's photo the server answers
+/// 404 for, its bytes not (or no longer) held. Each is no photo, so the
+/// card never draws a broken image.
+const unloadable = ref<Set<string>>(new Set());
+function photoFailed(ev: Event) {
+  const src = (ev.target as HTMLImageElement).getAttribute("src");
+  if (src) unloadable.value = new Set([...unloadable.value, src]);
+}
+
 function photoOf(c: NormalizedContact): string | null {
-  return c.photo_url ?? null;
+  const url = c.photo_url ?? null;
+  return url && !unloadable.value.has(url) ? url : null;
 }
 
 const headPhoto = computed(() => {
@@ -693,7 +703,13 @@ const headPhoto = computed(() => {
 <template>
   <div class="person" @click="onClick" @dblclick="onDblClick" @contextmenu="onContextMenu">
     <header class="person-head">
-      <img v-if="headPhoto" class="person-head-photo" :src="headPhoto" alt="" />
+      <img
+        v-if="headPhoto"
+        class="person-head-photo"
+        :src="headPhoto"
+        alt=""
+        @error="photoFailed"
+      />
       <div class="person-head-text">
         <h1 class="person-name" :ref="(el) => drawHeading(el, version)"></h1>
         <p v-if="model.mine || model.sharedBy.length || canAdd" class="person-about">
@@ -936,6 +952,7 @@ const headPhoto = computed(() => {
           class="person-photo"
           :src="photoOf(s.contact)!"
           alt=""
+          @error="photoFailed"
           :title="model.mine ? 'Drag onto your contact’s photo to use it' : undefined"
         />
         <div>

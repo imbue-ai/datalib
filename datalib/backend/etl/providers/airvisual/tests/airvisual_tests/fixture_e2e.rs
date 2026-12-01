@@ -11,7 +11,7 @@ use datalib_etl_airvisual_config::AirvisualDevice;
 use datalib_etl_airvisual_render::render::parse::{inputs, parse};
 use datalib_etl_airvisual_render::render::render::render_all;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_sql::{test_sql, Sql};
@@ -184,7 +184,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     let tenfwd = parsed.devices.iter().find(|d| d.id == "TENFWD10X").unwrap();
     assert_eq!(tenfwd.last_ts_ms, Some(at("2024-11-03 11:45:09")));
     let mut emitted = Vec::new();
-    let mut on_doc = |md: RenderedMarkdown| {
+    let mut on_doc = |md: RenderedDocument| {
         emitted.push(md);
         Ok(())
     };

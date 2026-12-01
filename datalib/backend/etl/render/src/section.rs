@@ -148,7 +148,7 @@ impl Section {
 
 /// The rows the render store keeps of a document's sections, each at its
 /// place among all of them.
-pub fn stored(markdown_uuid: &str, sections: &[Section]) -> Vec<SectionRow> {
+pub fn stored(document_uuid: &str, sections: &[Section]) -> Vec<SectionRow> {
     sections
         .iter()
         .enumerate()
@@ -156,14 +156,14 @@ pub fn stored(markdown_uuid: &str, sections: &[Section]) -> Vec<SectionRow> {
             let row = match &s.kept {
                 Kept::Frame => return None,
                 Kept::Whole => SectionRow {
-                    markdown_uuid: markdown_uuid.to_string(),
+                    document_uuid: document_uuid.to_string(),
                     seq: seq as i64,
                     uuid: s.uuid.clone(),
                     text: s.md.clone(),
                     framed: true,
                     ..SectionRow::default()
                 },
-                Kept::Item(item) => item.row(markdown_uuid, seq as i64, s.uuid.clone()),
+                Kept::Item(item) => item.row(document_uuid, seq as i64, s.uuid.clone()),
             };
             Some(SectionRow {
                 class: s.class.clone(),
@@ -175,13 +175,13 @@ pub fn stored(markdown_uuid: &str, sections: &[Section]) -> Vec<SectionRow> {
 
 /// How the store keeps what `sections` does not: each piece of layout,
 /// whole. With [`stored`] it spells the document back ([`spell`]).
-pub fn drawn(markdown_uuid: &str, sections: &[Section]) -> Vec<DrawingRow> {
+pub fn drawn(document_uuid: &str, sections: &[Section]) -> Vec<DrawingRow> {
     sections
         .iter()
         .enumerate()
         .filter(|(_, s)| s.kept == Kept::Frame)
         .map(|(seq, s)| DrawingRow {
-            markdown_uuid: markdown_uuid.to_string(),
+            document_uuid: document_uuid.to_string(),
             seq: seq as i64,
             md: s.md.clone(),
         })
@@ -190,7 +190,7 @@ pub fn drawn(markdown_uuid: &str, sections: &[Section]) -> Vec<DrawingRow> {
 
 /// The folds the store keeps of a document's sections, each at its place
 /// among all of them.
-pub fn folds(markdown_uuid: &str, sections: &[Section]) -> Vec<FoldRow> {
+pub fn folds(document_uuid: &str, sections: &[Section]) -> Vec<FoldRow> {
     sections
         .iter()
         .enumerate()
@@ -200,7 +200,7 @@ pub fn folds(markdown_uuid: &str, sections: &[Section]) -> Vec<FoldRow> {
                 Fold::Close => (None, None),
             };
             Some(FoldRow {
-                markdown_uuid: markdown_uuid.to_string(),
+                document_uuid: document_uuid.to_string(),
                 seq: seq as i64,
                 class,
                 summary,
@@ -633,7 +633,7 @@ mod tests {
             Section::unkeyed("Page 2 text\n".into()),
         ];
         let whole = |seq: i64, uuid: Option<&str>, text: &str| SectionRow {
-            markdown_uuid: "doc".into(),
+            document_uuid: "doc".into(),
             seq,
             uuid: uuid.map(String::from),
             text: text.into(),
