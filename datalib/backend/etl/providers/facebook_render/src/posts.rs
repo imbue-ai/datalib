@@ -527,7 +527,7 @@ fn one_item_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: post.uuid,
+            document_uuid: post.uuid,
             source_ref: None,
             items: vec![item],
         }],

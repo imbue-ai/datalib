@@ -17,7 +17,7 @@ fn applet_command() -> String {
 }
 
 fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str)]) {
-    use datalib_etl_render::grid_index::RenderedMarkdown;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
     use datalib_schema::grid_rows::GridRow;
 
@@ -39,7 +39,7 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             .message_index(index)
             .conversation_uuid(md)
             .body(text)
-            .markdown_uuid(Some(md.to_string()))
+            .document_uuid(Some(md.to_string()))
             .build()
             .unwrap()
     };
@@ -58,9 +58,9 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
 
     let store = IndexedMarkdownStore::open(tree).unwrap();
     store
-        .put_document(&RenderedMarkdown {
+        .put_document(&RenderedDocument {
             text_hash_blake3: None,
-            markdown_uuid: md.to_string(),
+            document_uuid: md.to_string(),
             source_id: "slack".into(),
             upstream_cursor: None,
             render_unit_key: None,

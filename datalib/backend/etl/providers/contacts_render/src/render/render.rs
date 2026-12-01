@@ -10,7 +10,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl_contact_common::{
     card_node, chip_handle, render_all as cc_render_all, ContactDoc, ContactRenderProfile,
 };
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{keys_reading, RawRange, RenderUnit, RenderUnits};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -19,7 +19,7 @@ use datalib_schema::problems::{Problem, Reason};
 use datalib_etl_contacts::ingest::schema_raw::member_uid;
 
 use super::ids;
-use super::parse::{ParsedContact, ParsedContacts};
+use super::parse::{HeldPhotos, ParsedContact, ParsedContacts};
 use datalib_schema::providers::Provider;
 
 /// Bump when the rendered layout changes enough that every existing
@@ -49,7 +49,8 @@ use datalib_schema::providers::Provider;
 /// a number with no country code is a term by its digits.
 /// 21: each address book and category is emitted once, empty books too,
 /// and a card carries none of them, nor its groups' own cards.
-pub const RENDER_VERSION: u32 = 21;
+/// 22: a Google contact's photo is linked by its key.
+pub const RENDER_VERSION: u32 = 22;
 
 /// Every card by `(addressbook, UID)`, for a group to name its members.
 type Cards<'a> = HashMap<(&'a str, &'a str), &'a ParsedContact>;
@@ -82,7 +83,7 @@ pub fn render_all(
     source_id: &str,
     progress: &Progress,
     range: RawRange<'_>,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderUnits> {
     let profile = |contact_kind: datalib_schema::kinds::Kind| ContactRenderProfile {
         provider: Provider::Contacts,
@@ -263,7 +264,7 @@ fn normalize(
     source_id: &str,
     cards: &Cards,
     groups: &Groups,
-    held_photos: &HashMap<String, Photo>,
+    held_photos: &HeldPhotos,
 ) -> ContactDoc {
     let id = ids::contact(source_id, &contact.addressbook, &contact.uid);
     let kind = if contact.is_group {
@@ -333,7 +334,7 @@ fn normalize(
     let mut problems = Vec::new();
     person.photo = match (&contact.photo, &contact.photo_url) {
         (Some(hash), _) => {
-            let held = held_photos.get(hash).cloned();
+            let held = held_photos.photo(hash, contact.photo_source.as_deref());
             if held.is_none() {
                 problems.push(Problem::field("photo", Reason::BlobMissing, hash));
             }
@@ -444,6 +445,7 @@ mod tests {
             note: Some("Make it so.".to_string()),
             photo: None,
             photo_url: None,
+            photo_source: None,
             source_url: None,
         }
     }
@@ -485,7 +487,13 @@ mod tests {
         ];
         want.sort();
         assert_eq!(got, want);
-        let doc = normalize(&card, "tng", &Cards::new(), &Groups::new(), &HashMap::new());
+        let doc = normalize(
+            &card,
+            "tng",
+            &Cards::new(),
+            &Groups::new(),
+            &HeldPhotos::default(),
+        );
         assert!(doc.address_book.as_ref().is_some_and(|b| b.owns_itself()));
     }
 
@@ -502,17 +510,47 @@ mod tests {
             blake3: hash.clone(),
             content_type: "image/png".into(),
         };
-        let held = HashMap::from([(hash.clone(), stored.clone())]);
+        let held = HeldPhotos {
+            step: "tng_contacts/ingest".into(),
+            by_hash: HashMap::from([(
+                hash.clone(),
+                datalib_etl::blob_cas::Described {
+                    blake3: hash.clone(),
+                    byte_len: 3,
+                    content_type: Some("image/png".into()),
+                },
+            )]),
+        };
         let n = normalize(&card, "tng_contacts", &Cards::new(), &Groups::new(), &held);
         assert_eq!(n.contact.photo, Some(stored));
         assert!(n.problems.is_empty());
+
+        // A Google contact's photo is linked by its key on `google_photos`.
+        let mut google = card.clone();
+        google.photo_source = Some("PROFILE/1c1".into());
+        let n = normalize(
+            &google,
+            "tng_contacts",
+            &Cards::new(),
+            &Groups::new(),
+            &held,
+        );
+        assert_eq!(
+            n.contact.photo,
+            Some(Photo::Keyed {
+                step: "tng_contacts/ingest".into(),
+                edge: "google_photos".into(),
+                file: "PROFILE/1c1".into(),
+                content_type: "image/png".into(),
+            })
+        );
 
         let n = normalize(
             &card,
             "tng_contacts",
             &Cards::new(),
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(n.contact.photo, None);
         let reasons: Vec<Reason> = n.problems.iter().map(|p| p.reason).collect();
@@ -526,7 +564,7 @@ mod tests {
             "tng_contacts",
             &Cards::new(),
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(
             n.doc_uuid,
@@ -572,7 +610,7 @@ mod tests {
             "tng_contacts",
             &Cards::new(),
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(
             n.contact.note.as_deref(),
@@ -594,7 +632,7 @@ mod tests {
             "fastmail_contacts",
             &Cards::new(),
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(
             n.contact.modified_at.as_deref(),
@@ -639,7 +677,7 @@ mod tests {
             "tng_contacts",
             &cards,
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(n.contact.members, ["Jean-Luc Picard", "urn:uuid:tng-q"]);
         let handles: Vec<Option<&str>> = n
@@ -684,7 +722,7 @@ mod tests {
             "tng_contacts",
             &Cards::new(),
             &groups,
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(n.contact.groups, vec!["Away Team", "Senior Staff"]);
         let rows: Vec<&str> = n.inputs.iter().map(|i| i.id.as_str()).collect();
@@ -718,7 +756,7 @@ mod tests {
             "tng_contacts",
             &Cards::new(),
             &groups,
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         let listed: Vec<&str> = n.contact.groups.iter().map(String::as_str).collect();
         assert_eq!(listed, vec!["Away Team", "Starred", "Bridge crew"]);
@@ -764,7 +802,7 @@ mod tests {
             "tng_contacts",
             &Cards::new(),
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         let book = n.address_book.expect("the card is in an address book");
         assert_eq!(

@@ -14,9 +14,10 @@ use anyhow::{Context, Result};
 use datalib_contact_schema::is_drawable_photo;
 use datalib_etl::blob_cas::{self, BlobBundle};
 use datalib_etl::progress::Progress;
+use datalib_etl_beeper::ingest::MEDIA_FILES;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderUnits};
 use datalib_etl_chat_common::NormalizedChat;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::pages::batches;
 use datalib_etl_render::photo;
 
@@ -43,7 +44,8 @@ use super::parse::{DocRenderUnit, ParsedBeeper};
 /// v10: a room is one document, under the room's own uuid; a reply is a
 ///      reply edge to the message it answers.
 /// v11: an attachment is linked by its key, its path under `media/`.
-pub const RENDER_VERSION: u32 = 11;
+/// v12: so is an avatar.
+pub const RENDER_VERSION: u32 = 12;
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {
@@ -63,7 +65,7 @@ pub fn render_all(
     parsed: &ParsedBeeper,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     raw_db_path: &Path,
     blob_bytes: u64,
 ) -> Result<RenderSummary> {
@@ -92,7 +94,7 @@ fn render_open(
     source_id: &str,
     blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     cas: Option<&blob_cas::BlobCas>,
     blob_bytes: u64,
 ) -> Result<RenderSummary> {
@@ -186,24 +188,35 @@ async fn load_bundles<'d>(
     Ok(out)
 }
 
-/// Every loaded person's avatar the blob store holds as an image: the
-/// type is the store's, which the download took from the bytes, since
-/// the app caches avatars under names with no extension.
+/// Every loaded person's avatar the blob store holds as an image, by its
+/// path, linked by its key: the type is the store's, which the download
+/// took from the bytes, since the app caches avatars under names with no
+/// extension. One the store lacks is left out, so no page draws it.
 async fn load_avatars(parsed: &ParsedBeeper, cas: &blob_cas::BlobCas) -> Result<Avatars> {
-    let mut wanted: Vec<&str> = parsed
+    let avatars: Vec<&(String, String)> = parsed
         .people
         .values()
         .flatten()
-        .filter_map(|p| p.avatar.as_deref())
+        .filter_map(|p| p.avatar.as_ref())
         .collect();
+    let mut wanted: Vec<&str> = avatars.iter().map(|(_, hash)| hash.as_str()).collect();
     wanted.sort_unstable();
     wanted.dedup();
-    Ok(cas
+    let held: HashMap<String, blob_cas::Described> = cas
         .describe_many(&wanted)
         .await?
         .into_iter()
         .filter(|(_, held)| held.content_type.as_deref().is_some_and(is_drawable_photo))
-        .map(|(hash, held)| (hash, photo::stored(cas.step(), &held)))
+        .collect();
+    Ok(avatars
+        .into_iter()
+        .filter_map(|(path, hash)| {
+            let held = held.get(hash)?;
+            Some((
+                path.clone(),
+                photo::keyed(cas.step(), MEDIA_FILES, path, held),
+            ))
+        })
         .collect())
 }
 

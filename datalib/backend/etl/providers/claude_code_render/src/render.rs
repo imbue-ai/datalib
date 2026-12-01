@@ -14,7 +14,7 @@ use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::RenderTarget;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::indexed_markdown::join_key;
 use datalib_etl_render::inputs::{Inputs, RawRange, RenderUnit};
 use datalib_etl_render::pages::PageSize;
@@ -84,7 +84,7 @@ pub fn render(
     raw_dir: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     on_render_units: &mut dyn FnMut(&[RenderUnit]) -> Result<()>,
     range: RawRange<'_>,
     size: PageSize,
@@ -348,7 +348,7 @@ fn build_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: id.uuid,
+            document_uuid: id.uuid,
             // A subagent's transcript is its own kind of document; the
             // profile's `chat_entity_kind` names the session's.
             source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
@@ -1183,7 +1183,7 @@ mod tree_tests {
     const SRC: &str = "cc";
 
     /// What chat-common makes of `chats`: each document's data_nodes and rows.
-    fn rendered(chats: &[NormalizedChat]) -> Vec<RenderedMarkdown> {
+    fn rendered(chats: &[NormalizedChat]) -> Vec<RenderedDocument> {
         let mut docs = Vec::new();
         datalib_etl_chat_common::render::render_all(
             &profile(),
@@ -1202,7 +1202,7 @@ mod tree_tests {
     }
 
     /// Each node's (uuid, parent, read together, place).
-    fn tree(doc: &RenderedMarkdown) -> Vec<(String, Option<String>, bool, bool)> {
+    fn tree(doc: &RenderedDocument) -> Vec<(String, Option<String>, bool, bool)> {
         doc.data_nodes
             .iter()
             .map(|n| {
@@ -1221,12 +1221,12 @@ mod tree_tests {
     /// inside the session, its messages in it. The session's document and
     /// the sub-agent's agree on the session.
     fn assert_project_session_subagent(
-        docs: &[RenderedMarkdown],
+        docs: &[RenderedDocument],
         project: &str,
         session: &str,
         subagent: &str,
     ) {
-        let doc = |uuid: &str| docs.iter().find(|d| d.markdown_uuid == uuid).unwrap();
+        let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
         let s = |x: &str| x.to_string();
         // Each document carries its own node alone; the project is emitted
         // once, and the session is its own document.

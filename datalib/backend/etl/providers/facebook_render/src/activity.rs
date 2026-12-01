@@ -375,7 +375,7 @@ fn feed_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: feed.uuid,
+            document_uuid: feed.uuid,
             source_ref: None,
             items,
         }],
@@ -430,7 +430,7 @@ mod tests {
         let [doc] = chats[0].render_units.as_slice() else {
             panic!("one document: {:?}", chats[0].render_units)
         };
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         let first = &doc.items[0];
         assert_eq!(
             first.text.as_deref(),

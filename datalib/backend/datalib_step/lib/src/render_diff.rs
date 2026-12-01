@@ -10,10 +10,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use datalib_dag::events::Event;
 use datalib_etl::progress::Progress;
 use datalib_etl_render::diff::{diff_document, Counts};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_etl_render::processor::{Emitted, Input, RenderCtx, RenderProcessor, RenderUnitEnd};
 use datalib_etl_render::section::Section;
@@ -190,10 +189,7 @@ async fn run_unboxed(
             // The cap is advice as much as an error: say what to do
             // where a person reads the run, like an auth failure does.
             if let Some(cap) = too_large(&e) {
-                emitter.event(&Event::Hint {
-                    step: String::new(), // re-tagged by the runner
-                    msg: cap.to_string(),
-                });
+                emitter.hint(cap.to_string());
             }
             return Err(e);
         }
@@ -222,7 +218,7 @@ struct Side {
 /// One emitted document with its markdown as sections, read off the
 /// file the renderer just wrote when it declared none.
 struct Collected {
-    md: RenderedMarkdown,
+    md: RenderedDocument,
     sections: Vec<Section>,
 }
 
@@ -317,9 +313,9 @@ pub fn render_diff_source(
             // about the source's entity but is not it, and the source's
             // own row keeps its uuid. `upstream_id` is the backpointer to
             // the real thing, which is what a person copying it wants.
-            let doc = RenderedMarkdown {
+            let doc = RenderedDocument {
                 text_hash_blake3: None,
-                markdown_uuid: uuid.to_string(),
+                document_uuid: uuid.to_string(),
                 source_id: name.clone(),
                 upstream_cursor: base.md.upstream_cursor.clone(),
                 render_unit_key: base.md.render_unit_key.clone(),
@@ -337,8 +333,8 @@ pub fn render_diff_source(
             };
             store
                 .put_document(&doc)
-                .with_context(|| format!("store diff document {}", doc.markdown_uuid))?;
-            emitted.insert(doc.markdown_uuid.clone());
+                .with_context(|| format!("store diff document {}", doc.document_uuid))?;
+            emitted.insert(doc.document_uuid.clone());
             docs += 1;
             progress.metric("documents_rendered_total", &[], docs as i64);
         }
@@ -469,7 +465,7 @@ fn collect(
             return Ok(());
         };
         if side.capped
-            || (side.docs.len() >= max_documents && !side.docs.contains_key(&md.markdown_uuid))
+            || (side.docs.len() >= max_documents && !side.docs.contains_key(&md.document_uuid))
         {
             side.capped = true;
             return Err(DiffTooLarge {
@@ -480,7 +476,7 @@ fn collect(
         }
         let sections = md.sections.clone();
         side.docs
-            .insert(md.markdown_uuid.clone(), Collected { md, sections });
+            .insert(md.document_uuid.clone(), Collected { md, sections });
         Ok(())
     };
     // A side that could not build a render unit has no document for it, and
@@ -583,9 +579,9 @@ mod tests {
             }
             async fn run(&self, ctx: &RenderCtx<'_>) -> Result<String> {
                 for i in 0..self.0 {
-                    let emitted = ctx.emit_doc(RenderedMarkdown {
+                    let emitted = ctx.emit_doc(RenderedDocument {
                         text_hash_blake3: None,
-                        markdown_uuid: format!("d{i}"),
+                        document_uuid: format!("d{i}"),
                         source_id: "s".into(),
                         upstream_cursor: None,
                         render_unit_key: None,

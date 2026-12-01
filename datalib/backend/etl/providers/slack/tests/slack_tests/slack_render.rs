@@ -17,9 +17,9 @@ fn fixture_root() -> PathBuf {
 #[test]
 fn renders_tng_fixture() {
     let parsed = parse_raw_json_dir(&fixture_root()).expect("parse");
-    let mut docs: Vec<datalib_etl_render::grid_index::RenderedMarkdown> = Vec::new();
+    let mut docs: Vec<datalib_etl_render::grid_index::RenderedDocument> = Vec::new();
     let mut on_done =
-        |doc: datalib_etl_render::grid_index::RenderedMarkdown| -> anyhow::Result<()> {
+        |doc: datalib_etl_render::grid_index::RenderedDocument| -> anyhow::Result<()> {
             docs.push(doc);
             Ok(())
         };
@@ -39,7 +39,7 @@ fn renders_tng_fixture() {
 
     let md_tree: BTreeMap<&str, String> = docs
         .iter()
-        .map(|d| (d.markdown_uuid.as_str(), join(&d.sections)))
+        .map(|d| (d.document_uuid.as_str(), join(&d.sections)))
         .collect();
     let mut bundle = String::new();
     for (uuid, body) in &md_tree {
@@ -60,7 +60,7 @@ fn renders_tng_fixture() {
         .flat_map(|d| {
             d.problems
                 .iter()
-                .map(move |p| (d.markdown_uuid.as_str(), p))
+                .map(move |p| (d.document_uuid.as_str(), p))
         })
         .filter(|(_, p)| matches!(p.field.as_deref(), Some("blocks" | "attachments")))
         .map(|(doc, p)| (doc, p.sample.as_str()))
@@ -101,7 +101,7 @@ fn renders_tng_fixture_grid_rows() {
     let mut rows: Vec<serde_json::Value> = Vec::new();
     {
         let mut on_done =
-            |doc: datalib_etl_render::grid_index::RenderedMarkdown| -> anyhow::Result<()> {
+            |doc: datalib_etl_render::grid_index::RenderedDocument| -> anyhow::Result<()> {
                 for r in &doc.rows {
                     rows.push(serde_json::to_value(r).unwrap());
                 }

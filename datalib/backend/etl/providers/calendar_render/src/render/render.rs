@@ -9,7 +9,7 @@ use datalib_etl_calendar::ingest::db::{LoadedAccount, LoadedGoogleEvent};
 use datalib_etl_calendar_common::{
     calendar_node, render_all as cc_render_all, CalendarRenderProfile, NormalizedEvent,
 };
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{keys_reading, Input, RawRange, RenderUnit, RenderUnits};
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
@@ -101,7 +101,7 @@ pub fn render_all(
     source_id: &str,
     progress: &Progress,
     range: RawRange<'_>,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<Rendered> {
     let profile = CalendarRenderProfile {
         provider: Provider::Calendar,

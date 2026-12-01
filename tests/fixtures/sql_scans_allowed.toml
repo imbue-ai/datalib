@@ -203,7 +203,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_documents_rows */ SELECT * FROM documents ORDER BY markdown_uuid"
+statement = "/* sql:etl.render.store.list_documents_rows */ SELECT * FROM documents ORDER BY document_uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -233,7 +233,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: the readings that failed, for the page's banner; it reads every reading's sidecar."
 
 [[scan]]
-statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_markdown ON g.markdown_uuid = d.markdown_uuid AND g.is_document = 1"
+statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_document ON g.document_uuid = d.document_uuid AND g.is_document = 1"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Suspect: every seal of a render counts the whole store (`holdings`), so a full render of a large source reads all of `documents`, and each document's row by its index, once per checkpoint. The totals could be kept as documents are written."
 
@@ -258,7 +258,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM documents WHERE renderer_version IS NOT NULL AND markdown_uuid NOT IN ( SELECT scope_key FROM problems WHERE scope_kind = ? AND stage = ? AND reason IN (?…)) UNION SELECT renderer_version FROM rendered_nodes"
+statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM documents WHERE renderer_version IS NOT NULL AND document_uuid NOT IN ( SELECT scope_key FROM problems WHERE scope_kind = ? AND stage = ? AND reason IN (?…)) UNION SELECT renderer_version FROM rendered_nodes"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Twice per render pass: which versions every document and every node that owns itself carries, so it reads every row of documents and rendered_nodes, which hold no text. The problems it leaves out are read once, as a set."
 
@@ -913,12 +913,12 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_owners */ SELECT markdown_uuid FROM documents UNION ALL SELECT uuid FROM rendered_nodes"
+statement = "/* sql:etl.render.store.list_owners */ SELECT document_uuid FROM documents UNION SELECT uuid FROM rendered_nodes UNION SELECT owner_uuid FROM data_nodes INDEXED BY data_nodes_by_owner UNION SELECT owner_uuid FROM filings"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE. A sweep after a full walk compares every document and node the store holds with what the walk produced."
+why = "Reads every row by design: the statement has no WHERE. A sweep after a full walk compares every owner the store holds, documents, nodes and whatever a node or a filing is filed under, with what the walk produced; the last two read their owner index alone."
 
 [[scan]]
-statement = "/* sql:search_index.store.list_documents_of_dropped_sources */ SELECT markdown_uuid FROM search_documents WHERE source_id NOT IN (SELECT value FROM json_each(?))"
+statement = "/* sql:search_index.store.list_documents_of_dropped_sources */ SELECT document_uuid FROM search_documents WHERE source_id NOT IN (SELECT value FROM json_each(?))"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Suspect: once per index pass this reads every searched document to find those of sources no longer configured; a read by the sources that went would seek."
 
@@ -978,7 +978,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once per render pass: the render store's own problems by severity, a few rows beside the documents."
 
 [[scan]]
-statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, markdown_uuid FROM documents UNION ALL SELECT n.source_id, n.uuid AS markdown_uuid FROM data_nodes n WHERE n.owner_uuid = n.uuid AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.markdown_uuid = n.uuid)"
+statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, document_uuid FROM documents UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM data_nodes n WHERE n.owner_uuid = n.uuid AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.document_uuid = n.uuid)"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads every row by design: the statement has no WHERE that an index answers. Once a pass, every document and every node that owns itself the index holds, by source: all of `documents`, and all of `data_nodes` with a lookup in `documents` for each node that owns itself."
 
@@ -1068,7 +1068,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
 
 [[scan]]
-statement = "/* sql:google_takeout.list_chat_attachments_unfetched */ SELECT a.message_id, a.export_name, m.group_id FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id WHERE a.blake3 IS NULL"
+statement = "/* sql:google_takeout.list_chat_attachments_unfetched */ SELECT a.message_id, a.attachment, m.group_id FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id WHERE a.blake3 IS NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every attachment to work out what it owes (`datalib_etl_web::owed`)."
 

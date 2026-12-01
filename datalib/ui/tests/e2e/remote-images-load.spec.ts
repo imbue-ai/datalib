@@ -35,7 +35,7 @@ function isRemoteHost(url: string): boolean {
   }
 }
 
-type EmailRow = { uuid: string; kind: string; conversation_name: string; markdown_uuid: string };
+type EmailRow = { uuid: string; kind: string; conversation_name: string; document_uuid: string };
 
 async function marketingEmail(page: Page): Promise<EmailRow> {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=1000");
@@ -49,17 +49,17 @@ async function marketingEmail(page: Page): Promise<EmailRow> {
 }
 
 async function marketingEmailUuid(page: Page): Promise<string> {
-  return (await marketingEmail(page)).markdown_uuid;
+  return (await marketingEmail(page)).document_uuid;
 }
 
-/// Opens the fixture's Risa marketing email; returns its markdown uuid.
+/// Opens the fixture's Risa marketing email; returns its document uuid.
 async function openMarketingEmail(page: Page): Promise<string> {
   const email = await marketingEmail(page);
   await page.goto(EVERY_ROW);
   await expect(page.locator(SEARCH_ROWS).first()).toBeVisible({ timeout: 15_000 });
   await openRowByUuid(page, email.uuid);
   await expect(docBody(page)).toBeVisible();
-  return email.markdown_uuid;
+  return email.document_uuid;
 }
 
 /// This spec's tests share a root, and each starts from no rows.

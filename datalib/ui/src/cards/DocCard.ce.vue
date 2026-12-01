@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Document card: fetches the unified_grid_and_search_index applet's /chat/{markdownUuid} and renders it via
+// Document card: fetches the unified_grid_and_search_index applet's /chat/{documentUuid} and renders it via
 // ChatBody. Fully determined by its props (which come from the card
 // source, e.g. `documentView("md-uuid", "section-uuid")`):
 // - a title bar that does not scroll (`DocTitleBar`) offers what the
@@ -62,8 +62,8 @@ const { allowRemote, checkKeys, checkRemote, fetchChat, fetchChatBody, deleteRem
 const props = defineProps<{
   ctx: CardCtx;
   // The document this card fetches and displays. Same value the
-  // applet's `/chat/{markdown_uuid}` takes.
-  markdownUuid: string | null;
+  // applet's `/chat/{document_uuid}` takes.
+  documentUuid: string | null;
   // Section uuid inside the doc to highlight and scroll to. Matches
   // the renderer-emitted `data-section-uuid` attributes.
   sectionUuid: string | null;
@@ -108,7 +108,7 @@ function onOpenSearch(q: string) {
 
 // Falsy anchor → "whole-doc destination", don't seed a highlight target.
 function edgeSource(edge: EdgeOut): string {
-  return docSource(edge.dst_markdown_uuid, edge.dst_anchor_uuid || null);
+  return docSource(edge.dst_document_uuid, edge.dst_anchor_uuid || null);
 }
 
 function onOpenEdge(edge: EdgeOut) {
@@ -125,7 +125,7 @@ function onEdgeLinkClick(ev: MouseEvent, edge: EdgeOut) {
 
 function publishHover(target: { md: string; anchor: string | null } | null) {
   const payload: EdgeHoverPayload = target
-    ? { markdownUuid: target.md, sectionUuid: target.anchor }
+    ? { documentUuid: target.md, sectionUuid: target.anchor }
     : null;
   props.ctx.bus.publish(TOPIC_EDGE_HOVER, payload, {
     from: props.ctx.cardId,
@@ -138,7 +138,7 @@ function onHoverEdge(target: { md: string; anchor: string | null } | null) {
 
 function onDocLevelHover(edge: EdgeOut) {
   publishHover({
-    md: edge.dst_markdown_uuid,
+    md: edge.dst_document_uuid,
     anchor: edge.dst_anchor_uuid || null,
   });
 }
@@ -156,13 +156,13 @@ const hoverAnchor = ref<string | null>(null);
 function isEdgeHoverTarget(p: unknown): p is NonNullable<EdgeHoverPayload> {
   if (!p || typeof p !== "object") return false;
   const o = p as Record<string, unknown>;
-  return typeof o.markdownUuid === "string" && "sectionUuid" in o;
+  return typeof o.documentUuid === "string" && "sectionUuid" in o;
 }
 
 const unsubHover = props.ctx.bus.subscribe(TOPIC_EDGE_HOVER, (payload) => {
   const t = isEdgeHoverTarget(payload) ? payload : null;
   hoverAnchor.value =
-    t && props.markdownUuid && t.markdownUuid === props.markdownUuid ? t.sectionUuid : null;
+    t && props.documentUuid && t.documentUuid === props.documentUuid ? t.sectionUuid : null;
 });
 onBeforeUnmount(unsubHover);
 
@@ -197,7 +197,7 @@ const problemsFoldable = computed(() => problemsOpen.value || problemLines.value
 /// opening a second card.
 const jumpTo = ref<string | null>(null);
 watch(
-  () => props.markdownUuid,
+  () => props.documentUuid,
   () => {
     jumpTo.value = null;
     problemsOpen.value = false;
@@ -237,7 +237,7 @@ const remoteBusy = ref(false);
 const remoteError = ref<string | null>(null);
 
 function contextOf(doc: ChatResponse): RemoteContext {
-  return { document: doc.markdown_uuid, source: doc.source_ref?.id ?? null };
+  return { document: doc.document_uuid, source: doc.source_ref?.id ?? null };
 }
 const remoteContext = computed<RemoteContext>(() =>
   chat.value ? contextOf(chat.value) : { document: null, source: null },
@@ -409,7 +409,7 @@ function onPaneContextMenu(ev: MouseEvent, view: ClickView = { win: window, dx: 
   if (selected.trim()) pointed = { kind: "selection", text: selected };
   else if (missing) pointed = { kind: "file", ...missing };
   else if (message) pointed = { kind: "message", uuid: message };
-  else pointed = { kind: "document", uuid: chat.value.markdown_uuid };
+  else pointed = { kind: "document", uuid: chat.value.document_uuid };
   ev.preventDefault();
   ctxTarget.value = pointed;
   ctxMenuPos.value = { x: ev.clientX + view.dx, y: ev.clientY + view.dy };
@@ -480,7 +480,7 @@ async function onDocAction(id: DocumentAction) {
   const target = outlinkOf(doc, { preview: !!props.preview, revealLabel })?.target ?? null;
   switch (id) {
     case "open-card":
-      return openDoc(doc.markdown_uuid, props.sectionUuid);
+      return openDoc(doc.document_uuid, props.sectionUuid);
     case "open-url":
       if (target) await openExternal(target);
       return;
@@ -497,13 +497,13 @@ async function onDocAction(id: DocumentAction) {
     case "copy-link":
       return copy(outsideLink(documentLink(doc)), "the link");
     case "copy-id":
-      return copy(doc.markdown_uuid);
+      return copy(doc.document_uuid);
     case "copy-name":
       return copy(documentTitle(doc));
     case "copy-both":
       return copy(documentCopyText(doc));
     case "copy-markdown":
-      return copy(await fetchChatBody(doc.markdown_uuid), "the Markdown");
+      return copy(await fetchChatBody(doc.document_uuid), "the Markdown");
   }
 }
 
@@ -544,11 +544,11 @@ async function showWindow(doc: ChatResponse) {
 }
 
 watch(
-  // One UUID per rendered file — when `markdownUuid` changes, refetch
+  // One UUID per rendered file — when `documentUuid` changes, refetch
   // the file. No row-uuid disambiguation needed: provider-specific
   // sharding (beeper's per-period files) is already encoded in the
-  // markdown_uuid the parent passes.
-  () => props.markdownUuid,
+  // document_uuid the parent passes.
+  () => props.documentUuid,
   async (uuid) => {
     if (!uuid) {
       chat.value = null;
@@ -593,14 +593,14 @@ watch(
 watch(
   () => jumpTo.value ?? props.sectionUuid,
   async (at) => {
-    const uuid = props.markdownUuid;
+    const uuid = props.documentUuid;
     const doc = chat.value;
     if (!uuid || !doc || !at || loading.value || holds(doc.pieces, at)) return;
     try {
       const page = await windowOf(uuid, at);
-      if (uuid === props.markdownUuid) await showWindow(page);
+      if (uuid === props.documentUuid) await showWindow(page);
     } catch (e) {
-      if (uuid === props.markdownUuid) error.value = (e as Error).message;
+      if (uuid === props.documentUuid) error.value = (e as Error).message;
     }
   },
 );
@@ -610,7 +610,7 @@ watch(
 // what is shown, so the window is read again instead.
 let paging = false;
 async function onNeedMore(where: "above" | "below") {
-  const uuid = props.markdownUuid;
+  const uuid = props.documentUuid;
   const doc = chat.value;
   const cursor = where === "above" ? doc?.before : doc?.after;
   if (!uuid || !doc || cursor == null || paging || loading.value) return;
@@ -620,18 +620,18 @@ async function onNeedMore(where: "above" | "below") {
       uuid,
       where === "above" ? { limit: PAGE, before: cursor } : { limit: PAGE, after: cursor },
     );
-    if (uuid !== props.markdownUuid || chat.value !== doc) return;
+    if (uuid !== props.documentUuid || chat.value !== doc) return;
     if (page.version !== doc.version) {
       await showWindow(await windowOf(uuid, jumpTo.value ?? props.sectionUuid));
       return;
     }
     const answers = await askAbout(page);
-    if (uuid !== props.markdownUuid || chat.value !== doc) return;
+    if (uuid !== props.documentUuid || chat.value !== doc) return;
     remoteCovered.value = new Map([...remoteCovered.value, ...answers.covered]);
     keysHeld.value = new Set([...keysHeld.value, ...answers.held]);
     chat.value = withPage(doc, page, where);
   } catch (e) {
-    if (uuid === props.markdownUuid) error.value = (e as Error).message;
+    if (uuid === props.documentUuid) error.value = (e as Error).message;
   } finally {
     paging = false;
   }
@@ -644,7 +644,7 @@ async function onNeedMore(where: "above" | "below") {
 // banner that changed over the same pieces keeps them as they are drawn.
 const cardEl = ref<HTMLElement | null>(null);
 const refresh = oneAtATime(async () => {
-  const uuid = props.markdownUuid;
+  const uuid = props.documentUuid;
   const was = chat.value;
   if (!uuid || !was || loading.value) return;
   try {
@@ -654,7 +654,7 @@ const refresh = oneAtATime(async () => {
       uuid,
       partial ? { limit, ...(was.before != null ? { after: was.before } : {}) } : undefined,
     );
-    if (uuid !== props.markdownUuid || chat.value !== was) return;
+    if (uuid !== props.documentUuid || chat.value !== was) return;
     error.value = null;
     if (JSON.stringify(doc.pieces) === JSON.stringify(was.pieces)) {
       if (JSON.stringify(doc) !== JSON.stringify(was)) chat.value = { ...doc, pieces: was.pieces };
@@ -662,13 +662,13 @@ const refresh = oneAtATime(async () => {
       return;
     }
     const answers = await askAbout(doc);
-    if (uuid !== props.markdownUuid || chat.value !== was) return;
+    if (uuid !== props.documentUuid || chat.value !== was) return;
     remoteCovered.value = answers.covered;
     keysHeld.value = answers.held;
     remoteDecided.value += 1;
     chat.value = doc;
   } catch (e) {
-    if (uuid === props.markdownUuid) error.value = (e as Error).message;
+    if (uuid === props.documentUuid) error.value = (e as Error).message;
   }
 });
 /// The keys a download was asked to fetch and has not yet: the remote
@@ -686,7 +686,7 @@ async function askKeysAgain(uuid: string, was: ChatResponse | null) {
   const unheld = keysNamed.value.filter((k) => !keysHeld.value.has(k));
   if (unheld.length === 0) return;
   const landed = await checkKeys(unheld);
-  if (landed.size === 0 || uuid !== props.markdownUuid || chat.value !== was) return;
+  if (landed.size === 0 || uuid !== props.documentUuid || chat.value !== was) return;
   keysHeld.value = new Set([...keysHeld.value, ...landed]);
   remoteDecided.value += 1;
 }
@@ -698,8 +698,8 @@ onMounted(() => {
       root: (e) => {
         if (e.kind === "index_changed") refresh();
         // A download that fetched a key moves no document, so no index.
-        else if (changed(e, "dag") && keysAwaited.value.length > 0 && props.markdownUuid) {
-          void askKeysAgain(props.markdownUuid, chat.value);
+        else if (changed(e, "dag") && keysAwaited.value.length > 0 && props.documentUuid) {
+          void askKeysAgain(props.documentUuid, chat.value);
         }
       },
       resync: refresh,
@@ -724,7 +724,7 @@ watch(
   <section
     ref="cardEl"
     class="chat-preview"
-    :data-markdown-uuid="chat?.markdown_uuid ?? null"
+    :data-document-uuid="chat?.document_uuid ?? null"
     @contextmenu="onPaneContextMenu"
   >
     <DocTitleBar
@@ -736,7 +736,7 @@ watch(
       @act="onDocAction"
     />
     <div class="doc-scroll">
-      <p v-if="!markdownUuid" class="empty">Select a row to preview the conversation.</p>
+      <p v-if="!documentUuid" class="empty">Select a row to preview the conversation.</p>
       <p v-else-if="loading && !chat" class="empty">loading…</p>
       <p v-else-if="error" class="error">error: {{ error }}</p>
       <template v-else-if="chat">
@@ -808,7 +808,7 @@ watch(
                 class="remote-action remote-load-all"
                 :disabled="remoteBusy"
                 title="Load everything in this document"
-                @click="allow('document', chat.markdown_uuid)"
+                @click="allow('document', chat.document_uuid)"
               >
                 Load all
               </button>
@@ -878,8 +878,8 @@ watch(
               @click="onEdgeLinkClick($event, e)"
               @mouseenter="onDocLevelHover(e)"
               @mouseleave="onDocLevelLeave"
-              :title="e.dst_title ?? e.dst_markdown_uuid"
-              >{{ e.label || e.dst_title || e.dst_markdown_uuid }}</a
+              :title="e.dst_title ?? e.dst_document_uuid"
+              >{{ e.label || e.dst_title || e.dst_document_uuid }}</a
             >
             <span v-if="e.label && e.dst_title && e.label !== e.dst_title" class="edge-dst-title"
               >({{ e.dst_title }})</span
@@ -892,7 +892,7 @@ watch(
           </p>
           <ChatBody
             :pieces="chat.pieces"
-            :markdown-uuid="chat.markdown_uuid"
+            :document-uuid="chat.document_uuid"
             :doc-title="chat.name"
             :selected-section-uuid="jumpTo ?? sectionUuid"
             :outgoing-edges="chat.outgoing_edges"

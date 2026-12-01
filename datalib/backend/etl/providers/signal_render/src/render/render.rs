@@ -12,7 +12,7 @@ use datalib_etl_chat_common::render::{ChatRenderer, RenderUnits};
 use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{render_batched_at, NormalizedChat};
 use datalib_etl_chat_common::{RenderProfile, RenderSummary as ChatSummary};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_schema::providers::Provider;
 
 use super::normalize::{to_chats, Unrendered};
@@ -76,7 +76,7 @@ pub fn render_all(
     source_id: &str,
     blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     blob_bytes: u64,
 ) -> Result<RenderSummary> {
     // Log how long the dolt_diff scan took. Logged on every render

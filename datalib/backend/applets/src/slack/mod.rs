@@ -113,8 +113,8 @@ struct ChannelResponse {
 #[derive(Serialize)]
 struct Thread {
     /// The document holding the whole conversation —
-    /// `documentView("<markdown_uuid>")`.
-    markdown_uuid: String,
+    /// `documentView("<document_uuid>")`.
+    document_uuid: String,
     /// Who wrote the opening message, when, and what it said.
     author: String,
     created_at: String,
@@ -220,10 +220,10 @@ fn read_rows(
         let pool = reader.pool();
         let rows = sql!(
             "applets.slack.list_message_rows",
-            "SELECT channel, markdown_uuid, message_index, \
+            "SELECT channel, document_uuid, message_index, \
                         IFNULL(created_at, ''), IFNULL(author, ''), preview \
                  FROM grid_rows \
-                 WHERE channel IS NOT NULL AND markdown_uuid IS NOT NULL"
+                 WHERE channel IS NOT NULL AND document_uuid IS NOT NULL"
         )
         .query()
         .fetch_all(pool)
@@ -270,7 +270,7 @@ fn channel_response(tree: &Path, channel: &str) -> ChannelResponse {
         .map(|m| {
             m.iter()
                 .map(|(md, t)| Thread {
-                    markdown_uuid: md.clone(),
+                    document_uuid: md.clone(),
                     author: t.author.clone(),
                     created_at: t.when_raw.clone(),
                     text: t.text.clone(),
@@ -286,7 +286,7 @@ fn channel_response(tree: &Path, channel: &str) -> ChannelResponse {
     threads.sort_by(|a, b| {
         when_key(&a.created_at)
             .cmp(&when_key(&b.created_at))
-            .then_with(|| a.markdown_uuid.cmp(&b.markdown_uuid))
+            .then_with(|| a.document_uuid.cmp(&b.document_uuid))
     });
     ChannelResponse {
         channel: channel.to_string(),
@@ -480,14 +480,14 @@ mod tests {
     use datalib_schema::providers::Provider;
 
     fn put_thread(dir: &Path, md: &str, rows: Vec<datalib_schema::grid_rows::GridRow>) {
-        use datalib_etl_render::grid_index::RenderedMarkdown;
+        use datalib_etl_render::grid_index::RenderedDocument;
         use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 
         let store = IndexedMarkdownStore::open(dir).unwrap();
         store
-            .put_document(&RenderedMarkdown {
+            .put_document(&RenderedDocument {
                 text_hash_blake3: None,
-                markdown_uuid: md.to_string(),
+                document_uuid: md.to_string(),
                 source_id: "slack".into(),
                 upstream_cursor: None,
                 render_unit_key: None,
@@ -529,7 +529,7 @@ mod tests {
                 .message_index(index)
                 .conversation_uuid(md)
                 .body(text)
-                .markdown_uuid(Some(md.to_string()))
+                .document_uuid(Some(md.to_string()))
                 .build()
                 .unwrap()
         };
@@ -560,7 +560,7 @@ mod tests {
             .created_at(msgs.first().map(|m| m.3.to_string()))
             .conversation_uuid(md)
             .body("")
-            .markdown_uuid(Some(md.to_string()))
+            .document_uuid(Some(md.to_string()))
             .build()
             .unwrap();
         let rows: Vec<GridRow> = std::iter::once(thread)
@@ -576,7 +576,7 @@ mod tests {
                     .message_index(Some(*index))
                     .conversation_uuid(md)
                     .body(*text)
-                    .markdown_uuid(Some(md.to_string()))
+                    .document_uuid(Some(md.to_string()))
                     .build()
                     .unwrap()
             }))
@@ -711,7 +711,7 @@ mod tests {
         assert_eq!(resp.threads.len(), 2);
         // Oldest first, the way a channel reads.
         let first = &resp.threads[0];
-        assert_eq!(first.markdown_uuid, "t1");
+        assert_eq!(first.document_uuid, "t1");
         assert_eq!(first.author, "ann");
         assert_eq!(first.text, "the opening line");
         assert_eq!(first.replies, 2, "everything after the opening message");
@@ -765,7 +765,7 @@ mod tests {
             let order: Vec<String> = channel_response(tmp.path(), "#c")
                 .threads
                 .into_iter()
-                .map(|t| t.markdown_uuid)
+                .map(|t| t.document_uuid)
                 .collect();
             seen.insert(order);
         }

@@ -2,10 +2,7 @@
 // as the `renderer_version` that produced it and the hash of its text.
 // What the grid shows of a document (its kind, title, times, provider,
 // item count) is on its own grid row, the one with `is_document = 1`;
-// `grid_rows.markdown_uuid` points here, and many rows share a document.
-//
-// TODO: rename `markdown_uuid` to `document_uuid` here and everywhere it
-// is spelled (grid_rows, edges, sections, the search index, the UI).
+// `grid_rows.document_uuid` points here, and many rows share a document.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
@@ -15,28 +12,27 @@ use serde::{Deserialize, Serialize};
 /// doltlite's content-addressed tables then carry no diff for it, which
 /// is the whole of how "unchanged" is decided downstream.
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "documents", primary_key = "markdown_uuid")]
+#[portable_table(table = "documents", primary_key = "document_uuid")]
 pub struct DocumentRow {
     /// Stable identifier for one rendered document. For providers
-    /// whose native id maps 1:1 to a rendered document (Anthropic
-    /// conversation_uuid, Notion page_id) we reuse it verbatim; for
+    /// whose native id maps 1:1 to a rendered document (a Claude
+    /// conversation's uuid, a Notion page's id) we reuse it verbatim; for
     /// sharded renders (Beeper per-period documents) or ts-keyed providers
     /// (Slack threads) we synthesize a UUIDv5 from the canonical tuple
     /// `grid_rows.uuid` uses. Must be deterministic so re-ingest is
     /// idempotent.
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// The id of the source that produced this document — its group,
     /// which is the first segment of the producing step's artifact
     /// paths. Never the display name a person gave that group; a name
     /// is mutable and two groups may share one.
     #[col(sql = "VARCHAR(64)")]
     pub source_id: String,
-    /// Optional provider-defined cheap-probe value, consulted *before*
-    /// loading payloads to decide whether a document has changed.
-    /// Slack stamps each thread's `MAX(fetched_at_utc)` here so the next run
-    /// can skip untouched threads without reading them. NULL for
-    /// providers with no such signal.
+    /// The source's own mark of the version the document was rendered
+    /// from: a calendar event's or a contact's `modified_at`. Nothing reads
+    /// it to decide whether a document changed. NULL for every other
+    /// source.
     #[col(sql = "VARCHAR(64)")]
     pub upstream_cursor: Option<String>,
     /// Opaque version string for the renderer that produced the document.

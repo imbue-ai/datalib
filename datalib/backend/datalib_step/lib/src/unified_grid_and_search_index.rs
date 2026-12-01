@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
 use datalib_etl_render::grid_index::{build_grid_index_for, open_index, IndexProgress};
-use datalib_schema::problems::{Severity, METRIC};
+use datalib_schema::problems::{metric_label, Severity, METRIC};
 use serde::Deserialize;
 
 use crate::events::{Emitter, OutputClaim};
@@ -161,9 +161,9 @@ async fn run_unboxed(
         // `read` is the one that says whether the cursors are working:
         // it is how many documents were pulled out of the per-source
         // stores at all, and on a steady-state run it should be 0.
-        read = summary.markdowns_total,
-        loaded = summary.markdowns_loaded,
-        removed = summary.markdowns_removed,
+        read = summary.documents_read,
+        loaded = summary.documents_loaded,
+        removed = summary.documents_removed,
         rows = summary.rows_inserted,
         "the index is built"
     );
@@ -171,9 +171,9 @@ async fn run_unboxed(
     // What this pass did, not a running total: the next pass reports
     // its own, so each is a gauge, and its name says which pass.
     for (name, n) in [
-        ("last_pass_markdowns_read", summary.markdowns_total),
-        ("last_pass_markdowns_loaded", summary.markdowns_loaded),
-        ("last_pass_markdowns_removed", summary.markdowns_removed),
+        ("last_pass_documents_read", summary.documents_read),
+        ("last_pass_documents_loaded", summary.documents_loaded),
+        ("last_pass_documents_removed", summary.documents_removed),
         ("last_pass_rows_inserted", summary.rows_inserted),
         ("last_pass_search_terms_written", summary.terms_written),
         (
@@ -189,7 +189,7 @@ async fn run_unboxed(
     for severity in [Severity::Error, Severity::Warning] {
         progress.metric(
             METRIC,
-            &[severity.metric_label()],
+            &[metric_label(severity)],
             counts.get(&severity).copied().unwrap_or(0),
         );
     }

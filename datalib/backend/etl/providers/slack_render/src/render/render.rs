@@ -16,7 +16,7 @@ use datalib_etl_chat_common::types::{
 };
 use datalib_etl_chat_common::unread::{is_unread, Marks};
 use datalib_etl_chat_common::{render_paged, Page, PageEnd, PagedChats, TextFormat};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_handle::Handle;
 
 use super::mrkdwn::{mentioned_users, resolve_mentions, to_commonmark, Labels};
@@ -154,7 +154,7 @@ pub fn render_store(
     source_id: &str,
     size: PageSize,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     on_page: &mut dyn FnMut(PageEnd) -> Result<()>,
 ) -> Result<()> {
     let elapsed_ms = store.scan.scan_elapsed.map(|d| d.as_millis() as u64);
@@ -234,7 +234,7 @@ pub fn render_all(
     source_id: &str,
     blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let lookups = Lookups::new(&parsed.shared);
     let profile = profile();
@@ -399,7 +399,7 @@ fn build_chat(
         org_name: lookups.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: thread_uuid,
+            document_uuid: thread_uuid,
             source_ref: None,
             items,
         }],

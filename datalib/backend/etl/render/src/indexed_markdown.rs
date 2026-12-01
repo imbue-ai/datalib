@@ -34,7 +34,7 @@ use datalib_schema::source_contact_handles::DDL as SOURCE_CONTACT_HANDLES_DDL;
 use datalib_schema::source_contacts::DDL as SOURCE_CONTACTS_DDL;
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
-use crate::grid_index::{RenderedMarkdown, WriteLock};
+use crate::grid_index::{RenderedDocument, WriteLock};
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -50,37 +50,37 @@ const REMOVED_PROBLEMS: Sql = sql!(
 );
 const REMOVED_SECTIONS: Sql = sql!(
     "etl.render.store.delete_sections_of_documents",
-    "DELETE FROM sections WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+    "DELETE FROM sections WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
 const DOCUMENT_SECTIONS: Sql = sql!(
     "etl.render.store.delete_sections_of_document",
-    "DELETE FROM sections WHERE markdown_uuid = ?"
+    "DELETE FROM sections WHERE document_uuid = ?"
 );
 const REMOVED_DRAWN: Sql = sql!(
     "etl.render.store.delete_drawings_of_documents",
-    "DELETE FROM drawings WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+    "DELETE FROM drawings WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
 const DOCUMENT_DRAWN: Sql = sql!(
     "etl.render.store.delete_drawings_of_document",
-    "DELETE FROM drawings WHERE markdown_uuid = ?"
+    "DELETE FROM drawings WHERE document_uuid = ?"
 );
 const REMOVED_FOLDS: Sql = sql!(
     "etl.render.store.delete_folds_of_documents",
-    "DELETE FROM folds WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+    "DELETE FROM folds WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
 const DOCUMENT_FOLDS: Sql = sql!(
     "etl.render.store.delete_folds_of_document",
-    "DELETE FROM folds WHERE markdown_uuid = ?"
+    "DELETE FROM folds WHERE document_uuid = ?"
 );
 /// Every column of `sections`, in the order a `SectionRow` is read.
-const SECTION_COLUMNS: &str = "markdown_uuid, seq, uuid, text, framed, form, author, \
+const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, framed, form, author, \
      author_handle, at, tags, link, reactions, replies, replies_held, continues, addressed, \
      labels, class";
 
 /// A kept section as [`IndexedMarkdownStore::kept_sections`] reads it.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct KeptSection {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub seq: i64,
     pub uuid: Option<String>,
     pub text: String,
@@ -149,7 +149,7 @@ pub fn index_key(
 /// write beside `grid_index::apply_one`. A document read back from the
 /// store has no sections, and keeps the ones it has, as it keeps its
 /// layout.
-async fn put_sections(write_lock: &WriteLock, md: &RenderedMarkdown) -> Result<()> {
+async fn put_sections(write_lock: &WriteLock, md: &RenderedDocument) -> Result<()> {
     if !md.rows.is_empty() && md.sections.is_empty() {
         return Ok(());
     }
@@ -157,7 +157,7 @@ async fn put_sections(write_lock: &WriteLock, md: &RenderedMarkdown) -> Result<(
     let conn = guard.conn();
     for sql in [DOCUMENT_SECTIONS, DOCUMENT_DRAWN, DOCUMENT_FOLDS] {
         sql.query()
-            .bind(&md.markdown_uuid)
+            .bind(&md.document_uuid)
             .execute(&mut **conn)
             .await
             .context("delete prior sections")?;
@@ -165,34 +165,34 @@ async fn put_sections(write_lock: &WriteLock, md: &RenderedMarkdown) -> Result<(
     if md.rows.is_empty() {
         return Ok(());
     }
-    for row in crate::section::drawn(&md.markdown_uuid, &md.sections) {
+    for row in crate::section::drawn(&md.document_uuid, &md.sections) {
         sql!(
             "etl.render.store.insert_drawing",
-            "INSERT INTO drawings (markdown_uuid, seq, md) VALUES (?, ?, ?)"
+            "INSERT INTO drawings (document_uuid, seq, md) VALUES (?, ?, ?)"
         )
         .query()
-        .bind(&row.markdown_uuid)
+        .bind(&row.document_uuid)
         .bind(row.seq)
         .bind(&row.md)
         .execute(&mut **conn)
         .await
-        .with_context(|| format!("document {}: store drawing {}", md.markdown_uuid, row.seq))?;
+        .with_context(|| format!("document {}: store drawing {}", md.document_uuid, row.seq))?;
     }
-    for row in crate::section::folds(&md.markdown_uuid, &md.sections) {
+    for row in crate::section::folds(&md.document_uuid, &md.sections) {
         sql!(
             "etl.render.store.insert_fold",
-            "INSERT INTO folds (markdown_uuid, seq, class, summary) VALUES (?, ?, ?, ?)"
+            "INSERT INTO folds (document_uuid, seq, class, summary) VALUES (?, ?, ?, ?)"
         )
         .query()
-        .bind(&row.markdown_uuid)
+        .bind(&row.document_uuid)
         .bind(row.seq)
         .bind(&row.class)
         .bind(&row.summary)
         .execute(&mut **conn)
         .await
-        .with_context(|| format!("document {}: store fold {}", md.markdown_uuid, row.seq))?;
+        .with_context(|| format!("document {}: store fold {}", md.document_uuid, row.seq))?;
     }
-    for row in crate::section::stored(&md.markdown_uuid, &md.sections) {
+    for row in crate::section::stored(&md.document_uuid, &md.sections) {
         // Every value bound; the column list is a constant.
         Sql::dynamic(
             sql_id!("etl.render.store.insert_section"),
@@ -202,7 +202,7 @@ async fn put_sections(write_lock: &WriteLock, md: &RenderedMarkdown) -> Result<(
             ),
         )
         .query()
-        .bind(&row.markdown_uuid)
+        .bind(&row.document_uuid)
         .bind(row.seq)
         .bind(&row.uuid)
         .bind(&row.text)
@@ -222,7 +222,7 @@ async fn put_sections(write_lock: &WriteLock, md: &RenderedMarkdown) -> Result<(
         .bind(&row.class)
         .execute(&mut **conn)
         .await
-        .with_context(|| format!("document {}: store section {}", md.markdown_uuid, row.seq))?;
+        .with_context(|| format!("document {}: store section {}", md.document_uuid, row.seq))?;
     }
     Ok(())
 }
@@ -263,7 +263,7 @@ type Pieces = (
 /// `last`, both included.
 async fn pieces_between(
     pool: &SqlitePool,
-    markdown_uuid: &str,
+    document_uuid: &str,
     first: i64,
     last: i64,
 ) -> Result<Pieces> {
@@ -272,11 +272,11 @@ async fn pieces_between(
         sql_id!("etl.render.store.read_sections_in_range"),
         format!(
             "SELECT {SECTION_COLUMNS} \
-         FROM sections WHERE markdown_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq"
+         FROM sections WHERE document_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq"
         ),
     )
     .query_as()
-    .bind(markdown_uuid)
+    .bind(document_uuid)
     .bind(first)
     .bind(last)
     .fetch_all(pool)
@@ -284,11 +284,11 @@ async fn pieces_between(
     .context("read a document's sections")?;
     let drawn = sql!(
         "etl.render.store.read_drawings_in_range",
-        "SELECT markdown_uuid, seq, md FROM drawings \
-         WHERE markdown_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq"
+        "SELECT document_uuid, seq, md FROM drawings \
+         WHERE document_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq"
     )
     .query_as()
-    .bind(markdown_uuid)
+    .bind(document_uuid)
     .bind(first)
     .bind(last)
     .fetch_all(pool)
@@ -296,11 +296,11 @@ async fn pieces_between(
     .context("read a document's drawings")?;
     let folds = sql!(
         "etl.render.store.read_folds_in_range",
-        "SELECT markdown_uuid, seq, class, summary FROM folds \
-         WHERE markdown_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq"
+        "SELECT document_uuid, seq, class, summary FROM folds \
+         WHERE document_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq"
     )
     .query_as()
-    .bind(markdown_uuid)
+    .bind(document_uuid)
     .bind(first)
     .bind(last)
     .fetch_all(pool)
@@ -386,7 +386,7 @@ const GRID_ROW_BY_UPSTREAM: Sql = sql!(
 
 const DOCUMENTS_FOR_RENDER_UNITS: Sql = sql!(
     "etl.render.store.list_owners_of_render_units",
-    "SELECT render_unit_key, markdown_uuid \
+    "SELECT render_unit_key, document_uuid \
      FROM documents INDEXED BY documents_by_render_unit \
      WHERE render_unit_key IN (SELECT value FROM json_each(?1)) \
      UNION ALL \
@@ -548,7 +548,7 @@ impl IndexedMarkdownStore {
             for statement in [
                 sql!(
                     "etl.render.store.carry_markdowns_into_documents",
-                    "INSERT OR IGNORE INTO documents (markdown_uuid, source_id) \
+                    "INSERT OR IGNORE INTO documents (document_uuid, source_id) \
                      SELECT markdown_uuid, source_id FROM markdowns"
                 ),
                 sql!("etl.render.store.drop_markdowns", "DROP TABLE markdowns"),
@@ -590,7 +590,7 @@ impl IndexedMarkdownStore {
             }
             let reports: Vec<String> = sql!(
                 "etl.render.store.list_storage_reports",
-                "SELECT markdown_uuid FROM grid_rows \
+                "SELECT document_uuid FROM grid_rows \
                  WHERE is_document = 1 AND kind = 'Source Size'"
             )
             .query_scalar()
@@ -695,7 +695,7 @@ impl IndexedMarkdownStore {
                 "etl.render.store.list_renderer_versions",
                 "SELECT DISTINCT renderer_version FROM documents \
                  WHERE renderer_version IS NOT NULL \
-                   AND markdown_uuid NOT IN ( \
+                   AND document_uuid NOT IN ( \
                        SELECT scope_key FROM problems \
                         WHERE scope_kind = ? AND stage = ? AND reason IN (?, ?)) \
                  UNION SELECT renderer_version FROM rendered_nodes"
@@ -763,7 +763,7 @@ impl IndexedMarkdownStore {
     /// doltlite's content-addressed tables then carry no diff for it —
     /// that, and nothing here, is how "unchanged" is decided. A document
     /// with no rows is removed; its problems stay.
-    pub fn put_document(&self, md: &RenderedMarkdown) -> Result<()> {
+    pub fn put_document(&self, md: &RenderedDocument) -> Result<()> {
         if let Some(row) = md
             .rows
             .iter()
@@ -772,7 +772,7 @@ impl IndexedMarkdownStore {
             bail!(
                 "document {}: its document row {} has no item_count; \
                  every renderer says how many things its document holds",
-                md.markdown_uuid,
+                md.document_uuid,
                 row.uuid
             );
         }
@@ -780,9 +780,9 @@ impl IndexedMarkdownStore {
             blocking(async {
                 crate::grid_index::apply_one(&self.write_lock, md)
                     .await
-                    .with_context(|| format!("apply {}", md.markdown_uuid))?;
+                    .with_context(|| format!("apply {}", md.document_uuid))?;
                 put_sections(&self.write_lock, md).await?;
-                self.sweep_problems(&md.markdown_uuid, &md.problems).await
+                self.sweep_problems(&md.document_uuid, &md.problems).await
             })
         })
     }
@@ -822,19 +822,19 @@ impl IndexedMarkdownStore {
     /// Drop documents and nodes, and everything the store keeps of them.
     /// However many there are, they go in a handful of statements, each
     /// binding the whole set once.
-    pub fn remove_documents(&self, markdown_uuids: &[String]) -> Result<()> {
-        if markdown_uuids.is_empty() {
+    pub fn remove_documents(&self, document_uuids: &[String]) -> Result<()> {
+        if document_uuids.is_empty() {
             return Ok(());
         }
         self.transaction(|| {
             blocking(async {
                 let mut guard = self.write_lock.acquire().await?;
                 let conn = guard.conn();
-                let set = serde_json::to_string(markdown_uuids)?;
+                let set = serde_json::to_string(document_uuids)?;
                 crate::grid_index::delete_document_rows(
                     conn,
                     crate::grid_index::Store::Render,
-                    markdown_uuids,
+                    document_uuids,
                 )
                 .await
                 .context("remove documents from the store")?;
@@ -1149,15 +1149,15 @@ impl IndexedMarkdownStore {
     }
 
     /// The renderer version a stored document carries, if it is there.
-    pub fn document_version(&self, markdown_uuid: &str) -> Result<Option<u32>> {
+    pub fn document_version(&self, document_uuid: &str) -> Result<Option<u32>> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
             let v: Option<Option<String>> = sql!(
                 "etl.render.store.read_document_version",
-                "SELECT renderer_version FROM documents WHERE markdown_uuid = ?"
+                "SELECT renderer_version FROM documents WHERE document_uuid = ?"
             )
             .query_scalar()
-            .bind(markdown_uuid)
+            .bind(document_uuid)
             .fetch_optional(&mut **guard.conn())
             .await
             .context("read a document's version")?;
@@ -1222,8 +1222,8 @@ impl IndexedMarkdownStore {
             let (documents, items): (i64, i64) = sql!(
                 "etl.render.store.count_documents_and_items",
                 "SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) \
-                 FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_markdown \
-                   ON g.markdown_uuid = d.markdown_uuid AND g.is_document = 1"
+                 FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_document \
+                   ON g.document_uuid = d.document_uuid AND g.is_document = 1"
             )
             .query_as()
             .fetch_one(&mut **guard.conn())
@@ -1240,7 +1240,7 @@ impl IndexedMarkdownStore {
         blocking(async {
             sql!(
                 "etl.render.store.list_documents_rows",
-                "SELECT * FROM documents ORDER BY markdown_uuid"
+                "SELECT * FROM documents ORDER BY document_uuid"
             )
             .query_as()
             .fetch_all(&self.pool)
@@ -1251,19 +1251,19 @@ impl IndexedMarkdownStore {
 
     /// These documents' `documents` rows, ordered by id, each with the
     /// title and provider of its document row.
-    fn documents_to_index(&self, markdown_uuids: &[String]) -> Result<Vec<DocumentToIndex>> {
+    fn documents_to_index(&self, document_uuids: &[String]) -> Result<Vec<DocumentToIndex>> {
         blocking(async {
             sql!(
                 "etl.render.store.list_documents_to_index",
                 "SELECT d.*, g.conversation_name AS title, g.provider \
                  FROM json_each(?) \
-                 CROSS JOIN documents d ON d.markdown_uuid = json_each.value \
-                 JOIN grid_rows g INDEXED BY grid_rows_by_markdown \
-                   ON g.markdown_uuid = d.markdown_uuid AND g.is_document = 1 \
-                 ORDER BY d.markdown_uuid"
+                 CROSS JOIN documents d ON d.document_uuid = json_each.value \
+                 JOIN grid_rows g INDEXED BY grid_rows_by_document \
+                   ON g.document_uuid = d.document_uuid AND g.is_document = 1 \
+                 ORDER BY d.document_uuid"
             )
             .query_as()
-            .bind(serde_json::to_string(markdown_uuids)?)
+            .bind(serde_json::to_string(document_uuids)?)
             .fetch_all(&self.pool)
             .await
             .context("read documents")
@@ -1273,18 +1273,18 @@ impl IndexedMarkdownStore {
     /// What the store keeps of these documents' sections, in order, each
     /// with the author and time of the row it is: what the search index
     /// draws a document's text from.
-    pub fn kept_sections(&self, markdown_uuids: &[String]) -> Result<Vec<KeptSection>> {
+    pub fn kept_sections(&self, document_uuids: &[String]) -> Result<Vec<KeptSection>> {
         blocking(async {
             sql!(
                 "etl.render.store.read_kept_sections",
-                "SELECT s.markdown_uuid, s.seq, s.uuid, s.text, s.framed, s.addressed, \
+                "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.framed, s.addressed, \
                         s.labels, g.author, g.author_handle, g.created_at \
                  FROM sections s LEFT JOIN grid_rows g ON g.uuid = s.uuid \
-                 WHERE s.markdown_uuid IN (SELECT value FROM json_each(?)) \
-                 ORDER BY s.markdown_uuid, s.seq"
+                 WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
+                 ORDER BY s.document_uuid, s.seq"
             )
             .query_as()
-            .bind(serde_json::to_string(markdown_uuids)?)
+            .bind(serde_json::to_string(document_uuids)?)
             .fetch_all(&self.pool)
             .await
             .context("read kept sections")
@@ -1296,11 +1296,11 @@ impl IndexedMarkdownStore {
     /// for a document the store does not hold.
     pub fn document(
         &self,
-        markdown_uuid: &str,
+        document_uuid: &str,
     ) -> Result<Option<Vec<crate::section::SpelledSection>>> {
         blocking(async {
             let (sections, drawn, folds) =
-                pieces_between(&self.pool, markdown_uuid, 0, i64::MAX).await?;
+                pieces_between(&self.pool, document_uuid, 0, i64::MAX).await?;
             if sections.is_empty() && drawn.is_empty() {
                 return Ok(None);
             }
@@ -1315,7 +1315,7 @@ impl IndexedMarkdownStore {
     /// either end is empty.
     pub fn document_page(
         &self,
-        markdown_uuid: &str,
+        document_uuid: &str,
         ask: PageAsk,
         limit: usize,
     ) -> Result<Option<DocumentPage>> {
@@ -1324,12 +1324,12 @@ impl IndexedMarkdownStore {
             let len: Option<i64> = sql!(
                 "etl.render.store.count_document_pieces",
                 "SELECT MAX(m) + 1 FROM ( \
-                   SELECT MAX(seq) AS m FROM sections WHERE markdown_uuid = ? \
-                   UNION ALL SELECT MAX(seq) FROM drawings WHERE markdown_uuid = ?)"
+                   SELECT MAX(seq) AS m FROM sections WHERE document_uuid = ? \
+                   UNION ALL SELECT MAX(seq) FROM drawings WHERE document_uuid = ?)"
             )
             .query_scalar()
-            .bind(markdown_uuid)
-            .bind(markdown_uuid)
+            .bind(document_uuid)
+            .bind(document_uuid)
             .fetch_one(&self.pool)
             .await
             .context("read how many pieces a document has")?;
@@ -1338,11 +1338,11 @@ impl IndexedMarkdownStore {
             };
             let folds: Vec<datalib_schema::folds::FoldRow> = sql!(
                 "etl.render.store.read_document_folds",
-                "SELECT markdown_uuid, seq, class, summary FROM folds \
-                 WHERE markdown_uuid = ? ORDER BY seq"
+                "SELECT document_uuid, seq, class, summary FROM folds \
+                 WHERE document_uuid = ? ORDER BY seq"
             )
             .query_as()
-            .bind(markdown_uuid)
+            .bind(document_uuid)
             .fetch_all(&self.pool)
             .await
             .context("read a document's folds")?;
@@ -1353,10 +1353,10 @@ impl IndexedMarkdownStore {
                 PageAsk::At(uuid) => {
                     let seq: Option<i64> = sql!(
                         "etl.render.store.find_piece_seq_by_uuid",
-                        "SELECT seq FROM sections WHERE markdown_uuid = ? AND uuid = ?"
+                        "SELECT seq FROM sections WHERE document_uuid = ? AND uuid = ?"
                     )
                     .query_scalar()
-                    .bind(markdown_uuid)
+                    .bind(document_uuid)
                     .bind(&uuid)
                     .fetch_optional(&self.pool)
                     .await
@@ -1368,7 +1368,7 @@ impl IndexedMarkdownStore {
                 return Ok(Some(DocumentPage::default()));
             };
             let (sections, drawn, folds) =
-                pieces_between(&self.pool, markdown_uuid, w.first, w.last).await?;
+                pieces_between(&self.pool, document_uuid, w.first, w.last).await?;
             Ok(Some(DocumentPage {
                 sections: crate::section::spell(&sections, &drawn, &folds),
                 before: w.before,
@@ -1384,18 +1384,18 @@ impl IndexedMarkdownStore {
     /// pieces; an item the store does not hold is left out.
     pub fn item_texts(
         &self,
-        markdown_uuids: &[String],
+        document_uuids: &[String],
         uuids: &[String],
     ) -> Result<Vec<(String, String, Option<String>)>> {
         blocking(async {
             sql!(
                 "etl.render.store.read_item_texts",
                 "SELECT uuid, text, class FROM sections \
-                 WHERE markdown_uuid IN (SELECT value FROM json_each(?)) \
+                 WHERE document_uuid IN (SELECT value FROM json_each(?)) \
                  AND uuid IN (SELECT value FROM json_each(?))"
             )
             .query_as()
-            .bind(serde_json::to_string(markdown_uuids)?)
+            .bind(serde_json::to_string(document_uuids)?)
             .bind(serde_json::to_string(uuids)?)
             .fetch_all(&self.pool)
             .await
@@ -1404,9 +1404,9 @@ impl IndexedMarkdownStore {
     }
 
     /// [`Self::document`] as one string: the document's markdown.
-    pub fn document_text(&self, markdown_uuid: &str) -> Result<Option<String>> {
+    pub fn document_text(&self, document_uuid: &str) -> Result<Option<String>> {
         Ok(self
-            .document(markdown_uuid)?
+            .document(document_uuid)?
             .map(|sections| sections.into_iter().map(|s| s.md).collect()))
     }
 
@@ -1414,8 +1414,8 @@ impl IndexedMarkdownStore {
     pub fn document_texts(&self) -> Result<std::collections::BTreeMap<String, String>> {
         let mut texts = std::collections::BTreeMap::new();
         for row in self.document_rows()? {
-            if let Some(text) = self.document_text(&row.markdown_uuid)? {
-                texts.insert(row.markdown_uuid, text);
+            if let Some(text) = self.document_text(&row.document_uuid)? {
+                texts.insert(row.document_uuid, text);
             }
         }
         Ok(texts)
@@ -1429,12 +1429,12 @@ impl IndexedMarkdownStore {
     pub fn index_docs(
         &self,
         source_id: &str,
-        markdown_uuids: &[String],
+        document_uuids: &[String],
     ) -> Result<Vec<datalib_search_index::IndexDoc>> {
-        let rows = self.documents_to_index(markdown_uuids)?;
+        let rows = self.documents_to_index(document_uuids)?;
         let mut kept: HashMap<String, Vec<KeptSection>> = HashMap::new();
-        for k in self.kept_sections(markdown_uuids)? {
-            kept.entry(k.markdown_uuid.clone()).or_default().push(k);
+        for k in self.kept_sections(document_uuids)? {
+            kept.entry(k.document_uuid.clone()).or_default().push(k);
         }
         Ok(rows
             .into_iter()
@@ -1446,7 +1446,7 @@ impl IndexedMarkdownStore {
                  }| {
                     let key = index_key(&row)?;
                     let pieces: Vec<_> = kept
-                        .remove(&row.markdown_uuid)
+                        .remove(&row.document_uuid)
                         .unwrap_or_default()
                         .into_iter()
                         .map(KeptSection::piece)
@@ -1454,7 +1454,7 @@ impl IndexedMarkdownStore {
                     let facts = index_facts(&row, &provider);
                     Some(datalib_search_index::IndexDoc {
                         source_id: source_id.to_string(),
-                        markdown_uuid: row.markdown_uuid,
+                        document_uuid: row.document_uuid,
                         key,
                         title: title.unwrap_or_default(),
                         head: datalib_search_index::text::head(&pieces, &facts),
@@ -1465,16 +1465,23 @@ impl IndexedMarkdownStore {
             .collect())
     }
 
-    /// Every document and every node that owns itself this store holds.
-    /// The other half of a sweep: a renderer that walked its whole raw
-    /// store says what should be here, and whatever else is here is what
-    /// the store lost.
+    /// Every document and every node that owns itself this store holds,
+    /// and anything else a row is filed under. The other half of a sweep: a
+    /// renderer that walked its whole raw store says what should be here,
+    /// and whatever else is here is what the store lost. A store an earlier
+    /// build wrote can have lost an owner's `documents` row while its nodes
+    /// and filings stayed, since a table whose shape changed is made again
+    /// empty and the rest are kept; such an owner is still listed, so the
+    /// sweep removes what it left.
     pub fn all_owners(&self) -> Result<Vec<String>> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
             sql!(
                 "etl.render.store.list_owners",
-                "SELECT markdown_uuid FROM documents UNION ALL SELECT uuid FROM rendered_nodes"
+                "SELECT document_uuid FROM documents \
+                 UNION SELECT uuid FROM rendered_nodes \
+                 UNION SELECT owner_uuid FROM data_nodes INDEXED BY data_nodes_by_owner \
+                 UNION SELECT owner_uuid FROM filings"
             )
             .query_scalar()
             .fetch_all(&mut **guard.conn())
@@ -1488,8 +1495,8 @@ impl IndexedMarkdownStore {
         blocking(async {
             sql!(
                 "etl.render.store.list_owners_in",
-                "SELECT markdown_uuid FROM documents \
-                  WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
+                "SELECT document_uuid FROM documents \
+                  WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
                  UNION ALL \
                  SELECT uuid FROM rendered_nodes \
                   WHERE uuid IN (SELECT value FROM json_each(?1))"
@@ -1562,7 +1569,7 @@ impl IndexedMarkdownStore {
             let mut guard = self.write_lock.acquire().await?;
             let rows = sql!(
                 "etl.render.store.list_document_uuids",
-                "SELECT markdown_uuid FROM documents"
+                "SELECT document_uuid FROM documents"
             )
             .query()
             .fetch_all(&mut **guard.conn())
@@ -1616,10 +1623,10 @@ async fn contacts_of(
         sql!(
             "etl.render.store.read_back_source_contacts",
             "SELECT * FROM source_contacts \
-              WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
-              ORDER BY markdown_uuid, contact_key"
+              WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+              ORDER BY document_uuid, contact_key"
         ),
-        "markdown_uuid",
+        "document_uuid",
         wanted,
     )
     .await
@@ -1630,7 +1637,7 @@ async fn contacts_of(
                 .into_iter()
                 .map(|r| {
                     serde_json::from_str(&r.contact_json).with_context(|| {
-                        format!("source contact {} of {}", r.contact_key, r.markdown_uuid)
+                        format!("source contact {} of {}", r.contact_key, r.document_uuid)
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -1659,7 +1666,7 @@ where
 }
 
 impl IndexedMarkdownStore {
-    async fn sweep_problems(&self, markdown_uuid: &str, problems: &[ProblemRow]) -> Result<()> {
+    async fn sweep_problems(&self, document_uuid: &str, problems: &[ProblemRow]) -> Result<()> {
         let mut guard = self.write_lock.acquire().await?;
         let conn = guard.conn();
         // Read the rows about to be rewritten, *before* the delete. This
@@ -1675,7 +1682,7 @@ impl IndexedMarkdownStore {
         )
         .query()
         .bind(ScopeKind::Markdown.as_str())
-        .bind(markdown_uuid)
+        .bind(document_uuid)
         .fetch_all(&mut **conn)
         .await
         .context("read the document's problems")?
@@ -1689,7 +1696,7 @@ impl IndexedMarkdownStore {
         )
         .query()
         .bind(ScopeKind::Markdown.as_str())
-        .bind(markdown_uuid)
+        .bind(document_uuid)
         .execute(&mut **conn)
         .await
         .context("clear prior problems for this document")?;
@@ -1830,12 +1837,12 @@ impl IndexedMarkdownStore {
     /// for one it tried to produce and could not. Same sweep as
     /// [`put_document`](Self::put_document)'s, so producing it next
     /// time clears these.
-    pub fn put_document_problems(&self, markdown_uuid: &str, rows: &[ProblemRow]) -> Result<()> {
-        blocking(self.sweep_problems(markdown_uuid, rows))
+    pub fn put_document_problems(&self, document_uuid: &str, rows: &[ProblemRow]) -> Result<()> {
+        blocking(self.sweep_problems(document_uuid, rows))
     }
 
     /// Problems not attached to any document — a payload that would not
-    /// deserialize has no `markdown_uuid` to be filed under. Keyed by the
+    /// deserialize has no `document_uuid` to be filed under. Keyed by the
     /// raw-store entity id, `<table>:<id>`. `whole_tables` names the
     /// tables the caller read every row of: their entity-scoped
     /// problems are replaced by `problems`, so an entity that reads
@@ -1926,7 +1933,7 @@ impl IndexedMarkdownStore {
         })
     }
 
-    pub fn documents(&self, pin: &datalib_etl::pin::Pin) -> Result<Vec<RenderedMarkdown>> {
+    pub fn documents(&self, pin: &datalib_etl::pin::Pin) -> Result<Vec<RenderedDocument>> {
         self.documents_matching(None, pin)
     }
 
@@ -1948,37 +1955,37 @@ impl IndexedMarkdownStore {
                 // fan-out has already happened, on the render side.
                 fanout_query: None,
                 render_unit_query: "
-                    SELECT DISTINCT markdown_uuid FROM (
-                        SELECT coalesce(to_markdown_uuid, from_markdown_uuid) AS markdown_uuid
+                    SELECT DISTINCT document_uuid FROM (
+                        SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
                           FROM dolt_diff_documents
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
-                        SELECT coalesce(to_markdown_uuid, from_markdown_uuid) AS markdown_uuid
+                        SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
                           FROM dolt_diff_grid_rows
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
-                        SELECT coalesce(to_src_markdown_uuid, from_src_markdown_uuid)
-                                 AS markdown_uuid
+                        SELECT coalesce(to_src_document_uuid, from_src_document_uuid)
+                                 AS document_uuid
                           FROM dolt_diff_edges
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
-                        SELECT coalesce(to_markdown_uuid, from_markdown_uuid) AS markdown_uuid
+                        SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
                           FROM dolt_diff_source_contacts
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
-                        SELECT coalesce(to_owner_uuid, from_owner_uuid) AS markdown_uuid
+                        SELECT coalesce(to_owner_uuid, from_owner_uuid) AS document_uuid
                           FROM dolt_diff_data_nodes
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
-                        SELECT coalesce(to_owner_uuid, from_owner_uuid) AS markdown_uuid
+                        SELECT coalesce(to_owner_uuid, from_owner_uuid) AS document_uuid
                           FROM dolt_diff_filings
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
-                        SELECT coalesce(to_uuid, from_uuid) AS markdown_uuid
+                        SELECT coalesce(to_uuid, from_uuid) AS document_uuid
                           FROM dolt_diff_rendered_nodes
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     )
-                    WHERE markdown_uuid IS NOT NULL
+                    WHERE document_uuid IS NOT NULL
                 ",
             },
         ))
@@ -1999,7 +2006,7 @@ impl IndexedMarkdownStore {
         &self,
         only: Option<&HashSet<String>>,
         pin: &datalib_etl::pin::Pin,
-    ) -> Result<Vec<RenderedMarkdown>> {
+    ) -> Result<Vec<RenderedDocument>> {
         let _ = pin; // the reader was opened at it, in `open_for_reading`
         blocking(async {
             // Only the documents asked for: an unchanged source asks for
@@ -2009,14 +2016,14 @@ impl IndexedMarkdownStore {
                 Some(keep) => sql!(
                     "etl.render.store.read_back_documents_in_set",
                     "SELECT * FROM documents \
-                      WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
-                      ORDER BY markdown_uuid"
+                      WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+                      ORDER BY document_uuid"
                 )
                 .query_as()
                 .bind(serde_json::to_string(keep)?),
                 None => sql!(
                     "etl.render.store.read_back_all_documents",
-                    "SELECT * FROM documents ORDER BY markdown_uuid"
+                    "SELECT * FROM documents ORDER BY document_uuid"
                 )
                 .query_as(),
             }
@@ -2029,7 +2036,7 @@ impl IndexedMarkdownStore {
             // One read per table rather than a lookup per document.
             let wanted = serde_json::to_string(
                 &mds.iter()
-                    .map(|m| m.markdown_uuid.as_str())
+                    .map(|m| m.document_uuid.as_str())
                     .collect::<Vec<_>>(),
             )?;
             let mut rows_by_doc = group_by_document::<datalib_schema::grid_rows::GridRow>(
@@ -2037,10 +2044,10 @@ impl IndexedMarkdownStore {
                 sql!(
                     "etl.render.store.read_back_grid_rows",
                     "SELECT * FROM grid_rows \
-                  WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
-                  ORDER BY markdown_uuid, uuid"
+                  WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+                  ORDER BY document_uuid, uuid"
                 ),
-                "markdown_uuid",
+                "document_uuid",
                 &wanted,
             )
             .await
@@ -2050,10 +2057,10 @@ impl IndexedMarkdownStore {
                 sql!(
                     "etl.render.store.read_back_edges",
                     "SELECT * FROM edges \
-                  WHERE src_markdown_uuid IN (SELECT value FROM json_each(?1)) \
-                  ORDER BY src_markdown_uuid, edge_uuid"
+                  WHERE src_document_uuid IN (SELECT value FROM json_each(?1)) \
+                  ORDER BY src_document_uuid, edge_uuid"
                 ),
-                "src_markdown_uuid",
+                "src_document_uuid",
                 &wanted,
             )
             .await
@@ -2091,30 +2098,30 @@ impl IndexedMarkdownStore {
                     sql!(
                         "etl.render.store.read_back_source_photos",
                         "SELECT * FROM source_photos \
-                      WHERE markdown_uuid IN (SELECT value FROM json_each(?1)) \
-                      ORDER BY markdown_uuid, photo_uuid"
+                      WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+                      ORDER BY document_uuid, photo_uuid"
                     ),
-                    "markdown_uuid",
+                    "document_uuid",
                     &wanted,
                 )
                 .await
                 .context("read source photos")?;
             let mut out = Vec::with_capacity(mds.len());
             for md in mds {
-                let rows = rows_by_doc.remove(&md.markdown_uuid).unwrap_or_default();
-                let edges = edges_by_doc.remove(&md.markdown_uuid).unwrap_or_default();
-                let data_nodes = nodes_by_doc.remove(&md.markdown_uuid).unwrap_or_default();
-                let filings = filings_by_doc.remove(&md.markdown_uuid).unwrap_or_default();
+                let rows = rows_by_doc.remove(&md.document_uuid).unwrap_or_default();
+                let edges = edges_by_doc.remove(&md.document_uuid).unwrap_or_default();
+                let data_nodes = nodes_by_doc.remove(&md.document_uuid).unwrap_or_default();
+                let filings = filings_by_doc.remove(&md.document_uuid).unwrap_or_default();
                 let contacts = contacts_by_doc
-                    .remove(&md.markdown_uuid)
+                    .remove(&md.document_uuid)
                     .unwrap_or_default();
                 let photos = photos_by_doc
-                    .remove(&md.markdown_uuid)
+                    .remove(&md.document_uuid)
                     .unwrap_or_default()
                     .into_iter()
                     .map(|r| {
                         serde_json::from_str(&r.photo_json).with_context(|| {
-                            format!("source photo {} of {}", r.photo_uuid, r.markdown_uuid)
+                            format!("source photo {} of {}", r.photo_uuid, r.document_uuid)
                         })
                     })
                     .collect::<Result<Vec<_>>>()?;
@@ -2126,8 +2133,8 @@ impl IndexedMarkdownStore {
                     .and_then(|v| v.rsplit('.').next())
                     .and_then(|s| s.parse::<u32>().ok())
                     .unwrap_or(0);
-                out.push(RenderedMarkdown {
-                    markdown_uuid: md.markdown_uuid.clone(),
+                out.push(RenderedDocument {
+                    document_uuid: md.document_uuid.clone(),
                     source_id: md.source_id.clone(),
                     upstream_cursor: md.upstream_cursor.clone(),
                     render_unit_key: md.render_unit_key.clone(),
@@ -2349,7 +2356,7 @@ mod tests {
         let copied: Vec<String> = columns
             .iter()
             .map(|c| match *c {
-                "uuid" | "markdown_uuid" | "conversation_uuid" => "'m' || i".to_string(),
+                "uuid" | "document_uuid" | "conversation_uuid" => "'m' || i".to_string(),
                 other => other.to_string(),
             })
             .collect();
@@ -2412,15 +2419,15 @@ mod tests {
         big.close();
     }
 
-    fn row(uuid: &str, markdown_uuid: &str) -> GridRow {
+    fn row(uuid: &str, document_uuid: &str) -> GridRow {
         GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
-            .conversation_uuid(markdown_uuid)
+            .conversation_uuid(document_uuid)
             .body("hello")
-            .markdown_uuid(Some(markdown_uuid.to_string()))
+            .document_uuid(Some(document_uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))
             .is_document(true)
             .item_count(Some(3))
@@ -2428,19 +2435,19 @@ mod tests {
             .expect("row")
     }
 
-    fn doc(markdown_uuid: &str, label: &str) -> RenderedMarkdown {
-        doc_with(markdown_uuid, label, Vec::new())
+    fn doc(document_uuid: &str, label: &str) -> RenderedDocument {
+        doc_with(document_uuid, label, Vec::new())
     }
 
-    fn doc_with(markdown_uuid: &str, _label: &str, problems: Vec<ProblemRow>) -> RenderedMarkdown {
-        RenderedMarkdown {
+    fn doc_with(document_uuid: &str, _label: &str, problems: Vec<ProblemRow>) -> RenderedDocument {
+        RenderedDocument {
             text_hash_blake3: None,
-            markdown_uuid: markdown_uuid.to_string(),
+            document_uuid: document_uuid.to_string(),
             source_id: "src".into(),
             upstream_cursor: None,
             render_unit_key: None,
             render_version: 7,
-            rows: vec![row(markdown_uuid, markdown_uuid)],
+            rows: vec![row(document_uuid, document_uuid)],
             sections: Vec::new(),
             front: Default::default(),
             edges: Vec::new(),
@@ -2456,9 +2463,9 @@ mod tests {
         datalib_schema::edges::EdgeRow {
             kind: datalib_schema::edges::EdgeKind::Link.as_i64(),
             edge_uuid: edge_uuid.into(),
-            src_markdown_uuid: src.into(),
+            src_document_uuid: src.into(),
             src_anchor_uuid: None,
-            dst_markdown_uuid: dst.into(),
+            dst_document_uuid: dst.into(),
             dst_anchor_uuid: None,
             label: None,
         }
@@ -2821,15 +2828,15 @@ mod tests {
         let kept = |st: &IndexedMarkdownStore| -> Vec<Kept> {
             blocking(
                 test_sql!(
-                    "SELECT markdown_uuid, seq, uuid, text, framed FROM sections \
-                     ORDER BY markdown_uuid, seq"
+                    "SELECT document_uuid, seq, uuid, text, framed FROM sections \
+                     ORDER BY document_uuid, seq"
                 )
                 .query_as()
                 .fetch_all(&st.pool),
             )
             .unwrap()
         };
-        let with = |id: &str, sections: Vec<Section>| RenderedMarkdown {
+        let with = |id: &str, sections: Vec<Section>| RenderedDocument {
             sections,
             ..doc(id, "fp")
         };
@@ -2887,7 +2894,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
         for id in ["a", "b"] {
-            let d = RenderedMarkdown {
+            let d = RenderedDocument {
                 sections: vec![
                     Section::unkeyed("Page text\n".into()),
                     Section::item(
@@ -2933,7 +2940,7 @@ mod tests {
         assert_eq!(
             to_index
                 .iter()
-                .map(|d| (d.row.markdown_uuid.as_str(), d.provider.as_str()))
+                .map(|d| (d.row.document_uuid.as_str(), d.provider.as_str()))
                 .collect::<Vec<_>>(),
             [("b", Provider::Test.as_str())],
             "each document with its document row's provider"
@@ -2990,11 +2997,11 @@ mod tests {
             .unwrap()
             .expect("a committed store is readable");
         let pin = rd.pin().unwrap().clone();
-        let shape = |docs: Vec<RenderedMarkdown>| -> Vec<(String, Vec<String>, Vec<String>)> {
+        let shape = |docs: Vec<RenderedDocument>| -> Vec<(String, Vec<String>, Vec<String>)> {
             docs.into_iter()
                 .map(|d| {
                     (
-                        d.markdown_uuid,
+                        d.document_uuid,
                         d.rows.into_iter().map(|r| r.uuid).collect(),
                         d.edges.into_iter().map(|e| e.edge_uuid).collect(),
                     )
@@ -3150,6 +3157,42 @@ mod tests {
         s.close();
     }
 
+    /// A table whose shape changed is made again empty and the others are
+    /// kept, so an upgrade can leave a document's nodes with no `documents`
+    /// row. Its owner is still listed, or the sweep after the re-render
+    /// could never remove them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_owner_whose_documents_row_went_is_still_listed() {
+        let td = tempfile::tempdir().unwrap();
+        let s = store(td.path());
+        let mut d = doc("md-1", "fp-1");
+        d.data_nodes = vec![datalib_schema::data_nodes::DataNodeRow::new(
+            "md-1",
+            "md-1",
+            "src",
+            datalib_schema::kinds::Kind::new("Chat"),
+        )];
+        s.put_document(&d).unwrap();
+        blocking(async {
+            test_sql!("DELETE FROM documents")
+                .query()
+                .execute(&s.pool)
+                .await
+        })
+        .unwrap();
+        assert_eq!(s.all_owners().unwrap(), ["md-1"]);
+        s.remove_documents(&["md-1".to_string()]).unwrap();
+        let nodes: i64 = blocking(async {
+            test_sql!("SELECT COUNT(*) FROM data_nodes")
+                .query_scalar()
+                .fetch_one(&s.pool)
+                .await
+        })
+        .unwrap();
+        assert_eq!(nodes, 0, "the sweep removes what the owner left");
+        s.close();
+    }
+
     /// A store an earlier build wrote keeps its documents in `markdowns`.
     /// Were they dropped with that table, the sweep after the re-render
     /// could not find the documents upstream no longer has, and their rows
@@ -3171,7 +3214,7 @@ mod tests {
                     ),
                     test_sql!(
                         "INSERT INTO markdowns \
-                         SELECT markdown_uuid, source_id, 'test', 'Chat', 'a title' FROM documents"
+                         SELECT document_uuid, source_id, 'test', 'Chat', 'a title' FROM documents"
                     ),
                     test_sql!("DELETE FROM documents"),
                 ] {
@@ -3237,9 +3280,9 @@ mod tests {
         assert_eq!(n, 1, "one row, not two");
     }
 
-    fn doc_in(markdown_uuid: &str, row_uuid: &str, fp: &str) -> RenderedMarkdown {
-        let mut d = doc(markdown_uuid, fp);
-        d.rows = vec![row(row_uuid, markdown_uuid)];
+    fn doc_in(document_uuid: &str, row_uuid: &str, fp: &str) -> RenderedDocument {
+        let mut d = doc(document_uuid, fp);
+        d.rows = vec![row(row_uuid, document_uuid)];
         d
     }
 
@@ -3266,7 +3309,7 @@ mod tests {
             .put_document(&doc_in("doc-b", "row-1", "fp-b"))
             .expect("the row moves to doc-b");
         let owner: String = blocking(async {
-            test_sql!("SELECT markdown_uuid FROM grid_rows WHERE uuid = 'row-1'")
+            test_sql!("SELECT document_uuid FROM grid_rows WHERE uuid = 'row-1'")
                 .query_scalar()
                 .fetch_one(&later.pool)
                 .await
@@ -3586,7 +3629,7 @@ mod tests {
             boxed("d"),
             boxed("e"),
         ];
-        st.put_document(&RenderedMarkdown {
+        st.put_document(&RenderedDocument {
             sections: sections.clone(),
             ..doc("d1", "fp")
         })

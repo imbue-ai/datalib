@@ -8,11 +8,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
 use datalib_etl_chat_common::people::account_contact;
 use datalib_etl_chat_common::types::{
-    own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
+    own_stamp_ms, AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
     NormalizedChatItem, NormalizedDoc, NormalizedReaction, UpstreamRef,
 };
 use datalib_etl_google_takeout::ingest::schema_raw::ChatAttachmentRow;
@@ -389,7 +388,7 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: chat_id.uuid,
+            document_uuid: chat_id.uuid,
             source_ref: None,
             items,
         }],
@@ -924,8 +923,10 @@ fn files(
             mime_type: mime_of(export),
             byte_len: None,
             source_url: None,
-            ref_id: Some(ChatAttachmentRow::pk_recipe(ctx.message_id, export)),
-            key: None,
+            ref_id: Some(ChatAttachmentRow::edge_id(ctx.message_id, export)),
+            key: Some(FileKey::of::<ChatAttachmentRow>(
+                ChatAttachmentRow::attachment(ctx.message_id, export),
+            )),
         });
     }
     out
@@ -948,7 +949,7 @@ pub fn attachment_ids(m: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|f| f.get("export_name").and_then(Value::as_str))
         .filter(|n| !n.is_empty())
-        .map(|n| ChatAttachmentRow::pk_recipe(message_id, n))
+        .map(|n| ChatAttachmentRow::edge_id(message_id, n))
         .collect()
 }
 

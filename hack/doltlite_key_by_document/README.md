@@ -2,11 +2,11 @@
 
 The question: `grid_rows` is keyed by each row's own `uuid`, time-ordered
 (`docs/dev/entity_ids.md` § "The layout"), with an index on
-`markdown_uuid`. Every re-render of a document deletes and upserts its
-rows by `markdown_uuid`. A profile of a Slack re-render of 62k documents
+`document_uuid`. Every re-render of a document deletes and upserts its
+rows by `document_uuid`. A profile of a Slack re-render of 62k documents
 in a 9.8 GB render store spent most of the writer's time reading pages
 from disk, in seeks from an index to a row. Keying rows by
-`(markdown_uuid, uuid)` would put a document's rows side by side.
+`(document_uuid, uuid)` would put a document's rows side by side.
 
 `scripts/doltlite_key_by_document.py` builds the same rows under three
 layouts against the Bazel-built doltlite CLI and times, with the file's

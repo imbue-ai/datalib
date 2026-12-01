@@ -122,8 +122,11 @@ impl CaptureRow {
 ///   links taken out. Google signs each link afresh on every read, so
 ///   left in they would make every read of an unedited file differ;
 /// - `export.<ext>` ([`export_part`]): Drive's export in that format;
-/// - `image:<JSON pointer>` ([`image_part`]): an image the native JSON
-///   points at, by where it points from.
+/// - `image:<file id><JSON pointer>` ([`image_part`]): an image the
+///   native JSON points at, by the file and where it points from. A page
+///   links it by that key, `…/ref/capture_parts/<part>`, which the file id
+///   makes the file's own; of two captures of the file, the newest's
+///   bytes answer it.
 ///
 /// `blake3` is NULL for an export Google declined to make (over its
 /// 10 MB limit, or download turned off for this account) and for an
@@ -194,13 +197,94 @@ pub fn export_part(extension: &str) -> String {
     format!("export.{extension}")
 }
 
-pub fn image_part(pointer: &str) -> String {
-    format!("image:{pointer}")
+pub fn image_part(file_id: &str, pointer: &str) -> String {
+    format!("image:{file_id}{pointer}")
+}
+
+/// The JSON pointer an image part of `file_id` was named for.
+pub fn image_pointer<'a>(part: &'a str, file_id: &str) -> Option<&'a str> {
+    part.strip_prefix("image:")?.strip_prefix(file_id)
 }
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[];
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "an image part is named by its file as well as its JSON pointer",
+    apply: |conn| Box::pin(image_parts_name_their_file(conn)),
+}];
+
+/// An image part was `image:<JSON pointer>`, which every file's capture
+/// can name; as a key it could resolve to another file's image. It
+/// becomes `image:<file id><JSON pointer>` ([`image_part`]), its row id,
+/// its sidecar row and its problem rows moving with it. A part already
+/// named so starts `image:` and a file id, never `image:/`, so a store
+/// this ran on is left as it is.
+async fn image_parts_name_their_file(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    if !table_exists(conn, "capture_parts").await? {
+        return Ok(());
+    }
+    let has_problems = table_exists(conn, "problems").await?;
+    let new_part = "'image:' || (SELECT c.file_id FROM captures c WHERE c.id = p.capture_id) \
+                    || substr(p.part, 7)";
+    let statements = [
+        (
+            datalib_sql::sql_id!("google_drive.rung_image_parts_bookkeeping"),
+            format!(
+                "UPDATE capture_parts_bookkeeping \
+                    SET id = (SELECT p.capture_id || '#' || {new_part} FROM capture_parts p \
+                               WHERE p.id = capture_parts_bookkeeping.id) \
+                  WHERE id IN (SELECT id FROM capture_parts WHERE part LIKE 'image:/%')"
+            ),
+        ),
+        (
+            datalib_sql::sql_id!("google_drive.rung_image_parts_problems"),
+            format!(
+                "UPDATE problems \
+                    SET scope_key = (SELECT 'capture_parts:' || p.capture_id || '#' || {new_part} \
+                                       FROM capture_parts p \
+                                      WHERE 'capture_parts:' || p.id = problems.scope_key) \
+                  WHERE scope_key IN (SELECT 'capture_parts:' || id FROM capture_parts \
+                                       WHERE part LIKE 'image:/%')"
+            ),
+        ),
+        (
+            datalib_sql::sql_id!("google_drive.rung_image_parts"),
+            "UPDATE capture_parts AS p \
+                SET part = 'image:' || (SELECT c.file_id FROM captures c WHERE c.id = p.capture_id) \
+                           || substr(p.part, 7), \
+                    id = p.capture_id || '#image:' \
+                         || (SELECT c.file_id FROM captures c WHERE c.id = p.capture_id) \
+                         || substr(p.part, 7) \
+              WHERE p.part LIKE 'image:/%'"
+                .to_string(),
+        ),
+    ];
+    for (id, statement) in statements {
+        if !has_problems && statement.starts_with("UPDATE problems") {
+            continue;
+        }
+        // Audited: literals of this function.
+        datalib_sql::Sql::dynamic(id, statement.clone())
+            .query()
+            .execute(&mut *conn)
+            .await
+            .with_context(|| format!("name image parts by their file: {statement}"))?;
+    }
+    Ok(())
+}
+
+async fn table_exists(conn: &mut sqlx::SqliteConnection, name: &str) -> anyhow::Result<bool> {
+    Ok(datalib_sql::sql!(
+        "google_drive.rung_find_table",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)"
+    )
+    .query_scalar()
+    .bind(name)
+    .fetch_one(&mut *conn)
+    .await?)
+}
 
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![FileRow::ddl()];

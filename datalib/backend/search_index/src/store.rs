@@ -30,7 +30,7 @@ pub const DDL: [&str; 6] = [
     "CREATE TABLE IF NOT EXISTS search_documents (
         doc_id INTEGER PRIMARY KEY,
         source_id TEXT NOT NULL,
-        markdown_uuid TEXT NOT NULL UNIQUE,
+        document_uuid TEXT NOT NULL UNIQUE,
         text_hash_blake3 TEXT NOT NULL,
         text_version INTEGER NOT NULL,
         conversation INTEGER NOT NULL
@@ -119,11 +119,11 @@ impl Index {
         self.pool.close().await;
     }
 
-    /// `markdown_uuid → key` for every document of `source_id`.
+    /// `document_uuid → key` for every document of `source_id`.
     pub async fn indexed(&self, source_id: &str) -> Result<BTreeMap<String, IndexKey>> {
         let rows: Vec<(String, String, u32)> = sql!(
             "search_index.store.list_documents_of_source",
-            "SELECT markdown_uuid, text_hash_blake3, text_version FROM search_documents \
+            "SELECT document_uuid, text_hash_blake3, text_version FROM search_documents \
               WHERE source_id = ?"
         )
         .query_as()
@@ -175,13 +175,13 @@ impl Index {
         Ok(())
     }
 
-    pub async fn remove(&self, markdown_uuids: &[String]) -> Result<()> {
-        for batch in markdown_uuids.chunks(REMOVE_BATCH) {
+    pub async fn remove(&self, document_uuids: &[String]) -> Result<()> {
+        for batch in document_uuids.chunks(REMOVE_BATCH) {
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let ids: Vec<i64> = sql!(
                 "search_index.store.find_doc_ids_to_remove",
                 "SELECT doc_id FROM search_documents \
-                  WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+                  WHERE document_uuid IN (SELECT value FROM json_each(?))"
             )
             .query_scalar()
             .bind(serde_json::to_string(batch)?)
@@ -208,7 +208,7 @@ impl Index {
     pub async fn keep_sources(&self, sources: &[String]) -> Result<usize> {
         let gone: Vec<String> = sql!(
             "search_index.store.list_documents_of_dropped_sources",
-            "SELECT markdown_uuid FROM search_documents \
+            "SELECT document_uuid FROM search_documents \
               WHERE source_id NOT IN (SELECT value FROM json_each(?))"
         )
         .query_scalar()
@@ -295,15 +295,15 @@ impl Index {
 async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<bool> {
     let held: BTreeMap<String, (i64, String, IndexKey)> = sql!(
         "search_index.store.find_documents_of_batch",
-        "SELECT markdown_uuid, doc_id, source_id, text_hash_blake3, text_version \
+        "SELECT document_uuid, doc_id, source_id, text_hash_blake3, text_version \
            FROM search_documents \
-          WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+          WHERE document_uuid IN (SELECT value FROM json_each(?))"
     )
     .query_as::<(String, i64, String, String, u32)>()
     .bind(serde_json::to_string(
         &docs
             .iter()
-            .map(|d| d.markdown_uuid.as_str())
+            .map(|d| d.document_uuid.as_str())
             .collect::<Vec<_>>(),
     )?)
     .fetch_all(&mut *conn)
@@ -320,12 +320,12 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     // The last of a document named twice is the one indexed.
     let mut last: BTreeMap<&str, &IndexDoc> = BTreeMap::new();
     for doc in docs {
-        last.insert(&doc.markdown_uuid, doc);
+        last.insert(&doc.document_uuid, doc);
     }
     let owed: Vec<&IndexDoc> = last
         .into_values()
         .filter(|d| {
-            held.get(&d.markdown_uuid)
+            held.get(&d.document_uuid)
                 .is_none_or(|(_, source, key)| *source != d.source_id || *key != d.key)
         })
         .collect();
@@ -334,23 +334,23 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     }
     let replaced: Vec<i64> = owed
         .iter()
-        .filter_map(|d| held.get(&d.markdown_uuid).map(|(id, _, _)| *id))
+        .filter_map(|d| held.get(&d.document_uuid).map(|(id, _, _)| *id))
         .collect();
     clear(conn, &replaced).await?;
     let ids: BTreeMap<String, i64> = datalib_sql::values::fetch(
         conn,
         sql_id!("search_index.store.upsert_documents"),
         "INSERT INTO search_documents \
-         (source_id, markdown_uuid, text_hash_blake3, text_version, conversation)",
+         (source_id, document_uuid, text_hash_blake3, text_version, conversation)",
         5,
-        "ON CONFLICT (markdown_uuid) DO UPDATE SET source_id = excluded.source_id, \
+        "ON CONFLICT (document_uuid) DO UPDATE SET source_id = excluded.source_id, \
          text_hash_blake3 = excluded.text_hash_blake3, \
          text_version = excluded.text_version, conversation = excluded.conversation \
-         RETURNING markdown_uuid, doc_id",
+         RETURNING document_uuid, doc_id",
         &owed,
         |q, d| {
             q.bind(&d.source_id)
-                .bind(&d.markdown_uuid)
+                .bind(&d.document_uuid)
                 .bind(&d.key.text_hash_blake3)
                 .bind(d.key.text_version)
                 .bind(d.is_conversation())
@@ -363,8 +363,8 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     let mut sections: Vec<Placed> = Vec::new();
     for doc in &owed {
         let doc_id = *ids
-            .get(&doc.markdown_uuid)
-            .with_context(|| format!("no id for document {}", doc.markdown_uuid))?;
+            .get(&doc.document_uuid)
+            .with_context(|| format!("no id for document {}", doc.document_uuid))?;
         let mut at = 0i64;
         for (seq, section) in doc.sections_or_one().iter().enumerate() {
             let end = at + section.text.len() as i64;
