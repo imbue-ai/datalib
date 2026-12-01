@@ -1037,7 +1037,8 @@ export type PassRow = {
 export type Upgrade = {
   // The upgrade is not over: the prepare pass runs, or a step it marked
   // `needs_rerun` has not run again (or been turned off), or the request
-  // re-running them is still open. The library waits on this alone.
+  // re-running them is still open. What the app shows may be incomplete
+  // meanwhile; the upgrade pill says so.
   upgrading: boolean;
   // The prepare pass is running: a step it has not reached, and what
   // reads one, waits for it.
