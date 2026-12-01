@@ -19,7 +19,7 @@ maximum_sequential_failed_requests = 50        # the default
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]
-account = "picard@enterprise.test"
+account = "picard@enterprise.starfleet"
 
 # `since` copies only meetings on or after a day ("2024-01-01"), an RFC
 # 3339 instant, or an offset back from each sync ("-90d"). Your meetings and

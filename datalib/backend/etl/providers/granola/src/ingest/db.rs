@@ -73,11 +73,11 @@ mod tests {
     /// latchkey's authorization; the store keeps no copy of it.
     #[test]
     fn the_sign_out_link_is_never_stored() {
-        let account = json!({"email": "picard@enterprise.test", "sign_out_url": "https://x/y",
+        let account = json!({"email": "picard@enterprise.starfleet", "sign_out_url": "https://x/y",
                              "mcp_plan": "paid"});
         assert_eq!(
             canonical(ACCOUNT, &account),
-            json!({"email": "picard@enterprise.test", "mcp_plan": "paid"})
+            json!({"email": "picard@enterprise.starfleet", "mcp_plan": "paid"})
         );
     }
 }

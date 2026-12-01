@@ -508,6 +508,9 @@ EXPECTED_PROVIDERS = frozenset(
         # Ingested through playback: two servers' channels and threads,
         # and the direct messages.
         "discord",
+        # Ingested through playback: four meetings, their summaries, notes
+        # and transcripts.
+        "granola",
     }
 )
 
@@ -1295,12 +1298,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "grid_rows providers after a full run",
         )
         # Who a handle is, as each source that mentions it says: the
-        # rows a chip reads. One address, seven sources, one name — Slack's
-        # through its profile, which ties his Slack user to the address,
-        # Drive's through the comments the account wrote, Discord's because
-        # the account is his, Facebook's
-        # through the owner's profile, and the address book's, whose
-        # photo is what his chips draw.
+        # rows a chip reads. One address, eight sources. Seven name him —
+        # Slack through its profile, which ties his Slack user to the
+        # address, Drive through the comments the account wrote, Discord
+        # because the account is his, Facebook through the owner's profile,
+        # and the address book, whose photo is what his chips draw. Granola
+        # calls him "Me": its account has an address and no name.
         self.assertEqual(
             self._query(
                 self._index_db,
@@ -1314,6 +1317,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "facebook|Jean-Luc Picard",
                 "google-drive|Jean-Luc Picard",
                 "google-takeout|Jean-Luc Picard",
+                "granola|Me",
                 "slack|Jean-Luc Picard",
                 "tng_contacts|Jean-Luc Picard",
                 "tng_email|Jean-Luc Picard",
@@ -1345,7 +1349,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # forges' signed-in user; Beeper's own person; Facebook's owner, by
         # name and address; the address an AI
         # chat's account names, tied to its "Me"; the address a Takeout's
-        # Chat, a Drive or a LinkedIn export names as its owner; the number
+        # Chat, a Drive, a LinkedIn export or a Granola account names as its
+        # owner; the number
         # an SMS backup's sent MMS came from. The
         # search reads these handles as `me` (docs/dev/contacts.md).
         self.assertEqual(
@@ -1370,6 +1375,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "gitlab|gitlab:gitlab.com/jlpicard",
                 "google-drive|email:picard@enterprise.starfleet",
                 "google-takeout|email:picard@enterprise.starfleet",
+                "granola|email:picard@enterprise.starfleet",
+                "granola|me:self",
                 "linkedin|email:data@enterprise.starfleet.test",
                 "slack|email:picard@enterprise.starfleet",
                 "slack|slack:T_NCC1701D/U_PICARD",
@@ -1381,7 +1388,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         # A phone's backup records no recipient for a message it received;
         # every one someone else sent is to the account, so `to:me` finds
-        # it, and none the account sent is.
+        # it, and none the account sent is. A Granola meeting is to the
+        # account when its invitation lists it.
         to_me = (
             "FROM grid_rows, json_each(grid_rows.supplied_terms) t "
             "WHERE json_extract(t.value, '$[0]') = 'to' "
@@ -1391,7 +1399,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db, f"SELECT DISTINCT source_id {to_me} ORDER BY 1;"
             ),
-            ["google-takeout", "signal", "sms-backup-restore", "whatsapp"],
+            ["google-takeout", "granola", "signal", "sms-backup-restore", "whatsapp"],
             "the sources whose incoming messages are to the account",
         )
         self.assertEqual(
@@ -1441,6 +1449,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "gitlab",
                 "google-drive",
                 "google-takeout",
+                "granola",
                 "linkedin",
                 "signal",
                 "slack",

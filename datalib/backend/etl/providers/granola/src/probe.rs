@@ -62,12 +62,15 @@ mod tests {
     #[test]
     fn the_account_is_named_by_its_email_and_workspace() {
         let r = report(
-            &json!({"email": "picard@enterprise.test", "mcp_plan": "paid",
+            &json!({"email": "picard@enterprise.starfleet", "mcp_plan": "paid",
             "active_workspace": {"id": "w1", "display_name": "Enterprise"},
             "sign_out_url": "never shown"}),
         );
-        assert_eq!(r.account.id, "picard@enterprise.test");
-        assert_eq!(r.account.address.as_deref(), Some("picard@enterprise.test"));
+        assert_eq!(r.account.id, "picard@enterprise.starfleet");
+        assert_eq!(
+            r.account.address.as_deref(),
+            Some("picard@enterprise.starfleet")
+        );
         assert_eq!(
             r.account.display_name.as_deref(),
             Some("Granola workspace Enterprise")

@@ -1,100 +1,278 @@
-//! What a render reads from the `granola` raw store at its pin: the
-//! account and every meeting whole, which are small; a transcript only
-//! for a meeting that renders.
+//! The raw store open for one render: the account, read whole, and the
+//! meetings a page at a time, each page's meetings and transcripts in one
+//! query apiece.
 
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
 use anyhow::{Context, Result};
+use datalib_etl::blob_cas::step_of_store as blob_step_of;
+use datalib_etl::doltlite_raw::{scan_render_units, DiffScanSpec};
+use datalib_etl_chat_common::Page;
 use datalib_etl_granola::ingest::schema_raw::{ACCOUNT, ACCOUNT_ROW, MEETINGS, TRANSCRIPTS};
-use datalib_etl_granola::ingest::RawDb;
-use datalib_etl_render::inputs::{changed_rows, RawRange};
-use datalib_sql::{sql, sql_id, Sql};
+use datalib_etl_granola::ingest::{db_path_for, RawDb};
+use datalib_etl_render::inputs::RawRange;
+use datalib_etl_render::pages::{block_on, KeyColumn, RenderUnitPages};
+use datalib_etl_render::processor::Unparsed;
+use datalib_sql::{sql, Sql};
 use serde_json::Value;
-use sqlx::Row as _;
+use sqlx::SqlitePool;
 
-/// Every table a meeting's document reads.
-const TABLES: [&str; 3] = [MEETINGS.table, TRANSCRIPTS.table, ACCOUNT.table];
+use crate::ids;
 
-#[derive(Debug, Default)]
+const UNIT_KEY: KeyColumn = KeyColumn {
+    table: MEETINGS.table,
+    column: "id",
+};
+
+/// The meetings whose row or transcript changed. A meeting and its
+/// transcript share the meeting's id.
+const CHANGED_SQL: &str = "
+    SELECT DISTINCT id FROM (
+        SELECT coalesce(to_id, from_id) AS id
+          FROM dolt_diff_meetings
+         WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+        UNION
+        SELECT coalesce(to_id, from_id) AS id
+          FROM dolt_diff_transcripts
+         WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged')
+     WHERE id IS NOT NULL";
+
+/// Every document names the account it was copied as.
+const ACCOUNT_CHANGED_SQL: &str = "
+    SELECT 1 FROM dolt_diff_account
+     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' LIMIT 1";
+
+const MEETING_IDS_SQL: Sql = sql!(
+    "granola_render.list_meeting_ids",
+    "SELECT id FROM meetings ORDER BY id"
+);
+
+/// One meeting as the store holds it.
+#[derive(Debug, Clone)]
+pub struct Held {
+    pub id: String,
+    pub meeting: Value,
+    pub transcript: Option<Value>,
+}
+
 pub struct Store {
-    pub account: Option<Value>,
-    pub meetings: BTreeMap<String, Value>,
-    /// The meetings to render; `None` renders every one.
+    db: RawDb,
+    /// The step whose tree this store is in.
+    pub blob_step: String,
+    /// The address the account signs in as, from `get_account_info`.
+    pub account: Option<String>,
+    /// The meetings to render, by id, or `None` for every one.
     pub render: Option<HashSet<String>>,
+    pub new_head: Option<String>,
+    pub meetings: usize,
+    pub unparsed: Vec<Unparsed>,
+}
+
+/// The store under `path`, open at the driver's commit. `None` when there
+/// is none, or nothing is committed in it.
+pub fn open(path: &Path, source_id: &str, range: RawRange<'_>) -> Result<Option<Store>> {
+    let db_path = db_path_for(path);
+    if !db_path.exists() {
+        return Ok(None);
+    }
+    block_on(open_async(&db_path, source_id, range))
+}
+
+async fn open_async(db_path: &Path, source_id: &str, range: RawRange<'_>) -> Result<Option<Store>> {
+    let Some(db) = RawDb::open_reader(db_path, range.pin)
+        .await
+        .with_context(|| format!("open granola doltlite for render {}", db_path.display()))?
+    else {
+        return Ok(None);
+    };
+    match prepare(&db, source_id, range).await {
+        Ok(parts) => Ok(Some(parts.into_store(db, blob_step_of(db_path)))),
+        Err(e) => {
+            db.close().await;
+            Err(e)
+        }
+    }
+}
+
+struct Parts {
+    account: Option<String>,
+    render: Option<HashSet<String>>,
+    new_head: Option<String>,
+    meetings: usize,
+    unparsed: Vec<Unparsed>,
+}
+
+impl Parts {
+    fn into_store(self, db: RawDb, blob_step: String) -> Store {
+        Store {
+            db,
+            blob_step,
+            account: self.account,
+            render: self.render,
+            new_head: self.new_head,
+            meetings: self.meetings,
+            unparsed: self.unparsed,
+        }
+    }
+}
+
+async fn prepare(db: &RawDb, source_id: &str, range: RawRange<'_>) -> Result<Parts> {
+    let pool = db.pool();
+    let pin = db
+        .pin()
+        .expect("open_reader returns a pinned handle")
+        .clone();
+    let scan = scan_render_units(
+        pool,
+        range.cursor,
+        &pin,
+        &DiffScanSpec {
+            fanout_query: Some(ACCOUNT_CHANGED_SQL),
+            render_unit_query: CHANGED_SQL,
+        },
+    )
+    .await?;
+    let all: Vec<String> = MEETING_IDS_SQL
+        .query_scalar()
+        .fetch_all(pool)
+        .await
+        .context("list meetings")?;
+    // Every one there is, and those there no longer are: each has to be
+    // looked at for its document to go.
+    let forward = match (scan.render, scan.changed_render_units) {
+        (Some(render), _) => Some(render),
+        (None, Some(changed)) => Some(all.iter().cloned().chain(changed).collect()),
+        (None, None) => None,
+    };
+    // The driver names a stale meeting by its document's id.
+    let by_uuid: BTreeMap<String, String> = match (&range.stale, &forward) {
+        (Some(_), Some(_)) => all
+            .iter()
+            .map(|id| (ids::meeting(source_id, id).uuid, id.clone()))
+            .collect(),
+        _ => BTreeMap::new(),
+    };
+    let narrowed = range.narrow_by(forward.as_ref(), |uuid| by_uuid.get(uuid).cloned());
+    let mut unparsed = Vec::new();
+    let account = account(pool, &mut unparsed).await?;
+    let meetings = narrowed.render.as_ref().map_or(all.len(), HashSet::len);
+    Ok(Parts {
+        account,
+        render: narrowed.render,
+        new_head: scan.new_head,
+        meetings,
+        unparsed,
+    })
+}
+
+async fn account(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Option<String>> {
+    let payload: Option<Option<String>> = sql!(
+        "granola_render.read_account_payload",
+        "SELECT json(payload) FROM account WHERE id = ?"
+    )
+    .query_scalar()
+    .bind(ACCOUNT_ROW)
+    .fetch_optional(pool)
+    .await
+    .context("read the account")?;
+    let Some(payload) = payload.flatten() else {
+        return Ok(None);
+    };
+    match serde_json::from_str::<Value>(&payload) {
+        Ok(v) => Ok(v.get("email").and_then(Value::as_str).map(String::from)),
+        Err(_) => {
+            unparsed.push(Unparsed::new(ACCOUNT.table, ACCOUNT_ROW, &payload));
+            Ok(None)
+        }
+    }
 }
 
 impl Store {
-    pub fn renders(&self, meeting: &str) -> bool {
-        self.render.as_ref().is_none_or(|r| r.contains(meeting))
+    /// The meetings to render, `page` at a time.
+    pub fn pages(&self, page: usize) -> RenderUnitPages {
+        match &self.render {
+            None => RenderUnitPages::walk(UNIT_KEY, page),
+            Some(ids) => RenderUnitPages::listed(ids.iter().cloned(), page),
+        }
     }
 
-    pub fn account_email(&self) -> Option<&str> {
-        self.account
-            .as_ref()
-            .and_then(|a| a.get("email"))
-            .and_then(Value::as_str)
+    /// The next page's meetings, and, on a narrowed run, every one it
+    /// looked at, by meeting id.
+    pub fn next_page(&self, pages: &mut RenderUnitPages) -> Result<Option<Page<Held>>> {
+        block_on(async {
+            let pool = self.db.pool();
+            let Some(keys) = pages.next(pool).await? else {
+                return Ok(None);
+            };
+            let mut unparsed = Vec::new();
+            let conversations = load(pool, &keys, &mut unparsed).await?;
+            Ok(Some(Page {
+                conversations,
+                looked_at: match self.render {
+                    None => Vec::new(),
+                    Some(_) => keys,
+                },
+                unparsed,
+            }))
+        })
+    }
+
+    pub fn close(self) {
+        block_on(self.db.close())
     }
 }
 
-async fn read(db: &RawDb, table: &str) -> Result<BTreeMap<String, Value>> {
-    // Audited: `table` is one of this crate's `&'static str` table names.
-    let sql = Sql::dynamic(
-        sql_id!("granola_render.list_table_payloads"),
-        format!("SELECT id, json(payload) AS payload FROM \"{table}\""),
-    );
-    let mut out = BTreeMap::new();
-    for row in sql
-        .query()
-        .fetch_all(db.pool())
-        .await
-        .with_context(|| format!("read {table}"))?
-    {
-        let id: String = row.try_get("id")?;
-        let Some(payload) = row.try_get::<Option<String>, _>("payload")? else {
+/// `keys`' meetings, each with its transcript where the store holds one.
+/// A key no meeting row holds any more comes back as nothing.
+async fn load(
+    pool: &SqlitePool,
+    keys: &[String],
+    unparsed: &mut Vec<Unparsed>,
+) -> Result<Vec<Held>> {
+    let keys_json = serde_json::to_string(keys)?;
+    let meetings: Vec<(String, String)> = sql!(
+        "granola_render.list_meetings_of_page",
+        "SELECT id, json(payload) FROM meetings \
+         WHERE id IN (SELECT value FROM json_each(?)) AND payload IS NOT NULL ORDER BY id"
+    )
+    .query_as()
+    .bind(&keys_json)
+    .fetch_all(pool)
+    .await
+    .context("read a page of meetings")?;
+    let transcripts: Vec<(String, String)> = sql!(
+        "granola_render.list_transcripts_of_page",
+        "SELECT id, json(payload) FROM transcripts \
+         WHERE id IN (SELECT value FROM json_each(?)) AND payload IS NOT NULL ORDER BY id"
+    )
+    .query_as()
+    .bind(&keys_json)
+    .fetch_all(pool)
+    .await
+    .context("read a page of transcripts")?;
+    let mut transcripts: BTreeMap<String, Value> = transcripts
+        .into_iter()
+        .filter_map(|(id, payload)| match serde_json::from_str(&payload) {
+            Ok(v) => Some((id, v)),
+            Err(_) => {
+                unparsed.push(Unparsed::new(TRANSCRIPTS.table, &id, &payload));
+                None
+            }
+        })
+        .collect();
+    let mut out = Vec::with_capacity(meetings.len());
+    for (id, payload) in meetings {
+        let Ok(meeting) = serde_json::from_str::<Value>(&payload) else {
+            unparsed.push(Unparsed::new(MEETINGS.table, &id, &payload));
             continue;
         };
-        let value: Value = serde_json::from_str(&payload)
-            .with_context(|| format!("{table} row {id} is not JSON"))?;
-        out.insert(id, value);
+        let transcript = transcripts.remove(&id);
+        out.push(Held {
+            id,
+            meeting,
+            transcript,
+        });
     }
     Ok(out)
-}
-
-/// One meeting's transcript, when the store holds one.
-pub async fn transcript(db: &RawDb, meeting: &str) -> Result<Option<Value>> {
-    let payload: Option<Option<String>> = sql!(
-        "granola_render.read_transcript_payload",
-        "SELECT json(payload) FROM transcripts WHERE id = ?"
-    )
-    .query_scalar()
-    .bind(meeting)
-    .fetch_optional(db.pool())
-    .await
-    .with_context(|| format!("read the transcript of {meeting}"))?;
-    payload
-        .flatten()
-        .map(|p| serde_json::from_str(&p).context("a transcripts row is not JSON"))
-        .transpose()
-}
-
-pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Store> {
-    let pin = db.pin().expect("open_reader returns a pinned handle");
-    let mut store = Store {
-        account: read(db, ACCOUNT.table).await?.remove(ACCOUNT_ROW),
-        meetings: read(db, MEETINGS.table).await?,
-        render: None,
-    };
-    let changed = changed_rows(db.pool(), range, pin, &TABLES).await?;
-    // Every document names the account, so a changed account renders
-    // them all; a meeting and its transcript share the meeting's id.
-    let forward = changed
-        .filter(|by_table| by_table.get(ACCOUNT.table).is_none_or(HashSet::is_empty))
-        .map(|by_table| {
-            by_table
-                .into_values()
-                .flatten()
-                .collect::<HashSet<String>>()
-        });
-    store.render = range.narrow(forward.as_ref());
-    Ok(store)
 }

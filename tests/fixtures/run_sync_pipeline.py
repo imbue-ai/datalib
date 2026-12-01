@@ -107,7 +107,11 @@ Args (positional):
                       (`world.json`) and its messages' files.
                       `datalib-step synthesize discord` expands it into
                       playback fixtures.
-    32: datalib-http binary, optional. Given, every sync goes through a
+    32: granola_tng   What Granola's MCP server answers the account: its
+                      meetings, transcript pages and the listing's
+                      run starts. `datalib-step synthesize granola`
+                      expands it into playback fixtures.
+    33: datalib-http binary, optional. Given, every sync goes through a
                       server on the root, driven over its API the way
                       the web client drives it (`sync_drivers.py`);
                       absent, through `datalib-pipeline`.
@@ -295,7 +299,8 @@ def prepare(argv: list[str]) -> Prepared:
     calendar_fx = Path(argv[29]).resolve()
     google_drive_spec = Path(argv[30]).resolve()
     discord_fx = Path(argv[31]).resolve()
-    http_bin = Path(argv[32]).resolve() if len(argv) > 32 else None
+    granola_fx = Path(argv[32]).resolve()
+    http_bin = Path(argv[33]).resolve() if len(argv) > 33 else None
 
     data_root.mkdir(parents=True, exist_ok=True)
     # The DAG config + playback fixtures + per-source input dirs all
@@ -478,6 +483,8 @@ def prepare(argv: list[str]) -> Prepared:
         "google-drive": ("google_drive", google_drive_spec, google_drive_spec),
         # The same: replayed, its path unused.
         "discord": ("discord", discord_fx, discord_fx),
+        # The same: replayed, its path unused.
+        "granola": ("granola", granola_fx, granola_fx),
     }
 
     # ── Synth: build HTTP playback fixtures per source. ─────────────
@@ -1167,6 +1174,10 @@ def _source_config(
         # of one file, which is left out and said to be.
         source["api"] = {"servers": ["USS Enterprise", "Starfleet Academy"]}
         source["common"] = {"blob_size_limit_bytes": 1_000_000}
+    elif type_str == "granola":
+        # Every meeting: the fixture's tapes answer the listing from the
+        # start of time to the run's start.
+        source["mcp"] = {}
     else:
         source["api"] = {}
     return source

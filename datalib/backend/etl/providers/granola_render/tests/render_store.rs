@@ -1,31 +1,33 @@
 //! TNG meetings written into a real raw store the way the download
-//! writes them, then read back and rendered: the store reads (JSONB
-//! payloads, the diff that narrows a run to the meetings that changed)
-//! are what the unit tests cannot reach.
+//! writes them, then read back a page at a time and built into chats: the
+//! store reads (JSONB payloads, one query per page, the diff that narrows
+//! a run to the meetings that changed) are what the unit tests cannot
+//! reach.
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use datalib_etl::doltlite_raw::commit_run;
 use datalib_etl_granola::ingest::db::{self, Stamp};
 use datalib_etl_granola::ingest::schema_raw::{AccountT, MeetingsT, TranscriptsT, ACCOUNT_ROW};
 use datalib_etl_granola::ingest::RawDb;
-use datalib_etl_granola_render::meeting::{lines, Meeting};
-use datalib_etl_granola_render::render::build;
-use datalib_etl_granola_render::store;
-use datalib_etl_render::inputs::{Inputs, RawRange};
+use datalib_etl_granola_render::render::build_chat;
+use datalib_etl_granola_render::store::{self, Held, Store};
+use datalib_etl_render::inputs::RawRange;
 use datalib_time::IsoOffsetTimestamp;
 use serde_json::{json, Value};
 
-const FARPOINT: &str = "5e1f0c0d-0000-4000-8000-000000000001";
-const ENGINEERING: &str = "5e1f0c0d-0000-4000-8000-000000000002";
+const FARPOINT: &str = "5e1f0c0d-1701-4d00-8000-000000000001";
+const ENGINEERING: &str = "5e1f0c0d-1701-4d00-8000-000000000002";
+const PICARD: &str = "picard@enterprise.starfleet";
 
 fn meeting(id: &str, title: &str, summary: &str) -> (String, Value) {
     (
         id.to_string(),
         json!({"meeting": format!(
-            "<meeting id=\"{id}\" title=\"{title}\" meeting_at=\"2026-09-28T09:00:00+02:00\" \
-             updated_at=\"2026-09-28T09:44:21.152+02:00\" organizer=\"picard@enterprise.test\">\n\
-             <known_participants>\nJean-Luc Picard (picard@enterprise.test)\n</known_participants>\n\
+            "<meeting id=\"{id}\" title=\"{title}\" meeting_at=\"2369-03-28T09:00:00+02:00\" \
+             updated_at=\"2369-03-28T09:44:21.152+02:00\" organizer=\"{PICARD}\">\n\
+             <known_participants>\nJean-Luc Picard ({PICARD})\n</known_participants>\n\
              <private_notes status=\"empty\" />\n<transcript available=\"true\">read it</transcript>\n\
              <summary>\n{summary}\n</summary>\n</meeting>"
         )}),
@@ -35,7 +37,7 @@ fn meeting(id: &str, title: &str, summary: &str) -> (String, Value) {
 async fn put(db: &RawDb, meetings: Vec<(String, Value)>, transcripts: Vec<(String, Value)>) {
     let now = IsoOffsetTimestamp::now_local();
     let mut tx = db.pool().begin().await.unwrap();
-    let account = json!({"email": "picard@enterprise.test", "mcp_plan": "paid"});
+    let account = json!({"email": PICARD, "mcp_plan": "paid"});
     db::write::<AccountT>(
         &mut tx,
         &[(ACCOUNT_ROW.into(), account)],
@@ -63,11 +65,29 @@ fn farpoint_transcript() -> (String, Value) {
     )
 }
 
+/// The raw store's directory and the store file in it.
+fn store_paths(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let tree = dir.join("ingest");
+    std::fs::create_dir_all(&tree).unwrap();
+    let db = tree.join("entities.doltlite_db");
+    (tree, db)
+}
+
+/// Every meeting the store hands out, page after page, two to a page.
+fn every_page(s: &Store) -> Vec<Vec<Held>> {
+    let mut pages = s.pages(2);
+    let mut out = Vec::new();
+    while let Some(page) = s.next_page(&mut pages).unwrap() {
+        assert!(page.unparsed.is_empty());
+        out.push(page.conversations);
+    }
+    out
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn each_meeting_renders_its_summary_and_every_turn() {
+async fn each_meeting_becomes_a_chat_with_every_turn() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("ingest").join("entities.doltlite_db");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let (tree, path) = store_paths(dir.path());
     let db = RawDb::open(&path).await.unwrap();
     put(
         &db,
@@ -89,47 +109,45 @@ async fn each_meeting_renders_its_summary_and_every_turn() {
     commit_run(db.pool(), "test fixture").await.unwrap();
     db.close().await;
 
-    let db = RawDb::open_reader(&path, None)
-        .await
+    let s = store::open(&tree, "granola", RawRange::cold())
         .unwrap()
         .expect("committed");
-    let s = store::load(&db, RawRange::cold()).await.unwrap();
     assert_eq!(s.render, None, "a cold run renders everything");
-    assert_eq!(s.account_email(), Some("picard@enterprise.test"));
-    let transcript = store::transcript(&db, FARPOINT).await.unwrap().unwrap();
-    assert!(store::transcript(&db, ENGINEERING).await.unwrap().is_none());
-    db.close().await;
+    assert_eq!(s.account.as_deref(), Some(PICARD));
+    let pages = every_page(&s);
+    s.close();
+    assert_eq!(pages.len(), 1, "two meetings fit one page of two");
+    let held = &pages[0];
+    let ids: Vec<&str> = held.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(ids, [FARPOINT, ENGINEERING]);
+    assert!(held[1].transcript.is_none());
 
-    let m = Meeting::from_payload(&s.meetings[FARPOINT]).unwrap();
-    let turns = lines(&transcript).unwrap();
-    let doc = build(
-        "granola",
-        &m,
-        Some(&turns),
-        s.account_email(),
-        &Inputs::default(),
-    );
-    let md: String = doc.sections.iter().map(|x| x.md.as_str()).collect();
-    let at = |needle: &str| {
-        md.find(needle)
-            .unwrap_or_else(|| panic!("no {needle:?} in:\n{md}"))
-    };
-    assert!(at("## Summary") < at("Investigate the station"));
-    assert!(at("Investigate the station") < at("## Transcript"));
-    assert!(at("Mister Data") < at("Very little") && at("Very little") < at("Then we shall"));
-    assert_eq!(doc.rows.len(), 4, "the meeting and its three turns");
+    let mut unparsed = Vec::new();
+    let chat = build_chat("granola", Some(PICARD), &held[0], &mut unparsed).unwrap();
+    assert!(unparsed.is_empty());
+    let items = &chat.render_units[0].items;
+    let said: Vec<(&str, &str)> = items
+        .iter()
+        .map(|i| (i.author_display.as_str(), i.text.as_deref().unwrap_or("")))
+        .collect();
     assert_eq!(
-        doc.rows[0].account.as_deref(),
-        Some("picard@enterprise.test")
+        said,
+        [
+            ("Me", ""),
+            ("Summary", "### Farpoint\n\n- Investigate the station"),
+            ("Me", "Mister Data, what do we know of Farpoint?"),
+            ("System audio (spk1)", "Very little, Captain."),
+            ("Me", "Then we shall find out."),
+        ]
     );
+    assert_eq!(chat.account.as_deref(), Some(PICARD));
 }
 
-/// A new transcript page for one meeting names that meeting, and only it.
+/// A new transcript for one meeting names that meeting, and only it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_later_render_narrows_to_the_meetings_whose_rows_moved() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("ingest").join("entities.doltlite_db");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let (tree, path) = store_paths(dir.path());
     let db = RawDb::open(&path).await.unwrap();
     let both = vec![
         meeting(FARPOINT, "Farpoint briefing", "- Investigate"),
@@ -144,17 +162,18 @@ async fn a_later_render_narrows_to_the_meetings_whose_rows_moved() {
     commit_run(db.pool(), "second").await.unwrap();
     db.close().await;
 
-    let db = RawDb::open_reader(&path, None)
-        .await
-        .unwrap()
-        .expect("committed");
     let stale = HashSet::new();
     let range = RawRange {
         cursor: Some(&first),
         pin: None,
         stale: Some(&stale),
     };
-    let s = store::load(&db, range).await.unwrap();
-    db.close().await;
+    let s = store::open(&tree, "granola", range)
+        .unwrap()
+        .expect("committed");
     assert_eq!(s.render, Some(HashSet::from([FARPOINT.to_string()])));
+    let pages = every_page(&s);
+    s.close();
+    let ids: Vec<&str> = pages.iter().flatten().map(|h| h.id.as_str()).collect();
+    assert_eq!(ids, [FARPOINT], "only the changed meeting is read");
 }

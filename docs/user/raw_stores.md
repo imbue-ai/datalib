@@ -4838,7 +4838,7 @@ answered with, in order. Every table is just `id` and `payload`.
 
 | you have | it is in the mirror as |
 |---|---|
-| a meeting's id (the UUID in `notes.granola.ai/d/<id>`) | `meetings.id`; `transcripts.id` for its transcript |
+| a meeting's id (the `not_…` in `notes.granola.ai/d/<id>`) | `meetings.id`; `transcripts.id` for its transcript |
 | the account's address | `account.payload ->> '$.email'` |
 
 A meeting is held at the `updated_at` the listing named

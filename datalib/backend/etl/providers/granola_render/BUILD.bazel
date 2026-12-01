@@ -14,6 +14,7 @@ rust_library(
     visibility = ["//datalib:__subpackages__"],
     deps = [
         "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/chat-common:datalib_etl_chat_common",
         "//datalib/backend/etl/providers/granola:datalib_etl_granola",
         "//datalib/backend/etl/providers/granola_config:datalib_etl_granola_config",
         "//datalib/backend/etl/render:datalib_etl_render",

@@ -118,11 +118,20 @@ came before it.
 One `(id, payload)` table per kind, each keyed by Granola's own id; no
 promoted columns. Each has a `_bookkeeping` sidecar.
 
+**A meeting's id changed shape on 2026-12-01.** Before, the MCP server
+named a meeting by a UUID; that afternoon it began naming the same
+meeting `not_` and fourteen lowercase letters and digits, which the
+note's link (`notes.granola.ai/d/<id>`) uses too. A store that synced
+before then holds such a meeting twice, under each id, and renders it
+twice: nothing is deleted, and nothing ties the two ids together. The
+source was not released before the change, so no store outside
+development has the old ids.
+
 | table | keyed by | payload |
 |---|---|---|
 | `account` | always `me` | `get_account_info`'s JSON, less `sign_out_url`; `current_time` in the sidecar |
-| `meetings` | the meeting's UUID | `{"meeting": "<meeting …>…</meeting>"}`, verbatim |
-| `transcripts` | the meeting's UUID | `{"pages": [...]}`, every page as answered |
+| `meetings` | the meeting's id | `{"meeting": "<meeting …>…</meeting>"}`, verbatim |
+| `transcripts` | the meeting's id | `{"pages": [...]}`, every page as answered |
 
 **Nothing is deleted.** A meeting that stops being listed keeps its
 rows, and a transcript Granola has deleted since (its auto-deletion

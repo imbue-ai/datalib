@@ -207,17 +207,17 @@ mod tests {
 
     #[test]
     fn people_are_split_outside_brackets() {
-        let got = people("Jean-Luc Picard (picard@enterprise.test), data@enterprise.test, Guinan, Worf, son of Mogh (worf@enterprise.test)");
+        let got = people("Jean-Luc Picard (picard@enterprise.starfleet), data@enterprise.starfleet, Guinan, Worf, son of Mogh (worf@enterprise.starfleet)");
         assert_eq!(
             got,
             vec![
                 Person {
                     name: Some("Jean-Luc Picard".into()),
-                    email: Some("picard@enterprise.test".into())
+                    email: Some("picard@enterprise.starfleet".into())
                 },
                 Person {
                     name: None,
-                    email: Some("data@enterprise.test".into())
+                    email: Some("data@enterprise.starfleet".into())
                 },
                 Person {
                     name: Some("Guinan".into()),
@@ -229,7 +229,7 @@ mod tests {
                 },
                 Person {
                     name: Some("son of Mogh".into()),
-                    email: Some("worf@enterprise.test".into())
+                    email: Some("worf@enterprise.starfleet".into())
                 },
             ]
         );
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_meeting_is_read_from_its_element() {
-        let payload = json!({"meeting": "<meeting id=\"m-1\" title=\"Farpoint &amp; Q\" meeting_at=\"2364-03-02T09:00:00+01:00\" updated_at=\"2364-03-02T10:00:00+01:00\" url=\"https://notes.granola.ai/d/m-1\">\n<known_participants>\nJean-Luc Picard (picard@enterprise.test)\n</known_participants>\n<private_notes status=\"empty\" />\n<transcript available=\"true\">read it</transcript>\n<summary>\n### Orders\n- Engage &lt;now&gt;\n</summary>\n</meeting>"});
+        let payload = json!({"meeting": "<meeting id=\"m-1\" title=\"Farpoint &amp; Q\" meeting_at=\"2364-03-02T09:00:00+01:00\" updated_at=\"2364-03-02T10:00:00+01:00\" url=\"https://notes.granola.ai/d/m-1\">\n<known_participants>\nJean-Luc Picard (picard@enterprise.starfleet)\n</known_participants>\n<private_notes status=\"empty\" />\n<transcript available=\"true\">read it</transcript>\n<summary>\n### Orders\n- Engage &lt;now&gt;\n</summary>\n</meeting>"});
         let m = Meeting::from_payload(&payload).unwrap();
         assert_eq!(m.title.as_deref(), Some("Farpoint & Q"));
         assert_eq!(m.summary.as_deref(), Some("### Orders\n- Engage <now>"));

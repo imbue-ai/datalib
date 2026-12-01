@@ -33,8 +33,8 @@ pub const ACCOUNT: Kind = Kind {
 };
 pub const ACCOUNT_ROW: &str = "me";
 
-/// `meetings`: one row per meeting, keyed by the UUID Granola mints for
-/// it. The payload is `{"meeting": "<meeting …>…</meeting>"}`, the
+/// `meetings`: one row per meeting, keyed by the id Granola's MCP server
+/// gives it. The payload is `{"meeting": "<meeting …>…</meeting>"}`, the
 /// element `get_meetings` answered with, verbatim.
 pub const MEETINGS: Kind = Kind {
     table: "meetings",

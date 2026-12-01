@@ -19,12 +19,12 @@ use datalib_etl_web::synthesize::write_fixture;
 use datalib_time::IsoOffsetTimestamp;
 use serde_json::{json, Value};
 
-pub const PICARD: &str = "picard@enterprise.test";
+pub const PICARD: &str = "picard@enterprise.starfleet";
 
-pub const FARPOINT: &str = "5e1f0c0d-0000-4000-8000-000000000001";
-pub const ENGINEERING: &str = "5e1f0c0d-0000-4000-8000-000000000002";
-pub const HOLODECK: &str = "5e1f0c0d-0000-4000-8000-000000000003";
-pub const READY_ROOM: &str = "5e1f0c0d-0000-4000-8000-000000000004";
+pub const FARPOINT: &str = "not_farpoint1701aa";
+pub const ENGINEERING: &str = "not_engineerin1701";
+pub const HOLODECK: &str = "not_holodeck1701aa";
+pub const READY_ROOM: &str = "not_readyroom1701a";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Edition {
@@ -36,8 +36,8 @@ impl Edition {
     /// The instant the run is pinned to.
     pub fn now(self) -> IsoOffsetTimestamp {
         let s = match self {
-            Edition::Before => "2026-10-01T00:00:00Z",
-            Edition::After => "2026-10-08T00:00:00Z",
+            Edition::Before => "2369-04-01T00:00:00Z",
+            Edition::After => "2369-04-08T00:00:00Z",
         };
         datalib_time::parse_with_assumed_utc(s).unwrap()
     }
@@ -85,7 +85,7 @@ pub fn account() -> Value {
         "active_workspace": {"id": "7f000000-0000-4000-8000-00000000e1d0", "display_name": "Enterprise"},
         "workspaces": [{"id": "7f000000-0000-4000-8000-00000000e1d0", "display_name": "Enterprise"}],
         "mcp_note_access": {"scopes": ["personal", "public"]},
-        "current_time": "2026-10-01T02:00:00.000+02:00",
+        "current_time": "2369-04-01T02:00:00.000+02:00",
         "timezone": "Europe/Paris"
     })
 }
@@ -112,13 +112,13 @@ fn meetings(edition: Edition) -> Vec<Meeting> {
         Meeting {
             id: FARPOINT,
             title: "Farpoint briefing",
-            meeting_at: "2026-09-28T09:00:00+02:00",
+            meeting_at: "2369-03-28T09:00:00+02:00",
             updated_at: match edition {
-                Edition::Before => "2026-09-28T09:44:21.152+02:00",
-                Edition::After => "2026-10-03T11:02:00.000+02:00",
+                Edition::Before => "2369-03-28T09:44:21.152+02:00",
+                Edition::After => "2369-04-03T11:02:00.000+02:00",
             },
             flags: "",
-            participants: "Jean-Luc Picard (picard@enterprise.test), William Riker (riker@enterprise.test), Data (data@enterprise.test)",
+            participants: "Jean-Luc Picard (picard@enterprise.starfleet), William Riker (riker@enterprise.starfleet), Data (data@enterprise.starfleet)",
             private_notes: Some("Ask Data about the &lt;Bandi&gt; contract"),
             summary: farpoint_summary,
             transcript: true,
@@ -126,10 +126,10 @@ fn meetings(edition: Edition) -> Vec<Meeting> {
         Meeting {
             id: HOLODECK,
             title: "Holodeck safety review",
-            meeting_at: "2026-09-25T15:00:00+02:00",
-            updated_at: "2026-09-25T16:00:00.000+02:00",
+            meeting_at: "2369-03-25T15:00:00+02:00",
+            updated_at: "2369-03-25T16:00:00.000+02:00",
             flags: r#" captured_by_me="false" listed_as_participant="false" is_workspace_visible="true""#,
-            participants: "Geordi La Forge (laforge@enterprise.test)",
+            participants: "Geordi La Forge (laforge@enterprise.starfleet)",
             private_notes: None,
             summary: "### Safeties\n\n- Never disable them",
             transcript: true,
@@ -137,10 +137,10 @@ fn meetings(edition: Edition) -> Vec<Meeting> {
         Meeting {
             id: ENGINEERING,
             title: "Engineering status",
-            meeting_at: "2026-09-20T08:00:00+02:00",
-            updated_at: "2026-09-20T08:31:00.000+02:00",
+            meeting_at: "2369-03-20T08:00:00+02:00",
+            updated_at: "2369-03-20T08:31:00.000+02:00",
             flags: "",
-            participants: "Jean-Luc Picard (picard@enterprise.test), Geordi La Forge (laforge@enterprise.test)",
+            participants: "Jean-Luc Picard (picard@enterprise.starfleet), Geordi La Forge (laforge@enterprise.starfleet)",
             private_notes: None,
             summary: "### Warp core\n\n- Dilithium matrix realigned",
             transcript: false,
@@ -152,10 +152,10 @@ fn meetings(edition: Edition) -> Vec<Meeting> {
             Meeting {
                 id: READY_ROOM,
                 title: "Ready room: Riker",
-                meeting_at: "2026-10-06T10:00:00+02:00",
-                updated_at: "2026-10-06T10:20:00.000+02:00",
+                meeting_at: "2369-04-06T10:00:00+02:00",
+                updated_at: "2369-04-06T10:20:00.000+02:00",
                 flags: "",
-                participants: "Jean-Luc Picard (picard@enterprise.test), William Riker (riker@enterprise.test)",
+                participants: "Jean-Luc Picard (picard@enterprise.starfleet), William Riker (riker@enterprise.starfleet)",
                 private_notes: Some("Riker's promotion: not yet"),
                 summary: "### Promotion\n\n- Offered the Melbourne; Riker stays",
                 transcript: true,
@@ -235,8 +235,8 @@ fn transcript_page(id: &str, lines: &[&str], offset: u64, next: Option<u64>, tot
     let mut p = json!({
         "id": id,
         "title": "Farpoint briefing",
-        "created_at": "2026-09-28T09:00:00+02:00",
-        "meeting_at": "2026-09-28T09:00:00+02:00",
+        "created_at": "2369-03-28T09:00:00+02:00",
+        "meeting_at": "2369-03-28T09:00:00+02:00",
         "recording_context": {
             "description": "Granola recorded the microphone and the computer's audio.",
             "audio_sources": {"Microphone": "the recorder's microphone", "System audio": "everyone else on the call"},

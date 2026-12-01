@@ -6,15 +6,14 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
-use datalib_etl_granola::ingest::schema_raw::{MEETINGS, TRANSCRIPTS};
-use datalib_etl_granola::ingest::{db_path_for, RawDb};
+use datalib_etl_granola::ingest::schema_raw::{ACCOUNT, MEETINGS, TRANSCRIPTS};
 use datalib_etl_granola_config::GranolaRenderConfig;
-use datalib_etl_render::inputs::{Inputs, RenderUnit};
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+};
 
 use crate::ids;
-use crate::meeting::{lines, Meeting};
-use crate::render::{build, RENDER_VERSION};
+use crate::render::{render_store, RENDER_VERSION};
 use crate::store;
 
 pub fn plan_render(
@@ -38,6 +37,10 @@ impl SourceRender for GranolaRender {
         RENDER_VERSION
     }
 
+    fn render_params(&self) -> serde_json::Value {
+        datalib_etl_chat_common::render::layout_params()
+    }
+
     /// A fetch problem names a meeting by its id; it belongs on that
     /// meeting's document.
     fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
@@ -46,61 +49,39 @@ impl SourceRender for GranolaRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        let db_path = db_path_for(raw_path);
-        if !db_path.exists() {
-            return Ok("no store yet".to_string());
-        }
-        let Some(db) = RawDb::open_reader(&db_path, ctx.raw_range().pin).await? else {
-            return Ok("nothing committed yet".to_string());
+        // No store: this source has never been downloaded.
+        let Some(store) = store::open(raw_path, ctx.name, ctx.raw_range())
+            .with_context(|| format!("granola open {}", raw_path.display()))?
+        else {
+            return Ok("rendered".into());
         };
-        let result = render_all(&db, ctx).await;
-        db.close().await;
-        result
-    }
-}
-
-async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
-    let head = db.pin().map(|p| p.commit().to_string());
-    let store = store::load(db, ctx.raw_range()).await?;
-    let ids: Vec<&String> = store
-        .meetings
-        .keys()
-        .filter(|id| store.renders(id))
-        .collect();
-    ctx.progress.set_length(Some(ids.len() as u64));
-    let mut units: Vec<RenderUnit> = Vec::new();
-    for id in ids {
-        ctx.progress.inc(1);
-        let meeting = Meeting::from_payload(&store.meetings[id])
-            .with_context(|| format!("read meeting {id}"))?;
-        let transcript = match store::transcript(db, id).await? {
-            Some(t) => Some(lines(&t).with_context(|| format!("read the transcript of {id}"))?),
-            None => None,
-        };
-        let inputs = Inputs::default();
-        let doc = build(
+        let mut unparsed = store.unparsed.clone();
+        let rendered = render_store(
+            &store,
             ctx.name,
-            &meeting,
-            transcript.as_deref(),
-            store.account_email(),
-            &inputs,
+            ctx.page_size,
+            ctx.progress,
+            &mut |md| ctx.emit_doc(md),
+            &mut |page| page.declare(ctx, &mut unparsed),
         );
-        ctx.emit_doc(doc)
-            .with_context(|| format!("store the document for meeting {id}"))?;
-        units.push(RenderUnit {
-            key: id.clone(),
-            inputs: inputs.declared(),
-        });
+        let narrowed = store.render.is_some();
+        let head = store.new_head.clone();
+        store.close();
+        rendered?;
+        // The account is read whole every run; the meetings and their
+        // transcripts only when every one renders.
+        let mut whole = vec![ACCOUNT.table];
+        if !narrowed {
+            whole.extend([MEETINGS.table, TRANSCRIPTS.table]);
+        }
+        ctx.report_unparsed(
+            &ReadScope::Whole(whole),
+            &unparsed,
+            Some(self.render_version()),
+        )?;
+        if let Some(head) = head {
+            ctx.consumed(&head);
+        }
+        Ok("rendered".into())
     }
-    // A meeting the store no longer names: its document goes.
-    let gone: Vec<&String> = store
-        .render
-        .iter()
-        .flatten()
-        .filter(|id| !store.meetings.contains_key(*id))
-        .collect();
-    ctx.declare_empty(gone.iter().map(|s| s.as_str()))?;
-    let rendered = units.len();
-    ctx.finish(&units, head.as_deref())?;
-    Ok(format!("rendered {rendered} meeting(s)"))
 }
