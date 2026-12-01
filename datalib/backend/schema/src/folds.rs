@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 /// row with a `class` opens a fold, drawn `<details class="{class}">` with
 /// `summary` as its `<summary>`; one without closes the fold it is in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "folds", primary_key = "markdown_uuid, seq")]
+#[portable_table(table = "folds", primary_key = "document_uuid, seq")]
 pub struct FoldRow {
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// Its place in the document, as in `sections`.
     #[col(sql = "INTEGER")]
     pub seq: i64,

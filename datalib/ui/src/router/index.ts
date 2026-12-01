@@ -51,8 +51,8 @@ const router = createRouter({
 // with or without a `#/` in front — is a page of its own: the document
 // alone. A plain click never gets here (the document card opens the
 // target beside itself); a new tab, a bookmark or a pasted link does.
-export function documentStack(markdownUuid: string): string {
-  return stackOf(documentSource(markdownUuid));
+export function documentStack(documentUuid: string): string {
+  return stackOf(documentSource(documentUuid));
 }
 
 function stackOf(code: string): string {
@@ -71,7 +71,7 @@ async function cardOfName(named: Named): Promise<string | null> {
         return nodeSource({
           node: writeNode(node.uuid),
           name: node.name,
-          doc: node.markdown_uuid,
+          doc: node.document_uuid,
         });
       }
       // A node the index does not hold may be one of the Library's own: a

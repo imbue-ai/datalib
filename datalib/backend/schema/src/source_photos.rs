@@ -7,10 +7,10 @@ use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "source_photos", primary_key = "markdown_uuid, photo_uuid")]
+#[portable_table(table = "source_photos", primary_key = "document_uuid, photo_uuid")]
 pub struct SourcePhotoRow {
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// `NormalizedPhoto::uuid`: the photo's grid row.
     #[col(sql = "VARCHAR(96)")]
     pub photo_uuid: String,

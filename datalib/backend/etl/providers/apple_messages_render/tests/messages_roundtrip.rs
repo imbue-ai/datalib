@@ -175,7 +175,7 @@ async fn bodies_tapbacks_and_attachments_render() -> Result<()> {
         docs.len(),
         2,
         "{:?}",
-        docs.iter().map(|d| &d.markdown_uuid).collect::<Vec<_>>()
+        docs.iter().map(|d| &d.document_uuid).collect::<Vec<_>>()
     );
 
     let riker = pages(&docs, RIKER);
@@ -345,7 +345,7 @@ async fn a_second_run_renders_only_what_moved() -> Result<()> {
         docs.len(),
         1,
         "{:?}",
-        docs.iter().map(|d| &d.markdown_uuid).collect::<Vec<_>>()
+        docs.iter().map(|d| &d.document_uuid).collect::<Vec<_>>()
     );
     assert_eq!(
         docs[0].render_unit_key.as_deref(),
@@ -465,7 +465,7 @@ async fn a_chat_spanning_two_months_is_one_document() -> Result<()> {
         .filter(|d| d.render_unit_key.as_deref() == Some(riker.as_str()))
         .collect();
     assert_eq!(riker_docs.len(), 1);
-    assert_eq!(riker_docs[0].markdown_uuid, riker);
+    assert_eq!(riker_docs[0].document_uuid, riker);
     let page = join(&riker_docs[0].sections);
     assert!(page.contains("Make it so."), "April's message: {page}");
     assert!(
@@ -491,7 +491,7 @@ async fn an_inline_reply_is_a_reply_edge_to_its_threads_first_message() -> Resul
     let riker = chat_uuid("messages", RIKER);
     let doc = docs
         .iter()
-        .find(|d| d.markdown_uuid == riker)
+        .find(|d| d.document_uuid == riker)
         .expect("Riker's chat");
     let uuid_of = |guid: &str| {
         doc.rows

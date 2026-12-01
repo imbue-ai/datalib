@@ -88,7 +88,7 @@ has the parameters.
 | `GET /search/groups?q=&by=` | how many rows each group of a column holds |
 | `GET /search/keys`, `GET /search/values?key=&typed=&q=` | every key the search takes, and the values one takes |
 | `GET /docs` | the documents |
-| `GET /chat/{markdown_uuid}` | one document: its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
+| `GET /chat/{document_uuid}` | one document: its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
 | `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
 | `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
 | `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "open"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |

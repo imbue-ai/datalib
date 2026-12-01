@@ -4,13 +4,13 @@
 //! and what it puts right when it takes the lock.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use crate::config::DagConfig;
 use crate::run_state::RunState;
 use crate::supervisor::store::{JobKind, JobRow, RequestRow, Store};
+use datalib_config::DagConfig;
 
 /// The environment every step gets on top of the host's own, and the log
 /// filter it was built with. Each invocation's id and "now" go on top.
@@ -19,27 +19,10 @@ pub struct StepEnv {
     pub log_filter: String,
 }
 
-/// `binary_dir` is the host's override of the config's `binary_dir`;
-/// `extra_path` goes on `PATH` after it, ahead of the host's own `PATH`.
-pub fn step_env(
-    cfg: &DagConfig,
-    binary_dir: Option<&Path>,
-    extra_path: &[PathBuf],
-) -> Result<StepEnv> {
+/// `binary_dir` is the host's override of the config's `binary_dir`.
+pub fn step_env(cfg: &DagConfig, binary_dir: Option<&Path>, data_root: &Path) -> Result<StepEnv> {
     let mut vars = BTreeMap::new();
-    // So a `command` can name a program in the binary directory bare.
-    let dirs: Vec<PathBuf> = crate::config::resolve_binary_dir(cfg, binary_dir)
-        .into_iter()
-        .chain(extra_path.iter().cloned())
-        .collect();
-    if !dirs.is_empty() {
-        let host_path = std::env::var_os("PATH");
-        let all = dirs
-            .into_iter()
-            .chain(host_path.iter().flat_map(std::env::split_paths));
-        let joined = std::env::join_paths(all).context("build the steps' PATH")?;
-        vars.insert("PATH".into(), joined.to_string_lossy().into_owned());
-    }
+    vars.insert("PATH".into(), step_path(cfg, binary_dir, data_root)?);
     // A step's stdout is a pipe, and Python block-buffers a pipe by
     // default: its progress lines would arrive in 4KB lumps, long after
     // the stderr they belong beside. Rust and sh need no help.
@@ -51,6 +34,21 @@ pub fn step_env(
     let log_filter = std::env::var("RUST_LOG").unwrap_or_else(|_| cfg.log_filter());
     vars.insert("RUST_LOG".into(), log_filter.clone());
     Ok(StepEnv { vars, log_filter })
+}
+
+/// The `PATH` a step's program is looked up on and runs with: the binary
+/// directory, then the library's own `system/bin/`, then the host's
+/// `PATH` (`docs/dev/step_protocol.md` § "The config entry"). The
+/// library's directory is listed whether or not it exists yet: an agent
+/// may make it between runs, and a missing entry costs nothing.
+pub fn step_path(cfg: &DagConfig, binary_dir: Option<&Path>, data_root: &Path) -> Result<String> {
+    let host_path = std::env::var_os("PATH");
+    let all = datalib_config::resolve_binary_dir(cfg, binary_dir)
+        .into_iter()
+        .chain([data_root.join(datalib_runtime::layout::BIN_DIR_REL)])
+        .chain(host_path.iter().flat_map(std::env::split_paths));
+    let joined = std::env::join_paths(all).context("build the steps' PATH")?;
+    Ok(joined.to_string_lossy().into_owned())
 }
 
 /// How many steps a reason names before it only counts the rest.
@@ -230,12 +228,12 @@ mod tests {
     /// nothing.
     #[test]
     fn the_configs_env_reaches_every_step() {
-        let with = crate::config::parse("[env]\nSOME_KNOB = \"8,256\"\n").unwrap();
-        let env = step_env(&with, None, &[]).unwrap();
+        let with = datalib_config::parse("[env]\nSOME_KNOB = \"8,256\"\n").unwrap();
+        let env = step_env(&with, None, Path::new("/root")).unwrap();
         assert_eq!(env.vars["SOME_KNOB"], "8,256");
 
-        let without = crate::config::parse("").unwrap();
-        let env = step_env(&without, None, &[]).unwrap();
+        let without = datalib_config::parse("").unwrap();
+        let env = step_env(&without, None, Path::new("/root")).unwrap();
         assert!(!env.vars.contains_key("SOME_KNOB"));
     }
 }

@@ -199,7 +199,7 @@ async fn each_room_renders_one_document() -> Result<()> {
         .filter(|d| d.rows.iter().any(|r| r.uuid == room_uuid))
         .collect();
     assert_eq!(data_docs.len(), 1);
-    assert_eq!(data_docs[0].markdown_uuid, room_uuid);
+    assert_eq!(data_docs[0].document_uuid, room_uuid);
     let months: std::collections::BTreeSet<_> = data_docs[0]
         .rows
         .iter()
@@ -483,12 +483,9 @@ async fn people_are_contacts_with_their_avatars() -> Result<()> {
     let worf = contact("Slack", "slack:T1701D/U0WORF");
     assert_eq!(worf.names, ["Worf"]);
     let url = worf.photo_url.as_deref().expect("Worf's avatar is served");
-    let hash = url
-        .strip_prefix("/data/")
-        .and_then(|rest| rest.rsplit_once("/blob/"))
-        .map(|(_, hash)| hash)
-        .expect("linked at its blob-store address");
-    assert_eq!(hash.len(), 64, "{url}");
+    let key = datalib_blob_store::parse_ref_address(url).expect("linked by its key");
+    assert_eq!(key.edge, ingest::MEDIA_FILES, "{url}");
+    assert!(fx.holds(&key.r).await?, "and the key resolves: {url}");
 
     let data = contact("Signal", "tel:+15551234001");
     assert!(

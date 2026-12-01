@@ -99,7 +99,7 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: album.uuid,
+            document_uuid: album.uuid,
             source_ref: None,
             items,
         }],

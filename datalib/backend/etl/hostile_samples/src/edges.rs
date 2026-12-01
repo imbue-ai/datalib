@@ -268,7 +268,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: "00000000-0000-8000-8000-0000000e00d1".into(),
+            document_uuid: "00000000-0000-8000-8000-0000000e00d1".into(),
             source_ref: None,
             items: vec![
                 item(FIRST, "Quark", text),

@@ -143,7 +143,7 @@ pub struct GridRowBuilder {
     upstream_account: Option<String>,
     notion_page_uuid: Option<String>,
     notion_block_uuid: Option<String>,
-    markdown_uuid: Option<String>,
+    document_uuid: Option<String>,
     parent_uuid: Option<String>,
     sort_key: Option<String>,
     read_uuid: Option<String>,
@@ -229,7 +229,7 @@ impl GridRowBuilder {
     opt_setter!(upstream_account);
     opt_setter!(notion_page_uuid);
     opt_setter!(notion_block_uuid);
-    opt_setter!(markdown_uuid);
+    opt_setter!(document_uuid);
     opt_setter!(parent_uuid);
     opt_setter!(read_uuid);
     opt_setter!(place_uuid);
@@ -413,7 +413,7 @@ impl GridRowBuilder {
             upstream_account: self.upstream_account,
             notion_page_uuid: self.notion_page_uuid,
             notion_block_uuid: self.notion_block_uuid,
-            markdown_uuid: self.markdown_uuid,
+            document_uuid: self.document_uuid,
             byte_size: self.byte_size,
             item_count: self.item_count,
             // A renderer never sets these: a diff marks a finished row.

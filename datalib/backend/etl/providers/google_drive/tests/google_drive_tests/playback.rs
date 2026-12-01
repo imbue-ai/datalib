@@ -164,8 +164,8 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
         names,
         vec![
             "export.odt",
-            "image:/tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/\
-             embeddedObject/imageProperties/contentUri",
+            "image:1PicardLogSupplemental/tabs/0/documentTab/inlineObjects/kix.enterprise/\
+             inlineObjectProperties/embeddedObject/imageProperties/contentUri",
             "native.json.gz",
         ]
     );
@@ -192,7 +192,11 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
             .unwrap();
     let volatile: serde_json::Value = serde_json::from_str(&volatile).unwrap();
     assert_eq!(
-        volatile["image_links"][parts[1].0.trim_start_matches("image:")],
+        volatile["image_links"][datalib_etl_google_drive::ingest::schema_raw::image_pointer(
+            &parts[1].0,
+            DOC
+        )
+        .unwrap()],
         link
     );
     assert_eq!(

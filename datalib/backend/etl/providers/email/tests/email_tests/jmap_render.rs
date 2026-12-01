@@ -234,7 +234,7 @@ fn render_smoke_produces_one_page_and_its_rows() {
         "root email row outlink"
     );
 
-    assert_eq!(doc.markdown_uuid, tuid);
+    assert_eq!(doc.document_uuid, tuid);
     assert_eq!(rows.len(), 3, "1 thread + 2 emails");
     assert_eq!(rows[0].kind, "Email Thread");
     assert_eq!(rows[1].kind, "Email");

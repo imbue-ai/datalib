@@ -16,14 +16,14 @@ export function widen(range: RowRange, rowCount: number, margin = ASK_MARGIN): R
 }
 
 export function markdownsToAsk(
-  rows: Iterable<{ markdown_uuid?: string | null } | null | undefined>,
+  rows: Iterable<{ document_uuid?: string | null } | null | undefined>,
   answered: ReadonlyMap<string, unknown>,
   asked: ReadonlySet<string>,
 ): string[] {
   // A set: a thread's messages share one document.
   const out = new Set<string>();
   for (const row of rows) {
-    const uuid = row?.markdown_uuid;
+    const uuid = row?.document_uuid;
     if (uuid && !answered.has(uuid) && !asked.has(uuid)) out.add(uuid);
   }
   return [...out];

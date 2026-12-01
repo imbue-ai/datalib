@@ -651,7 +651,7 @@ impl Captures<'_> {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut held_at: Vec<(String, Option<&str>)> = Vec::new();
         for (pointer, url) in &links {
-            let name = image_part(pointer);
+            let name = image_part(id, pointer);
             let held = native_revision_id
                 .as_deref()
                 .and_then(|revision| self.held.get(id, revision, &name));

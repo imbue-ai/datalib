@@ -21,7 +21,9 @@ use super::tick::{
 };
 use super::wipe;
 use crate::artifact::ArtifactPath;
-use crate::disk_space::{self, DiskFloor, LowDisk};
+use datalib_config::disk_floor::DiskFloor;
+
+use crate::disk_space::{self, LowDisk};
 use crate::events::{Event, PlannedStep, StepProgress};
 use crate::graph::Graph;
 use crate::run_state::RunState;
@@ -1205,7 +1207,7 @@ impl Runner {
             let task = self.verb_task(
                 &graph.steps[i],
                 &graph.fingerprints[i],
-                crate::step::Verb::Prepare,
+                datalib_config::Verb::Prepare,
                 serves,
             );
             pass.running.insert(step.clone());
@@ -2446,7 +2448,7 @@ mod tests {
                 spec = spec.input(i);
             }
             if prepares {
-                spec.verbs.insert(crate::step::Verb::Prepare);
+                spec.verbs.insert(datalib_config::Verb::Prepare);
             }
             spec
         };

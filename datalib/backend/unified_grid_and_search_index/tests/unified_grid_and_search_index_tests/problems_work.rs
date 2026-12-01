@@ -64,7 +64,7 @@ fn message(uuid: &str, document: &str, source: &str) -> GridRow {
         .source_label("Test")
         .conversation_uuid(document)
         .body("hello")
-        .markdown_uuid(Some(document.to_string()))
+        .document_uuid(Some(document.to_string()))
         .build()
         .unwrap();
     GridRow {

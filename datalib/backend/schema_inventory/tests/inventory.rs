@@ -163,10 +163,7 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
             "codex/raw",
             datalib_etl_codex::ingest::schema_raw::full_ddl(),
         ),
-        (
-            "whatsapp/raw",
-            owned(datalib_etl_whatsapp::schema_raw::ALL_DDL),
-        ),
+        ("whatsapp/raw", datalib_etl_whatsapp::schema_raw::full_ddl()),
         (
             "yolink/raw",
             datalib_etl_yolink::ingest::schema_raw::full_ddl(),

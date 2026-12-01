@@ -65,7 +65,10 @@ pub enum ProblemColumn {
     About,
     Field,
     Sample,
-    MarkdownUuid,
+    /// Still read as `markdown_uuid`, the column's old name, which a
+    /// saved sort may hold.
+    #[strum(to_string = "document_uuid", serialize = "markdown_uuid")]
+    DocumentUuid,
     Outcome,
     Rule,
     ItemUuid,
@@ -111,7 +114,7 @@ impl View for ProblemColumn {
             ProblemColumn::Sample => text(P::Sample),
             // The document a markdown-scoped problem is about is its
             // scope key.
-            ProblemColumn::MarkdownUuid => same(P::ScopeKey),
+            ProblemColumn::DocumentUuid => same(P::ScopeKey),
             ProblemColumn::DocumentRef => same(P::ScopeKey),
             ProblemColumn::Outcome => same(P::Outcome),
             ProblemColumn::Rule => same(P::Rule),
@@ -130,6 +133,27 @@ impl View for ProblemColumn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sort a person saved names a column by the name it had then.
+    #[test]
+    fn a_column_is_read_by_its_old_name_and_written_by_its_new_one() {
+        for (old, column, new) in [
+            (
+                "markdown_uuid",
+                ProblemColumn::DocumentUuid,
+                "document_uuid",
+            ),
+            (
+                "last_seen_at_utc",
+                ProblemColumn::ChangedAtUtc,
+                "changed_at_utc",
+            ),
+        ] {
+            assert_eq!(<ProblemColumn as View>::parse(old), Some(column));
+            assert_eq!(<ProblemColumn as View>::parse(new), Some(column));
+            assert_eq!(column.as_str(), new);
+        }
+    }
     use crate::db::build_where;
     use crate::view::{for_column, unkeyed};
 
@@ -153,7 +177,7 @@ mod tests {
             ["slack", "info", "%created%", "%created%", "%created%"]
         );
         for (old, new) in [
-            ("markdown_uuid:d", "doc:d"),
+            ("document_uuid:d", "doc:d"),
             ("scope_key:d", "doc:d"),
             ("uuid:i", "item:i"),
             ("item_uuid:i", "item:i"),
@@ -214,7 +238,7 @@ mod tests {
         }
         assert_eq!(unkeyed(ProblemColumn::VARIANTS), Vec::<String>::new());
         assert_eq!(
-            for_column::<ProblemColumn>("markdown_uuid"),
+            for_column::<ProblemColumn>("document_uuid"),
             Some(("doc", "scope_key"))
         );
         assert_eq!(

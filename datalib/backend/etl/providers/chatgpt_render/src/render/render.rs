@@ -297,7 +297,7 @@ fn build_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: chat_uuid,
+            document_uuid: chat_uuid,
             source_ref: None,
             items,
         }],
@@ -676,7 +676,7 @@ mod tree_tests {
         let tree = |c: &str| {
             let doc = docs
                 .iter()
-                .find(|d| d.markdown_uuid == ids::conversation("gpt", c).uuid)
+                .find(|d| d.document_uuid == ids::conversation("gpt", c).uuid)
                 .unwrap();
             doc.data_nodes
                 .iter()
