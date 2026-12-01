@@ -130,7 +130,7 @@ MAX_STAMP_MS = (1 << 48) - 1
 POISONED_PROBLEM = (
     "6df47df9-b6ad-5372-942e-5db5e4d068bb"  # problem_uuid
     "|warning|parse|markdown"
-    "|00000000-0000-8fda-8a1d-506771450366"  # the conversation's markdown_uuid
+    "|00000000-0000-8fda-8a1d-506771450366"  # the conversation's document_uuid
     # The reply's item uuid. Its `created_at` would not parse, so the
     # item inherited the previous message's stamp — which is what the
     # id's leading bits carry.
@@ -688,10 +688,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
 
         Counts are not enough, and the gap is specific rather than
         theoretical. `apply_markdown` deletes `grid_rows` by
-        `markdown_uuid` and then re-inserts, so within a markdown whose
+        `document_uuid` and then re-inserts, so within a markdown whose
         id is unchanged, every row id could move and the count would not
         budge — the delete takes the old ones away and the insert puts
-        the same number back. Only `markdown_uuid` instability shows up
+        the same number back. Only `document_uuid` instability shows up
         in a count, and then only because the delete misses the old rows
         and they accumulate.
 
@@ -711,7 +711,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 self._query(self._index_db, "SELECT uuid FROM grid_rows;")
             ),
             "documents": sorted(
-                self._query(self._index_db, "SELECT markdown_uuid FROM documents;")
+                self._query(self._index_db, "SELECT document_uuid FROM documents;")
             ),
         }
 
@@ -733,7 +733,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         rows = self._query(
             self._index_db,
             "SELECT g.contact || '|' || g.diff_status || '|' || coalesce(g.diff_changed_columns, '') "
-            "FROM grid_rows g JOIN documents m ON g.markdown_uuid = m.markdown_uuid "
+            "FROM grid_rows g JOIN documents m ON g.document_uuid = m.document_uuid "
             f"WHERE m.source_id = '{group}' ORDER BY g.contact;",
         )
         out: dict[str, tuple[str, str]] = {}
@@ -747,7 +747,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         rows = self._query(
             self._index_db,
             "SELECT g.diff_status || '|' || COUNT(*) FROM grid_rows g "
-            "JOIN documents m ON g.markdown_uuid = m.markdown_uuid "
+            "JOIN documents m ON g.document_uuid = m.document_uuid "
             f"WHERE m.source_id = '{group}' GROUP BY g.diff_status ORDER BY g.diff_status;",
         )
         return {status: int(n) for status, n in (r.split("|") for r in rows)}
@@ -758,7 +758,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         rows = self._query(
             self._index_db,
             "SELECT g.kind || '|' || g.diff_status || '|' || coalesce(g.diff_changed_columns, '') "
-            "FROM grid_rows g JOIN documents m ON g.markdown_uuid = m.markdown_uuid "
+            "FROM grid_rows g JOIN documents m ON g.document_uuid = m.document_uuid "
             f"WHERE m.source_id = '{group}' AND g.preview LIKE '%{needle}%' ORDER BY g.kind;",
         )
         return [tuple(r.split("|", 2)) for r in rows]  # type: ignore[misc]
@@ -792,8 +792,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """A group's one document whose rows' preview carries `needle`."""
         uuid = self._scalar(
             self._index_db,
-            "SELECT DISTINCT m.markdown_uuid FROM grid_rows g JOIN documents m "
-            "ON g.markdown_uuid = m.markdown_uuid "
+            "SELECT DISTINCT m.document_uuid FROM grid_rows g JOIN documents m "
+            "ON g.document_uuid = m.document_uuid "
             f"WHERE m.source_id = '{group}' AND g.preview LIKE '%{needle}%';",
         )
         return self._spelled(group, uuid)
@@ -802,8 +802,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """A contacts group's page for `contact`."""
         uuid = self._scalar(
             self._index_db,
-            "SELECT DISTINCT m.markdown_uuid FROM grid_rows g JOIN documents m "
-            "ON g.markdown_uuid = m.markdown_uuid "
+            "SELECT DISTINCT m.document_uuid FROM grid_rows g JOIN documents m "
+            "ON g.document_uuid = m.document_uuid "
             f"WHERE m.source_id = '{group}' AND g.contact = '{contact}';",
         )
         return self._spelled(group, uuid)
@@ -840,7 +840,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._index_db,
             "SELECT DISTINCT g.provider, g.source_id, m.source_id "
             "FROM grid_rows g JOIN documents m "
-            "  ON m.markdown_uuid = g.markdown_uuid "
+            "  ON m.document_uuid = g.document_uuid "
             "WHERE g.source_id IS NOT m.source_id;",
         )
 
@@ -883,11 +883,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
             )
         )
 
-    def _cross_source_shared_markdowns(self) -> list[str]:
-        """`markdown_uuid`s claimed by more than one `source_id`.
+    def _cross_source_shared_documents(self) -> list[str]:
+        """`document_uuid`s claimed by more than one `source_id`.
 
         The failure this catches is silent by construction:
-        `apply_markdown` DELETEs `grid_rows` by `markdown_uuid` before
+        `apply_markdown` DELETEs `grid_rows` by `document_uuid` before
         inserting, so when two configured sources mint the same id the
         sidecar applied second erases the first one's rows and rewrites
         the `documents` row with its own `source_id`.
@@ -903,8 +903,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """
         return self._query(
             self._index_db,
-            "SELECT markdown_uuid, COUNT(DISTINCT source_id) FROM documents "
-            "GROUP BY markdown_uuid HAVING COUNT(DISTINCT source_id) > 1;",
+            "SELECT document_uuid, COUNT(DISTINCT source_id) FROM documents "
+            "GROUP BY document_uuid HAVING COUNT(DISTINCT source_id) > 1;",
         )
 
     def _roundtrip_failures(self) -> list[str]:
@@ -935,7 +935,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "SELECT g.provider, g.uuid, IFNULL(g.upstream_entity_kind, ''), "
             "       IFNULL(g.upstream_id, ''), IFNULL(g.upstream_account, ''), "
             "       IFNULL(g.created_at_utc, ''), m.source_id "
-            "FROM grid_rows g JOIN documents m ON m.markdown_uuid = g.markdown_uuid "
+            "FROM grid_rows g JOIN documents m ON m.document_uuid = g.document_uuid "
             f"WHERE g.provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
             "ORDER BY g.uuid;",
         )
@@ -1043,8 +1043,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         not_held: list[str] = []
         for md in self._query(
             self._index_db,
-            "SELECT markdown_uuid FROM documents WHERE source_id = 'whatsapp' "
-            "ORDER BY markdown_uuid;",
+            "SELECT document_uuid FROM documents WHERE source_id = 'whatsapp' "
+            "ORDER BY document_uuid;",
         ):
             body = self._spelled("whatsapp", md)
             for step, ref in re.findall(
@@ -1515,7 +1515,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "FROM contact_record_handles h JOIN contact_records c "
                 "ON c.record_id = h.record_id "
                 "JOIN document_contacts d ON d.record_id = c.record_id "
-                "JOIN documents m ON m.markdown_uuid = d.markdown_uuid "
+                "JOIN documents m ON m.document_uuid = d.document_uuid "
                 "WHERE m.source_id = 'whatsapp' AND h.handle = 'tel:+17015550105';",
             ),
             ['tel:+17015550105|["Deanna Troi"]|Starfleet|Counselor'],
@@ -1811,7 +1811,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 "SELECT coalesce(g.contact, '') || '|' || g.channel FROM grid_rows g "
-                "JOIN documents m ON g.markdown_uuid = m.markdown_uuid "
+                "JOIN documents m ON g.document_uuid = m.document_uuid "
                 "WHERE m.source_id = 'tng_contacts' "
                 "AND g.channel IN ('Borg', 'Maquis') ORDER BY g.contact;",
             ),
@@ -1827,7 +1827,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._scalar(
                 self._index_db,
                 "SELECT COUNT(*) FROM grid_rows g JOIN documents m "
-                "ON g.markdown_uuid = m.markdown_uuid WHERE g.diff_status IS NOT NULL "
+                "ON g.document_uuid = m.document_uuid WHERE g.diff_status IS NOT NULL "
                 f"AND m.source_id NOT IN ({_sql_in(DIFF_GROUPS)});",
             ),
             "0",
@@ -1950,7 +1950,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 self._scalar(
                     self._index_db,
                     "SELECT COUNT(*) FROM grid_rows g JOIN documents m "
-                    "  ON m.markdown_uuid = g.markdown_uuid "
+                    "  ON m.document_uuid = g.document_uuid "
                     "WHERE g.provider = 'pdf' AND g.source_id IS NOT NULL;",
                 )
             ),
@@ -1974,13 +1974,13 @@ class IngestedTngPipelineTest(unittest.TestCase):
         for source, rows in stores.items():
             self.assertGreater(rows, 0, f"{source}'s render store holds no rows")
         # A data node no document holds a row for has a row of its own in
-        # the index alone (`markdown_uuid` null), so it is left out here.
+        # the index alone (`document_uuid` null), so it is left out here.
         self.assertEqual(
             sum(stores.values()),
             int(
                 self._scalar(
                     self._index_db,
-                    "SELECT COUNT(*) FROM grid_rows WHERE markdown_uuid IS NOT NULL;",
+                    "SELECT COUNT(*) FROM grid_rows WHERE document_uuid IS NOT NULL;",
                 )
             ),
             "the stores and the index must hold the same number of rows — "
@@ -2000,7 +2000,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._scalar(
                 self._index_db,
-                "SELECT COUNT(*) FROM grid_rows g WHERE g.markdown_uuid IS NULL "
+                "SELECT COUNT(*) FROM grid_rows g WHERE g.document_uuid IS NULL "
                 "AND NOT EXISTS (SELECT 1 FROM data_nodes n WHERE n.uuid = g.uuid);",
             ),
             "0",
@@ -2010,7 +2010,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             int(
                 self._scalar(
                     self._index_db,
-                    "SELECT COUNT(*) FROM grid_rows WHERE markdown_uuid IS NULL;",
+                    "SELECT COUNT(*) FROM grid_rows WHERE document_uuid IS NULL;",
                 )
             ),
             0,
@@ -2135,10 +2135,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT m.markdown_uuid, COUNT(g.uuid) FROM documents m "
+                "SELECT m.document_uuid, COUNT(g.uuid) FROM documents m "
                 "  LEFT JOIN grid_rows g "
-                "    ON g.markdown_uuid = m.markdown_uuid AND g.is_document = 1 "
-                "GROUP BY m.markdown_uuid HAVING COUNT(g.uuid) != 1;",
+                "    ON g.document_uuid = m.document_uuid AND g.is_document = 1 "
+                "GROUP BY m.document_uuid HAVING COUNT(g.uuid) != 1;",
             ),
             [],
             "every markdown must have exactly one is_document row",
@@ -2158,7 +2158,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 "SELECT g.provider, COUNT(*) FROM documents m "
-                "JOIN grid_rows g ON g.markdown_uuid = m.markdown_uuid AND g.is_document = 1 "
+                "JOIN grid_rows g ON g.document_uuid = m.document_uuid AND g.is_document = 1 "
                 "WHERE m.front IS NULL OR m.text_hash_blake3 IS NULL "
                 "GROUP BY g.provider ORDER BY g.provider;",
             ),
@@ -2180,9 +2180,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # No two sources may claim one markdown. This is the overlap
         # that used to erase a source's rows without an error.
         self.assertEqual(
-            self._cross_source_shared_markdowns(),
+            self._cross_source_shared_documents(),
             [],
-            "a markdown_uuid claimed by two source_ids means one "
+            "a document_uuid claimed by two source_ids means one "
             "source's rows were silently overwritten",
         )
         # Exactly the known offenders still mint non-UUID primary keys.
@@ -2300,7 +2300,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # And the payoff: a steady-state run reads nothing out of those
         # stores at all.
         #
-        # `markdowns_read`, not `markdowns_loaded` — loaded was already
+        # `documents_read`, not `documents_loaded` — loaded was already
         # 0 before the cursors existed, because the fingerprint compare
         # happened *after* paying to read every document from every
         # store. Asserting on it would pass either way and prove
@@ -2458,9 +2458,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         doomed_docs = self._query(
             self._index_db,
-            "SELECT DISTINCT markdown_uuid FROM grid_rows "
+            "SELECT DISTINCT document_uuid FROM grid_rows "
             f"WHERE conversation_uuid = '{conversation_uuid}' "
-            "AND markdown_uuid IS NOT NULL;",
+            "AND document_uuid IS NOT NULL;",
         )
         self.assertTrue(
             doomed_docs,
@@ -2514,8 +2514,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT markdown_uuid FROM documents "
-                f"WHERE markdown_uuid IN ({_sql_in(doomed_docs)});",
+                "SELECT document_uuid FROM documents "
+                f"WHERE document_uuid IN ({_sql_in(doomed_docs)});",
             ),
             [],
             "and so must its documents rows",
@@ -2561,7 +2561,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         github_docs_before = set(
             self._query(
                 self._index_db,
-                "SELECT markdown_uuid FROM documents WHERE source_id = 'github';",
+                "SELECT document_uuid FROM documents WHERE source_id = 'github';",
             )
         )
         self.assertGreater(
@@ -2587,7 +2587,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         github_docs_after = set(
             self._query(
                 self._index_db,
-                "SELECT markdown_uuid FROM documents WHERE source_id = 'github';",
+                "SELECT document_uuid FROM documents WHERE source_id = 'github';",
             )
         )
         self.assertEqual(

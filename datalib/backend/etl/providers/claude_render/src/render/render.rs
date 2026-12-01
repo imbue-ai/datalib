@@ -527,7 +527,7 @@ fn build_chat(
         org_name: conv.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: chat_uuid,
+            document_uuid: chat_uuid,
             source_ref: None,
             items,
         }],
@@ -712,7 +712,7 @@ fn build_project_page(
         org_name: project.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: page_uuid,
+            document_uuid: page_uuid,
             source_ref: None,
             items,
         }],
@@ -1596,7 +1596,7 @@ mod tree_tests {
         )
         .unwrap();
         let project = ids::project("cl", "p1").uuid;
-        let doc = |uuid: &str| docs.iter().find(|d| d.markdown_uuid == uuid).unwrap();
+        let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
         let roles = |n: &DataNodeRow| (n.parent_uuid.clone(), n.read_together, n.is_place);
 
         let page = doc(&project);

@@ -283,7 +283,7 @@ pub fn feed_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: feed.uuid,
+            document_uuid: feed.uuid,
             source_ref: None,
             items,
         }],

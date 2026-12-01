@@ -324,8 +324,8 @@ receiver. It carries no structural operations. The topics:
 
 - `edge.hover` (`TOPIC_EDGE_HOVER`): a document card publishes the
   destination of the edge under the cursor
-  (`{ markdownUuid, sectionUuid } | null`), and every document card
-  subscribes, matching `markdownUuid` against its own doc to put a
+  (`{ documentUuid, sectionUuid } | null`), and every document card
+  subscribes, matching `documentUuid` against its own doc to put a
   transient highlight on the target span.
 - `config.written` (`TOPIC_CONFIG_WRITTEN`): a card just wrote
   `config.toml`; `configView` reloads.
@@ -590,8 +590,8 @@ besides components:
   answer says which field names a row, which document a row opens and
   whether the search index ranks its free text (`RowsSpec`). Persists
   `q`/`sel`/`cols` state.
-- `documentView(markdownUuid?, sectionUuid?)` — renders one document
-  (`/applet/unified_grid_and_search_index/chat/{markdownUuid}`), highlighting and scrolling to
+- `documentView(documentUuid?, sectionUuid?)` — renders one document
+  (`/applet/unified_grid_and_search_index/chat/{documentUuid}`), highlighting and scrolling to
   `sectionUuid`. It reads a long document a page at a time, in the
   document's own order: the page around `sectionUuid`, else the first,
   then the page above or below as the reader nears that end, drawn

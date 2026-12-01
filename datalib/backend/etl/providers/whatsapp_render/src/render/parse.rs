@@ -467,7 +467,7 @@ async fn parse_async(
         let mut items = ch.items;
         items.sort_by_key(|i| i.date_ms);
         let whole = NormalizedDoc {
-            markdown_uuid: chat_id.uuid.clone(),
+            document_uuid: chat_id.uuid.clone(),
             source_ref: None,
             items,
             orphan_reactions: Vec::new(),

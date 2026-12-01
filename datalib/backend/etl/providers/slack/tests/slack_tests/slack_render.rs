@@ -39,7 +39,7 @@ fn renders_tng_fixture() {
 
     let md_tree: BTreeMap<&str, String> = docs
         .iter()
-        .map(|d| (d.markdown_uuid.as_str(), join(&d.sections)))
+        .map(|d| (d.document_uuid.as_str(), join(&d.sections)))
         .collect();
     let mut bundle = String::new();
     for (uuid, body) in &md_tree {
@@ -60,7 +60,7 @@ fn renders_tng_fixture() {
         .flat_map(|d| {
             d.problems
                 .iter()
-                .map(move |p| (d.markdown_uuid.as_str(), p))
+                .map(move |p| (d.document_uuid.as_str(), p))
         })
         .filter(|(_, p)| matches!(p.field.as_deref(), Some("blocks" | "attachments")))
         .map(|(doc, p)| (doc, p.sample.as_str()))

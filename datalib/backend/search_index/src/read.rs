@@ -37,7 +37,7 @@ pub struct Held {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeldDoc {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub source_id: String,
     /// Each section's message uuid, by `seq`.
     pub sections: Vec<Option<String>>,
@@ -77,7 +77,7 @@ impl HeldDoc {
     pub fn covered_rows(&self, chunk: usize) -> impl Iterator<Item = &str> {
         self.sections_of(chunk)
             .iter()
-            .map(|uuid| uuid.as_deref().unwrap_or(&self.markdown_uuid))
+            .map(|uuid| uuid.as_deref().unwrap_or(&self.document_uuid))
     }
 
     fn sections_of(&self, chunk: usize) -> &[Option<String>] {
@@ -117,7 +117,7 @@ impl Held {
                 }
             }
             if unit(&mut sum) {
-                ids.push(doc.markdown_uuid.clone());
+                ids.push(doc.document_uuid.clone());
                 out.extend(sum);
             }
         }
@@ -127,7 +127,7 @@ impl Held {
 
 const DOCUMENTS_OF_SOURCE: Sql = sql!(
     "search_index.read.list_documents_of_source",
-    "SELECT markdown_uuid, text_hash_blake3, text_version FROM search_documents \
+    "SELECT document_uuid, text_hash_blake3, text_version FROM search_documents \
       WHERE source_id = ?"
 );
 
@@ -139,7 +139,7 @@ pub(crate) fn held_documents_sql(source_id: Option<&str>) -> Sql {
         Some(_) => DOCUMENTS_OF_SOURCE,
         None => sql!(
             "search_index.read.list_every_document",
-            "SELECT markdown_uuid, text_hash_blake3, text_version FROM search_documents"
+            "SELECT document_uuid, text_hash_blake3, text_version FROM search_documents"
         ),
     }
 }
@@ -215,7 +215,7 @@ impl Reader {
         Ok(other.is_some())
     }
 
-    /// `markdown_uuid → key` for every document of `source_id` the keyword
+    /// `document_uuid → key` for every document of `source_id` the keyword
     /// index holds: what its `embed` cuts into chunks.
     pub async fn documents_of(&self, source_id: &str) -> Result<BTreeMap<String, IndexKey>> {
         let rows: Vec<KeyRow> = DOCUMENTS_OF_SOURCE
@@ -263,8 +263,8 @@ impl Reader {
         for batch in uuids.chunks(BATCH) {
             let rows: Vec<KeyRow> = sql!(
                 "search_index.read.read_document_hashes",
-                "SELECT markdown_uuid, text_hash_blake3, text_version FROM search_documents \
-                  WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+                "SELECT document_uuid, text_hash_blake3, text_version FROM search_documents \
+                  WHERE document_uuid IN (SELECT value FROM json_each(?))"
             )
             .query_as()
             .bind(serde_json::to_string(batch)?)
@@ -310,7 +310,7 @@ impl Reader {
         ))
     }
 
-    /// Whether each of `held`, `(markdown_uuid, key)`, is embedded;
+    /// Whether each of `held`, `(document_uuid, key)`, is embedded;
     /// `asked` narrows what is read of the cache.
     async fn embedded(
         &self,
@@ -415,7 +415,7 @@ impl Reader {
         }
         let docs: Vec<DocRow> = sql!(
             "search_index.read.list_documents_with_ids",
-            "SELECT doc_id, markdown_uuid, source_id, text_hash_blake3, text_version \
+            "SELECT doc_id, document_uuid, source_id, text_hash_blake3, text_version \
                FROM search_documents"
         )
         .query_as()
@@ -424,7 +424,7 @@ impl Reader {
         .context("read the indexed documents")?;
         let cut = crate::chunked::read_cut(cache).await?;
         let unmoved = |row: &DocRow| {
-            let d = before?.docs.get(&row.markdown_uuid)?;
+            let d = before?.docs.get(&row.document_uuid)?;
             (d.source_id == row.source_id && d.key == row.key()).then_some(d)
         };
         let mut held = Held {
@@ -435,17 +435,17 @@ impl Reader {
         let mut waiting: Vec<(DocRow, &Arc<HeldDoc>)> = Vec::new();
         let mut listed = 0;
         for row in docs {
-            if cut.get(&row.markdown_uuid) != Some(&row.key()) {
+            if cut.get(&row.document_uuid) != Some(&row.key()) {
                 continue;
             }
             listed += 1;
             match unmoved(&row) {
                 Some(d) if d.missing.is_empty() => {
-                    held.docs.insert(row.markdown_uuid, d.clone());
+                    held.docs.insert(row.document_uuid, d.clone());
                 }
                 Some(d) => waiting.push((row, d)),
                 None => {
-                    let earlier = before.and_then(|b| b.docs.get(&row.markdown_uuid));
+                    let earlier = before.and_then(|b| b.docs.get(&row.document_uuid));
                     build.push((row, earlier));
                 }
             }
@@ -460,13 +460,13 @@ impl Reader {
             if d.missing.iter().any(|h| arrived.contains(h)) {
                 build.push((row, Some(d)));
             } else {
-                held.docs.insert(row.markdown_uuid, d.clone());
+                held.docs.insert(row.document_uuid, d.clone());
             }
         }
         let built = build.len();
         let whole = built * 2 >= listed;
         for doc in self.build(cache, model, dim, &build, whole).await? {
-            held.docs.insert(doc.markdown_uuid.clone(), Arc::new(doc));
+            held.docs.insert(doc.document_uuid.clone(), Arc::new(doc));
         }
         tracing::info!(
             kept,
@@ -502,13 +502,13 @@ impl Reader {
         let mut filed = if whole {
             crate::chunked::read_filed(cache, None).await?
         } else {
-            let uuids: Vec<String> = rows.iter().map(|r| r.markdown_uuid.clone()).collect();
+            let uuids: Vec<String> = rows.iter().map(|r| r.document_uuid.clone()).collect();
             crate::chunked::read_filed(cache, Some(&uuids)).await?
         };
         let mut building: Vec<Building> = Vec::with_capacity(rows.len());
         let mut filed_of: Vec<Vec<crate::FiledChunk>> = Vec::with_capacity(rows.len());
         for row in rows {
-            let Some((_, chunks)) = filed.remove(&row.markdown_uuid) else {
+            let Some((_, chunks)) = filed.remove(&row.document_uuid) else {
                 continue;
             };
             let mut found = vec![Found::Not; chunks.len()];
@@ -521,7 +521,7 @@ impl Reader {
             }
             building.push(Building {
                 doc: HeldDoc {
-                    markdown_uuid: row.markdown_uuid.clone(),
+                    document_uuid: row.document_uuid.clone(),
                     source_id: row.source_id.clone(),
                     sections: sections_of.remove(&row.doc_id).unwrap_or_default(),
                     chunks: Vec::new(),
@@ -755,7 +755,7 @@ async fn vectors_by_key(
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct DocRow {
     doc_id: i64,
-    markdown_uuid: String,
+    document_uuid: String,
     source_id: String,
     text_hash_blake3: String,
     text_version: u32,
@@ -770,7 +770,7 @@ impl DocRow {
     }
 }
 
-/// `(markdown_uuid, text_hash_blake3, text_version)`.
+/// `(document_uuid, text_hash_blake3, text_version)`.
 type KeyRow = (String, String, u32);
 
 /// A [`KeyRow`] as the uuid and its key.
@@ -799,7 +799,7 @@ fn unit(v: &mut [f32]) -> bool {
 /// of the terms each piece holds, a bit per term.
 #[derive(Clone)]
 struct Page {
-    markdown_uuid: String,
+    document_uuid: String,
     best: Vec<f64>,
     holds: HashMap<i64, (Option<String>, u64)>,
 }
@@ -807,7 +807,7 @@ struct Page {
 /// A document a words search found, at its best message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageHit {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub score: f64,
     /// The item the message is, `None` for a piece that is no item's.
     pub uuid: Option<String>,
@@ -839,8 +839,8 @@ fn bound(kept: Option<&KeptRows<'_>>) -> Result<Bound> {
 /// The condition on a `hit` row that keeps it, taking a [`Bound`]: no
 /// filter, its row kept, or its document kept whole.
 const KEEPS: &str =
-    "(NOT ? OR COALESCE(hit.uuid, hit.markdown_uuid) IN (SELECT value FROM json_each(?)) \
-     OR hit.markdown_uuid IN (SELECT value FROM json_each(?)))";
+    "(NOT ? OR COALESCE(hit.uuid, hit.document_uuid) IN (SELECT value FROM json_each(?)) \
+     OR hit.document_uuid IN (SELECT value FROM json_each(?)))";
 
 impl Reader {
     /// The documents whose best message `kept` keeps holds `query`, an FTS5
@@ -864,12 +864,12 @@ impl Reader {
                  SELECT rowid AS section_id, -bm25(search_fts, 2.0, 1.0) AS score \
                    FROM search_fts WHERE search_fts MATCH ?), \
              hit AS MATERIALIZED ( \
-                 SELECT d.markdown_uuid, s.uuid, m.score \
+                 SELECT d.document_uuid, s.uuid, m.score \
                    FROM m JOIN search_sections s ON s.section_id = m.section_id \
                    JOIN search_documents d ON d.doc_id = s.doc_id \
                   WHERE NOT ? OR d.source_id IN (SELECT value FROM json_each(?))) \
-             SELECT markdown_uuid, uuid, MAX(score) AS score FROM hit WHERE {KEEPS} \
-              GROUP BY markdown_uuid ORDER BY score DESC, markdown_uuid LIMIT ?"
+             SELECT document_uuid, uuid, MAX(score) AS score FROM hit WHERE {KEEPS} \
+              GROUP BY document_uuid ORDER BY score DESC, document_uuid LIMIT ?"
             ),
         );
         let rows: Vec<(String, Option<String>, f64)> = sql
@@ -886,8 +886,8 @@ impl Reader {
             .with_context(|| format!("match {query:?} in the search index"))?;
         Ok(rows
             .into_iter()
-            .map(|(markdown_uuid, uuid, score)| MessageHit {
-                markdown_uuid,
+            .map(|(document_uuid, uuid, score)| MessageHit {
+                document_uuid,
                 score,
                 uuid,
             })
@@ -921,11 +921,11 @@ impl Reader {
                 )
                 .await?;
             let mut next: HashMap<i64, Page> = HashMap::new();
-            for (doc_id, markdown_uuid, seq, uuid, score) in rows {
+            for (doc_id, document_uuid, seq, uuid, score) in rows {
                 let page = match pages.get(&doc_id) {
                     Some(held) if i > 0 => next.entry(doc_id).or_insert_with(|| held.clone()),
                     None if i == 0 => next.entry(doc_id).or_insert_with(|| Page {
-                        markdown_uuid,
+                        document_uuid,
                         best: Vec::new(),
                         holds: HashMap::new(),
                     }),
@@ -954,7 +954,7 @@ impl Reader {
                     })
                     .and_then(|(_, (uuid, _))| uuid.clone());
                 MessageHit {
-                    markdown_uuid: p.markdown_uuid,
+                    document_uuid: p.document_uuid,
                     score: p.best.iter().sum(),
                     uuid: landing,
                 }
@@ -963,14 +963,14 @@ impl Reader {
         hits.sort_by(|a, b| {
             b.score
                 .total_cmp(&a.score)
-                .then_with(|| a.markdown_uuid.cmp(&b.markdown_uuid))
+                .then_with(|| a.document_uuid.cmp(&b.document_uuid))
         });
         hits.truncate(limit);
         Ok(hits)
     }
 
     /// The pieces of pages holding `term` that `kept` keeps: `(doc_id,
-    /// markdown_uuid, seq, uuid, score)`, of `within` documents when given.
+    /// document_uuid, seq, uuid, score)`, of `within` documents when given.
     async fn term_pieces(
         &self,
         term: &str,
@@ -986,13 +986,13 @@ impl Reader {
                  SELECT rowid AS section_id, -bm25(search_fts, 2.0, 1.0) AS score \
                    FROM search_fts WHERE search_fts MATCH ?), \
              hit AS MATERIALIZED ( \
-                 SELECT d.doc_id, d.markdown_uuid, s.seq, s.uuid, m.score \
+                 SELECT d.doc_id, d.document_uuid, s.seq, s.uuid, m.score \
                    FROM m JOIN search_sections s ON s.section_id = m.section_id \
                    JOIN search_documents d ON d.doc_id = s.doc_id \
                   WHERE d.conversation = 0 \
                     AND (NOT ? OR d.source_id IN (SELECT value FROM json_each(?))) \
                     AND (NOT ? OR d.doc_id IN (SELECT value FROM json_each(?)))) \
-             SELECT doc_id, markdown_uuid, seq, uuid, score FROM hit WHERE {KEEPS}"
+             SELECT doc_id, document_uuid, seq, uuid, score FROM hit WHERE {KEEPS}"
             ),
         );
         sql.query_as()
@@ -1036,7 +1036,7 @@ mod tests {
             last_section: 0,
         };
         let doc = HeldDoc {
-            markdown_uuid: id.into(),
+            document_uuid: id.into(),
             source_id: "s".into(),
             sections: Vec::new(),
             chunks: vec![chunk; vectors.len() / 2],

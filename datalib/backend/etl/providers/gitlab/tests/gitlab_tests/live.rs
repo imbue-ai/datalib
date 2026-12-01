@@ -66,7 +66,7 @@ async fn gitlab_live_single_mr_snapshot() {
     )
     .expect("render_gitlab failed");
 
-    let document_rendered = docs.iter().any(|d| d.markdown_uuid == mr.uuid);
+    let document_rendered = docs.iter().any(|d| d.document_uuid == mr.uuid);
     assert!(document_rendered, "no document rendered for {}", mr.uuid);
     assert!(
         docs.iter().any(|d| !d.rows.is_empty()),

@@ -174,15 +174,15 @@ async fn an_or_of_two_keys_beside_a_flag_reads_the_flags_index() {
 #[tokio::test]
 async fn two_sets_one_index_covers_are_tried_in_pairs() {
     let db = unranked().await;
-    let pairs = "SELECT markdown_uuid FROM grid_rows INDEXED BY grid_rows_by_markdown_source \
+    let pairs = "SELECT document_uuid FROM grid_rows INDEXED BY grid_rows_by_document_source \
          WHERE source_id = 'x' AND rowid IN (SELECT row_id FROM terms WHERE val_id = 1) \
-         AND markdown_uuid IN (SELECT markdown_uuid FROM documents)";
+         AND document_uuid IN (SELECT document_uuid FROM documents)";
     let plan = explain(&db, pairs, &[]).await;
     assert!(
-        plan[0].ends_with("(markdown_uuid=? AND source_id=? AND rowid=?)"),
+        plan[0].ends_with("(document_uuid=? AND source_id=? AND rowid=?)"),
         "{plan:?}"
     );
-    let tested = pairs.replace("AND markdown_uuid IN", "AND +markdown_uuid IN");
+    let tested = pairs.replace("AND document_uuid IN", "AND +document_uuid IN");
     let plan = explain(&db, &tested, &[]).await;
     assert!(plan[0].starts_with("SCAN "), "{plan:?}");
 }

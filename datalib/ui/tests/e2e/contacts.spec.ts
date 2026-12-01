@@ -35,7 +35,7 @@ const CONTACT = "Number One";
 type Row = {
   uuid: string;
   conversation_uuid: string;
-  markdown_uuid: string | null;
+  document_uuid: string | null;
   message_index: number | null;
 };
 
@@ -50,7 +50,7 @@ async function openMessageBy(page: Page, request: APIRequestContext, handle: str
   );
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };
-  const message = rows.find((r) => r.markdown_uuid && r.message_index != null);
+  const message = rows.find((r) => r.document_uuid && r.message_index != null);
   expect(message, `the fixture must have a message by ${handle}`).toBeTruthy();
   await page.goto(EVERY_ROW);
   await searchAndAwaitResults(page, `datalib_document_id:${message!.conversation_uuid}`);

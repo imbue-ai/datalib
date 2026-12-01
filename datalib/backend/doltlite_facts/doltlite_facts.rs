@@ -2367,11 +2367,11 @@ mod fts5 {
         let mut c = s.rw().await;
         ok(
             &mut c,
-            "CREATE TABLE terms (term_id INTEGER PRIMARY KEY, markdown_uuid TEXT, \
+            "CREATE TABLE terms (term_id INTEGER PRIMARY KEY, document_uuid TEXT, \
              uuid TEXT, kind TEXT, value TEXT)",
         )
         .await;
-        ok(&mut c, "CREATE INDEX terms_by_md ON terms (markdown_uuid)").await;
+        ok(&mut c, "CREATE INDEX terms_by_md ON terms (document_uuid)").await;
         ok(
             &mut c,
             "CREATE VIRTUAL TABLE terms_fts USING fts5(value, content='', \
@@ -2464,8 +2464,8 @@ mod fts5 {
         ok(
             &mut c,
             "DELETE FROM terms_fts WHERE rowid IN \
-             (SELECT term_id FROM terms WHERE markdown_uuid = 'd1'); \
-             DELETE FROM terms WHERE markdown_uuid = 'd1'",
+             (SELECT term_id FROM terms WHERE document_uuid = 'd1'); \
+             DELETE FROM terms WHERE document_uuid = 'd1'",
         )
         .await;
         assert_eq!(
@@ -2483,13 +2483,13 @@ mod fts5 {
         let (_s, mut c) = two_documents().await;
         ok(
             &mut c,
-            "INSERT INTO terms (term_id, markdown_uuid) VALUES (NULL, 'd3')",
+            "INSERT INTO terms (term_id, document_uuid) VALUES (NULL, 'd3')",
         )
         .await;
         assert_eq!(
             int(
                 &mut c,
-                "SELECT term_id FROM terms WHERE markdown_uuid = 'd3'"
+                "SELECT term_id FROM terms WHERE document_uuid = 'd3'"
             )
             .await,
             6

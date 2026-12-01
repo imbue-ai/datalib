@@ -124,10 +124,10 @@ fn a_conversation_branched_into_a_new_chat_mints_its_own_row_ids() {
     let mut owner: HashMap<String, String> = HashMap::new();
     for doc in &docs {
         for row in &doc.rows {
-            if let Some(other) = owner.insert(row.uuid.clone(), doc.markdown_uuid.clone()) {
+            if let Some(other) = owner.insert(row.uuid.clone(), doc.document_uuid.clone()) {
                 panic!(
                     "row {} ({:?}) is in markdown {other} and {}",
-                    row.uuid, row.upstream_id, doc.markdown_uuid
+                    row.uuid, row.upstream_id, doc.document_uuid
                 );
             }
         }

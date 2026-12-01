@@ -161,7 +161,7 @@ export function perseusView(): CardRender {
         kind: string;
         upstream_id: string;
         uuid: string;
-        markdown_uuid: string | null;
+        document_uuid: string | null;
         conversation_name: string;
       }[],
     ) {
@@ -194,9 +194,9 @@ export function perseusView(): CardRender {
         const ver = versionOfKind(r.kind);
         if (parts.length === 1) {
           // Book index doc — edition-agnostic.
-          book(parts[0]).md = r.markdown_uuid ?? r.uuid;
+          book(parts[0]).md = r.document_uuid ?? r.uuid;
         } else if (parts.length === 2 && ver) {
-          chapter(book(parts[0]), parts[1]).byVer[ver] = r.markdown_uuid ?? r.uuid;
+          chapter(book(parts[0]), parts[1]).byVer[ver] = r.document_uuid ?? r.uuid;
           noteVersion(ver, r.conversation_name);
         } else if (parts.length === 3 && ver) {
           const c = chapter(book(parts[0]), parts[1]);
@@ -205,7 +205,7 @@ export function perseusView(): CardRender {
             s = { n: parts[2], byVer: {} };
             c.sections.set(parts[2], s);
           }
-          s.byVer[ver] = { md: r.markdown_uuid ?? r.uuid, anchor: r.uuid };
+          s.byVer[ver] = { md: r.document_uuid ?? r.uuid, anchor: r.uuid };
           noteVersion(ver, r.conversation_name);
         }
       }

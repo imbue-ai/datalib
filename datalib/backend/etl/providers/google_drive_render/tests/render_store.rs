@@ -231,7 +231,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         "{text}"
     );
 
-    assert_eq!(md.markdown_uuid, ids::file("drive", DOC).uuid);
+    assert_eq!(md.document_uuid, ids::file("drive", DOC).uuid);
     let kinds: Vec<(&str, Option<&str>, Option<&str>)> = md
         .rows
         .iter()
@@ -381,7 +381,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         })
         .collect();
     let folder = ids::folder("drive", "0BridgeLogs").uuid;
-    let file = md.markdown_uuid.as_str();
+    let file = md.document_uuid.as_str();
     let thread = md.rows[1].uuid.as_str();
     assert_eq!(
         roles,

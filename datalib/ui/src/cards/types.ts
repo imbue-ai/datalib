@@ -105,7 +105,7 @@ export const TOPIC_CONFIG_WRITTEN = "config.written";
 // Published by the document view when the pointer enters an
 // edge-source span (or a doc-level outgoing-edge link); published
 // with a null payload when the pointer leaves. Subscribing document
-// views match `markdownUuid` against their own doc and put a
+// views match `documentUuid` against their own doc and put a
 // transient highlight on the `sectionUuid` span.
 export const TOPIC_EDGE_HOVER = "edge.hover";
 
@@ -117,7 +117,7 @@ export const TOPIC_CARD_REOPENED = "card.reopened";
 export type CardReopenedPayload = { cardId: string; source: string };
 
 export type EdgeHoverPayload = {
-  markdownUuid: string;
+  documentUuid: string;
   // Anchor inside the destination doc; null when the edge points at
   // the whole document (no span highlights in that case).
   sectionUuid: string | null;
@@ -150,7 +150,7 @@ export type ViewLibs = {
     name?: string;
     placeholder?: string;
   }) => CardRender;
-  documentView: (markdownUuid?: string | null, sectionUuid?: string | null) => CardRender;
+  documentView: (documentUuid?: string | null, sectionUuid?: string | null) => CardRender;
   // Parameter-less gallery stand-in for documentView: lists every
   // rendered document (the unified_grid_and_search_index applet's /docs) and, on
   // pick, replaces this card

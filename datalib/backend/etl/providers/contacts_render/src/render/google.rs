@@ -609,7 +609,7 @@ mod tests {
             .iter()
             .map(|f| f.under_uuid.as_str())
             .collect();
-        assert!(filed.contains(&label.markdown_uuid.as_str()), "{filed:?}");
+        assert!(filed.contains(&label.document_uuid.as_str()), "{filed:?}");
     }
 
     /// What a page reads decides what a change renders again: a contact
@@ -645,7 +645,7 @@ mod tests {
     #[test]
     fn a_problem_about_a_photo_opens_the_contacts_page() {
         let docs = rendered(vec![riker()]);
-        let page = &named(&docs, "William Riker").markdown_uuid;
+        let page = &named(&docs, "William Riker").document_uuid;
         for (table, id) in [
             ("google_people", format!("{BOOK}#people/c1")),
             ("google_photos", format!("{BOOK}#people/c1#PROFILE/1c1")),

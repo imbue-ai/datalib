@@ -167,7 +167,7 @@ mod tests {
         let [doc] = chat.render_units.as_slice() else {
             panic!("one document: {:?}", chat.render_units)
         };
-        assert_eq!(doc.markdown_uuid, chat.chat_uuid);
+        assert_eq!(doc.document_uuid, chat.chat_uuid);
         let [prompt, response, _, drawn] = doc.items.as_slice() else {
             panic!("{:?}", doc.items)
         };

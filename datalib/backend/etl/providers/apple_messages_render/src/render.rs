@@ -569,7 +569,7 @@ impl ChatBuild {
         }
         let chat_uuid = chat_uuid(source_id, &self.guid);
         let whole = NormalizedDoc {
-            markdown_uuid: chat_uuid.clone(),
+            document_uuid: chat_uuid.clone(),
             source_ref: None,
             items: self.items,
             orphan_reactions: Vec::new(),

@@ -57,8 +57,8 @@ const RANKS: &[(&str, Rank)] = &[
     ("grid_rows_by_subject", Rank::Few),
     ("grid_rows_by_notion_page", Rank::Few),
     ("grid_rows_by_h3", Rank::Few),
-    ("grid_rows_by_markdown", Rank::Few),
-    ("grid_rows_by_markdown_source", Rank::Few),
+    ("grid_rows_by_document", Rank::Few),
+    ("grid_rows_by_document_source", Rank::Few),
     ("grid_rows_by_upstream_id", Rank::One),
 ];
 
