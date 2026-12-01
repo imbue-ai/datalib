@@ -65,7 +65,6 @@ fn one_thread(
             emails,
             joins,
             blobs,
-            remote: Default::default(),
             marks: Default::default(),
             inputs: Default::default(),
         }],

@@ -205,12 +205,13 @@ rather than a made-up one.
 ## Attachments and images
 
 An attachment, an inline image or a photo is linked at an address on
-Datalib's own server. A chat attachment is linked by its key, which
-names the file the way its source does, whether or not the mirror holds
-it yet:
+Datalib's own server. A chat attachment, and a remote image in an
+email, is linked by its key, which names the file the way its source
+does, whether or not the mirror holds it yet:
 
 ```markdown
 📎 [warp_core.pdf](/data/slack/ingest/ref/slack_attachments/F0123) — 52.0 MiB
+![](/data/gmail/ingest/ref/email_remote_media/https%3A%2F%2Frisa.tourism%2Flagoon.jpg)
 [briefing.pdf](/data/gmail/ingest/blob/<blake3>/part/<blake3>)
 ![](/data/notion/ingest/blob/<blake3>)
 ```
@@ -240,9 +241,17 @@ a key that is not held the same way, and its right-click menu offers to
 fetch the file: the source's next download fetches it despite its size
 limit, where the source fetches one file on request (Slack, Discord).
 
+A key whose table's name ends in `_remote_media` is a third party's
+image, and its ref is the URL its sender wrote. The download fetches it
+only after a person lets it load (one image, a host, a document or the
+whole source), since loading it tells its host who read the document.
+Datalib's viewer holds such an image back, naming its host, until its
+key is held; a reader of the raw document can take the URL from the
+ref, at the same cost.
+
 Any other link in a body is what the source wrote, and points wherever
-its sender pointed it. Datalib's viewer loads no remote image until its
-reader asks.
+its sender pointed it. Datalib's viewer loads no other remote image
+until its reader asks.
 
 ## Other links Datalib writes
 

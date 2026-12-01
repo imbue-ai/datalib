@@ -123,7 +123,6 @@ rust_test(
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/app_schema:app_schema",
         "//datalib/backend/remote_fetch:datalib_remote_fetch",
-        "@datalib_crates//:blake3",
         ":datalib_etl_email",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:mail-parser",

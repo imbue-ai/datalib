@@ -53,6 +53,12 @@ pub fn part_address(step: &str, message: &str, part: &str) -> String {
     format!("{}/part/{part}", address(step, message))
 }
 
+/// The end of the name of an edge that keys a third party's file by the
+/// URL it is fetched from (`email_remote_media`). Loading one tells its
+/// host who read the document, so a page holds it back until a person
+/// lets the source's download fetch it (`ui/src/cards/blob_address.ts`).
+pub const REMOTE_EDGE_SUFFIX: &str = "_remote_media";
+
 /// Where a page finds what the key `(edge, ref)` holds in the blob store
 /// of `step`, held or not. The ref is percent-encoded into one segment.
 pub fn ref_address(step: &str, edge: &str, r: &str) -> String {
