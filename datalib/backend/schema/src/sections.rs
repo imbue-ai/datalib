@@ -36,7 +36,10 @@ pub struct SectionRow {
     /// for a piece kept whole.
     #[col(sql = "TEXT")]
     pub form: Option<String>,
-    /// Who wrote the item, as its header shows them; null for nobody.
+    /// Who wrote the item, as its header shows them, or what the header
+    /// shows in their place for an item no one wrote ("Description", "3
+    /// people"); null for a header that shows neither. Unlike the row's
+    /// `author`, which names only a writer.
     #[col(sql = "TEXT")]
     pub author: Option<String>,
     /// Who wrote it, as a handle (`Handle::as_str`), where the source
