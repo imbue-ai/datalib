@@ -611,8 +611,9 @@ Render fields and everything no section of the form names go under
 Advanced options. Editing renames the group in place and rewrites both
 steps where the first of them stood; a source missing one of its two
 steps gets it back on save. A download-only source (Linear, media,
-Lightroom, Apple Photos) still gets its render step: it renders no documents, only
-the source's storage report, which is what puts the source in the grid.
+Lightroom, Apple Photos) still gets its render step: it renders no documents, and
+counts the source's items for the Manage screen and carries the
+download's problems into the index.
 Its form offers no Rendering section.
 
 The screen lists groups, and the steps under each, in file order. So

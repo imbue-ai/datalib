@@ -73,10 +73,6 @@ pub mod render_inputs {
     include!("render_inputs.rs");
 }
 
-pub mod measurements {
-    include!("measurements.rs");
-}
-
 pub mod diff_status {
     include!("diff_status.rs");
 }

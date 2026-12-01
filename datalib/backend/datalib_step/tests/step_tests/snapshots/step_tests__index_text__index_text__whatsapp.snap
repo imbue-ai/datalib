@@ -114,30 +114,3 @@ title: William Riker | text: William Riker <+17015550101> — Sat 11 Apr 2364 00
 
 🖼 holodeck-poker-night.jpg — 768 B, not downloaded
 *(source: Media/WhatsApp Images/holodeck-poker-night.jpg)*
-
-
-=== whatsapp 00000000-0000-8f4c-b365-c0f656f665bf whatsapp storage
---- chunk 0
-title: whatsapp storage | text: Source: whatsapp
-
-# whatsapp — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `whatsapp/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `whatsapp/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `whatsapp/ingest/blobs.sqlite#cas_objects` |  | 3 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/blobs.sqlite#refs` |  | 0 rows | `00000000` |
-| Store | ingest | `whatsapp/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#chat` |  | 5 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#jid` |  | 10 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#jid_map` |  | 2 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#lid_display_name` |  | 1 row | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#message` |  | 18 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#message_add_on` |  | 6 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#message_add_on_reaction` |  | 6 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#message_media` |  | 4 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#message_text` |  | 0 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#wa_db_contacts` |  | 5 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#wa_media_files` |  | 3 rows | `00000000` |

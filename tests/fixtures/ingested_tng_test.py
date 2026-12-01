@@ -475,11 +475,6 @@ EXPECTED_PROVIDERS = frozenset(
         # File-backed: two `.ics` calendars.
         "calendar",
         "contacts",
-        # Not a source: the per-source storage report every render wave
-        # emits (what the mirror weighs, and the row counts inside it).
-        # It is the only provider here that appears for *every* source
-        # rather than for one — see docs/dev/grid_rows.md.
-        "datalib",
         "github",
         "gitlab",
         "google_takeout",
@@ -514,12 +509,6 @@ EXPECTED_PROVIDERS = frozenset(
         "discord",
     }
 )
-
-# Providers whose rows MUST round-trip: every source in the fixture that
-# renders. A provider absent from it is skipped by the round-trip check
-# below, so the row-count assertion beside it keeps a typo from being a
-# silent pass.
-PORTED_PROVIDERS = frozenset(EXPECTED_PROVIDERS - {"datalib"})
 
 
 def _sql_in(names) -> str:
@@ -730,32 +719,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(self._index_db, "SELECT DISTINCT provider FROM grid_rows;")
         )
 
-    def _sources_missing_a_storage_report(self) -> list[str]:
-        """Sources that rendered documents but carry no storage rows.
-
-        Every source's render wave ends by measuring its raw store, so
-        every source in `markdowns` should also own the document of some
-        `provider='datalib'` row.
-
-        The failure this catches is silent and partial. A full walk ends
-        in a sweep that deletes anything the run did not produce —
-        which is every storage report, since a provider's processors
-        know nothing about them. `render.rs` exempts the report by id,
-        and if that exemption breaks, only those eight sources lose
-        theirs. `EXPECTED_PROVIDERS` would not notice: the other eight
-        keep `datalib` in the set. Nothing else would either, until
-        someone spotted a source missing from the grid.
-        """
-        return self._query(
-            self._index_db,
-            "SELECT DISTINCT m.source_id FROM markdowns m "
-            "WHERE m.source_id NOT IN ("
-            "  SELECT d.source_id FROM grid_rows g "
-            "  JOIN markdowns d ON d.markdown_uuid = g.markdown_uuid "
-            "  WHERE g.provider = 'datalib'"
-            f") AND m.source_id NOT IN ({_sql_in(DIFF_GROUPS)}) ORDER BY m.source_id;",
-        )
-
     def _diff_shape(self, group: str) -> dict[str, tuple[str, str]]:
         """A contacts diff group's rows: contact → (status, changed columns).
 
@@ -868,9 +831,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """Rows filed under a source other than their document's.
 
         `source:` compares `grid_rows.source_id`, which the writer fills
-        from the group whose render store holds the document, and files a
-        storage row under `datalib` whatever source it measures. A row
-        filed anywhere else is in the grid, but the source it came from
+        from the group whose render store holds the document. A row filed
+        anywhere else is in the grid, but the source it came from
         does not find it.
         """
         return self._query(
@@ -878,8 +840,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "SELECT DISTINCT g.provider, g.source_id, m.source_id "
             "FROM grid_rows g JOIN markdowns m "
             "  ON m.markdown_uuid = g.markdown_uuid "
-            "WHERE g.source_id IS NOT "
-            "  CASE WHEN g.provider = 'datalib' THEN 'datalib' ELSE m.source_id END;",
+            "WHERE g.source_id IS NOT m.source_id;",
         )
 
     def _duplicate_uuids(self) -> list[str]:
@@ -948,7 +909,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
     def _roundtrip_failures(self) -> list[str]:
         """Rows whose backpointer does not regenerate their uuid.
 
-        For every row from a provider in `PORTED_PROVIDERS`, recompute
+        For every row from a provider in `EXPECTED_PROVIDERS`, recompute
         `entity_id(provider, source, upstream_account,
         upstream_entity_kind, upstream_id, stamp)` from the row's own
         columns and compare to the stored `uuid`. A mismatch means the
@@ -974,7 +935,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "       IFNULL(g.upstream_id, ''), IFNULL(g.upstream_account, ''), "
             "       IFNULL(g.created_at_utc, ''), m.source_id "
             "FROM grid_rows g JOIN markdowns m ON m.markdown_uuid = g.markdown_uuid "
-            f"WHERE g.provider IN ({_sql_in(PORTED_PROVIDERS)}) "
+            f"WHERE g.provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
             "ORDER BY g.uuid;",
         )
         failures = []
@@ -1027,7 +988,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         for line in self._query(
             self._index_db,
             "SELECT provider, COUNT(*) FROM grid_rows "
-            f"WHERE provider IN ({_sql_in(PORTED_PROVIDERS)}) "
+            f"WHERE provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
             "GROUP BY provider;",
         ):
             name, n = line.rsplit("|", 1)
@@ -1320,11 +1281,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._providers(),
             EXPECTED_PROVIDERS,
             "grid_rows providers after a full run",
-        )
-        self.assertEqual(
-            self._sources_missing_a_storage_report(),
-            [],
-            "every source that rendered must also have measured itself",
         )
         # Who a handle is, as each source that mentions it says: the
         # rows a chip reads. One address, seven sources, one name — Slack's
@@ -1967,8 +1923,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             {"Folder": 5, "PDF Document": 4, "PDF Page": 5},
             "pdf grid_rows shape",
         )
-        # Cross-provider: every row is filed under its document's source,
-        # or under datalib for a storage row. Asserted over the whole
+        # Cross-provider: every row is filed under its document's source.
+        # Asserted over the whole
         # index so a new source inherits the check.
         self.assertEqual(
             self._misfiled_rows(),
@@ -2244,7 +2200,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         counts = self._ported_provider_row_counts()
         self.assertEqual(
             frozenset(counts),
-            PORTED_PROVIDERS,
+            EXPECTED_PROVIDERS,
             "every ported provider must contribute rows to check",
         )
         for name, n in counts.items():
@@ -2285,19 +2241,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # Checked before the shape assertion below, which would also
         # fail but only as an opaque row-count mismatch.
         #
-        # Run 2, not run 1, is where a lost storage report shows up. Run
-        # 1 writes the report *after* the retain sweep, so it always
-        # survives its own run; it is the next run that sweeps it and
-        # then declines to write it back, because its fingerprint has
-        # not moved. Asserting this only after run 1 would pass against
-        # the broken behaviour — verified by removing the exemption in
-        # `render.rs` and watching run 1 stay green.
-        self.assertEqual(
-            self._sources_missing_a_storage_report(),
-            [],
-            "a source lost its storage report on a steady-state re-run, "
-            "most likely to the retain sweep in render.rs",
-        )
         self.assertEqual(
             self._index_shape(), shape1, "run 2 must leave the index unchanged"
         )

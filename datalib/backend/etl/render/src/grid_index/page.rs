@@ -241,10 +241,7 @@ async fn put_grid_rows(
         .iter()
         .flat_map(|md| {
             md.rows.iter().map(|row| GridRow {
-                source_id: Some(datalib_schema::grid_rows::filed_under(
-                    &row.provider,
-                    &md.source_id,
-                )),
+                source_id: Some(md.source_id.clone()),
                 ..row.clone()
             })
         })

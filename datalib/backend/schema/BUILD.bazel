@@ -20,7 +20,6 @@ rust_library(
         "src/source_cursors.rs",
         "src/render_cursor.rs",
         "src/render_inputs.rs",
-        "src/measurements.rs",
         "src/diff_status.rs",
         "src/source_contact_handles.rs",
         "src/source_contacts.rs",

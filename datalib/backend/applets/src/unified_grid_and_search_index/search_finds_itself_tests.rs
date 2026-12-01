@@ -132,8 +132,7 @@ async fn read_rows(
     let mut searched: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for r in read {
         if let (true, Some(md), Some(group)) = (r.is_document, &r.markdown_uuid, &r.group_id) {
-            // The group whose store holds it, which for a storage report
-            // is not the source its row is filed under.
+            // The group whose store holds it.
             searched.entry(group.clone()).or_default().push(md.clone());
         }
         rows.insert(

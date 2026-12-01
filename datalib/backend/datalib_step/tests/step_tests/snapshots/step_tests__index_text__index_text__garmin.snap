@@ -133,31 +133,6 @@ title: Garmin — Jean-Luc Picard | text: Source: Garmin
 | `training_readiness` | 15 | 0 |
 | `training_status` | 15 | 0 |
 
-=== garmin 00000000-0000-8d3d-b49f-91db8d6251f4 garmin storage
---- chunk 0
-title: garmin storage | text: Source: garmin
-
-# garmin — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `garmin/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `garmin/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `garmin/ingest/blobs.sqlite#cas_objects` |  | 2 rows | `00000000` |
-| Table | ingest | `garmin/ingest/blobs.sqlite#refs` |  | 0 rows | `00000000` |
-| Store | ingest | `garmin/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `garmin/ingest/entities.doltlite_db#coverage` |  | 1 row | `00000000` |
-| Table | ingest | `garmin/ingest/entities.doltlite_db#garmin_account` |  | 2 rows | `00000000` |
-| Table | ingest | `garmin/ingest/entities.doltlite_db#garmin_activities` |  | 2 rows | `00000000` |
-| Table | ingest | `garmin/ingest/entities.doltlite_db#garmin_activity_details` |  | 2 rows | `00000000` |
-| Table | ingest | `garmin/ingest/entities.doltlite_db#garmin_activity_files` |  | 2 rows | `00000000` |
-| Table | ingest | `garmin/ingest/entities.doltlite_db#garmin_daily` |  | 300 rows | `00000000` |
-| Table | ingest | `garmin/ingest/entities.doltlite_db#garmin_devices` |  | 1 row | `00000000` |
-| Table | ingest | `garmin/ingest/entities.doltlite_db#garmin_items` |  | 4 rows | `00000000` |
-| Table | ingest | `garmin/ingest/entities.doltlite_db#garmin_weigh_ins` |  | 4 rows | `00000000` |
-| Table | ingest | `garmin/ingest/entities.doltlite_db#garmin_wellness_files` |  | 0 rows | `00000000` |
-
 === garmin 00000000-0000-8f72-b9b8-d48cd967b0a8 Sleep — Jean-Luc Picard
 --- chunk 0
 title: Sleep — Jean-Luc Picard | text: Source: Garmin

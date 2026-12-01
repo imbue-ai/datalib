@@ -436,7 +436,7 @@ test("a provider with render options writes them on the render step, from the on
 
 test("a download-only source gets its render step, and no Rendering section", async ({ page }) => {
   // Lightroom renders no documents, but its render step is what carries
-  // the storage report and the download's problems into the index, so
+  // the download's problems into the index, so
   // the form writes it without asking — and offers none of the render
   // or search choices. It does offer the Photos card, on for a new source.
   const editor = page.locator(".m2-editor");

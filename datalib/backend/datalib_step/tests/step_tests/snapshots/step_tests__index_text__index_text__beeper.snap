@@ -111,26 +111,3 @@ title: #bridge | text: Jean-Luc Picard — Thu 21 Mar 2024 17:01
 > ↪ in reply to `$tng-slack-001:beeper.com`
 
 Shields up. Red alert.
-
-
-=== beeper 00000000-0000-8e89-ade7-0034cbfbbf3b beeper storage
---- chunk 0
-title: beeper storage | text: Source: beeper
-
-# beeper — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `beeper/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `beeper/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `beeper/ingest/blobs.sqlite#cas_objects` |  | 4 rows | `00000000` |
-| Table | ingest | `beeper/ingest/blobs.sqlite#refs` |  | 0 rows | `00000000` |
-| Store | ingest | `beeper/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#beeper_media_files` |  | 4 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#message` |  | 11 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#mx_reactions` |  | 2 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#mx_room_messages` |  | 17 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#participant_identifiers` |  | 4 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#participants` |  | 11 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#threads` |  | 6 rows | `00000000` |

@@ -103,13 +103,6 @@ test("the Source column shows the configured name, and source: filters by id", a
   await searchAndAwaitResults(page, "source:claude-api");
   await expect.poll(() => distinctSourceCells(page)).toEqual(["claude-api"]);
 
-  // Datalib's own rows — every source's storage report — are filed
-  // under `datalib` rather than the source they measure, which is why
-  // neither search above turned one up. They have their own bucket,
-  // and the column spells it out.
-  await searchAndAwaitResults(page, "source:datalib");
-  await expect.poll(() => distinctSourceCells(page)).toEqual(["Datalib"]);
-
   // --- A name in the config changes the column's text --------------
   // The fixture root already declares `slack` (see
   // `materialize_tng_root.sh`); this gives that entry a name.

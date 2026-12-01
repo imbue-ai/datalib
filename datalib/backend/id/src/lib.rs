@@ -108,10 +108,9 @@ pub enum IdNamespace {
     Todoist,
     Whatsapp,
     Yolink,
-    /// Not a provider: datalib's own measurements of a source's mirror,
-    /// which are minted by this recipe like anything else. Kept in its
-    /// own namespace so a storage row can never collide with a row from
-    /// the source it measures. See `datalib_step::introspect`.
+    /// Not a provider: what Datalib makes itself, such as the Library
+    /// tree's own areas (`datalib_uri::library::Area`), kept apart so it
+    /// can never collide with a source's rows.
     Datalib,
 }
 

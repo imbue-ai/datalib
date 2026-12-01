@@ -233,8 +233,7 @@ reader asks.
 
 ## Other links Datalib writes
 
-A document about the library itself (the storage report) and the app's
-own grids name a source group as `datalib:group/<id>` and a step as
+The app's own grids name a source group as `datalib:group/<id>` and a step as
 `datalib:step/<group>/<function>`; the contacts app names one of its
 contacts as `datalib:contact/<id>`. Each is the same link shape as a
 person's. A viewer that does not know one should show its text and not

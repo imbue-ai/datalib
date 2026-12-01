@@ -12,8 +12,8 @@ command = "datalib-step run ingest linear"
 
 [steps.params.api]
 
-# Nothing renders as documents; this step writes the storage report that
-# puts the source in the grid and counts its issues.
+# Nothing renders as documents; this step counts its issues for the
+# Manage screen.
 [[steps]]
 id = "linear/render_markdown"
 command = "datalib-step run render_markdown linear"

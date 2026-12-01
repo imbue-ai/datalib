@@ -100,19 +100,6 @@ impl GridRow {
     }
 }
 
-/// The source a row of `source_id`'s render store is filed under: that
-/// source, except a storage row. Each source's measurements are written
-/// into its own render store, the one its render step may write, but a
-/// measurement is datalib describing the mirror rather than part of it,
-/// so it is filed under datalib, which its `provider` tag already says.
-pub fn filed_under(provider: &str, source_id: &str) -> String {
-    if provider == Provider::Datalib.as_str() {
-        Provider::Datalib.as_str().to_string()
-    } else {
-        source_id.to_string()
-    }
-}
-
 impl GridRow {
     /// Start building a [`GridRow`]. Set only the columns you need — the
     /// ~17 optional ones default to `None` — then call
@@ -503,18 +490,6 @@ mod builder_tests {
         assert_eq!(row.touched_at.as_deref(), Some("2024-01-01T09:00:00+00:00"));
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].field.as_deref(), Some("touched_at"));
-    }
-
-    /// A row is filed under the source whose store holds it, and a
-    /// storage row under datalib, so the grid never shows a measurement
-    /// in the same render unit as the data it describes.
-    #[test]
-    fn a_row_is_filed_under_its_source_and_a_measurement_under_datalib() {
-        assert_eq!(filed_under(Provider::Slack.as_str(), "slack"), "slack");
-        assert_eq!(
-            filed_under(Provider::Datalib.as_str(), "claude-api"),
-            "datalib"
-        );
     }
 
     /// The column that replaced a stored whole body: it must keep the
