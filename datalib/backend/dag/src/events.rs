@@ -31,7 +31,7 @@ pub enum Event {
         group: Option<String>,
         /// The verb appended to its command, for one a job started.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        verb: Option<crate::step::Verb>,
+        verb: Option<datalib_config::Verb>,
         /// The open requests it serves, or the one job that started it.
         requests: Vec<String>,
         /// The `DATALIB_DAG_NOW` it is handed.
