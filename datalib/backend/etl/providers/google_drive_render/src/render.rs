@@ -35,11 +35,13 @@ use crate::unsupported;
 /// v6: the files that are not Docs are a note, not a warning.
 /// v7: a Doc sits under its folders, named, top first from My Drive or a
 ///     shared drive, and is filed under every other folder that holds it.
-pub const RENDER_VERSION: u32 = 7;
+/// v8: every folder and drive a Doc is in is emitted once, and a Doc
+///     carries its own node alone (tree.rs, `Places::containers`).
+/// v9: a comment thread's node is of the kind its first comment's row is,
+///     `Google Doc Comment`.
+pub const RENDER_VERSION: u32 = 9;
 
-const SOURCE_LABEL: &str = "Google Drive";
-const KIND_DOC: &str = "Google Doc";
-const KIND_COMMENT: &str = "Google Doc Comment";
+pub const SOURCE_LABEL: &str = "Google Drive";
 
 /// Everything one Doc renders from.
 pub struct DocInput<'a> {
@@ -152,8 +154,7 @@ pub fn render_doc(source_id: &str, input: &DocInput<'_>, inputs: &Inputs) -> Ren
     }
 
     RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: file.id.uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
@@ -294,8 +295,8 @@ impl FileFacts {
     fn tree(&self, places: &Places, inputs: &Inputs) -> FileTree {
         let md = &self.id.uuid;
         let parents = places.parents_of(&self.file_id, &self.parents, inputs);
-        let (mut data_nodes, filings, at) = places.tree(&self.source_id, md, &parents, inputs);
-        let file = DataNodeRow::new(md, md, &self.source_id, KIND_DOC)
+        let (filings, at) = places.tree(&self.source_id, md, &parents, inputs);
+        let file = DataNodeRow::new(md, md, &self.source_id, crate::kinds::GOOGLE_DOC)
             .named(Some(self.title.clone()))
             .upstream(
                 self.id.entity_kind,
@@ -305,9 +306,8 @@ impl FileFacts {
             .read_together()
             .under(&at);
         let inside = at.below(&file);
-        data_nodes.push(file);
         FileTree {
-            data_nodes,
+            data_nodes: vec![file],
             filings,
             file: at,
             inside,
@@ -322,7 +322,7 @@ impl FileFacts {
             &self.id.uuid,
             &first.uuid,
             &self.source_id,
-            "Google Doc comment thread",
+            crate::kinds::GOOGLE_DOC_COMMENT,
         )
         .named(t.quote.clone())
         .upstream(first.entity_kind, first.natural_key.clone(), self.account())
@@ -371,7 +371,7 @@ impl FileFacts {
         GridRow::builder()
             .uuid(self.id.uuid.clone())
             .provider(Provider::GoogleDrive)
-            .kind(KIND_DOC)
+            .kind(crate::kinds::GOOGLE_DOC)
             .source_label(SOURCE_LABEL)
             .is_document(true)
             .item_count(Some(1))
@@ -382,7 +382,6 @@ impl FileFacts {
             .account(self.account())
             .conversation_name(Some(self.title.clone()))
             .conversation_uuid(self.id.uuid.clone())
-            .entire_chat(format!("/chat/{}", self.id.uuid))
             .body(format!("{}\n{text}", self.title))
             .source_url(self.url.clone())
             .upstream_id(Some(self.id.natural_key.clone()))
@@ -418,7 +417,7 @@ fn comment_rows_of(
             GridRow::builder()
                 .uuid(m.id.uuid.clone())
                 .provider(Provider::GoogleDrive)
-                .kind(KIND_COMMENT)
+                .kind(crate::kinds::GOOGLE_DOC_COMMENT)
                 .source_label(SOURCE_LABEL)
                 .item_count(Some(1))
                 .created_at(m.created.clone())
@@ -429,7 +428,6 @@ fn comment_rows_of(
                 .conversation_name(Some(file.title.clone()))
                 .conversation_uuid(file.id.uuid.clone())
                 .message_index(Some(i as i64))
-                .entire_chat(format!("/chat/{}", file.id.uuid))
                 .body(body)
                 .source_url(url.clone())
                 .upstream_id(Some(m.id.natural_key.clone()))

@@ -1,0 +1,64 @@
+// The chip resolver asked `/api/entities` again on every `manage.rows`
+// frame, about once a second during a sync, and each answer reads every
+// step's problems: 59–62 requests a minute from one page.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { LiveHandlers, RootEvent } from "@/live";
+
+const handlers: LiveHandlers[] = [];
+vi.mock("@/live", async (actual) => ({
+  ...(await actual<typeof import("@/live")>()),
+  subscribeLive: (h: LiveHandlers) => {
+    handlers.push(h);
+    return () => {};
+  },
+}));
+vi.mock("@/toasts", () => ({ pushToast: () => {} }));
+
+const { entities, REVALIDATE_EVERY_MS } = await import("./entities");
+
+const URI = "datalib:group/slack";
+const rowsMoved: RootEvent = { kind: "table_changed", table: "manage.rows" };
+
+function frame(e: RootEvent) {
+  for (const h of handlers) h.root?.(e);
+}
+
+describe("the chip resolver's live refetch", () => {
+  const fetch = vi.fn(async () =>
+    Response.json({
+      entities: { [URI]: { label: "Slack", icon: null, detail: null, status: { key: "running" } } },
+    }),
+  );
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", fetch);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("asks once per window however many manage.rows frames come, and once after", async () => {
+    const asked = entities.ask([URI]);
+    await vi.advanceTimersByTimeAsync(0);
+    await asked;
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    for (let i = 0; i < 10; i++) {
+      frame(rowsMoved);
+      await vi.advanceTimersByTimeAsync(300);
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(REVALIDATE_EVERY_MS);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(REVALIDATE_EVERY_MS * 3);
+    expect(fetch).toHaveBeenCalledTimes(3);
+
+    frame({ kind: "config_changed" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+});

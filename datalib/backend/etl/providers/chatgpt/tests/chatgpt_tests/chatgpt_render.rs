@@ -24,6 +24,7 @@ fn renders_tng_fixture() {
     render_all(
         &parsed,
         "chatgpt_api",
+        "chatgpt_api/ingest",
         &datalib_etl::progress::Progress::noop(),
         &mut |doc| {
             docs.push(doc);

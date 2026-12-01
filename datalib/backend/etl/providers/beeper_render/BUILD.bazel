@@ -13,6 +13,7 @@ rust_library(
         "@datalib_crates//:async-trait",
     ],
     deps = [
+        "//datalib/backend/etl/providers/beeper:datalib_etl_beeper",
         "//datalib/backend/contact_schema:datalib_contact_schema",
         "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/etl/providers/beeper_config:datalib_etl_beeper_config",
@@ -53,6 +54,7 @@ rust_test(
         "BEEPER_TNG_INDEX_DB": "$(rootpath //datalib/backend/etl/providers/beeper:tng_beeper_texts/index.db)",
     },
     deps = [
+        "//datalib/backend/blob_store:datalib_blob_store",
         ":datalib_etl_beeper_render",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/providers/beeper:datalib_etl_beeper",

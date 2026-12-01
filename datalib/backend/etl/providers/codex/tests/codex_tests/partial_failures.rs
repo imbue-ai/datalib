@@ -116,9 +116,8 @@ async fn a_missing_sessions_folder_fails_only_a_first_run() {
     assert_eq!(env.problem_keys().await, Vec::<String>::new());
 }
 
-/// An entry the walk could not read, a bad line inside a rollout, and a
-/// rollout that could not be opened each leave a row, and each row
-/// clears when the thing is read cleanly.
+/// An entry the walk could not read and a bad line inside a rollout each
+/// leave a row, and each row clears when the thing is read cleanly.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_run_could_not_read_is_a_row_until_it_reads() {
     let env = Env::new().await;
@@ -154,6 +153,20 @@ async fn what_a_run_could_not_read_is_a_row_until_it_reads() {
     std::fs::write(&bad, format!("{meta}\n{meta}\n")).unwrap();
     env.fetch().await.unwrap();
     assert_eq!(env.problem_keys().await, Vec::<String>::new());
+}
+
+/// A rollout that could not be opened leaves a row, which stands while
+/// its folder will not list and clears once the rollout reads.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
+async fn a_rollout_that_will_not_open_is_a_row_until_it_reads() {
+    let env = Env::new().await;
+    copy_tree(&fixture_dir(), &env.home);
+    env.fetch().await.unwrap();
+    assert_eq!(env.problem_keys().await, Vec::<String>::new());
 
     // A rollout this source must read again — its `ingested_files` row
     // deleted — but cannot open. The host cache is made to vouch for its
@@ -168,11 +181,10 @@ async fn what_a_run_could_not_read_is_a_row_until_it_reads() {
         .unwrap();
     let path = env.home.join("sessions").join(victim);
     set_mode(&path, 0o000);
-    if std::fs::read(&path).is_ok() {
-        // Root reads through any mode; CI's container runs as root.
-        set_mode(&path, 0o644);
-        return;
-    }
+    assert!(
+        std::fs::read(&path).is_err(),
+        "this user reads a mode-000 file"
+    );
     env.cache.restamp_for_test(&path).await.unwrap();
     let s = env.fetch().await.unwrap();
     let row = format!("record:transcripts:sessions/{victim}");

@@ -2,6 +2,7 @@
 //! video in a mirrored catalog, and the `NormalizedPhoto` the photos
 //! applet draws it from. No markdown is written.
 
+pub mod kinds;
 pub mod photo;
 pub mod processor;
 pub mod read;

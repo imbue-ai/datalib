@@ -2,24 +2,6 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
-=== linkedin 00000000-0000-801a-aee1-8f706574061b linkedin storage
---- chunk 0
-title: linkedin storage | text: Source: linkedin
-
-# linkedin — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `linkedin/ingest` | <size> | 2 files | `00000000` |
-| Store | ingest | `linkedin/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `linkedin/ingest/entities.doltlite_db#comments` |  | 3 rows | `00000000` |
-| Table | ingest | `linkedin/ingest/entities.doltlite_db#connections` |  | 3 rows | `00000000` |
-| Table | ingest | `linkedin/ingest/entities.doltlite_db#email_addresses` |  | 2 rows | `00000000` |
-| Table | ingest | `linkedin/ingest/entities.doltlite_db#messages` |  | 3 rows | `00000000` |
-| Table | ingest | `linkedin/ingest/entities.doltlite_db#shares` |  | 1 row | `00000000` |
-| Table | ingest | `linkedin/ingest/entities.doltlite_db#skills` |  | 3 rows | `00000000` |
-
 === linkedin 00000000-0000-8027-9f1f-73b03617467e Jean-Luc Picard, William Riker
 --- chunk 0
 title: Jean-Luc Picard, William Riker | text: Jean-Luc Picard — Thu 10 Apr 2369 09:00

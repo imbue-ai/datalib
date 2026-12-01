@@ -26,9 +26,9 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             .uuid(uuid)
             .provider(Provider::Slack)
             .kind(if index.is_some() {
-                "Slack Message"
+                datalib_schema::kinds::Kind::new("Slack Message")
             } else {
-                "Slack Thread"
+                datalib_schema::kinds::Kind::new("Slack Thread")
             })
             .source_label("Slack")
             .is_document(index.is_none())
@@ -38,7 +38,6 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             .author(author.map(str::to_string))
             .message_index(index)
             .conversation_uuid(md)
-            .entire_chat(format!("/chat/{md}"))
             .body(text)
             .markdown_uuid(Some(md.to_string()))
             .build()
@@ -60,8 +59,7 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     let store = IndexedMarkdownStore::open(tree).unwrap();
     store
         .put_document(&RenderedMarkdown {
-            searchable: true,
-            content_hash: None,
+            text_hash_blake3: None,
             markdown_uuid: md.to_string(),
             source_id: "slack".into(),
             upstream_cursor: None,

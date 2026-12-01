@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blobAddress } from "../src/cards/blob_address";
+import { blobAddress, keyAt } from "../src/cards/blob_address";
 import { renderDocument } from "../src/cards/renderDocument";
 
 describe("an attachment's address", () => {
@@ -48,6 +48,39 @@ describe("blobAddress", () => {
       `/data/mail/ingest/blob/${hash}/part/%2e%2e/%2e%2e/%2e%2e/%2e%2e/api/config`,
     ]) {
       expect(blobAddress(s), s).toBeNull();
+    }
+  });
+});
+
+describe("a file's key address", () => {
+  // `datalib_blob_store::ref_address` writes the ref as one segment, every
+  // byte but `A-Z a-z 0-9 - _ . ~` percent-encoded.
+  const address =
+    "/data/notion/ingest/ref/notion_attachments/https%3A%2F%2Ff.example%2Fa%20b%27s.png";
+  it("reaches the page unchanged, and reads back to its key", () => {
+    expect(blobAddress(address)).toBe(address);
+    expect(keyAt(address)).toEqual({
+      address,
+      group: "notion",
+      function: "ingest",
+      edge: "notion_attachments",
+      ref: "https://f.example/a b's.png",
+    });
+    const part = `${address}/part/${"cd".repeat(32)}`;
+    expect(blobAddress(part)).toBe(part);
+  });
+
+  it("is kept only as written: one encoded segment, a lowercase edge", () => {
+    for (const s of [
+      "/data/notion/ingest/ref/notion_attachments/https://f.example/a.png",
+      "/data/notion/ingest/ref/notion_attachments/a's.png",
+      "/data/notion/ingest/ref/notion_attachments/%41",
+      "/data/notion/ingest/ref/Notion/x",
+      "/data/notion/ingest/ref/notion_attachments/",
+      "/data/notion/ingest/ref/notion_attachments/x/part/zz",
+      "/data/notion/%2e%2e/ref/notion_attachments/x",
+    ]) {
+      expect(keyAt(s), s).toBeNull();
     }
   });
 });

@@ -16,6 +16,25 @@ use datalib_store_meta::StoreKind;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
+/// The shape the remote-media store is written in, which every reader of
+/// it requires.
+pub fn remote_media_shape() -> datalib_store_meta::Shape {
+    shape_of(REMOTE_MEDIA_DDL, &[])
+}
+
+fn shape_of(
+    ddl: &[(&'static str, &'static str)],
+    indexes: &[(&'static str, &'static str)],
+) -> datalib_store_meta::Shape {
+    let hash = |ddl: &[(&'static str, &'static str)]| {
+        datalib_store_meta::schema_hash(ddl.iter().map(|(_t, d)| *d))
+    };
+    datalib_store_meta::Shape {
+        indexes: (!indexes.is_empty()).then(|| hash(indexes)),
+        ..datalib_store_meta::Shape::of_tables(hash(ddl))
+    }
+}
+
 /// The two application stores: the disk timeseries and remote media.
 pub struct AppStore {
     /// The disk timeseries (`disk_usage`, `disk_free`): plain SQLite,
@@ -78,27 +97,18 @@ impl AppStore {
         // is committed per row with `-Am`, so a changed meta row is
         // committed here rather than left to go out with the next row's
         // commit; disk stats is plain SQLite and has no commits.
-        for (pool, kind, ddl, indexes) in [
+        for (pool, kind, shape) in [
             (
                 &store.disk_stats_pool,
                 StoreKind::DiskStats,
-                DISK_STATS_DDL,
-                DISK_STATS_INDEXES,
+                shape_of(DISK_STATS_DDL, DISK_STATS_INDEXES),
             ),
             (
                 &store.remote_media_pool,
                 StoreKind::RemoteMedia,
-                REMOTE_MEDIA_DDL,
-                &[],
+                remote_media_shape(),
             ),
         ] {
-            let hash = |ddl: &[(&'static str, &'static str)]| {
-                datalib_store_meta::schema_hash(ddl.iter().map(|(_t, d)| *d))
-            };
-            let shape = datalib_store_meta::Shape {
-                indexes: (!indexes.is_empty()).then(|| hash(indexes)),
-                ..datalib_store_meta::Shape::of_tables(hash(ddl))
-            };
             let changed = datalib_store_meta::write(pool, kind, &shape)
                 .await
                 .map_err(internal)?;
@@ -193,8 +203,8 @@ impl AppRepo for AppStore {
             .map_err(|e| RepoError::Internal(format!("commit disk_usage: {e}")))
     }
 
-    async fn forget_disk_stats_before(&self, before_utc: &str) -> Result<u64, RepoError> {
-        let internal = |e: sqlx::Error| RepoError::Internal(format!("forget disk stats: {e}"));
+    async fn delete_disk_stats_before(&self, before_utc: &str) -> Result<u64, RepoError> {
+        let internal = |e: sqlx::Error| RepoError::Internal(format!("delete disk stats: {e}"));
         let mut tx = self.disk_stats_pool.begin().await.map_err(internal)?;
         // A row before the cutoff goes only when a later row of its series
         // is also at or before it. That later one is the series' value from
@@ -404,7 +414,7 @@ impl AppRepo for AppStore {
         if done.rows_affected() == 0 {
             return Ok(false);
         }
-        let msg = format!("remote media: forget {allow_uuid}");
+        let msg = format!("remote media: remove allow rule {allow_uuid}");
         self.commit_version(&mut conn, &msg).await?;
         Ok(true)
     }
@@ -691,7 +701,7 @@ mod tests {
         }
 
         let gone = store
-            .forget_disk_stats_before("2026-09-01T00:00:00.000000+00:00")
+            .delete_disk_stats_before("2026-09-01T00:00:00.000000+00:00")
             .await
             .unwrap();
         assert_eq!(gone, 4);
@@ -723,7 +733,7 @@ mod tests {
         assert_eq!(free, [30, 40]);
 
         let again = store
-            .forget_disk_stats_before("2026-09-01T00:00:00.000000+00:00")
+            .delete_disk_stats_before("2026-09-01T00:00:00.000000+00:00")
             .await
             .unwrap();
         assert_eq!(again, 0, "a second pass over the same cutoff drops nothing");
@@ -750,7 +760,7 @@ mod tests {
             .await
             .unwrap();
             recording.take();
-            assert_eq!(store.forget_disk_stats_before(CUTOFF).await.unwrap(), 0);
+            assert_eq!(store.delete_disk_stats_before(CUTOFF).await.unwrap(), 0);
             assert_eq!(store.recent_disk_usage(50).await.unwrap().len(), 50);
             let ran: Vec<_> = recording
                 .take()

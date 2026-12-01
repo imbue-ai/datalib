@@ -230,27 +230,6 @@ Ambassador K'Ehleyr arrives at 1900. Formal uniforms.
 
 Worf has asked that no one serve gagh.
 
-=== tng_calendar 00000000-0000-891c-9fb1-f32c436d1ae4 tng_calendar storage
---- chunk 0
-title: tng_calendar storage | text: Source: tng_calendar
-
-# tng_calendar — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `tng_calendar/ingest` | <size> | 2 files | `00000000` |
-| Store | ingest | `tng_calendar/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `tng_calendar/ingest/entities.doltlite_db#accounts` |  | 1 row | `00000000` |
-| Table | ingest | `tng_calendar/ingest/entities.doltlite_db#calendars` |  | 2 rows | `00000000` |
-| Table | ingest | `tng_calendar/ingest/entities.doltlite_db#calendly_events` |  | 0 rows | `00000000` |
-| Table | ingest | `tng_calendar/ingest/entities.doltlite_db#calendly_invitees` |  | 0 rows | `00000000` |
-| Table | ingest | `tng_calendar/ingest/entities.doltlite_db#dav_resources` |  | 0 rows | `00000000` |
-| Table | ingest | `tng_calendar/ingest/entities.doltlite_db#dav_unconfirmed` |  | 0 rows | `00000000` |
-| Table | ingest | `tng_calendar/ingest/entities.doltlite_db#google_events` |  | 0 rows | `00000000` |
-| Table | ingest | `tng_calendar/ingest/entities.doltlite_db#ics_objects` |  | 8 rows | `00000000` |
-| Table | ingest | `tng_calendar/ingest/entities.doltlite_db#ingested_files` |  | 2 rows | `00000000` |
-
 === tng_calendar 00000000-0000-8eca-8033-c38531904ecf Data's activation day
 --- chunk 0
 title: Data's activation day | text: Source: Calendar

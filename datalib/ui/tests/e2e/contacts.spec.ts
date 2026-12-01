@@ -238,7 +238,7 @@ test("a contact picked with @ finds everything that reached its handles", async 
   expect(await total(`with:contact:${id}`)).toBe(byHandle);
 });
 
-/// "This is me" on the person card: the contacts table marks the contact,
+/// "This is me" on the person card's menu: the contacts table marks the contact,
 /// and `from:me` finds what its address wrote, which no source says is
 /// the owner's. Data's address, which no other test touches; unmarked at
 /// the end, since the root is shared.
@@ -264,15 +264,16 @@ test("a contact marked as me on its card is who from:me finds", async ({ page, r
 
   await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(data)}, {})`)}`);
   const card = page.locator(".person");
-  const isMe = card.getByTestId("contact-is-me");
-  await expect(isMe).not.toBeChecked({ timeout: 15_000 });
-  await isMe.check();
+  await card.getByRole("button", { name: "More for this contact" }).click({ timeout: 15_000 });
+  await page.getByRole("menuitem", { name: "This is me" }).click();
   await expect.poll(() => total(`from:me from:${data}`)).toBe(his);
 
   await page.goto("/contactsView()");
   const table = page.locator(".contacts-card");
   await table.getByLabel("Filter contacts").fill("Mr. Data");
-  await expect(table.locator(`.slick-row[data-key="${id}"] [col-id="me"]`)).toContainText("me");
+  const chip = table.locator(`.slick-row[data-key="${id}"] a.chip[data-contact="${id}"]`);
+  await expect(chip.locator(".chip-me")).toHaveText("me");
+  await expect(table.locator('.slick-header-column[data-id="me"]')).toHaveCount(0);
 
   const off = await request.post("/applet/datalib_contacts/me", {
     data: { contact_id: id, me: false },
@@ -306,15 +307,15 @@ test("the contacts table draws a contact with no handle as a chip, merges and de
   await expect(row(dup).locator(`a.chip[data-contact="${dup}"]`)).toContainText(name);
   await expect(row(keep).locator(`a.chip[data-contact="${keep}"]`)).toContainText(name);
 
-  await row(dup).locator('[col-id="kind"]').click();
-  await row(keep).locator('[col-id="kind"]').click({ button: "right" });
+  await row(dup).locator('[col-id="handles"]').click();
+  await row(keep).locator('[col-id="handles"]').click({ button: "right" });
   await expect(menuEntry(page, /^Merge into this one/)).toHaveClass(MENU_DISABLED);
   await page.keyboard.press("Escape");
-  await row(dup).locator('[col-id="kind"]').click();
+  await row(dup).locator('[col-id="handles"]').click();
   await row(keep)
-    .locator('[col-id="kind"]')
+    .locator('[col-id="handles"]')
     .click({ modifiers: ["ControlOrMeta"] });
-  await row(keep).locator('[col-id="kind"]').click({ button: "right" });
+  await row(keep).locator('[col-id="handles"]').click({ button: "right" });
   await menuEntry(page, "Merge the other selected contact into this one").click();
   await expect(row(dup)).toHaveCount(0);
   await expect(row(keep)).toHaveCount(1);
@@ -324,11 +325,37 @@ test("the contacts table draws a contact with no handle as a chip, merges and de
   );
 
   page.once("dialog", (d) => void d.accept());
-  await row(keep).locator('[col-id="kind"]').click({ button: "right" });
+  await row(keep).locator('[col-id="handles"]').click({ button: "right" });
   await menuEntry(page, "Delete contact…").click();
   await expect(row(keep)).toHaveCount(0);
   const gone = await request.get(`/applet/datalib_contacts/contact/${keep}`);
   expect(gone.status()).toBe(404);
+});
+
+/// Merging from a contact's page: its menu's Merge into… asks for the
+/// contact to keep, and the page then shows that one, holding both
+/// contacts' handles.
+test("a contact is merged into another from its page", async ({ page, request }) => {
+  const stamp = Date.now();
+  const make = async (name: string, handles: string[]) => {
+    const r = await request.post("/applet/datalib_contacts/contacts", { data: { name, handles } });
+    expect(r.ok(), await r.text()).toBeTruthy();
+    return ((await r.json()) as { contact_id: string }).contact_id;
+  };
+  const keep = await make(`Keiko Ishikawa ${stamp}`, [`email:keiko.${stamp}@enterprise.test`]);
+  const dup = await make(`K. O'Brien ${stamp}`, [`email:kob.${stamp}@enterprise.test`]);
+
+  await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(`contact:${dup}`)}, {})`)}`);
+  const card = page.locator(".person");
+  await card.getByRole("button", { name: "More for this contact" }).click({ timeout: 15_000 });
+  await page.getByRole("menuitem", { name: "Merge into…" }).click();
+  await card.getByLabel("Contact to merge into").fill(`Keiko Ishikawa ${stamp}`);
+  page.once("dialog", (d) => void d.accept());
+  await card.getByRole("button", { name: `Merge into Keiko Ishikawa ${stamp}` }).click();
+  await expect(card.locator(".person-name")).toContainText(`Keiko Ishikawa ${stamp}`);
+  const held = await heldWith(request, [`email:kob.${stamp}@enterprise.test`]);
+  expect(held[`email:kob.${stamp}@enterprise.test`]?.id).toBe(keep);
+  await deleteContacts(request, [keep]);
 });
 
 /// The contacts list says how much each contact wrote, which is what
@@ -392,6 +419,38 @@ test("an agent's suggestion is no one's until the person says Yes", async ({ pag
   await card.getByLabel("Filter contacts").fill(name);
   await expect(card.locator(".slick-row")).toHaveCount(1);
   await deleteContacts(request, [(await heldWith(request, [handle]))[handle]!.id]);
+});
+
+/// A label you give a contact on their page is a node of the Library tree,
+/// under Contacts, as an address book's groups are under it; picking it
+/// lists who carries it beside the tree.
+test("a label given on a contact's page is a node of the Library tree listing who has it", async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const name = `Alexander Rozhenko ${stamp}`;
+  const label = `House of Mogh ${stamp}`;
+  const made = await request.post("/applet/datalib_contacts/contacts", { data: { name } });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  const { contact_id: id } = (await made.json()) as { contact_id: string };
+
+  await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(`contact:${id}`)}, {})`)}`);
+  const box = page.getByLabel("Add a label");
+  await box.fill(label);
+  await box.press("Enter");
+  await expect(page.locator(".person-label", { hasText: label })).toBeVisible();
+
+  await page.goto("/" + encodeURIComponent("libraryTreeView()"));
+  const row = (text: string | RegExp) =>
+    page.locator("vs-tree .monaco-list-row", { hasText: text }).first();
+  await row(/^Applets$/).click({ timeout: 15_000 });
+  await row(/^Contacts$/).click();
+  await row(label).click();
+  const pane = page.locator("[data-testid=library-node]");
+  await expect(pane.locator(`.slick-row[data-key="${id}"]`)).toContainText(name);
+  await expect(pane.locator(".slick-row")).toHaveCount(1);
+  await deleteContacts(request, [id]);
 });
 
 /// Editing your contact on its person card: the edit is a draft nobody

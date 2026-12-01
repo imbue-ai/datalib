@@ -615,7 +615,7 @@ impl Run<'_> {
             return Ok(0);
         }
         let pool = self.db.pool();
-        let stamp = self.db.load_scope(&state_scope(self.account_id)).await?;
+        let stamp = self.db.load_token(&state_scope(self.account_id)).await?;
         let keeps = Keeps::GmailLabels(&self.plan.whole_thread_labels);
         let n = listed::list_kept_threads(pool, self.account_id, keeps, stamp.as_deref()).await?;
         summary.listed_from_threads += n as usize;
@@ -637,7 +637,7 @@ impl Run<'_> {
         summary: &mut FetchSummary,
     ) -> Result<bool> {
         let scope = state_scope(self.account_id);
-        let Some(cursor) = self.db.load_scope(&scope).await? else {
+        let Some(cursor) = self.db.load_token(&scope).await? else {
             return Ok(false);
         };
         throttle.acquire(api::UNITS_HISTORY_LIST).await;
@@ -697,7 +697,7 @@ impl Run<'_> {
         summary: &mut FetchSummary,
     ) -> Result<()> {
         let scopes = self.scopes_to_walk().await?;
-        let stamp = self.db.load_scope(&state_scope(self.account_id)).await?;
+        let stamp = self.db.load_token(&state_scope(self.account_id)).await?;
         for scope in scopes {
             if summary.stopped_early() {
                 return Ok(());
@@ -814,7 +814,7 @@ impl Run<'_> {
         for scope in self.plan.windows.keys() {
             let listed_from = self
                 .db
-                .load_scope(&listed_since_scope(self.account_id, scope))
+                .load_stamp(&listed_since_scope(self.account_id, scope))
                 .await?;
             if unlisted.contains(scope)
                 || window_widened(listed_from.as_deref(), self.plan.since(scope))
@@ -834,7 +834,7 @@ impl Run<'_> {
     async fn record_listed_since(&self, scope: &str) -> Result<()> {
         let key = listed_since_scope(self.account_id, scope);
         match self.plan.since(scope) {
-            Some(since) => self.db.save_scope(&key, &since.to_rfc3339()).await,
+            Some(since) => self.db.save_stamp(&key, since).await,
             None => {
                 sql!(
                     "email.gmail.forget_listed_since_token",
@@ -844,7 +844,7 @@ impl Run<'_> {
                 .bind(&key)
                 .execute(self.db.pool())
                 .await
-                .with_context(|| format!("forget {key}"))?;
+                .with_context(|| format!("delete {key}"))?;
                 Ok(())
             }
         }

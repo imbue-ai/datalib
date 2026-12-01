@@ -13,8 +13,7 @@ command = "datalib-step run ingest media"
 path = "~/Music"
 
 # Media renders no documents: query the raw store with `datalib-doltlite`.
-# This step writes the storage report every source gets, which is what
-# puts Media in the grid.
+# This step counts its files for the Manage screen.
 [[steps]]
 id = "media/render_markdown"
 command = "datalib-step run render_markdown media"

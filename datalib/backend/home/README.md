@@ -1,0 +1,56 @@
+# Home: a person's folders and links in the Library tree
+
+The Library tree's top is *Data*, *Applets*, *Home* and *Manage*.
+Everything but *Home* is Datalib's: what is in it comes from the config,
+the index and the contacts store, and a person cannot put anything there.
+*Home* is the person's, the way a home directory is a user's: it holds
+only what they made, and nothing in it appears or goes on its own.
+
+What it holds is kept like a directory:
+
+- **a folder**, with a name, holding folders and links;
+- **a link**, naming anything with a name that `datalib_uri::Name`
+  reads: a source's group (`datalib:group/<id>`), a step
+  (`datalib:step/<id>`), an applet (`datalib:applet/<id>`), a node
+  (`datalib:node/<uuid>`: a source's data, a place, an area of the tree,
+  a contact label, or a folder of *Home*), a
+  document (`datalib:doc/…`), a photo, a contact
+  (`datalib:contact/<uuid>`) or a handle, by its chip's link
+  (`mailto:…`, `tel:…`).
+
+A source stays in *Data*; putting it in a folder puts a link to it
+there. Removing a folder removes the folders and links in it, never what a
+link names. A link whose target is gone (a source removed from the
+config, a place no longer rendered) stays, with the name its target had
+when the link was made, until the person removes it.
+
+## The store
+
+`<data_root>/datalib_curated/datalib_home/home.doltlite_db`, one table:
+
+| `entries` | |
+| --- | --- |
+| `uuid` | the entry's id, a random v4 minted when it is made; its name is `datalib:node/<uuid>` |
+| `parent_uuid` | the folder it is in; null directly under *Home* |
+| `name` | a folder's name, or what a link's target was called when it was made |
+| `target` | what a link names; null for a folder |
+
+A folder is an entry with no target. There is no order to keep: a folder
+lists its folders first, then its links, each by name as a person reads a
+list. The index on `parent_uuid` answers a folder's listing, whether it
+holds anything, and the walk that removes a folder with what is in it.
+Each change is one commit (`doltlite_raw::commit_run`), and the file is
+made by the first one. It is under `datalib_curated/`, so no reset, purge
+or re-download touches it.
+
+Its one writer and reader is the `unified_grid_and_search_index` applet
+(`applets/src/unified_grid_and_search_index/home.rs`), which also answers
+the tree route, so a level of *Home* and a level of *Data* come from
+one place. Its routes are in `docs/user/applets.md` § "Home". The TNG
+fixture checks a store in (`tests/fixtures/curated/`), so every change
+that moves its shape carries a library's folders forward
+(`curated_overlay/README.md`).
+
+Any folder or link can be pinned to the sidebar, as any node of the tree
+can: the pin is the Library rooted at it. Not built: Undo (a change is a
+commit, so it would be a revert); a folder as a search scope.

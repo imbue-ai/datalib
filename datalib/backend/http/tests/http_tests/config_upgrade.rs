@@ -40,6 +40,7 @@ async fn boot(root: &Path) -> datalib_http::AppState {
         None,
         ApiToken::from_value("config-upgrade-test-token", root),
         Default::default(),
+        Default::default(),
     )
     .await
     .expect("the server boots")

@@ -501,10 +501,9 @@ mod tests {
         GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Test)
-            .kind("Message")
+            .kind(datalib_schema::kinds::Kind::new("Message"))
             .source_label("Test")
             .conversation_uuid("chat")
-            .entire_chat("/chat/chat")
             .body(text)
             .author(Some(author.to_string()))
             .build()
@@ -542,7 +541,7 @@ mod tests {
             got,
             vec![
                 ("kept", "unchanged", None),
-                ("edited", "modified", Some("content_hash|preview")),
+                ("edited", "modified", Some("body_hash_blake3|preview")),
                 ("new", "added", None),
                 ("gone", "removed", None),
             ]
@@ -566,7 +565,7 @@ mod tests {
         let (rows, _) = diff_rows(&from, &to);
         assert_eq!(
             rows[0].diff_changed_columns.as_deref(),
-            Some("author|content_hash|preview")
+            Some("author|body_hash_blake3|preview")
         );
     }
 

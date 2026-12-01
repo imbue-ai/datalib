@@ -8,7 +8,7 @@ use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_etl_todoist::ingest::db::{self, Stamp};
 use datalib_etl_todoist::ingest::schema_raw::{self, Kind};
 use datalib_etl_todoist::ingest::RawDb;
-use datalib_etl_todoist_render::render::build;
+use datalib_etl_todoist_render::render::{self, build};
 use datalib_etl_todoist_render::{ids, store};
 use datalib_schema::grid_rows::GridRow;
 use datalib_time::IsoOffsetTimestamp;
@@ -368,14 +368,27 @@ fn a_task_sits_in_its_section_its_parent_and_its_project() {
             )
         })
         .collect();
+    // The project above is its own document, so this one carries only
+    // its own node, pointing at it.
     assert_eq!(
         data_nodes,
         vec![
-            (fleet.as_str(), None, true, true),
             (refit.as_str(), Some(fleet.as_str()), true, true),
             (section.as_str(), Some(refit.as_str()), false, false),
         ]
     );
+    assert!(
+        render::containers(&s, "todoist").is_empty(),
+        "every project above is a document of its own"
+    );
+    // Once Todoist deletes the one above, it is no document, and is
+    // emitted on its own so the project below still sits in it.
+    s.projects.get_mut("6Fleet").unwrap()["is_deleted"] = json!(true);
+    let emitted: Vec<_> = render::containers(&s, "todoist")
+        .into_iter()
+        .map(|n| (n.owns_itself(), n.uuid, n.parent_uuid))
+        .collect();
+    assert_eq!(emitted, [(true, fleet.clone(), None)]);
     let by_kind =
         |kind: &str| -> Vec<&GridRow> { doc.rows.iter().filter(|r| r.kind == kind).collect() };
     let project_row = by_kind("Todoist Project")[0];

@@ -1,5 +1,7 @@
-//! Orchestrator-enforced limits for the shared HTTP chokepoint: when a
-//! source gives up, and how many requests it has out at once.
+//! The limits the shared HTTP chokepoint enforces on one source's
+//! download: when it gives up, and how many requests it has out at once.
+//! The step's ingest driver builds them from the source's download params
+//! and installs them for the run with [`scope`].
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +14,7 @@ use crate::download_params::DownloadParams;
 
 /// Per-source give-up state, accumulated at the shared HTTP chokepoint for
 /// the duration of one source's download. Cheap to clone behind the `Arc`
-/// the orchestrator hands out.
+/// [`RetryGuard::from_params`] returns.
 pub struct RetryGuard {
     /// Give up once `last_progress.elapsed()` reaches this.
     max_time_without_progress: Duration,

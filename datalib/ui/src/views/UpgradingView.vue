@@ -1,11 +1,15 @@
 <script setup lang="ts">
 // The screen in front of the library while it is upgraded for this
-// version: the launch's pass over the steps, then the steps it found in a
-// shape this version does not read, which the server re-runs by itself.
-// Nothing reads those stores meanwhile, so the cards would only show
-// refusals. Sources stays reachable, for a source whose re-run fails.
-import { computed } from "vue";
-import type { Upgrade } from "@/api";
+// version: the launch's pass over the steps, then the request the server
+// opens to re-run what it found in a shape this version does not read,
+// the search index below them included. Nothing reads those stores
+// meanwhile, so the cards would only show refusals; the screen says how
+// far each source has got and when it is done. Once nothing is running
+// and a source still waits, Sources is offered, to fix or turn it off.
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import type { ManageRow, Upgrade } from "@/api";
+import { useApi } from "@/cards/cardApi";
+import { changed, subscribeLive } from "@/live";
 import { keepsItsName, upgradingView } from "@/pass";
 import { showCard } from "@/surface";
 import { uriFromEntity } from "@/cards/chipLinks";
@@ -19,7 +23,54 @@ adoptStyles(EntityChip, ChipMenu);
 const props = defineProps<{ upgrade: Upgrade }>();
 const emit = defineEmits<{ (e: "open-sources"): void }>();
 
-const view = computed(() => upgradingView(props.upgrade));
+const { fetchManageRows } = useApi();
+const rows = ref<ManageRow[] | null>(null);
+
+/// Only the newest answer is kept, so a slow one cannot bring back a
+/// source that has since finished.
+let asked = 0;
+async function load() {
+  if (props.upgrade.request === null) return;
+  const mine = ++asked;
+  try {
+    const now = (await fetchManageRows()).rows;
+    if (mine === asked) rows.value = now;
+  } catch {
+    // The rows are best effort: the screen says "Re-running" without them.
+  }
+}
+
+// A queue's count and its estimate move with the step's metrics, which
+// no live frame announces, so the rows are read again on a timer too.
+const PROGRESS_EVERY_MS = 5000;
+let timer: ReturnType<typeof setInterval> | null = null;
+let unsubscribe: (() => void) | null = null;
+onMounted(() => {
+  void load();
+  timer = setInterval(() => void load(), PROGRESS_EVERY_MS);
+  unsubscribe = subscribeLive({
+    root: (e) => {
+      if (changed(e, "dag")) void load();
+    },
+    resync: load,
+  });
+});
+onUnmounted(() => {
+  if (timer) clearInterval(timer);
+  unsubscribe?.();
+});
+watch(
+  () => props.upgrade.request,
+  () => void load(),
+);
+
+const view = computed(() => upgradingView(props.upgrade, rows.value));
+/// Nothing is left running for the upgrade and yet the library still
+/// waits: a re-run failed, or a source is turned off.
+const stuck = computed(
+  () =>
+    !props.upgrade.migrating && props.upgrade.request === null && props.upgrade.rerender.length > 0,
+);
 </script>
 
 <template>
@@ -40,7 +91,7 @@ const view = computed(() => upgradingView(props.upgrade));
           <span v-if="r.error" class="error">{{ r.error }}</span>
         </li>
       </ul>
-      <p class="sources">
+      <p v-if="stuck" class="sources">
         A source that cannot be re-run keeps the library waiting.
         <button class="btn ghost" @click="emit('open-sources')">Open Sources</button>
         to see its log, fix it or turn it off.

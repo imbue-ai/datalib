@@ -61,6 +61,13 @@ pub const CONVERSATION_VOLATILE_PATHS: &[dr::VolatilePath] = &[&[
     "model_switcher_deny",
 ]];
 
+/// The project or custom GPT each conversation was held in, read off its
+/// payload: the render lists them by seeks over this index alone
+/// (docs/dev/doltlite.md, "An expression index over a payload field").
+pub const CONVERSATIONS_BY_GIZMO_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS conversations_by_gizmo \
+     ON conversations (json_extract(payload, '$.gizmo_id'))";
+
 pub const CONVERSATIONS_UPDATE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_update ON conversations(update_time)";
 
@@ -150,6 +157,7 @@ pub fn full_ddl() -> Vec<String> {
         MeRow::ddl(),
         ConversationRow::ddl(),
         CONVERSATIONS_UPDATE_INDEX_DDL.to_string(),
+        CONVERSATIONS_BY_GIZMO_INDEX_DDL.to_string(),
     ];
     out.extend(ConversationAttachmentRow::all_ddl());
     for table in DATA_TABLES {

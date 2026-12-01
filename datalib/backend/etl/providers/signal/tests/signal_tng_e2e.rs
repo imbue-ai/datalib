@@ -4,6 +4,9 @@
 //! render path, and assert on both the doltlite row counts and the
 //! rendered markdown.
 
+// Signal's backup format is SHA-256 (AGENTS.md §"Hashes").
+#![allow(clippy::disallowed_types)]
+
 use std::path::Path;
 
 use anyhow::Result;
@@ -134,20 +137,21 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     );
     assert_eq!(summary.blob_errors, 0, "no download-side blob errors");
 
-    // Mirror what the orchestrator does in production: dolt_commit
-    // the freshly-extracted rows so the `dolt_diff_<table>` vtabs the
+    // Commit the freshly-extracted rows, as `RawStoreSession::finish`
+    // does after a real download, so the `dolt_diff_<table>` vtabs the
     // render path queries actually resolve. Without a commit the
     // vtabs may report "no such table" on a brand-new working set,
     // and the second-pass docs_skipped assertion below would fail.
-    // Self-skips on stock libsqlite3.
     {
         for q in [
             test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
             test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
         ] {
-            let _ = q.query().execute(db.pool()).await;
+            q.query().execute(db.pool()).await.unwrap();
         }
-        let _ = datalib_etl::store_handle::RawStoreHandle::commit_all(&db, "test download").await;
+        datalib_etl::store_handle::RawStoreHandle::commit_all(&db, "test download")
+            .await
+            .unwrap();
     }
     db.close().await;
 
@@ -178,6 +182,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
         let render_summary = render_all(
             &parsed,
             "signal-tng",
+            &datalib_etl::blob_cas::step_of_tree(&raw_db_path),
             &progress,
             &mut on_doc_complete,
             // One render unit's attachments a batch.
@@ -221,19 +226,18 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
 
     // PNG attachment surfaces as an inline image under the "Make it
     // so." message, with the upstream filename as the alt text, linked
-    // at its address in the source's blob store.
-    let png_hash = datalib_etl::blob_cas::blake3_hex(TINY_PNG);
+    // by its key in the source's blob store.
     assert!(
-        md.contains(&format!(
-            "![delta-shield.png](/data/raw/signal/blob/{png_hash})"
-        )),
+        md.contains("![delta-shield.png](/data/raw/signal/ref/chat_item_attachments/"),
         "expected the image attachment to link the blob store in:\n{md}"
     );
     let cas = datalib_etl::blob_cas::BlobCas::open_reader(&datalib_etl::blob_cas::cas_path_for(
         &datalib_etl::doltlite_raw::db_path_for(&raw_db_path),
     ))
     .await?;
-    let stored = cas.get(&png_hash).await?;
+    let stored = cas
+        .get(&datalib_etl::blob_cas::blake3_hex(TINY_PNG))
+        .await?;
     cas.close().await;
     assert_eq!(
         stored.map(|o| o.bytes).as_deref(),
@@ -304,6 +308,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     let render_summary_2 = render_all(
         &parsed2,
         "signal-tng",
+        &datalib_etl::blob_cas::step_of_tree(&raw_db_path),
         &progress,
         &mut |doc: RenderedMarkdown| -> Result<()> {
             rendered_docs_second_pass.push(doc);
@@ -757,6 +762,7 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
     render_all(
         &parsed,
         "signal-tng",
+        &datalib_etl::blob_cas::step_of_tree(&store),
         &Progress::noop(),
         &mut |doc| {
             mds.push(join(&doc.sections));
@@ -765,10 +771,14 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
         1,
     )?;
     assert_eq!(mds.len(), 1);
-    let png_hash = datalib_etl::blob_cas::blake3_hex(TINY_PNG);
+    let key = datalib_blob_store::ref_address(
+        &datalib_etl::blob_cas::step_of_tree(&store),
+        "chat_item_attachments",
+        &media_name,
+    );
     assert!(
-        mds[0].contains("![delta-shield.png](") && mds[0].contains(&format!("/blob/{png_hash})")),
-        "the attachment links the old phone's bytes in:\n{}",
+        mds[0].contains(&format!("![delta-shield.png]({key})")),
+        "the attachment names the key whose edge holds the old phone's bytes in:\n{}",
         mds[0]
     );
     Ok(())
@@ -1281,6 +1291,78 @@ async fn a_backup_that_will_not_open_is_a_problem_and_the_rest_are_read() -> Res
     Ok(())
 }
 
+/// A backup folder can be made by anyone. A snapshot that was a link was
+/// passed over and said nothing, a link at a part of one was followed, and
+/// so was a link in the attachment tree.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_in_the_backup_folder_is_not_followed() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let snapshots = tmp.path().join("snapshots");
+    let elsewhere = tmp.path().join("elsewhere");
+    let store = tmp.path().join("raw").join("signal");
+    let cache = tmp.path().join("fingerprints.sqlite");
+    let (media_name, hash) = write_test_attachment(&elsewhere.join("files"))?;
+    let shard = &media_name[..2];
+    std::fs::create_dir_all(snapshots.join("files").join(shard))?;
+    std::os::unix::fs::symlink(
+        elsewhere.join("files").join(shard).join(&media_name),
+        snapshots.join("files").join(shard).join(&media_name),
+    )?;
+    let mut frames = bridge_crew();
+    frames.push(with_attachment(
+        chat_item(100, 1, 12442118400000, "Status report.", true),
+        png_attachment(&hash),
+    ));
+    let good = write_day(&snapshots, 0, &frames)?;
+    let linked = write_day(&elsewhere, 1, &frames)?;
+    std::os::unix::fs::symlink(elsewhere.join(&linked), snapshots.join(&linked))?;
+    let part_linked = write_day(&snapshots, 2, &frames)?;
+    std::fs::remove_file(snapshots.join(&part_linked).join("main"))?;
+    std::os::unix::fs::symlink(
+        elsewhere.join(&linked).join("main"),
+        snapshots.join(&part_linked).join("main"),
+    )?;
+
+    let (summary, _) =
+        fetch_summary(&snapshots, &store, &cache, DownloadControl::default()).await?;
+    assert_eq!(summary.backups_read, [good.as_str()]);
+    let item = ingest::schema_raw::chat_item_id_recipe(BRIDGE, PICARD, 12442118400000);
+    let mut want = vec![
+        format!("chat_item_attachments:{item}#0"),
+        format!("record:ingested_backups:{linked}"),
+        format!("record:ingested_backups:{part_linked}"),
+    ];
+    want.sort();
+    let got: Vec<String> = problems(&store)
+        .await?
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    assert_eq!(got, want);
+
+    let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(&store)).await?;
+    let samples: Vec<String> = test_sql!("SELECT sample FROM problems")
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await?;
+    let stored: Vec<Option<String>> = test_sql!("SELECT blake3 FROM chat_item_attachments")
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await?;
+    db.close().await;
+    assert!(
+        samples.iter().all(|s| s.contains("symbolic link")),
+        "{samples:?}"
+    );
+    assert_eq!(
+        stored,
+        [None],
+        "the linked attachment's bytes are not stored"
+    );
+    Ok(())
+}
+
 /// A passphrase that opens none of the backups is not one problem per
 /// backup: the run fails, and says why.
 #[tokio::test(flavor = "multi_thread")]
@@ -1381,6 +1463,7 @@ async fn render_signal(
         render_all(
             &parsed,
             "signal-tng",
+            &datalib_etl::blob_cas::step_of_tree(&store),
             &Progress::noop(),
             &mut |d: RenderedMarkdown| {
                 docs.push(d);

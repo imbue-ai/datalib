@@ -33,7 +33,7 @@ pub fn build(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
         let prompt = feeds::own_item(
             ids::feed_item(source_id, ids::KIND_GEMINI_PROMPT, &row.id, date_ms),
             date_ms,
-            "Gemini Prompt",
+            crate::kinds::GEMINI_PROMPT,
             problems,
         );
         let prompt_text = feeds::str_at(&row.payload, "/promptText").map(escape_md_block);
@@ -58,7 +58,7 @@ pub fn build(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
             ids::feed_item(source_id, ids::KIND_GEMINI_RESPONSE, &row.id, date_ms),
             GEMINI,
             date_ms,
-            "Gemini Response",
+            crate::kinds::GEMINI_RESPONSE,
             Vec::new(),
         );
         items.push(feeds::with_attachments(
@@ -173,7 +173,10 @@ mod tests {
         };
         assert_eq!(prompt.author_display, "Me");
         assert_eq!(prompt.author_kind, AuthorKind::Account);
-        assert_eq!(prompt.kind_label.as_deref(), Some("Gemini Prompt"));
+        assert_eq!(
+            prompt.kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("Gemini Prompt")
+        );
         assert_eq!(
             prompt.attachments[0].file_name.as_deref(),
             Some("Prime Directive.txt")

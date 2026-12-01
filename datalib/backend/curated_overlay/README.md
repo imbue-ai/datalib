@@ -1,8 +1,9 @@
 # A curated overlay: a person's own stores over synced data
 
 `datalib_curated/` holds what a person made and nothing can rebuild:
-their contacts (`datalib_contacts/contacts.doltlite_db`) and the problem
-rows they muted (`datalib_problem_mutes/mutes.doltlite_db`). Every sync
+their contacts (`datalib_contacts/contacts.doltlite_db`), the problem
+rows they muted (`datalib_problem_mutes/mutes.doltlite_db`) and their
+folders and links under *Home* (`datalib_home/home.doltlite_db`). Every sync
 rebuilds the rest of a root from upstream; these stores come through it
 as they were. After an upgrade, the new build opens files the previous
 one wrote, and has to bring them forward and fit them to the new data.
@@ -27,8 +28,8 @@ Both go through this crate, in this order:
 1. **`copy_in`** puts the checked-in stores into the root, and refuses a
    curated store it does not know, so a new one cannot go unchecked.
 2. **`open_as_owners`** opens each the way its one writer does at
-   launch: the contacts applet's `Store::open`, the index applet's open
-   of the mutes. That runs each store's migrations up to this build's
+   launch: the contacts applet's `Store::open`, the index applet's opens
+   of the mutes and of *Home*. That runs each store's migrations up to this build's
    shape, as an upgrade would.
 3. **`assert_every_table_has_a_row`**: a table with no row cannot show
    a missing rung, because an open rebuilds an empty table whatever
@@ -43,11 +44,19 @@ Both go through this crate, in this order:
    - `from:me` misses a row that one of the "me" contact's handles
      finds;
    - a mute names no problem the root has, or the Manage counts still
-     count it.
+     count it;
+   - a link under *Home* names something the root does not have: a node
+     or a photo the index holds, a source or step it holds rows of, an
+     applet the config runs, a label the contacts store places. A
+     place's uuid is minted from upstream ids, so this is the check that
+     a link made on one render still finds its place on a root rendered
+     afresh.
 
    It answers with the sources each contact, handle and `from:` reaches,
-   and each mute's problem, which both tests snapshot (`overlay.snap`)
-   beside a dump of each store.
+   each mute's problem and what each link names, which both tests snapshot (`overlay.snap`)
+   beside a dump of each store, and the Library tree as the app opens it
+   (`library_tree.snap`, `datalib-applet tree`): the TNG test names each
+   place's items, the bake counts them.
 5. **`changed_by_this_build`** names each store whose rows or shape this
    build changed, leaving out the line naming the build that opened it.
 

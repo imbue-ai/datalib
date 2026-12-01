@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `signal` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name `SignalConfig`
+//! (serde + anyhow), so `datalib-step` can name `SignalConfig`
 //! without linking the provider.
 
 use std::path::PathBuf;
@@ -27,8 +27,8 @@ pub const EXAMPLES: &[datalib_source_common::ConfigExample] = &[
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SignalConfig {
-    /// Shared per-source envelope (paths + cross-source tunables), resolved by
-    /// the orchestrator's `normalize()`.
+    /// Settings every download takes: the attachment size limit, when
+    /// to give up, the JSONL tape, and whether to download at all.
     #[serde(default)]
     pub common: SourceCommon,
     #[serde(default)]
@@ -43,7 +43,7 @@ impl SignalConfig {
 
 /// Params for the signal **render** step. Split from [`SignalConfig`]
 /// (the download-step params) so each step's params carry only what
-/// that wave reads.
+/// that step reads.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SignalRenderConfig {

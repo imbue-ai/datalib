@@ -3,20 +3,19 @@
 //! renders: a page is one render unit, a comment thread another.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Result;
-use datalib_etl_notion::ingest::db::{db_path_for, AttachmentRow, RawDb, TreeRow};
+use datalib_etl_notion::ingest::db::{db_path_for, RawDb, TreeRow};
 use datalib_etl_render::inputs::{changed_rows, RawRange};
 use serde_json::Value;
 
 /// Every table a page or a thread reads; the forward scan diffs each.
-const TABLES: [&str; 7] = [
+const TABLES: [&str; 6] = [
     "pages",
     "page_markdown",
     "comments",
     "comment_anchors",
-    "notion_attachments",
     "users",
     "tree",
 ];
@@ -45,16 +44,6 @@ pub struct ParsedNotion {
     /// Every page, database and block the store places in the tree, by
     /// id: what the path above a page is walked through.
     pub tree: HashMap<String, TreeRow>,
-    /// Every page last seen in Notion's trash, rendered this run or not:
-    /// what the table of contents marks.
-    pub trashed: HashSet<String>,
-    /// `notion_attachments` row ids per page, bytes fetched or not.
-    pub attachment_ids_by_page: HashMap<String, Vec<String>>,
-    /// The attachment refs whose bytes were fetched, per page: what
-    /// render loads, a batch of pages at a time.
-    pub refs_by_page: HashMap<String, Vec<String>>,
-    /// The raw store everything was read from, at `head`.
-    pub db_path: Option<PathBuf>,
     /// The commit everything was read at.
     pub head: Option<String>,
     /// The render units to render — page ids and discussion ids; `None`
@@ -80,9 +69,7 @@ pub fn parse_api_dir(path: &Path, range: RawRange<'_>) -> Result<ParsedNotion> {
             };
             let parsed = load(&db, range).await;
             db.close().await;
-            let mut parsed = parsed?;
-            parsed.db_path = Some(db_path);
-            Ok(parsed)
+            parsed
         })
     })
 }
@@ -98,16 +85,8 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
     let mut pages = db.load_pages().await?;
     let mut page_markdown = db.load_page_markdown().await?;
     let comments = db.load_comments().await?;
-    let attachments = db.load_attachments().await?;
-    let trashed: HashSet<String> = pages
-        .iter()
-        .filter(|p| in_trash(p))
-        .filter_map(id_of)
-        .map(String::from)
-        .collect();
 
-    let forward =
-        changed.map(|changed| forward_render_units(&changed, &pages, &comments, &attachments));
+    let forward = changed.map(|changed| forward_render_units(&changed, &pages, &comments));
     let render = range.narrow(forward.as_ref());
     let renders = |render_unit: &str| render.as_ref().is_none_or(|r| r.contains(render_unit));
 
@@ -128,20 +107,6 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
     pages.retain(|p| id_of(p).is_some_and(|id| renders(id) || thread_pages.contains(id)));
     page_markdown.retain(|(id, _)| renders(id));
 
-    let mut attachment_ids_by_page: HashMap<String, Vec<String>> = HashMap::new();
-    let mut refs_by_page: HashMap<String, Vec<String>> = HashMap::new();
-    for a in attachments {
-        if !renders(&a.page_id) {
-            continue;
-        }
-        attachment_ids_by_page
-            .entry(a.page_id.clone())
-            .or_default()
-            .push(a.id);
-        if a.blake3.is_some() {
-            refs_by_page.entry(a.page_id).or_default().push(a.ref_id);
-        }
-    }
     Ok(ParsedNotion {
         pages,
         markdown_by_page: page_markdown.into_iter().collect(),
@@ -150,10 +115,6 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
         user_emails,
         anchor_text,
         tree,
-        trashed,
-        attachment_ids_by_page,
-        refs_by_page,
-        db_path: None,
         head: Some(pin.commit().to_string()),
         render,
     })
@@ -162,13 +123,13 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
 /// The render units the changed rows name, through the rows still there: a
 /// row that went names nothing here, and the render unit that read it is
 /// the driver's to find. A page names its threads too, which read its
-/// title. A `tree` row names the table of contents, which has read
-/// nothing yet if the store held no page when it last rendered.
+/// title. A `tree` row names the render unit the databases and unmirrored
+/// pages are emitted under, which has read nothing yet if the store held
+/// no page when it last rendered.
 fn forward_render_units(
     changed: &HashMap<String, HashSet<String>>,
     pages: &[Value],
     comments: &[(Value, Option<String>)],
-    attachments: &[AttachmentRow],
 ) -> HashSet<String> {
     let mut out: HashSet<String> = HashSet::new();
     let of = |table: &str| changed.get(table);
@@ -194,13 +155,6 @@ fn forward_render_units(
             out.insert(discussion.to_string());
         }
     }
-    if let Some(ids) = of("notion_attachments") {
-        for a in attachments {
-            if ids.contains(&a.id) {
-                out.insert(a.page_id.clone());
-            }
-        }
-    }
     if let Some(users) = of("users") {
         for p in pages {
             let authored = ["created_by", "last_edited_by"]
@@ -213,7 +167,7 @@ fn forward_render_units(
         }
     }
     if of("tree").is_some_and(|ids| !ids.is_empty()) {
-        out.insert(super::toc::RENDER_UNIT.to_string());
+        out.insert(super::tree::RENDER_UNIT.to_string());
     }
     out
 }
@@ -240,16 +194,6 @@ pub fn parent_block_of(c: &Value) -> Option<&str> {
         .and_then(|p| p.get("block_id"))
         .and_then(Value::as_str)
 }
-
-/// Maps an image block's `ref_id` (`"{block_uuid}:image"`) to its CAS
-/// `blake3`, through the pinned view: an edge read from the working set
-/// can name a row the producer has not committed.
-pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT ref_id, blake3,
-           NULL AS content_type,
-           NULL AS upstream_name
-      FROM notion_attachments
-     WHERE ref_id IN ({placeholders}) AND blake3 IS NOT NULL";
 
 #[cfg(test)]
 mod tests {

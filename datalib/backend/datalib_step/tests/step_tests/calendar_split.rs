@@ -60,12 +60,13 @@ async fn rendered(root: &Path) -> (Vec<String>, i64) {
         .await
         .unwrap()
         .expect("a render store with a main");
-    let titles: Vec<String> =
-        test_sql!("SELECT title FROM markdowns WHERE kind <> 'storage' ORDER BY title")
-            .query_scalar()
-            .fetch_all(reader.pool())
-            .await
-            .unwrap();
+    let titles: Vec<String> = test_sql!(
+        "SELECT conversation_name FROM grid_rows WHERE is_document = 1 ORDER BY conversation_name"
+    )
+    .query_scalar()
+    .fetch_all(reader.pool())
+    .await
+    .unwrap();
     let kept: i64 = test_sql!("SELECT COUNT(*) FROM problems WHERE reason = 'no_document'")
         .query_scalar()
         .fetch_one(reader.pool())

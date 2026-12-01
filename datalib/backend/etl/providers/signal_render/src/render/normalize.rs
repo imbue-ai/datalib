@@ -150,6 +150,9 @@ fn to_item(
             byte_len: None,
             source_url: None,
             ref_id: Some(a.ref_id.clone()),
+            key: Some(datalib_etl_chat_common::FileKey::of::<
+                datalib_etl_signal::ingest::schema_raw::ChatItemAttachmentRow,
+            >(&a.ref_id)),
         })
         .collect();
 

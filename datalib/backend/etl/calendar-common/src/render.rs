@@ -17,6 +17,7 @@ use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::grid_rows::GridRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 
@@ -34,11 +35,6 @@ pub struct CalendarRenderProfile {
     pub account: Option<String>,
     pub render_version: u32,
 }
-
-/// The grid's Kind column for each shape.
-pub const KIND_EVENT: &str = "Event";
-pub const KIND_SERIES: &str = "Recurring Event";
-pub const KIND_OCCURRENCE: &str = "Changed Occurrence";
 
 /// `edges.label` is `VARCHAR(64)`.
 const EDGE_LABEL_CHARS: usize = 64;
@@ -89,18 +85,25 @@ fn render_one(
 
     let front = front(profile, event, source_id, start.as_deref());
     let sections = render_markdown(profile, event, source_id, start.as_deref());
-    let data_nodes = tree(profile, event, source_id);
+    let in_calendar = Lineage::top().below(&calendar_node(
+        source_id,
+        &event.calendar_uuid,
+        &event.calendar_label,
+        event.calendar_entity_kind,
+        &event.calendar_upstream_id,
+        profile.account.clone(),
+    ));
+    let data_nodes = vec![own_node(profile, event, source_id).under(&in_calendar)];
     let row = build_grid_row(
         profile,
         event,
         source_id,
         start,
-        &Lineage::top().below(&data_nodes[0]),
+        &in_calendar,
         &mut problems,
     );
     Ok(RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: event.modified_at.clone(),
@@ -185,11 +188,11 @@ fn title_of(event: &NormalizedEvent) -> &str {
     event.title.as_deref().unwrap_or("(untitled event)")
 }
 
-fn kind_of(event: &NormalizedEvent) -> &'static str {
+fn kind_of(event: &NormalizedEvent) -> Kind {
     match event.shape {
-        EventShape::Single => KIND_EVENT,
-        EventShape::Series { .. } => KIND_SERIES,
-        EventShape::Occurrence { .. } => KIND_OCCURRENCE,
+        EventShape::Single => crate::kinds::EVENT,
+        EventShape::Series { .. } => crate::kinds::RECURRING_EVENT,
+        EventShape::Occurrence { .. } => crate::kinds::CHANGED_OCCURRENCE,
     }
 }
 
@@ -261,7 +264,7 @@ fn front(
         .plain("markdown_uuid", &event.event_uuid)
         .plain("source_id", source_id)
         .plain("provider", profile.provider)
-        .plain("kind", kind_of(event))
+        .plain("kind", kind_of(event).label())
         .text("calendar", &event.calendar_label)
         .name("title", title_of(event))
         .text("external_id", &event.upstream_id);
@@ -490,7 +493,7 @@ fn build_grid_row(
     GridRow::builder()
         .uuid(event.event_uuid.clone())
         .provider(profile.provider)
-        .kind(kind_of(event).to_string())
+        .kind(kind_of(event))
         .source_label(profile.source_label.clone())
         .is_document(true)
         .item_count(Some(1))
@@ -520,7 +523,6 @@ fn build_grid_row(
         .channel(Some(event.calendar_label.clone()))
         .conversation_name(Some(title))
         .conversation_uuid(event.event_uuid.clone())
-        .entire_chat(format!("/chat/{}", event.event_uuid))
         .body(text.join("\n"))
         .source_url(event.source_url.clone())
         .upstream_id(Some(event.upstream_id.clone()))
@@ -535,24 +537,33 @@ fn build_grid_row(
         )
 }
 
-/// The calendar, a place, and the event in it, read on its own. A
-/// changed occurrence sits in the calendar beside its series, which it
-/// links.
-fn tree(
+/// A calendar, a place keyed by upstream's id for it. It owns itself: a
+/// source emits each of its calendars once, and an event only says it
+/// sits there.
+pub fn calendar_node(
+    source_id: &str,
+    uuid: &str,
+    label: &str,
+    entity_kind: &'static str,
+    upstream_id: &str,
+    account: Option<String>,
+) -> DataNodeRow {
+    DataNodeRow::new("", uuid, source_id, crate::kinds::CALENDAR)
+        .named(Some(label.to_string()))
+        .upstream(entity_kind, upstream_id.to_string(), account)
+        .place()
+        .owning_itself()
+}
+
+/// The event, read on its own. A changed occurrence sits in the calendar
+/// beside its series, which it links.
+fn own_node(
     profile: &CalendarRenderProfile,
     event: &NormalizedEvent,
     source_id: &str,
-) -> Vec<DataNodeRow> {
+) -> DataNodeRow {
     let md = &event.event_uuid;
-    let calendar = DataNodeRow::new(md, &event.calendar_uuid, source_id, "Calendar")
-        .named(Some(event.calendar_label.clone()))
-        .upstream(
-            event.calendar_entity_kind,
-            event.calendar_upstream_id.clone(),
-            profile.account.clone(),
-        )
-        .place();
-    let own = DataNodeRow::new(md, md, source_id, kind_of(event))
+    DataNodeRow::new(md, md, source_id, kind_of(event))
         .named(Some(title_of(event).to_string()))
         .upstream(
             event.upstream_entity_kind,
@@ -560,8 +571,6 @@ fn tree(
             profile.account.clone(),
         )
         .read_together()
-        .under(&Lineage::top().below(&calendar));
-    vec![calendar, own]
 }
 
 /// A series points at each of its changed occurrences, and an occurrence
@@ -804,10 +813,8 @@ mod tests {
         let cal = "33333333-3333-8333-8333-333333333333";
         assert_eq!(
             data_nodes,
-            vec![
-                (cal, None, true, false, Some("bridge")),
-                (SERIES, Some(cal), false, true, Some("bridge#staff")),
-            ]
+            vec![(SERIES, Some(cal), false, true, Some("bridge#staff"))],
+            "the event carries its own node alone; its calendar is emitted once"
         );
         let row = &doc.rows[0];
         assert_eq!(row.parent_uuid.as_deref(), Some(cal));
@@ -1005,7 +1012,7 @@ mod tests {
         )
         .expect("valid row");
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(row.kind, KIND_SERIES);
+        assert_eq!(row.kind, crate::kinds::RECURRING_EVENT);
         assert_eq!(row.created_at.as_deref(), Some("2026-01-05T09:00:00-08:00"));
         assert_eq!(
             row.modified_at, None,

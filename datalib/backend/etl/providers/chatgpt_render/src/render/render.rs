@@ -28,7 +28,9 @@ use super::parse::{
     shred, OAAttachmentRef, OAContentPartRow, OAMessageRow, ParsedChatGPTApi, ShreddedConversation,
     ATTACHMENTS_PROJECTION_SQL,
 };
+use datalib_etl_chat_common::kinds as chat_kinds;
 use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -61,18 +63,22 @@ use serde_json::Value;
 /// v16: an HTML tag in a message shows as typed.
 /// v17: a message is markdown as written again, HTML included.
 /// v18: a conversation sits in the project or custom GPT it was held in.
-pub const RENDER_VERSION: u32 = 18;
+/// v19: the project or custom GPT is emitted once, not copied into every
+///     conversation.
+pub const RENDER_VERSION: u32 = 19;
+
+pub const SOURCE_LABEL: &str = "ChatGPT";
 
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Chatgpt,
-        source_label: "ChatGPT".to_string(),
-        chat_kind: "Chat".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
+        chat_kind: datalib_etl_chat_common::kinds::CHAT,
         // Per-message kind is always set via `kind_label`; this is only a
         // nominal fallback.
-        message_kind: "LLM Response".to_string(),
-        reaction_kind: "ChatGPT Reaction".to_string(),
+        message_kind: datalib_etl_chat_common::kinds::LLM_RESPONSE,
+        reaction_kind: crate::kinds::CHATGPT_REACTION,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -85,6 +91,7 @@ fn profile() -> RenderProfile {
 pub fn render_all(
     parsed: &ParsedChatGPTApi,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
     blob_bytes: u64,
@@ -116,6 +123,7 @@ pub fn render_all(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        blob_step,
         chats.iter().map(|c| c.render_units.len()).sum(),
         progress,
         on_doc_complete,
@@ -179,8 +187,8 @@ fn build_chat(
 
         let kind_label = kind_for_role_and_type(m.role.as_deref(), m.content_type.as_deref());
         let author_display = match kind_label {
-            "User Input" => "User".to_string(),
-            "LLM Response" | "LLM Thinking" => m
+            chat_kinds::USER_INPUT => "User".to_string(),
+            chat_kinds::LLM_RESPONSE | chat_kinds::LLM_THINKING => m
                 .model_slug
                 .clone()
                 .filter(|s| !s.is_empty())
@@ -188,12 +196,14 @@ fn build_chat(
             _ => capitalize(m.role.as_deref().unwrap_or("unknown")),
         };
         let author_kind = match (kind_label, &m.role) {
-            ("User Input", _) => AuthorKind::Account,
+            (chat_kinds::USER_INPUT, _) => AuthorKind::Account,
             (_, None) => AuthorKind::Unknown,
             _ => AuthorKind::Named,
         };
         let author_handle = match kind_label {
-            "LLM Response" | "LLM Thinking" => m.model_slug.as_deref().and_then(Handle::ai_model),
+            chat_kinds::LLM_RESPONSE | chat_kinds::LLM_THINKING => {
+                m.model_slug.as_deref().and_then(Handle::ai_model)
+            }
             _ => None,
         };
 
@@ -234,7 +244,7 @@ fn build_chat(
             labels: Vec::new(),
             system_note: None,
             source_url: None,
-            kind_label: Some(kind_label.to_string()),
+            kind_label: Some(kind_label),
             source_ref: Some(UpstreamRef::new(
                 msg_id.entity_kind,
                 msg_id.natural_key.clone(),
@@ -269,7 +279,7 @@ fn build_chat(
         containers: conv
             .gizmo_id
             .iter()
-            .map(|g| gizmo_node(source_id, g, conv.account_id.clone()))
+            .map(|g| gizmo_node(source_id, g))
             .collect(),
         filed_under: Vec::new(),
         chat_uuid: chat_uuid.clone(),
@@ -296,17 +306,34 @@ fn build_chat(
 
 /// The project or custom GPT a conversation was held in, a place. The
 /// store keeps only its id, so it has no name. A project's id starts
-/// `g-p-`, as its chatgpt.com address shows (`/g/g-p-…/project`).
-fn gizmo_node(source_id: &str, gizmo_id: &str, account: Option<String>) -> DataNodeRow {
+/// `g-p-`, as its chatgpt.com address shows (`/g/g-p-…/project`). It owns
+/// itself: each is emitted once ([`containers`]), and a conversation only
+/// says it sits there.
+fn gizmo_node(source_id: &str, gizmo_id: &str) -> DataNodeRow {
     let id = ids::gizmo(source_id, gizmo_id);
     let kind = if gizmo_id.starts_with("g-p-") {
-        "ChatGPT Project"
+        crate::kinds::CHATGPT_PROJECT
     } else {
-        "Custom GPT"
+        crate::kinds::CUSTOM_GPT
     };
     DataNodeRow::new("", id.uuid, source_id, kind)
-        .upstream(id.entity_kind, id.natural_key, account)
+        .upstream(id.entity_kind, id.natural_key, None)
         .place()
+        .owning_itself()
+}
+
+/// The render unit every project and custom GPT is emitted under. Which
+/// there are is read off the conversations' payloads.
+pub const CONTAINERS_RENDER_UNIT: &str = "projects and custom GPTs";
+pub const CONTAINERS_READ: &[&str] = &["conversations"];
+
+/// Each project or custom GPT a stored conversation was held in, once.
+pub fn containers(parsed: &ParsedChatGPTApi, source_id: &str) -> Vec<DataNodeRow> {
+    parsed
+        .gizmos
+        .iter()
+        .map(|g| gizmo_node(source_id, g))
+        .collect()
 }
 
 /// Every message in reading order with the branches it sits in: the
@@ -458,6 +485,9 @@ fn att_to_norm(a: &OAAttachmentRef) -> NormalizedAttachment {
         byte_len: None,
         source_url: None,
         ref_id: Some(a.file_id.clone()),
+        key: Some(datalib_etl_chat_common::FileKey::of::<
+            datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow,
+        >(&a.file_id)),
     }
 }
 
@@ -480,14 +510,14 @@ fn is_tool_role(role: Option<&str>) -> bool {
     )
 }
 
-fn kind_for_role_and_type(role: Option<&str>, content_type: Option<&str>) -> &'static str {
+fn kind_for_role_and_type(role: Option<&str>, content_type: Option<&str>) -> Kind {
     match role.unwrap_or("").to_ascii_lowercase().as_str() {
-        "user" => "User Input",
+        "user" => chat_kinds::USER_INPUT,
         "assistant" => match content_type {
-            Some("thoughts") | Some("reasoning_recap") => "LLM Thinking",
-            _ => "LLM Response",
+            Some("thoughts") | Some("reasoning_recap") => chat_kinds::LLM_THINKING,
+            _ => chat_kinds::LLM_RESPONSE,
         },
-        _ => "Tool Call",
+        _ => chat_kinds::TOOL_CALL,
     }
 }
 
@@ -618,7 +648,8 @@ mod tree_tests {
     }
 
     /// A conversation held in a project or a custom GPT sits in it, a
-    /// place keyed on its gizmo id; one held in neither is its own place.
+    /// place keyed on its gizmo id, emitted once; one held in neither is
+    /// its own place.
     #[test]
     fn a_conversation_sits_in_its_project_or_gpt() {
         let parsed = ParsedChatGPTApi {
@@ -633,6 +664,7 @@ mod tree_tests {
         render_all(
             &parsed,
             "gpt",
+            "gpt/ingest",
             &Progress::noop(),
             &mut |d| {
                 docs.push(d);
@@ -669,31 +701,23 @@ mod tree_tests {
             )
         };
         let project = ids::gizmo("gpt", "g-p-0001").uuid;
-        assert_eq!(
-            tree("c1"),
-            [
-                (
-                    "ChatGPT Project".to_string(),
-                    None,
-                    true,
-                    false,
-                    Some("g-p-0001".to_string())
-                ),
-                chat(Some(project), "c1"),
-            ]
-        );
         let gpt = ids::gizmo("gpt", "g-0002").uuid;
+        assert_eq!(tree("c1"), [chat(Some(project.clone()), "c1")]);
+        assert_eq!(tree("c2"), [chat(Some(gpt.clone()), "c2")]);
+        // Each is emitted once instead, as the store lists them.
+        let parsed = ParsedChatGPTApi {
+            gizmos: vec!["g-0002".into(), "g-p-0001".into()],
+            ..parsed
+        };
+        let emitted: Vec<_> = containers(&parsed, "gpt")
+            .into_iter()
+            .map(|n| (n.uuid.clone(), n.kind.clone(), n.is_place, n.owns_itself()))
+            .collect();
         assert_eq!(
-            tree("c2"),
+            emitted,
             [
-                (
-                    "Custom GPT".to_string(),
-                    None,
-                    true,
-                    false,
-                    Some("g-0002".to_string())
-                ),
-                chat(Some(gpt), "c2"),
+                (gpt, "Custom GPT".to_string(), true, true),
+                (project, "ChatGPT Project".to_string(), true, true),
             ]
         );
         assert_eq!(tree("c3"), [chat(None, "c3")]);

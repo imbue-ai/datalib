@@ -31,32 +31,43 @@ impl RawDb {
     // ── state tokens ────────────────────────────────────────────────
 
     pub async fn load_state(&self, account_id: &str, type_name: &str) -> Result<Option<String>> {
-        self.load_scope(&state_scope(account_id, type_name)).await
+        self.load_token(&state_scope(account_id, type_name)).await
     }
 
     pub async fn save_state(&self, account_id: &str, type_name: &str, token: &str) -> Result<()> {
-        self.save_scope(&state_scope(account_id, type_name), token)
+        self.save_token(&state_scope(account_id, type_name), token)
             .await
     }
 
-    /// Read a cursor under a caller-supplied scope key.
-    pub async fn load_scope(&self, scope: &str) -> Result<Option<String>> {
-        let row = sql!(
-            "email.read_scope_token",
-            "SELECT last_seen_at_utc FROM sync_scope_state WHERE scope = ?"
+    /// Upstream's token under a caller-supplied scope key.
+    pub async fn load_token(&self, scope: &str) -> Result<Option<String>> {
+        dr::scope_token(self.pool(), scope).await
+    }
+
+    pub async fn save_token(&self, scope: &str, token: &str) -> Result<()> {
+        dr::upsert_scope_token(self.pool(), scope, token).await
+    }
+
+    /// A time kept under `scope`, in UTC.
+    pub async fn load_stamp(&self, scope: &str) -> Result<Option<String>> {
+        sql!(
+            "email.read_scope_stamp",
+            "SELECT last_seen_at_utc FROM sync_scope_state \
+             WHERE scope = ? AND last_seen_at_utc IS NOT NULL"
         )
-        .query()
+        .query_scalar()
         .bind(scope)
         .fetch_optional(self.pool())
         .await
-        .context("select state token")?;
-        row.map(|r| r.try_get::<String, _>("last_seen_at_utc"))
-            .transpose()
-            .context("sync_scope_state last_seen_at_utc")
+        .with_context(|| format!("read the time kept under {scope}"))
     }
 
-    pub async fn save_scope(&self, scope: &str, token: &str) -> Result<()> {
-        dr::upsert_scope_state(self.pool(), scope, token).await
+    pub async fn save_stamp(
+        &self,
+        scope: &str,
+        at: &datalib_time::IsoOffsetTimestamp,
+    ) -> Result<()> {
+        dr::upsert_scope_stamp(self.pool(), scope, at).await
     }
 
     // ── loads (consumed by render) ───────────────────────────────
@@ -340,7 +351,7 @@ pub async fn delete_emails_in_tx(tx: &mut Transaction<'_, Sqlite>, ids: &[String
         .bind(id)
         .execute(&mut **tx)
         .await
-        .with_context(|| format!("forget the problems of email {id}"))?;
+        .with_context(|| format!("delete the problems of email {id}"))?;
         for sql in [
             sql!(
                 "email.delete_emails_in_tx.delete_email_mailboxes",
@@ -890,6 +901,111 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stamps, ["email/takeout_seed"]);
+        db.close().await;
+    }
+
+    /// The tenth rung, on a store an older build wrote: a label keyed by
+    /// the sha256 of its name moves to its blake3 id, with its bookkeeping,
+    /// its join rows and each email's `mailboxIds`; a JMAP mailbox, and a
+    /// name-keyed row whose id is not the sha256 of its name, stay.
+    #[tokio::test]
+    async fn the_tenth_rung_rekeys_name_keyed_labels_by_blake3() {
+        use datalib_sql::{test_sql_id, Sql};
+        // `printf 'mbox:A1:Inbox' | shasum -a 256`, its first 12 bytes.
+        let old = "mbox-631cf3be873a03c0fa2cd173";
+        let new = crate::ingest::labels::mailbox_id("A1", "Inbox");
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("j.doltlite_db");
+        {
+            let ddl: Vec<String> = full_ddl();
+            let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+            let pool = dr::open(&path, &ddl).await.unwrap();
+            let rows = format!(
+                r#"INSERT INTO mailboxes (id, payload, account_id, name, role) VALUES
+                   ('{old}', jsonb('{{"id":"{old}","name":"Inbox","role":"inbox"}}'), 'A1', 'Inbox', 'inbox'),
+                   ('mbox-0000', jsonb('{{"id":"mbox-0000","name":"Odd"}}'), 'A1', 'Odd', NULL),
+                   ('M1', jsonb('{{"id":"M1","name":"Work"}}'), 'A1', 'Work', NULL)"#
+            );
+            let bookkeeping = format!(
+                "INSERT INTO mailboxes_bookkeeping (id, attempt_count) VALUES ('{old}', 0), ('M1', 0)"
+            );
+            let emails = format!(
+                r#"INSERT INTO emails (id, payload, account_id, thread_id, blob_id) VALUES
+                   ('E1', jsonb('{{"id":"E1","mailboxIds":{{"{old}":true,"M1":true}}}}'), 'A1', 'T1', 'B1'),
+                   ('E2', jsonb('{{"id":"E2","mailboxIds":{{"M1":true}}}}'), 'A1', 'T2', 'B2')"#
+            );
+            let joins = format!(
+                "INSERT INTO email_mailboxes (id, email_id, mailbox_id) VALUES
+                 ('E1#{old}', 'E1', '{old}'), ('E1#M1', 'E1', 'M1'), ('E2#M1', 'E2', 'M1')"
+            );
+            for text in [rows, bookkeeping, emails, joins] {
+                Sql::dynamic(test_sql_id!(), text)
+                    .query()
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            test_sql!("UPDATE _datalib_meta SET value = '9' WHERE key = 'schema_version'")
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+            dr::commit_run(&pool, "the ninth rung's rows")
+                .await
+                .unwrap();
+            pool.close().await;
+        }
+
+        let db = RawDb::open(&path).await.expect("the tenth rung carries it");
+        let strings = |sql: Sql| {
+            let pool = db.pool().clone();
+            async move { sql.query_scalar::<String>().fetch_all(&pool).await.unwrap() }
+        };
+        let mut want = vec!["M1".to_string(), "mbox-0000".to_string(), new.clone()];
+        want.sort();
+        assert_eq!(
+            strings(test_sql!("SELECT id FROM mailboxes ORDER BY id")).await,
+            want
+        );
+        assert_eq!(
+            strings(test_sql!(
+                "SELECT payload ->> '$.id' FROM mailboxes WHERE name = 'Inbox'"
+            ))
+            .await,
+            std::slice::from_ref(&new)
+        );
+        let mut want = vec!["M1".to_string(), new.clone()];
+        want.sort();
+        assert_eq!(
+            strings(test_sql!(
+                "SELECT id FROM mailboxes_bookkeeping ORDER BY id"
+            ))
+            .await,
+            want
+        );
+        let mut want = vec![
+            "E1#M1".to_string(),
+            format!("E1#{new}"),
+            "E2#M1".to_string(),
+        ];
+        want.sort();
+        assert_eq!(
+            strings(test_sql!(
+                "SELECT id FROM email_mailboxes WHERE id = email_id || '#' || mailbox_id ORDER BY id"
+            ))
+            .await,
+            want
+        );
+        assert_eq!(
+            strings(test_sql!(
+                "SELECT json(payload -> '$.mailboxIds') FROM emails ORDER BY id"
+            ))
+            .await,
+            [
+                format!(r#"{{"M1":true,"{new}":true}}"#),
+                r#"{"M1":true}"#.to_string()
+            ]
+        );
         db.close().await;
     }
 

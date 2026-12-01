@@ -110,6 +110,7 @@ fn a_conversation_branched_into_a_new_chat_mints_its_own_row_ids() {
     render_all(
         &parsed,
         "chatgpt_api",
+        "chatgpt_api/ingest",
         &datalib_etl::progress::Progress::noop(),
         &mut |doc| {
             docs.push(doc);
