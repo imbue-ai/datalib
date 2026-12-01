@@ -21,7 +21,7 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::{render_batched_at, TextFormat};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{
     escape_md_block, escape_md_inline, escape_text, md_code_block, md_code_span, md_link_dest,
 };
@@ -142,7 +142,7 @@ pub fn render_all(
     blob_step: &str,
     options: RenderOptions,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     blob_bytes: u64,
 ) -> Result<RenderUnits> {
     let elapsed_ms = parsed.scan.scan_elapsed.map(|d| d.as_millis() as u64);

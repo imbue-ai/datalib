@@ -57,7 +57,7 @@ async fn body(store: &Path, id: &str) -> String {
 fn document(store: &Path, id: &str) -> String {
     let parsed = parse_api_dir(store, RawRange::cold()).unwrap();
     let mut docs = Vec::new();
-    let mut on_doc = |md: datalib_etl_render::grid_index::RenderedMarkdown| {
+    let mut on_doc = |md: datalib_etl_render::grid_index::RenderedDocument| {
         docs.push((md.render_unit_key.clone(), join(&md.sections)));
         Ok(())
     };

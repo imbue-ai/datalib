@@ -333,7 +333,7 @@ Four producers, each needing less of a provider than the one before:
   contact for the same handle replaces the baseline and keeps every
   name it saw (`document_contacts`).
 
-Every `RenderedMarkdown` carries its `contacts`. The render store holds
+Every `RenderedDocument` carries its `contacts`. The render store holds
 them in two tables: `source_contacts` (`document_uuid`, `contact_key`,
 `source_id`, `name`, and the whole record as `contact_json`) and `source_contact_handles` (`document_uuid`,
 `contact_key`, `handle`).
@@ -820,9 +820,11 @@ contacts store (`ContactsReader::filing`, a detached read):
   (`label_node_uuid`), and taking a label off and putting it back under
   another spelling makes another one. That is where labels are now, not
   where they are going: a label should have an id that is not its name
-  and apply to anything, not only contacts
-  ([`labels_drawn_as_folders.md`](plans/labels_drawn_as_folders.md)). `real` is left out of all of these: it says whether a
-  sender is spam, and *Unfiled*'s *Hide this sender* sets it.
+  and apply to anything, not only contacts, kept by an Annotations
+  applet with `real` among them
+  ([`annotations.md`](plans/annotations.md)). `real` is left out of
+  all of these: it says whether a sender is spam, and *Unfiled*'s *Hide
+  this sender* sets it.
 - **A contact's name and place.** A contact is named
   `datalib:contact/<uuid>` (`datalib_uri::Name::Contact`), and lives in
   the contacts app: its canonical location is *Applets* › *Contacts*,

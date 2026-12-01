@@ -89,7 +89,7 @@ pub async fn start_probe(
     // In the environment, as the runner hands a step its params, so the
     // probe reads them where the step does. They hold no credential:
     // latchkey keeps those, and a backup's key is named by a variable.
-    cmd.env(datalib_env::DATALIB_DAG_PARAMS, &params)
+    cmd.env(datalib_step_protocol::env::DATALIB_DAG_PARAMS, &params)
         .current_dir(s.root.as_path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

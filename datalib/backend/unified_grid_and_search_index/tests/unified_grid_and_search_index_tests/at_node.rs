@@ -3,7 +3,7 @@
 //! document and holds another. And each kind of node is read off the index
 //! made for it.
 
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_schema::data_nodes::PLACE_INDEX;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
@@ -48,7 +48,7 @@ fn containers() -> Vec<DataNodeRow> {
 /// filed under the label; a page holding a page holding a page; and a
 /// photo, in no place and no container itself, filed under a keyword it
 /// holds.
-fn documents() -> Vec<RenderedMarkdown> {
+fn documents() -> Vec<RenderedDocument> {
     let mut t1 = thread_in(WS, BRIDGE, T1, 1);
     let mut m1 = row(M1, T1, T1, &stamp(20));
     m1.place_uuid = Some(BRIDGE.to_string());
@@ -80,7 +80,7 @@ fn documents() -> Vec<RenderedMarkdown> {
 }
 
 /// A page is a document, read together and a place.
-fn page_under(uuid: &str, parent: Option<&str>, minute: u32) -> RenderedMarkdown {
+fn page_under(uuid: &str, parent: Option<&str>, minute: u32) -> RenderedDocument {
     let mut doc = thread_in(WS, BRIDGE, uuid, minute);
     let mut page = DataNodeRow::new(uuid, uuid, SOURCE, datalib_schema::kinds::Kind::new("Page"))
         .place()

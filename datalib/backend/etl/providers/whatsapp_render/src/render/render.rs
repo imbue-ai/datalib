@@ -13,7 +13,7 @@ use datalib_etl_chat_common::{
     render::{ChatRenderer, RenderProfile, RenderUnit, RenderUnits},
     render_batched_at, BlobsAt, NormalizedChat,
 };
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql_id, Sql};
@@ -73,7 +73,7 @@ pub fn render_all(
     progress: &Progress,
     range: RawRange<'_>,
     blob_bytes: u64,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<(Option<String>, RenderUnits)> {
     // Incremental gate: with a cursor, ask doltlite which chats changed
     // between that hash and the pinned commit, join the render units the
@@ -855,7 +855,7 @@ mod tests {
             let mut emitted: Vec<String> = Vec::new();
             let progress = datalib_etl::progress::Progress::noop();
             let mut on_complete =
-                |md: datalib_etl_render::grid_index::RenderedMarkdown| -> Result<()> {
+                |md: datalib_etl_render::grid_index::RenderedDocument| -> Result<()> {
                     emitted.push(md.document_uuid);
                     Ok(())
                 };

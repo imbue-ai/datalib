@@ -11,7 +11,7 @@ use datalib_etl_airvisual::ingest::schema_raw::{
 use datalib_etl_airvisual::ingest::{db_path_for, RawDb};
 use datalib_etl_airvisual_render::render::parse::parse;
 use datalib_etl_airvisual_render::render::render::{document_uuid, render_all};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use sqlx::sqlite::SqlitePool;
@@ -89,14 +89,14 @@ async fn seed(pool: &SqlitePool, rows: &[Seed], devices: &[(&str, &str)]) {
 /// Parse at `pin` (HEAD when `None`) and render, the way the processor
 /// does once the driver has decided the page is stale. Returns the
 /// emitted documents and the commit the pass read at.
-fn render_once(raw_path: &Path, pin: Option<&str>) -> (Vec<RenderedMarkdown>, Option<String>) {
+fn render_once(raw_path: &Path, pin: Option<&str>) -> (Vec<RenderedDocument>, Option<String>) {
     let mut emitted = Vec::new();
     let range = RawRange {
         pin,
         ..RawRange::cold()
     };
     let parsed = parse(raw_path, range).unwrap();
-    let mut on_doc = |md: RenderedMarkdown| {
+    let mut on_doc = |md: RenderedDocument| {
         emitted.push(md);
         Ok(())
     };

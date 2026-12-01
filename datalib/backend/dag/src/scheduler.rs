@@ -43,11 +43,11 @@ pub(crate) fn invocation_env(
 ) -> BTreeMap<String, String> {
     let mut env = base.clone();
     env.insert(
-        crate::subprocess::ENV_INVOCATION_ID.into(),
+        datalib_step_protocol::env::DATALIB_DAG_INVOCATION_ID.into(),
         invocation.into(),
     );
-    env.insert(crate::subprocess::ENV_RUN_ID.into(), invocation.into());
-    env.insert(crate::subprocess::ENV_NOW.into(), now.into());
+    env.insert(datalib_step_protocol::env::DATALIB_DAG_RUN_ID.into(), invocation.into());
+    env.insert(datalib_step_protocol::env::DATALIB_DAG_NOW.into(), now.into());
     env
 }
 

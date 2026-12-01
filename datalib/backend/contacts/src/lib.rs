@@ -452,7 +452,7 @@ pub const REAL: &str = "real";
 /// (`docs/dev/entity_ids.md`): the contacts applet places it under its own
 /// node, named `datalib:node/<uuid>` like any other. The contacts store
 /// keeps a label as its text and nothing else, so for now its node is
-/// that text's; `docs/dev/plans/labels_drawn_as_folders.md` is where labels are
+/// that text's; `docs/dev/plans/annotations.md` is where labels are
 /// going, with an id that is not their name.
 pub fn label_node_uuid(label: &str) -> String {
     datalib_id::Identity::mint(

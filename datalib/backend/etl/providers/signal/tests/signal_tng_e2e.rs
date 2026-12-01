@@ -13,7 +13,7 @@ use anyhow::Result;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::section::join;
 use datalib_etl_signal::ingest::{self, FetchOptions};
 use datalib_etl_signal_render::render::{parse_raw_dir, render_all};
@@ -173,9 +173,9 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     );
 
     let progress = Progress::noop();
-    let mut rendered_docs: Vec<RenderedMarkdown> = Vec::new();
+    let mut rendered_docs: Vec<RenderedDocument> = Vec::new();
     {
-        let mut on_doc_complete = |doc: RenderedMarkdown| -> Result<()> {
+        let mut on_doc_complete = |doc: RenderedDocument| -> Result<()> {
             rendered_docs.push(doc);
             Ok(())
         };
@@ -304,13 +304,13 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
         "second parse should report one skipped chat"
     );
 
-    let mut rendered_docs_second_pass: Vec<RenderedMarkdown> = Vec::new();
+    let mut rendered_docs_second_pass: Vec<RenderedDocument> = Vec::new();
     let render_summary_2 = render_all(
         &parsed2,
         "signal-tng",
         &datalib_etl::blob_cas::step_of_tree(&raw_db_path),
         &progress,
-        &mut |doc: RenderedMarkdown| -> Result<()> {
+        &mut |doc: RenderedDocument| -> Result<()> {
             rendered_docs_second_pass.push(doc);
             Ok(())
         },
@@ -1446,7 +1446,7 @@ async fn read_marks(store: &Path) -> Result<Vec<(String, i64)>> {
 async fn render_signal(
     store: &Path,
     cursor: Option<String>,
-) -> Result<(Vec<RenderedMarkdown>, Option<String>)> {
+) -> Result<(Vec<RenderedDocument>, Option<String>)> {
     let store = store.to_path_buf();
     tokio::task::spawn_blocking(move || {
         // From a cursor, the driver is taken to have found nothing stale
@@ -1465,7 +1465,7 @@ async fn render_signal(
             "signal-tng",
             &datalib_etl::blob_cas::step_of_tree(&store),
             &Progress::noop(),
-            &mut |d: RenderedMarkdown| {
+            &mut |d: RenderedDocument| {
                 docs.push(d);
                 Ok(())
             },
@@ -1477,7 +1477,7 @@ async fn render_signal(
 }
 
 /// The messages a document draws unread, by their wrappers.
-fn unread_in(doc: &RenderedMarkdown) -> Vec<String> {
+fn unread_in(doc: &RenderedDocument) -> Vec<String> {
     let md = join(&doc.sections);
     md.split(r#"<div id="m-"#)
         .skip(1)
@@ -1486,7 +1486,7 @@ fn unread_in(doc: &RenderedMarkdown) -> Vec<String> {
         .collect()
 }
 
-fn chat_of(doc: &RenderedMarkdown) -> &str {
+fn chat_of(doc: &RenderedDocument) -> &str {
     doc.rows
         .iter()
         .find_map(|r| r.conversation_name.as_deref())

@@ -18,7 +18,7 @@ use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use datalib_etl::doltlite_raw::{self, DiffScanSpec};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::{build_grid_index, open_index, RenderedMarkdown};
+use datalib_etl_render::grid_index::{build_grid_index, open_index, RenderedDocument};
 use datalib_etl_render::indexed_markdown::{blocking, IndexedMarkdownStore};
 use datalib_etl_render::processor::{Input, ReadScope, RenderCtx, RenderProcessor, Unparsed};
 use datalib_schema::edges::EdgeRow;
@@ -371,7 +371,7 @@ async fn load_model(pool: &SqlitePool) -> Result<Model> {
     Ok(model)
 }
 
-fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
+fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
     let rows = doc
         .rows
         .iter()
@@ -404,7 +404,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
             label: Some("mentions".into()),
         })
         .collect();
-    RenderedMarkdown {
+    RenderedDocument {
         text_hash_blake3: None,
         document_uuid: id.to_string(),
         source_id: SOURCE.into(),
@@ -623,7 +623,7 @@ fn mutation(rng: &mut Rng, model: &Model, counter: &mut usize) -> Mutation {
 
 // ── reading the stores back ─────────────────────────────────────────
 
-fn docs_of(rendered: &[RenderedMarkdown]) -> BTreeMap<String, Doc> {
+fn docs_of(rendered: &[RenderedDocument]) -> BTreeMap<String, Doc> {
     rendered
         .iter()
         .map(|md| {
