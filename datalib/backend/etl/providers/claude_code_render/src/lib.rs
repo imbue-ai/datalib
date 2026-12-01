@@ -3,5 +3,6 @@
 //! [`datalib_etl_claude_code`].
 
 pub mod ids;
+pub mod kinds;
 pub mod processor;
 pub mod render;

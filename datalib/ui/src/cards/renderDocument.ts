@@ -14,6 +14,7 @@ import MarkdownIt from "markdown-it";
 import hljs from "highlight.js";
 import type { BodyFold, BodyNode, BodyPiece } from "@/api";
 import { chipLinks } from "./chipLinks";
+import { escapeHtml } from "./help";
 import { sanitizeRenderedHtml, type Sanitized, type SanitizeOptions } from "./sanitize";
 
 function highlight(code: string, lang: string): string {
@@ -24,7 +25,7 @@ function highlight(code: string, lang: string): string {
       /* fall through to escape */
     }
   }
-  return code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return escapeHtml(code);
 }
 
 const md = new MarkdownIt({
@@ -35,7 +36,7 @@ const md = new MarkdownIt({
 });
 md.use(chipLinks);
 
-export type RenderOptions = Pick<SanitizeOptions, "accept" | "context">;
+export type RenderOptions = Pick<SanitizeOptions, "accept" | "context" | "held">;
 
 type Signed = SanitizeOptions & { chipMark: string };
 
@@ -58,17 +59,14 @@ export function isFold(node: BodyNode): node is BodyFold {
   return "fold" in node;
 }
 
-const attr = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
 /// The opening tag of a message's box (`section::box_open`).
 function boxOpen(uuid: string, cls: string): string {
-  return `<div id="m-${attr(uuid)}" data-section-uuid="${attr(uuid)}" class="${attr(cls)}">`;
+  return `<div id="m-${escapeHtml(uuid)}" data-section-uuid="${escapeHtml(uuid)}" class="${escapeHtml(cls)}">`;
 }
 
 /// The opening tag of a fold (`section::draw_fold_open`).
 function foldOpen(fold: BodyFold): string {
-  return `<details class="${attr(fold.fold)}">`;
+  return `<details class="${escapeHtml(fold.fold)}">`;
 }
 
 /// The body as HTML for the page: rendered, then sanitized, because the
@@ -93,7 +91,11 @@ function renderWhole(body: string, options: Signed, messageHeader = false): Sani
 
 function renderNodes(nodes: readonly BodyNode[], options: Signed): Sanitized {
   const drawn = nodes.map((n) => (isFold(n) ? renderFold(n, options) : renderPiece(n, options)));
-  return { html: drawn.map((d) => d.html).join(""), remote: drawn.flatMap((d) => d.remote) };
+  return {
+    html: drawn.map((d) => d.html).join(""),
+    remote: drawn.flatMap((d) => d.remote),
+    keys: drawn.flatMap((d) => d.keys),
+  };
 }
 
 /// A fold, drawn here around its pieces, so no piece opens or closes it;
@@ -104,6 +106,7 @@ function renderFold(fold: BodyFold, options: Signed): Sanitized {
   return {
     html: `${foldOpen(fold)}<summary>${summary.html}</summary>${inside.html}</details>`,
     remote: [...summary.remote, ...inside.remote],
+    keys: [...summary.keys, ...inside.keys],
   };
 }
 
@@ -118,5 +121,6 @@ function renderPiece(piece: BodyPiece, options: Signed): Sanitized {
   return {
     html: `${boxOpen(piece.uuid, piece.class)}${inside.html}</div>`,
     remote: inside.remote,
+    keys: inside.keys,
   };
 }

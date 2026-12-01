@@ -583,6 +583,19 @@ impl RawDb {
         Ok(out)
     }
 
+    /// Every address book the store lists, by id, with the label a card in
+    /// it reads off it: empty ones too.
+    pub async fn load_addressbooks(&self) -> Result<Vec<(String, String)>> {
+        sql!(
+            "contacts.list_addressbooks_with_label",
+            "SELECT id, COALESCE(display_name, href) FROM addressbooks ORDER BY id"
+        )
+        .query_as()
+        .fetch_all(&self.pool)
+        .await
+        .context("select addressbooks for render")
+    }
+
     /// Every `uid` the addressbook holds: how the `.vcf` path tells a
     /// new contact from an update, since a file carries no etag.
     pub async fn contact_uids(&self, addressbook_id: &str) -> Result<HashSet<String>> {

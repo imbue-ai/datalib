@@ -10,6 +10,9 @@
 //! to run. `datalib-step pull-runtime` resolves the runtime through the
 //! same path a sync takes, so what it reports is what a sync would run.
 
+// The runtime manifest pins each asset by its sha256 (AGENTS.md §"Hashes").
+#![allow(clippy::disallowed_types)]
+
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};

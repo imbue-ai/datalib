@@ -24,8 +24,6 @@ use datalib_etl_linkedin::ingest::{db_path_for, RawDb};
 pub const TABLE: &str = "skills";
 const SOURCE_LABEL: &str = "LinkedIn";
 const TITLE: &str = "LinkedIn skills";
-const KIND_SKILLS: &str = "LinkedIn Skills";
-const KIND_SKILL: &str = "LinkedIn Skill";
 
 /// The skills document and the rows it read.
 pub struct SkillsDoc {
@@ -126,14 +124,19 @@ pub fn build(
     skills.sort_by_key(|(_, name)| name.to_lowercase());
 
     // The one document is read together, and each skill sits in it.
-    let node = DataNodeRow::new(&doc_id.uuid, &doc_id.uuid, source_id, KIND_SKILLS)
-        .named(Some(TITLE.to_string()))
-        .upstream(
-            doc_id.entity_kind,
-            doc_id.natural_key.clone(),
-            account.map(str::to_string),
-        )
-        .read_together();
+    let node = DataNodeRow::new(
+        &doc_id.uuid,
+        &doc_id.uuid,
+        source_id,
+        crate::kinds::LINKEDIN_SKILLS,
+    )
+    .named(Some(TITLE.to_string()))
+    .upstream(
+        doc_id.entity_kind,
+        doc_id.natural_key.clone(),
+        account.map(str::to_string),
+    )
+    .read_together();
     let in_doc = Lineage::top().below(&node);
     let mut sections = vec![Section::unkeyed(head(&doc_id))];
     let mut rows_out: Vec<GridRow> = Vec::new();
@@ -150,14 +153,13 @@ pub fn build(
         let row = GridRow::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Linkedin)
-            .kind(KIND_SKILL)
+            .kind(crate::kinds::LINKEDIN_SKILL)
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
             .account(account.map(str::to_string))
             .conversation_name(Some(TITLE.to_string()))
             .conversation_uuid(doc_id.uuid.clone())
             .message_index(Some(index as i64))
-            .entire_chat(format!("/chat/{}", doc_id.uuid))
             .body(name.clone())
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
@@ -169,14 +171,13 @@ pub fn build(
     let doc_row = GridRow::builder()
         .uuid(doc_id.uuid.clone())
         .provider(Provider::Linkedin)
-        .kind(KIND_SKILLS)
+        .kind(crate::kinds::LINKEDIN_SKILLS)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(skills.len() as i64))
         .account(account.map(str::to_string))
         .conversation_name(Some(TITLE.to_string()))
         .conversation_uuid(doc_id.uuid.clone())
-        .entire_chat(format!("/chat/{}", doc_id.uuid))
         .body(escaped.join("\n"))
         .upstream_id(Some(doc_id.natural_key.clone()))
         .upstream_entity_kind(Some(doc_id.entity_kind.to_string()))
@@ -193,8 +194,7 @@ pub fn build(
             render_version: RENDER_VERSION,
             rows: rows_out,
             sections,
-            searchable: true,
-            content_hash: None,
+            text_hash_blake3: None,
             edges: Vec::new(),
             contacts: Vec::new(),
             data_nodes: vec![node],
@@ -257,9 +257,12 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                (KIND_SKILLS, "Diplomacy Tactical Analysis"),
-                (KIND_SKILL, "Diplomacy"),
-                (KIND_SKILL, "Tactical Analysis"),
+                (
+                    crate::kinds::LINKEDIN_SKILLS.label(),
+                    "Diplomacy Tactical Analysis"
+                ),
+                (crate::kinds::LINKEDIN_SKILL.label(), "Diplomacy"),
+                (crate::kinds::LINKEDIN_SKILL.label(), "Tactical Analysis"),
             ]
         );
         assert_eq!(

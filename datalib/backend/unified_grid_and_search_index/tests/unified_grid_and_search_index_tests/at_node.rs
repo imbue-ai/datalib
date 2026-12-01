@@ -4,16 +4,16 @@
 //! made for it.
 
 use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_schema::data_nodes::PLACE_INDEX;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
-use datalib_schema::nodes::PLACE_INDEX;
 use datalib_unified_grid_and_search_index::at_node::{Arms, FACTS_SQL};
 use datalib_unified_grid_and_search_index::dolt_repo::{listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
 
 use crate::dolt_backend_integration::{unique_db_path, writer};
-use crate::places::{plan, row, stamp, sync, thread_in, SOURCE};
+use crate::places::{channel, container, plan, row, stamp, sync, thread_in, workspace, SOURCE};
 
 const WS: &str = "00000000-0000-8000-a000-000000000001";
 const BRIDGE: &str = "00000000-0000-8000-a000-000000000002";
@@ -30,9 +30,24 @@ const PAGE: &str = "00000000-0000-8000-a000-000000000031";
 const SUB: &str = "00000000-0000-8000-a000-000000000032";
 const SUBSUB: &str = "00000000-0000-8000-a000-000000000033";
 
+/// The workspace, its two channels, and a label in an account, each
+/// emitted on its own.
+fn containers() -> Vec<DataNodeRow> {
+    let account = container(ACCT, "Account", None, &Lineage::top());
+    let label = container(LBL, "Label", None, &Lineage::top().below(&account));
+    vec![
+        workspace(WS),
+        channel(WS, BRIDGE),
+        channel(WS, OPS),
+        account,
+        label,
+    ]
+}
+
 /// `t1` (with a message) and `t2` in the bridge, `t3` in ops; `t2` and `t3`
-/// filed under a label of an account; a page holding a page holding a page; and a photo, in
-/// no place and no container itself, filed under a keyword.
+/// filed under the label; a page holding a page holding a page; and a
+/// photo, in no place and no container itself, filed under a keyword it
+/// holds.
 fn documents() -> Vec<RenderedMarkdown> {
     let mut t1 = thread_in(WS, BRIDGE, T1, 1);
     let mut m1 = row(M1, T1, T1, &stamp(20));
@@ -42,18 +57,16 @@ fn documents() -> Vec<RenderedMarkdown> {
     let mut t3 = thread_in(WS, OPS, T3, 3);
     for t in [&mut t2, &mut t3] {
         let md = t.markdown_uuid.clone();
-        let account = DataNodeRow::new(&md, ACCT, SOURCE, "Account").place();
-        let in_account = Lineage::top().below(&account);
-        t.data_nodes.push(account);
-        t.data_nodes.push(
-            DataNodeRow::new(&md, LBL, SOURCE, "Label")
-                .place()
-                .under(&in_account),
-        );
         t.filings.push(FilingRow::new(&md, &md, LBL));
     }
     let mut photo = page_under(PHOTO, None, 6);
-    photo.data_nodes = vec![DataNodeRow::new(PHOTO, KEYWORD, SOURCE, "Keyword").place()];
+    photo.data_nodes = vec![DataNodeRow::new(
+        PHOTO,
+        KEYWORD,
+        SOURCE,
+        datalib_schema::kinds::Kind::new("Keyword"),
+    )
+    .place()];
     photo.filings.push(FilingRow::new(PHOTO, PHOTO, KEYWORD));
     vec![
         t1,
@@ -69,7 +82,7 @@ fn documents() -> Vec<RenderedMarkdown> {
 /// A page is a document, read together and a place.
 fn page_under(uuid: &str, parent: Option<&str>, minute: u32) -> RenderedMarkdown {
     let mut doc = thread_in(WS, BRIDGE, uuid, minute);
-    let mut page = DataNodeRow::new(uuid, uuid, SOURCE, "Page")
+    let mut page = DataNodeRow::new(uuid, uuid, SOURCE, datalib_schema::kinds::Kind::new("Page"))
         .place()
         .read_together();
     page.parent_uuid = parent.map(String::from);
@@ -83,7 +96,7 @@ fn page_under(uuid: &str, parent: Option<&str>, minute: u32) -> RenderedMarkdown
 
 async fn library() -> DoltRepo {
     let root = std::sync::Arc::new(unique_db_path().parent().unwrap().to_path_buf());
-    sync(&root, documents(), vec![]).await;
+    sync(&root, containers(), documents(), vec![]).await;
     DoltRepo::open(root).await.expect("open the repo")
 }
 
@@ -178,7 +191,7 @@ async fn a_ranked_search_is_held_to_what_is_at_the_node() {
 #[tokio::test(flavor = "multi_thread")]
 async fn at_is_read_off_its_indexes() {
     let root = std::sync::Arc::new(unique_db_path().parent().unwrap().to_path_buf());
-    sync(&root, documents(), vec![]).await;
+    sync(&root, containers(), documents(), vec![]).await;
     let w = writer(&root).await;
     let place_index = PLACE_INDEX.split_whitespace().nth(5).expect("its name");
     let none = Arms {

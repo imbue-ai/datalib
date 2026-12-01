@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `gitlab` source. Schema-only
-//! (serde + anyhow), so the orchestrator and `http` can name
+//! (serde + anyhow), so `datalib-step` can name
 //! `GitlabConfig` without linking the provider.
 
 use datalib_source_common::{not_negative, LatchkeySettings, SourceCommon};

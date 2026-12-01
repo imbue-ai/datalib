@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `beeper` source.
-//! Schema-only (serde + anyhow), so the orchestrator can name `BeeperConfig`
+//! Schema-only (serde + anyhow), so `datalib-step` can name `BeeperConfig`
 //! without linking the provider.
 
 use std::path::PathBuf;

@@ -52,6 +52,11 @@ impl SourceRender for ClaudeCodeRender {
         )
         .context("claude_code render")?;
 
+        datalib_etl_agent_sessions_render::emit_containers(
+            ctx,
+            &crate::render::profile(),
+            outcome.containers,
+        )?;
         ctx.finish(&[], outcome.new_head.as_deref())?;
         Ok(format!(
             "rendered={} skipped={}",

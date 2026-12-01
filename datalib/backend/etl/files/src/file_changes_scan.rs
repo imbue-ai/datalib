@@ -1469,6 +1469,10 @@ mod tests {
     /// beside it that really went is gone.
     #[cfg(unix)]
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_file_that_will_not_open_is_present_not_a_walk_error() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
@@ -1481,10 +1485,10 @@ mod tests {
         std::fs::remove_file(root.join("goes.vcf")).unwrap();
         let locked = root.join("locked.vcf");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if std::fs::read(&locked).is_ok() {
-            // Root reads through any mode; CI's container runs as root.
-            return;
-        }
+        assert!(
+            std::fs::read(&locked).is_err(),
+            "this user reads a mode-000 file"
+        );
         let scan = scan_all(&cache, &root).await;
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
 
@@ -1597,6 +1601,10 @@ mod tests {
     /// stat and nothing else. It only fails when a source reads it.
     #[cfg(unix)]
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_listing_opens_no_file() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
@@ -1604,10 +1612,10 @@ mod tests {
         write(&root, "locked.txt", b"a");
         let locked = root.join("locked.txt");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if std::fs::read(&locked).is_ok() {
-            // Root reads through any mode; CI's container runs as root.
-            return;
-        }
+        assert!(
+            std::fs::read(&locked).is_err(),
+            "this user reads a mode-000 file"
+        );
         let cache = fresh_cache(tmp.path()).await;
         let listing = list_all(&cache, &root).await;
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();

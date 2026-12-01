@@ -25,7 +25,7 @@ mod tree;
 /// itself ("Greek" / "English") so the UI's outgoing-destinations
 /// list reads as a human would expect. v11 puts the language into
 /// the chapter / section rows' `conversation_name` (and therefore
-/// the canonical `markdowns.title`) so "Thucydides 1.1 (Greek)" vs.
+/// the document row's title) so "Thucydides 1.1 (Greek)" vs.
 /// "Thucydides 1.1 (English)" stays distinguishable everywhere the
 /// title surfaces, not just in `kind`. v12 reduces the book doc to
 /// a pure navigation entry — empty body, no `## Chapters` table —
@@ -53,4 +53,8 @@ mod tree;
 /// v17: an edition's title and text are escaped as markdown, so markup
 ///      in them shows as typed.
 /// v18: the front matter's values are JSON-quoted (`yaml_scalar`).
-pub const RENDER_VERSION: u32 = 18;
+/// v19: the work and each edition are emitted once, not copied into
+///      every document.
+/// v20: a chapter or section is of kind `Chapter` or `Section`; the
+///      edition it belongs to is its parent, not part of its kind.
+pub const RENDER_VERSION: u32 = 20;

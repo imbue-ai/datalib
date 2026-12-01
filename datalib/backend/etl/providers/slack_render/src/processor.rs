@@ -5,8 +5,15 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
+use datalib_schema::providers::Provider;
+use std::collections::BTreeSet;
+
+use crate::render::render::{
+    containers, CONTAINERS_READ, CONTAINERS_RENDER_UNIT, RENDER_VERSION, SOURCE_LABEL,
+};
+use crate::render::Shared;
 use datalib_etl_slack_config::SlackRenderConfig;
 use std::path::Path;
 
@@ -73,12 +80,27 @@ impl SourceRender for SlackRender {
                 return Ok("rendered".into());
             }
             let parsed = parse_raw_json_dir(raw_path)?;
+            emit_containers(ctx, &parsed.shared, || {
+                Ok(parsed
+                    .threads
+                    .iter()
+                    .filter_map(|t| t.messages.first())
+                    .map(|m| (m.team_id.clone(), m.channel_id.clone()))
+                    .collect())
+            })?;
             let mut on_doc = |md| ctx.emit_doc(md);
-            let summary = render_all(&parsed, ctx.name, ctx.progress, &mut on_doc)
-                .context("slack render_all")?;
+            let summary = render_all(
+                &parsed,
+                ctx.name,
+                &datalib_etl::blob_cas::step_of_tree(raw_path),
+                ctx.progress,
+                &mut on_doc,
+            )
+            .context("slack render_all")?;
             ctx.declare_render_units(&summary.render_units)?;
             return Ok("rendered".into());
         };
+        emit_containers(ctx, &store.shared, || store.conversations())?;
         let mut unparsed = store.unparsed.clone();
         let rendered = render_store(
             &store,
@@ -106,6 +128,26 @@ impl SourceRender for SlackRender {
         }
         Ok("rendered".into())
     }
+}
+
+/// The workspaces and channels, emitted once their render unit is stale;
+/// `conversations` lists each `(team, channel)` a thread is in.
+fn emit_containers(
+    ctx: &RenderCtx<'_>,
+    shared: &Shared,
+    conversations: impl FnOnce() -> Result<BTreeSet<(String, String)>>,
+) -> Result<()> {
+    ctx.emit_containers(
+        &Containers {
+            render_unit_key: CONTAINERS_RENDER_UNIT,
+            reads: CONTAINERS_READ,
+            provider: Provider::Slack,
+            source_label: SOURCE_LABEL,
+            render_version: RENDER_VERSION,
+        },
+        || Ok(containers(ctx.name, shared, &conversations()?)),
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -116,13 +116,12 @@ async fn read_rows(
         source_id: String,
         markdown_uuid: Option<String>,
         is_document: bool,
-        searchable: Option<bool>,
         group_id: Option<String>,
     }
     let read: Vec<Read> = test_sql!(
-        "SELECT g.uuid, g.source_id, g.markdown_uuid, g.is_document, m.searchable, \
+        "SELECT g.uuid, g.source_id, g.markdown_uuid, g.is_document, \
                 m.source_id AS group_id \
-           FROM grid_rows g LEFT JOIN markdowns m ON m.markdown_uuid = g.markdown_uuid"
+           FROM grid_rows g LEFT JOIN documents m ON m.markdown_uuid = g.markdown_uuid"
     )
     .query_as()
     .fetch_all(&mut grid)
@@ -132,12 +131,8 @@ async fn read_rows(
     let mut rows = HashMap::new();
     let mut searched: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for r in read {
-        // A document kept for the grid alone has no text in the search.
-        if let (true, Some(md), Some(true), Some(group)) =
-            (r.is_document, &r.markdown_uuid, r.searchable, &r.group_id)
-        {
-            // The group whose store holds it, which for a storage report
-            // is not the source its row is filed under.
+        if let (true, Some(md), Some(group)) = (r.is_document, &r.markdown_uuid, &r.group_id) {
+            // The group whose store holds it.
             searched.entry(group.clone()).or_default().push(md.clone());
         }
         rows.insert(
@@ -357,7 +352,6 @@ async fn every_row_is_found_by_what_it_holds() {
         tokio::spawn(by_each_id_pasted(f.clone())),
         tokio::spawn(by_each_number_however_written(f.clone())),
         tokio::spawn(by_the_rarest_word_on_the_words(f.clone())),
-        tokio::spawn(the_table_of_contents_not_on_the_words(f.clone())),
         tokio::spawn(by_the_opening_words_on_the_meaning(f.clone())),
     ];
     let mut failures: Vec<String> = Vec::new();
@@ -752,23 +746,6 @@ async fn by_the_rarest_word_on_the_words(f: Arc<Fixture>) -> Findings {
         found
             .coverage
             .checked("words: its rarest word", &f.source_of_document(&md));
-    }
-    found
-}
-
-/// Notion's table of contents is filed for the grid alone: the words,
-/// which read the search index, do not return it.
-async fn the_table_of_contents_not_on_the_words(f: Arc<Fixture>) -> Findings {
-    let s = index_over(&f.root).await;
-    let mut found = Findings::default();
-    let by_words = every_uuid(&s, "Table-of-Contents", Some(Part::Words)).await;
-    if by_words
-        .iter()
-        .any(|r| r.kind == "Notion Table of Contents")
-    {
-        found
-            .failures
-            .push("the words returned the table of contents".to_string());
     }
     found
 }

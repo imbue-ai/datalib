@@ -2,7 +2,7 @@
 //! `chat-common` normalized model and delegate the markdown / grid-row /
 //! grid-row plumbing to [`datalib_etl_chat_common::render::render_all`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -22,11 +22,12 @@ use datalib_handle::Handle;
 use super::mrkdwn::{mentioned_users, resolve_mentions, to_commonmark, Labels};
 use super::parse::{ParsedSlack, Shared, SlackStore, SlackThreadRenderUnit};
 use super::{cards, emoji};
-use super::{ids, slack_link, ts_to_ms, Message};
-use datalib_etl_render::inputs::Lookup;
+use super::{ids, slack_link, ts_to_ms, Channel, Message};
+use datalib_etl_chat_common::FileKey;
+use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
-use datalib_etl_slack::ingest::schema_raw::split_key;
-use datalib_schema::data_nodes::DataNodeRow;
+use datalib_etl_slack::ingest::schema_raw::{split_key, SlackAttachmentRow};
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::problems::{Problem, Reason, Severity};
 use datalib_schema::providers::Provider;
 
@@ -80,7 +81,9 @@ use datalib_schema::providers::Provider;
 ///     block whose address is not a web one keeps its label.
 /// v25: a bot's message is named by the name it posted under or its
 ///     bot's, not "unknown".
-pub const RENDER_VERSION: u32 = 25;
+/// v26: each workspace and channel is emitted once, owning itself.
+/// v27: a DM or group DM sits under its workspace's `DMs`.
+pub const RENDER_VERSION: u32 = 27;
 
 #[derive(Debug, Default)]
 pub struct RenderSummary {
@@ -91,14 +94,16 @@ pub struct RenderSummary {
     pub render_units: RenderUnits,
 }
 
+pub const SOURCE_LABEL: &str = "Slack";
+
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Slack,
-        source_label: "Slack".to_string(),
-        chat_kind: "Slack Thread".to_string(),
-        message_kind: "Slack Message".to_string(),
-        reaction_kind: "Slack Reaction".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
+        chat_kind: crate::kinds::SLACK_THREAD,
+        message_kind: crate::kinds::SLACK_MESSAGE,
+        reaction_kind: crate::kinds::SLACK_REACTION,
         chat_entity_kind: ids::KIND_THREAD,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
@@ -165,6 +170,7 @@ pub fn render_store(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        &store.blob_step,
         store.threads,
         progress,
         on_doc_complete,
@@ -226,6 +232,7 @@ impl PagedChats for Chats<'_> {
 pub fn render_all(
     parsed: &ParsedSlack,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
 ) -> Result<RenderSummary> {
@@ -234,6 +241,7 @@ pub fn render_all(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        blob_step,
         parsed.threads.len(),
         progress,
         on_doc_complete,
@@ -293,21 +301,15 @@ fn build_chat(
                 .first()
                 .expect("non-empty thread render unit")
         });
-    // `#general` for a channel, `@Jean-Luc Picard` for a DM, and
-    // `#<channel_id>` when the channel row never arrived. See
-    // `Channel::display`.
-    let cname = match channels.get(&root.channel_id) {
-        Some(c) => c.display(labels.users, self_user_id),
-        None => format!("#{}", root.channel_id),
-    };
+    let (cname, is_dm) = channel_name(channels, labels.users, self_user_id, &root.channel_id);
     let named_after = channels
         .get(&root.channel_id)
         .map(|c| c.named_after(labels.users, self_user_id, &root.team_id))
         .unwrap_or_default();
-    let is_dm = channels.get(&root.channel_id).is_some_and(|c| c.is_dm);
     let containers = containers_of(
         source_id,
-        root,
+        &root.team_id,
+        &root.channel_id,
         lookups.org_name.clone(),
         cname.clone(),
         is_dm,
@@ -414,36 +416,134 @@ fn build_chat(
     }
 }
 
-/// The workspace, then the channel or direct message: both places a
-/// person browses, each keyed on Slack's own id.
+/// `#general` for a channel, `@Jean-Luc Picard` for a DM, and
+/// `#<channel_id>` when the channel row never arrived (`Channel::display`);
+/// and whether it is a DM.
+fn channel_name(
+    channels: Lookup<'_, BTreeMap<String, Channel>>,
+    users: Lookup<'_, BTreeMap<String, String>>,
+    self_user_id: Option<&str>,
+    channel_id: &str,
+) -> (String, bool) {
+    match channels.get(channel_id) {
+        Some(c) => (c.display(users, self_user_id), c.is_dm),
+        None => (format!("#{channel_id}"), false),
+    }
+}
+
+/// The workspace, then the channel or direct message, each keyed on
+/// Slack's own id. A DM or group DM sits under the workspace's `DMs`, so
+/// a workspace's many DMs do not bury its channels in the Library tree.
 fn containers_of(
     source_id: &str,
-    root: &Message,
+    team_id: &str,
+    channel_id: &str,
     workspace_name: Option<String>,
     channel_name: String,
     is_dm: bool,
 ) -> Vec<DataNodeRow> {
-    let workspace = ids::workspace(source_id, &root.team_id);
-    let channel = ids::channel(source_id, &root.team_id, &root.channel_id);
-    let channel_kind = if is_dm { "Slack DM" } else { "Slack Channel" };
-    vec![
-        DataNodeRow::new("", workspace.uuid, source_id, "Slack Workspace")
-            .named(workspace_name)
-            .upstream(
-                workspace.entity_kind,
-                workspace.natural_key,
-                root.team_id.clone(),
-            )
-            .place(),
-        DataNodeRow::new("", channel.uuid, source_id, channel_kind)
-            .named(Some(channel_name))
-            .upstream(
-                channel.entity_kind,
-                channel.natural_key,
-                root.team_id.clone(),
-            )
-            .place(),
-    ]
+    let workspace = workspace_node(source_id, team_id, workspace_name);
+    let channel = channel_node(source_id, team_id, channel_id, channel_name, is_dm);
+    if is_dm {
+        vec![workspace, dms_node(source_id, team_id), channel]
+    } else {
+        vec![workspace, channel]
+    }
+}
+
+/// Like every channel, it owns itself: each is emitted once
+/// ([`containers`]), and a thread only says where it sits.
+fn workspace_node(source_id: &str, team_id: &str, name: Option<String>) -> DataNodeRow {
+    let id = ids::workspace(source_id, team_id);
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::SLACK_WORKSPACE)
+        .named(name)
+        .upstream(id.entity_kind, id.natural_key, team_id.to_string())
+        .place()
+        .owning_itself()
+}
+
+/// Slack has no record of its own for it, so it names none upstream.
+fn dms_node(source_id: &str, team_id: &str) -> DataNodeRow {
+    let id = ids::dms(source_id, team_id);
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::SLACK_DMS)
+        .named(Some("DMs".to_string()))
+        .place()
+        .owning_itself()
+}
+
+fn channel_node(
+    source_id: &str,
+    team_id: &str,
+    channel_id: &str,
+    name: String,
+    is_dm: bool,
+) -> DataNodeRow {
+    let id = ids::channel(source_id, team_id, channel_id);
+    let kind = if is_dm {
+        crate::kinds::SLACK_DM
+    } else {
+        crate::kinds::SLACK_CHANNEL
+    };
+    DataNodeRow::new("", id.uuid, source_id, kind)
+        .named(Some(name))
+        .upstream(id.entity_kind, id.natural_key, team_id.to_string())
+        .place()
+        .owning_itself()
+}
+
+/// The render unit every workspace and channel is emitted under. Which
+/// channels hold a message comes from `messages`, a DM's name from `users`,
+/// so a change to any of these names it.
+pub const CONTAINERS_RENDER_UNIT: &str = "workspaces and channels";
+pub const CONTAINERS_READ: &[&str] = &["workspaces", "channels", "users", "messages"];
+
+/// The login's workspace, and each channel a stored message is in
+/// (`conversations`, as `(team, channel)`) under its workspace, each once.
+/// A channel the store holds no message of is left out: the listing names
+/// every channel of the workspace, archived and unjoined ones too, and the
+/// download walks only the ones its config asks for.
+pub fn containers(
+    source_id: &str,
+    shared: &Shared,
+    conversations: &BTreeSet<(String, String)>,
+) -> Vec<DataNodeRow> {
+    let lookups = Lookups::new(shared);
+    let inputs = Inputs::default();
+    let users = inputs.lookup("users", &lookups.user_labels);
+    let channels = inputs.lookup("channels", &shared.channels);
+    let self_user_id = shared
+        .workspace
+        .as_ref()
+        .and_then(|w| w.self_user_id.as_deref());
+    let workspace = |team_id: &str| workspace_node(source_id, team_id, lookups.org_name.clone());
+    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
+    let teams = shared
+        .workspace
+        .iter()
+        .map(|w| w.team_id.as_str())
+        .chain(conversations.iter().map(|(team, _)| team.as_str()));
+    for team_id in teams {
+        let node = workspace(team_id);
+        out.insert(node.uuid.clone(), node);
+    }
+    for (team_id, channel_id) in conversations {
+        let (name, is_dm) = channel_name(channels, users, self_user_id, channel_id);
+        let chain = containers_of(
+            source_id,
+            team_id,
+            channel_id,
+            lookups.org_name.clone(),
+            name,
+            is_dm,
+        );
+        let mut at = Lineage::top();
+        for node in chain {
+            let node = node.under(&at);
+            at = at.below(&node);
+            out.insert(node.uuid.clone(), node);
+        }
+    }
+    out.into_values().collect()
 }
 
 /// Each user who wrote in the thread, once, in the order they first did.
@@ -666,6 +766,7 @@ fn build_attachments(raw: &Value) -> Vec<NormalizedAttachment> {
                         mime_type,
                         byte_len: f.get("size").and_then(|v| v.as_i64()),
                         source_url,
+                        key: ref_id.as_deref().map(FileKey::of::<SlackAttachmentRow>),
                         ref_id,
                     }
                 })
@@ -974,8 +1075,9 @@ mod tests {
     use super::*;
 
     /// A thread sits in its channel, and the channel in its workspace:
-    /// both places, keyed on Slack's own ids. The thread is what is read
-    /// together, and a reply is a row inside it, not a reply edge.
+    /// both places, keyed on Slack's own ids, emitted once rather than
+    /// copied into the thread. The thread is what is read together, and a
+    /// reply is a row inside it, not a reply edge.
     #[test]
     fn a_thread_sits_in_its_channel_in_its_workspace() {
         let message = |ts: &str, root: bool| Message {
@@ -1021,7 +1123,7 @@ mod tests {
             }],
         };
         let mut docs = Vec::new();
-        render_all(&parsed, "src", &Progress::noop(), &mut |d| {
+        render_all(&parsed, "src", "src/ingest", &Progress::noop(), &mut |d| {
             docs.push(d);
             Ok(())
         })
@@ -1047,26 +1149,44 @@ mod tests {
             .collect();
         assert_eq!(
             tree,
-            [
-                (workspace.as_str(), None, true, false, Some("T1")),
-                (
-                    channel.as_str(),
-                    Some(workspace.as_str()),
-                    true,
-                    false,
-                    Some("C1")
-                ),
-                (
-                    thread.as_str(),
-                    Some(channel.as_str()),
-                    false,
-                    true,
-                    Some("C1#12604000100.000100")
-                ),
-            ]
+            [(
+                thread.as_str(),
+                Some(channel.as_str()),
+                false,
+                true,
+                Some("C1#12604000100.000100")
+            )],
+            "the thread carries only its own node; its containers are emitted once"
         );
-        assert_eq!(doc.data_nodes[0].name.as_deref(), Some("Enterprise"));
-        assert_eq!(doc.data_nodes[1].name.as_deref(), Some("#bridge"));
+        let emitted = containers(
+            "src",
+            &parsed.shared,
+            &[("T1".to_string(), "C1".to_string())].into(),
+        );
+        let emitted: Vec<_> = emitted
+            .iter()
+            .map(|n| {
+                (
+                    n.uuid.as_str(),
+                    n.parent_uuid.as_deref(),
+                    n.name.as_deref(),
+                    n.is_place,
+                    n.owns_itself(),
+                )
+            })
+            .collect();
+        let mut want = [
+            (workspace.as_str(), None, Some("Enterprise"), true, true),
+            (
+                channel.as_str(),
+                Some(workspace.as_str()),
+                Some("#bridge"),
+                true,
+                true,
+            ),
+        ];
+        want.sort();
+        assert_eq!(emitted, want);
         let messages: Vec<_> = doc.rows.iter().filter(|r| r.uuid != thread).collect();
         assert_eq!(messages.len(), 2);
         for row in messages {
@@ -1075,6 +1195,105 @@ mod tests {
             assert_eq!(row.place_uuid.as_deref(), Some(channel.as_str()));
         }
         assert!(doc.edges.is_empty(), "{:?}", doc.edges);
+    }
+
+    /// A workspace's DMs sat beside its channels, and on a real workspace
+    /// they outnumbered them in the Library tree. Every DM and group DM now
+    /// sits under one `DMs` place in its workspace.
+    #[test]
+    fn a_dm_sits_under_its_workspaces_dms() {
+        let root = |channel: &str| Message {
+            team_id: "T1".into(),
+            channel_id: channel.into(),
+            ts: "12604000100.000100".into(),
+            thread_ts: None,
+            effective_thread_ts: "12604000100.000100".into(),
+            is_thread_root: true,
+            user_id: Some("U1".into()),
+            text: "Make it so.".into(),
+            ts_iso: None,
+            raw_json: serde_json::json!({}),
+        };
+        let mut shared = Shared {
+            workspace: Some(super::super::Workspace {
+                row_id: "T1".into(),
+                team_id: "T1".into(),
+                team_name: Some("Enterprise".into()),
+                team_url: None,
+                self_user_id: None,
+            }),
+            ..Default::default()
+        };
+        for id in ["D1", "G1"] {
+            shared.channels.insert(
+                id.into(),
+                super::super::Channel {
+                    channel_id: id.into(),
+                    is_dm: true,
+                    ..Default::default()
+                },
+            );
+        }
+        let parsed = ParsedSlack {
+            shared,
+            threads: ["D1", "G1"]
+                .map(|c| SlackThreadRenderUnit {
+                    thread_key: format!("T1#{c}#12604000100.000100"),
+                    messages: vec![root(c)],
+                    blobs: Default::default(),
+                    inputs: Inputs::default(),
+                })
+                .into(),
+        };
+        let mut docs = Vec::new();
+        render_all(&parsed, "src", "src/ingest", &Progress::noop(), &mut |d| {
+            docs.push(d);
+            Ok(())
+        })
+        .unwrap();
+        let workspace = ids::workspace("src", "T1").uuid;
+        let dms = ids::dms("src", "T1").uuid;
+        let d1 = ids::channel("src", "T1", "D1").uuid;
+        let g1 = ids::channel("src", "T1", "G1").uuid;
+        let c1 = ids::channel("src", "T1", "C1").uuid;
+        assert_eq!(docs.len(), 2);
+        for (doc, dm) in docs.iter().zip([&d1, &g1]) {
+            let own: Vec<_> = doc
+                .data_nodes
+                .iter()
+                .map(|n| (n.kind.as_str(), n.parent_uuid.as_deref()))
+                .collect();
+            assert_eq!(own, [("Slack Thread", Some(dm.as_str()))]);
+        }
+
+        let conversations = [("T1", "D1"), ("T1", "G1"), ("T1", "C1")]
+            .map(|(t, c)| (t.to_string(), c.to_string()))
+            .into();
+        let emitted = containers("src", &parsed.shared, &conversations);
+        let mut emitted: Vec<_> = emitted
+            .iter()
+            .map(|n| {
+                (
+                    n.uuid.as_str(),
+                    n.parent_uuid.as_deref(),
+                    n.kind.as_str(),
+                    n.is_place && n.owns_itself(),
+                )
+            })
+            .collect();
+        emitted.sort();
+        let mut want = [
+            (workspace.as_str(), None, "Slack Workspace", true),
+            (dms.as_str(), Some(workspace.as_str()), "Slack DMs", true),
+            (d1.as_str(), Some(dms.as_str()), "Slack DM", true),
+            (g1.as_str(), Some(dms.as_str()), "Slack DM", true),
+            (c1.as_str(), Some(workspace.as_str()), "Slack Channel", true),
+        ];
+        want.sort();
+        assert_eq!(
+            emitted, want,
+            "one DMs, every DM under it, a channel beside it"
+        );
     }
 
     /// A root opening with a ``` block was titled "```Kitchen".

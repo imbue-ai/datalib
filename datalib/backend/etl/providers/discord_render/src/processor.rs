@@ -12,11 +12,14 @@ use datalib_etl_discord::ingest::schema_raw::{
 };
 use datalib_etl_discord_config::DiscordRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
+use datalib_schema::providers::Provider;
 
 use crate::ids;
-use crate::render::{render_store, RENDER_VERSION};
+use crate::render::{
+    containers, render_store, CONTAINERS_READ, CONTAINERS_RENDER_UNIT, RENDER_VERSION, SOURCE_LABEL,
+};
 use crate::store;
 
 /// One render processor, always: it renders whatever is in the raw store.
@@ -64,6 +67,16 @@ impl SourceRender for DiscordRender {
         else {
             return Ok("rendered".into());
         };
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: CONTAINERS_RENDER_UNIT,
+                reads: CONTAINERS_READ,
+                provider: Provider::Discord,
+                source_label: SOURCE_LABEL,
+                render_version: RENDER_VERSION,
+            },
+            || Ok(containers(ctx.name, &store.shared, &store.held)),
+        )?;
         let mut unparsed = store.unparsed.clone();
         let rendered = render_store(
             &store,

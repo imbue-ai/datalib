@@ -342,10 +342,15 @@ any HTML block that only a closing tag or marker ends, at the end of
 the body.
 
 What markdown does reach the page, `ui/src/cards/sanitize.ts` runs
-through DOMPurify: scripts, event handlers, `javascript:` URLs and form
-controls are dropped, and only the tags and attributes the renderers
-actually use survive. **A renderer that starts emitting a new tag or
-attribute has to add it there**, or the page will silently strip it;
+through DOMPurify with an allowlist: only the tags in its `TAGS`, the
+attributes in its `ATTRS` and, inside a `style`, the CSS properties in
+its `STYLE` survive. Those are what the renderers and markdown-it write,
+and a few text-level tags of markdown someone else wrote. Everything
+else is dropped: scripts, event handlers, forms and their controls,
+SVG, a `style` that would move a block (`position`, `margin`,
+`transform`), and links in schemes the app does not open. **A renderer
+that starts emitting a new tag, attribute or style property has to add
+it there**, or the page will silently strip it;
 `ui/tests/sanitize.test.ts` is where the vocabulary is pinned.
 
 A reference the browser would load from the app's own origin is a
@@ -370,6 +375,25 @@ so markup that gets past the sanitizer still cannot run.
 `ui/tests/e2e/document-sandbox.spec.ts` checks this by writing script
 straight into a document's frame. The UI's own code still reaches into
 the frame, so the `data-section-uuid` wrappers still work.
+
+An attachment with a `key` (`NormalizedAttachment::key`, the CAS edge
+its download records it in) is linked at its key address,
+`datalib_blob_store::ref_address(<step>, <edge table>, <ref>)`, whether
+or not its bytes are held, so the document does not change when they
+land. `<step>` is the step whose raw store the render read, which every
+caller passes to `ChatRenderer::new` (`blob_cas::step_of_tree`). The
+page asks `POST /api/data/held` which keys a body names hold bytes and
+draws the rest as `<span class="file-missing" data-key="…">name — not
+downloaded</span>`; its right-click menu offers **Fetch this file**
+(`ui/src/cards/fetchFile.ts`). That writes a `record` allow row naming
+the key's group and ref, which the source's next ingest run reads
+(`datalib_core::asked_for`), and opens a sync from the key's step.
+
+An attachment with no key (Beeper's, WhatsApp's, Takeout's Chat and
+Gemini files) is linked at its bytes' hash address when the bundle
+holds them, and otherwise drawn as `<span class="file-missing">name —
+size, not downloaded</span>` by `datalib_etl_render::html::missing_file`,
+which Notion's render also uses for an upload it does not hold.
 
 No `<iframe>` survives the sanitizer, and the frame's policy frames
 nothing. Every attachment at its `/data/…` address, whatever type it

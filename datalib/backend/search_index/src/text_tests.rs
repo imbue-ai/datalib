@@ -271,11 +271,9 @@ fn a_link_whose_text_spans_lines_is_drawn_as_its_text() {
     );
 }
 
-/// The source is named as its renderer labels it, else as the source a
-/// page is about (a storage report's), else by the product's name; a fact
-/// with no value, and one not worth reading, says nothing. Storage reports
-/// all said `Source: datalib`, and names were spelled two ways (`Notion`,
-/// `github`).
+/// The source is named as its renderer labels it, else by the product's
+/// name; a fact with no value, and one not worth reading, says nothing.
+/// Names were spelled two ways (`Notion`, `github`).
 #[test]
 fn the_facts_line_names_the_source_and_the_facts_worth_reading() {
     let facts = |name: &str, front: &[(&str, &str)]| Facts {
@@ -307,14 +305,6 @@ fn the_facts_line_names_the_source_and_the_facts_worth_reading() {
             &[("source_label", "Google Drive"), ("group", " ")]
         )),
         "Source: Google Drive"
-    );
-    assert_eq!(
-        facts_line(&facts(
-            "datalib",
-            &[("source", "enterprise-mail"), ("measured_at", "x")]
-        )),
-        "Source: enterprise-mail",
-        "a storage report names the source it measures"
     );
     assert_eq!(
         facts_line(&facts(
@@ -365,8 +355,8 @@ const DRAWN: &[(u32, &str)] = &[
         7,
         "18d549e12746d78b7d2d99071a7de0b3416475eb593930abe37e5fbf66fc4537",
     ),
-    // A page names its source by the product (`GitHub`), a storage report
-    // by the source it measures, a file by its path; a link's text may
+    // A page names its source by the product (`GitHub`), a file by its
+    // path; a link's text may
     // span lines.
     (
         8,

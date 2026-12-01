@@ -9,7 +9,6 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_sql::sql;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 /// The component module, baked in at compile time so the binary is the
 /// only artifact that has to ship.
@@ -46,7 +45,7 @@ pub fn write_frontend(dir: &Path, params: &serde_json::Value) -> Result<()> {
     // The component's own bytes name it. Every instance computes the
     // same digest, so two namespaces holding this component resolve to
     // one `/modules/<hash>` URL and the browser evaluates it once.
-    let hash = sha256_hex(COMPONENT_JS.as_bytes());
+    let hash = blake3_hex(COMPONENT_JS.as_bytes());
     let js = dir.join(format!("{hash}.js"));
     if !js.exists() {
         datalib_runtime::atomic::write(&js, COMPONENT_JS.as_bytes())
@@ -75,15 +74,8 @@ fn str_param(params: &serde_json::Value, key: &str) -> Option<String> {
     params.get(key).and_then(|v| v.as_str()).map(str::to_string)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    let d = h.finalize();
-    let mut s = String::with_capacity(64);
-    for b in d.iter() {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
+fn blake3_hex(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
 }
 
 // The data
@@ -358,8 +350,7 @@ fn handle(
 
     let (status, body, rows_read) =
         if !gate.admits(header("host"), header(crate::gate::SECRET_HEADER)) {
-            let refused = r#"{"error":"this port answers only to the Datalib gateway"}"#;
-            (401, refused.to_string(), None)
+            (401, crate::gate::REFUSAL.to_string(), None)
         } else {
             let (answer, rows_read) =
                 datalib_sql_work::counted_blocking(|| answer(tree, workspace, path, query));
@@ -495,8 +486,7 @@ mod tests {
         let store = IndexedMarkdownStore::open(dir).unwrap();
         store
             .put_document(&RenderedMarkdown {
-                searchable: true,
-                content_hash: None,
+                text_hash_blake3: None,
                 markdown_uuid: md.to_string(),
                 source_id: "slack".into(),
                 upstream_cursor: None,
@@ -526,9 +516,9 @@ mod tests {
                 .uuid(uuid)
                 .provider(Provider::Slack)
                 .kind(if index.is_some() {
-                    "Slack Message"
+                    datalib_schema::kinds::Kind::new("Slack Message")
                 } else {
-                    "Slack Thread"
+                    datalib_schema::kinds::Kind::new("Slack Thread")
                 })
                 .source_label("Slack")
                 .is_document(index.is_none())
@@ -538,7 +528,6 @@ mod tests {
                 .author((!author.is_empty()).then(|| author.to_string()))
                 .message_index(index)
                 .conversation_uuid(md)
-                .entire_chat(format!("/chat/{md}"))
                 .body(text)
                 .markdown_uuid(Some(md.to_string()))
                 .build()
@@ -563,14 +552,13 @@ mod tests {
         let thread = GridRow::builder()
             .uuid(md)
             .provider(Provider::Slack)
-            .kind("Slack Thread")
+            .kind(datalib_schema::kinds::Kind::new("Slack Thread"))
             .source_label("Slack")
             .is_document(true)
             .item_count(Some(msgs.len() as i64))
             .channel(Some(channel.to_string()))
             .created_at(msgs.first().map(|m| m.3.to_string()))
             .conversation_uuid(md)
-            .entire_chat(format!("/chat/{md}"))
             .body("")
             .markdown_uuid(Some(md.to_string()))
             .build()
@@ -580,14 +568,13 @@ mod tests {
                 GridRow::builder()
                     .uuid(format!("{md}-m{index}"))
                     .provider(Provider::Slack)
-                    .kind("Slack Message")
+                    .kind(datalib_schema::kinds::Kind::new("Slack Message"))
                     .source_label("Slack")
                     .channel(Some(channel.to_string()))
                     .created_at(Some((*when).to_string()))
                     .author(Some((*author).to_string()))
                     .message_index(Some(*index))
                     .conversation_uuid(md)
-                    .entire_chat(format!("/chat/{md}"))
                     .body(*text)
                     .markdown_uuid(Some(md.to_string()))
                     .build()
@@ -614,7 +601,7 @@ mod tests {
         assert_eq!(meta["icon"], "slack");
         let hash = meta["component_hash"].as_str().unwrap();
         let body = std::fs::read(dir.join(format!("{hash}.js"))).unwrap();
-        assert_eq!(sha256_hex(&body), hash);
+        assert_eq!(blake3_hex(&body), hash);
     }
 
     /// Two instances write byte-identical component code — that is what

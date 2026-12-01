@@ -1,5 +1,5 @@
 //! [`IndexRepo`] — the seam to the grid index: `grid_rows`,
-//! `markdowns`, `edges`.
+//! `documents`, `edges`.
 
 use std::sync::Arc;
 
@@ -45,7 +45,7 @@ pub struct LocatedProblem {
     pub document_title: Option<String>,
 }
 
-/// Reads of the grid index: `grid_rows`, `markdowns`, `edges`.
+/// Reads of the grid index: `grid_rows`, `documents`, `edges`.
 #[async_trait]
 pub trait IndexRepo: Send + Sync {
     /// The commit the index is at now, or `None` when it has none yet.
@@ -65,6 +65,13 @@ pub trait IndexRepo: Send + Sync {
 
     /// The sources that hold places at their top, by id.
     async fn sources_with_places(&self) -> Result<Vec<String>, RepoError>;
+
+    /// The node `uuid` names, `None` when the index holds none.
+    async fn node(&self, uuid: &str) -> Result<Option<crate::places::Node>, RepoError>;
+
+    /// The node `uuid` names and every node above it, its own first;
+    /// empty when the index holds none.
+    async fn ancestors(&self, uuid: &str) -> Result<Vec<crate::places::Ancestor>, RepoError>;
 
     /// Every row `query`'s structured terms match, in the group `within`
     /// names (all of them, for an empty path), as uuids in `sort`'s order,
@@ -163,7 +170,7 @@ pub trait IndexRepo: Send + Sync {
     async fn chat_meta(&self, markdown_uuid: &str) -> Result<Option<ChatMeta>, RepoError>;
 
     /// Where each of `markdown_uuids` is kept, keyed by
-    /// `markdowns.markdown_uuid`. A document of a source the grid index
+    /// `documents.markdown_uuid`. A document of a source the grid index
     /// has not read is left out.
     async fn document_stores(
         &self,
@@ -230,7 +237,7 @@ pub trait IndexRepo: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// List rendered documents (the `markdowns` table), newest first,
+    /// List rendered documents (their document rows), newest first,
     /// for the document-picker card. Returns an empty Vec for an empty
     /// or missing store — like [`grid_row_refs_for_documents`](Self::grid_row_refs_for_documents),
     /// a bare data root just means there's nothing to pick yet.
@@ -276,8 +283,7 @@ pub trait IndexRepo: Send + Sync {
 
 /// One outgoing edge, joined with the destination markdown's metadata
 /// for direct UI rendering. Producers fill `edge` from the `edges`
-/// table; `dst_title` is the destination's `markdowns.title` (or
-/// `conversation_name` from the canonical grid_row when title is null),
+/// table; `dst_title` is the title on the destination document's own row,
 /// so the UI doesn't have to round-trip a second request per edge.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct EdgeRowOut {
@@ -285,12 +291,12 @@ pub struct EdgeRowOut {
     #[serde(flatten)]
     pub edge: EdgeRow,
     /// Human-readable title of the destination markdown. `None` when
-    /// the destination is missing from `markdowns` (dangling FK — e.g.
+    /// the destination is missing from `documents` (dangling FK — e.g.
     /// the destination was deleted but the edge wasn't pruned).
     pub dst_title: Option<String>,
 }
 
-/// One `markdowns` row projected for the document-picker card: just
+/// One document, from its document row, for the document-picker card: just
 /// enough to render a pickable list (title, provenance, recency) and
 /// address the document (`markdown_uuid`, the same UUID
 /// `/api/chat/{markdown_uuid}` takes).

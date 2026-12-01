@@ -13,12 +13,15 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use datalib_blob_store::ref_address;
+use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::ids::normalize_id_token;
 use datalib_etl_notion::ingest::db::TreeRow;
-use datalib_etl_notion::ingest::schema_raw::TreeKind;
+use datalib_etl_notion::ingest::schema_raw::{NotionAttachmentRow, TreeKind};
+use datalib_etl_notion::ingest::slots::is_slot;
 use datalib_etl_render::html::{
     code_span_parts, escape_attr, escape_md_inline, escape_name_inline, escape_name_text,
-    escape_text, md_link_dest,
+    escape_text, md_link_dest, safe_url,
 };
 use datalib_etl_render::inputs::Lookup;
 use datalib_etl_render::message::{chip_link, stamp_text_html};
@@ -30,12 +33,20 @@ use super::grid_rows::user_handle;
 #[derive(Clone, Copy)]
 pub(crate) struct Context<'a> {
     pub stanza: &'a str,
+    /// The step whose blob store holds the page's uploads.
+    pub blob_step: &'a str,
     pub tree: Lookup<'a, HashMap<String, TreeRow>>,
     pub users: Lookup<'a, HashMap<String, String>>,
     pub emails: Lookup<'a, HashMap<String, String>>,
 }
 
 impl Context<'_> {
+    /// Where a page finds the upload Notion's markdown names by `slot`,
+    /// held or not.
+    fn upload(&self, slot: &str) -> String {
+        ref_address(self.blob_step, NotionAttachmentRow::TABLE, slot)
+    }
+
     /// Where a link to a Notion page or database goes, and its title: the
     /// page's document when this source renders it, else Notion.
     fn target(&self, url: &str) -> (String, Option<String>) {
@@ -326,6 +337,23 @@ fn leaf(text: &str, cx: &Context<'_>) -> Option<String> {
     let inner = c.get(3).map_or("", |m| m.as_str()).trim();
     let src = attr(attrs, "url").or_else(|| attr(attrs, "src"));
     let link = |text: &str, url: &str| format!("[{text}]({})", md_link_dest(url));
+    if let Some(slot) = src.as_deref().filter(|src| is_slot(src)) {
+        let key = cx.upload(slot);
+        let name = if inner.is_empty() {
+            escape_name_inline(file_name(slot))
+        } else {
+            inline(inner, cx)
+        };
+        return Some(match &c[1] {
+            tag @ ("video" | "audio") => format!(
+                "{} {} <{tag} controls src=\"{}\"></{tag}>",
+                if tag == "video" { "🎞" } else { "🔊" },
+                link(&name, &key),
+                escape_attr(&key),
+            ),
+            _ => format!("📎 {}", link(&name, &key)),
+        });
+    }
     Some(match (&c[1], src) {
         ("page" | "database", Some(url)) => {
             let (href, title) = cx.target(&url);
@@ -364,6 +392,9 @@ fn leaf(text: &str, cx: &Context<'_>) -> Option<String> {
 }
 
 static SPAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?span(?:\s[^>]*)?>").unwrap());
+/// `![alt](url)` or `[text](url)`, for an upload's slot among them.
+static SLOT_LINK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(!?)\[([^\]]*)\]\((https://[^)\s]+)\)").unwrap());
 static MENTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"<(mention-date|mention-user|mention-page|mention-database|link-preview)(\s[^>]*?)?\s*(?:/>|>(.*?)</mention-[a-z]+>)",
@@ -391,8 +422,24 @@ fn inline(text: &str, cx: &Context<'_>) -> String {
         .collect()
 }
 
+/// The file name at the end of an upload's slot, for an upload the page
+/// gave no name.
+fn file_name(slot: &str) -> &str {
+    slot.rsplit('/').next().unwrap_or("attachment")
+}
+
 fn inline_text(text: &str, cx: &Context<'_>) -> String {
     let text = SPAN.replace_all(text, "");
+    let text = SLOT_LINK.replace_all(&text, |c: &Captures| {
+        if !is_slot(&c[3]) {
+            return c[0].to_string();
+        }
+        let name = match c[2].trim() {
+            "" => escape_name_inline(file_name(&c[3])),
+            named => named.to_string(),
+        };
+        format!("{}[{name}]({})", &c[1], md_link_dest(&cx.upload(&c[3])))
+    });
     let text = MENTION.replace_all(&text, |c: &Captures| mention(c, cx, false));
     // Two bold runs side by side, `**a****b**`, which markdown cannot close.
     let text = text.replace("****", "");
@@ -409,11 +456,14 @@ fn mention(c: &Captures, cx: &Context<'_>, html: bool) -> String {
     let inner = c.get(3).map_or("", |m| m.as_str()).trim();
     let link = |text: &str, href: &str| {
         if html {
-            format!(
-                "<a href=\"{}\">{}</a>",
-                escape_attr(href),
-                escape_text(text)
-            )
+            match safe_url(href).or_else(|| is_document_link(href).then_some(href)) {
+                Some(href) => format!(
+                    "<a href=\"{}\">{}</a>",
+                    escape_attr(href),
+                    escape_text(text)
+                ),
+                None => escape_text(text),
+            }
         } else {
             format!("[{}]({})", escape_md_inline(text), md_link_dest(href))
         }
@@ -461,6 +511,13 @@ fn mention(c: &Captures, cx: &Context<'_>, html: bool) -> String {
     }
 }
 
+/// The `/chat/{uuid}` link `Context::target` makes for a mirrored page.
+fn is_document_link(href: &str) -> bool {
+    href.strip_prefix("/chat/").is_some_and(|uuid| {
+        !uuid.is_empty() && uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+    })
+}
+
 static MD_LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[([^\]]*)\]\(([^)\s]*)\)").unwrap());
 static MD_BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*(.+?)\*\*").unwrap());
@@ -505,7 +562,12 @@ fn markdown_lite(text: &str) -> String {
             _ => esc.push(c),
         }
     }
-    let esc = MD_LINK.replace_all(&esc, "<a href=\"$2\">$1</a>");
+    // `esc` is already escaped, so an address that starts with a safe
+    // scheme here still starts with it once the browser decodes it.
+    let esc = MD_LINK.replace_all(&esc, |c: &Captures| match safe_url(&c[2]) {
+        Some(href) => format!("<a href=\"{href}\">{}</a>", &c[1]),
+        None => c[0].to_string(),
+    });
     let esc = MD_BOLD.replace_all(&esc, "<strong>$1</strong>");
     MD_ITALIC.replace_all(&esc, "<em>$1</em>").into_owned()
 }
@@ -584,6 +646,7 @@ mod tests {
         let inputs = Inputs::default();
         let cx = Context {
             stanza: "notion",
+            blob_step: "notion/ingest",
             tree: inputs.lookup("tree", &tree),
             users: inputs.lookup("users", &users),
             emails: inputs.lookup("users", &emails),
@@ -658,6 +721,46 @@ mod tests {
             md.contains("<strong>Stardate</strong> <code>log</code></summary>\n\n- Docked at Starbase 74\n\n</details>\n\nAfter\n"),
             "{md}"
         );
+    }
+
+    /// A link in a toggle's summary is drawn as HTML, which markdown does
+    /// not check: only a web or mail address, or a mirrored page's
+    /// document, becomes an `href`; a `javascript:` or `data:` link is text.
+    #[test]
+    fn a_summary_links_only_a_web_or_mail_address() {
+        let md = render(
+            "<details>\n\
+             <summary>[Bridge](https://example.com/bridge) [Hail](mailto:riker@example.com) \
+             [Engage](javascript:alert) [Logs](JavaScript\\:alert) \
+             [Pic](data:text/html,x) \
+             <mention-page url=\"https://app.notion.com/p/1a2b3c4d000040008000000000001701\"/> \
+             <mention-page url=\"javascript:alert\">Holodeck</mention-page> \
+             <link-preview url=\"https://app.notion.com/p/x\" source=\"data:text/html,y\"/></summary>\n\
+             \t- Docked\n\
+             </details>",
+        );
+        assert!(
+            md.contains("<a href=\"https://example.com/bridge\">Bridge</a>"),
+            "{md}"
+        );
+        assert!(
+            md.contains("<a href=\"mailto:riker@example.com\">Hail</a>"),
+            "{md}"
+        );
+        let handbook =
+            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        assert!(
+            md.contains(&format!(
+                "<a href=\"/chat/{handbook}\">Bridge Operations Handbook</a>"
+            )),
+            "a mirrored page opens its document: {md}"
+        );
+        assert_eq!(md.matches("<a href=").count(), 3, "{md}");
+        assert!(md.contains(" Holodeck "), "{md}");
+        assert!(md.contains(" data:text/html,y</summary>"), "{md}");
+        assert!(md.contains("[Engage](javascript:alert)"), "{md}");
+        assert!(md.contains("[Logs](JavaScript&#58;alert)"), "{md}");
+        assert!(md.contains("[Pic](data:text/html,x)"), "{md}");
     }
 
     /// A tag a person typed into Notion comes back escaped, `\\<div\\>`
@@ -828,6 +931,43 @@ mod tests {
                  <video controls src=\"/data/notion/ingest/blob/def\"></video>\n"
             )
         );
+    }
+
+    /// An upload Notion's markdown names by its unsigned slot, which would
+    /// load nothing, is linked by its key instead, held or not: a file and
+    /// an image by the name the page gave it, else the slot's file name; a
+    /// video by a link and a player. A link elsewhere is left alone.
+    #[test]
+    fn an_upload_is_linked_by_its_key_not_its_slot() {
+        const BUCKET: &str = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/9c";
+        let key = |file: &str| {
+            ref_address(
+                "notion/ingest",
+                "notion_attachments",
+                &format!("{BUCKET}/{file}"),
+            )
+        };
+        let md = render(&format!(
+            "<file src=\"{BUCKET}/plans.pdf\">Warp core plans</file>\n\
+             <video src=\"{BUCKET}/drill.mp4\"></video>\n\
+             ![main viewer]({BUCKET}/viewscreen.png) and [the log]({BUCKET}/log.txt) and ![]({BUCKET}/map.png)\n\
+             ![elsewhere](https://example.com/a.png)"
+        ));
+        assert_eq!(
+            md,
+            format!(
+                "📎 [Warp core plans]({plans})\n\n\
+                 🎞 [drill.mp4]({drill}) <video controls src=\"{drill}\"></video>\n\n\
+                 ![main viewer]({viewscreen}) and [the log]({log}) and ![map.png]({map})\n\n\
+                 ![elsewhere](https://example.com/a.png)\n",
+                plans = key("plans.pdf"),
+                drill = key("drill.mp4"),
+                viewscreen = key("viewscreen.png"),
+                log = key("log.txt"),
+                map = key("map.png"),
+            )
+        );
+        assert!(!md.contains("amazonaws.com/"), "{md}");
     }
 
     /// A body already in CommonMark — blank lines between blocks, no

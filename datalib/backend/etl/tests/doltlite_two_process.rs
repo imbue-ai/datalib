@@ -75,9 +75,6 @@ fn a_reader_pins_an_earlier_commit_while_the_writer_keeps_committing() {
     t.release(&mut writer);
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return; // stock libsqlite3: no commits, nothing to pin.
-    }
     let reader = t.report("reader.json");
 
     assert_stable_at_seed(&reader);
@@ -110,9 +107,6 @@ fn a_writer_opens_and_commits_under_a_reader_that_is_already_open() {
         &t.path("seed.json"),
     ]);
     t.wait("seeder", &mut seeder);
-    if t.report("seed.json")["dolt"] == Value::Bool(false) {
-        return;
-    }
     let pin = std::fs::read_to_string(t.dir.path().join("pin")).unwrap();
 
     let mut reader = t.spawn(&[
@@ -208,9 +202,6 @@ fn a_churning_reader_never_makes_the_writers_commit_fail() {
     t.wait("reader", &mut reader);
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return;
-    }
     let reader = t.report("churn.json");
     let commits = writer["commits"].as_array().map_or(0, Vec::len);
     assert_eq!(
@@ -270,9 +261,6 @@ fn a_reader_asking_dolt_status_never_makes_the_writers_commit_fail() {
     t.wait("reader", &mut reader);
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return;
-    }
     let reader = t.report("churn.json");
     let commits = writer["commits"].as_array().map_or(0, Vec::len);
     assert_eq!(
@@ -338,9 +326,6 @@ fn a_history_reader_never_makes_the_writers_commit_fail() {
     t.wait("reader", &mut reader);
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return;
-    }
     let reader = t.report("history.json");
     let commits = writer["commits"].as_array().map_or(0, Vec::len);
     assert_eq!(
@@ -410,9 +395,6 @@ fn a_held_read_transaction_is_a_snapshot_while_the_writer_seals() {
     t.wait("reader", &mut reader);
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return;
-    }
     let reader = t.report("txn.json");
     assert_eq!(errors(&writer), Vec::<String>::new(), "writer errors");
     assert_reads_only_sealed_commits(&writer, &seed, samples(&reader));
@@ -446,9 +428,6 @@ fn the_harness_writer_seals_an_existing_store_beside_a_read_transaction() {
         &t.path("seed.json"),
     ]);
     t.wait("seeder", &mut seeder);
-    if t.report("seed.json")["dolt"] == Value::Bool(false) {
-        return;
-    }
     let seed = std::fs::read_to_string(t.dir.path().join("pin")).unwrap();
 
     let mut reader = t.spawn(&[
@@ -510,12 +489,11 @@ struct BranchRun {
 /// A reader with a branch of its own, fast-forwarded to `main` on each
 /// refresh, beside the real `commit_run` writer. Guards the writer's seals
 /// against a ref-moving reader, which refused some of them on doltlite 0.50.3
-/// (`docs/dev/doltlite.md` § "Locks and writers"). Returns the writer's
-/// report and each reader's, after checking nobody saw an error and every
-/// reader read only sealed commits, one commit per refresh.
+/// (`docs/dev/doltlite.md` § "Locks and writers"). Checks nobody saw an
+/// error and every reader read only sealed commits, one commit per refresh.
 // The timings go to the test log; there is no progress bar to corrupt here.
 #[allow(clippy::disallowed_macros)]
-fn branch_readers_beside_a_sealing_writer(run: BranchRun) -> Option<(Value, Vec<Value>)> {
+fn branch_readers_beside_a_sealing_writer(run: BranchRun) {
     let t = Scratch::new();
     let commits = run.commits.to_string();
     let txn_ms = run.txn_ms.to_string();
@@ -575,9 +553,6 @@ fn branch_readers_beside_a_sealing_writer(run: BranchRun) -> Option<(Value, Vec<
     }
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return None;
-    }
     let reports: Vec<Value> = (0..run.readers)
         .map(|i| t.report(&format!("reader-{i}.json")))
         .collect();
@@ -650,7 +625,6 @@ fn branch_readers_beside_a_sealing_writer(run: BranchRun) -> Option<(Value, Vec<
         Some(every_commits_rows),
         "rows the writer committed are missing from main"
     );
-    Some((writer, reports))
 }
 
 #[test]
@@ -797,8 +771,7 @@ fn detached_readers_beside_a_sealing_writer(readers: usize, commits: u64, txn_ms
 }
 
 /// [`detached_readers_beside_a_sealing_writer`] with `flags` passed to
-/// each `rev-read`; the readers' reports, or none when this doltlite has
-/// no commits to read.
+/// each `rev-read`; the readers' reports.
 #[allow(clippy::disallowed_macros)]
 fn detached_readers_reading(
     readers: usize,
@@ -858,9 +831,6 @@ fn detached_readers_reading(
         t.wait("reader", c);
     }
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return Vec::new();
-    }
     let reports: Vec<Value> = (0..readers)
         .map(|i| t.report(&format!("reader-{i}.json")))
         .collect();
@@ -1005,9 +975,6 @@ fn a_second_writer_in_another_process_is_refused_and_told_who_holds_the_store() 
     });
     t.release(&mut holder);
     let holder = t.report("holder.json");
-    if holder["dolt"] == Value::Bool(false) {
-        return;
-    }
     assert_eq!(errors(&holder), Vec::<String>::new(), "holder errors");
     assert!(
         holder["commits"].as_array().map_or(0, Vec::len) > at_refusal,
@@ -1077,10 +1044,7 @@ fn a_transaction_a_killed_writer_never_committed_leaves_no_rows_behind() {
         "--out",
         &t.path("hang.json"),
     ]);
-    if t.await_file("ready", &mut writer) == "no-dolt" {
-        writer.kill().expect("kill");
-        return;
-    }
+    t.await_file("ready", &mut writer);
     writer.kill().expect("kill -9 the writer mid-transaction");
     writer.wait().expect("reap");
 
@@ -1118,10 +1082,7 @@ fn rows_a_killed_writer_committed_at_the_sql_level_are_discarded_by_the_next_ope
         "--out",
         &t.path("hang.json"),
     ]);
-    if t.await_file("ready", &mut writer) == "no-dolt" {
-        writer.kill().expect("kill");
-        return;
-    }
+    t.await_file("ready", &mut writer);
     writer
         .kill()
         .expect("kill -9 the writer after its SQL commit");
@@ -1165,10 +1126,7 @@ fn a_seal_a_killed_writer_committed_but_never_published_is_published_by_the_next
         "--out",
         &t.path("hang.json"),
     ]);
-    if t.await_file("ready", &mut writer) == "no-dolt" {
-        writer.kill().expect("kill");
-        return;
-    }
+    t.await_file("ready", &mut writer);
     writer
         .kill()
         .expect("kill -9 the writer between its dolt_commit and its publish");
@@ -1309,10 +1267,6 @@ fn what_a_reader_sees_while_a_writer_deletes_and_reloads() {
     t.wait("reader", &mut reader);
     t.wait("writer", &mut writer);
 
-    let writer = t.report("hold.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return;
-    }
     let reader = t.report("watch.json");
     let seen = seen_by_phase(&reader);
     for phase in [

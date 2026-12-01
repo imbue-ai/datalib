@@ -14,9 +14,9 @@
                                                   a calendar's occurrences in a window of
                                                   days, one row each, replaced whole by each
                                                   run (`calendar_render/src/occurrences/`)
-<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   grid_rows / markdowns / edges / problems /
+<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   grid_rows / documents / edges / problems /
                                                   nodes and filings (the tree the rows sit in;
-                                                  data_nodes is what each document says of it) /
+                                                  data_nodes is what each node's one owner says of it) /
                                                   contact_records, their handles and numbers, and
                                                   document_contacts
                                                   (who each handle is, per source, and how much
@@ -57,6 +57,11 @@
                                                   only by the `unified_grid_and_search_index`
                                                   applet, read by `datalib-http`, which
                                                   leaves them out of the Manage counts
+<data_root>/datalib_curated/datalib_home/home.doltlite_db
+                                                  the folders a person made under Home in
+                                                  the Library tree and the links in them;
+                                                  written and read only by the
+                                                  `unified_grid_and_search_index` applet
 <data_root>/system/disk_stats.sqlite              bytes on disk, and free space on
                                                   the disk, over time (plain SQLite;
                                                   any sqlite3 opens it)
@@ -113,6 +118,10 @@
                                                   (`packages.md`)
 <data_root>/system/latchkey/                      a protected library's sign-ins, latchkey's
                                                   own files (`datalib/tauri/README.md`)
+<data_root>/system/library-id                     the library's uuid, minted by the first
+                                                  server to open it and never changed; a
+                                                  copied `datalib:` link carries it
+                                                  (`datalib/backend/uri/README.md`)
 <data_root>/system/library-summary.json           source count, bytes on disk and the last
                                                   sync's end, for the desktop app's list of
                                                   libraries; datalib-http rewrites it when
@@ -215,9 +224,16 @@ window is full.
 hosts are not loaded by the UI until a person lets them load, because
 loading one tells its host who opened the document and when. A
 decision is a row in `remote_media_allow` — its `scope` is `url`,
-`document`, `host` or `source` and its `key` the thing named. The
-server is the one judge of what a row covers
-(`http/src/remote_media.rs`): the document view asks it which of a
+`document`, `host` or `source` and its `key` the thing named, or
+`record` and `<source id>/<file id>` for one file a source skipped for
+its size. One function judges what a row covers,
+`app_schema::remote_media::covering`, and two readers ask it. Every
+ingest run reads the rows read-only (`datalib_core::asked_for`): a
+source fetches a `record` file despite its limit, and email fetches the
+remote images its rows cover into its own blob store, where its
+documents then link them (`etl/providers/email/INGEST.md`). The server
+asks it for every other source's remote media: the document view asks
+which of a
 document's references may load (`POST /api/remote_media/check`, with
 the document's `markdown_uuid` and source id, since a `document` or
 `source` row covers only what is loaded for it) and renders under the

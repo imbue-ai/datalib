@@ -45,7 +45,7 @@ use status::{StatusView, StepEdges};
 
 pub use dashboard::get_dashboard;
 pub use items::{by_step as items_by_step, WINDOW as ITEMS_WINDOW};
-pub use problems::{counts_by_step, IndexCounts, ProblemCounts};
+pub use problems::{counts_by_step, writing, IndexCounts, ProblemCounts};
 pub use queue::{owed_by_step, queue_drain, Owed, QueueDrain};
 pub use spend::by_step as spend_by_step;
 pub use status::dropped_detail;
@@ -449,7 +449,7 @@ pub async fn post_entities(
         .entities
         .iter()
         .filter_map(|uri| {
-            let view = entity_view(&rows, datalib_columns::Entity::parse(uri)?)?;
+            let view = entity_view(&rows, datalib_uri::Name::parse(uri)?)?;
             Some((uri.clone(), serde_json::to_value(view).ok()?))
         })
         .collect();
@@ -458,15 +458,15 @@ pub async fn post_entities(
 
 /// A step is named under its group ("Slack · Download"), since a chip
 /// shows it away from the table that nests it.
-fn entity_view(rows: &[ManageRow], entity: datalib_columns::Entity) -> Option<EntityView> {
-    use datalib_columns::Entity;
+fn entity_view(rows: &[ManageRow], entity: datalib_uri::Name) -> Option<EntityView> {
+    use datalib_uri::Name;
     let group_label = |id: &str| {
         rows.iter()
             .find(|r| r.kind == RowKind::Group && r.id == id)
             .map(|r| r.name.label.clone())
     };
     match entity {
-        Entity::Group(id) => {
+        Name::Group { id } => {
             let row = rows
                 .iter()
                 .find(|r| r.kind == RowKind::Group && r.id == id)?;
@@ -478,7 +478,7 @@ fn entity_view(rows: &[ManageRow], entity: datalib_columns::Entity) -> Option<En
                 row: row.clone(),
             })
         }
-        Entity::Step(id) => {
+        Name::Step { id } => {
             let row = rows
                 .iter()
                 .find(|r| r.kind == RowKind::Step && r.id == id)?;
@@ -494,6 +494,7 @@ fn entity_view(rows: &[ManageRow], entity: datalib_columns::Entity) -> Option<En
                 row: row.clone(),
             })
         }
+        _ => None,
     }
 }
 

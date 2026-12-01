@@ -54,7 +54,7 @@ it rendered. What is bought is that two sources over overlapping data
 account it came from — just work, as two sets of rows, with nothing to
 refuse and nothing to merge. Finding the same upstream thing across two
 sources is a query over the backpointer columns, not something the id
-does. Which source a row came from is `markdowns.source_id`.
+does. Which source a row came from is `documents.source_id`.
 
 ### The layout: the stamp first, then the hash
 
@@ -91,7 +91,7 @@ URL. Documents are also
 rewritten every sync their chat is touched, wherever their first message
 fell, so a time prefix buys them no adjacency — clustering at the left
 edge does. The same goes for a page Datalib composes (a source's
-timeseries, a storage report) and for a device row whose stamp is its
+timeseries) and for a device row whose stamp is its
 latest reading. What carries a stamp is the record with a stamp of its
 own: a message, a comment, a PR, a page Notion dated, a PDF whose Info
 dictionary dated it.
@@ -141,11 +141,8 @@ driver named) keeps a map from id to key, as beeper's parse does.
 
 ### Rows Datalib itself mints
 
-Two kinds of row are about a source's data without being it:
+One kind of row is about a source's data without being it:
 
-- a source's **storage report** (`datalib_step::introspect`) takes
-  `IdNamespace::Datalib` under the source's own group id, so it can
-  never collide with the rows it measures;
 - a **diff group's** rows are the source's own render, run under the
   diff group's name (`datalib_step::render_diff`). The source
   component of every id is then the diff group's, so the diff's rows
@@ -190,7 +187,7 @@ from:
 | `upstream_entity_kind` | The `entity_kind` component — the upstream's vocabulary |
 | `upstream_account` | The account the record itself names; NULL when it names none. Not `account`, which is the login the mirror was fetched under |
 
-Together with `provider` (its own column), `markdowns.source_id` (the
+Together with `provider` (its own column), `documents.source_id` (the
 source) and `created_at_utc` (the stamp) that is the entire recipe, so
 `entity_id(provider, source_id, upstream_account, upstream_entity_kind,
 upstream_id, stamp_of(uuid)) == uuid` holds by construction, with
@@ -303,7 +300,7 @@ back by render as the natural key.
 | github, gitlab | none — the repository / project leads the key: `{repo}#{number}` | PRs, MRs, comments, reviews, notes — the record's own `created_at` |
 | google_takeout | none — a Chat message id names its space, a Voice row id is the ingest's | messages, a Chat message's earlier versions |
 | linkedin | none — keyed on the profile URL, the post link, the raw row id; the one skills page on its kind | messages, shares, comments |
-| notion | none — page, discussion and comment ids are Notion UUIDs, the backpointer rather than the key; `notion_page_uuid` holds the page's Datalib id; the table of contents is keyed `toc`, an anchor in it on the Notion id of what it lists | pages, comments — Notion's `created_time` |
+| notion | none — page, discussion and comment ids are Notion UUIDs, the backpointer rather than the key; `notion_page_uuid` holds the page's Datalib id | pages, comments — Notion's `created_time` |
 | pdf | none — keyed on the blake3, so two copies within a source are one row | documents and pages, when the Info dictionary dates the file |
 | markdown | none — keyed on the note's path under the folder, so a rename is a new note | none — an edit moves the file's mtime, and must not move the note's id |
 | perseus | none — keyed on the CTS locator and edition | none — a classical text has no stamp of its own |

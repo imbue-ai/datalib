@@ -23,11 +23,11 @@ use axum::{
 use datalib_core::repo::DynAppRepo;
 use datalib_dag::supervisor::store::RequestRow;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod allowed_hosts;
 pub mod applet_memory;
 pub mod applets;
 pub mod auth;
@@ -41,6 +41,7 @@ mod embed;
 pub mod frontend;
 pub mod history;
 pub mod library_bin;
+pub mod library_id;
 pub mod lock;
 pub mod logging;
 pub mod loop_guard;
@@ -63,6 +64,7 @@ pub mod ui_state;
 pub mod usage;
 pub mod watch;
 
+pub use allowed_hosts::AllowedHosts;
 pub use auth::ApiToken;
 pub use boot::build_state;
 pub use embed::FrameAncestors;
@@ -100,6 +102,9 @@ pub struct AppState {
     /// Who may frame the app page (`$DATALIB_FRAME_ANCESTORS`); nobody,
     /// unless Imbue Studio's launcher names its frames.
     pub frame_ancestors: FrameAncestors,
+    /// The `Host` names the server answers to besides the loopback ones
+    /// (`$DATALIB_ALLOWED_HOSTS`); see [`crate::allowed_hosts`].
+    pub allowed_hosts: AllowedHosts,
     /// Bytes on disk, over time. A background task folds what it finds in
     /// here so `GET /api/pipeline/storage` reads a snapshot rather than
     /// walking the disk per open tab. See [`crate::usage`].
@@ -164,6 +169,9 @@ pub struct Health {
     /// can tell a coding agent where to read it (see `handoff.ts`);
     /// reaching this response already required holding the token.
     pub token_file: String,
+    /// The library's id (`library_id`), which a copied `datalib:` link
+    /// carries. `None` only for a state no boot built.
+    pub library_id: Option<String>,
     /// A latchkey run from a person's terminal signs in to `~/.latchkey`,
     /// not this library, so the wizard offers no command to run.
     pub protected_library: bool,
@@ -205,6 +213,7 @@ pub fn router(state: AppState) -> Router {
 fn routes(state: AppState) -> Router {
     // Cloned out before `state` is moved into `with_state` below.
     let gate = state.api_token.clone();
+    let allowed_hosts = state.allowed_hosts.clone();
     let echoes = state.echoes.clone();
     Router::new()
         .route("/api/health", get(health))
@@ -288,7 +297,7 @@ fn routes(state: AppState) -> Router {
         .route("/api/frontend", get(get_frontend))
         // Remote media a document was let load (remote_media.rs): the
         // bytes, fetched once into the CAS, and the allow-list.
-        .route("/api/remote_media", get(remote_media::get_media))
+        .route(remote_media::ROUTE, get(remote_media::get_media))
         .route(
             "/api/remote_media/allow",
             get(remote_media::list_allows).post(remote_media::post_allow),
@@ -299,6 +308,8 @@ fn routes(state: AppState) -> Router {
         )
         .route("/api/remote_media/fetched", get(remote_media::list_media))
         .route("/api/remote_media/check", post(remote_media::check))
+        // Which keys a document names hold bytes (data.rs).
+        .route("/api/data/held", post(data::post_held))
         // Component code, addressed by content. Flat across every
         // namespace, so byte-identical components resolve to one URL
         // and the browser evaluates them once. See frontend.rs.
@@ -339,7 +350,11 @@ fn routes(state: AppState) -> Router {
             gate,
             auth::require_token,
         ))
-        // Outside the token gate, so a refused request is logged too.
+        .layer(axum::middleware::from_fn_with_state(
+            allowed_hosts,
+            allowed_hosts::only_allowed_hosts,
+        ))
+        // Outside both gates, so a refused request is logged too.
         .layer(axum::middleware::from_fn_with_state(
             echoes,
             request_log::record,
@@ -371,6 +386,7 @@ async fn health(State(s): State<AppState>) -> Json<Health> {
         root: s.root.display().to_string(),
         root_exists: s.root.exists(),
         token_file: s.api_token.token_file().display().to_string(),
+        library_id: crate::library_id::read(&s.root).ok().flatten(),
         protected_library: protected_library(),
     })
 }
@@ -563,17 +579,6 @@ pub struct LibEntry {
     pub meta: frontend::Meta,
 }
 
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    let digest = h.finalize();
-    let mut hash = String::with_capacity(64);
-    for b in digest.iter() {
-        hash.push_str(&format!("{b:02x}"));
-    }
-    hash
-}
-
 /// `GET /api/lib/{name}` — the source behind `comp.user.{name}`.
 ///
 /// A convenience for an agent about to edit a component: the store
@@ -628,7 +633,7 @@ async fn put_lib(
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
 
-    let hash = sha256_hex(req.source.as_bytes());
+    let hash = frontend::component_hash(req.source.as_bytes());
     let js = dir.join(format!("{hash}.js"));
     // Content-addressed: identical source is already the right file.
     if !js.exists() {
@@ -886,7 +891,7 @@ pub struct ConfigResponse {
     pub latchkey_cli: String,
     /// The launch's upgrade: the steps the loop runs `--prepare` for, and
     /// the ones whose `--prepare` reported `needs_rerun`, which the loop
-    /// runs and the page waits on.
+    /// runs before the upgrade is over.
     pub upgrade: UpgradeView,
     /// The newest "Free up disk space" since this server started, while
     /// it runs and after: how each step it runs with `--compact` or
@@ -1462,8 +1467,14 @@ pub async fn dag_snapshot(
         &datalib_runs::latest_metric(root, datalib_problems::METRIC).await?,
         &datalib_runs::latest_metric(root, datalib_metrics::FAILED_PROCESSES).await?,
     );
-    // Read-only, from the index and the mutes store (problem_mutes/README.md).
-    let problem_rows = datalib_problem_mutes::counts(root)
+    // Read-only, from every step's stores and the mutes store; a running
+    // step's own stores are not opened (problem_mutes/README.md).
+    let writing = manage::writing(
+        &state.steps,
+        run.as_ref().map(|r| r.run_id.as_str()),
+        &problems,
+    );
+    let problem_rows = datalib_problem_mutes::counts(root, &writing)
         .await
         .unwrap_or_else(|e| {
             tracing::warn!("could not count the problems in the index, so none are drawn: {e:#}");

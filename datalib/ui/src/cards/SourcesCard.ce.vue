@@ -21,7 +21,7 @@ import { entities } from "./entities";
 import type { TableGridApi } from "./tableGridApi";
 
 // `add`: open on the add-source form, as the Dashboard's "Add source" does.
-const props = defineProps<{ ctx: CardCtx; add?: boolean }>();
+const props = defineProps<{ ctx: CardCtx; add?: boolean; packages?: boolean }>();
 
 props.ctx.setTitle("Sources");
 props.ctx.setHelp(SOURCES_HELP);
@@ -99,14 +99,16 @@ function quantityPart(cls: string, q: Quantity, counted: string): HTMLElement {
 /// with work queued goes on to say how much and when it is done:
 /// "Running · 2 minutes ago · 1,204 to go · 3m left"; a row at rest whose
 /// last run left work undone says how much: "Stopped · 1 hour ago · 412
-/// owed". The mark carries
+/// owed". A running step ends with what it says it is doing, which is
+/// the one thing that moves while a long phase counts nothing: "building
+/// the search indexes: 7 of 20 done". The mark carries
 /// the word for assistive tech (`role="img"`), and the cell keeps the
 /// shared `tg-status*` classes the tests read it by.
 function statusCell(s: StatusView | null, row: Row | undefined): HTMLElement {
   const wrap = document.createElement("span");
   if (!s) return wrap;
   const key = s.key.replace(/[\s_]+/g, "-");
-  wrap.className = `tg-status tg-status-${key} sx-status sx-tone-${statusTone(s.key)}`;
+  wrap.className = `tg-status tg-status-${key} sx-status tone-${statusTone(s.key)}`;
   wrap.title = s.detail ? `${s.label} — ${s.detail}` : s.label;
   const mark = document.createElement("span");
   mark.className = s.key === "running" ? "tg-spinner sx-spinner" : "sx-dot";
@@ -130,6 +132,12 @@ function statusCell(s: StatusView | null, row: Row | undefined): HTMLElement {
   }
   if (row && quantityText(row.eta)) wrap.appendChild(quantityPart("sx-eta", row.eta, "left"));
   if (row && quantityText(row.owed)) wrap.appendChild(quantityPart("sx-owed", row.owed, "owed"));
+  if (row?.kind === "step" && s.key === "running" && s.detail) {
+    const doing = document.createElement("span");
+    doing.className = "sx-doing";
+    doing.textContent = s.detail;
+    wrap.appendChild(doing);
+  }
   return wrap;
 }
 
@@ -147,6 +155,7 @@ const columnOverrides: Record<string, Partial<Column<Row>>> = {
 
 onMounted(() => {
   if (props.add) openAdd();
+  if (props.packages) packagesOpen.value = true;
 });
 
 // A group's or step's Name is its chip (sourcesCardModel's `decorate`),

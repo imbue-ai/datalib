@@ -43,6 +43,7 @@ async fn app() -> (axum::Router, ApiToken) {
         )),
         api_token: api_token.clone(),
         frame_ancestors: Default::default(),
+        allowed_hosts: Default::default(),
     };
     (router(state), api_token)
 }

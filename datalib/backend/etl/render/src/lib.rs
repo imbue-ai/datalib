@@ -4,7 +4,7 @@
 //!
 //! It sits above [`datalib_etl`] rather than inside it because this is
 //! the only side that knows `datalib_schema` — the `grid_rows` /
-//! `edges` / `markdowns` tables the UI reads. A downloader links
+//! `edges` / `documents` tables the UI reads. A downloader links
 //! `datalib_etl` and stops there, so moving a `grid_rows` column does
 //! not rebuild the code that fetches from Slack.
 
@@ -16,6 +16,7 @@ pub mod html;
 pub mod indexed_markdown;
 pub mod inputs;
 pub mod item;
+pub mod kinds;
 pub mod message;
 mod names;
 pub mod not_read;

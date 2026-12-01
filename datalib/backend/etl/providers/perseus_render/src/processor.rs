@@ -62,6 +62,7 @@ impl SourceRender for PerseusRender {
             .map(|f| Input::new("file", f.clone()))
             .collect();
         ctx.declare_render_unit(&render::render_unit_key(ctx.name), &inputs)?;
+        render::emit_containers(&parsed, ctx.name, &mut |n| ctx.emit_node(n))?;
         let mut on_doc = |md| ctx.emit_doc(md);
         render::render_all(&parsed, &alignments, ctx.name, ctx.progress, &mut on_doc)
             .context("perseus render_all")?;

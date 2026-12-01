@@ -50,6 +50,10 @@ NS = uuid.uuid5(uuid.NAMESPACE_DNS, "codex-tng.datalib")
 CWD = "/Users/picard/src/enterprise"
 CLI_VERSION = "0.115.0"
 MODEL = "gpt-5.3-codex"
+# Images as Codex writes them: `data:` URLs. Each is a file signature and
+# nothing after it, enough for a sniffer to name the type.
+PNG_DATA_URL = "data:image/png;base64,iVBORw0KGgo="
+GIF_DATA_URL = "data:image/gif;base64,R0lGODlh"
 MODEL_NEW = "gpt-5.6-terra"
 CLI_VERSION_NEW = "0.155.1"
 GIT = {
@@ -233,12 +237,15 @@ class Rollout:
             },
         )
         content: list[dict] = [{"type": "input_text", "text": prompt}]
-        content += [
-            {"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="}
-        ] * images
+        content += [{"type": "input_image", "image_url": PNG_DATA_URL}] * images
         self.item({"type": "message", "role": "user", "content": content})
+        # The event carries the prompt's pictures a second time.
         self.event(
-            "user_message", message=prompt, images=[], local_images=[], text_elements=[]
+            "user_message",
+            message=prompt,
+            images=[PNG_DATA_URL] * images,
+            local_images=[],
+            text_elements=[],
         )
         return turn_id
 
@@ -377,6 +384,28 @@ class Rollout:
                 "internal_chat_message_metadata_passthrough": self._passthrough(),
             },
             metadata={"client_authored": False, "fallback_token_limit_override": 12000},
+        )
+
+    def view_image(self, path: str, data_url: str) -> None:
+        """The `view_image` tool: a function call naming a file, answered
+        with the picture as a content item."""
+        call_id = self._call_id()
+        self.item(
+            {
+                "type": "function_call",
+                "name": "view_image",
+                "arguments": json.dumps({"path": path}),
+                "call_id": call_id,
+                "internal_chat_message_metadata_passthrough": self._passthrough(),
+            }
+        )
+        self.item(
+            {
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": [{"type": "input_image", "image_url": data_url}],
+                "internal_chat_message_metadata_passthrough": self._passthrough(),
+            }
         )
 
     def turn_end(self, turn_id: str, last: str | None = None) -> None:
@@ -688,6 +717,7 @@ def thread_3() -> Rollout:
         '/var/log/warp-core.log"});',
         "2364-04-13T02:14 containment 0.94\n2364-04-13T02:15 containment 0.97\n",
     )
+    r.view_image(f"{CWD}/containment_plot.gif", GIF_DATA_URL)
     r.assistant(
         "Two events crossed 0.9, both at 02:14-02:15. That is the window to "
         "look at; everything else sits under 0.6."

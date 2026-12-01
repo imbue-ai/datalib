@@ -15,9 +15,12 @@ sign-in, the wizard's account row, or a provider's HTTP client.
   bundled runtime ships that version beside its own Node. Nothing runs
   whatever `latchkey` happens to be on the PATH.
 - **Requests** go through `datalib_etl_web::http::latchkey_curl`, which
-  sets `LATCHKEY_CURL` to our router curl so that Cloudflare-fronted
-  hosts get the Chrome-impersonating curl
-  ([`curl_impersonate.md`](curl_impersonate.md)).
+  sets `LATCHKEY_CURL` on the `latchkey` it starts to our router curl, so
+  that Cloudflare-fronted hosts get the Chrome-impersonating curl
+  ([`curl_impersonate.md`](curl_impersonate.md)). It also points that
+  `latchkey`'s `CURL_HOME` at a directory holding an empty `.curlrc`, so
+  the curl it runs reads no `~/.curlrc`, and passes `--globoff`, so a
+  URL holding `[…]` or `{…}` is the one request latchkey checked.
 - **The wizard** runs the other commands (`services info`,
   `auth browser`, `auth set`, `ensure-browser`, and for Google
   `auth browser-prepare` and `auth prepare`) from
@@ -296,9 +299,15 @@ renews must check the account it got before using it
 ## When it fails
 
 - `latchkey curl` exits 1 when latchkey will not send the request at
-  all: no credential, a missing plugin, a refresh that failed. Every
-  later request would fail the same way, so a provider should end the
-  run on it rather than retry (see `garmin/src/ingest/api.rs`).
+  all: no credential, a missing plugin, a refresh that failed, a
+  keychain prompt nobody answered, a gateway that did not answer. Every
+  later request would fail the same way, so a provider ends the run on
+  it rather than retry. The exit alone cannot say whether signing in
+  again would help, so a provider asks `HttpError::what_failed`
+  (`datalib/backend/etl/web/src/http.rs`), which reads what latchkey
+  printed: `Credential` is a sign-in to ask for; `Latchkey` is anything
+  else that stops every request, shown as latchkey wrote it with no
+  sign-in advice.
 - When latchkey's permissions refuse a request, a local latchkey exits
   126 and a gateway answers 403 with `"latchkeyError": true`. The HTTP
   layer turns both into `HttpError::NotPermitted` before a provider
@@ -307,6 +316,14 @@ renews must check the account it got before using it
   permission can. Behind a gateway (`LATCHKEY_GATEWAY` set), a step's
   sign-in hint points at the gateway instead of `latchkey auth browser`,
   which the gateway refuses.
+- A request that gets no answer within its timeout fails as
+  `HttpError::Timeout`, and leaves nothing running. The HTTP layer
+  SIGKILLs latchkey when it stops waiting, and also passes curl
+  `--max-time` with the same timeout: latchkey starts curl as a child
+  that a kill of latchkey does not reach, so curl ends by itself
+  instead of holding the connection, and the credential on its command
+  line, until the server answers. Both are in the step's process group,
+  so a step the runner stops takes them with it.
 - **latchkey's own message is shown and logged as it printed it.**
   Every error latchkey prints is one of its typed messages, and none
   repeats a header or token it was handed; curl runs with `-sS` and
@@ -319,7 +336,15 @@ renews must check the account it got before using it
   `datalib/backend/probe/src/issue.rs`, worded in
   `datalib/ui/src/config/issues.ts`.
 
-## A pasted credential is on latchkey's command line
+## A credential is on a command line while it is used
+
+**Every request `latchkey curl` makes puts its credential on curl's
+command line.** latchkey adds the stored credential to the arguments it
+starts curl with (an `Authorization` header, a cookie, a user and
+password), so for as long as the request runs, another user on the
+machine can read it with `ps`. Nothing on Datalib's side can change
+this: the arguments are latchkey's. It is open until a pinned latchkey
+hands curl the credential some other way.
 
 The wizard's paste form stores a credential with `latchkey auth set
 <service> -H '<header>'` (or `-u user:password`, or `auth set-nocurl

@@ -2,7 +2,7 @@
 //! the host-runtime helpers every binary shares.
 
 pub mod app_store;
-pub mod deeplink;
+pub mod asked_for;
 pub mod disk;
 pub mod repo;
 pub mod store;

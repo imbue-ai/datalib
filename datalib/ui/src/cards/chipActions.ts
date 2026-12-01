@@ -16,7 +16,14 @@ import type { MenuEntry } from "@/grid/menu";
 import { filterToken } from "@/grid/query";
 import { pushToast } from "@/toasts";
 import { menuTarget, rowActions, withBrowse } from "./rowActions";
-import { contactSubject, pageSubject, personSource, searchSource } from "./cardSources";
+import {
+  contactSubject,
+  pageSubject,
+  personSource,
+  revealSource,
+  searchSource,
+} from "./cardSources";
+import { LOCATE_LABEL, askToLocate, isTreeName } from "./library";
 import {
   chipLook,
   chipMenu,
@@ -49,7 +56,8 @@ import {
   documentMenu,
 } from "./documentChip";
 import { nodeCardSource, nodeMenu } from "./nodeChip";
-import { parseNode } from "@/uri";
+import { outsideLink } from "@/outsideLink";
+import { parseNode, writeContact, writeDoc } from "@/uri";
 import { CONTACT, type ChipRef } from "@/search/queryText";
 import { dateCopyText, dateMenu, dateWallText, dayQuery, parseStamp, sideQuery } from "./dates";
 import { labelMenu, labelQuery } from "./labelChip";
@@ -76,6 +84,7 @@ export type Chip = { ref: AnyChipRef; shownAs: string };
  *  log, then write to it, copy it, search for it, and add it. */
 export const CHIP_ACTIONS = [
   "open",
+  "locate",
   "log",
   "compose",
   "copy-id",
@@ -123,18 +132,20 @@ export function menuPlacement(
   };
 }
 
-/** The row's entries a chip leaves out: the ones that need the config's
- *  text, which only the Sources card holds, and the ones the chip's own
- *  entries already are (its dashboard is the chip's Open; its id is the
- *  chip's Copy). */
-const NOT_ON_A_CHIP: MenuAction[] = ["edit", "rename", "remove", "compare", "dashboard", "copy_id"];
-const EDIT_IN_SOURCES = "Edit settings from the Sources card";
+/** The row's entries a chip leaves out, since the chip's own entries
+ *  already are them: its id is the chip's Copy, and a step's sync
+ *  dashboard is the step chip's Open. Edit settings, Rename and Remove
+ *  open the Sources card and do it there (`rowActions.ts`). */
+function notOnAChip(row: ManageRow): MenuAction[] {
+  return row.kind === "step" ? ["copy_id", "dashboard"] : ["copy_id"];
+}
 
 /** A group's or step's Sources row as chip entries: what `rowMenu` offers
- *  it, less `NOT_ON_A_CHIP`, a line where the row's menu draws one. */
+ *  it, less `notOnAChip`, a line where the row's menu draws one. */
 export function rowEntries(row: ManageRow): ChipEntry[] {
   const canReveal = isDesktopApp();
-  const target = menuTarget(withBrowse(row, new Map(), canReveal), EDIT_IN_SOURCES);
+  const target = menuTarget(withBrowse(row, new Map(), canReveal), null);
+  const left = notOnAChip(row);
   const out: ChipEntry[] = [];
   let line = true;
   for (const e of rowMenu([target], { canReveal, revealLabel: revealActionLabel() })) {
@@ -142,12 +153,12 @@ export function rowEntries(row: ManageRow): ChipEntry[] {
       line = true;
       continue;
     }
-    if (NOT_ON_A_CHIP.includes(e.action)) continue;
+    if (left.includes(e.action)) continue;
     out.push({
       id: `row:${e.action}`,
       label: e.name,
       disabled: e.disabled,
-      danger: e.action === "reset" || e.action === "stop",
+      danger: e.action === "reset" || e.action === "stop" || e.action === "remove",
       ...(line ? { separator: true } : {}),
     });
     line = false;
@@ -251,38 +262,61 @@ export function chipMenuOf(chip: Chip): ChipEntry[] {
   const { ref, shownAs } = chip;
   switch (ref.kind) {
     case "entity":
-      return entityChipMenu(ref.uri, chipName(chip), entities.get(ref.uri)?.row);
+      return withLocate(ref, entityChipMenu(ref.uri, chipName(chip), entities.get(ref.uri)?.row));
     case "person":
       return chipMenu(ref.handle, shownAs, people.get(ref.handle) ?? NOBODY, hasContactsApp());
     case "contact": {
       const name = chipName(chip);
-      return [
+      return withLocate(ref, [
         { id: "open", label: "Open contact" },
         { id: "copy-name", label: `Copy “${name}”`, separator: true },
         { id: "search", label: `Everything with ${name}`, separator: true },
-      ];
+      ]);
     }
     case "page": {
       const add: ChipEntry[] = hasContactsApp()
         ? [{ id: "add", label: "Add to contacts…", separator: true }]
         : [];
-      return [
+      return withLocate(ref, [
         { id: "open", label: "Open" },
         { id: "copy-name", label: `Copy “${chipName(chip)}”`, separator: true },
         ...add,
-      ];
+      ]);
     }
     case "document":
-      return documentMenu(ref.uri, chipName(chip));
+      return withLocate(ref, documentMenu(ref.uri, chipName(chip)));
     case "label":
       return labelMenu(ref.name);
     case "node":
-      return nodeMenu(ref.uri, chipName(chip));
+      return withLocate(ref, nodeMenu(ref.uri, chipName(chip)));
     case "date": {
       const s = parseStamp(ref.datetime);
       return s ? dateMenu(ref.datetime, s) : [];
     }
   }
+}
+
+/** A menu with "Show in canonical location" after its first entry: for a
+ *  chip naming what has a place in the Library tree (a source, a step, a
+ *  node, a document, a contact, a contact's page), which opens the
+ *  Library there. A handle has none: it can be on several contacts. */
+function withLocate(ref: AnyChipRef, entries: ChipEntry[]): ChipEntry[] {
+  if (entries.length === 0 || locatedName(ref) === null) return entries;
+  return [entries[0], { id: "locate", label: LOCATE_LABEL }, ...entries.slice(1)];
+}
+
+/** The `datalib:` name a chip's thing has a place in the tree by: a
+ *  contact's page by the document it is. */
+export function locatedName(ref: AnyChipRef): string | null {
+  const uri =
+    ref.kind === "entity" || ref.kind === "node" || ref.kind === "document"
+      ? ref.uri
+      : ref.kind === "contact"
+        ? writeContact(ref.id)
+        : ref.kind === "page"
+          ? writeDoc({ page: ref.page, section: null })
+          : null;
+  return uri !== null && isTreeName(uri) ? uri : null;
 }
 
 /** The search a chip stands for when it is dragged into a search bar:
@@ -470,7 +504,8 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
       if (ref.kind === "person") await copy(copyText(ref.handle, name));
       if (ref.kind === "entity") await copy(entityCopyText(ref.uri, name));
       if (ref.kind === "document" || ref.kind === "node") {
-        await copyLink(documentCopyText(ref.uri, name), documentCopyHtml(ref.uri, name));
+        const link = outsideLink(ref.uri);
+        await copyLink(documentCopyText(link, name), documentCopyHtml(link, name));
       }
       return;
     case "search":
@@ -487,6 +522,13 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
     case "after": {
       const s = ref.kind === "date" ? parseStamp(ref.datetime) : null;
       if (ref.kind === "date" && s) search(sideQuery(ref.datetime, s, id), "narrow");
+      return;
+    }
+    case "locate": {
+      const located = locatedName(ref);
+      if (!located) return;
+      askToLocate(located);
+      host.openCard(revealSource(located));
       return;
     }
     case "browse": {

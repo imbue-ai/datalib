@@ -37,7 +37,7 @@ fn wrote(mut md: RenderedMarkdown, handle: &str, n: usize, at: &str) -> Rendered
         let row = GridRow::builder()
             .uuid(uuid.as_str())
             .provider(Provider::Email)
-            .kind("Email")
+            .kind(datalib_schema::kinds::Kind::new("Email"))
             .source_label("Mail")
             .created_at(Some(
                 if i + 1 == n {
@@ -49,7 +49,6 @@ fn wrote(mut md: RenderedMarkdown, handle: &str, n: usize, at: &str) -> Rendered
             ))
             .author_handle(Some(handle.to_string()))
             .conversation_uuid(document.as_str())
-            .entire_chat(format!("/chat/{document}"))
             .body("")
             .markdown_uuid(Some(document.clone()))
             .build()
@@ -63,19 +62,17 @@ fn document(uuid: &str, contacts: Vec<NormalizedContact>) -> RenderedMarkdown {
     let row = GridRow::builder()
         .uuid(uuid)
         .provider(Provider::Email)
-        .kind("Email Thread")
+        .kind(datalib_schema::kinds::Kind::new("Email Thread"))
         .source_label("Mail")
         .is_document(true)
         .created_at(Some("2369-01-01T10:00:00+00:00".to_string()))
         .conversation_uuid(uuid)
-        .entire_chat(format!("/chat/{uuid}"))
         .body("")
         .markdown_uuid(Some(uuid.to_string()))
         .build()
         .expect("a valid row");
     RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
+        text_hash_blake3: None,
         markdown_uuid: uuid.to_string(),
         source_id: "mail".into(),
         upstream_cursor: None,

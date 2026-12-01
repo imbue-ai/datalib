@@ -31,8 +31,8 @@ This README is for working on the image itself.
 ## Building locally
 
 Use [`scripts/build_docker.sh`](../../scripts/build_docker.sh) — it stages
-the build context (Dockerfile + entrypoint + the demo's inputs + per-arch
-tarballs at `dist/{amd64,arm64}/`) and invokes `docker buildx` with the
+the build context (Dockerfile + entrypoint + the Gemma notice + the
+demo's inputs + per-arch tarballs at `dist/{amd64,arm64}/`) and invokes `docker buildx` with the
 right platform flags.
 
 ```sh

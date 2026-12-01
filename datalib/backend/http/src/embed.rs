@@ -7,6 +7,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{header, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use datalib_remote_fetch::{is_token, mime_essence};
 use rust_embed::RustEmbed;
 
 use std::sync::Arc;
@@ -218,14 +219,6 @@ pub fn set_data_headers(headers: &mut header::HeaderMap, declared: &str) {
     }
 }
 
-/// `type/subtype`, lowercased, when `content_type` names exactly one
-/// type; `None` for a comma list or anything else malformed.
-pub fn mime_essence(content_type: &str) -> Option<String> {
-    let essence = content_type.split(';').next()?.trim().to_ascii_lowercase();
-    let (kind, sub) = essence.split_once('/')?;
-    (is_token(kind) && is_token(sub)).then_some(essence)
-}
-
 fn charset(content_type: &str) -> Option<&str> {
     content_type
         .split(';')
@@ -237,12 +230,6 @@ fn charset(content_type: &str) -> Option<&str> {
                 .then(|| value.trim().trim_matches('"'))
         })
         .filter(|v| is_token(v))
-}
-
-fn is_token(s: &str) -> bool {
-    !s.is_empty()
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
 /// Files the token gate lets through unauthenticated: the DACTAL page

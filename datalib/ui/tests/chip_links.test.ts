@@ -157,7 +157,7 @@ describe("a contact's page", () => {
   });
 });
 
-/// The URI `datalib_contacts::contact_uri` writes for one of your contacts.
+/// The name `datalib_uri::Name::Contact` writes for one of your contacts.
 describe("contactFromUri", () => {
   it("reads a contact's id, and nothing else", () => {
     expect(contactFromUri("datalib:contact/7f1c-uuid")).toBe("7f1c-uuid");
