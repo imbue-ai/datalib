@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, Detail, NormalizedContact};
 use datalib_etl::progress::Progress;
 use datalib_etl_contact_common::{render_all, ContactDoc, ContactRenderProfile};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Input, Inputs};
 use datalib_handle::Handle;
 use serde_json::Value;
@@ -24,7 +24,7 @@ const GROUP_LABEL: &str = "Connections";
 pub fn render_connections(
     source: &Source<'_>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<FeedOutcome> {
     let db_path = db_path_for(source.raw_dir);
     if !db_path.exists() {
@@ -46,7 +46,7 @@ fn render_open(
     db: &RawDb,
     source: &Source<'_>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<FeedOutcome> {
     let Source {
         name: source_id,

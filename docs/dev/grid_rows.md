@@ -443,7 +443,7 @@ config may also give it. A renderer does not set it. The one writer
 every document passes through (`grid_index::apply_page`, which
 `apply_one` calls with a page of one) files each row
 under the group whose render store holds its document. A document that names no source
-(`RenderedMarkdown::source_id` empty) is refused, and its render fails
+(`RenderedDocument::source_id` empty) is refused, and its render fails
 rather than filing rows under nothing. The `source:` filter compares it.
 
 A row names its document by `document_uuid`. The document's markdown is

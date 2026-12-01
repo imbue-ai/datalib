@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{RawRange, RenderUnit, RenderUnits};
 
 use crate::types::NormalizedChat;
@@ -92,5 +92,5 @@ pub struct RenderTarget<'a> {
     /// See [`crate::render::ChatRenderer::new`].
     pub blob_step: &'a str,
     pub progress: &'a Progress,
-    pub on_doc_complete: &'a mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    pub on_doc_complete: &'a mut dyn FnMut(RenderedDocument) -> Result<()>,
 }

@@ -261,17 +261,17 @@ TAKEOUT_POST_NOT_A_VIDEO = (
     "||videoUrl|deliberate_loss|www.youtube.com/post"
 )
 TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT = (
-    "c662c0a8-aa0a-5a9c-a618-a9f36e2d47d5"
+    "4cb0e56c-1c2a-5434-99d0-ae3c9838b39e"
     "|warning|fetch|entity"
-    "|chat_attachments:TNG-BRIDGE/T2/T2#risa-shore-leave.png"
+    "|chat_attachments:TNG-BRIDGE/T2/T2#TNG-BRIDGE/T2/T2/risa-shore-leave.png"
     "|||not_found|<name>.png is not in the export"
 )
 # A Chat attachment named with no extension, which Google wrote as two
 # numbered files; which one it is is not guessed.
 TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS = (
-    "569cfdf2-0885-5d77-8f7d-472e258ece28"
+    "b970298b-1c51-5e25-85cb-0c8e22d9dffc"
     "|warning|fetch|entity"
-    "|chat_attachments:TNG-BRIDGE/T3/T3#File-tricorder-scan"
+    "|chat_attachments:TNG-BRIDGE/T3/T3#TNG-BRIDGE/T3/T3/File-tricorder-scan"
     "|||not_found|<name> could be any of 2 files in the export"
 )
 # Every kind of file no feed reads is a row, named by the shape of its
@@ -1461,13 +1461,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "every source that knows people put them in the index",
         )
         # Beeper knows a bridged Slack user by their Slack id, and links
-        # the avatar the app had cached where its blob store holds it.
+        # the avatar the app had cached by its key, since its blob store
+        # holds it.
         self.assertEqual(
             self._query(
                 self._index_db,
                 "SELECT c.contact_key || '|' || "
                 "(coalesce(json_extract(c.contact_json, '$.photo_url'), '') LIKE "
-                "'/data/beeper/ingest/blob/%') "
+                "'/data/beeper/ingest/ref/beeper_media_files/%') "
                 "FROM contact_records c WHERE c.source_id = 'beeper' "
                 "AND c.contact_key LIKE 'slack:%' ORDER BY 1;",
             ),

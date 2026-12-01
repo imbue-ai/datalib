@@ -17,11 +17,29 @@ pub fn stored(step: &str, held: &Described) -> Photo {
     }
 }
 
-/// Where a page links the photo, whatever its type: its blob-store
-/// address. `None` for a URL nothing fetched.
+/// The photo `held` describes, in the blob store of `step`, linked by its
+/// key, the ref `file` on the edge table `edge`. For a photo the store
+/// holds only: a key that resolves to nothing would be a broken image.
+pub fn keyed(step: &str, edge: &str, file: &str, held: &Described) -> Photo {
+    Photo::Keyed {
+        step: step.to_string(),
+        edge: edge.to_string(),
+        file: file.to_string(),
+        content_type: held
+            .content_type
+            .clone()
+            .unwrap_or_else(|| "application/octet-stream".to_string()),
+    }
+}
+
+/// Where a page links the photo, whatever its type: its key or its
+/// blob-store address. `None` for a URL nothing fetched.
 pub fn photo_address(photo: &Photo) -> Option<String> {
     match photo {
         Photo::Stored { step, blake3, .. } => Some(datalib_blob_store::address(step, blake3)),
+        Photo::Keyed {
+            step, edge, file, ..
+        } => Some(datalib_blob_store::ref_address(step, edge, file)),
         Photo::Url(_) => None,
     }
 }
@@ -30,12 +48,13 @@ pub fn photo_address(photo: &Photo) -> Option<String> {
 /// from, where it is an image a browser draws.
 pub fn with_photo_url(contact: &NormalizedContact) -> NormalizedContact {
     let mut out = contact.clone();
-    out.photo_url = match &contact.photo {
-        Some(photo @ Photo::Stored { content_type, .. }) if is_drawable_photo(content_type) => {
-            photo_address(photo)
-        }
-        _ => None,
-    };
+    out.photo_url =
+        match &contact.photo {
+            Some(
+                photo @ (Photo::Stored { content_type, .. } | Photo::Keyed { content_type, .. }),
+            ) if is_drawable_photo(content_type) => photo_address(photo),
+            _ => None,
+        };
     out
 }
 
@@ -82,5 +101,30 @@ mod tests {
         assert_eq!(photo_address(&url), None);
         assert_eq!(with_photo_url(&with_photo(Some(url))).photo_url, None);
         assert_eq!(with_photo_url(&with_photo(None)).photo_url, None);
+    }
+
+    /// A photo linked by its key is drawn from its key address, under the
+    /// same rule for its type.
+    #[test]
+    fn a_keyed_drawable_photo_is_drawn_from_its_key() {
+        let key = "/data/tng/ingest/ref/google_photos/PROFILE%2F1c1";
+        let png = keyed(
+            "tng/ingest",
+            "google_photos",
+            "PROFILE/1c1",
+            &held(Some("image/png")),
+        );
+        assert_eq!(photo_address(&png).as_deref(), Some(key));
+        assert_eq!(
+            with_photo_url(&with_photo(Some(png))).photo_url.as_deref(),
+            Some(key)
+        );
+        let heic = keyed(
+            "tng/ingest",
+            "google_photos",
+            "PROFILE/1c1",
+            &held(Some("image/heic")),
+        );
+        assert_eq!(with_photo_url(&with_photo(Some(heic))).photo_url, None);
     }
 }

@@ -6,7 +6,7 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::{RenderedMarkdown, RenderedNode};
+use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
 use datalib_etl_render::html::{escape_md_block, escape_md_inline};
 use datalib_etl_render::section::Section as DocSection;
 use datalib_schema::edges::EdgeRow;
@@ -74,7 +74,7 @@ pub fn render_all(
     alignments: &PerseusAlignments,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
 
@@ -136,7 +136,7 @@ fn render_book(
     book: &Book,
     source_id: &str,
     summary: &mut RenderSummary,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let m_uuid = ids::book(source_id, &book.n).uuid;
     let (front, md) = render_book_md(book);
@@ -151,7 +151,7 @@ fn render_book(
     let edges: Vec<EdgeRow> = Vec::new();
 
     summary.rows_emitted += rows.len();
-    on_doc_complete(RenderedMarkdown {
+    on_doc_complete(RenderedDocument {
         text_hash_blake3: None,
         document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
@@ -181,7 +181,7 @@ fn render_chapter(
     alignments: &PerseusAlignments,
     source_id: &str,
     summary: &mut RenderSummary,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let m_uuid = ids::chapter(source_id, &book.n, &chapter.n, &edition.id).uuid;
     let (front, sections) = render_chapter_sections(source_id, chapter, edition, alignments);
@@ -228,7 +228,7 @@ fn render_chapter(
     let edges = chapter_edges(source_id, book, chapter, edition, &m_uuid, alignments);
 
     summary.rows_emitted += rows.len();
-    on_doc_complete(RenderedMarkdown {
+    on_doc_complete(RenderedDocument {
         text_hash_blake3: None,
         document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),

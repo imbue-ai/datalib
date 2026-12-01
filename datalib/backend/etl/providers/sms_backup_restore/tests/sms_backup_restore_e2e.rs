@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_etl_sms_backup_restore::ingest::{self, db_path_for, FetchOptions, RawDb};
@@ -113,9 +113,9 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         // `render` opens the store itself, so hand the file over first:
         // one doltlite file takes one connection at a time.
         db.close().await;
-        let mut docs: Vec<RenderedMarkdown> = Vec::new();
+        let mut docs: Vec<RenderedDocument> = Vec::new();
         {
-            let mut on_doc = |d: RenderedMarkdown| {
+            let mut on_doc = |d: RenderedDocument| {
                 docs.push(d);
                 Ok(())
             };
@@ -1021,7 +1021,7 @@ fn render_from(
     rt: &tokio::runtime::Runtime,
     raw_dir: &std::path::Path,
     cursor: Option<&str>,
-) -> Result<(Vec<RenderedMarkdown>, Option<String>)> {
+) -> Result<(Vec<RenderedDocument>, Option<String>)> {
     let nothing_stale = std::collections::HashSet::<String>::new();
     let range = RawRange {
         cursor,
@@ -1035,7 +1035,7 @@ fn render_from(
             raw_dir,
             "sms_backup_restore",
             &Progress::noop(),
-            &mut |d: RenderedMarkdown| {
+            &mut |d: RenderedDocument| {
                 docs.push(d);
                 Ok(())
             },
@@ -1047,7 +1047,7 @@ fn render_from(
 }
 
 /// The messages a document draws unread, by their wrappers.
-fn unread_in(doc: &RenderedMarkdown) -> Vec<String> {
+fn unread_in(doc: &RenderedDocument) -> Vec<String> {
     let md = join(&doc.sections);
     md.split(r#"<div id="m-"#)
         .skip(1)
@@ -1056,7 +1056,7 @@ fn unread_in(doc: &RenderedMarkdown) -> Vec<String> {
         .collect()
 }
 
-fn conversation_of(doc: &RenderedMarkdown) -> &str {
+fn conversation_of(doc: &RenderedDocument) -> &str {
     doc.rows
         .iter()
         .find_map(|r| r.conversation_name.as_deref())

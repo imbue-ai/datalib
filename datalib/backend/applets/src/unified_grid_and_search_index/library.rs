@@ -49,7 +49,7 @@ use super::Index;
 const CONTACTS_APPLET: &str = "datalib_contacts";
 
 /// The kind a contacts label shows in the tree. Labels are not the
-/// contacts app's for good (`docs/dev/plans/labels_drawn_as_folders.md`), so the
+/// contacts app's for good (`docs/dev/plans/annotations.md`), so the
 /// tree names the kind it draws.
 pub const CONTACT_LABEL_KIND: &str = "Contact label";
 

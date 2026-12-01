@@ -108,7 +108,7 @@ impl Harness {
         &self,
     ) -> Result<(
         render::RenderSummary,
-        Vec<datalib_etl_render::grid_index::RenderedMarkdown>,
+        Vec<datalib_etl_render::grid_index::RenderedDocument>,
     )> {
         let mut emitted = Vec::new();
         let mut sink = |md| {

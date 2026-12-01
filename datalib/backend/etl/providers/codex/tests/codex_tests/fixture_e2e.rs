@@ -12,7 +12,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl_codex::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_codex_render::render::render;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::PageSize;
 use datalib_etl_render::section::join;
@@ -248,7 +248,7 @@ async fn the_tng_fixture_ingests_and_renders() {
         .unwrap();
     db.close().await;
 
-    let mut docs: Vec<RenderedMarkdown> = Vec::new();
+    let mut docs: Vec<RenderedDocument> = Vec::new();
     let outcome = render(
         &raw_path,
         STANZA,
@@ -266,7 +266,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!(outcome.rendered, 4);
     assert_eq!(docs.len(), 4);
 
-    let title_of = |d: &RenderedMarkdown| {
+    let title_of = |d: &RenderedDocument| {
         d.rows
             .iter()
             .find_map(|r| r.conversation_name.clone())

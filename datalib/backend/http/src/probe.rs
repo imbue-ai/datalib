@@ -127,9 +127,8 @@ fn probe_command(
     root: &std::path::Path,
     source_type: &str,
 ) -> Result<Command, (StatusCode, Json<Value>)> {
-    let text =
-        std::fs::read_to_string(datalib_dag::config::root_config_path(root)).unwrap_or_default();
-    let cfg = datalib_dag::config::check_text(&text).cfg;
+    let text = std::fs::read_to_string(datalib_config::root_config_path(root)).unwrap_or_default();
+    let cfg = datalib_dag::config_check::check_text(&text).cfg;
     let mut cmd = program_command(root, &cfg, source_type)?;
     // The `PATH` a step gets, so a probe finds the programs its steps do.
     let path = datalib_dag::supervisor::host::step_path(
@@ -144,7 +143,7 @@ fn probe_command(
 
 fn program_command(
     root: &std::path::Path,
-    cfg: &datalib_dag::config::DagConfig,
+    cfg: &datalib_config::DagConfig,
     source_type: &str,
 ) -> Result<Command, (StatusCode, Json<Value>)> {
     let installed: Vec<(String, datalib_packages::Manifest)> = cfg

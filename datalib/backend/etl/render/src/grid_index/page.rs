@@ -18,16 +18,16 @@ use datalib_schema::rendered_nodes::RenderedNodeRow;
 
 use super::{
     contact_records, delete_document_rows, document_row, first_repeated, misfiled, uuids_one_way,
-    RenderedMarkdown, RenderedNode, Store, WriteLock, RENDERER_VERSION,
+    RenderedDocument, RenderedNode, Store, WriteLock, RENDERER_VERSION,
 };
 
 /// Write `page`, replacing what the store held for each of its documents.
 /// A document named twice is written twice, the later over the earlier.
 /// Returns how many grid rows the page holds.
-pub(super) async fn apply_page(write_lock: &WriteLock, page: &[RenderedMarkdown]) -> Result<usize> {
+pub(super) async fn apply_page(write_lock: &WriteLock, page: &[RenderedDocument]) -> Result<usize> {
     let cleaned: Vec<_> = page.iter().map(crate::names::cleaned).collect();
     let mut rows = 0;
-    let mut run: Vec<&RenderedMarkdown> = Vec::new();
+    let mut run: Vec<&RenderedDocument> = Vec::new();
     let mut in_run: HashSet<&str> = HashSet::new();
     for md in cleaned.iter().map(|md| &**md) {
         if !in_run.insert(md.document_uuid.as_str()) {
@@ -112,10 +112,10 @@ pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) 
 struct Checked<'a> {
     /// Documents that end with no rows: absent, and their rows are deleted.
     empty: Vec<String>,
-    kept: Vec<&'a RenderedMarkdown>,
+    kept: Vec<&'a RenderedDocument>,
 }
 
-fn check<'a>(run: &[&'a RenderedMarkdown]) -> Result<Checked<'a>> {
+fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
     let mut checked = Checked {
         empty: Vec::new(),
         kept: Vec::new(),
@@ -171,7 +171,7 @@ fn check<'a>(run: &[&'a RenderedMarkdown]) -> Result<Checked<'a>> {
     Ok(checked)
 }
 
-async fn apply_run(write_lock: &WriteLock, run: &[&RenderedMarkdown]) -> Result<usize> {
+async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<usize> {
     if run.is_empty() {
         return Ok(0);
     }
@@ -224,7 +224,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedMarkdown]) -> Result<
 async fn put_grid_rows(
     conn: &mut SqliteConnection,
     write_lock: &WriteLock,
-    kept: &[&RenderedMarkdown],
+    kept: &[&RenderedDocument],
 ) -> Result<()> {
     let held: Vec<(&str, &str)> = kept
         .iter()
@@ -400,7 +400,7 @@ static PUT_GRID_ROWS_TAIL: std::sync::LazyLock<String> = std::sync::LazyLock::ne
 /// document and stay.
 async fn put_edges(
     conn: &mut SqliteConnection,
-    kept: &[&RenderedMarkdown],
+    kept: &[&RenderedDocument],
     documents: &str,
 ) -> Result<()> {
     sql!(
@@ -440,7 +440,7 @@ async fn put_edges(
 async fn put_nodes(
     conn: &mut SqliteConnection,
     write_lock: &WriteLock,
-    kept: &[&RenderedMarkdown],
+    kept: &[&RenderedDocument],
     documents: &str,
 ) -> Result<()> {
     let carried: Vec<String> = sql!(
@@ -542,7 +542,7 @@ pub(super) fn two_owners(node: &str, first: &str, second: &str) -> String {
 
 async fn put_filings(
     conn: &mut SqliteConnection,
-    kept: &[&RenderedMarkdown],
+    kept: &[&RenderedDocument],
     documents: &str,
 ) -> Result<()> {
     sql!(
@@ -576,7 +576,7 @@ async fn put_filings(
 async fn put_contacts(
     conn: &mut SqliteConnection,
     store: Store,
-    kept: &[&RenderedMarkdown],
+    kept: &[&RenderedDocument],
     documents: &str,
 ) -> Result<()> {
     let carried: Vec<(&str, &datalib_contact_schema::NormalizedContact)> = kept
@@ -664,7 +664,7 @@ async fn put_source_contacts(
 
 async fn put_photos(
     conn: &mut SqliteConnection,
-    kept: &[&RenderedMarkdown],
+    kept: &[&RenderedDocument],
     documents: &str,
 ) -> Result<()> {
     sql!(
@@ -703,7 +703,7 @@ async fn put_photos(
 async fn put_documents(
     conn: &mut SqliteConnection,
     store: Store,
-    kept: &[&RenderedMarkdown],
+    kept: &[&RenderedDocument],
     documents: &str,
 ) -> Result<()> {
     sql!(
@@ -763,7 +763,7 @@ async fn put_documents(
 }
 
 struct DocumentsRow<'a> {
-    md: &'a RenderedMarkdown,
+    md: &'a RenderedDocument,
     version: String,
     text_hash_blake3: Option<String>,
     front: Option<String>,
@@ -782,10 +782,10 @@ mod tests {
 
     use crate::grid_index::source_cursor_tests::doc;
     use crate::grid_index::{
-        apply_one, apply_page, close_index, open_index, seal, RenderedMarkdown, WriteLock,
+        apply_one, apply_page, close_index, open_index, seal, RenderedDocument, WriteLock,
     };
 
-    fn with_messages(source: &str, uuid: &str, messages: &[&str]) -> RenderedMarkdown {
+    fn with_messages(source: &str, uuid: &str, messages: &[&str]) -> RenderedDocument {
         let mut md = doc(source, uuid, &format!("the text of {uuid}"));
         for m in messages {
             let mut row: GridRow = md.rows[0].clone();
@@ -829,7 +829,7 @@ mod tests {
     /// What an earlier run left: older versions of two of the page's
     /// documents, one holding a row a page document takes over, and one
     /// the page drops.
-    fn earlier() -> Vec<RenderedMarkdown> {
+    fn earlier() -> Vec<RenderedDocument> {
         let mut a = with_messages("src", "md-a", &["a-1", "a-stale"]);
         a.contacts = vec![person("riker", "Riker")];
         vec![
@@ -842,7 +842,7 @@ mod tests {
     /// The page: a re-render of `md-a` that drops a row and changes one,
     /// a new `md-b` carrying the same person and a container, `md-c`
     /// taking a row over from `md-old`, and `md-gone` with no rows left.
-    fn page() -> Vec<RenderedMarkdown> {
+    fn page() -> Vec<RenderedDocument> {
         let mut a = with_messages("src", "md-a", &["a-1", "a-2"]);
         a.rows[1].author = Some("a changed author".into());
         a.contacts = vec![person("riker", "Will Riker")];

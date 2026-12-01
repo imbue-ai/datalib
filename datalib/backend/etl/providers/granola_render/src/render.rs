@@ -14,7 +14,7 @@ use datalib_etl_chat_common::types::{
 };
 use datalib_etl_chat_common::{render_paged, Layout, Page, PageEnd, PagedChats, TextFormat};
 use datalib_etl_granola::ingest::schema_raw::{ACCOUNT, ACCOUNT_ROW, MEETINGS, TRANSCRIPTS};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::stamp_text_html;
@@ -68,7 +68,7 @@ pub fn render_store(
     source_id: &str,
     size: PageSize,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     on_page: &mut dyn FnMut(PageEnd) -> Result<()>,
 ) -> Result<()> {
     let profile = profile();
