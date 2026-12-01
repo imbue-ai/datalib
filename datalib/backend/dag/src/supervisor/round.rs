@@ -500,6 +500,10 @@ impl Runner {
             Some(_) => self.plan_prepare(graph, store).await?,
             None => None,
         };
+        // The prepare job once its pass is over, while a step it marked
+        // `needs_rerun` has not run again: the upgrade is not over until
+        // then.
+        let mut upgrade: Option<String> = None;
 
         self.refresh(
             graph,
@@ -684,24 +688,28 @@ impl Runner {
                     }
                 }
                 if let Some(pass) = prepare.take_if(|p| p.is_over()) {
+                    let reruns = rerun_offer(graph, &state);
+                    if reruns.is_empty() {
+                        store.close_job(&pass.job, None).await?;
+                    } else {
+                        upgrade = Some(pass.job.clone());
+                    }
                     // The app's loop runs what the pass marked
                     // `needs_rerun` without waiting for a person to ask:
                     // nothing reads a store in another shape, and none of
                     // those steps downloads. A verb run from the command
-                    // line does what it was told and names them instead.
-                    let reruns = match until_idle {
-                        true => Vec::new(),
-                        false => rerun_offer(graph, &state),
-                    };
+                    // line does what it was told and says how to finish.
                     let by = super::serve::UPGRADE_REQUESTER;
-                    if let Some(id) = store.close_pass(&pass.job, &reruns, by).await? {
-                        tracing::info!(
-                            request = %id,
-                            steps = %reruns.join(", "),
-                            "supervisor: running the steps the prepare pass could not bring up to date"
-                        );
-                        intent_reader.seen = None;
-                        continue;
+                    if !reruns.is_empty() && !until_idle {
+                        if let Some(id) = store.open_reruns(&pass.job, &reruns, by).await? {
+                            tracing::info!(
+                                request = %id,
+                                steps = %reruns.join(", "),
+                                "supervisor: running the steps the prepare pass could not bring up to date"
+                            );
+                            intent_reader.seen = None;
+                            continue;
+                        }
                     }
                 }
             }
@@ -947,6 +955,17 @@ impl Runner {
                     // This loop's own write moves no data_version it sees.
                     intent_reader.seen = None;
                 }
+            }
+            // A re-run that failed or was stopped leaves the upgrade open
+            // until a later sync runs the step, or it is turned off. A stop
+            // of the loop leaves it to the next loop's pass.
+            let rerunning = open
+                .iter()
+                .any(|o| o.opened_by == super::serve::UPGRADE_REQUESTER);
+            if let Some(job) = upgrade
+                .take_if(|_| !cancelled && !rerunning && rerun_offer(graph, &state).is_empty())
+            {
+                store.close_job(&job, None).await?;
             }
             if open.is_empty() && set.is_empty() {
                 // A config waiting on what just ended may bring requests
