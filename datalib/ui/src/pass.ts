@@ -160,13 +160,14 @@ function rerunView(upgrade: Upgrade): PassView | null {
   };
 }
 
-/// Whether the library waits on the upgrade: while the launch's pass runs,
-/// while the request it opened to re-run what it found in another shape
-/// is open, the index below them included, and while any such step has
-/// not run again. Nothing reads such a store meanwhile, and the index is
-/// incomplete until its one run after them is done.
+/// Whether the library waits on the upgrade: the server says so in one
+/// field, which stays true while the launch's pass runs, while the request
+/// it opened to re-run what it found in another shape is open, the index
+/// below them included, and while any such step has not run again.
+/// Nothing reads such a store meanwhile, and the index is incomplete until
+/// its one run after them is done.
 export function upgrading(upgrade: Upgrade): boolean {
-  return upgrade.migrating || upgrade.request !== null || upgrade.rerender.length > 0;
+  return upgrade.upgrading;
 }
 
 /// Each source with work left in the upgrade's request, as the Sources

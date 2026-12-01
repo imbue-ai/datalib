@@ -326,6 +326,10 @@ def analyze(
     ).fetchone()
     closes = [job["closed_at_utc"]] + ([request["closed_at_utc"]] if request else [])
     complete = all(closes)
+    # The loop opens the upgrade's request as the pass ends. A build that
+    # keeps the job open until the re-runs are done closes the job last;
+    # an earlier one closed it with the pass, and the request last.
+    pass_ended = request["opened_at_utc"] if request else job["closed_at_utc"]
     end_text = until or max((c for c in closes if c), default=None) or now_utc()
     t0 = parse_ts(opened)
     end = parse_ts(end_text)
@@ -429,13 +433,9 @@ def analyze(
         },
         "builds": sorted({p.git_hash for p in procs if p.git_hash}),
         "total_s": (end - t0).total_seconds(),
-        "screen_s": seconds(t0, request["closed_at_utc"])
-        if request and request["closed_at_utc"]
-        else (seconds(t0, job["closed_at_utc"]) if job["closed_at_utc"] else None),
+        "screen_s": seconds(t0, max(closes)) if complete else None,
         "prepare": {
-            "took_s": seconds(t0, job["closed_at_utc"])
-            if job["closed_at_utc"]
-            else None,
+            "took_s": seconds(t0, pass_ended) if pass_ended else None,
             "steps": prepare_rows,
         },
         "renders": renders,
@@ -560,7 +560,7 @@ def render_text(report: dict[str, Any]) -> str:
         )
     )
     out.append(
-        f"  upgrade screen up (pass opened to the upgrade request closed): {dur(report['screen_s'])}"
+        f"  upgrade screen up (pass opened to the upgrade ended): {dur(report['screen_s'])}"
     )
     out.append(
         f"  upgrade request: {up['request_roots']} roots, outcome {up['request_outcome'] or '-'}"

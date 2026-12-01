@@ -887,7 +887,7 @@ pub struct ConfigResponse {
     pub latchkey_cli: String,
     /// The launch's upgrade: the steps the loop runs `--prepare` for, and
     /// the ones whose `--prepare` reported `needs_rerun`, which the loop
-    /// runs and the page waits on.
+    /// runs before the upgrade is over.
     pub upgrade: UpgradeView,
     /// The newest "Free up disk space" since this server started, while
     /// it runs and after: how each step it runs with `--compact` or
@@ -904,10 +904,6 @@ pub struct UpgradeView {
     /// since (`round::rerun_offer`). Empty while the pass runs: the loop
     /// runs them after it.
     pub rerender: Vec<String>,
-    /// The request the loop opened to run them, while it is open: every
-    /// step it reaches, the index below them included, runs before the
-    /// library opens, and every other request waits for it.
-    pub request: Option<String>,
 }
 
 /// A root this build refuses, for the UI: what wrote it, what this is.
@@ -989,7 +985,6 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
         Some(c) if !pass.migrating => rerun_offer(&c.graph, &s.sync).await,
         _ => Vec::new(),
     };
-    let request = upgrade_request(&s.sync).await;
     Json(ConfigResponse {
         exists: path.exists(),
         path: path.display().to_string(),
@@ -1001,31 +996,9 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
         newer_root,
         source_count,
         latchkey_cli: datalib_core::node_runtime::latchkey_cli_hint(),
-        upgrade: UpgradeView {
-            pass,
-            rerender,
-            request,
-        },
+        upgrade: UpgradeView { pass, rerender },
         free_space,
     })
-}
-
-/// The open request the loop opened after its prepare pass, if any.
-async fn upgrade_request(sync: &supervisor::SyncControl) -> Option<String> {
-    let open = match sync.supervisor_store().await {
-        Ok(store) => store.open_requests().await,
-        Err(e) => Err(e),
-    };
-    match open {
-        Ok(open) => open
-            .into_iter()
-            .find(|r| r.opened_by == datalib_dag::supervisor::serve::UPGRADE_REQUESTER)
-            .map(|r| r.id),
-        Err(e) => {
-            tracing::warn!("config: could not read the open requests: {e:#}");
-            None
-        }
-    }
 }
 
 async fn rerun_offer(graph: &datalib_dag::Graph, sync: &supervisor::SyncControl) -> Vec<String> {

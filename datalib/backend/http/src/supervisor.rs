@@ -32,9 +32,13 @@ pub enum WipeAnswer {
 /// "queued": long enough for its steps to stop and the loop to do it.
 const WIPE_WAIT: Duration = Duration::from_secs(10);
 
-/// The prepare pass at this server's start, as `/api/config` reports it.
+/// The upgrade at this server's start, as `/api/config` reports it: the
+/// prepare pass's job, open until the pass is over and every step it
+/// marked `needs_rerun` has run again or been turned off.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Upgrade {
+    /// The upgrade is not over: the library waits on this alone.
+    pub upgrading: bool,
     /// The pass is running: a step it has not reached, and what reads
     /// one, waits for it.
     pub migrating: bool,
@@ -42,6 +46,11 @@ pub struct Upgrade {
     /// run. False until the runner holds the runner lock, which another
     /// process may hold.
     pub settled: bool,
+    /// The request the loop opened to re-run what the pass marked, while
+    /// it is open: every step it reaches, the index below them included,
+    /// runs before the library opens, and every other request waits for
+    /// it.
+    pub request: Option<String>,
     /// Every step the pass runs `--prepare` for, in the order it runs
     /// them.
     pub steps: Vec<PassRow>,
@@ -120,9 +129,16 @@ impl SyncControl {
         let Some(job) = store.latest_prepare_since(&self.started_at_utc).await? else {
             return Ok(Upgrade::default());
         };
+        let open = job.closed.is_none();
+        let request = match job.request.as_deref().filter(|_| open) {
+            Some(id) => store.request(id).await?.filter(|r| r.closed.is_none()),
+            None => None,
+        };
         Ok(Upgrade {
-            migrating: job.closed.is_none(),
-            settled: job.closed.is_some(),
+            upgrading: open,
+            migrating: open && job.request.is_none(),
+            settled: !open || job.request.is_some(),
+            request: request.map(|r| r.id),
             steps: store.job_steps(&job.id).await?,
         })
     }
@@ -576,7 +592,7 @@ mod tests {
     #[tokio::test]
     async fn the_prepare_pass_is_read_from_the_store() {
         use datalib_dag::supervisor::pass::PassState;
-        use datalib_dag::supervisor::store::JobKind;
+        use datalib_dag::supervisor::store::{JobKind, RequestOutcome};
         let td = tempfile::tempdir().unwrap();
         let control = SyncControl::new(Arc::new(td.path().to_path_buf()));
         assert_eq!(control.upgrade().await.unwrap(), Upgrade::default());
@@ -591,15 +607,31 @@ mod tests {
             .await
             .unwrap();
         let u = control.upgrade().await.unwrap();
-        assert!(u.migrating && !u.settled);
+        assert!(u.upgrading && u.migrating && !u.settled);
         assert!(u.steps.iter().all(|r| r.state == PassState::Waiting));
         store
             .set_job_step(&job, 1, PassState::Failed, Some("why"), None)
             .await
             .unwrap();
+        let rerun = store
+            .open_reruns(&job, &["a/render".into()], "upgrade")
+            .await
+            .unwrap();
+        let u = control.upgrade().await.unwrap();
+        assert!(
+            u.upgrading && !u.migrating && u.settled,
+            "re-running: {u:?}"
+        );
+        assert_eq!(u.request, rerun);
+        store
+            .close_request(rerun.as_deref().unwrap(), RequestOutcome::Failed, None)
+            .await
+            .unwrap();
+        let u = control.upgrade().await.unwrap();
+        assert!(u.upgrading && u.request.is_none(), "still owed: {u:?}");
         store.close_job(&job, None).await.unwrap();
         let u = control.upgrade().await.unwrap();
-        assert!(!u.migrating && u.settled);
+        assert!(!u.upgrading && !u.migrating && u.settled);
         assert_eq!(u.steps[0].state, PassState::Waiting);
         assert_eq!(u.steps[1].state, PassState::Failed, "kept for the pill");
         assert_eq!(u.steps[1].error.as_deref(), Some("why"));

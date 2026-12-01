@@ -222,12 +222,15 @@ async fn a_launch_prepares_every_step_before_it_or_a_reader_syncs_at_every_start
     state.sync.shutdown(Duration::from_secs(10)).await;
 }
 
-/// The upgrade once nothing is left to re-run, waiting for it.
+/// The upgrade once it is over, waiting for it; by then nothing is left
+/// to re-run.
 async fn until_caught_up(state: &AppState) -> serde_json::Value {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let upgrade = config(state).await["upgrade"].clone();
-        if upgrade["rerender"] == serde_json::json!([]) && upgrade["settled"] == true {
+        if upgrade["upgrading"] == false && upgrade["settled"] == true {
+            assert_eq!(upgrade["rerender"], serde_json::json!([]), "{upgrade}");
+            assert_eq!(upgrade["request"], serde_json::Value::Null, "{upgrade}");
             return upgrade;
         }
         assert!(Instant::now() < deadline, "never caught up: {upgrade}");

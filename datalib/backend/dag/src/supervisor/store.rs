@@ -86,6 +86,31 @@ const LADDER: &[datalib_store_meta::Migration] = &[
             })
         },
     },
+    datalib_store_meta::Migration {
+        version: 8,
+        name: "a prepare job names the request that re-runs what it marked",
+        apply: |conn| {
+            Box::pin(async move {
+                let jobs: i64 = sql!(
+                    "dag.supervisor.migrate_v8_has_jobs",
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'jobs'"
+                )
+                .query_scalar()
+                .fetch_one(&mut *conn)
+                .await?;
+                if jobs > 0 {
+                    sql!(
+                        "dag.supervisor.migrate_v8_add_job_request",
+                        "ALTER TABLE jobs ADD COLUMN request TEXT"
+                    )
+                    .query()
+                    .execute(&mut *conn)
+                    .await?;
+                }
+                Ok(())
+            })
+        },
+    },
 ];
 
 /// Where this build's tables stand. A store at a higher version was
@@ -140,7 +165,8 @@ const DDL: [&str; 4] = [
         opened_at_utc TEXT NOT NULL,
         tz_offset TEXT NOT NULL,
         closed_at_utc TEXT,
-        error TEXT
+        error TEXT,
+        request TEXT
     )",
     // How a compaction, a collection or the prepare pass stands with each
     // step it runs its verb for, in the order it runs them: what the app's
@@ -178,7 +204,7 @@ const CLOSE_JOB: Sql = sql!(
 
 const OPEN_JOBS: Sql = sql!(
     "dag.supervisor.find_open_jobs",
-    "SELECT id, kind, targets, opened_by, closed_at_utc, error \
+    "SELECT id, kind, targets, opened_by, closed_at_utc, error, request \
      FROM jobs INDEXED BY jobs_open \
      WHERE closed_at_utc IS NULL ORDER BY opened_at_utc, id"
 );
@@ -280,6 +306,9 @@ pub struct JobRow {
     /// `None` while it is open; then `Some(None)` if it was done, or the
     /// reason it was not.
     pub closed: Option<Option<String>>,
+    /// The request the job opened to finish its work: for the prepare
+    /// pass, the one that re-runs what it marked `needs_rerun`.
+    pub request: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -739,41 +768,40 @@ impl Store {
         Ok(())
     }
 
-    /// The loop's to call, and only the loop's: close the prepare pass
-    /// `job` as done and, in the same commit, open a request rooted at
-    /// `reruns` by `by`, unless `reruns` is empty or a request `by` opened
-    /// is still open. Written apart, a reader between the two saw the
-    /// pass over, nothing open and a step still owed. The request's id,
-    /// if it opened one.
-    pub async fn close_pass(
+    /// The loop's to call, and only the loop's, as the prepare pass `job`
+    /// ends with steps to re-run: in one commit, a request rooted at
+    /// `reruns` by `by`, unless one `by` opened is still open, and that
+    /// request named as the job's. Written apart, a reader between the two
+    /// saw the pass over and nothing re-running what it marked. The
+    /// request's id, if it opened one.
+    pub async fn open_reruns(
         &self,
         job: &str,
         reruns: &[String],
         by: &str,
     ) -> Result<Option<String>> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let (now, _) = now_split();
-        CLOSE_JOB
-            .query()
-            .bind(now)
-            .bind(None::<&str>)
-            .bind(job)
-            .execute(&mut *tx)
-            .await?;
-        let mut opened = None;
-        if !reruns.is_empty() {
-            let open = OPEN_REQUESTS.query().fetch_all(&mut *tx).await?;
-            let open: Vec<RequestRow> = open.iter().map(request_of).collect::<Result<_>>()?;
-            if !open.iter().any(|r| r.opened_by == by) {
-                opened = Some(insert_request(&mut tx, reruns, by).await?);
-            }
-        }
+        let open = OPEN_REQUESTS.query().fetch_all(&mut *tx).await?;
+        let open: Vec<RequestRow> = open.iter().map(request_of).collect::<Result<_>>()?;
+        let (request, opened) = match open.into_iter().find(|r| r.opened_by == by) {
+            Some(r) => (r.id, false),
+            None => (insert_request(&mut tx, reruns, by).await?, true),
+        };
+        sql!(
+            "dag.supervisor.name_job_request",
+            "UPDATE jobs SET request = ? WHERE id = ?"
+        )
+        .query()
+        .bind(&request)
+        .bind(job)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
-        self.announce(&format!("job closed {job}"));
-        if let Some(id) = &opened {
-            self.announce(&format!("request opened {id}"));
+        if opened {
+            self.announce(&format!("request opened {request}"));
         }
-        Ok(opened)
+        self.announce(&format!("{JOB_MOVED} {job}"));
+        Ok(opened.then_some(request))
     }
 
     pub async fn open_jobs(&self) -> Result<Vec<JobRow>> {
@@ -785,7 +813,7 @@ impl Store {
     pub async fn jobs(&self) -> Result<Vec<JobRow>> {
         let rows = sql!(
             "dag.supervisor.list_jobs",
-            "SELECT id, kind, targets, opened_by, closed_at_utc, error \
+            "SELECT id, kind, targets, opened_by, closed_at_utc, error, request \
              FROM jobs ORDER BY opened_at_utc, id"
         )
         .query()
@@ -797,7 +825,7 @@ impl Store {
     pub async fn job(&self, id: &str) -> Result<Option<JobRow>> {
         let row = sql!(
             "dag.supervisor.read_job",
-            "SELECT id, kind, targets, opened_by, closed_at_utc, error FROM jobs WHERE id = ?"
+            "SELECT id, kind, targets, opened_by, closed_at_utc, error, request FROM jobs WHERE id = ?"
         )
         .query()
         .bind(id)
@@ -912,7 +940,7 @@ impl Store {
         let kinds: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
         let row = sql!(
             "dag.supervisor.find_latest_job_since",
-            "SELECT id, kind, targets, opened_by, closed_at_utc, error FROM jobs \
+            "SELECT id, kind, targets, opened_by, closed_at_utc, error, request FROM jobs \
              WHERE kind IN (SELECT value FROM json_each(?)) AND opened_at_utc >= ? \
              ORDER BY opened_at_utc DESC, id DESC LIMIT 1"
         )
@@ -946,6 +974,7 @@ fn wipe_of(r: &sqlx::sqlite::SqliteRow) -> Result<JobRow> {
         targets: serde_json::from_str(&targets).context("a wipe's targets")?,
         opened_by: r.try_get("opened_by")?,
         closed: closed_at.map(|_| error),
+        request: r.try_get("request")?,
     })
 }
 
@@ -1059,7 +1088,12 @@ mod tests {
                 .connect_with(options(&path))
                 .await
                 .unwrap();
-            for stmt in old.iter().chain(DDL.iter()) {
+            // `jobs` came with the ladder; `wipes`, which became it, is the
+            // next test's.
+            let others = DDL
+                .iter()
+                .filter(|s| !s.contains("TABLE IF NOT EXISTS jobs ("));
+            for stmt in old.iter().chain(others) {
                 // Safe: every statement is a constant of this file.
                 Sql::dynamic(test_sql_id!(), *stmt)
                     .query()
@@ -1178,7 +1212,13 @@ mod tests {
         .unwrap();
         pool.close().await;
 
+        let fresh = tempfile::tempdir().unwrap();
+        let new_store = Store::open(fresh.path()).await.unwrap();
+        let want = columns(&new_store, "jobs").await;
+        new_store.close().await;
+
         let store = Store::open(root.path()).await.unwrap();
+        assert_eq!(columns(&store, "jobs").await, want);
         let open = store.open_jobs().await.unwrap();
         assert_eq!(open.len(), 1, "{open:?}");
         assert_eq!(
