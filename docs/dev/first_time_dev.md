@@ -114,8 +114,9 @@ Skipping Bazel skips that cache.
 
 Runs:
 - Rust unit tests (`//datalib/backend/{schema,core,etl,http}:*_unittests`)
-- Cross-language deeplink fixture test (Rust loads the same JSON the Vitest
-  suite loads, asserting both implementations agree)
+- Cross-language link fixture test (`datalib_uri`'s tests and the Vitest
+  suite read the same `ui/tests/uri-fixtures.json`, so the Rust and
+  TypeScript readers of a `datalib:` name agree)
 - Playwright e2e suite (`//datalib/ui:e2e_test`) — not hermetic: under
   `bazel test` it runs from the `rules_js`-linked `node_modules` and a
   Bazel-managed Node, but the browsers come from Playwright's cache under
@@ -227,8 +228,8 @@ readable without a token — they're what tells an agent how to get one.
 
 ### Re-run ingestion
 
-Ingestion is a DAG of subprocess steps orchestrated by `datalib-pipeline`
-(`//datalib/backend/dag:datalib_pipeline_bin`), which reads the data root's
+Ingestion is a DAG of steps. `datalib-pipeline`
+(`//datalib/backend/dag:datalib_pipeline_bin`) reads the data root's
 `config.toml` (the `[[groups]]` + `[[steps]]` format) and runs each step
 as a subprocess. Datalib's own steps write
 `command = "datalib-step run <function> <type>"`
@@ -377,7 +378,7 @@ goldens").
 Row shapes are plain Rust structs — no codegen. To add or change a column,
 edit the struct directly:
 
-- render-schema tables (`grid_rows` / `edges` / `markdowns`) in
+- render-schema tables (`grid_rows` / `edges` / `documents`) in
   `datalib/backend/schema/src/`,
 - app-state tables (`disk_usage` / `disk_free` / `remote_media` and the
   run store's) in `datalib/backend/app_schema/src/`.

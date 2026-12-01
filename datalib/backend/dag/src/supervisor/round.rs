@@ -267,11 +267,12 @@ struct IntentReader<'a> {
 }
 
 /// An open request as the loop holds it: its row's id, its roots by id,
-/// when the loop took it on, when it was opened, and how each step it
-/// reached has ended for it so far.
+/// who opened it, when the loop took it on, when it was opened, and how
+/// each step it reached has ended for it so far.
 struct Open {
     id: String,
     roots: Vec<String>,
+    opened_by: String,
     opened: Seq,
     opened_at: String,
     parts: BTreeMap<String, RequestStep>,
@@ -280,7 +281,7 @@ struct Open {
 impl Open {
     /// The tick's view of it. A swap waits until every root is in the
     /// graph, so none is dropped here.
-    fn request(&self, graph: &Graph) -> Request {
+    fn request(&self, graph: &Graph, upgrading: bool) -> Request {
         Request {
             roots: self
                 .roots
@@ -288,12 +289,13 @@ impl Open {
                 .filter_map(|r| graph.by_id.get(r).copied())
                 .collect(),
             opened: self.opened,
+            held: upgrading && self.opened_by != super::serve::UPGRADE_REQUESTER,
         }
     }
 
     /// Whether step `i` is in its scope: a root, or downstream of one.
     fn reaches(&self, graph: &Graph, i: usize) -> bool {
-        graph.downstream_of(&self.request(graph).roots)[i]
+        graph.downstream_of(&self.request(graph, false).roots)[i]
     }
 
     /// Its part in step `i`'s invocation that just ended, whatever served
@@ -332,7 +334,7 @@ impl Open {
         queue: &mut ConsumerQueues,
         sink: &dyn crate::events::EventSink,
     ) -> Vec<RequestStep> {
-        let scope = graph.downstream_of(&self.request(graph).roots);
+        let scope = graph.downstream_of(&self.request(graph, false).roots);
         let mut rows = Vec::new();
         for &i in &graph.topo {
             let id = &graph.steps[i].id;
@@ -377,6 +379,40 @@ impl Open {
         rows.extend(std::mem::take(&mut self.parts).into_values());
         rows
     }
+}
+
+/// What to compact once `closed` closes with `outcome`: when it is the
+/// upgrade's request and it finished, the steps it re-ran that take
+/// `--compact`. A full rewrite leaves the store's old version beside the
+/// new, and one library's render stores held 12.5 GB of them, which
+/// slowed every later read until a person freed the space.
+fn compacted_after(graph: &Graph, closed: &Open, outcome: RequestOutcome) -> Vec<String> {
+    let finished_upgrade =
+        closed.opened_by == super::serve::UPGRADE_REQUESTER && outcome == RequestOutcome::Done;
+    let Some(how) = JobKind::Compact.shrink().filter(|_| finished_upgrade) else {
+        return Vec::new();
+    };
+    closed
+        .roots
+        .iter()
+        .filter(|r| {
+            graph
+                .by_id
+                .get(*r)
+                .is_some_and(|&i| graph.steps[i].takes(how.verb()))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Whether an upgrade is under way: the launch's prepare pass, or the
+/// request it opened to re-run what the pass could not bring up to date.
+/// Every other request waits for it (`dag/README.md` §"Upgrading a root").
+fn upgrading(preparing: bool, open: &[Open]) -> bool {
+    preparing
+        || open
+            .iter()
+            .any(|o| o.opened_by == super::serve::UPGRADE_REQUESTER)
 }
 
 /// A request for every source, served until it closes: what a test that
@@ -512,6 +548,10 @@ impl Runner {
             Some(_) => self.plan_prepare(graph, store).await?,
             None => None,
         };
+        // The prepare job once its pass is over, while a step it marked
+        // `needs_rerun` has not run again: the upgrade is not over until
+        // then.
+        let mut upgrade: Option<String> = None;
 
         self.refresh(
             graph,
@@ -678,13 +718,28 @@ impl Runner {
                     }
                 }
                 if let Some(pass) = prepare.take_if(|p| p.is_over()) {
-                    store.close_job(&pass.job, None).await?;
-                    // A verb run from the command line does what it was
-                    // told and says what needs to run again; the app's
-                    // loop runs it.
-                    if !until_idle && self.open_the_reruns(graph, store, &state).await? {
-                        intent_reader.seen = None;
-                        continue;
+                    let reruns = rerun_offer(graph, &state);
+                    if reruns.is_empty() {
+                        store.close_job(&pass.job, None).await?;
+                    } else {
+                        upgrade = Some(pass.job.clone());
+                    }
+                    // The app's loop runs what the pass marked
+                    // `needs_rerun` without waiting for a person to ask:
+                    // nothing reads a store in another shape, and none of
+                    // those steps downloads. A verb run from the command
+                    // line does what it was told and says how to finish.
+                    let by = super::serve::UPGRADE_REQUESTER;
+                    if !reruns.is_empty() && !until_idle {
+                        if let Some(id) = store.open_reruns(&pass.job, &reruns, by).await? {
+                            tracing::info!(
+                                request = %id,
+                                steps = %reruns.join(", "),
+                                "supervisor: running the steps the prepare pass could not bring up to date"
+                            );
+                            intent_reader.seen = None;
+                            continue;
+                        }
                     }
                 }
             }
@@ -704,7 +759,10 @@ impl Runner {
             intent_reader.stopped.extend(emptied);
             let off = turned_off_of(graph, &turned_off);
             let intent = Intent {
-                requests: open.iter().map(|o| o.request(graph)).collect(),
+                requests: {
+                    let upgrading = upgrading(prepare.is_some(), &open);
+                    open.iter().map(|o| o.request(graph, upgrading)).collect()
+                },
                 turned_off: off.keys().chain(wiping.keys()).copied().collect(),
             };
             let low = disk.look(&self.data_root, graph.disk_floor);
@@ -729,8 +787,8 @@ impl Runner {
             let mut moving = vec![false; n];
             for &i in &graph.topo {
                 let upstream = graph.deps_in_order(i).any(|p| moving[p]);
-                moving[i] = matches!(t.states[i], Row::Running | Row::Waiting(_))
-                    || (between_processes(&slots, i) && upstream);
+                moving[i] =
+                    super::tick::moving(t.states[i]) || (between_processes(&slots, i) && upstream);
             }
 
             for i in 0..n {
@@ -922,7 +980,7 @@ impl Runner {
             let mut closing = Vec::new();
             for mut o in std::mem::take(&mut intent_reader.stopped) {
                 let rows = o.closing_rows(graph, &t.states, &mut state, &mut queue, &*self.sink);
-                closing.push((o.id, RequestOutcome::Stopped, None, rows));
+                closing.push((o.id, RequestOutcome::Stopped, None, rows, Vec::new()));
             }
             for &(r, outcome) in t.closed.iter().rev() {
                 let mut o = open.remove(r);
@@ -933,10 +991,11 @@ impl Runner {
                     }
                 };
                 let rows = o.closing_rows(graph, &t.states, &mut state, &mut queue, &*self.sink);
-                closing.push((o.id, outcome, step, rows));
+                let to_compact = compacted_after(graph, &o, outcome);
+                closing.push((o.id, outcome, step, rows, to_compact));
             }
             saver.save(&state).await?;
-            for (id, outcome, step, rows) in closing {
+            for (id, outcome, step, rows, to_compact) in closing {
                 store
                     .close_request_with_steps(&id, outcome, step.as_deref(), &rows)
                     .await?;
@@ -946,6 +1005,28 @@ impl Runner {
                     failed_step: step,
                     steps: rows,
                 });
+                if !to_compact.is_empty() {
+                    store
+                        .open_job(
+                            JobKind::Compact,
+                            &to_compact,
+                            super::serve::UPGRADE_REQUESTER,
+                        )
+                        .await?;
+                    // This loop's own write moves no data_version it sees.
+                    intent_reader.seen = None;
+                }
+            }
+            // A re-run that failed or was stopped leaves the upgrade open
+            // until a later sync runs the step, or it is turned off. A stop
+            // of the loop leaves it to the next loop's pass.
+            let rerunning = open
+                .iter()
+                .any(|o| o.opened_by == super::serve::UPGRADE_REQUESTER);
+            if let Some(job) = upgrade
+                .take_if(|_| !cancelled && !rerunning && rerun_offer(graph, &state).is_empty())
+            {
+                store.close_job(&job, None).await?;
             }
             if open.is_empty() && set.is_empty() {
                 // A config waiting on what just ended may bring requests
@@ -1244,35 +1325,6 @@ impl Runner {
         Ok(())
     }
 
-    /// Run what the pass marked `needs_rerun`, without waiting for a
-    /// person to ask: nothing reads a store in another shape, so what those steps
-    /// wrote is not shown until they run, and none of them downloads. One
-    /// request, unless one this requester opened is still open. Whether it
-    /// opened one.
-    async fn open_the_reruns(
-        &self,
-        graph: &Graph,
-        store: &Store,
-        state: &LoopState,
-    ) -> Result<bool> {
-        use super::serve::UPGRADE_REQUESTER;
-        let roots = rerun_offer(graph, state);
-        if roots.is_empty() {
-            return Ok(false);
-        }
-        let open = store.open_requests().await?;
-        if open.iter().any(|r| r.opened_by == UPGRADE_REQUESTER) {
-            return Ok(false);
-        }
-        let id = store.open_request(&roots, UPGRADE_REQUESTER).await?;
-        tracing::info!(
-            request = %id,
-            steps = %roots.join(", "),
-            "supervisor: running the steps the prepare pass could not bring up to date"
-        );
-        Ok(true)
-    }
-
     /// The loop takes work on with none open: every step, in the order it
     /// would run them, on the event stream.
     async fn take_work_on(
@@ -1318,17 +1370,21 @@ impl Runner {
         wipes: &mut Vec<JobRow>,
         seq: &mut u64,
     ) -> Result<()> {
-        let mut admit =
-            |id: String, roots: Vec<String>, opened_at: String, open: &mut Vec<Open>| {
-                *seq += 1;
-                open.push(Open {
-                    id,
-                    roots,
-                    opened: Seq(*seq),
-                    opened_at,
-                    parts: BTreeMap::new(),
-                });
-            };
+        let mut admit = |id: String,
+                         roots: Vec<String>,
+                         opened_by: String,
+                         opened_at: String,
+                         open: &mut Vec<Open>| {
+            *seq += 1;
+            open.push(Open {
+                id,
+                roots,
+                opened_by,
+                opened: Seq(*seq),
+                opened_at,
+                parts: BTreeMap::new(),
+            });
+        };
         let on_disk = |roots: &[String]| {
             self.reload
                 .as_ref()
@@ -1371,6 +1427,7 @@ impl Runner {
                             stopped.push(was_open.unwrap_or(Open {
                                 id: row.id,
                                 roots: Vec::new(),
+                                opened_by: row.opened_by,
                                 opened: Seq(0),
                                 opened_at: row.opened_at,
                                 parts: BTreeMap::new(),
@@ -1432,7 +1489,7 @@ impl Runner {
                         continue;
                     }
                     deferred.remove(&row.id);
-                    admit(row.id, row.roots, row.opened_at, open);
+                    admit(row.id, row.roots, row.opened_by, row.opened_at, open);
                 }
                 *turned_off = all_turned_off;
                 // The loop's own prepare pass is not a wipe it carries out.
@@ -1723,6 +1780,12 @@ impl Runner {
                 version,
                 rows,
             } => (step, version, rows),
+            StepSignal::Read { step, from, rows } => {
+                if slots.get(&step).is_some_and(|s| s.running.is_some()) {
+                    queue.read(&step, &from, rows, &*self.sink);
+                }
+                return;
+            }
         };
         let Some(&p) = graph.by_id.get(&step) else {
             return;
@@ -1821,6 +1884,7 @@ impl Runner {
                 }
             }
             Err(step_err) => {
+                queue.abandoned(graph, i, &*self.sink);
                 // What a failed or stopped step reports it committed, its
                 // consumers read (dag/README.md §"Versions: reported by the step"). One that reports
                 // nothing moves nothing: its tree may be mid-write.
@@ -1981,6 +2045,11 @@ fn record_states(
             Row::Waiting(Wait::Prepare) => Some(
                 "waiting for the upgrade: this build has not yet run its command, or that of a step \
                  it reads, with --prepare to bring what it stored to this build's shape"
+                    .to_string(),
+            ),
+            Row::Waiting(Wait::Upgrade) => Some(
+                "waiting for the upgrade: this sync starts once the steps this build must re-run, \
+                 and the index below them, are done"
                     .to_string(),
             ),
             Row::Waiting(Wait::DiskSpace) => Some(match low {
@@ -2468,6 +2537,22 @@ mod tests {
         store.request(id).await.unwrap().unwrap().closed
     }
 
+    /// How request `id` closed, once it has; past the deadline, a failure
+    /// naming `what`.
+    async fn until_closed(store: &Store, id: &str, what: &str) -> Option<RequestOutcome> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(closed) = outcome(store, id).await {
+                return closed;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what} to close"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     /// A request another process writes to the store while the loop runs
     /// is served by that loop, beside the one it was already running.
     #[tokio::test]
@@ -2711,21 +2796,14 @@ mod tests {
         // The loop is up and idle before the config moves.
         let warm = other.open_request(&["a/raw".into()], "ui").await.unwrap();
         t.go.store(true, Ordering::SeqCst);
-        while outcome(&other, &warm).await.is_none() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        until_closed(&other, &warm, "the request for a/raw").await;
 
         config.set(vec![t.step(0), t.step(1)]);
         let id = other.open_request(&["b/raw".into()], "ui").await.unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while outcome(&other, &id).await.is_none() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the request never closed"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        assert_eq!(outcome(&other, &id).await, Some(Some(RequestOutcome::Done)));
+        assert_eq!(
+            until_closed(&other, &id, "the request for b/raw").await,
+            Some(RequestOutcome::Done)
+        );
         assert_eq!(t.runs(1), 1);
 
         stop.send(true).unwrap();

@@ -94,7 +94,7 @@ class ThisPython(WithAStore):
         if sys.platform == "darwin":
             self.assertIn("has no attribute '__file__'", done.stderr)
         else:
-            self.assertIn("file is not a database", done.stderr)
+            self.assertIn("Could not activate DoltLite", done.stderr)
 
 
 class TheReader(WithAStore):

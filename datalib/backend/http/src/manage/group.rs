@@ -69,30 +69,52 @@ pub struct ChildStatus {
     pub status: StatusView,
 }
 
-/// The status a group row shows, and which child it is read from.
-/// Running if any child is running; then waiting, failed, queued,
-/// stopped, in that order; otherwise the last step in pipeline order
-/// that has run — the one whose state says how far the group's data got.
-/// A child turned off is passed over (an embed step turned off says
-/// nothing about the source), so the group reads Off only when every
-/// child is; so is one that has never run while a sibling has (an embed
-/// step added after the source synced does not unsay that sync), so the
-/// group reads Never run only when nothing under it has run. A group
-/// with only applets reads its last applet. `children` must already be
-/// in pipeline order.
+/// The worst a group's child can be, worst first: what a group row shows
+/// is the first of these any child is, else its last step's.
+const WORST_FIRST: &[&str] = &[
+    "running",
+    "waiting",
+    "failed",
+    "config_rejected",
+    "interrupted",
+    "queued",
+    "stopped",
+    // After stopped: a step blocked by one before it that stopped or
+    // failed says less than that step does.
+    "blocked",
+    "config_blocked",
+    "never_run",
+];
+
+/// The status a group row shows, and which child it is read from: its
+/// worst child's (`WORST_FIRST`), else the last step in pipeline order —
+/// the one whose state says how far the group's data got. A child
+/// turned off is passed over (an embed step turned off says nothing
+/// about the source), so the group reads Off only when every child is.
+/// A child that has never run counts only when a step after it has run:
+/// a render that ran over an Import that never did is worth saying, but
+/// an embed step the sync has not reached yet does not unsay the sync
+/// before it, so the group reads Never run then only when nothing under
+/// it has run. A group with only applets reads its last applet.
+/// `children` must already be in pipeline order.
 pub fn group_status(children: &[ChildStatus]) -> Option<(StatusView, String)> {
     let on: Vec<&ChildStatus> = children.iter().filter(|c| c.status.key != "off").collect();
     if on.is_empty() {
         return children.first().map(read);
     }
-    let ran: Vec<&ChildStatus> = on
+    let has_run = |c: &&ChildStatus| c.kind == ChildKind::Step && c.status.key != "never_run";
+    let counted: Vec<&ChildStatus> = on
         .iter()
-        .copied()
-        .filter(|c| c.status.key != "never_run")
+        .enumerate()
+        .filter(|(i, c)| c.status.key != "never_run" || on[i + 1..].iter().any(has_run))
+        .map(|(_, c)| *c)
         .collect();
-    let on = if ran.is_empty() { on } else { ran };
-    for key in ["running", "waiting", "failed", "queued", "stopped"] {
-        if let Some(child) = on.iter().find(|c| c.status.key == key) {
+    let on = if counted.is_empty() { on } else { counted };
+    for key in WORST_FIRST
+        .iter()
+        .filter(|k| **k != "never_run" || on.iter().any(has_run))
+    {
+        if let Some(child) = on.iter().find(|c| c.status.key == *key) {
             return Some(read(child));
         }
     }
@@ -502,6 +524,50 @@ mod tests {
         .unwrap();
         assert_eq!(nothing_yet.0.key, "never_run");
         assert_eq!(nothing_yet.1, "s/embed");
+    }
+
+    /// On the demo a source's Import had never run and held the error,
+    /// while its render and embed had run: the row read Succeeded, and a
+    /// green mark on its chip would have said more than that.
+    #[test]
+    fn group_status_is_never_run_when_a_step_never_ran_and_one_after_it_did() {
+        let got = group_status(&[
+            child("s/ingest", "never_run", Step, None),
+            child("s/render_markdown", "succeeded", Step, None),
+            child("s/embed", "succeeded", Step, None),
+        ])
+        .unwrap();
+        assert_eq!(got.0.key, "never_run");
+        assert_eq!(got.1, "s/ingest");
+    }
+
+    /// The group reads the worst of its steps, not its last: a download
+    /// the loop never saw end is not unsaid by the render after it.
+    #[test]
+    fn group_status_is_interrupted_or_not_loaded_over_a_later_success() {
+        for key in ["interrupted", "config_rejected"] {
+            let got = group_status(&[
+                child("s/ingest", key, Step, None),
+                child("s/render_markdown", "succeeded", Step, None),
+            ])
+            .unwrap();
+            assert_eq!(got.0.key, key);
+            assert_eq!(got.1, "s/ingest");
+        }
+    }
+
+    /// An applet trails the steps and is never scheduled, so its running
+    /// does not make an embed step the sync has not reached count.
+    #[test]
+    fn group_status_passes_over_a_never_run_step_followed_only_by_an_applet() {
+        let got = group_status(&[
+            child("s/ingest", "succeeded", Step, None),
+            child("s/embed", "never_run", Step, None),
+            child("s_view", "succeeded", Applet, None),
+        ])
+        .unwrap();
+        assert_eq!(got.0.key, "succeeded");
+        assert_eq!(got.1, "s/ingest");
     }
 
     /// A source at rest with its embed step turned off read "Off", as

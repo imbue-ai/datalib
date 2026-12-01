@@ -6,6 +6,19 @@ conventions that aren't obvious from the code. If you are an agent
 *using* Datalib (running syncs, querying a user's mirror, writing a
 custom step), start with [`agent_user.md`](docs/agent_user.md) instead.
 
+## Names and places: the web's links, the file system's tree
+
+Datalib organizes everything with two ideas most people already know.
+From the web: everything has an address you can point at, a `datalib:`
+link ([`uri/README.md`](datalib/backend/uri/README.md)). From the file
+system: everything sits somewhere in one tree, the Library, where a
+person makes folders and keeps links in them, as a symlink is kept, and
+a symlink is just such an address
+([`home/README.md`](datalib/backend/home/README.md)). When something new
+needs naming or arranging, give it a `datalib:` name and a place in that
+tree; don't build a second way (a bookmark list, a tag store, another
+hierarchy).
+
 ## Doc map
 
 Where to start for each area. Only the docs directly under `docs/dev/`
@@ -63,6 +76,7 @@ merge conflict waiting to happen.
 **UI**
 
 - [`docs/dev/cards.md`](docs/dev/cards.md), [`docs/dev/dactal.md`](docs/dev/dactal.md) — the card system and the containers layout that hosts every card; the dactal view bridge.
+- [`datalib/backend/uri/README.md`](datalib/backend/uri/README.md) — a `datalib:` link: the kinds of name, the library a copied one carries, its fixed `/name/` address, and how the desktop app opens one from another app. **Start here** before writing or opening a link.
 - [`docs/dev/chips.md`](docs/dev/chips.md) — a person, a group or a step drawn inline: the link a chip is written as, the resolvers, the clicks. Start here to add a kind of chip or a place that draws them.
 - [`datalib/backend/etl/chat-common/README.md`](datalib/backend/etl/chat-common/README.md) — the one chat layout and the sanitizer allowlist. Read before changing how a message looks.
 - [`docs/dev/wizard_design.md`](docs/dev/wizard_design.md) — how an "Add source" form is put together: what is basic, what is advanced, how each part is worded. Read before adding or changing a catalog entry.
@@ -273,7 +287,11 @@ datalib/
     datalib_step/  `datalib-step`: the step program Datalib ships. A
                    step runs it with `command = "datalib-step run
                    <function> <type>"`, and it reads its params from
-                   `DATALIB_DAG_PARAMS`.
+                   `DATALIB_DAG_PARAMS`. Its `src/` holds what names a
+                   provider crate (`dispatch`, `prepare`, `help`, …);
+                   `lib/` (`datalib_step_lib`) holds the rest and may
+                   depend on no provider, so a provider change
+                   recompiles `src/` alone.
     etl/           shared ingest machinery (raw stores, blob CAS, render
                    cursors) — the download side, and where a
                    downloader's dependencies stop.
@@ -359,6 +377,9 @@ datalib/
     handle/        `Handle`: one identifier for a person (`email:`, `tel:`,
                    `slack:`), normalized; what renders write as
                    `data-handle`. Its one first-party dep is uuid_text.
+    uri/           `datalib_uri`: a `datalib:` name and the library a link
+                   carries, read and written alike with `ui/src/uri.ts`
+                   (uri/README.md).
     uuid_text/     a uuid read however it is written (dashed or not,
                    either case, at the end of a slug or a link) and
                    written lowercase with dashes; the one reader. No deps.
@@ -387,21 +408,25 @@ datalib/
                    `datalib_curated/`; the
                    `unified_grid_and_search_index` applet is its one
                    writer, `datalib-http` reads it.
+    home/          *Home* in the Library tree: the folders a person made
+                   and the links in them, under `datalib_curated/`; the
+                   `unified_grid_and_search_index` applet is its one
+                   writer and reader.
     unified_grid_and_search_index/ the grid index, the search index's
                    query side, the query language over them. Linked by
                    datalib-step and datalib-applet — never by
                    datalib-http or datalib-pipeline.
     applets/       `datalib-applet`: the applet host, and `datalib-applet
                    search`, the search box with no server.
-    history/       a doltlite store's commit log; its one first-party dep
-                   is `pin`, so datalib-http can serve it without
-                   linking `etl`.
+    history/       a doltlite store's commit log; its first-party deps
+                   are `pin` and `sql`, so datalib-http can serve it
+                   without linking `etl`.
     http/          `datalib-http`: API server + sync loop + UI host +
                    applet gateway. Every route is behind a per-process
                    API token (src/auth.rs): read
                    `<root>/system/api-token`, send
                    `Authorization: Bearer <token>`.
-    schema/        `grid_rows`/`edges`/`markdowns` row structs;
+    schema/        `grid_rows`/`edges`/`documents` row structs;
     app_schema/    disk usage, remote media, runs; both derive
                    DDL via `#[derive(PortableTable)]`.
   ui/          Vue frontend; every grid is SlickGrid, kept behind a few
@@ -463,7 +488,9 @@ reads the stores' commit logs (`history/`) and never their rows, except
 a step's blob store, whose one table it serves at `/data/…`
 (`datalib/backend/blob_store/README.md`), and every step's `problems`,
 each read where its step keeps it, which it counts, less the muted
-ones, for the Manage counts (`datalib/backend/problem_mutes/README.md`). A render
+ones, for the Manage counts — but a running step's doltlite stores,
+which it counts from that step's reported `problems` metric instead
+(`datalib/backend/problem_mutes/README.md`). A render
 store is readable at every commit: the documents between two checkpoints
 share one transaction. The loop's record — each step's state now, its
 last run and success, each sink's version — is in
@@ -597,10 +624,27 @@ or slow in CI, count the opens first.
 
 The repo is MIT (`LICENSE`). Every dependency is gated by
 `datalib/backend/deny.toml`'s allow list (permissive licenses only), and
-a release ships the notices of everything it bundles — Rust crates, the
-UI bundle, DoltLite, curl-impersonate, Node — assembled by
-`scripts/third_party_notices.sh`. Two rules for code that is not a
-dependency:
+a release ships the notices of everything it bundles:
+
+- **`scripts/third_party_notices.sh` assembles `licenses/`** for the
+  tarball and the .app: the Rust crates, the UI bundle, curl-impersonate,
+  DoltLite, emoji-data, latchkey-garmin, llama.cpp, Node, and the Gemma
+  notice. The .app adds Fluent Emoji's, for its icon
+  (`datalib/tauri/stage-runtime.sh`).
+- **The rest travel with what they cover.** The latchkey and modal npm
+  trees in the runtime asset keep each package's own license
+  (`modal/<version>/LICENSE` for modal itself), and NVIDIA's licenses
+  and our CUDA notice are inside the CUDA module's and cuBLAS's archives.
+
+**The one thing shipped that is not under a permissive license is the
+embedding model**, Google's EmbeddingGemma, under the [Gemma Terms of
+Use](https://gemma.ai/resources/terms/) and their use restrictions. The
+binaries fetch it from HuggingFace on first use, and the docker image
+carries it. Those terms require every copy passed on to come with a
+`NOTICE` file; ours is `third-party/embedding_models/NOTICE`, which goes
+beside the model in the image and into `licenses/gemma/`.
+
+Two rules for code that is not a dependency:
 
 - **Nothing copyleft gets vendored or ported**, however small. A GPL or
   AGPL project may be a test oracle or a source of facts about a wire
@@ -865,8 +909,17 @@ build can name a value this binary lacks, and the caller decides.
 **Add a test that strum and serde agree** when a type derives both. Leave
 the stored `VARCHAR` alone and **bind** the value in SQL rather than
 interpolating it. Don't reach for an enum for values that come from
-upstream (block types, MIME types), free-form display text
-(`grid_rows.kind`), or JSON keys.
+upstream (block types, MIME types) or JSON keys.
+
+**A row's or a data node's kind is a named constant**, not an enum and
+not a string literal: a `datalib_schema::kinds::Kind`, defined once in
+the `kinds.rs` of the crate that writes it, or of the crate that the
+sources sharing it have in common (chat-common's `LLM Response`,
+contact-common's `Contact`). The `GridRow` builder and
+`DataNodeRow::new` take only a `Kind`, so a row and its node cannot
+spell one kind two ways. A kind composed from what upstream names
+(Beeper's network and event type) is made with `Kind::interned` in its
+crate's `kinds.rs`.
 
 | vocabulary | type | home |
 |---|---|---|
@@ -891,7 +944,7 @@ upstream (block types, MIME types), free-form display text
 | how a diff group's row differs between two renders | `DiffStatus` | `schema/src/diff_status.rs` |
 | what an edge means, stored as its number | `EdgeKind` | `schema/src/edges.rs` (`datalib_schema`) |
 | what a term is to its grid row | `SearchTermKind` | `schema/src/search_terms.rs` (`datalib_schema`) |
-| a config's source type | `SourceType` | `datalib_step/src/source_type.rs` |
+| a config's source type | `SourceType` | `datalib_step/lib/src/source_type.rs` |
 | whether an ingest method reaches a service or reads files | `Reach` | `source_common/src/lib.rs` |
 | which of Datalib's stores a file is, in its `_datalib_meta` | `StoreKind` | `store_meta/src/lib.rs` (`datalib_store_meta`) |
 | what namespace a handle is in | `HandleKind` | `handle/src/lib.rs` (`datalib_handle`) |
@@ -1037,17 +1090,36 @@ keep the single string.
 **A stamp that belongs to the record stays as the source wrote it**
 (`grid_rows.created_at`, `emails.received_at`): the offset is information.
 Where such a column needs to sort it gets a derived UTC twin
-(`created_at_utc` + `created_offset`) rather than being rewritten. If you
+(`created_at_utc`) rather than being rewritten: the twin is what
+compares, and the stamp is what a reader shows, on the clock it was
+written on. No offset is split out of the stamp, since a `Z` would come
+out as `+00:00` (`grid_rows.md` §"`created_at`, `modified_at` and
+`touched_at`"). If you
 find yourself writing `strftime("%Y-%m-%dT%H:%M:%SZ")`, stop —
 `isoformat()` in Python, `to_rfc3339()` here.
 
 **`Z` means the clock is unknown; `+00:00` means it was UTC** (RFC
 9557). `-00:00`, RFC 3339's old spelling of "unknown", is read and never
 written. A rendered time whose source names no clock (a Unix stamp, a
-service's own `Z`) is written `Z` (`datalib_time::with_unknown_offset`);
+service's own `Z`) is written `Z` (`IsoOffsetTimestamp::to_rfc9557_secs`);
 a stamp we mint, whose clock we know, never ends in `Z`. Why, and which
 clock each source's messages are on:
 [`rendered_documents.md`](docs/user/rendered_documents.md#a-time).
+
+## Hashes: BLAKE3, unless someone else chose
+
+**A hash Datalib picks for itself is BLAKE3**, written as lowercase hex:
+a content address, a file name, an id recipe, a cookie name, a cache key.
+SHA-256 stays only where a format or an upstream fixes it: a backup
+format's crypto (Signal, WhatsApp), and a checksum someone else publishes
+for what we fetch (a model pin, a release asset, a package pin, a Docker
+digest, Bazel's and pip's hashes). The remote media CAS
+(`system/remote_media/<sha256>`) is SHA-256 too; it is due to be replaced
+by the email source's own blob store rather than migrated.
+
+`clippy.toml` refuses `sha2::Sha256`; each place above allows it with
+`#[allow(clippy::disallowed_types)]` and a line saying which. A new one
+needs the same reason.
 
 ## Auth (web API)
 

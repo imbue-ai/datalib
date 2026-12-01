@@ -291,22 +291,11 @@ impl RawDb {
     }
 
     pub async fn marker(&self, scope: &str) -> Result<Option<String>> {
-        let row = sql!(
-            "garmin.read_sync_marker",
-            "SELECT last_seen_at_utc FROM sync_scope_state WHERE scope = ?"
-        )
-        .query()
-        .bind(scope)
-        .fetch_optional(self.pool())
-        .await
-        .with_context(|| format!("select marker {scope}"))?;
-        row.map(|r| r.try_get::<String, _>("last_seen_at_utc"))
-            .transpose()
-            .context("sync_scope_state last_seen_at_utc")
+        dr::scope_token(self.pool(), scope).await
     }
 
     pub async fn set_marker(&self, scope: &str, value: &str) -> Result<()> {
-        dr::upsert_scope_state(self.pool(), scope, value).await
+        dr::upsert_scope_token(self.pool(), scope, value).await
     }
 }
 

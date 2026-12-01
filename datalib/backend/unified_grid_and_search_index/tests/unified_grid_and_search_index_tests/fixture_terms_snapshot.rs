@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::SearchTermKind;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
@@ -87,20 +86,15 @@ async fn snapshot_index(path: &Path, people_snapshot: &str) {
         .await
         .unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
 
-    // A storage report measures a source and is filed under `datalib`;
-    // `fixture_db_snapshot` digests those rows and so does this, by
-    // leaving them out.
     let read: Vec<TermRow> = test_sql!(
         "SELECT g.source_id, g.uuid, g.kind, t.kind AS term_kind, v.value \
            FROM grid_rows g \
            LEFT JOIN terms t ON t.row_id = g.rowid \
            LEFT JOIN vals v ON v.val_id = t.val_id \
-          WHERE g.provider != ? \
           ORDER BY g.source_id, g.markdown_uuid, g.is_document DESC, g.message_index, g.uuid, \
                    t.kind, v.value"
     )
     .query_as()
-    .bind(Provider::Datalib.as_str())
     .fetch_all(&pool)
     .await
     .expect("read the terms");

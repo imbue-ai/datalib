@@ -300,7 +300,9 @@ function percentEncode(value) {
 }
 
 /** The group or step a `datalib:group/<id>` or `datalib:step/<id>` URI
- *  names, or null. Mirrors `datalib_columns::Entity::parse`.
+ *  names, or null. Plain JavaScript (above), so it cannot use `uri.ts`;
+ *  what reads a name to act on it (the Library, the router) goes through
+ *  `uri.ts` and `datalib_uri::Name`, which check the id.
  *  @param {string} href
  *  @returns {{ kind: "group" | "step", id: string } | null} */
 export function entityFromUri(href) {
@@ -318,7 +320,8 @@ export function uriFromEntity(kind, id) {
 }
 
 /** The contact a `datalib:contact/<id>` URI names, or null. Mirrors
- *  `datalib_contacts::contact_uri`.
+ *  `datalib_uri::Name::Contact` and `uri.ts::parseContact`, which
+ *  check the id; this plain JavaScript cannot use `uri.ts`.
  *  @param {string} href
  *  @returns {string | null} */
 export function contactFromUri(href) {

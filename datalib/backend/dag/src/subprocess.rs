@@ -394,6 +394,18 @@ pub(crate) async fn run_subprocess(
                             streams_output: true,
                             ..
                         } => ctx.declare_streams_output(true),
+                        // Charted as the step's own series, and counted
+                        // against the queue the runner keeps for it.
+                        Event::Metric {
+                            name,
+                            labels,
+                            value,
+                            ..
+                        } if name == datalib_metrics::READ => {
+                            if let Some(from) = labels.get("from") {
+                                ctx.read_from(from, (*value).max(0) as u64);
+                            }
+                        }
                         _ => {}
                     }
                     sink.emit(&retag(ev, &ctx.step_id))
@@ -1417,6 +1429,100 @@ mod tests {
         assert_eq!(queued, vec![7, 0, 3, 0]);
     }
 
+    /// A consumer process that reads one large seal reports how far it has
+    /// got as `read{from=…}`, and the queue the runner keeps for it falls
+    /// while that process still runs. Guards against the queue standing at
+    /// the seal's size until the process ends, which left the ETA saying
+    /// "measuring" for the whole of a 26-minute pass.
+    #[tokio::test]
+    async fn a_consumer_reading_a_seal_drains_its_queue_while_it_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let producer = StepSpec::new(
+            "slack/rendered_md",
+            sh(r#"
+                out="$DATALIB_DAG_DATA_ROOT/slack/rendered_md"
+                mkdir -p "$out"
+                echo rows > "$out/data.md"
+                echo '{"event":"capabilities","step":"me","streams_output":true}'
+                i=0
+                while [ $i -lt 400 ]; do
+                    echo '{"event":"checkpoint","step":"me","version":"v1","rows":100}'
+                    if [ -f "$DATALIB_DAG_DATA_ROOT/consumed" ]; then break; fi
+                    sleep 0.05
+                    i=$((i+1))
+                done
+                echo '{"event":"outcome","outputs":[{"path":"slack/rendered_md","version":"final"}]}'
+            "#),
+        );
+        // Says it has read 40 of the seal's 100, then holds until the test
+        // has seen the queue fall.
+        let consumer = StepSpec::new(
+            "unified_grid_and_search_index/grid",
+            sh(r#"
+                mkdir -p "$DATALIB_DAG_DATA_ROOT/unified_grid_and_search_index/grid"
+                echo '{"event":"metric","step":"me","name":"read","labels":{"from":"slack/rendered_md"},"value":40}'
+                i=0
+                while [ $i -lt 400 ] && [ ! -f "$DATALIB_DAG_DATA_ROOT/release" ]; do
+                    sleep 0.05
+                    i=$((i+1))
+                done
+                touch "$DATALIB_DAG_DATA_ROOT/consumed"
+                echo '{"event":"outcome","outputs":[{"path":"unified_grid_and_search_index/grid","version":"x"}]}'
+            "#),
+        )
+        .input("slack/rendered_md");
+
+        let g = Graph::build(vec![producer, consumer]).unwrap();
+        let rec = Arc::new(Recorder::default());
+        let runner = Runner::new(root.path()).sink(rec.clone());
+        let run = tokio::spawn(async move { runner.run(&g).await });
+
+        let series = |name: &str| -> Vec<i64> {
+            rec.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Metric {
+                        step,
+                        name: n,
+                        labels,
+                        value,
+                    } if step == "unified_grid_and_search_index/grid"
+                        && n == name
+                        && labels.get("from").map(String::as_str) == Some("slack/rendered_md") =>
+                    {
+                        Some(*value)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while series(datalib_metrics::QUEUED).last() != Some(&60) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the queue never fell to 60 while the consumer ran: queued {:?}, dequeued {:?}",
+                series(datalib_metrics::QUEUED),
+                series(datalib_metrics::DEQUEUED),
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(series(datalib_metrics::DEQUEUED).last(), Some(&40));
+        std::fs::write(root.path().join("release"), "1").unwrap();
+
+        let rep = tokio::time::timeout(std::time::Duration::from_secs(30), run)
+            .await
+            .expect("the run must terminate")
+            .unwrap()
+            .unwrap();
+        assert!(rep.all_ok(), "{rep:#?}");
+        // The process's end takes off the 60 it had not said it read, not
+        // the whole 100 again.
+        assert_eq!(series(datalib_metrics::QUEUED).last(), Some(&0));
+        assert_eq!(series(datalib_metrics::DEQUEUED).last(), Some(&100));
+    }
+
     /// A step that seals and then finishes on the commit it sealed moved
     /// its output this run. Guards against a summary that keeps only the
     /// last thing it heard, the finish, which matched the seal, and so
@@ -1729,6 +1835,43 @@ mod tests {
         );
     }
 
+    /// Owns the process environment while a test changes it: one test at
+    /// a time, and each variable put back as it was on drop, a panicking
+    /// test included. A test binary's tests are threads of one process,
+    /// so a variable one sets is every test's until it is restored.
+    struct EnvGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        restore: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl EnvGuard {
+        fn set(vars: &[(&'static str, &str)]) -> Self {
+            static LOCK: Mutex<()> = Mutex::new(());
+            let mut guard = Self {
+                // A panicking test poisons the lock after its variables
+                // were restored; that must not fail every test after it.
+                _lock: LOCK.lock().unwrap_or_else(|e| e.into_inner()),
+                restore: Vec::new(),
+            };
+            for &(key, value) in vars {
+                guard.restore.push((key, std::env::var_os(key)));
+                std::env::set_var(key, value);
+            }
+            guard
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            while let Some((key, previous)) = self.restore.pop() {
+                match previous {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
     /// A step is handed what it is listed for and nothing else of the
     /// runner's environment: not a secret the server holds for itself
     /// (its API token, say), but the variable its params name as a key.
@@ -1736,8 +1879,7 @@ mod tests {
     async fn a_step_sees_only_the_environment_it_is_handed() {
         const UNRELATED: &str = "DATALIB_TEST_STEP_ENV_UNRELATED_SECRET";
         const NAMED: &str = "DATALIB_TEST_STEP_ENV_NAMED_KEY";
-        std::env::set_var(UNRELATED, "tng-unrelated");
-        std::env::set_var(NAMED, "tng-named");
+        let env = EnvGuard::set(&[(UNRELATED, "tng-unrelated"), (NAMED, "tng-named")]);
         let root = tempfile::tempdir().unwrap();
         let spec = StepSpec::new(
             "env/out",
@@ -1761,6 +1903,12 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.path().join("env/out/probe.txt")).unwrap(),
             "unset/tng-named/path\n"
+        );
+        drop(env);
+        assert_eq!(
+            (std::env::var_os(UNRELATED), std::env::var_os(NAMED)),
+            (None, None),
+            "the test leaves the environment as it found it"
         );
     }
 
@@ -1812,49 +1960,123 @@ mod tests {
         assert_eq!(read("cache/on"), "1\n", "a step's own env wins");
     }
 
-    /// A host's loop on `g`, started once: it runs its prepare pass, and
-    /// it is stopped once that pass's job has closed and no request is
-    /// open, so a re-run the pass opened has finished too.
-    async fn launch_once(root: &std::path::Path, g: &Graph) {
-        use crate::supervisor::loop_host::LoopHost;
-        use crate::supervisor::store::Store;
-
-        struct Quiet;
-        impl LoopHost for Quiet {
-            fn step_env(&self) -> std::result::Result<BTreeMap<String, String>, String> {
-                Ok(BTreeMap::new())
-            }
-            fn busy(&self, _busy: bool) {}
+    /// A loop host that records nothing outside the loop's own store.
+    struct QuietHost;
+    impl crate::supervisor::loop_host::LoopHost for QuietHost {
+        fn step_env(&self) -> std::result::Result<BTreeMap<String, String>, String> {
+            Ok(BTreeMap::new())
         }
+        fn busy(&self, _busy: bool) {}
+    }
 
-        let store = Store::open(root).await.unwrap();
-        let before = store.latest_prepare_since("").await.unwrap().map(|j| j.id);
+    /// A host's loop on `g`, running until `stop` is sent.
+    fn start_loop(
+        root: &std::path::Path,
+        g: &Graph,
+    ) -> (
+        tokio::sync::watch::Sender<bool>,
+        tokio::task::JoinHandle<anyhow::Result<()>>,
+    ) {
+        use crate::supervisor::store::Store;
         let (stop, rx) = tokio::sync::watch::channel(false);
         let runner = Runner::new(root).stop_on(rx);
         let (graph, loop_root) = (g.clone(), root.to_path_buf());
         let task = tokio::spawn(async move {
             let store = Store::open(&loop_root).await?;
-            let ran = runner.run_forever(&graph, &store, &Quiet).await;
+            let ran = runner.run_forever(&graph, &store, &QuietHost).await;
             store.close().await;
             ran
         });
+        (stop, task)
+    }
+
+    /// The newest prepare job but `before`, once `ready` holds of it; past
+    /// the deadline, a failure naming `what`.
+    async fn until_job(
+        store: &crate::supervisor::store::Store,
+        before: Option<&str>,
+        what: &str,
+        ready: impl Fn(&crate::supervisor::store::JobRow) -> bool,
+    ) -> crate::supervisor::store::JobRow {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             let job = store.latest_prepare_since("").await.unwrap();
-            let this_launch = job.filter(|j| Some(&j.id) != before.as_ref());
-            let pass_over = this_launch.is_some_and(|j| j.closed.is_some());
-            if pass_over && store.open_requests().await.unwrap().is_empty() {
-                break;
+            if let Some(job) = job.filter(|j| Some(j.id.as_str()) != before && ready(j)) {
+                return job;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the launch's prepare pass, and what it re-ran, never finished"
+                "timed out waiting for {what}"
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+    }
+
+    /// A host's loop on `g`, started once and stopped once its upgrade is
+    /// over: the prepare job stays open until what the pass marked
+    /// `needs_rerun` has run again.
+    async fn launch_once(root: &std::path::Path, g: &Graph) {
+        use crate::supervisor::store::Store;
+
+        let store = Store::open(root).await.unwrap();
+        let before = store.latest_prepare_since("").await.unwrap().map(|j| j.id);
+        let (stop, task) = start_loop(root, g);
+        until_job(
+            &store,
+            before.as_deref(),
+            "the launch's upgrade to end",
+            |j| j.closed.is_some(),
+        )
+        .await;
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
         store.close().await;
+    }
+
+    /// A step that logs each run and each `--prepare` to `<id>/log.txt`.
+    /// Its `--prepare` prints `outcome`; a run fails while `<id>/fail`
+    /// exists.
+    fn logging(id: &'static str, input: Option<&str>, outcome: &'static str) -> StepSpec {
+        let mut spec = StepSpec::new(
+            id,
+            sh(&format!(
+                r#"
+                mkdir -p {id}
+                if [ "$0" = --prepare ]; then
+                    echo prepare >> {id}/log.txt
+                    echo '{outcome}'
+                elif [ -f {id}/fail ]; then
+                    echo run >> {id}/log.txt
+                    exit 1
+                else
+                    echo run >> {id}/log.txt
+                    echo '{{"event":"outcome","outputs":[{{"path":"{id}","version":"v1"}}]}}'
+                fi
+            "#
+            )),
+        );
+        if let Some(i) = input {
+            spec = spec.input(i);
+        }
+        spec.verbs.insert(Verb::Prepare);
+        spec
+    }
+
+    const NEEDS_RERUN: &str = r#"{"event":"outcome","needs_rerun":true,"outputs":[]}"#;
+
+    /// Two steps that log each run and each `--prepare`: `raw/ingest`'s
+    /// `--prepare` brings its output to a new version in place, and
+    /// `doc/render`'s reports `needs_rerun`.
+    fn an_upgrade_with_a_rerun() -> Graph {
+        Graph::build(vec![
+            logging(
+                "raw/ingest",
+                None,
+                r#"{"event":"outcome","outputs":[{"path":"raw/ingest","version":"v2"}]}"#,
+            ),
+            logging("doc/render", Some("raw/ingest"), NEEDS_RERUN),
+        ])
+        .unwrap()
     }
 
     /// The loop's start runs each step's command with `--prepare` appended.
@@ -1866,41 +2088,7 @@ mod tests {
     #[tokio::test]
     async fn a_launch_records_each_prepare_outcome_and_reruns_what_needs_it() {
         let root = tempfile::tempdir().unwrap();
-        let reporting = |id: &'static str, input: Option<&str>, outcome: &'static str| {
-            let mut spec = StepSpec::new(
-                id,
-                sh(&format!(
-                    r#"
-                    mkdir -p {id}
-                    if [ "$0" = --prepare ]; then
-                        echo prepare >> {id}/log.txt
-                        echo '{outcome}'
-                    else
-                        echo run >> {id}/log.txt
-                        echo '{{"event":"outcome","outputs":[{{"path":"{id}","version":"v1"}}]}}'
-                    fi
-                "#
-                )),
-            );
-            if let Some(i) = input {
-                spec = spec.input(i);
-            }
-            spec.verbs.insert(Verb::Prepare);
-            spec
-        };
-        let g = Graph::build(vec![
-            reporting(
-                "raw/ingest",
-                None,
-                r#"{"event":"outcome","outputs":[{"path":"raw/ingest","version":"v2"}]}"#,
-            ),
-            reporting(
-                "doc/render",
-                Some("raw/ingest"),
-                r#"{"event":"outcome","needs_rerun":true,"outputs":[]}"#,
-            ),
-        ])
-        .unwrap();
+        let g = an_upgrade_with_a_rerun();
         assert!(Runner::new(root.path()).run(&g).await.unwrap().all_ok());
         let before = crate::supervisor::record::saved_state(root.path()).await;
 
@@ -1931,6 +2119,161 @@ mod tests {
             !after.steps["doc/render"].needs_rerun,
             "its re-run succeeded"
         );
+    }
+
+    /// The request that re-runs what the pass marked, and the prepare job
+    /// naming it, are one write. Written apart, a reader between them saw
+    /// the pass over and nothing re-running what it marked, which the
+    /// upgrade screen draws as a re-run that failed. Refusing the request
+    /// stands in for that reader without a race: the write fails, and the
+    /// job names no request and stays open.
+    #[tokio::test]
+    async fn a_pass_that_cannot_open_its_reruns_is_not_left_closed() {
+        use crate::supervisor::store::Store;
+        use datalib_sql::test_sql;
+
+        let root = tempfile::tempdir().unwrap();
+        let g = an_upgrade_with_a_rerun();
+        assert!(Runner::new(root.path()).run(&g).await.unwrap().all_ok());
+        let store = Store::open(root.path()).await.unwrap();
+        test_sql!(
+            "CREATE TRIGGER refuse_requests BEFORE INSERT ON requests \
+             BEGIN SELECT RAISE(ABORT, 'this test refuses every request'); END"
+        )
+        .query()
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+        let loop_store = Store::open(root.path()).await.unwrap();
+        let ran = Runner::new(root.path())
+            .run_forever(&g, &loop_store, &QuietHost)
+            .await;
+        loop_store.close().await;
+        let err = ran.expect_err("the loop's one request was refused");
+        assert!(
+            format!("{err:#}").contains("refuses every request"),
+            "{err:#}"
+        );
+
+        let job = store.latest_prepare_since("").await.unwrap();
+        let job = job.expect("the launch opened a prepare pass");
+        assert_eq!(
+            (
+                job.closed,
+                job.request,
+                store.open_requests().await.unwrap().len()
+            ),
+            (None, None, 0),
+            "the upgrade stays open, and names no request that was not written"
+        );
+        store.close().await;
+    }
+
+    /// The upgrade is one job: it stays open while a step the pass marked
+    /// `needs_rerun` has not run again, even once the request the loop
+    /// opened for it has closed failed, and it closes when a later sync
+    /// runs the step. The library waits on that one job.
+    #[tokio::test]
+    async fn the_upgrade_stays_open_until_what_it_marked_has_run_again() {
+        use crate::supervisor::store::RequestOutcome;
+        use crate::supervisor::store::Store;
+
+        let root = tempfile::tempdir().unwrap();
+        let g = an_upgrade_with_a_rerun();
+        assert!(Runner::new(root.path()).run(&g).await.unwrap().all_ok());
+        std::fs::write(root.path().join("doc/render/fail"), "").unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+
+        let (stop, task) = start_loop(root.path(), &g);
+        let job = until_job(&store, None, "the pass to open its re-runs", |j| {
+            j.request.is_some()
+        })
+        .await;
+        let rerun = job.request.clone().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let closed = loop {
+            if let Some(closed) = store.request(&rerun).await.unwrap().unwrap().closed {
+                break closed;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the re-run never ended"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        assert_eq!(closed, Some(RequestOutcome::Failed));
+        let job = store.job(&job.id).await.unwrap().unwrap();
+        assert_eq!(job.closed, None, "a failed re-run leaves the upgrade open");
+
+        std::fs::remove_file(root.path().join("doc/render/fail")).unwrap();
+        store
+            .open_request(&["doc/render".into()], "ui")
+            .await
+            .unwrap();
+        let job = until_job(&store, None, "the upgrade to end", |j| j.closed.is_some()).await;
+        assert_eq!(job.closed, Some(None), "it ended done");
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+        let log = std::fs::read_to_string(root.path().join("doc/render/log.txt")).unwrap();
+        assert_eq!(log, "run\nprepare\nrun\nrun\n", "failed once, then ran");
+        store.close().await;
+    }
+
+    /// A `datalib-pipeline` verb runs the pass and what it was asked, and
+    /// no more: a sync that does not reach a step the pass marked leaves
+    /// the upgrade open, for the next loop; one that does ends it.
+    #[tokio::test]
+    async fn a_verb_ends_the_upgrade_only_if_it_runs_what_the_pass_marked() {
+        use crate::supervisor::store::Store;
+
+        let root = tempfile::tempdir().unwrap();
+        let g = Graph::build(vec![
+            logging("raw/ingest", None, r#"{"event":"outcome","outputs":[]}"#),
+            logging("doc/render", Some("raw/ingest"), NEEDS_RERUN),
+            logging("other/ingest", None, r#"{"event":"outcome","outputs":[]}"#),
+        ])
+        .unwrap();
+        assert!(Runner::new(root.path()).run(&g).await.unwrap().all_ok());
+        let store = Store::open(root.path()).await.unwrap();
+        let verb = |roots: &'static [&'static str]| {
+            let (root, g) = (root.path().to_path_buf(), g.clone());
+            async move {
+                let store = Store::open(&root).await.unwrap();
+                let roots: Vec<String> = roots.iter().map(|r| r.to_string()).collect();
+                store.open_request(&roots, "cli").await.unwrap();
+                Runner::new(&root)
+                    .run_until_idle(&g, &store, &QuietHost)
+                    .await
+                    .unwrap();
+                store.close().await;
+            }
+        };
+
+        verb(&["other/ingest"]).await;
+        let job = store.latest_prepare_since("").await.unwrap().unwrap();
+        assert_eq!(
+            (&job.closed, &job.request),
+            (&None, &None),
+            "left open, with no request of its own"
+        );
+        let log = std::fs::read_to_string(root.path().join("doc/render/log.txt")).unwrap();
+        assert_eq!(log, "run\nprepare\n", "not run: the verb was not asked to");
+
+        verb(&["doc/render"]).await;
+        let last = store.latest_prepare_since("").await.unwrap().unwrap();
+        assert_ne!(last.id, job.id);
+        assert_eq!(
+            last.closed,
+            Some(None),
+            "the next verb's pass, and its re-run, ended it"
+        );
+        let left = store.job(&job.id).await.unwrap().unwrap();
+        assert!(
+            left.closed.is_some(),
+            "the next loop closed the one left open"
+        );
+        store.close().await;
     }
 
     /// A step that refuses `--prepare` (failure kind `incompatible`) is

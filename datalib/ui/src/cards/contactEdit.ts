@@ -255,5 +255,5 @@ export function photoDrop(
         "That image is on another site, which Datalib does not fetch. Save it, then drop the file.",
     };
   }
-  return { url: url.pathname + url.search };
+  return { url: url.href };
 }

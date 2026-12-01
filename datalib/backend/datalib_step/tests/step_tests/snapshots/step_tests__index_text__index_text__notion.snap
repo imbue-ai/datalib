@@ -22,30 +22,6 @@ title: Bridge Operations Handbook | text: Source: Notion
 
 Make it so.
 
-=== notion 00000000-0000-8770-8cbd-edbb96f9dca9 notion storage
---- chunk 0
-title: notion storage | text: Source: notion
-
-# notion — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `notion/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `notion/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `notion/ingest/blobs.sqlite#cas_objects` |  | 0 rows | `00000000` |
-| Store | ingest | `notion/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#comment_anchors` |  | 1 row | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#comments` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#coverage` |  | 1 row | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#listed_pages` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#notion_attachments` |  | 0 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#page_comments` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#page_markdown` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#pages` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#tree` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#users` |  | 4 rows | `00000000` |
-
 === notion 0b75b842-ba60-80f0-ab79-7448df7f2124 Incident Log: Stardate 47988.1
 --- chunk 0
 title: Incident Log: Stardate 47988.1 | text: Source: Notion

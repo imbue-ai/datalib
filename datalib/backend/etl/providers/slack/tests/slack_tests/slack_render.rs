@@ -26,6 +26,7 @@ fn renders_tng_fixture() {
     let summary = render_all(
         &parsed,
         "slack_api",
+        "slack_api/ingest",
         &datalib_etl::progress::Progress::noop(),
         &mut on_done,
     )
@@ -109,6 +110,7 @@ fn renders_tng_fixture_grid_rows() {
         render_all(
             &parsed,
             "slack_api",
+            "slack_api/ingest",
             &datalib_etl::progress::Progress::noop(),
             &mut on_done,
         )

@@ -1,0 +1,17 @@
+//! The kinds of row more than one chat source writes
+//! (`datalib_schema::kinds`): what an AI chat's items are, whichever
+//! assistant wrote them, so `kind:"LLM Response"` finds Claude's, ChatGPT's,
+//! Claude Code's and Codex's alike.
+
+use datalib_schema::kinds::Kind;
+
+/// A conversation with an assistant, as Claude and ChatGPT both keep one.
+pub const CHAT: Kind = Kind::new("Chat");
+/// What the person typed.
+pub const USER_INPUT: Kind = Kind::new("User Input");
+/// What the model answered.
+pub const LLM_RESPONSE: Kind = Kind::new("LLM Response");
+/// What the model thought before answering.
+pub const LLM_THINKING: Kind = Kind::new("LLM Thinking");
+/// A tool the model called, or anything else the conversation holds.
+pub const TOOL_CALL: Kind = Kind::new("Tool Call");

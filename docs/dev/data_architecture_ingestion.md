@@ -8,7 +8,7 @@ Parts of this are not novel — the data pipeline aspect shares shape with Flume
 - Single user, single laptop
     - No cluster, no scheduler service, no DAG server
 - Easy to install, configure, run, and monitor
-    - One config file, one orchestrator binary, one local data directory
+    - One config file, one binary that runs the pipeline (`datalib-pipeline`), one local data directory
 - User can "own" their data
     - It exists in files they can see and inspect themselves in non-proprietary formats.
 
@@ -346,7 +346,7 @@ the summary reports only the final batch — silently, since a smaller
 number looks like a smaller run. `deltas_span_a_mid_run_commit` in
 `download_run.rs` is the guard.
 
-**Only 13 of the 33 source types use `DownloadRun`** (baby_connect,
+**Only 13 of the 34 source types use `DownloadRun`** (baby_connect,
 calendar, chatgpt, claude's `api` method, discord, email's JMAP and Gmail paths,
 github and gitlab through `forge-ingest-common`, google_drive, linear,
 notion, slack, todoist). The
@@ -639,6 +639,7 @@ user list, claude's orgs and project docs).
 | linear | each walked connection's pages are the rows | the sidecar of each of the five tables walked page by page, at `updatedAt` | each connection's `updatedAt`, per selection |
 | todoist | `/sync` sends only what changed since its token, which is kept in `sync_state`; completed tasks, each page | `completed_items` sidecar, at `updated_at` | completion time, from `since`, else the account's `joined_at` |
 | garmin | days, activities, files | each table's sidecar | activity dates |
+| baby_connect | the home page's children and each day's answer are the content | — | the days read whole, less the last two, which every run reads again |
 | contacts, calendar (DAV) | `dav_resources`, at each href's etag | `dav_resources` sidecar | — |
 | calendar (Google) | the events page is the content | — | — |
 | contacts (Google) | the connections page is the content; each contact's photo link | `google_photos` sidecar, at its link | — |

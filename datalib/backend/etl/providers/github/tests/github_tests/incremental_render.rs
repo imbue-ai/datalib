@@ -69,7 +69,7 @@ async fn download(api: &Path, playback: &Path, out_db: &Path) {
     let out = playback::scope(playback, download).await;
     out.unwrap();
 
-    // Commit, the way the orchestrator's `RawStoreSession::finish` does
+    // Commit, the way `RawStoreSession::finish` does
     // after a real download. `fetch` on its own leaves the rows in the
     // working set, so the store has no `dolt_log` entry — and with no HEAD
     // to stamp there is no render cursor, so every run cold-starts and

@@ -8,7 +8,7 @@
     "latchkey": "3.25.0"
   },
   "pnpm": {
-    "//": "EMPTY ON PURPOSE: no package's install scripts run. This tree is 7 packages, and one of them is `playwright`, whose postinstall downloads ~400 MB of browser binaries that appear in no lockfile. The playwright package itself ships (the wizard's browser login imports it); the browsers do not. `ensure-browser` picks the system's Chrome instead, and a download stays something a person runs by hand.",
+    "//": "EMPTY ON PURPOSE: no package's install scripts run. This tree is latchkey and nine packages under it, plus the prebuilt binary `@napi-rs/keyring` has for each platform, and one of them is `playwright`, whose postinstall downloads ~400 MB of browser binaries that appear in no lockfile. The playwright package itself ships (the wizard's browser login imports it); the browsers do not. `ensure-browser` picks the system's Chrome instead, and a download stays something a person runs by hand.",
     "onlyBuiltDependencies": []
   }
 }

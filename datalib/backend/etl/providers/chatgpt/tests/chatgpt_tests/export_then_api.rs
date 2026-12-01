@@ -124,6 +124,7 @@ fn rendered(raw: &Path) -> BTreeMap<String, String> {
     render_all(
         &parsed,
         "chatgpt",
+        "chatgpt/ingest",
         &datalib_etl::progress::Progress::noop(),
         &mut |doc| {
             md.insert(doc.markdown_uuid.clone(), join(&doc.sections));

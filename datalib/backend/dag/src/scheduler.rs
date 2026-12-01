@@ -572,6 +572,12 @@ pub(crate) struct ConsumerQueues {
     /// Per consumer, per producer: the rows taken off the queue so far —
     /// the `dequeued_total{from=<producer>}` running total.
     taken: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Per consumer, per producer: the rows the consumer's running process
+    /// says it has read of the seals on the queue (its `read{from=…}`),
+    /// never more than they hold. Already counted in `taken` and left off
+    /// `queued`, so a process that reads one large seal for half an hour
+    /// drains its queue as it goes rather than all at once when it ends.
+    reading: BTreeMap<String, BTreeMap<String, u64>>,
 }
 
 /// One seal as [`ConsumerQueues`] keeps it: the qualified version, and the rows
@@ -620,6 +626,7 @@ impl ConsumerQueues {
         sink: &dyn EventSink,
     ) {
         let c = &graph.steps[consumer].id;
+        let mut credited = self.reading.remove(c).unwrap_or_default();
         let producers: Vec<String> = self
             .pending
             .get(c)
@@ -645,12 +652,11 @@ impl ConsumerQueues {
                 None => 0,
             };
             let rows = rows_of(seals.drain(..read_up_to));
-            *self
-                .taken
-                .entry(c.clone())
-                .or_default()
-                .entry(p.clone())
-                .or_default() += rows;
+            let already = credited.remove(&p).unwrap_or(0);
+            self.take_off(c, &p, rows.saturating_sub(already));
+            self.publish(c, &p, sink);
+        }
+        for p in credited.into_keys() {
             self.publish(c, &p, sink);
         }
     }
@@ -658,6 +664,7 @@ impl ConsumerQueues {
     /// A consumer found up to date read everything there was.
     pub(crate) fn cleared(&mut self, graph: &Graph, consumer: usize, sink: &dyn EventSink) {
         let c = &graph.steps[consumer].id;
+        let mut credited = self.reading.remove(c).unwrap_or_default();
         let Some(pending) = self.pending.get_mut(c) else {
             return;
         };
@@ -666,14 +673,55 @@ impl ConsumerQueues {
             .map(|(p, seals)| (p.clone(), rows_of(std::mem::take(seals).into_iter())))
             .collect();
         for (p, rows) in emptied {
-            *self
-                .taken
-                .entry(c.clone())
-                .or_default()
-                .entry(p.clone())
-                .or_default() += rows;
+            let already = credited.remove(&p).unwrap_or(0);
+            self.take_off(c, &p, rows.saturating_sub(already));
             self.publish(c, &p, sink);
         }
+    }
+
+    /// The consumer's running process says it has read `rows` of what
+    /// `producer` sealed. What it reads beyond the seals on the queue is
+    /// not on the queue, and a smaller figure than it said before takes
+    /// nothing back: `dequeued_total` only grows.
+    pub(crate) fn read(&mut self, consumer: &str, producer: &str, rows: u64, sink: &dyn EventSink) {
+        let on_queue = self
+            .pending
+            .get(consumer)
+            .and_then(|m| m.get(producer))
+            .map_or(0, |seals| rows_of(seals.iter().cloned()));
+        let read = self
+            .reading
+            .entry(consumer.to_string())
+            .or_default()
+            .entry(producer.to_string())
+            .or_default();
+        let now = rows.min(on_queue);
+        if now <= *read {
+            return;
+        }
+        let more = now - *read;
+        *read = now;
+        self.take_off(consumer, producer, more);
+        self.publish(consumer, producer, sink);
+    }
+
+    /// A process of `consumer` ended without reading its inputs to the end
+    /// (it failed or was stopped): its seals are still owed, all of them,
+    /// to the next one. What it read stays counted as taken off.
+    pub(crate) fn abandoned(&mut self, graph: &Graph, consumer: usize, sink: &dyn EventSink) {
+        let c = &graph.steps[consumer].id;
+        for p in self.reading.remove(c).unwrap_or_default().into_keys() {
+            self.publish(c, &p, sink);
+        }
+    }
+
+    fn take_off(&mut self, consumer: &str, producer: &str, rows: u64) {
+        *self
+            .taken
+            .entry(consumer.to_string())
+            .or_default()
+            .entry(producer.to_string())
+            .or_default() += rows;
     }
 
     /// Both halves of a queue: what is on it, and what has come off.
@@ -683,7 +731,14 @@ impl ConsumerQueues {
             .get(consumer)
             .and_then(|m| m.get(producer))
             .map(|seals| rows_of(seals.iter().cloned()))
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .saturating_sub(
+                self.reading
+                    .get(consumer)
+                    .and_then(|m| m.get(producer))
+                    .copied()
+                    .unwrap_or(0),
+            );
         let taken = self
             .taken
             .get(consumer)
@@ -1073,6 +1128,64 @@ mod tests {
         let report = runner(root.path()).run(&graph).await.unwrap();
         assert!(report.all_ok(), "{report:#?}");
         assert_eq!(passes.load(Ordering::SeqCst), 1, "{report:#?}");
+    }
+
+    /// What a running consumer says it has read comes off its queue at
+    /// once, and its process's end takes off only the rest. Guards the
+    /// three ways that could miscount: a figure larger than the queue, a
+    /// smaller figure than the one before, and a process that fails.
+    #[test]
+    fn what_a_running_consumer_reads_comes_off_its_queue_once() {
+        let noop = || StepRun::in_process(|_ctx| async { Ok(StepOutcome::default()) });
+        let graph = Graph::build(vec![
+            StepSpec::new("src/rendered_md", noop()),
+            StepSpec::new("unified_grid_and_search_index/grid", noop()).input("src/rendered_md"),
+        ])
+        .unwrap();
+        let (p, c) = (0, 1);
+        let (cid, pid) = ("unified_grid_and_search_index/grid", "src/rendered_md");
+        let rec = Recorder::default();
+        let last = |name: &str| -> Option<i64> {
+            rec.0.lock().unwrap().iter().rev().find_map(|e| match e {
+                Event::Metric {
+                    step,
+                    name: n,
+                    value,
+                    ..
+                } if step == cid && n == name => Some(*value),
+                _ => None,
+            })
+        };
+        let mut q = ConsumerQueues::default();
+        q.sealed(&graph, p, "f:v1", Some(100), &rec);
+        q.read(cid, pid, 30, &rec);
+        assert_eq!(
+            (last("queued"), last("dequeued_total")),
+            (Some(70), Some(30))
+        );
+        q.read(cid, pid, 20, &rec);
+        assert_eq!(
+            last("dequeued_total"),
+            Some(30),
+            "a smaller figure took some back"
+        );
+        q.read(cid, pid, 500, &rec);
+        assert_eq!(
+            (last("queued"), last("dequeued_total")),
+            (Some(0), Some(100))
+        );
+
+        // A failed process leaves the seal for the next, whose end takes
+        // off what it did not say it read.
+        q.abandoned(&graph, c, &rec);
+        assert_eq!(last("queued"), Some(100));
+        q.read(cid, pid, 10, &rec);
+        let consumed = HashMap::from([(pid.to_string(), "f:v1".to_string())]);
+        q.consumed(&graph, c, &consumed, |_| false, &rec);
+        assert_eq!(
+            (last("queued"), last("dequeued_total")),
+            (Some(0), Some(200))
+        );
     }
 
     /// The S of USE, from what the producer says: each seal's rows go on

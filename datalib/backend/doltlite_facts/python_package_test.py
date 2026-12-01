@@ -28,9 +28,10 @@ import doltlite  # pyright: ignore[reportMissingImports]
 import sqlite3
 # isort: on
 
-# What the package's bootstrap leaves in the environment; a child process
-# that inherits it skips its own bootstrap.
+# What the package's bootstrap may leave in the environment; a child process
+# that inherits the marker skips loading doltlite.
 BOOTSTRAP_ENV = ("_DOLTLITE_BOOTSTRAPPED", "DYLD_INSERT_LIBRARIES")
+NOT_ACTIVATED = "Could not activate DoltLite as Python's sqlite3 engine"
 
 
 def fresh_env(**extra: str) -> dict[str, str]:
@@ -141,12 +142,10 @@ class StartingPython(unittest.TestCase):
         )
 
     def test_a_child_process_inherits_what_the_bootstrap_leaves(self) -> None:
-        expected = ["_DOLTLITE_BOOTSTRAPPED"]
-        if sys.platform == "darwin":
-            expected.append("DYLD_INSERT_LIBRARIES")
+        expected = ["DYLD_INSERT_LIBRARIES"] if sys.platform == "darwin" else []
         self.assertEqual([k for k in BOOTSTRAP_ENV if k in os.environ], expected)
 
-    def test_a_child_python_with_only_the_marker_cannot_read_a_store(self) -> None:
+    def test_a_child_python_with_only_the_marker_fails_at_the_import(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp) / "entities.doltlite_db"
             cli(str(store), "CREATE TABLE t(id TEXT PRIMARY KEY);")
@@ -158,7 +157,7 @@ class StartingPython(unittest.TestCase):
             )
             done = self.run_python(str(script), _DOLTLITE_BOOTSTRAPPED="1")
             self.assertNotEqual(done.returncode, 0, "it read the store")
-            self.assertIn("file is not a database", done.stderr)
+            self.assertIn(NOT_ACTIVATED, done.stderr)
 
     def test_the_reader_works_beside_a_shared_library_sqlite3(self) -> None:
         """This host Python loads SQLite as a shared library, so the two engines

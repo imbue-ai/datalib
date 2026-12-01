@@ -652,7 +652,7 @@ faster.
 │   └── …
 ├── datalib_curated/                # what you made by hand: contacts, muted problems
 ├── unified_grid_and_search_index/                  # the shared indexes, rebuildable
-│   ├── unified_grid_and_search_index/db.sqlite  #   grid rows + markdowns + edges + the search index
+│   ├── unified_grid_and_search_index/db.sqlite  #   grid rows + documents + edges + the search index
 │   └── search_index/inference_cache.sqlite  #   each passage's vector, for search by meaning
 └── system/                         # everything that isn't a source
     ├── supervisor.sqlite           # syncs asked for, and which steps are up to date
@@ -707,6 +707,18 @@ need it stable across restarts.
 
 The token is needed behind a reverse proxy too. Nothing a proxy adds to
 a request stands in for it.
+
+The server answers only to a request sent to `localhost`, a name under
+`.localhost`, `127.0.0.1`, `[::1]` or one of the names Imbue Studio
+serves it under (a name under `.personal-imbue.com`, and
+`studio.imbue.com`), on any port; anything else gets a
+`421` naming the host it was sent to. That stops a web page that points
+a DNS name of its own at your machine from reading what the server
+answers. To reach it by another name, through a reverse proxy that
+passes its own `Host` on or from another machine, list the names in
+`DATALIB_ALLOWED_HOSTS`, separated by spaces or commas, with no port:
+for example `datalib.lan *.proxy.example 192.168.1.5`. `*.` allows every
+name under the one after it.
 
 The app page refuses to be framed, so no other page can lay it under its
 own buttons. To show it inside another page (Imbue Studio does), set

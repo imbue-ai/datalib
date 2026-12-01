@@ -170,9 +170,12 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 - `confidence` is 0 to 1, and the person reviews your least sure first.
   So give each one you can: a close call marked as one costs them less
   than a wrong one marked as sure.
-- A label is any word. `applies` is `true` (the default) or `false`.
-  `real` is the one to work on; the others stand alone, and nothing reads
-  them but the person.
+- A label is any word or phrase, kept as you write it ("Bridge crew");
+  one that differs from a label already held only in case is that
+  label. `applies` is `true` (the default) or `false`.
+  `real` is the one to work on, about whether a sender is spam; a label
+  on a contact is also what the person sees in the Library tree under
+  *Contacts*, once they say *Yes* to it.
 
 The answer says what landed and what did not:
 
@@ -207,13 +210,12 @@ you in `review/items` and `not_linked`.
 
 `from:me` knows the account each source marks as its owner's. If it
 misses some of their handles, propose those handles as a contact and tell
-them to tick *This is me* on its card. `POST /me` is that tick, and is
+them to choose *This is me* from the ⋯ menu on its page. `POST /me` is that choice, and is
 theirs. `from:me` then reaches every handle on that contact, as
 [Searching your mirror](searching.md#me) says.
 
 ## What it does not do yet
 
 Labels are not in search: there is no `label:real` to filter by, so a
-label shows only on the contacts card. There is no route to add a member
-to a group contact. The reference's [Not built](../dev/contacts.md#not-built)
+label shows only on the contacts card. The reference's [Not built](../dev/contacts.md#not-built)
 has the rest.

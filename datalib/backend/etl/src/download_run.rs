@@ -346,15 +346,11 @@ mod tests {
 
     #[tokio::test]
     async fn deltas_reflect_uncommitted_writes_when_dolt_extensions_present() {
-        // Doltlite-only test: against stock libsqlite3 there are no
-        // dolt_status / dolt_diff_<table> virtual tables, so
-        // `deltas` would simply be absent (asserted in the ok-path
-        // test above). Under bazel (where libsqlite3-sys is linked
-        // against doltlite) it's the real thing.
         let (pool, _dir) = fresh_pool().await;
-        if !crate::doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         Sql::ddl(test_sql_id!(), crate::doltlite_raw::SYNC_SCOPE_STATE_DDL)
             .query()
             .execute(&pool)
@@ -488,10 +484,10 @@ mod tests {
         let pool = crate::doltlite_raw::open(&path, &[NEW_TABLE_DDL])
             .await
             .unwrap();
-        if !crate::doltlite_raw::has_dolt_extensions(&pool).await {
-            // Stock libsqlite3 has no dolt_* virtual tables; nothing to test.
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         // Simulate a first-run download: insert rows into the just-created
         // table WITHOUT an intervening commit.
         for i in 0..3 {
@@ -527,9 +523,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mid_run_commit.doltlite_db");
         let pool = crate::doltlite_raw::open(&path, &[DDL]).await.unwrap();
-        if !crate::doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
 
         let store = &pool;
         let stop = crate::stop::StopFlag::new();
@@ -623,9 +620,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("quiet_table.doltlite_db");
         let pool = crate::doltlite_raw::open(&path, &[DDL]).await.unwrap();
-        if !crate::doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         let head = crate::doltlite_raw::head_commit(&pool).await.unwrap();
         let deltas = compute_deltas(&pool, head.as_deref())
             .await

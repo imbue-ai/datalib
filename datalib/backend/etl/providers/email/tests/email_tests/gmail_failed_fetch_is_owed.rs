@@ -143,7 +143,7 @@ async fn run(m: &Mirror) -> anyhow::Result<FetchSummary> {
 
 async fn cursor(m: &Mirror) -> Option<String> {
     m.read(|db| async move {
-        test_sql!("SELECT last_seen_at_utc FROM sync_scope_state WHERE scope = ?")
+        test_sql!("SELECT token FROM sync_scope_state WHERE scope = ?")
             .query_scalar()
             .bind("gmail:t@example.test:historyId")
             .fetch_optional(db.pool())

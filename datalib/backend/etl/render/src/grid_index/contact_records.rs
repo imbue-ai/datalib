@@ -17,10 +17,10 @@ pub(super) const DDL: &[&str] = &[
      contact_json TEXT NOT NULL UNIQUE)",
     "CREATE TABLE IF NOT EXISTS contact_record_handles (record_id INTEGER NOT NULL, \
      handle TEXT NOT NULL, PRIMARY KEY (record_id, handle)) WITHOUT ROWID",
-    // `page`: the document is a contact's own page (an address book's
-    // card, a profile), so the record is a source about people.
+    // `is_own_card`: the document is the contact's own card (an address
+    // book's card, a profile), not one that only names them.
     "CREATE TABLE IF NOT EXISTS document_contacts (markdown_uuid TEXT NOT NULL, \
-     record_id INTEGER NOT NULL, page INTEGER NOT NULL, \
+     record_id INTEGER NOT NULL, is_own_card INTEGER NOT NULL, \
      PRIMARY KEY (markdown_uuid, record_id)) WITHOUT ROWID",
     // A number a record writes without its country code, which makes no
     // handle: its digits (`datalib_handle::home_digits`).
@@ -95,7 +95,7 @@ pub(super) const INDEXES: &[&str] = &[
      ON contact_record_handles (handle)",
     // And the documents that carry them.
     "CREATE INDEX IF NOT EXISTS document_contacts_by_record \
-     ON document_contacts (record_id, page)",
+     ON document_contacts (record_id, is_own_card)",
     // The numbers that may be one, read by the last digits they share
     // (`datalib_handle::SHARED_DIGITS`): the full ones, and those without
     // a country code.
@@ -228,7 +228,7 @@ pub(super) async fn insert_page(
     datalib_sql::values::fetch(
         conn,
         sql_id!("etl.render.grid.upsert_document_contacts"),
-        "INSERT OR REPLACE INTO document_contacts (markdown_uuid, record_id, page) \
+        "INSERT OR REPLACE INTO document_contacts (markdown_uuid, record_id, is_own_card) \
          SELECT v.column1, v.column2, EXISTS (SELECT 1 FROM grid_rows g \
            WHERE g.uuid = v.column1 AND g.contact IS NOT NULL) FROM (",
         2,

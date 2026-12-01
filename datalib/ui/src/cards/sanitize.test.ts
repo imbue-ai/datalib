@@ -66,16 +66,17 @@ describe("sanitizeRenderedHtml and remote references", () => {
       "color: red; background-image: none;",
     );
     expect(root.querySelector("source")!.getAttribute("srcset")).toBeNull();
+    // A cell's `background` and an SVG are not kept at all, so neither
+    // is a reference to show.
     expect(root.querySelector("td")!.getAttribute("background")).toBeNull();
+    expect(root.querySelector("svg")).toBeNull();
     expect(remote.map((r) => r.url).sort()).toEqual(
       [
         "https://v.example/a.mp4",
         "https://v.example/a.jpg",
         "//a.example/x.mp3",
         "https://s.example/a.jpg",
-        "https://t.example/bg.png",
         "https://c.example/bg.png",
-        "https://i.example/a.svg",
       ].sort(),
     );
     expect(remote.find((r) => r.url === "https://v.example/a.mp4")!.kind).toBe("media");

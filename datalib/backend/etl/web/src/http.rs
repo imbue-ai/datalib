@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use datalib_etl::upstream::Upstream;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 /// Re-exported so providers can name the settings they forward without
@@ -382,7 +381,7 @@ pub enum HttpError {
     PlaybackMiss(String),
     PlaybackInvalid(String),
     /// The shared retry loop respected rate limits / backed off but the
-    /// orchestrator's give-up policy ([`crate::retry::RetryGuard`]) tripped
+    /// give-up policy ([`crate::retry::RetryGuard`]) tripped
     /// before the request ever succeeded. Terminal — the caller should
     /// surface it as a hard error for this source.
     GaveUp {
@@ -426,7 +425,8 @@ pub enum CurlFailure {
     NotPermitted,
     /// The latchkey gateway did not answer.
     GatewayUnreachable,
-    /// latchkey could not get its encryption key.
+    /// latchkey could not get its encryption key: the keychain did not
+    /// answer in time (a prompt nobody answered), or holds none.
     Keychain,
     /// curl's own failure; its exit code says which.
     Curl,
@@ -456,12 +456,70 @@ impl CurlFailure {
             CurlFailure::Expired
         } else if has("Failed to reach latchkey gateway") {
             CurlFailure::GatewayUnreachable
-        } else if has("No encryption key available") || has("Failed to decrypt file") {
+        } else if has("No encryption key available")
+            || has("Failed to decrypt file")
+            || has("Could not access the system keyring")
+            || has("encryption key was lost from the system keychain")
+        {
             CurlFailure::Keychain
         } else if exit != 1 && has("curl: (") {
             CurlFailure::Curl
         } else {
             CurlFailure::Unrecognised
+        }
+    }
+}
+
+/// What a failed request says about the rest of the run, decided here
+/// from what latchkey printed, so that no provider reads latchkey's exit
+/// code itself: latchkey exits 1 for every failure of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhatFailed {
+    /// latchkey holds no credential it will send for this request: none,
+    /// none under the account named, an expired one, or no service for
+    /// the URL. A person signs in again; until then every request fails
+    /// the same way.
+    Credential,
+    /// latchkey sends nothing, for a reason signing in does not mend: it
+    /// could not read its encryption key (a keychain prompt nobody
+    /// answered), its gateway did not answer, it could not start, it
+    /// holds several accounts and the source names none, or it exited 1
+    /// without saying why in words we know. Every request fails the same
+    /// way, and latchkey's own message says what to do.
+    Latchkey,
+    /// The retry guard gave up on the service.
+    Service,
+    /// This one request: the service did not answer it, or answered it
+    /// in a way asking again would not change. The next request may fare
+    /// better.
+    Request,
+}
+
+impl HttpError {
+    pub fn what_failed(&self) -> WhatFailed {
+        match self {
+            HttpError::Spawn { .. } => WhatFailed::Latchkey,
+            HttpError::GaveUp { .. } => WhatFailed::Service,
+            HttpError::Curl { exit, failure, .. } => match failure {
+                CurlFailure::NoServiceForUrl
+                | CurlFailure::NoCredential
+                | CurlFailure::NoCredentialForAccount
+                | CurlFailure::Expired => WhatFailed::Credential,
+                CurlFailure::AccountNotNamed
+                | CurlFailure::GatewayUnreachable
+                | CurlFailure::Keychain => WhatFailed::Latchkey,
+                CurlFailure::Unrecognised if *exit == 1 => WhatFailed::Latchkey,
+                CurlFailure::NotPermitted | CurlFailure::Curl | CurlFailure::Unrecognised => {
+                    WhatFailed::Request
+                }
+            },
+            HttpError::Timeout { .. }
+            | HttpError::Malformed { .. }
+            | HttpError::NotPermitted { .. }
+            | HttpError::PlaybackMiss(_)
+            | HttpError::PlaybackInvalid(_)
+            | HttpError::TooLarge { .. }
+            | HttpError::Interrupted { .. } => WhatFailed::Request,
         }
     }
 }
@@ -505,11 +563,9 @@ impl HttpError {
                 failure: CurlFailure::NotPermitted,
                 ..
             } => Some(Upstream::NotPermitted),
-            HttpError::Curl {
-                failure:
-                    CurlFailure::NoServiceForUrl | CurlFailure::NoCredential | CurlFailure::Expired,
-                ..
-            } => Some(Upstream::CredentialRefused),
+            HttpError::Curl { .. } if self.what_failed() == WhatFailed::Credential => {
+                Some(Upstream::CredentialRefused)
+            }
             HttpError::NotPermitted { .. } => Some(Upstream::NotPermitted),
             HttpError::GaveUp {
                 last_status: Some(429),
@@ -949,6 +1005,8 @@ fn log_attempt(
 
 mod live {
     use super::*;
+    use std::ffi::OsString;
+    use std::path::Path;
 
     pub(super) async fn send(req: &HttpRequest) -> Result<HttpResponse, HttpError> {
         let body_file = tempfile::NamedTempFile::new().map_err(|e| HttpError::Spawn {
@@ -972,48 +1030,66 @@ mod live {
                 message: format!("{e:#}"),
             })?
         };
-        cmd.arg("-sS");
-        // -D - dumps the response header block to stdout so we can
-        // parse every header. -o <path> writes the body to a tempfile
-        // so headers and body are cleanly separated (no need to split
-        // on a CRLFCRLF boundary).
-        cmd.args(["-D", "-", "-o"]).arg(&body_path);
-        if req.method.needs_x_flag() {
-            cmd.args(["-X", req.method.as_str()]);
+        let _curl_home = if req.bypass_latchkey {
+            None
+        } else {
+            Some(without_curlrc(&mut cmd).map_err(|e| HttpError::Spawn {
+                service: req.service,
+                message: format!("curl home: {e}"),
+            })?)
+        };
+        cmd.args(request_args(req, &body_path));
+        let t0 = std::time::Instant::now();
+        let proc = run(cmd, req).await?;
+        let duration_ms = t0.elapsed().as_millis() as u64;
+
+        if !proc.status.success() {
+            let stderr = String::from_utf8_lossy(&proc.stderr);
+            let exit = proc.status.code().unwrap_or(-1);
+            if req.bypass_latchkey && past_the_cap(exit, &stderr) {
+                return Err(too_large(req, req.max_bytes));
+            }
+            return Err(HttpError::curl_exit(req.service, &req.url, exit, &stderr));
         }
-        for (k, v) in &req.headers {
-            cmd.arg("-H").arg(format!("{}: {}", k, v));
-        }
-        // Route CF-fronted providers to the impersonating curl via the
-        // router curl's marker header. Only on the latchkey path -- a
-        // bypass_latchkey request uses plain curl, which has no router
-        // curl to act on the marker and would just send it upstream.
-        // The Chrome profile advertises compression. A gateway's router can
-        // hand the reply on as the server sent it, so the decoding is this
-        // curl's, with the header dump describing the wire body. The router
-        // we pin adds the flag itself, and giving it twice is harmless.
-        if !req.bypass_latchkey && req.service.impersonates() {
-            cmd.arg("--compressed");
-            cmd.arg("-H").arg(IMPERSONATE_MARKER_HEADER);
-        }
+
+        let header_dump = String::from_utf8_lossy(&proc.stdout).into_owned();
+        let (status, headers) =
+            parse_header_block(&header_dump).ok_or_else(|| HttpError::Malformed {
+                service: req.service,
+                url: ShownUrl::of(req),
+                // Not the dump itself: its headers can set a cookie.
+                message: "no HTTP status line in curl's header dump".to_string(),
+            })?;
+        let body = std::fs::read(&body_path).map_err(|e| HttpError::Malformed {
+            service: req.service,
+            url: ShownUrl::of(req),
+            message: format!("read body tempfile: {e}"),
+        })?;
+
+        Ok(HttpResponse {
+            status,
+            headers,
+            body,
+            duration_ms,
+        })
+    }
+
+    async fn run(
+        mut cmd: tokio::process::Command,
+        req: &HttpRequest,
+    ) -> Result<std::process::Output, HttpError> {
         let writes_body_to_stdin = req.body.is_some();
         if writes_body_to_stdin {
-            // `@-` reads the request body from stdin so we don't smuggle
-            // it through argv (avoids ARG_MAX and lets binary payloads
-            // round-trip cleanly).
-            cmd.arg("--data-binary").arg("@-");
             cmd.stdin(Stdio::piped());
         }
-        if req.bypass_latchkey {
-            // A URL someone else wrote cannot be read as an option.
-            cmd.arg("--url");
-        }
-        cmd.arg(&req.url);
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
+        // Reaches latchkey, not the curl it started: that one stops at
+        // its own `--max-time`. Both stay in the step's process group,
+        // which the runner signals to stop a step.
+        cmd.kill_on_drop(true);
 
         let timeout_ms = req.timeout.as_millis() as u64;
-        let t0 = std::time::Instant::now();
         let proc_result = tokio::time::timeout(req.timeout, async {
             let mut child = cmd.spawn().map_err(|e| HttpError::Spawn {
                 service: req.service,
@@ -1048,38 +1124,75 @@ mod live {
             url: ShownUrl::of(req),
             timeout_ms,
         })?;
-        let proc = proc_result?;
-        let duration_ms = t0.elapsed().as_millis() as u64;
+        proc_result
+    }
 
-        if !proc.status.success() {
-            let stderr = String::from_utf8_lossy(&proc.stderr);
-            let exit = proc.status.code().unwrap_or(-1);
-            if req.bypass_latchkey && past_the_cap(exit, &stderr) {
-                return Err(too_large(req, req.max_bytes));
-            }
-            return Err(HttpError::curl_exit(req.service, &req.url, exit, &stderr));
+    /// What curl is told after the program that runs it: the same on
+    /// both paths. `--globoff`, because a URL upstream wrote can hold
+    /// `[1-9]` or `{a,b}`, which curl would otherwise send as many
+    /// requests, none of them the URL latchkey checked. `--max-time`,
+    /// the request's timeout rounded up to whole seconds, because
+    /// latchkey's curl outlives the kill of latchkey in `run`.
+    pub(super) fn request_args(req: &HttpRequest, body_path: &Path) -> Vec<OsString> {
+        let max_time = req.timeout.as_secs() + u64::from(req.timeout.subsec_nanos() > 0);
+        let mut args: Vec<OsString> = vec![
+            "-sS".into(),
+            "--globoff".into(),
+            "--max-time".into(),
+            max_time.max(1).to_string().into(),
+        ];
+        // -D - dumps the response header block to stdout so we can
+        // parse every header. -o <path> writes the body to a tempfile
+        // so headers and body are cleanly separated (no need to split
+        // on a CRLFCRLF boundary).
+        args.extend(["-D".into(), "-".into(), "-o".into(), body_path.into()]);
+        if req.method.needs_x_flag() {
+            args.extend(["-X".into(), req.method.as_str().into()]);
         }
+        for (k, v) in &req.headers {
+            args.extend(["-H".into(), format!("{}: {}", k, v).into()]);
+        }
+        // Route CF-fronted providers to the impersonating curl via the
+        // router curl's marker header. Only on the latchkey path -- a
+        // bypass_latchkey request uses plain curl, which has no router
+        // curl to act on the marker and would just send it upstream.
+        // The Chrome profile advertises compression. A gateway's router can
+        // hand the reply on as the server sent it, so the decoding is this
+        // curl's, with the header dump describing the wire body. The router
+        // we pin adds the flag itself, and giving it twice is harmless.
+        if !req.bypass_latchkey && req.service.impersonates() {
+            args.extend([
+                "--compressed".into(),
+                "-H".into(),
+                IMPERSONATE_MARKER_HEADER.into(),
+            ]);
+        }
+        if req.body.is_some() {
+            // `@-` reads the request body from stdin so we don't smuggle
+            // it through argv (avoids ARG_MAX and lets binary payloads
+            // round-trip cleanly).
+            args.extend(["--data-binary".into(), "@-".into()]);
+        }
+        if req.bypass_latchkey {
+            // A URL someone else wrote cannot be read as an option.
+            args.push("--url".into());
+        }
+        args.push(req.url.as_str().into());
+        args
+    }
 
-        let header_dump = String::from_utf8_lossy(&proc.stdout).into_owned();
-        let (status, headers) =
-            parse_header_block(&header_dump).ok_or_else(|| HttpError::Malformed {
-                service: req.service,
-                url: ShownUrl::of(req),
-                // Not the dump itself: its headers can set a cookie.
-                message: "no HTTP status line in curl's header dump".to_string(),
-            })?;
-        let body = std::fs::read(&body_path).map_err(|e| HttpError::Malformed {
-            service: req.service,
-            url: ShownUrl::of(req),
-            message: format!("read body tempfile: {e}"),
-        })?;
-
-        Ok(HttpResponse {
-            status,
-            headers,
-            body,
-            duration_ms,
-        })
+    /// Points the curl `cmd` starts at a `CURL_HOME` holding an empty
+    /// `.curlrc`, so it reads no `~/.curlrc`: latchkey puts its own
+    /// arguments first, where `-q` would have to be. An empty `CURL_HOME`
+    /// is not enough, since curl then goes on to `$XDG_CONFIG_HOME` and
+    /// `$HOME`. The directory must outlive the process.
+    pub(super) fn without_curlrc(
+        cmd: &mut tokio::process::Command,
+    ) -> std::io::Result<tempfile::TempDir> {
+        let home = tempfile::tempdir()?;
+        std::fs::File::create(home.path().join(".curlrc"))?;
+        cmd.env("CURL_HOME", home.path());
+        Ok(home)
     }
 
     /// What plain curl is told first, for a URL that carries its own
@@ -1196,6 +1309,133 @@ mod live {
             }
         }
 
+        /// A brace in a URL was a glob to curl, which would have sent
+        /// one request per expansion; an unmatched one it refused with
+        /// exit 3 before connecting. Port 1 answers nothing, so reaching
+        /// the connect means curl took the URL as one.
+        #[tokio::test]
+        async fn plain_curl_reads_a_brace_in_a_url_as_a_brace() {
+            match send(&plain("https://127.0.0.1:1/x{a")).await {
+                Err(HttpError::Curl { exit, stderr, .. }) => {
+                    assert_ne!(exit, 3, "curl read the url as a glob: {stderr}");
+                }
+                other => panic!("expected curl to fail to connect, got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn both_paths_turn_globbing_off() {
+            let path = Path::new("/body");
+            let url = "https://api.notion.com/v1/[1-9]";
+            for req in [HttpRequest::get(HttpService::Notion, url), plain(url)] {
+                let args = request_args(&req, path);
+                assert!(
+                    args.iter().any(|a| a == "--globoff"),
+                    "bypass_latchkey={}: {args:?}",
+                    req.bypass_latchkey
+                );
+            }
+        }
+
+        /// curl behind latchkey read `~/.curlrc`, where a `verbose` line
+        /// would have put the credential's header in its stderr, which an
+        /// error keeps.
+        #[tokio::test]
+        async fn the_latchkey_path_reads_no_curlrc() {
+            let home = tempfile::tempdir().unwrap();
+            std::fs::write(
+                home.path().join(".curlrc"),
+                "write-out = \"read-the-curlrc\"\n",
+            )
+            .unwrap();
+            let body = home.path().join("body");
+            std::fs::write(&body, "x").unwrap();
+            let curl = || {
+                let mut cmd = tokio::process::Command::new("curl");
+                cmd.env("HOME", home.path())
+                    .env_remove("CURL_HOME")
+                    .env_remove("XDG_CONFIG_HOME")
+                    .args(["-sS", "-o", "/dev/null"])
+                    .arg(format!("file://{}", body.display()));
+                cmd
+            };
+            let stdout = |out: std::process::Output| {
+                assert!(out.status.success(), "{out:?}");
+                String::from_utf8(out.stdout).unwrap()
+            };
+
+            let unguarded = stdout(curl().output().await.unwrap());
+            assert_eq!(unguarded, "read-the-curlrc", "the .curlrc was not read");
+
+            let mut guarded = curl();
+            let _curl_home = without_curlrc(&mut guarded).unwrap();
+            assert_eq!(stdout(guarded.output().await.unwrap()), "");
+        }
+
+        /// A request the server never answered was given up on at its
+        /// timeout, but latchkey and the curl it started kept running,
+        /// curl holding the connection open: one such pair lived an hour.
+        /// The stand-in for latchkey starts curl as its child, in the
+        /// same process group, as latchkey's `spawnSync` does.
+        #[tokio::test]
+        async fn a_request_given_up_on_leaves_nothing_running() {
+            use tokio::io::AsyncReadExt;
+
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/never-answered", listener.local_addr().unwrap());
+            let req =
+                HttpRequest::get(HttpService::Notion, url).timeout(Duration::from_millis(500));
+            let dir = tempfile::tempdir().unwrap();
+            let pids = dir.path().join("pid");
+            let mut latchkey = tokio::process::Command::new("/bin/sh");
+            latchkey
+                .arg("-c")
+                .arg(r#"echo $$ > "$0.latchkey"; "$@" & echo $! > "$0.curl"; wait $!"#)
+                .arg(&pids)
+                .arg("curl")
+                .args(request_args(&req, &dir.path().join("body")));
+
+            let accepted = tokio::spawn(async move { listener.accept().await.unwrap().0 });
+            match run(latchkey, &req).await {
+                Err(HttpError::Timeout { .. }) => {}
+                other => panic!("expected the request to time out, got {other:?}"),
+            }
+            let mut connection = accepted.await.unwrap();
+            let pid = |of: &str| -> libc::pid_t {
+                let file = pids.with_extension(of);
+                std::fs::read_to_string(&file)
+                    .unwrap_or_else(|e| panic!("{}: {e}", file.display()))
+                    .trim()
+                    .parse()
+                    .unwrap()
+            };
+            let (latchkey, curl) = (pid("latchkey"), pid("curl"));
+            assert_ne!(latchkey, curl);
+
+            let mut rest = Vec::new();
+            let closed =
+                tokio::time::timeout(Duration::from_secs(20), connection.read_to_end(&mut rest))
+                    .await;
+            assert!(
+                closed.is_ok(),
+                "curl {curl} still held the connection 20s after the request timed out"
+            );
+
+            // Safety: kill(2) with the null signal sends nothing.
+            let alive = |pid: libc::pid_t| unsafe { libc::kill(pid, 0) == 0 };
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while alive(latchkey) || alive(curl) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "still running 20s after the request timed out: latchkey {latchkey} \
+                     alive={}, curl {curl} alive={}",
+                    alive(latchkey),
+                    alive(curl),
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+
         #[test]
         fn parses_simple_header_block() {
             let dump = "HTTP/2 200\r\ncontent-type: application/json\r\nx-ratelimit-remaining: 4999\r\n\r\n";
@@ -1217,12 +1457,12 @@ mod live {
 
 /// Stable filename a request maps to in the playback root. Used both by
 /// `latchkey_curl` (to look up fixtures) and by per-provider synthesizers
-/// (to write them). Format: `<METHOD>-<sha256-prefix>.json`. The sha256
+/// (to write them). Format: `<METHOD>-<blake3-prefix>.json`. The blake3
 /// digest folds in the canonicalized URL, the headers (other than ones
 /// latchkey injects), and the body — so two POSTs to the same endpoint
 /// with different payloads land in different files.
 pub fn fixture_key(req: &HttpRequest) -> String {
-    let mut h = Sha256::new();
+    let mut h = blake3::Hasher::new();
     h.update(req.method.as_str().as_bytes());
     h.update(b"\n");
     h.update(canonical_url(&req.url).as_bytes());
@@ -1240,7 +1480,12 @@ pub fn fixture_key(req: &HttpRequest) -> String {
     let digest = h.finalize();
     // 32 hex chars (128 bits) — plenty to avoid collisions in any
     // realistic fixture set, short enough to read in a directory listing.
-    let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
+    let hex: String = digest
+        .as_bytes()
+        .iter()
+        .take(16)
+        .map(|b| format!("{b:02x}"))
+        .collect();
     format!("{}-{hex}.json", req.method.as_str())
 }
 
@@ -1320,6 +1565,91 @@ mod tests {
             "curl: (7) Failed to connect",
         );
         assert_eq!(unreachable.upstream(), Some(Upstream::Unavailable));
+    }
+
+    /// latchkey's own words for each failure, as `latchkey curl` 3.25
+    /// prints them (`errorMessages.js`, `keychain.js`, `cli.js`), and the
+    /// one decision each comes to. Every latchkey failure exits 1, so the
+    /// exit cannot tell a refused credential from a keychain prompt nobody
+    /// answered; each provider read it as a refused credential, and told
+    /// the person to sign in again.
+    #[test]
+    fn each_failure_is_judged_once_by_what_latchkey_said() {
+        let url = "https://discord.com/api/v9/users/@me";
+        let curl =
+            |exit: i32, stderr: &str| HttpError::curl_exit(HttpService::Discord, url, exit, stderr);
+        let sign_in = [
+            "Error: No credentials found for discord.\nRun 'latchkey auth browser discord' or \
+             'latchkey auth set discord' first.",
+            "Error: No credentials found for discord (account 'picard').\nRun 'latchkey \
+             --account picard auth browser discord' or 'latchkey --account picard auth set \
+             discord' first.",
+            "Error: Credentials for discord are expired.\nRun 'latchkey auth browser discord' or \
+             'latchkey auth set discord' to refresh them.",
+            "Error: No service matches URL: https://discord.com/api/v9/users/@me",
+            "Error: Service 'discord' has no credentials stored for account 'picard'.",
+        ];
+        for said in sign_in {
+            let e = curl(1, said);
+            assert_eq!(e.what_failed(), WhatFailed::Credential, "{said}");
+            assert_eq!(e.upstream(), Some(Upstream::CredentialRefused), "{said}");
+        }
+        let latchkey = [
+            "Error: Could not access the system keyring within 30 seconds \u{2014} it may be \
+             locked or unavailable.",
+            "No encryption key available.\n\nLatchkey needs an encryption key to store \
+             credentials securely.",
+            "Error: The encryption key was lost from the system keychain and encrypted data \
+             already exists.",
+            "Error: Failed to reach latchkey gateway at http://127.0.0.1:1989/latchkey: fetch \
+             failed",
+            "Multiple accounts are stored for service 'discord': picard, riker. Specify which \
+             one to use with --account.",
+            "file:///latchkey/dist/src/cli.js:93\n    throw error;\n    ^\nTypeError: fetch failed",
+        ];
+        for said in latchkey {
+            let e = curl(1, said);
+            assert_eq!(e.what_failed(), WhatFailed::Latchkey, "{said}");
+            assert_ne!(e.upstream(), Some(Upstream::CredentialRefused), "{said}");
+        }
+        assert_eq!(
+            CurlFailure::classify(1, latchkey[0]),
+            CurlFailure::Keychain,
+            "a keychain prompt that timed out"
+        );
+        let spawn = HttpError::Spawn {
+            service: HttpService::Discord,
+            message: "no bundled runtime for latchkey".into(),
+        };
+        assert_eq!(spawn.what_failed(), WhatFailed::Latchkey);
+
+        // The service did not answer this one request; it is retried.
+        let unanswered = curl(7, "curl: (7) Failed to connect to discord.com port 443");
+        assert_eq!(unanswered.what_failed(), WhatFailed::Request);
+        assert_eq!(unanswered.upstream(), Some(Upstream::Unavailable));
+        // The same every time: an error status curl was told to fail on,
+        // a certificate it will not trust, latchkey's permissions.
+        for (exit, said) in [
+            (22, "curl: (22) The requested URL returned error: 404"),
+            (
+                60,
+                "curl: (60) SSL certificate problem: unable to get local issuer certificate",
+            ),
+            (126, "Error: Request not permitted."),
+        ] {
+            let e = curl(exit, said);
+            assert_eq!(e.what_failed(), WhatFailed::Request, "{said}");
+            assert_ne!(e.upstream(), Some(Upstream::Unavailable), "{said}");
+            assert_ne!(e.upstream(), Some(Upstream::CredentialRefused), "{said}");
+        }
+
+        let gave_up = HttpError::GaveUp {
+            service: HttpService::Discord,
+            url: ShownUrl::new(HttpService::Discord, url),
+            reason: "5 sequential failed requests".into(),
+            last_status: Some(503),
+        };
+        assert_eq!(gave_up.what_failed(), WhatFailed::Service);
     }
 
     /// Google Calendar's one listing died on curl exit 16 (HTTP/2 framing)

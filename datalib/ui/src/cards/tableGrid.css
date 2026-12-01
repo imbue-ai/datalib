@@ -3,6 +3,7 @@
    the component for the card adapter to drop into a shadow root, so a
    page that mounts the viewer directly imports this into the head, and
    a card passes it as a style source. */
+@import "./tones.css";
 /* Unscoped: the cell renderers build plain DOM. Inside a card this
    sits in the card's shadow root; on a page it lands in the head. */
 /* Fill the mounting element absolutely rather than with `height:
@@ -69,24 +70,13 @@
   border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
 }
 
-/* The status vocabulary. Anything unstyled falls through to the default
-   colour, which is right for a status this sheet hasn't met. */
+/* A status cell; its colour is its `tone-*` class (tones.css). */
 .tg-status {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 100%;
-  color: var(--datalib-muted);
 }
-.tg-status-running,
-.tg-status-waiting { color: var(--datalib-accent); }
-.tg-status-queued { color: var(--datalib-muted); }
-.tg-status-failed { color: var(--datalib-log-error); }
-.tg-status-interrupted { color: var(--datalib-log-warn); }
-/* Stopped on request: the same "not done, nothing broke" as above. */
-.tg-status-stopped { color: var(--datalib-log-warn); }
-.tg-status-succeeded,
-.tg-status-skipped-up-to-date { color: var(--datalib-log-ok); }
 .tg-status-never-run { opacity: 0.55; }
 /* When it got there, in the text colour: the glyph carries the word. */
 .tg-status-at { color: var(--datalib-fg); white-space: nowrap; }

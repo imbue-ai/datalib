@@ -2,14 +2,20 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
-00000000-0000-80b1-aa27-9cccf32b1396  Email Label
-  title: Inbox
-00000000-0000-81c5-9386-c1c23c0a66b8  Email Label
-  title: Category Promotions
+00000000-0000-8395-83d6-5ff519acb829  Email Label
+  title: Missions
 00000000-0000-8570-90c4-e54c531f3fff  Email Account
   title: picard@enterprise.starfleet
-00000000-0000-8d99-95e5-8ec054d6181e  Email Label
+00000000-0000-890d-8589-3128ce7edcd0  Email Label
   title: Sent
+00000000-0000-8a60-b70f-b5e8e609eaab  Email Label
+  title: Inbox
+00000000-0000-8b2d-8490-051a4a6c210e  Email Label
+  title: Sector 001
+00000000-0000-8b66-a8f3-6dd493fc1683  Email Label
+  title: Bridge
+00000000-0000-8c34-a0c1-4371cac63ae7  Email Label
+  title: Category Promotions
 00000000-0000-80b3-8c56-6d41b85ab9c6  Email Thread
   title: Captain's Log — Stardate 80124.1
   name: picard@enterprise.starfleet
@@ -73,6 +79,7 @@ expression: source.render()
   cc: email:riker@enterprise.starfleet
   label: Important
   label: Inbox
+  label: Missions/Sector 001
   label: Starred
   author: Starfleet Command <command@starfleet.gov>
 019b8db4-e040-88dc-8f8b-9e73422dcff3  Email
@@ -100,5 +107,6 @@ expression: source.render()
   name: picard@enterprise.starfleet
   to: email:picard@enterprise.starfleet
   label: Inbox
+  label: Missions/Sector 001/Bridge
   mention: email:laforge@enterprise.starfleet
   author: LCARS Status <lcars@enterprise.starfleet>

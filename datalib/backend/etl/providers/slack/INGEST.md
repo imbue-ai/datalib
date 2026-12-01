@@ -614,6 +614,7 @@ what is owed is computed from the config a run has now.
 | `since` later | Nothing. What is stored stays; nothing here deletes it. |
 | `media` off → on | Every edge without bytes is owed, and fetched from its stored message. No channel is walked again. |
 | `common.blob_size_limit_bytes` raised | The edges skipped for their size are still without bytes, so they are fetched. |
+| one file asked for (**Fetch this file**) | Its edge is still without bytes, and the file is held to no limit, so it is fetched. |
 | a new channel, or `dms` on | The conversation has no coverage, so it is walked from `since` once `client.counts` shows a message in range, names nothing, or leaves out a DM whose check is due (see [Which conversations a run walks](#which-conversations-a-run-walks)). |
 | `archived` on | Each archived channel the walk now takes in has no coverage, so it is walked from `since`, once. |
 | `archived` off | Nothing. What is stored stays; the archived channels are no longer walked. |
@@ -743,7 +744,9 @@ A file that does not land — the fetch failed, or it is over
 keyed `slack_attachments:<row id>`: `fetch_failed` (an error — the file
 is missing) for a failure, `over_size_limit` (a warning) for a skip. It
 is still owed, so every run tries it again: a transient failure
-recovers, a size skip is judged against today's limit, and either way
+recovers, a size skip is judged against today's limit (and none for a
+file a person asked for, a `record` allow row naming its `file_id`:
+`datalib_core::asked_for`), and either way
 the `problems` row is rewritten or cleared. An edge whose message no
 longer carries a file Slack serves is deleted.
 
