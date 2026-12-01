@@ -8,9 +8,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use datalib_contact_schema::{ContactKind, NormalizedContact, Photo};
+use datalib_etl_beeper::ingest::MediaFileRow;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedDoc, NormalizedReaction, OrphanReactions, UpstreamRef,
+    AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem, NormalizedDoc, NormalizedReaction, OrphanReactions, UpstreamRef,
 };
 use datalib_etl_chat_common::RenderProfile;
 use datalib_etl_chat_common::TextFormat;
@@ -332,7 +333,7 @@ fn to_attachment(m: &Event, b: &Blob) -> NormalizedAttachment {
         byte_len: b.byte_len,
         source_url: None,
         ref_id: b.blake3.clone(),
-        key: None,
+        key: b.path.as_deref().map(FileKey::of::<MediaFileRow>),
     }
 }
 

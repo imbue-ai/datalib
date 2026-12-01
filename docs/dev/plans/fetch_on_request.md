@@ -33,7 +33,10 @@ and Codex's images (`record_blobs`). B2 is what needs the raw store's
 shape to change first: Beeper's and WhatsApp's media (no edge table),
 Takeout's Chat, Gemini and Maps files and Drive's images (refs that
 repeat, or no edge), and every contact photo, CardDAV's, Google's and
-Beeper's, whose `Photo` type changes once for all three.*
+Beeper's, whose `Photo` type changes once for all three. B2 goes a
+source at a time. Beeper's attachments are first (#2186): rung 2 of its
+ladder makes `beeper_media_files` an edge table keyed by the path under
+`media/`, and an attachment names that key.*
 
 ## The problem
 
