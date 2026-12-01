@@ -102,14 +102,18 @@
     ]
   },
   "chatgpt": {
-    "schema_hash": "55383f0264fc3dc4b85b41f0c523e3dcebacb0270c6f2ff67eb032eafd2a550f",
-    "schema_version": 1,
+    "schema_hash": "ee1a4664505e0d512e53c904b680e76acb3dc5d725e5b1a480ac278a9a8d751e",
+    "schema_version": 2,
     "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE chatgpt_attachments( id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE chatgpt_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX chatgpt_attachments_by_conversation_id ON chatgpt_attachments(conversation_id)",
       "CREATE INDEX chatgpt_attachments_by_file_id ON chatgpt_attachments(file_id, blake3)",
+      "CREATE TABLE chatgpt_remote_media( id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE chatgpt_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX chatgpt_remote_media_by_conversation_id ON chatgpt_remote_media(conversation_id)",
+      "CREATE INDEX chatgpt_remote_media_by_url ON chatgpt_remote_media(url, blake3)",
       "CREATE TABLE conversations( id TEXT PRIMARY KEY, payload TEXT NULL, title TEXT NULL, update_time TEXT NULL)",
       "CREATE TABLE conversations_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX conversations_by_gizmo ON conversations(json_extract(payload, '$.gizmo_id'))",
@@ -124,14 +128,18 @@
     ]
   },
   "claude": {
-    "schema_hash": "12b7819cb8ee1abc2af5fe921b17a06ea92853400d2301f36b3f1e0e9ff69d39",
-    "schema_version": 2,
+    "schema_hash": "e4debba59986d53799dd5f77ee3026c1845dfb238ecc32dfa7b44e2a1879ee7f",
+    "schema_version": 3,
     "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE claude_attachments( id TEXT PRIMARY KEY, conversation_uuid TEXT NOT NULL, file_uuid TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE claude_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX claude_attachments_by_conversation_uuid ON claude_attachments(conversation_uuid)",
       "CREATE INDEX claude_attachments_by_file_uuid ON claude_attachments(file_uuid, blake3)",
+      "CREATE TABLE claude_remote_media( id TEXT PRIMARY KEY, conversation_uuid TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE claude_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX claude_remote_media_by_conversation_uuid ON claude_remote_media(conversation_uuid)",
+      "CREATE INDEX claude_remote_media_by_url ON claude_remote_media(url, blake3)",
       "CREATE TABLE conversations( id TEXT PRIMARY KEY, payload TEXT NULL, org_uuid TEXT NULL, org_name TEXT NULL, name TEXT NULL, updated_at TEXT NULL)",
       "CREATE TABLE conversations_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX conversations_by_project ON conversations(json_extract(payload, '$.project.uuid'))",
@@ -161,7 +169,29 @@
     ]
   },
   "claude_code": {
-    "schema_hash": "bfd886aa2c7d1c0b87058332546c9d1e914e1188f0c52fb3f926f796d23fce1e",
+    "schema_hash": "9c799f0a1ddb15720ee3962675e9ebd84f9e56c6b03bb3b284f8469a30d4d24c",
+    "schema_version": 3,
+    "shared_schema_version": 2,
+    "sql": [
+      "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
+      "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
+      "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
+      "CREATE TABLE record_blobs( id TEXT PRIMARY KEY, transcript_id TEXT NOT NULL, ref_id TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE INDEX record_blobs_by_ref_id ON record_blobs(ref_id, blake3)",
+      "CREATE INDEX record_blobs_by_transcript_id ON record_blobs(transcript_id)",
+      "CREATE TABLE record_remote_media( id TEXT PRIMARY KEY, transcript_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE record_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX record_remote_media_by_transcript_id ON record_remote_media(transcript_id)",
+      "CREATE INDEX record_remote_media_by_url ON record_remote_media(url, blake3)",
+      "CREATE TABLE records( id TEXT NOT NULL, payload TEXT NULL, transcript_id TEXT NOT NULL, PRIMARY KEY(transcript_id, id))",
+      "CREATE UNIQUE INDEX records_by_id ON records(id)",
+      "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
+      "CREATE TABLE transcripts( id TEXT PRIMARY KEY, payload TEXT NULL, session_id TEXT NOT NULL, agent_id TEXT NULL, cwd TEXT NULL, git_branch TEXT NULL, title TEXT NULL, started_at TEXT NULL, updated_at TEXT NULL, rel_path TEXT NOT NULL)"
+    ]
+  },
+  "codex": {
+    "schema_hash": "20c4ea892ddb95723b0154d5df122539919ed14754be2f81d623231cdb57685d",
     "schema_version": 2,
     "shared_schema_version": 2,
     "sql": [
@@ -171,24 +201,10 @@
       "CREATE TABLE record_blobs( id TEXT PRIMARY KEY, transcript_id TEXT NOT NULL, ref_id TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE INDEX record_blobs_by_ref_id ON record_blobs(ref_id, blake3)",
       "CREATE INDEX record_blobs_by_transcript_id ON record_blobs(transcript_id)",
-      "CREATE TABLE records( id TEXT NOT NULL, payload TEXT NULL, transcript_id TEXT NOT NULL, PRIMARY KEY(transcript_id, id))",
-      "CREATE UNIQUE INDEX records_by_id ON records(id)",
-      "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
-      "CREATE TABLE transcripts( id TEXT PRIMARY KEY, payload TEXT NULL, session_id TEXT NOT NULL, agent_id TEXT NULL, cwd TEXT NULL, git_branch TEXT NULL, title TEXT NULL, started_at TEXT NULL, updated_at TEXT NULL, rel_path TEXT NOT NULL)"
-    ]
-  },
-  "codex": {
-    "schema_hash": "5d1462800c74c9244b63b416b48aa2996e09476873645f92d2d26660000b5134",
-    "schema_version": 1,
-    "shared_schema_version": 2,
-    "sql": [
-      "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
-      "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
-      "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
-      "CREATE TABLE record_blobs( id TEXT PRIMARY KEY, transcript_id TEXT NOT NULL, ref_id TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
-      "CREATE INDEX record_blobs_by_ref_id ON record_blobs(ref_id, blake3)",
-      "CREATE INDEX record_blobs_by_transcript_id ON record_blobs(transcript_id)",
+      "CREATE TABLE record_remote_media( id TEXT PRIMARY KEY, transcript_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE record_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX record_remote_media_by_transcript_id ON record_remote_media(transcript_id)",
+      "CREATE INDEX record_remote_media_by_url ON record_remote_media(url, blake3)",
       "CREATE TABLE records( id TEXT PRIMARY KEY, payload TEXT NULL, transcript_id TEXT NOT NULL, line_no INTEGER NOT NULL)",
       "CREATE INDEX records_transcript ON records(transcript_id)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
@@ -273,7 +289,7 @@
   },
   "email": {
     "schema_hash": "67ea574d56eb944ac39c33e533c8b8451d23959bcc1cc23acf155266e868c3fb",
-    "schema_version": 11,
+    "schema_version": 12,
     "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE accounts( id TEXT PRIMARY KEY, payload TEXT NULL, name TEXT NULL, email_address TEXT NULL, is_personal INTEGER NULL, is_read_only INTEGER NULL)",
@@ -641,8 +657,8 @@
     ]
   },
   "notion": {
-    "schema_hash": "a54f9720f029086647e8f7ce8c7d51ea5bdef204b4bdf51923c10964a73fa9f4",
-    "schema_version": 3,
+    "schema_hash": "345c06b58d76d6f6d7596b242608f83ff1fd42c58267b7e936a121316ee20624",
+    "schema_version": 4,
     "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE comment_anchors( id TEXT PRIMARY KEY, page_id TEXT NULL, block_type TEXT NULL, plain_text TEXT NULL)",
@@ -657,6 +673,10 @@
       "CREATE TABLE notion_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX notion_attachments_by_page_id ON notion_attachments(page_id)",
       "CREATE INDEX notion_attachments_by_ref_id ON notion_attachments(ref_id, blake3)",
+      "CREATE TABLE notion_remote_media( id TEXT PRIMARY KEY, page_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE notion_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX notion_remote_media_by_page_id ON notion_remote_media(page_id)",
+      "CREATE INDEX notion_remote_media_by_url ON notion_remote_media(url, blake3)",
       "CREATE TABLE page_comments(id TEXT PRIMARY KEY)",
       "CREATE TABLE page_comments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE page_markdown( id TEXT PRIMARY KEY, markdown TEXT NULL, truncated INTEGER NOT NULL DEFAULT 0, unresolved_block_ids TEXT NULL)",
