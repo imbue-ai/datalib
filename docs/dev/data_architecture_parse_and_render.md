@@ -129,6 +129,14 @@ database per source, at
     document looks like: the viewer and `datalib-step markdown` read it.
     A search's quote reads only the `sections` row of the item the hit
     landed on (`IndexedMarkdownStore::item_texts`).
+  - `document_sizes` — how many bytes of text its `sections` hold, a
+    row per document that has any: what the grid index sums before a
+    pass, to say how much work is ahead of it in bytes rather than in
+    documents, which can be one message or a coding session of thousands
+    (`IndexedMarkdownStore::text_bytes`). The store's migration ladder
+    added it, filled from the sections a store already held, and the
+    render step leaves it out of its params, so no source rendered again
+    for it (`indexed_markdown::LADDER`).
   - `source_contacts` and `source_contact_handles` — the people it
     describes or mentions, each as its source describes them (a
     `NormalizedContact`, `contact_schema/`), and the handles that reach

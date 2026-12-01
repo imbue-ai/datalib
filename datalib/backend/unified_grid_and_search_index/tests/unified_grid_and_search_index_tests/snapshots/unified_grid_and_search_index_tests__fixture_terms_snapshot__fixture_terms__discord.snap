@@ -67,7 +67,6 @@ expression: source.render()
   subject: discord:170100000000000002
 018f332b-ce60-8e3d-b81b-3300f76d2461  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 1 person
 018f332a-e400-8572-846f-003fe4ba7fc8  Discord Message
   from: discord:170100000000000002
   name: picard@enterprise.starfleet
@@ -105,10 +104,8 @@ expression: source.render()
   participant: discord:170100000000000005
 018f343d-8c80-8353-989f-eec719469b40  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 9 people
 018f343d-8c80-87c0-82e9-e761bc9b22a9  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 11 others
 018f343d-8c80-8acf-aac3-6c13ad299bdf  Discord Reaction
   from: discord:170100000000000001
   name: picard@enterprise.starfleet
@@ -132,7 +129,6 @@ expression: source.render()
   participant: discord:170100000000000009
 018ee137-94e0-8862-a953-cefaa0f06aa6  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 4 people
 018ee133-0100-885f-a443-398bb7a63a1b  Discord Message
   from: discord:170100000000000009
   name: picard@enterprise.starfleet
@@ -191,10 +187,8 @@ expression: source.render()
   author: Jean-Luc Picard
 018f3587-2380-8904-876e-a584c78ed79c  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 3 others
 018f3a76-9100-82c1-a8a4-2fd78df06400  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 8 people
 018f3587-2380-8b7b-96a3-52dacd22bbfe  Discord Message
   from: discord:170100000000000002
   name: picard@enterprise.starfleet
@@ -283,30 +277,24 @@ expression: source.render()
   participant: discord:170100000000000013
 018f3361-d280-836d-bbd8-d46708eeefa9  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 6 people
 018f3361-d280-8851-a833-8aea8c14a65b  Discord Reaction
   from: discord:170100000000000001
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 018f3361-d280-8e40-8aee-c0c535a5081f  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 2 others
 018f3369-2580-8e5f-86b5-9d1ff59bdedb  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 2 people
 018f336a-fa40-84f4-9465-285aaa8a4c69  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 1 person
 018f336a-fa40-8bcf-83a3-f7b96962b149  Discord Reaction
   from: discord:170100000000000001
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 018f336a-fa40-8fe0-b34e-b17629b407d7  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 4 others
 018f38d6-0060-8383-aad8-44ec952984b7  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 6 others
 018f38d6-0060-88b4-9239-02ea7374944c  Discord Reaction
   from: discord:170100000000000001
   name: picard@enterprise.starfleet
@@ -464,7 +452,6 @@ expression: source.render()
   participant: discord:170100000000000001
 018f35f5-0080-8869-b3b9-22def8a5f73b  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 4 people
 018f35f5-0080-8136-8af4-bf4c2607cd57  Discord Message
   from: discord:170100000000000001
   name: picard@enterprise.starfleet
@@ -535,7 +522,6 @@ expression: source.render()
   participant: discord:170100000000000016
 018ecc10-3cc0-80be-b345-4901f67a361e  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 1 person
 018ecbf4-c580-8b62-8d38-29d59ed6abfa  Discord Message
   from: discord:170100000000000016
   name: picard@enterprise.starfleet
@@ -565,7 +551,6 @@ expression: source.render()
   participant: discord:170100000000000007
 018f362b-ef00-8d75-882d-d35ac272c59c  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 3 people
 018f362b-ef00-8e8c-82be-c8a2a10c7282  Discord Message
   from: discord:170100000000000007
   name: picard@enterprise.starfleet

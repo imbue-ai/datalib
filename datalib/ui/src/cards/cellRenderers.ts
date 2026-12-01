@@ -296,7 +296,9 @@ export function renderTimeseries(v: Timeseries | null | undefined): HTMLElement 
 /// A quantity's figure as the cell shows it.
 export function quantityText(q: Quantity | null | undefined): string {
   if (!q || q.value == null) return q?.note ?? "";
-  return q.unit === "seconds" ? formatDuration(q.value) : q.value.toLocaleString();
+  if (q.unit === "seconds") return formatDuration(q.value);
+  if (q.unit === "bytes") return formatBytes(q.value);
+  return q.value.toLocaleString();
 }
 
 export function renderQuantity(q: Quantity | null | undefined): HTMLElement {

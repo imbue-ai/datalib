@@ -721,7 +721,7 @@ fn continues_run(before: &NormalizedChatItem, item: &NormalizedChatItem) -> bool
     let same_author = match (&before.author_handle, &item.author_handle) {
         (Some(a), Some(b)) => a == b,
         (None, None) => {
-            item.author_kind != AuthorKind::Unknown
+            matches!(item.author_kind, AuthorKind::Named | AuthorKind::Account)
                 && before.author_kind == item.author_kind
                 && !item.author_display.is_empty()
                 && before.author_display == item.author_display
@@ -799,7 +799,9 @@ fn render_item(
     let mut reactions: Vec<&crate::types::NormalizedReaction> = item.reactions.iter().collect();
     reactions.sort_by(|a, b| {
         // Those counted and not named come after those who are.
-        let unnamed = |r: &crate::types::NormalizedReaction| r.reactor_kind == AuthorKind::Unknown;
+        let unnamed = |r: &crate::types::NormalizedReaction| {
+            matches!(r.reactor_kind, AuthorKind::Unknown | AuthorKind::NoAuthor)
+        };
         a.emoji
             .cmp(&b.emoji)
             .then(unnamed(a).cmp(&unnamed(b)))
@@ -1231,10 +1233,7 @@ fn build_grid_rows(
                 ))
                 .byte_size(Some(text.len() as i64))
                 .item_count(item.is_message().then_some(1))
-                // An empty display is "upstream named nobody", which is a
-                // null — never a row whose author is the empty string,
-                // and never a stand-in like "unknown".
-                .author(non_empty(&item.author_display))
+                .author(row_author(&item.author_display, item.author_kind))
                 .author_handle(item.author_handle.as_ref().map(|h| h.as_str().to_string()))
                 .account(chat.account.clone())
                 .org_uuid(chat.org_uuid.clone())
@@ -1358,7 +1357,7 @@ fn participants(doc: &NormalizedDoc, kept: &std::collections::HashSet<&str>) -> 
         AuthorKind::Named => person_term(handle, shown),
         // `me:self` is in every conversation the account wrote in, so it
         // tells none apart; a handle the source has for the account does.
-        AuthorKind::Account | AuthorKind::Unknown => person_term(
+        AuthorKind::Account | AuthorKind::Unknown | AuthorKind::NoAuthor => person_term(
             handle.filter(|h| h.kind() != datalib_handle::HandleKind::Me),
             "",
         ),
@@ -1431,8 +1430,9 @@ fn reaction_row(
             None,
             profile.stamp_precision,
         ))
-        .author(non_empty(&r.reactor_display))
+        .author(row_author(&r.reactor_display, r.reactor_kind))
         .author_handle(r.reactor_handle.as_ref().map(|h| h.as_str().to_string()))
+        .item_count((r.reactor_kind == AuthorKind::NoAuthor).then_some(i64::from(r.count)))
         .account(chat.account.clone())
         .org_uuid(chat.org_uuid.clone())
         .org_name(chat.org_name.clone())
@@ -1447,6 +1447,15 @@ fn reaction_row(
             profile.render_version,
             problems,
         )
+}
+
+/// A row's `author`: the label shown, unless it names no one. An empty
+/// label is "upstream named nobody", a null, never the empty string.
+fn row_author(shown: &str, kind: AuthorKind) -> Option<String> {
+    match kind {
+        AuthorKind::NoAuthor => None,
+        AuthorKind::Named | AuthorKind::Account | AuthorKind::Unknown => non_empty(shown),
+    }
 }
 
 fn non_empty(s: &str) -> Option<String> {
@@ -2045,6 +2054,43 @@ mod tests {
             .map(|(_, _, value)| value)
             .collect();
         assert_eq!(participants, ["Picard", "Will Riker", "tel:+15550100001"]);
+    }
+
+    /// A heading ("Description") and a count of reactors ("3 people") are
+    /// drawn where an author would be, but no row names them as its
+    /// author; the count's row keeps the count.
+    #[test]
+    fn a_label_that_names_no_one_is_no_rows_author() {
+        let mut chat = mk_chat();
+        let item = &mut chat.render_units[0].items[0];
+        item.author_display = "Description".into();
+        item.author_kind = AuthorKind::NoAuthor;
+        item.author_handle = None;
+        item.reactions[0].reactor_display = "3 people".into();
+        item.reactions[0].reactor_kind = AuthorKind::NoAuthor;
+        item.reactions[0].reactor_handle = None;
+        item.reactions[0].count = 3;
+        let (message, reaction) = (
+            item.message_uuid.clone(),
+            item.reactions[0].reaction_uuid.clone(),
+        );
+        let profile = test_profile();
+        let rows = rows_of(&profile, &chat);
+        let row = |uuid: &str| rows.iter().find(|r| r.uuid == uuid).unwrap();
+        assert_eq!(row(&message).author, None);
+        assert_eq!(row(&reaction).author, None);
+        assert_eq!(row(&reaction).item_count, Some(3));
+        let md = join(&render_markdown(
+            &profile,
+            &chat,
+            &chat.render_units[0],
+            "Test",
+        ));
+        assert!(
+            md.contains("Description"),
+            "the heading is still drawn: {md}"
+        );
+        assert!(md.contains("3 people"), "the count is still drawn: {md}");
     }
 
     /// A chat named by its people names them on its document's own row,

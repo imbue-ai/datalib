@@ -84,9 +84,13 @@ pub enum AuthorKind {
     Named,
     /// The account itself, under a stand-in such as "Me" or "User".
     Account,
-    /// Nobody the source names: a stand-in such as "Unknown", or a
-    /// heading where a page's sections have no author.
+    /// Someone the source does not name, under a stand-in such as
+    /// "Unknown".
     Unknown,
+    /// No one: the label says what the section is ("Description", a
+    /// file's name) or how many reacted ("3 people"). Drawn where an
+    /// author would be, and never written as a row's `author`.
+    NoAuthor,
 }
 
 /// One reaction (emoji + reactor) on an item.

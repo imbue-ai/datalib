@@ -671,8 +671,9 @@ pub struct Snapshot {
     /// When each step last logged anything (UTC), for telling a step
     /// that is busy but not advancing from one that has gone silent.
     pub last_log_at: BTreeMap<String, String>,
-    /// Every sample of a queue's series — `datalib_metrics::QUEUED`, and
-    /// the running totals of what came off it, `DONE` and `DEQUEUED` — from
+    /// Every sample of a queue's series — `datalib_metrics::QUEUED` and
+    /// `QUEUED_BYTES`, and the running totals of what came off them,
+    /// `DONE`, `DEQUEUED` and `DONE_BYTES` — from
     /// the last [`QUEUE_WINDOW`], plus the newest one before it, per
     /// series, for the snapshot's steps: where each stood when the window
     /// opened and how it moved since. Oldest first within a series.
@@ -1180,7 +1181,7 @@ async fn read_snapshot(pool: &SqlitePool, id: Option<&str>) -> Result<Snapshot, 
         "WITH s AS ( \
            SELECT invocation_id, NULL AS run_id, step, name, labels, ts_utc, tz_offset, value \
            FROM invocation_metric_samples INDEXED BY invocation_samples_by_name \
-           WHERE name IN (?3, ?4, ?5) AND step IN (SELECT value FROM json_each(?1))) \
+           WHERE name IN (?3, ?4, ?5, ?6, ?7) AND step IN (SELECT value FROM json_each(?1))) \
          SELECT invocation_id, run_id, step, name, labels, ts_utc, tz_offset, value FROM ( \
            SELECT *, ROW_NUMBER() OVER (PARTITION BY step, name, labels ORDER BY ts_utc DESC) AS rn \
            FROM s WHERE ts_utc <= ?2) \
@@ -1196,6 +1197,8 @@ async fn read_snapshot(pool: &SqlitePool, id: Option<&str>) -> Result<Snapshot, 
     .bind(datalib_metrics::QUEUED)
     .bind(datalib_metrics::DONE)
     .bind(datalib_metrics::DEQUEUED)
+    .bind(datalib_metrics::QUEUED_BYTES)
+    .bind(datalib_metrics::DONE_BYTES)
     .fetch_all(pool)
     .await?
     .iter()

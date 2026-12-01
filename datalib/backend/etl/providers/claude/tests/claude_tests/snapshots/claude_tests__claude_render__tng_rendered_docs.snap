@@ -5,7 +5,7 @@ expression: docs_bundle(&docs)
 === 00000000-0000-8305-8a74-7d4a860e0d82 ===
 {
   "edges": [],
-  "render_version": 18,
+  "render_version": 19,
   "rows": [
     {
       "account": "jlpicard@enterprise.starfleet.test",
@@ -1234,7 +1234,7 @@ expression: docs_bundle(&docs)
 === 00000000-0000-83ab-b990-357eea87eda5 ===
 {
   "edges": [],
-  "render_version": 18,
+  "render_version": 19,
   "rows": [
     {
       "account": "jlpicard@enterprise.starfleet.test",
@@ -1285,7 +1285,7 @@ expression: docs_bundle(&docs)
     },
     {
       "account": "jlpicard@enterprise.starfleet.test",
-      "author": "Description",
+      "author": null,
       "author_handle": null,
       "body_hash_blake3": "5c3b1355670d32c061e866c8acdd1069ab41de450464776ec9ef1dd9571950b0",
       "byte_size": 155,
@@ -1332,7 +1332,7 @@ expression: docs_bundle(&docs)
     },
     {
       "account": "jlpicard@enterprise.starfleet.test",
-      "author": "Custom instructions",
+      "author": null,
       "author_handle": null,
       "body_hash_blake3": "635bd442161b71aa1a1b5ba23c1794256f6f05bd34d7e3276d23d5c0ff9940db",
       "byte_size": 137,
@@ -1379,7 +1379,7 @@ expression: docs_bundle(&docs)
     },
     {
       "account": "jlpicard@enterprise.starfleet.test",
-      "author": "charting-conventions.md",
+      "author": null,
       "author_handle": null,
       "body_hash_blake3": "1eff84d783a868d8ee4d1258b1fce39ef280cbf2580ef4e32ba905d6a0eff778",
       "byte_size": 237,
@@ -1429,7 +1429,7 @@ expression: docs_bundle(&docs)
 === 00000000-0000-84d9-a07c-75bb3c93c654 ===
 {
   "edges": [],
-  "render_version": 18,
+  "render_version": 19,
   "rows": [
     {
       "account": "jlpicard@enterprise.starfleet.test",
@@ -1577,7 +1577,7 @@ expression: docs_bundle(&docs)
 === 00000000-0000-856b-944c-412bf8dca640 ===
 {
   "edges": [],
-  "render_version": 18,
+  "render_version": 19,
   "rows": [
     {
       "account": "jlpicard@enterprise.starfleet.test",
@@ -1913,7 +1913,7 @@ expression: docs_bundle(&docs)
 === 00000000-0000-8731-b6c5-2d66a2c4265c ===
 {
   "edges": [],
-  "render_version": 18,
+  "render_version": 19,
   "rows": [
     {
       "account": "jlpicard@enterprise.starfleet.test",
@@ -2625,7 +2625,7 @@ expression: docs_bundle(&docs)
 === 00000000-0000-882d-b21e-5e54f3f20dbb ===
 {
   "edges": [],
-  "render_version": 18,
+  "render_version": 19,
   "rows": [
     {
       "account": "jlpicard@enterprise.starfleet.test",
@@ -2961,7 +2961,7 @@ expression: docs_bundle(&docs)
 === 00000000-0000-8b06-828d-f59d39f6190d ===
 {
   "edges": [],
-  "render_version": 18,
+  "render_version": 19,
   "rows": [
     {
       "account": "bcrusher@enterprise.starfleet.test",
@@ -3109,7 +3109,7 @@ expression: docs_bundle(&docs)
 === 00000000-0000-8da1-84c9-7ed998e5bd85 ===
 {
   "edges": [],
-  "render_version": 18,
+  "render_version": 19,
   "rows": [
     {
       "account": "jlpicard@enterprise.starfleet.test",
@@ -3160,7 +3160,7 @@ expression: docs_bundle(&docs)
     },
     {
       "account": "jlpicard@enterprise.starfleet.test",
-      "author": "Description",
+      "author": null,
       "author_handle": null,
       "body_hash_blake3": "983bb7f97a9f09df7b2ecfbcf2588faf39d0bd1e5160cb642089545d6baa687c",
       "byte_size": 115,
@@ -3207,7 +3207,7 @@ expression: docs_bundle(&docs)
     },
     {
       "account": "jlpicard@enterprise.starfleet.test",
-      "author": "Custom instructions",
+      "author": null,
       "author_handle": null,
       "body_hash_blake3": "c4f56afd7bc1c6775cfe2ec2700bbb4e9eeaeebc4f9244f1e658a73447c02034",
       "byte_size": 157,
@@ -3254,7 +3254,7 @@ expression: docs_bundle(&docs)
     },
     {
       "account": "jlpicard@enterprise.starfleet.test",
-      "author": "hailing-frequencies.md",
+      "author": null,
       "author_handle": null,
       "body_hash_blake3": "3f045c299bf3e81cee36342056b07848945b2a5e415d59e7eb25152e0e6d3e68",
       "byte_size": 167,
@@ -3301,7 +3301,7 @@ expression: docs_bundle(&docs)
     },
     {
       "account": "jlpicard@enterprise.starfleet.test",
-      "author": "escalation-ladder.txt",
+      "author": null,
       "author_handle": null,
       "body_hash_blake3": "a430d4c242cf017ced2734f624e485c530c256fdab89ece2330ae92326792cb6",
       "byte_size": 126,

@@ -556,7 +556,11 @@ generated — not on its column names.
   has nothing to lose, so the next open rebuilds it to the new shape and
   the sync refills it. Derived stores (`open_derived`:
   render, index, CAS) always rebuild, since every row is a function of
-  another store.
+  another store. The render store also keeps a ladder
+  (`open_derived_laddered`, `indexed_markdown::LADDER`) for a table it
+  can fill from what it already holds, which a store then climbs to in
+  its step's `--prepare` rather than rendering again; a table on the
+  ladder is left out of what the render step folds into its params.
 
 ### The migration ladder
 
