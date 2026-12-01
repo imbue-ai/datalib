@@ -50,7 +50,7 @@ async function openYolinkCharts(page: Page, request: APIRequestContext) {
   expect(pageRow, "the TNG fixture must contain the yolink page row").toBeTruthy();
   const mdUuid = pageRow!.document_uuid ?? pageRow!.uuid;
 
-  const chat = await request.get(`/applet/unified_grid_and_search_index/chat/${mdUuid}`);
+  const chat = await request.get(`/applet/unified_grid_and_search_index/doc/${mdUuid}`);
   const body = ((await chat.json()) as { body: string }).body;
   const charts = [...body.matchAll(/data-time-series="([^"]*)"/g)].map((m) => m[1]!.split(" "));
   // Temperature, humidity, and volume as two charts: consumption, and the

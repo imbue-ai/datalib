@@ -22,6 +22,7 @@ rust_library(
         "//datalib/backend/id:datalib_id",
         "//datalib/backend/schema:datalib_schema",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:regex",
         "@datalib_crates//:serde_json",

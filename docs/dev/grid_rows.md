@@ -528,7 +528,7 @@ render gives a row a location and nothing else. `place:<cell>` and
 **A photo's document has no text.** Its render store keeps its rows and
 no markdown: the `photos` applet draws the photo from the
 `NormalizedPhoto` its document carries in `source_photos`
-(`datalib_photo_schema`), which the index copies whole. `/chat/<uuid>` answers such a document with its
+(`datalib_photo_schema`), which the index copies whole. `/doc/<uuid>` answers such a document with its
 `image` and no text, and the document card hands it to the applet's
 card. The search index holds nothing for it, which is why a photo's
 caption is a `caption:` term.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { BodyNode, ChatResponse } from "@/api";
+import type { BodyNode, DocumentResponse } from "@/api";
 import { growth, holds, withPage } from "./pieceWindow";
 
 const piece = (uuid: string | null): BodyNode => ({ uuid, md: `${uuid}\n` });
@@ -27,17 +27,21 @@ describe("withPage", () => {
     pieces: [piece("b")],
     before: 5,
     after: 9,
-  } as unknown as ChatResponse;
+  } as unknown as DocumentResponse;
 
   /// A page above takes its own cursor above; one below, its own below;
   /// the window's own nodes stay the same objects, so the body sees them
   /// grow.
   it("adds a page at an end and keeps the other end's cursor", () => {
-    const above = withPage(win, { pieces: [piece("a")], before: null } as ChatResponse, "above");
+    const above = withPage(
+      win,
+      { pieces: [piece("a")], before: null } as DocumentResponse,
+      "above",
+    );
     expect(above.pieces.map((p) => ("uuid" in p ? p.uuid : null))).toEqual(["a", "b"]);
     expect([above.before, above.after]).toEqual([null, 9]);
     expect(above.pieces[1]).toBe(win.pieces[0]);
-    const below = withPage(win, { pieces: [piece("c")], after: 12 } as ChatResponse, "below");
+    const below = withPage(win, { pieces: [piece("c")], after: 12 } as DocumentResponse, "below");
     expect([below.before, below.after]).toEqual([5, 12]);
   });
 });

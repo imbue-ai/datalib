@@ -215,7 +215,7 @@ test.describe("with only the session cookie", () => {
       await page.goto(`${baseURL}/?token=${process.env.DATALIB_TOKEN}`);
       const image = `http://127.0.0.1:${sender.address().port}/lagoon.png`;
       const md = await marketingEmailUuid(page);
-      const chat = `/applet/unified_grid_and_search_index/chat/${md}`;
+      const chat = `/applet/unified_grid_and_search_index/doc/${md}`;
       await page.route(
         (url) => url.pathname === chat,
         async (route) => {
