@@ -270,6 +270,7 @@ rust_test(
         "//tests/fixtures:ingested/config_body.toml",
         "//tests/fixtures:ingested/library.tar",
         "//tests/fixtures/curated:tng",
+        "//third-party/embedding_models:embeddinggemma",
     ],
     edition = "2021",
     deps = [

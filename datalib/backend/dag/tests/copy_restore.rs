@@ -252,6 +252,28 @@ fn tail(s: &str) -> String {
     lines[lines.len().saturating_sub(40)..].join("\n")
 }
 
+/// A model cache holding the embedding model from the runfiles, made once
+/// per process. A search by meaning loads the model from it; without it,
+/// the applet downloaded 333 MB from HuggingFace on each test's first
+/// search, since the test's `HOME` is its own temp dir.
+fn model_cache() -> PathBuf {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = temp_dir();
+        let models = dir.path().join("qmd/models");
+        std::fs::create_dir_all(&models).expect("the model cache");
+        let name = "hf_ggml-org_embeddinggemma-300M-Q8_0.gguf";
+        std::os::unix::fs::symlink(
+            runfile(&format!("third-party/embedding_models/{name}")),
+            models.join(name),
+        )
+        .expect("link the model");
+        dir
+    })
+    .path()
+    .to_path_buf()
+}
+
 /// What a person sees of the library: every grid row as search returns
 /// it, the rows a few searches find, and the curated stores' rows.
 fn answers(library: &Path) -> Value {
@@ -259,6 +281,8 @@ fn answers(library: &Path) -> Value {
     let mut found = serde_json::Map::new();
     for q in QUERIES {
         let out = Command::new(&applet)
+            .env("XDG_CACHE_HOME", model_cache())
+            .env("DATALIB_MODELS_NO_FETCH", "1")
             .arg("search")
             .arg(library)
             .arg(q)
