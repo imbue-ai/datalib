@@ -3401,7 +3401,7 @@ mod write_lock_tests {
     /// contract harness on a gitlab merge request re-keyed under another
     /// render unit whose rows all failed `created_at`.
     #[tokio::test]
-    async fn a_document_re_rendered_with_no_rows_loses_its_markdowns_row() {
+    async fn a_document_re_rendered_with_no_rows_loses_its_documents_row() {
         let dir = tempdir().unwrap();
         let pool = open_pool(&dir.path().join("empty.doltlite_db"), 2).await;
         super::init_schema(&pool).await.expect("init_schema");
