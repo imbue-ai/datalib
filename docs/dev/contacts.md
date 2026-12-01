@@ -345,8 +345,9 @@ in all of them. So the index keeps the record in `contact_records`
 handles in `contact_record_handles` (`record_id`, `handle`), its numbers
 with no country code in `contact_record_numbers` (`record_id`,
 `digits`), and a row per document in `document_contacts`
-(`markdown_uuid`, `record_id`, and `page`: whether the document is a
-contact's own page, such as an address book's card). In a library of 309,481 rows there were 2,081 distinct
+(`markdown_uuid`, `record_id`, and `is_own_card`: whether the document
+is the contact's own card, such as an address book's, rather than one
+that only names them). In a library of 309,481 rows there were 2,081 distinct
 records. A re-render replaces its document's `document_contacts` rows,
 and a record no document carries is deleted once at the end of each
 run of `unified_grid_and_search_index` that committed anything, in a

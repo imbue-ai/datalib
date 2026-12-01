@@ -35,6 +35,9 @@ the `unified_grid_and_search_index` step alone:
 - `rows`: the same rows, narrow: each one's row id, uuid and document.
 - `terms`, `vals`, `names` and their full-text tables: who and what each
   row names, for `from:`, `label:` and an id or address typed as it is.
+  `term_kinds` gives the word for each number in `terms.kind`
+  (`SearchTermKind`), and `edge_kinds` the word for each in
+  `edges.kind`.
 - `search_fts`, `search_sections`, `search_documents`: the keyword index.
   One row per *piece* of a document, a message or a stretch of a page; the
   postings and where each piece falls, never the text.
