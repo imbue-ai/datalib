@@ -425,7 +425,9 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn pool(&self) -> &SqlitePool {
+    /// The store's own connection, for a test that has to write past this
+    /// API (a trigger that refuses a row).
+    pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 

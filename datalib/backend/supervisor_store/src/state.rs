@@ -94,7 +94,8 @@ mod tests {
                 "lock",
                 "disk_space",
                 "config",
-                "prepare"
+                "prepare",
+                "upgrade"
             ]
         );
         for k in StateKind::VARIANTS {

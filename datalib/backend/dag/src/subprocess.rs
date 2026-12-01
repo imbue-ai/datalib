@@ -2322,8 +2322,8 @@ mod tests {
     /// job names no request and stays open.
     #[tokio::test]
     async fn a_pass_that_cannot_open_its_reruns_is_not_left_closed() {
-        use datalib_supervisor_store::store::Store;
         use datalib_sql::test_sql;
+        use datalib_supervisor_store::store::Store;
 
         let root = tempfile::tempdir().unwrap();
         let g = an_upgrade_with_a_rerun();

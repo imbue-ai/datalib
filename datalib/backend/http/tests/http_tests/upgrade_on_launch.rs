@@ -259,7 +259,7 @@ async fn the_steps_an_upgrade_re_ran_are_compacted_once_it_is_done() {
         at("sync b/render_markdown") < at("compact b/render_markdown"),
         "compacted only after its re-run: {lines:?}"
     );
-    let jobs = datalib_dag::supervisor::store::Store::open(&root)
+    let jobs = datalib_supervisor_store::store::Store::open(&root)
         .await
         .unwrap();
     let compacts: Vec<_> = jobs
@@ -267,7 +267,7 @@ async fn the_steps_an_upgrade_re_ran_are_compacted_once_it_is_done() {
         .await
         .unwrap()
         .into_iter()
-        .filter(|j| j.kind == Some(datalib_dag::supervisor::store::JobKind::Compact))
+        .filter(|j| j.kind == Some(datalib_supervisor_store::store::JobKind::Compact))
         .map(|j| j.targets)
         .collect();
     jobs.close().await;

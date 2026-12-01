@@ -63,6 +63,7 @@ rust_test(
     crate = ":datalib_dag",
     edition = "2021",
     deps = [
+        "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "@datalib_crates//:toml",

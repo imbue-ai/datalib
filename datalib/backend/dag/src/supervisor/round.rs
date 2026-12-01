@@ -354,7 +354,9 @@ impl Open {
 fn compacted_after(graph: &Graph, closed: &Open, outcome: RequestOutcome) -> Vec<String> {
     let finished_upgrade =
         closed.opened_by == super::serve::UPGRADE_REQUESTER && outcome == RequestOutcome::Done;
-    let Some(how) = crate::subprocess::Shrink::for_job(JobKind::Compact).filter(|_| finished_upgrade) else {
+    let Some(how) =
+        crate::subprocess::Shrink::for_job(JobKind::Compact).filter(|_| finished_upgrade)
+    else {
         return Vec::new();
     };
     closed
