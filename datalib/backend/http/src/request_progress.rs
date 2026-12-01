@@ -48,8 +48,8 @@ pub struct RequestStep {
     pub state: Option<&'static str>,
     pub state_detail: Option<String>,
     /// What a `waiting` step waits for (`WaitKind`): `upstream`, `reader`,
-    /// `lock`, `disk_space`, `config`, `prepare` or `upgrade`; null in any
-    /// other state.
+    /// `lock`, `disk_space`, `config`, `prepare`, `upgrade` or `backoff`;
+    /// null in any other state.
     pub waiting_for: Option<&'static str>,
     /// Its newest run. A step done without running for this request keeps
     /// an older one.
