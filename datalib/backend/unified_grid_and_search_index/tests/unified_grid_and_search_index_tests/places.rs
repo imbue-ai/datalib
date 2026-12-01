@@ -46,7 +46,6 @@ pub(crate) fn row(uuid: &str, parent: &str, markdown: &str, created_at: &str) ->
         .created_at(Some(created_at.to_string()))
         .author(Some("Geordi La Forge".to_string()))
         .conversation_uuid(markdown)
-        .entire_chat(format!("/chat/{markdown}"))
         .body(format!("about {uuid}"))
         .markdown_uuid(Some(markdown.to_string()))
         .parent_uuid(Some(parent.to_string()))

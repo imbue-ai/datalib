@@ -63,7 +63,6 @@ fn message(uuid: &str, document: &str, source: &str) -> GridRow {
         .kind(datalib_schema::kinds::Kind::new("Test"))
         .source_label("Test")
         .conversation_uuid(document)
-        .entire_chat(format!("/chat/{document}"))
         .body("hello")
         .markdown_uuid(Some(document.to_string()))
         .build()

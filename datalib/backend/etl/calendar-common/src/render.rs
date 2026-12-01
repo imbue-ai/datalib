@@ -523,7 +523,6 @@ fn build_grid_row(
         .channel(Some(event.calendar_label.clone()))
         .conversation_name(Some(title))
         .conversation_uuid(event.event_uuid.clone())
-        .entire_chat(format!("/chat/{}", event.event_uuid))
         .body(text.join("\n"))
         .source_url(event.source_url.clone())
         .upstream_id(Some(event.upstream_id.clone()))

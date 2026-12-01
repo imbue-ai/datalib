@@ -1996,7 +1996,6 @@ mod tests {
             .is_document(true)
             .created_at(Some(created_at.to_string()))
             .conversation_uuid(uuid)
-            .entire_chat(format!("/chat/{uuid}"))
             .body("")
             .markdown_uuid(Some(uuid.to_string()))
             .item_count(Some(1))

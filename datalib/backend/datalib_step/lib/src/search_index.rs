@@ -856,7 +856,6 @@ mod tests {
             .source_label("Test")
             .conversation_uuid(uuid)
             .conversation_name(Some("Ten Forward".to_string()))
-            .entire_chat(format!("/chat/{uuid}"))
             .body("body")
             .markdown_uuid(Some(uuid.to_string()))
             .is_document(true)

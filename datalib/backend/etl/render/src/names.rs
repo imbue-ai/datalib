@@ -265,7 +265,6 @@ mod tests {
             .source_label("Test")
             .conversation_uuid("md-1")
             .markdown_uuid(Some("md-1".to_string()))
-            .entire_chat("/chat/md-1")
             .body("Orders \u{202E}exe.live stays as written in a body")
             .is_document(true)
             .item_count(Some(1))
@@ -554,7 +553,6 @@ mod tests {
             "sort_key",
             "read_uuid",
             "place_uuid",
-            "entire_chat",
             "preview",
             "body_hash_blake3",
             "source_id",
