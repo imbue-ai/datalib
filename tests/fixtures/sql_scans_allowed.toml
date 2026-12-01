@@ -1058,7 +1058,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
 
 [[scan]]
-statement = "/* sql:google_takeout.list_chat_attachments_unfetched */ SELECT a.message_id, a.export_name, m.group_id FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id WHERE a.blake3 IS NULL"
+statement = "/* sql:google_takeout.list_chat_attachments_unfetched */ SELECT a.message_id, a.attachment, m.group_id FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id WHERE a.blake3 IS NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every attachment to work out what it owes (`datalib_etl_web::owed`)."
 

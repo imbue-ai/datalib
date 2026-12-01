@@ -372,19 +372,21 @@ async fn maps_photo_media_becomes_an_edge(conn: &mut sqlx::SqliteConnection) -> 
     statements.push(dr::bookkeeping_ddl_for(MapsPhotoFileRow::TABLE));
     statements.push(
         "INSERT INTO maps_photo_files (id, photo_id, file, blake3) \
-         SELECT id || '#' || id, id, id, blake3 FROM maps_photos WHERE blake3 IS NOT NULL"
+         SELECT id || '#' || id, id, id, blake3 FROM maps_photos WHERE length(blake3) = 64"
             .to_string(),
     );
     if table_exists(conn, "maps_photos_bookkeeping").await? {
         statements.push(
+            // Every column but `held_version`, which an older store's
+            // sidecar lacks until the open adds it; this edge is held at no
+            // version.
             "INSERT INTO maps_photo_files_bookkeeping \
                     (id, fetched_at_utc, attempt_count, last_attempt_at_utc, last_error, \
-                     volatile_payload, tz_offset, held_version) \
+                     volatile_payload, tz_offset) \
              SELECT b.id || '#' || b.id, b.fetched_at_utc, b.attempt_count, \
-                    b.last_attempt_at_utc, b.last_error, b.volatile_payload, b.tz_offset, \
-                    b.held_version \
+                    b.last_attempt_at_utc, b.last_error, b.volatile_payload, b.tz_offset \
                FROM maps_photos_bookkeeping b JOIN maps_photos p ON p.id = b.id \
-              WHERE p.blake3 IS NOT NULL"
+              WHERE length(p.blake3) = 64"
                 .to_string(),
         );
     }
