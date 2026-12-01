@@ -114,7 +114,7 @@ workspace = "Work"
     let threads = body["threads"].as_array().unwrap();
     assert_eq!(threads.len(), 2);
     // Oldest first, the way a channel reads.
-    assert_eq!(threads[0]["markdown_uuid"], "md1");
+    assert_eq!(threads[0]["document_uuid"], "md1");
     assert_eq!(threads[0]["author"], "ann");
     assert_eq!(threads[0]["text"], "first thread");
     assert_eq!(

@@ -35,8 +35,8 @@ test("the page title names the tab shown", async ({ page }) => {
 test("a /chat/<uuid> link is the document alone", async ({ page, request }) => {
   const resp = await request.get("/applet/unified_grid_and_search_index/search?q=&limit=20");
   expect(resp.ok()).toBeTruthy();
-  const { rows } = (await resp.json()) as { rows: { markdown_uuid: string | null }[] };
-  const md = rows.find((r) => r.markdown_uuid)?.markdown_uuid;
+  const { rows } = (await resp.json()) as { rows: { document_uuid: string | null }[] };
+  const md = rows.find((r) => r.document_uuid)?.document_uuid;
   expect(md, "fixture must have a row with a rendered document").toBeTruthy();
 
   for (const href of [`/chat/${md}`, `/#/chat/${md}`]) {

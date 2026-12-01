@@ -16,7 +16,7 @@ import {
 } from "./embeddingMap";
 
 const point = (over: Partial<MapPoint> = {}): MapPoint => ({
-  markdown_uuid: "u",
+  document_uuid: "u",
   x: 0,
   y: 0,
   title: "t",

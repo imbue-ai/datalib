@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 
 /// One piece of layout, carried by its document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "drawings", primary_key = "markdown_uuid, seq")]
+#[portable_table(table = "drawings", primary_key = "document_uuid, seq")]
 pub struct DrawingRow {
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// Its place in the document, as in `sections`.
     #[col(sql = "INTEGER")]
     pub seq: i64,

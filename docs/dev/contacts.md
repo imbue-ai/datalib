@@ -334,8 +334,8 @@ Four producers, each needing less of a provider than the one before:
   name it saw (`document_contacts`).
 
 Every `RenderedMarkdown` carries its `contacts`. The render store holds
-them in two tables: `source_contacts` (`markdown_uuid`, `contact_key`,
-`source_id`, `name`, and the whole record as `contact_json`) and `source_contact_handles` (`markdown_uuid`,
+them in two tables: `source_contacts` (`document_uuid`, `contact_key`,
+`source_id`, `name`, and the whole record as `contact_json`) and `source_contact_handles` (`document_uuid`,
 `contact_key`, `handle`).
 
 **The index holds each distinct record once**
@@ -346,7 +346,7 @@ in all of them. So the index keeps the record in `contact_records`
 handles in `contact_record_handles` (`record_id`, `handle`), its numbers
 with no country code in `contact_record_numbers` (`record_id`,
 `digits`), and a row per document in `document_contacts`
-(`markdown_uuid`, `record_id`, and `is_own_card`: whether the document
+(`document_uuid`, `record_id`, and `is_own_card`: whether the document
 is the contact's own card, such as an address book's, rather than one
 that only names them). In a library of 309,481 rows there were 2,081 distinct
 records. A re-render replaces its document's `document_contacts` rows,
@@ -381,7 +381,7 @@ works with no contacts app at all.
 
 **One count: the grid's rows a person wrote, which is what `from:`
 finds.** A row's author is its `author_handle`, and
-`grid_rows_by_author` (`author_handle`, `source_id`, `markdown_uuid`,
+`grid_rows_by_author` (`author_handle`, `source_id`, `document_uuid`,
 `created_at_utc`, `author`) answers how many rows a handle wrote in a
 source or a document, and the newest, from the index alone. Every
 place that says how much someone wrote reads it: a source contact's

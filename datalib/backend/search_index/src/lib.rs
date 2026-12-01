@@ -1,6 +1,6 @@
 //! The search index: each document's messages in a keyword index, its
 //! chunks' embeddings, and where each falls in the document, keyed by
-//! `markdown_uuid` and holding none of the text. The keyword tables live
+//! `document_uuid` and holding none of the text. The keyword tables live
 //! in the grid index's file; the chunks and their vectors in a file of
 //! their own, which each source's `embed` writes. A document comes in as
 //! a value, so whoever has it in memory can index it; nothing here reads
@@ -68,7 +68,7 @@ impl IndexKey {
 #[derive(Debug, Clone)]
 pub struct IndexDoc {
     pub source_id: String,
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// The rendering the render store records, and this build's drawing.
     pub key: IndexKey,
     pub title: String,

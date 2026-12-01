@@ -58,7 +58,7 @@ async fn answers(index: &Path, prefix: &str) {
         let mut out = String::new();
         writeln!(out, "# nodes, and the grid row each has").unwrap();
         let nodes = test_sql!(
-            "SELECT n.*, g.markdown_uuid AS row_markdown_uuid, g.is_document AS row_is_document, \
+            "SELECT n.*, g.document_uuid AS row_document_uuid, g.is_document AS row_is_document, \
                     g.kind AS row_kind, g.provider AS row_provider, \
                     g.source_label AS row_source_label, g.conversation_name AS row_name, \
                     g.parent_uuid AS row_parent_uuid, g.place_uuid AS row_place_uuid, \
@@ -100,8 +100,8 @@ async fn answers(index: &Path, prefix: &str) {
             for p in &page.places {
                 writeln!(
                     out,
-                    "  {} {:?} {} sort_key={:?} markdown_uuid={:?} places_below={}",
-                    p.uuid, p.name, p.kind, p.sort_key, p.markdown_uuid, p.places_below
+                    "  {} {:?} {} sort_key={:?} document_uuid={:?} places_below={}",
+                    p.uuid, p.name, p.kind, p.sort_key, p.document_uuid, p.places_below
                 )
                 .unwrap();
             }

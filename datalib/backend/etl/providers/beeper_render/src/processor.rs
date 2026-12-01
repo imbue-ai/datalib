@@ -73,7 +73,7 @@ impl SourceRender for BeeperRender {
             ),
         )?;
         for u in &summary.unrendered {
-            ctx.report_document_failed(&u.markdown_uuid, &u.why, Some(self.render_version()))?;
+            ctx.report_document_failed(&u.document_uuid, &u.why, Some(self.render_version()))?;
         }
         // A room this run looked at that has no event left builds no
         // chat, so chat-common never sees it: it is declared with no

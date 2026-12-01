@@ -1,4 +1,4 @@
-//! Cross-provider title block used at the top of every rendered `.md`.
+//! Cross-provider title block used at the top of every rendered document.
 
 use std::fmt::Write;
 
@@ -11,11 +11,10 @@ pub struct Title<'a> {
     /// Display text, plain. The heading is a raw HTML block, so it is
     /// escaped as text between tags.
     pub text: &'a str,
-    /// Stable id for the rendered markdown. The Vue side wires up a
-    /// "Copy page ID" button against this; omitted when `None`. For
-    /// every provider this is the same UUID that addresses
-    /// `/api/chat/{markdown_uuid}` — pass `markdown_uuid` directly.
-    pub markdown_uuid: Option<&'a str>,
+    /// The document's id, written on the heading as
+    /// `data-page-title-uuid`, from which the viewer makes its "Copy link
+    /// to this page" button; omitted when `None`.
+    pub document_uuid: Option<&'a str>,
     /// A short scope marker appended after the text and never clamped —
     /// chat-common's `(2024-03)`. It is the part of a heading that says
     /// *which slice of the conversation this file is*, so cutting it to
@@ -68,7 +67,7 @@ impl<'a> Title<'a> {
         let (shown, full) = clamp(&text);
         let mut out = String::new();
         out.push_str("<h1 class=\"page-title\"");
-        if let Some(uuid) = self.markdown_uuid {
+        if let Some(uuid) = self.document_uuid {
             write!(out, " data-page-title-uuid=\"{}\"", escape_attr(uuid))
                 .expect("write to String");
         }
@@ -108,7 +107,7 @@ mod tests {
     fn a_title_drops_its_bidi_controls() {
         let t = Title {
             text: "Orders \u{202E}exe.live",
-            markdown_uuid: None,
+            document_uuid: None,
             suffix: None,
             source_url: None,
         };
@@ -122,7 +121,7 @@ mod tests {
     fn title_only() {
         let t = Title {
             text: "Hello",
-            markdown_uuid: None,
+            document_uuid: None,
             suffix: None,
             source_url: None,
         };
@@ -133,7 +132,7 @@ mod tests {
     fn title_with_uuid() {
         let t = Title {
             text: "Hello",
-            markdown_uuid: Some("abc-123"),
+            document_uuid: Some("abc-123"),
             suffix: None,
             source_url: None,
         };
@@ -147,7 +146,7 @@ mod tests {
     fn title_with_url() {
         let t = Title {
             text: "Hello",
-            markdown_uuid: None,
+            document_uuid: None,
             suffix: None,
             source_url: Some("https://example.com/chat/x"),
         };
@@ -161,7 +160,7 @@ mod tests {
     fn title_with_uuid_and_url() {
         let t = Title {
             text: "Hello",
-            markdown_uuid: Some("abc-123"),
+            document_uuid: Some("abc-123"),
             suffix: None,
             source_url: Some("https://example.com/chat/x"),
         };
@@ -181,7 +180,7 @@ mod tests {
                     current dilithium recrystallization approach is a dead end";
         let s = Title {
             text: long,
-            markdown_uuid: None,
+            document_uuid: None,
             suffix: None,
             source_url: None,
         }
@@ -208,7 +207,7 @@ mod tests {
     fn a_short_title_is_left_alone() {
         let s = Title {
             text: "Bridge Crew",
-            markdown_uuid: None,
+            document_uuid: None,
             suffix: None,
             source_url: None,
         }
@@ -220,7 +219,7 @@ mod tests {
     fn escapes_html_in_title() {
         let t = Title {
             text: "<script>alert('x')</script> & more",
-            markdown_uuid: None,
+            document_uuid: None,
             suffix: None,
             source_url: None,
         };
@@ -237,7 +236,7 @@ mod tests {
         let long = format!("{}\n\n[x](https://e.test)", "word ".repeat(30));
         let s = Title {
             text: &long,
-            markdown_uuid: None,
+            document_uuid: None,
             suffix: Some("(a\n\nb)"),
             source_url: None,
         }
@@ -255,7 +254,7 @@ mod tests {
         // double-quoted context.
         let t = Title {
             text: "x",
-            markdown_uuid: None,
+            document_uuid: None,
             suffix: None,
             source_url: Some("https://e.com/?a=b&c=\"d\""),
         };
@@ -272,7 +271,7 @@ mod tests {
         // is a guaranteed paragraph terminator for markdown-it.
         let t = Title {
             text: "x",
-            markdown_uuid: None,
+            document_uuid: None,
             suffix: None,
             source_url: None,
         };

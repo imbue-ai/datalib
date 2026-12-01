@@ -543,7 +543,7 @@ fn build_voice_chats(source_id: &str, messages: &[(String, Value)]) -> Vec<Norma
             org_name: None,
             render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
-                markdown_uuid: conversation.uuid,
+                document_uuid: conversation.uuid,
                 source_ref: None,
                 items,
             }],
@@ -868,7 +868,7 @@ mod tests {
         let [doc] = chat.render_units.as_slice() else {
             panic!("one document: {:?}", chat.render_units)
         };
-        assert_eq!(doc.markdown_uuid, chat.chat_uuid);
+        assert_eq!(doc.document_uuid, chat.chat_uuid);
         assert!(doc.source_ref.is_none());
         let texts: Vec<_> = doc.items.iter().map(|i| i.text.as_deref()).collect();
         assert_eq!(texts, [Some("Feb."), Some("March.")]);
@@ -961,7 +961,7 @@ mod tests {
         let [doc] = chats[0].render_units.as_slice() else {
             panic!("one document: {:?}", chats[0].render_units)
         };
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         assert_eq!(doc.items.len(), 2);
         // is_me → "Me".
         assert_eq!(doc.items[1].author_display, "Me");

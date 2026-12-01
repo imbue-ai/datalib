@@ -51,7 +51,7 @@ GitHub; then its body as its author wrote it.
   → Inline by `(path, line)`), with `message_index` counting from 0.
 
 Every row shares the PR's `conversation_uuid` and
-`markdown_uuid`. `upstream_id` is (repo, PR number) for the PR's row and
+`document_uuid`. `upstream_id` is (repo, PR number) for the PR's row and
 (repo, comment or review id) for the rest. A row that will not validate
 is dropped and recorded as a problem rather than failing the render.
 

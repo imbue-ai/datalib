@@ -109,7 +109,7 @@ impl SourceRender for LightroomRender {
             });
             ctx.emit_doc(RenderedMarkdown {
                 text_hash_blake3: None,
-                markdown_uuid: built.photo.uuid.clone(),
+                document_uuid: built.photo.uuid.clone(),
                 source_id: ctx.name.to_string(),
                 upstream_cursor: None,
                 render_unit_key: Some(RENDER_UNIT.to_string()),

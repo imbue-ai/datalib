@@ -24,12 +24,12 @@ const CROSS = "❌";
 test("the applet reports the fixture's documents indexed and embedded", async ({ request }) => {
   const search = await request.get("/applet/unified_grid_and_search_index/search?q=&limit=200");
   expect(search.ok(), `search API: HTTP ${search.status()}`).toBeTruthy();
-  const rows = ((await search.json()) as { rows: { markdown_uuid: string | null; kind: string }[] })
+  const rows = ((await search.json()) as { rows: { document_uuid: string | null; kind: string }[] })
     .rows;
-  const uuids = [...new Set(rows.map((r) => r.markdown_uuid).filter(Boolean))];
-  expect(uuids.length, "fixture rows must carry markdown_uuids").toBeGreaterThan(0);
+  const uuids = [...new Set(rows.map((r) => r.document_uuid).filter(Boolean))];
+  expect(uuids.length, "fixture rows must carry document_uuids").toBeGreaterThan(0);
   const resp = await request.post("/applet/unified_grid_and_search_index/index_state", {
-    data: { markdown_uuids: uuids },
+    data: { document_uuids: uuids },
   });
   expect(resp.ok(), `index_state: HTTP ${resp.status()}`).toBeTruthy();
   const state = (await resp.json()) as {

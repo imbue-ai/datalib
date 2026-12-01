@@ -1679,7 +1679,7 @@ mod tests {
             index
                 .put(&[datalib_search_index::IndexDoc {
                     source_id: "mail".into(),
-                    markdown_uuid: "d".into(),
+                    document_uuid: "d".into(),
                     key,
                     title: "Ten Forward".into(),
                     head: None,

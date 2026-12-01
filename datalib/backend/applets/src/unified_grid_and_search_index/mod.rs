@@ -250,7 +250,7 @@ pub fn serve(port: u16) -> Result<()> {
             .route("/problems/keys", get(problems::keys_handler))
             .route("/problems/values", get(problems::values_handler))
             .route("/problems/mute", post(mutes::handler))
-            .route("/chat/{markdown_uuid}", get(chat))
+            .route("/chat/{document_uuid}", get(chat))
             .route("/node/{uuid}", get(places::node_handler))
             .route("/library/children", get(library::handler))
             .route("/library/node", get(library::node_handler))
@@ -374,14 +374,14 @@ impl SearchResponse {
     }
 }
 
-/// Response shape for `/applet/unified_grid_and_search_index/chat/{markdown_uuid}`:
+/// Response shape for `/applet/unified_grid_and_search_index/chat/{document_uuid}`:
 /// the rendered markdown minus the YAML frontmatter, as one `body` or, asked
 /// with `?pieces=true`, as the renderer's `pieces`, each message its own.
 /// Per-message scrolling uses the `<div id="m-{uuid}" data-section-uuid="…">`
 /// wrappers the renderer draws.
 #[derive(Debug, Serialize)]
 pub struct ChatResponse {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub name: Option<String>,
     pub account: Option<String>,
     pub project: Option<String>,
@@ -590,7 +590,7 @@ fn now_utc() -> String {
 /// Where opening `row` goes: its page, at the row when it is a section of
 /// the page.
 fn link_of(row: &SearchRow) -> Option<String> {
-    let page = row.markdown_uuid.as_deref()?;
+    let page = row.document_uuid.as_deref()?;
     Some(datalib_uri::Name::doc(page, Some(&row.uuid)).write())
 }
 
@@ -1389,8 +1389,8 @@ const INDEX_STATE_MAX_DOCS: usize = 2_000;
 
 #[derive(Debug, Deserialize)]
 pub struct IndexStateRequest {
-    /// The markdowns to report on. Duplicates are fine — they collapse.
-    pub markdown_uuids: Vec<String>,
+    /// The documents to report on. Duplicates are fine — they collapse.
+    pub document_uuids: Vec<String>,
 }
 
 /// Which documents the search index holds and has embedded. The route and
@@ -1402,7 +1402,7 @@ pub struct IndexStateResponse {
     /// unknown.
     pub index_present: bool,
     pub summary: IndexSummary,
-    /// markdown_uuid → state. Every requested uuid appears.
+    /// document_uuid → state. Every requested uuid appears.
     pub docs: std::collections::HashMap<String, DocReport>,
     /// Same contract as `/search`: errors the user should see even
     /// though we answered 200.
@@ -1417,7 +1417,7 @@ async fn index_state(
     let mut errors: Vec<String> = Vec::new();
     // Dedupe first: many grid rows share one markdown, and the caller
     // is not required to have collapsed them.
-    let mut uuids: Vec<String> = req.markdown_uuids;
+    let mut uuids: Vec<String> = req.document_uuids;
     uuids.sort();
     uuids.dedup();
     if uuids.len() > INDEX_STATE_MAX_DOCS {
@@ -1783,21 +1783,21 @@ impl ChatParams {
 
 async fn chat(
     State(s): State<Index>,
-    Path(markdown_uuid): Path<String>,
+    Path(document_uuid): Path<String>,
     Query(p): Query<ChatParams>,
 ) -> Result<Json<ChatResponse>, StatusCode> {
     let page = p.page().map_err(|why| {
-        tracing::warn!(document = %markdown_uuid, why, "a document asked for in a way it cannot be answered");
+        tracing::warn!(document = %document_uuid, why, "a document asked for in a way it cannot be answered");
         StatusCode::BAD_REQUEST
     })?;
     // The document's markdown as its render store spells it; structured
     // metadata comes from grid_rows.
     let where_kept = s
         .repo
-        .document_stores(std::slice::from_ref(&markdown_uuid))
+        .document_stores(std::slice::from_ref(&document_uuid))
         .await
         .map_err(|e| {
-            tracing::error!(document = %markdown_uuid, error = %e, "could not find where the document is kept");
+            tracing::error!(document = %document_uuid, error = %e, "could not find where the document is kept");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
     if where_kept.is_empty() {
@@ -1805,14 +1805,14 @@ async fn chat(
     }
     let meta = s
         .repo
-        .chat_meta(&markdown_uuid)
+        .chat_meta(&document_uuid)
         .await
         .ok()
         .flatten()
         .unwrap_or_default();
-    let version = where_kept.get(&markdown_uuid).map(|k| k.commit.clone());
+    let version = where_kept.get(&document_uuid).map(|k| k.commit.clone());
     let root = (*s.root).clone();
-    let document = markdown_uuid.clone();
+    let document = document_uuid.clone();
     let read = tokio::task::spawn_blocking(datalib_sql_work::with_count(move || match page {
         Some((ask, limit)) => stored_text::page(&root, &where_kept, &document, ask, limit),
         None => Ok(stored_text::spell(&root, &where_kept)?
@@ -1825,11 +1825,11 @@ async fn chat(
     }))
     .await
     .map_err(|e| {
-        tracing::error!(document = %markdown_uuid, error = %e, "reading the document panicked");
+        tracing::error!(document = %document_uuid, error = %e, "reading the document panicked");
         StatusCode::INTERNAL_SERVER_ERROR
     })?
     .map_err(|e| {
-        tracing::error!(document = %markdown_uuid, error = %format!("{e:#}"), "could not read the document");
+        tracing::error!(document = %document_uuid, error = %format!("{e:#}"), "could not read the document");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     let (pieces, before, after) = match read {
@@ -1851,13 +1851,13 @@ async fn chat(
     // Synthesize page-level URLs for providers that don't carry one in
     // `source_url`. Claude/ChatGPT use the conversation UUID directly
     // in their public URL scheme — and for those providers
-    // markdown_uuid == conversation_uuid (one rendered file per chat),
+    // document_uuid == conversation_uuid (one document per chat),
     // so we can drop it straight in.
     let source_url = meta
         .source_url
         .or_else(|| match meta.source_label.as_deref() {
-            Some("Claude") => Some(format!("https://claude.ai/chat/{markdown_uuid}")),
-            Some("ChatGPT") => Some(format!("https://chatgpt.com/c/{markdown_uuid}")),
+            Some("Claude") => Some(format!("https://claude.ai/chat/{document_uuid}")),
+            Some("ChatGPT") => Some(format!("https://chatgpt.com/c/{document_uuid}")),
             _ => None,
         });
     let source_ref = meta
@@ -1866,14 +1866,14 @@ async fn chat(
         .map(|id| columns::Sources::read(&s.root).identity(id));
     let outgoing_edges = s
         .repo
-        .outgoing_edges(&markdown_uuid)
+        .outgoing_edges(&document_uuid)
         .await
         .unwrap_or_default();
     // What render could not fully do to this document, for the banner
     // above the body. A read that fails is said, not swallowed: the
     // document still opens, and the banner says the problems could not
     // be read rather than showing none.
-    let (problems, errors) = match s.repo.document_problems(&markdown_uuid).await {
+    let (problems, errors) = match s.repo.document_problems(&document_uuid).await {
         Ok(mut rows) => {
             problems::sort_for_banner(&mut rows);
             // A muted line stays, marked; a store that will not read
@@ -1901,7 +1901,7 @@ async fn chat(
         ),
     };
     Ok(Json(ChatResponse {
-        markdown_uuid,
+        document_uuid,
         name: meta.name,
         account: meta.account,
         project: meta.project,
@@ -1997,7 +1997,7 @@ mod tests {
             .created_at(Some(created_at.to_string()))
             .conversation_uuid(uuid)
             .body("")
-            .markdown_uuid(Some(uuid.to_string()))
+            .document_uuid(Some(uuid.to_string()))
             .item_count(Some(1))
     }
 
@@ -2012,7 +2012,7 @@ mod tests {
             .unwrap_or_else(|| "enterprise".to_string());
         datalib_etl_render::grid_index::RenderedMarkdown {
             text_hash_blake3: None,
-            markdown_uuid: row.uuid.clone(),
+            document_uuid: row.uuid.clone(),
             source_id: source,
             upstream_cursor: None,
             render_unit_key: None,
@@ -2330,7 +2330,7 @@ mod tests {
         );
         for m in [m1, m2, m3] {
             let mut message = document_row(m, "2026-01-01T00:00:00Z", "Message")
-                .markdown_uuid(Some(uuid.to_string()))
+                .document_uuid(Some(uuid.to_string()))
                 .conversation_uuid(uuid)
                 .build()
                 .unwrap();
@@ -2347,7 +2347,7 @@ mod tests {
         index
             .put(&[IndexDoc {
                 source_id: doc.source_id.clone(),
-                markdown_uuid: uuid.into(),
+                document_uuid: uuid.into(),
                 key: datalib_search_index::IndexKey::drawn_now("h"),
                 title: "Engineering".into(),
                 head: None,
@@ -2444,7 +2444,7 @@ mod tests {
                 };
                 IndexDoc {
                     source_id: doc.source_id.clone(),
-                    markdown_uuid: doc.markdown_uuid.clone(),
+                    document_uuid: doc.document_uuid.clone(),
                     key: datalib_search_index::IndexKey::drawn_now("h"),
                     title: title.into(),
                     head: None,
@@ -2548,7 +2548,7 @@ mod tests {
                 "holodeck_logs",
             );
             message.is_document = false;
-            message.markdown_uuid = Some(long.to_string());
+            message.document_uuid = Some(long.to_string());
             message.conversation_uuid = long.to_string();
             chat.rows.push(message);
         }
@@ -2571,7 +2571,7 @@ mod tests {
         let documents: std::collections::HashSet<Option<&str>> = found
             .rows
             .iter()
-            .map(|r| r.markdown_uuid.as_deref())
+            .map(|r| r.document_uuid.as_deref())
             .collect();
         assert!(
             documents.contains(&Some(older)) && documents.contains(&Some(long)),
@@ -3386,7 +3386,7 @@ mod tests {
             q: Some("source:enterprise".to_string()),
         };
         let matched = map::matches_handler(State(s), Query(params)).await.0;
-        assert!(matched.markdown_uuids.is_empty());
+        assert!(matched.document_uuids.is_empty());
         assert_eq!(matched.errors.len(), 1, "{:?}", matched.errors);
     }
 

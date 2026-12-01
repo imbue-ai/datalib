@@ -147,11 +147,11 @@ impl Item {
         }
     }
 
-    /// The item as the render store keeps it, at `seq` of `markdown_uuid`.
-    pub fn row(&self, markdown_uuid: &str, seq: i64, uuid: Option<String>) -> SectionRow {
+    /// The item as the render store keeps it, at `seq` of `document_uuid`.
+    pub fn row(&self, document_uuid: &str, seq: i64, uuid: Option<String>) -> SectionRow {
         let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
         SectionRow {
-            markdown_uuid: markdown_uuid.to_string(),
+            document_uuid: document_uuid.to_string(),
             seq,
             uuid,
             text: self.body.clone(),

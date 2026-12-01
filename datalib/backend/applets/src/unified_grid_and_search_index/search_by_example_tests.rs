@@ -92,7 +92,7 @@ fn chat(
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: uuid.into(),
+            document_uuid: uuid.into(),
             source_ref: None,
             items: vec![item],
             orphan_reactions: Vec::new(),
@@ -755,7 +755,7 @@ async fn a_row_links_to_its_page_at_the_row() {
     let r = search(&s, "with:troi", None, 50, None).await;
     let link_of = |uuid: &str| {
         let row = r.rows.iter().find(|row| row.uuid == uuid).unwrap();
-        (row.markdown_uuid.clone().unwrap(), row.link.clone())
+        (row.document_uuid.clone().unwrap(), row.link.clone())
     };
     let (page, link) = link_of("riker-email");
     assert_eq!(link, Some(format!("datalib:doc/{page}#riker-email")));

@@ -40,7 +40,7 @@ pub const PROFILE: PageProfile = PageProfile {
     render_version: RENDER_VERSION,
 };
 
-/// The page's `markdown_uuid`, keyed by the source id: there is no
+/// The page's `document_uuid`, keyed by the source id: there is no
 /// AirVisual-side object behind it.
 pub fn document_uuid(source_id: &str) -> String {
     PROFILE.document_uuid(source_id)

@@ -21,7 +21,7 @@ pub(crate) const DDL: [&str; 3] = [
     "CREATE TABLE IF NOT EXISTS search_chunked (
         doc_id INTEGER PRIMARY KEY,
         source_id TEXT NOT NULL,
-        markdown_uuid TEXT NOT NULL UNIQUE,
+        document_uuid TEXT NOT NULL UNIQUE,
         text_hash_blake3 TEXT NOT NULL,
         text_version INTEGER NOT NULL
     )",
@@ -43,13 +43,13 @@ const BATCH: usize = 5_000;
 
 pub(crate) const OWED_SQL: Sql = sql!(
     "search_index.chunks.list_unembedded_chunks",
-    "SELECT d.markdown_uuid, d.text_hash_blake3, d.text_version, \
+    "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
         c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
    FROM search_chunks c JOIN search_chunked d ON d.doc_id = c.doc_id \
   WHERE d.source_id = ?1 \
     AND NOT EXISTS (SELECT 1 FROM vectors v INDEXED BY vectors_keys \
                      WHERE v.model = ?2 AND v.hash = c.hash) \
-  ORDER BY d.markdown_uuid, c.seq"
+  ORDER BY d.document_uuid, c.seq"
 );
 
 /// One document's chunks as an `embed` cut them from the rendering and
@@ -57,7 +57,7 @@ pub(crate) const OWED_SQL: Sql = sql!(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkedDoc {
     pub source_id: String,
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub key: IndexKey,
     pub chunks: Vec<FiledChunk>,
 }
@@ -73,7 +73,7 @@ impl ChunkedDoc {
     pub fn from_prompted(doc: &crate::IndexDoc, prompted: &[crate::chunk::Prompted]) -> ChunkedDoc {
         ChunkedDoc {
             source_id: doc.source_id.clone(),
-            markdown_uuid: doc.markdown_uuid.clone(),
+            document_uuid: doc.document_uuid.clone(),
             key: doc.key.clone(),
             chunks: prompted
                 .iter()
@@ -87,12 +87,12 @@ impl ChunkedDoc {
 }
 
 impl InferenceCache {
-    /// `markdown_uuid → key` for every document of `source_id` that has
+    /// `document_uuid → key` for every document of `source_id` that has
     /// been cut.
     pub async fn chunked(&self, source_id: &str) -> Result<BTreeMap<String, IndexKey>> {
         let rows: Vec<(String, String, u32)> = sql!(
             "search_index.chunks.list_cut_documents_of_source",
-            "SELECT markdown_uuid, text_hash_blake3, text_version FROM search_chunked \
+            "SELECT document_uuid, text_hash_blake3, text_version FROM search_chunked \
               WHERE source_id = ?"
         )
         .query_as()
@@ -111,9 +111,9 @@ impl InferenceCache {
             let doc_id: i64 = sql!(
                 "search_index.chunks.upsert_cut_document",
                 "INSERT INTO search_chunked \
-                 (source_id, markdown_uuid, text_hash_blake3, text_version) \
+                 (source_id, document_uuid, text_hash_blake3, text_version) \
                  VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT (markdown_uuid) DO UPDATE \
+                 ON CONFLICT (document_uuid) DO UPDATE \
                    SET source_id = excluded.source_id, \
                        text_hash_blake3 = excluded.text_hash_blake3, \
                        text_version = excluded.text_version \
@@ -121,7 +121,7 @@ impl InferenceCache {
             )
             .query_scalar()
             .bind(&doc.source_id)
-            .bind(&doc.markdown_uuid)
+            .bind(&doc.document_uuid)
             .bind(&doc.key.text_hash_blake3)
             .bind(doc.key.text_version)
             .fetch_one(&mut *tx)
@@ -162,20 +162,20 @@ impl InferenceCache {
 
     /// Deletes the chunks filed for these documents, and their rows in
     /// `search_chunked`.
-    pub async fn delete_chunked(&self, markdown_uuids: &[String]) -> Result<()> {
-        for batch in markdown_uuids.chunks(BATCH) {
+    pub async fn delete_chunked(&self, document_uuids: &[String]) -> Result<()> {
+        for batch in document_uuids.chunks(BATCH) {
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let uuids = serde_json::to_string(batch)?;
             sql!(
                 "search_index.chunks.delete_chunks_of_forgotten",
                 "DELETE FROM search_chunks WHERE doc_id IN (SELECT doc_id FROM search_chunked \
-                  WHERE markdown_uuid IN (SELECT value FROM json_each(?)))"
+                  WHERE document_uuid IN (SELECT value FROM json_each(?)))"
             )
             .query()
             .bind(&uuids)
             .execute(&mut *tx)
             .await?;
-            sql!("search_index.chunks.delete_forgotten_documents", "DELETE FROM search_chunked WHERE markdown_uuid IN (SELECT value FROM json_each(?))").query()
+            sql!("search_index.chunks.delete_forgotten_documents", "DELETE FROM search_chunked WHERE document_uuid IN (SELECT value FROM json_each(?))").query()
             .bind(&uuids)
             .execute(&mut *tx)
             .await?;
@@ -189,7 +189,7 @@ impl InferenceCache {
     pub async fn keep_chunked_sources(&self, sources: &[String]) -> Result<usize> {
         let gone: Vec<String> = sql!(
             "search_index.chunks.list_cut_of_dropped_sources",
-            "SELECT markdown_uuid FROM search_chunked \
+            "SELECT document_uuid FROM search_chunked \
               WHERE source_id NOT IN (SELECT value FROM json_each(?))"
         )
         .query_scalar()
@@ -301,12 +301,12 @@ pub(crate) fn filed(
     })
 }
 
-/// `markdown_uuid → key` of every document cut into chunks: the rendering
+/// `document_uuid → key` of every document cut into chunks: the rendering
 /// and drawing each was cut from.
 pub(crate) async fn read_cut(cache: &SqlitePool) -> Result<HashMap<String, IndexKey>> {
     let rows: Vec<(String, String, u32)> = sql!(
         "search_index.chunks.list_cut_documents",
-        "SELECT markdown_uuid, text_hash_blake3, text_version FROM search_chunked"
+        "SELECT document_uuid, text_hash_blake3, text_version FROM search_chunked"
     )
     .query_as()
     .fetch_all(cache)
@@ -315,7 +315,7 @@ pub(crate) async fn read_cut(cache: &SqlitePool) -> Result<HashMap<String, Index
     Ok(rows.into_iter().map(keyed).collect())
 }
 
-/// A `(markdown_uuid, text_hash_blake3, text_version)` row as the uuid and
+/// A `(document_uuid, text_hash_blake3, text_version)` row as the uuid and
 /// its key.
 fn keyed((uuid, text_hash_blake3, text_version): (String, String, u32)) -> (String, IndexKey) {
     (
@@ -327,7 +327,7 @@ fn keyed((uuid, text_hash_blake3, text_version): (String, String, u32)) -> (Stri
     )
 }
 
-/// What a reader finds filed in the cache: `markdown_uuid → (key, its
+/// What a reader finds filed in the cache: `document_uuid → (key, its
 /// chunks in order)`, of `uuids` (every document when `None`).
 pub(crate) async fn read_filed(
     cache: &SqlitePool,
@@ -346,7 +346,7 @@ pub(crate) async fn read_filed(
     );
     let all = sql!(
         "search_index.chunks.read_all_filed_chunks",
-        "SELECT d.markdown_uuid, d.text_hash_blake3, d.text_version, \
+        "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
                       c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
                  FROM search_chunked d LEFT JOIN search_chunks c ON c.doc_id = d.doc_id \
                 ORDER BY d.doc_id, c.seq"
@@ -355,10 +355,10 @@ pub(crate) async fn read_filed(
     // reads every cut document whatever is asked.
     let asked = sql!(
         "search_index.chunks.read_filed_chunks_of_documents",
-        "SELECT d.markdown_uuid, d.text_hash_blake3, d.text_version, \
+        "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
                       c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
                  FROM json_each(?) j \
-                 JOIN search_chunked d ON d.markdown_uuid = j.value \
+                 JOIN search_chunked d ON d.document_uuid = j.value \
                  LEFT JOIN search_chunks c ON c.doc_id = d.doc_id \
                 ORDER BY d.doc_id, c.seq"
     );
@@ -409,7 +409,7 @@ mod tests {
     fn doc(source: &str, uuid: &str, hash: &str, sections: &[(Option<&str>, &str)]) -> IndexDoc {
         IndexDoc {
             source_id: source.into(),
-            markdown_uuid: uuid.into(),
+            document_uuid: uuid.into(),
             key: IndexKey::drawn_now(hash),
             title: "Planning".into(),
             head: None,

@@ -52,7 +52,7 @@ pub struct SeedCounts {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MapPoint {
-    /// The document's `markdown_uuid`.
+    /// The document's `document_uuid`.
     pub document: String,
     pub x: f32,
     pub y: f32,

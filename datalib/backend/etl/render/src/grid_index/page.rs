@@ -30,10 +30,10 @@ pub(super) async fn apply_page(write_lock: &WriteLock, page: &[RenderedMarkdown]
     let mut run: Vec<&RenderedMarkdown> = Vec::new();
     let mut in_run: HashSet<&str> = HashSet::new();
     for md in cleaned.iter().map(|md| &**md) {
-        if !in_run.insert(md.markdown_uuid.as_str()) {
+        if !in_run.insert(md.document_uuid.as_str()) {
             rows += apply_run(write_lock, &run).await?;
             run.clear();
-            in_run = HashSet::from([md.markdown_uuid.as_str()]);
+            in_run = HashSet::from([md.document_uuid.as_str()]);
         }
         run.push(md);
     }
@@ -123,10 +123,10 @@ fn check<'a>(run: &[&'a RenderedMarkdown]) -> Result<Checked<'a>> {
     let mut holder: HashMap<&str, &str> = HashMap::new();
     for md in run.iter().copied() {
         if md.rows.is_empty() {
-            checked.empty.push(md.markdown_uuid.clone());
+            checked.empty.push(md.document_uuid.clone());
             continue;
         }
-        document_row(&md.rows, &md.markdown_uuid)?;
+        document_row(&md.rows, &md.document_uuid)?;
         if let Some(why) = misfiled(md) {
             bail!("{why}");
         }
@@ -134,34 +134,34 @@ fn check<'a>(run: &[&'a RenderedMarkdown]) -> Result<Checked<'a>> {
         if let Some(twice) = first_repeated(&uuids) {
             bail!(
                 "document {}: two of its rows have the uuid {twice}",
-                md.markdown_uuid
+                md.document_uuid
             );
         }
         for uuid in uuids {
-            if let Some(other) = holder.insert(uuid, &md.markdown_uuid) {
+            if let Some(other) = holder.insert(uuid, &md.document_uuid) {
                 bail!(
                     "documents {other} and {} both hold a row with the uuid {uuid}; \
                      two documents minted one id",
-                    md.markdown_uuid
+                    md.document_uuid
                 );
             }
         }
         if let Some(node) = md
             .data_nodes
             .iter()
-            .find(|n| n.owner_uuid != md.markdown_uuid)
+            .find(|n| n.owner_uuid != md.document_uuid)
         {
             bail!(
                 "document {} carries container {} under document {}",
-                md.markdown_uuid,
+                md.document_uuid,
                 node.uuid,
                 node.owner_uuid
             );
         }
-        if let Some(f) = md.filings.iter().find(|f| f.owner_uuid != md.markdown_uuid) {
+        if let Some(f) = md.filings.iter().find(|f| f.owner_uuid != md.document_uuid) {
             bail!(
                 "document {} carries a filing of {} under document {}",
-                md.markdown_uuid,
+                md.document_uuid,
                 f.node_uuid,
                 f.owner_uuid
             );
@@ -197,7 +197,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedMarkdown]) -> Result<
     let documents = serde_json::to_string(
         &kept
             .iter()
-            .map(|md| md.markdown_uuid.as_str())
+            .map(|md| md.document_uuid.as_str())
             .collect::<Vec<_>>(),
     )?;
 
@@ -209,7 +209,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedMarkdown]) -> Result<
     put_photos(conn, kept, &documents).await?;
     put_documents(conn, write_lock.store(), kept, &documents).await?;
     for md in kept {
-        write_lock.note_written(&md.markdown_uuid);
+        write_lock.note_written(&md.document_uuid);
     }
     Ok(kept.iter().map(|md| md.rows.len()).sum())
 }
@@ -231,14 +231,14 @@ async fn put_grid_rows(
         .flat_map(|md| {
             md.rows
                 .iter()
-                .map(|r| (md.markdown_uuid.as_str(), r.uuid.as_str()))
+                .map(|r| (md.document_uuid.as_str(), r.uuid.as_str()))
         })
         .collect();
     let gone: Vec<String> = sql!(
         "etl.render.grid.delete_rows_documents_dropped",
         "DELETE FROM grid_rows \
-          WHERE markdown_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
-            AND (markdown_uuid, uuid) NOT IN \
+          WHERE document_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
+            AND (document_uuid, uuid) NOT IN \
                 (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
          RETURNING uuid"
     )
@@ -295,7 +295,7 @@ pub(super) async fn write_grid_rows(
     // holds its uuid.
     let owners: HashMap<String, (String, String)> = sql!(
         "etl.render.grid.find_grid_row_owners",
-        "SELECT uuid, provider, IFNULL(markdown_uuid, '') FROM grid_rows \
+        "SELECT uuid, provider, IFNULL(document_uuid, '') FROM grid_rows \
           WHERE uuid IN (SELECT value FROM json_each(?))"
     )
     .query_as::<(String, String, String)>()
@@ -313,7 +313,7 @@ pub(super) async fn write_grid_rows(
     .collect();
     let mut moved: Vec<&GridRow> = Vec::new();
     for row in unwritten {
-        let incoming = row.markdown_uuid.as_deref().unwrap_or("");
+        let incoming = row.document_uuid.as_deref().unwrap_or("");
         let Some((provider, md)) = owners.get(&row.uuid) else {
             bail!("grid_row {} was neither written nor held", row.uuid);
         };
@@ -327,7 +327,7 @@ pub(super) async fn write_grid_rows(
                  from markdown {}",
                 row.uuid,
                 row.provider,
-                row.markdown_uuid.as_deref().unwrap_or("<none>"),
+                row.document_uuid.as_deref().unwrap_or("<none>"),
             );
         }
         tracing::info!(uuid = %row.uuid, from = %md, to = incoming, "grid_row moved to another document");
@@ -385,7 +385,7 @@ static PUT_GRID_ROWS_TAIL: std::sync::LazyLock<String> = std::sync::LazyLock::ne
         .collect();
     format!(
         "ON CONFLICT ({id}) DO UPDATE SET {} \
-         WHERE {table}.markdown_uuid IS excluded.markdown_uuid AND ({}) IS NOT ({}) \
+         WHERE {table}.document_uuid IS excluded.document_uuid AND ({}) IS NOT ({}) \
          RETURNING {id}",
         set.join(", "),
         list(&format!("{}.", GridRow::TABLE)),
@@ -395,7 +395,7 @@ static PUT_GRID_ROWS_TAIL: std::sync::LazyLock<String> = std::sync::LazyLock::ne
     )
 });
 
-/// Each document owns the edges whose `src_markdown_uuid` it is, so a
+/// Each document owns the edges whose `src_document_uuid` it is, so a
 /// re-render replaces its outgoing set. Incoming edges belong to the other
 /// document and stay.
 async fn put_edges(
@@ -405,7 +405,7 @@ async fn put_edges(
 ) -> Result<()> {
     sql!(
         "etl.render.grid.delete_edges_of_page",
-        "DELETE FROM edges WHERE src_markdown_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM edges WHERE src_document_uuid IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(documents)
@@ -416,16 +416,16 @@ async fn put_edges(
     values(
         conn,
         sql_id!("etl.render.grid.insert_edges"),
-        "INSERT INTO edges (edge_uuid, src_markdown_uuid, src_anchor_uuid, dst_markdown_uuid, \
+        "INSERT INTO edges (edge_uuid, src_document_uuid, src_anchor_uuid, dst_document_uuid, \
          dst_anchor_uuid, label, kind)",
         7,
         "",
         &edges,
         |q, e| {
             q.bind(&e.edge_uuid)
-                .bind(&e.src_markdown_uuid)
+                .bind(&e.src_document_uuid)
                 .bind(&e.src_anchor_uuid)
-                .bind(&e.dst_markdown_uuid)
+                .bind(&e.dst_document_uuid)
                 .bind(&e.dst_anchor_uuid)
                 .bind(&e.label)
                 .bind(e.kind)
@@ -581,13 +581,13 @@ async fn put_contacts(
 ) -> Result<()> {
     let carried: Vec<(&str, &datalib_contact_schema::NormalizedContact)> = kept
         .iter()
-        .flat_map(|md| md.contacts.iter().map(|c| (md.markdown_uuid.as_str(), c)))
+        .flat_map(|md| md.contacts.iter().map(|c| (md.document_uuid.as_str(), c)))
         .collect();
     replace_contacts(conn, store, documents, &carried).await
 }
 
 /// The people the documents in the JSON array `documents` carry, replaced
-/// by `carried`, `(markdown_uuid, contact)`.
+/// by `carried`, `(document_uuid, contact)`.
 pub(super) async fn replace_contacts(
     conn: &mut SqliteConnection,
     store: Store,
@@ -625,7 +625,7 @@ async fn put_source_contacts(
         conn,
         sql_id!("etl.render.grid.upsert_source_contacts"),
         "INSERT OR REPLACE INTO source_contacts \
-         (markdown_uuid, contact_key, source_id, name, contact_json)",
+         (document_uuid, contact_key, source_id, name, contact_json)",
         5,
         "",
         &records,
@@ -651,7 +651,7 @@ async fn put_source_contacts(
     values(
         conn,
         sql_id!("etl.render.grid.insert_source_contact_handles"),
-        "INSERT OR IGNORE INTO source_contact_handles (markdown_uuid, contact_key, handle)",
+        "INSERT OR IGNORE INTO source_contact_handles (document_uuid, contact_key, handle)",
         3,
         "",
         &handles,
@@ -669,7 +669,7 @@ async fn put_photos(
 ) -> Result<()> {
     sql!(
         "etl.render.grid.delete_photos_of_page",
-        "DELETE FROM source_photos WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM source_photos WHERE document_uuid IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(documents)
@@ -678,7 +678,7 @@ async fn put_photos(
     .context("delete prior source photos")?;
     let photos = kept
         .iter()
-        .flat_map(|md| md.photos.iter().map(|p| (md.markdown_uuid.as_str(), p)))
+        .flat_map(|md| md.photos.iter().map(|p| (md.document_uuid.as_str(), p)))
         .map(|(md, p)| {
             let json = serde_json::to_string(p).context("serialize a source photo")?;
             Ok((md, p, json))
@@ -687,7 +687,7 @@ async fn put_photos(
     values(
         conn,
         sql_id!("etl.render.grid.upsert_source_photos"),
-        "INSERT OR REPLACE INTO source_photos (markdown_uuid, photo_uuid, source_id, photo_json)",
+        "INSERT OR REPLACE INTO source_photos (document_uuid, photo_uuid, source_id, photo_json)",
         4,
         "",
         &photos,
@@ -708,7 +708,7 @@ async fn put_documents(
 ) -> Result<()> {
     sql!(
         "etl.render.grid.delete_documents_of_page",
-        "DELETE FROM documents WHERE markdown_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM documents WHERE document_uuid IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(documents)
@@ -742,13 +742,13 @@ async fn put_documents(
         conn,
         sql_id!("etl.render.grid.insert_documents_rows"),
         "INSERT INTO documents \
-         (markdown_uuid, source_id, upstream_cursor, renderer_version, render_unit_key, \
+         (document_uuid, source_id, upstream_cursor, renderer_version, render_unit_key, \
           text_hash_blake3, front)",
         7,
         "",
         &rows,
         |q, r| {
-            q.bind(&r.md.markdown_uuid)
+            q.bind(&r.md.document_uuid)
                 .bind(&r.md.source_id)
                 .bind(r.md.upstream_cursor.as_deref())
                 .bind(&r.version)
@@ -848,9 +848,9 @@ mod tests {
         a.contacts = vec![person("riker", "Will Riker")];
         a.edges = vec![EdgeRow {
             edge_uuid: "e-1".into(),
-            src_markdown_uuid: "md-a".into(),
+            src_document_uuid: "md-a".into(),
             src_anchor_uuid: Some("a-1".into()),
-            dst_markdown_uuid: "md-b".into(),
+            dst_document_uuid: "md-b".into(),
             dst_anchor_uuid: None,
             label: Some("replies to".into()),
             kind: 1,
@@ -934,7 +934,7 @@ mod tests {
             .iter()
             .find(|r| r["uuid"] == "moving")
             .unwrap();
-        assert_eq!(moving["markdown_uuid"], "md-c");
+        assert_eq!(moving["document_uuid"], "md-c");
         assert!(paged_changed.contains("a-2") && paged_changed.contains("a-stale"));
         assert!(
             !paged_changed.contains("md-old"),
