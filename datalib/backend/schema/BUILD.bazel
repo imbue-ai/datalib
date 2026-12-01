@@ -13,6 +13,7 @@ rust_library(
         "src/rendered_nodes.rs",
         "src/sections.rs",
         "src/drawings.rs",
+        "src/document_sizes.rs",
         "src/folds.rs",
         "src/search_terms.rs",
         "src/documents.rs",

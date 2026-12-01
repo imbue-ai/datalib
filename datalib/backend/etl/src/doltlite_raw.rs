@@ -887,6 +887,29 @@ pub async fn open_derived_indexed(
     .await
 }
 
+/// [`open_derived_indexed`] for a derived store with a migration ladder:
+/// the rungs above its `schema_version` run first, one commit each, as
+/// [`open_migrating`]'s do. A ladder lets a table filled from what the
+/// store already holds reach a store without rebuilding it.
+pub async fn open_derived_laddered(
+    db_path: &Path,
+    ddl: &[&str],
+    lookup_indexes: &[&str],
+    kind: StoreKind,
+    ladder: &[Migration],
+) -> Result<SqlitePool> {
+    open_inner(
+        db_path,
+        ddl,
+        lookup_indexes,
+        false,
+        kind,
+        OnSchemaBreak::Rebuild,
+        ladder,
+    )
+    .await
+}
+
 /// The shape an owner's open records in `_datalib_meta.schema_hash` for a
 /// store opened with `ddl`: blake3 over `_datalib_meta`'s own DDL, then
 /// `ddl`, in order.
@@ -899,6 +922,19 @@ pub fn recorded_shape<'a>(ddl: impl IntoIterator<Item = &'a str>) -> String {
 /// (`datalib_store_meta::require`).
 pub fn derived_shape(ddl: &[&str], lookup_indexes: &[&str]) -> datalib_store_meta::Shape {
     shape_opened_with(ddl, lookup_indexes, false, &[])
+}
+
+/// [`derived_shape`] for a store at rung `ladder_version` of its ladder,
+/// `ddl` being what it holds there: what [`open_derived_laddered`]
+/// recorded for it, when that was the ladder's top.
+pub fn derived_shape_at(
+    ddl: &[&str],
+    lookup_indexes: &[&str],
+    ladder_version: u32,
+) -> datalib_store_meta::Shape {
+    let mut shape = derived_shape(ddl, lookup_indexes);
+    shape.versions.schema = ladder_version;
+    shape
 }
 
 /// The whole shape [`open_curated`] gives a store opened with `ddl` and

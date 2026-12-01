@@ -66,6 +66,19 @@ pub const DEQUEUED: &str = "dequeued_total";
 /// the queue falls and the ETA has a pace while the process runs.
 pub const READ: &str = "read";
 
+/// Work still ahead of a step's running process, in bytes of document
+/// text: a gauge the step reports itself, beside [`DONE_BYTES`]. A step
+/// that reports it has its Queue and ETA cells drawn from the two while
+/// it runs, in place of every [`QUEUED`] series: a document's size says
+/// how long it takes far better than a count of documents, which can be
+/// one message or a coding session of thousands. The runner keeps none,
+/// since it reads no store.
+pub const QUEUED_BYTES: &str = "queued_bytes";
+
+/// What a running process has taken off its [`QUEUED_BYTES`]: a running
+/// total, which the ETA reads the pace off.
+pub const DONE_BYTES: &str = "done_bytes_total";
+
 /// How many times, in a step's last run, the step's process failed and
 /// the runner started it again because what the step reads moved: a
 /// gauge the runner reports as the step ends, zero included, so the next

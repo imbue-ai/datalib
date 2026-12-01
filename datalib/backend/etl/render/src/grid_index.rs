@@ -1365,7 +1365,7 @@ async fn bump_generation(conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>) ->
 pub async fn seal(write_lock: &WriteLock) -> Result<i64> {
     let mut guard = write_lock.acquire().await?;
     let conn = guard.conn();
-    crate::search_terms::write_rows(conn, &write_lock.take_changed()).await?;
+    crate::search_terms::write_rows(conn, &write_lock.take_changed(), |_, _| {}).await?;
     crate::search_terms::write_people(conn).await?;
     bump_generation(conn).await
 }
@@ -1579,6 +1579,40 @@ pub trait IndexProgress {
     fn search_indexes_built(&self, built: usize, of: usize) {
         self.message(&building_search_indexes(built, of));
     }
+    /// How much of the pass's work is done, in bytes of document text:
+    /// `done` of `total`. A source's bytes count half as its documents
+    /// load and half as their search terms are written.
+    fn bytes(&self, _done: i64, _total: i64) {}
+}
+
+/// One source's share of the pass's bytes: what the sources before it
+/// held, what it holds, and the pass's whole.
+#[derive(Debug, Clone, Copy)]
+struct SourceBudget {
+    before: i64,
+    bytes: i64,
+    total: i64,
+}
+
+impl SourceBudget {
+    /// Says the source is `fraction` of the way through its work.
+    fn report(&self, progress: &impl IndexProgress, fraction: f64) {
+        let done = self.before + (self.bytes as f64 * fraction.clamp(0.0, 1.0)) as i64;
+        progress.bytes(done, self.total);
+    }
+}
+
+/// `n` with its thousands apart, as a person reads a count.
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 pub fn building_search_indexes(built: usize, of: usize) -> String {
@@ -1676,6 +1710,9 @@ pub async fn build_grid_index_for(
     stanzas.dedup();
 
     let mut summary = GridIndexSummary::default();
+    // Every source's changes are read before any is written, so the pass
+    // knows how many bytes of text it has ahead of it.
+    let mut reads: Vec<(String, SourceRead, u64, i64)> = Vec::new();
     for (stanza, rendered_root) in stanzas {
         if stopped_before(stop, &stanza) {
             break;
@@ -1703,76 +1740,104 @@ pub async fn build_grid_index_for(
                 SourceRead::Failed(why)
             }
         };
-        // The load reads the store a page at a time; it is closed once the
-        // source's transaction ends, however it ends.
-        let open = match &read {
-            SourceRead::Read { store, .. } => Some(std::sync::Arc::clone(store)),
-            _ => None,
-        };
-        let applied = if stopped_before(stop, &stanza) {
-            drop(read);
-            Ok(false)
-        } else {
-            let read_ms = millis(reading.elapsed());
-            // The contacts were made new while the grid kept this source:
-            // the load fills them alone before it applies what changed.
-            let contacts_owed = cursors
-                .get(&stanza)
-                .is_some_and(|c| contact_cursors.get(&stanza) != Some(&c.commit));
-            apply_source(
-                &write_lock,
-                &stanza,
-                read,
-                contacts_owed,
-                read_ms,
-                (!building).then_some(held),
-                &now,
-                &progress,
-                stop,
-                &mut summary,
-            )
-            .await
-        };
-        if let Some(store) = open {
-            close_store(store);
-        }
-        // A page the load could not read costs only its own source, as a
-        // read that fails before the load does: its transaction rolled
-        // back, the source keeps its rows and gets the problem.
-        let applied = match applied {
-            Err(e) if e.downcast_ref::<UnreadPage>().is_some() => {
-                let why = format!("{e:#}");
-                tracing::error!(
-                    source = %stanza,
-                    error = %why,
-                    "could not read this render store; indexing the other \
-                     sources and leaving this one as it was"
-                );
+        let (read, bytes) = sized(&stanza, read);
+        reads.push((stanza, read, millis(reading.elapsed()), bytes));
+    }
+    let total: i64 = reads.iter().map(|r| r.3).sum();
+    progress.bytes(0, total);
+    let mut before = 0;
+    let mut reads = reads.into_iter();
+    let written: Result<()> = async {
+        for (stanza, read, read_ms, bytes) in reads.by_ref() {
+            let budget = SourceBudget {
+                before,
+                bytes,
+                total,
+            };
+            before += bytes;
+            // The load reads the store a page at a time; it is closed once
+            // the source's transaction ends, however it ends.
+            let open = match &read {
+                SourceRead::Read { store, .. } => Some(std::sync::Arc::clone(store)),
+                _ => None,
+            };
+            let applied = if stopped_before(stop, &stanza) {
+                drop(read);
+                Ok(false)
+            } else {
+                // The contacts were made new while the grid kept this
+                // source: the load fills them alone before it applies what
+                // changed.
+                let contacts_owed = cursors
+                    .get(&stanza)
+                    .is_some_and(|c| contact_cursors.get(&stanza) != Some(&c.commit));
                 apply_source(
                     &write_lock,
                     &stanza,
-                    SourceRead::Failed(why),
-                    false,
-                    0,
+                    read,
+                    contacts_owed,
+                    read_ms,
                     (!building).then_some(held),
                     &now,
                     &progress,
+                    budget,
                     stop,
                     &mut summary,
                 )
-                .await?
+                .await
+            };
+            if let Some(store) = open {
+                close_store(store);
             }
-            other => other?,
-        };
-        if !applied {
-            tracing::info!(
-                source = %stanza,
-                "asked to stop; this source's changes are rolled back and the \
-                 next pass reads them again"
-            );
-            break;
+            // A page the load could not read costs only its own source, as
+            // a read that fails before the load does: its transaction
+            // rolled back, the source keeps its rows and gets the problem.
+            let applied = match applied {
+                Err(e) if e.downcast_ref::<UnreadPage>().is_some() => {
+                    let why = format!("{e:#}");
+                    tracing::error!(
+                        source = %stanza,
+                        error = %why,
+                        "could not read this render store; indexing the other \
+                         sources and leaving this one as it was"
+                    );
+                    apply_source(
+                        &write_lock,
+                        &stanza,
+                        SourceRead::Failed(why),
+                        false,
+                        0,
+                        (!building).then_some(held),
+                        &now,
+                        &progress,
+                        budget,
+                        stop,
+                        &mut summary,
+                    )
+                    .await?
+                }
+                other => other?,
+            };
+            if !applied {
+                tracing::info!(
+                    source = %stanza,
+                    "asked to stop; this source's changes are rolled back and the \
+                     next pass reads them again"
+                );
+                break;
+            }
+            budget.report(&progress, 1.0);
+        }
+        Ok(())
+    }
+    .await;
+    // What a stop or a failure left unwritten was read: let its stores go.
+    for (_, read, _, _) in reads {
+        if let SourceRead::Read { store, .. } = read {
+            close_store(store);
         }
     }
+    written?;
     if !stop.requested() {
         let named: HashSet<&str> = sources.iter().map(String::as_str).collect();
         let mut unnamed: Vec<&str> = indexed
@@ -1848,7 +1913,7 @@ async fn retire_source(
         if remade {
             create_search_indexes(conn, progress).await?;
         }
-        crate::search_terms::write_rows(conn, &write_lock.take_changed()).await?;
+        crate::search_terms::write_rows(conn, &write_lock.take_changed(), |_, _| {}).await?;
         clear_source_problems(conn, source).await?;
         sql!(
             "etl.render.grid.delete_cursor_of_retired_source",
@@ -2011,6 +2076,31 @@ fn read_source(
     }
 }
 
+/// `read` with the bytes of text it has to load. A store whose sizes
+/// cannot be read is a read that failed, as one whose documents cannot be.
+fn sized(stanza: &str, read: SourceRead) -> (SourceRead, i64) {
+    let bytes = match &read {
+        SourceRead::Read {
+            store,
+            to_read,
+            whole,
+            ..
+        } => store.text_bytes((!*whole).then_some(to_read.as_slice())),
+        _ => return (read, 0),
+    };
+    match bytes {
+        Ok(bytes) => (read, bytes),
+        Err(e) => {
+            if let SourceRead::Read { store, .. } = read {
+                close_store(store);
+            }
+            let why = format!("read the sizes of {stanza}'s documents: {e:#}");
+            tracing::error!(source = %stanza, error = %why, "could not read this render store");
+            (SourceRead::Failed(why), 0)
+        }
+    }
+}
+
 fn close_store(store: std::sync::Arc<crate::indexed_markdown::IndexedMarkdownStore>) {
     match std::sync::Arc::into_inner(store) {
         Some(store) => store.close(),
@@ -2138,6 +2228,7 @@ async fn apply_source(
     held: Option<usize>,
     now: &datalib_time::StoredStamp,
     progress: &impl IndexProgress,
+    budget: SourceBudget,
     stop: &StopFlag,
     summary: &mut GridIndexSummary,
 ) -> Result<bool> {
@@ -2209,6 +2300,7 @@ async fn apply_source(
             &to_read,
             probe.as_ref(),
             progress,
+            budget,
             stop,
         )
         .await?;
@@ -2249,8 +2341,17 @@ async fn apply_source(
                 "remade the search indexes"
             );
         }
+        let terms_written = |rows: usize, of: usize| {
+            progress.message(&format!(
+                "{stanza}: writing search terms, {} of {} rows",
+                grouped(rows),
+                grouped(of)
+            ));
+            budget.report(progress, 0.5 + 0.5 * rows as f64 / of as f64);
+        };
         summary.terms_written +=
-            crate::search_terms::write_rows(conn, &write_lock.take_changed()).await?;
+            crate::search_terms::write_rows(conn, &write_lock.take_changed(), terms_written)
+                .await?;
         took.terms_ms = laps.lap();
         let problems_moved = clear_source_problems(conn, stanza)
             .await
@@ -2515,6 +2616,7 @@ async fn load_source(
     to_read: &[String],
     probe: Option<&RemakeProbe>,
     progress: &impl IndexProgress,
+    budget: SourceBudget,
     stop: &StopFlag,
 ) -> Result<Option<Loaded>> {
     let pin = store.pin().expect("a reader is pinned at open").clone();
@@ -2563,6 +2665,7 @@ async fn load_source(
         applied += page.len();
         progress.message(&format!("{stanza}: loaded {applied}/{}", to_read.len()));
         progress.loaded(stanza, applied);
+        budget.report(progress, 0.5 * applied as f64 / to_read.len() as f64);
         if stop.requested() {
             return Ok(None);
         }
@@ -2613,6 +2716,57 @@ async fn load_markdown_uuids_by_source(
 pub struct Cursor {
     pub commit: String,
     pub tree: Option<String>,
+}
+
+/// The sources whose render store, at the commit the index read, records a
+/// shape this build does not read: the document viewer reads each
+/// document at that commit, so the index has to read the store again
+/// before anyone opens one. A store whose shape moved in place (its
+/// ladder) changes no document, so that pass costs a diff.
+pub async fn sources_read_in_another_shape(
+    db_path: &Path,
+    out_dir: &Path,
+    sources: &[String],
+) -> Result<Vec<String>> {
+    let Some(pool) = open_for_reading(db_path).await? else {
+        return Ok(Vec::new());
+    };
+    let cursors = load_source_cursors(&pool).await;
+    pool.close().await;
+    let cursors = cursors?;
+    let read: Vec<(String, PathBuf, String)> = sources
+        .iter()
+        .filter_map(|source| {
+            let cursor = cursors.get(source)?;
+            let rendered = out_dir
+                .join(source)
+                .join(datalib_etl::layout::RENDER_MARKDOWN_DIR);
+            Some((source.clone(), rendered, cursor.commit.clone()))
+        })
+        .collect();
+    tokio::task::spawn_blocking(move || {
+        read.into_iter()
+            .filter(|(_, rendered, commit)| {
+                let opened = crate::indexed_markdown::IndexedMarkdownStore::open_for_reading(
+                    rendered,
+                    Some(commit),
+                );
+                match opened {
+                    Ok(Some(store)) => {
+                        store.close();
+                        false
+                    }
+                    Err(e) => datalib_store_meta::other_shape(&e).is_some(),
+                    // No commit, or one a fold dropped, which the pass
+                    // finds again by its tree.
+                    Ok(None) => false,
+                }
+            })
+            .map(|(source, _, _)| source)
+            .collect()
+    })
+    .await
+    .context("check the commits the index read")
 }
 
 pub async fn load_source_cursors(pool: &SqlitePool) -> Result<HashMap<String, Cursor>> {
@@ -4384,6 +4538,77 @@ mod source_cursor_tests {
                 ("big".to_string(), LOAD_PAGE),
                 ("big".to_string(), LOAD_PAGE + 1)
             ]
+        );
+    }
+
+    /// The index's ETA counted documents, and read its largest first: a
+    /// pass of 14 minutes said 1.9 hours. The pass sums its sources' bytes
+    /// before it writes any, says them done as each source loads and writes
+    /// its terms, never going back, and ends with every one done; and the
+    /// terms, which took as long as the load, say how far they have got.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_pass_counts_its_work_in_bytes_and_says_how_its_terms_go() {
+        type Said<'a> = (
+            &'a std::sync::Mutex<Vec<(i64, i64)>>,
+            &'a std::sync::Mutex<Vec<String>>,
+        );
+        struct Heard<'a>(Said<'a>);
+        impl IndexProgress for Heard<'_> {
+            fn message(&self, msg: &str) {
+                self.0 .1.lock().unwrap().push(msg.to_string());
+            }
+            fn bytes(&self, done: i64, total: i64) {
+                self.0 .0.lock().unwrap().push((done, total));
+            }
+        }
+        let td = tempdir().unwrap();
+        let root = td.path();
+        let pool = index_pool(root).await;
+        for (source, size) in [("a", 100), ("b", 300)] {
+            let docs: Vec<_> = (0..3)
+                .map(|i| RenderedMarkdown {
+                    sections: vec![crate::section::Section::unkeyed("x".repeat(size))],
+                    ..doc(source, &format!("{source}-{i}"), "body")
+                })
+                .collect();
+            render(root, source, &docs);
+        }
+        let held = |source: &str| {
+            let store = IndexedMarkdownStore::open_for_reading(&rendered_root(root, source), None)
+                .unwrap()
+                .unwrap();
+            let bytes = store.text_bytes(None).unwrap();
+            store.close();
+            bytes
+        };
+        let total = held("a") + held("b");
+        assert!(total >= 3 * 400, "{total}");
+
+        let (bytes, said) = (std::sync::Mutex::default(), std::sync::Mutex::default());
+        build_grid_index_for(
+            &pool,
+            root,
+            &["a".to_string(), "b".to_string()],
+            Heard((&bytes, &said)),
+            None,
+            &StopFlag::new(),
+        )
+        .await
+        .unwrap();
+        let bytes: Vec<(i64, i64)> = bytes.into_inner().unwrap();
+        assert!(bytes.iter().all(|&(_, of)| of == total), "{bytes:?}");
+        assert_eq!(bytes.first(), Some(&(0, total)));
+        assert_eq!(bytes.last(), Some(&(total, total)));
+        assert!(bytes.windows(2).all(|w| w[0].0 <= w[1].0), "{bytes:?}");
+        assert!(
+            bytes.iter().any(|&(done, _)| 0 < done && done < held("a")),
+            "a's own load and terms move it: {bytes:?}"
+        );
+        let said = said.into_inner().unwrap();
+        assert!(
+            said.iter()
+                .any(|m| m == "b: writing search terms, 3 of 3 rows"),
+            "{said:?}"
         );
     }
 

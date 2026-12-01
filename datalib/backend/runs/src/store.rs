@@ -887,18 +887,20 @@ async fn read_snapshot(pool: &SqlitePool, run_id: Option<&str>) -> Result<Snapsh
     let queue_history = sql!("runs.latest_progress_samples", "SELECT step, name, labels, ts_utc, tz_offset, value FROM ( \
            SELECT *, ROW_NUMBER() OVER (PARTITION BY step, name, labels ORDER BY ts_utc DESC) AS rn \
            FROM metric_samples INDEXED BY metric_samples_by_name \
-           WHERE run_id = ?1 AND name IN (?3, ?4, ?5) AND ts_utc <= ?2) \
+           WHERE run_id = ?1 AND name IN (?3, ?4, ?5, ?6, ?7) AND ts_utc <= ?2) \
          WHERE rn = 1 \
          UNION ALL \
          SELECT step, name, labels, ts_utc, tz_offset, value \
            FROM metric_samples INDEXED BY metric_samples_by_name \
-           WHERE run_id = ?1 AND name IN (?3, ?4, ?5) AND ts_utc > ?2 \
+           WHERE run_id = ?1 AND name IN (?3, ?4, ?5, ?6, ?7) AND ts_utc > ?2 \
          ORDER BY step, name, labels, ts_utc").query()
     .bind(&run_id)
     .bind(&queue_cutoff)
     .bind(datalib_metrics::QUEUED)
     .bind(datalib_metrics::DONE)
     .bind(datalib_metrics::DEQUEUED)
+    .bind(datalib_metrics::QUEUED_BYTES)
+    .bind(datalib_metrics::DONE_BYTES)
     .fetch_all(pool)
     .await?
     .iter()
