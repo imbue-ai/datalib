@@ -35,7 +35,7 @@ use datalib_etl_agent_sessions_render::{
     TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
-use crate::ids;
+use datalib_etl_codex::ids;
 use datalib_sql::sql;
 
 /// v3: the account's own messages are "Me", as every chat source writes

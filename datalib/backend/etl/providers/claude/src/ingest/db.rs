@@ -247,7 +247,13 @@ impl RawDb {
             updated_at: c.updated_at.clone(),
         };
         bulk_upsert_entity_in_tx(tx, &[row]).await?;
-        list_remote_media::<ClaudeRemoteMediaRow>(tx, &c.uuid, &[&c.payload]).await?;
+        datalib_etl::remote_media::list_json::<ClaudeRemoteMediaRow>(
+            tx,
+            &c.uuid,
+            &[&c.payload],
+            true,
+        )
+        .await?;
         list_attachments_in_tx(tx, &c.uuid, &c.files).await
     }
 
@@ -258,20 +264,7 @@ impl RawDb {
         tx: &mut Transaction<'_, Sqlite>,
         uuid: &str,
     ) -> Result<()> {
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            ATTACHMENTS,
-            "conversation_uuid",
-            &[uuid.to_string()],
-        )
-        .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            REMOTE_MEDIA,
-            "conversation_uuid",
-            &[uuid.to_string()],
-        )
-        .await?;
+        delete_edges_of(tx, &[uuid.to_string()]).await?;
         sql!(
             "claude.delete_conversation",
             "DELETE FROM conversations WHERE id = ?"
@@ -473,20 +466,7 @@ impl RawDb {
         let unlisted =
             datalib_etl::prune::follow_deletions_in_tx(&mut tx, when, "conversations", scope, keep)
                 .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            &mut tx,
-            ATTACHMENTS,
-            "conversation_uuid",
-            &unlisted.deleted,
-        )
-        .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            &mut tx,
-            REMOTE_MEDIA,
-            "conversation_uuid",
-            &unlisted.deleted,
-        )
-        .await?;
+        delete_edges_of(&mut tx, &unlisted.deleted).await?;
         tx.commit().await.context("commit prune tx")?;
         Ok(unlisted)
     }
@@ -576,7 +556,8 @@ impl RawDb {
             .iter()
             .map(|e| e.id_and_payload.payload.as_str())
             .collect();
-        list_remote_media::<ClaudeRemoteMediaRow>(tx, &s.id, &payloads).await?;
+        datalib_etl::remote_media::list_json::<ClaudeRemoteMediaRow>(tx, &s.id, &payloads, true)
+            .await?;
         list_attachments_in_tx(tx, &s.id, &super::cowork::files_of(&s.events)).await
     }
 
@@ -607,20 +588,7 @@ impl RawDb {
     ) -> Result<()> {
         datalib_etl::prune::delete_owned_in_tx(tx, COWORK_EVENTS, "session_id", &[id.to_string()])
             .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            ATTACHMENTS,
-            "conversation_uuid",
-            &[id.to_string()],
-        )
-        .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            REMOTE_MEDIA,
-            "conversation_uuid",
-            &[id.to_string()],
-        )
-        .await?;
+        delete_edges_of(tx, &[id.to_string()]).await?;
         sql!(
             "claude.delete_cowork_session",
             "DELETE FROM cowork_sessions WHERE id = ?"
@@ -668,20 +636,7 @@ impl RawDb {
             &unlisted.deleted,
         )
         .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            &mut tx,
-            ATTACHMENTS,
-            "conversation_uuid",
-            &unlisted.deleted,
-        )
-        .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            &mut tx,
-            REMOTE_MEDIA,
-            "conversation_uuid",
-            &unlisted.deleted,
-        )
-        .await?;
+        delete_edges_of(&mut tx, &unlisted.deleted).await?;
         tx.commit().await.context("commit cowork prune tx")?;
         let collection = format!("claude org {org_uuid} cowork sessions");
         datalib_etl::prune::record(&collection, held as usize, unlisted.deleted.len());
@@ -978,24 +933,15 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
     })
 }
 
-/// Lists what `payloads`, the records `owner` was stored as, load from
-/// other hosts: everything it loads, so an image it no longer names goes.
-pub(super) async fn list_remote_media<E: datalib_etl::blob_cas::CasEdgeRow>(
+/// Deletes the attachment and remote-media edges of `owners`, which go.
+pub(super) async fn delete_edges_of(
     tx: &mut Transaction<'_, Sqlite>,
-    owner: &str,
-    payloads: &[&str],
+    owners: &[String],
 ) -> Result<()> {
-    let mut urls: Vec<String> = Vec::new();
-    for payload in payloads {
-        let record: Value = serde_json::from_str(payload)
-            .with_context(|| format!("a record of {owner} is not JSON"))?;
-        for url in datalib_etl::remote_media::urls_in_json(&record) {
-            if !urls.contains(&url) {
-                urls.push(url);
-            }
-        }
+    for table in [ATTACHMENTS, REMOTE_MEDIA] {
+        datalib_etl::prune::delete_owned_in_tx(tx, table, "conversation_uuid", owners).await?;
     }
-    datalib_etl::remote_media::list::<E>(tx, owner, &urls, true).await
+    Ok(())
 }
 
 #[cfg(test)]

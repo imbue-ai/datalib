@@ -45,6 +45,29 @@ pub struct Options<'a> {
     pub sealer: Option<&'a Sealer>,
 }
 
+impl<'a> Options<'a> {
+    /// What a download step's run holds: its source, the allow rows it
+    /// read, its stop flag. No size limit but the fetch's own.
+    pub fn of_run(
+        pool: &'a SqlitePool,
+        cas: &'a BlobCas,
+        ctx: &RunCtx<'a>,
+        allows: &'a [RemoteMediaAllowRow],
+        sealer: Option<&'a Sealer>,
+    ) -> Self {
+        Self {
+            pool,
+            cas,
+            source_id: ctx.name,
+            allows,
+            blob_size_limit_bytes: None,
+            policy: RemotePolicy::current(),
+            control: ctx.control,
+            sealer,
+        }
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Summary {
     /// Media a person let load that the store did not hold.
@@ -118,31 +141,6 @@ pub async fn fetch_allowed<E: CasEdgeRow>(
     s.fetched = drained.got;
     s.failed = drained.failed;
     Ok(s)
-}
-
-/// [`fetch_allowed`] as a download step runs it, from what its run holds:
-/// the source, the allow rows, the stop flag.
-pub async fn fetch_in_run<E: CasEdgeRow>(
-    pool: &SqlitePool,
-    cas: &BlobCas,
-    ctx: &RunCtx<'_>,
-    sealer: Option<&Sealer>,
-    document_of: impl Fn(&str) -> Option<String>,
-) -> Result<Summary> {
-    fetch_allowed::<E>(
-        Options {
-            pool,
-            cas,
-            source_id: ctx.name,
-            allows: &ctx.allows(),
-            blob_size_limit_bytes: None,
-            policy: RemotePolicy::current(),
-            control: ctx.control,
-            sealer,
-        },
-        document_of,
-    )
-    .await
 }
 
 /// `edge id → URL` of each listed reference the store does not hold that

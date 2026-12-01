@@ -23,12 +23,12 @@ use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_code_block}
 use datalib_etl_render::sources::{sources_list, Source};
 use datalib_handle::Handle;
 
-use super::ids;
 use super::parse::{
     shred, OAAttachmentRef, OAContentPartRow, OAMessageRow, ParsedChatGPTApi, ShreddedConversation,
     ATTACHMENTS_PROJECTION_SQL,
 };
 use datalib_etl_chat_common::kinds as chat_kinds;
+use datalib_etl_chatgpt::ids;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Problem, Reason};

@@ -33,7 +33,7 @@ use datalib_etl_agent_sessions_render::{
     TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
-use crate::ids;
+use datalib_etl_claude_code::ids;
 use datalib_sql::{sql, Sql};
 
 /// v2: every id carries its row's `created_at` in its leading bits

@@ -135,11 +135,8 @@ impl DataProcessor for ClaudeIngest {
                 s.forbidden_retry_attempts,
                 s.forbidden_retry_recoveries,
             );
-            let media = datalib_etl_web::remote_media::fetch_in_run::<ingest::schema_raw::ClaudeRemoteMediaRow>(
-                db.pool(),
-                db.cas(),
-                ctx,
-                Some(&sealer),
+            let media = datalib_etl_web::remote_media::fetch_allowed::<ingest::schema_raw::ClaudeRemoteMediaRow>(
+                datalib_etl_web::remote_media::Options::of_run(db.pool(), db.cas(), ctx, &ctx.allows(), Some(&sealer)),
                 |id| Some(crate::ids::conversation(ctx.name, id).uuid),
             )
             .await?;
@@ -190,11 +187,18 @@ impl DataProcessor for ClaudeExportIngest {
                 s.pruned,
                 s.kept_deleted_upstream,
             );
-            let media = datalib_etl_web::remote_media::fetch_in_run::<
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
                 ingest::schema_raw::ClaudeRemoteMediaRow,
-            >(db.pool(), db.cas(), ctx, None, |id| {
-                Some(crate::ids::conversation(ctx.name, id).uuid)
-            })
+            >(
+                datalib_etl_web::remote_media::Options::of_run(
+                    db.pool(),
+                    db.cas(),
+                    ctx,
+                    &ctx.allows(),
+                    None,
+                ),
+                |id| Some(crate::ids::conversation(ctx.name, id).uuid),
+            )
             .await?;
             Ok(format!("{line} {}", media.line()))
         })

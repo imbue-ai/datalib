@@ -57,8 +57,12 @@ impl Context<'_> {
             Some(row) => {
                 let href = match row.kind {
                     Some(TreeKind::Page) => {
-                        let uuid =
-                            super::ids::page(self.stanza, &id, row.created_time.as_deref()).uuid;
+                        let uuid = datalib_etl_notion::ingest::ids::page(
+                            self.stanza,
+                            &id,
+                            row.created_time.as_deref(),
+                        )
+                        .uuid;
                         datalib_uri::Name::doc(&uuid, None).write()
                     }
                     _ => url.to_string(),
@@ -758,8 +762,12 @@ mod tests {
             md.contains("<a href=\"mailto:riker@example.com\">Hail</a>"),
             "{md}"
         );
-        let handbook =
-            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
         assert!(
             md.contains(&format!(
                 "<a href=\"datalib:doc/{handbook}\">Bridge Operations Handbook</a>"
@@ -809,8 +817,12 @@ mod tests {
              see <link-preview url=\"https://app.notion.com/p/1a2b3c4d000040008000000000001701#b1\" \
              source=\"https://github.test/enterprise/pull/1?a=1&amp;b=2\" />",
         );
-        let handbook =
-            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
         assert!(
             md.contains("[William T. Riker](mailto:riker@enterprise.test"),
             "a person is a chip: {md}"
@@ -934,8 +946,12 @@ mod tests {
              <unknown url=\"https://app.notion.com/p/x#y\" alt=\"button\"/>\n\
              <table_of_contents color=\"gray\"/>",
         );
-        let handbook =
-            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
         assert_eq!(
             md,
             format!(

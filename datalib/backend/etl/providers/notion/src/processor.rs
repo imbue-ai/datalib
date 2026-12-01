@@ -80,13 +80,23 @@ impl DataProcessor for NotionIngest {
                 ..ingest::FetchOptions::new(db.clone())
             })
             .await?;
-            let media = ingest::remote_media::fetch(
-                &db,
-                ctx.name,
-                &ctx.allows(),
-                datalib_remote_fetch::RemotePolicy::current(),
-                ctx.control,
-                Some(&sealer),
+            let allows = ctx.allows();
+            let documents = if allows.is_empty() {
+                Default::default()
+            } else {
+                db.remote_media_documents(ctx.name).await?
+            };
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
+                ingest::schema_raw::NotionRemoteMediaRow,
+            >(
+                datalib_etl_web::remote_media::Options::of_run(
+                    db.pool(),
+                    db.cas(),
+                    ctx,
+                    &allows,
+                    Some(&sealer),
+                ),
+                |page_id: &str| documents.get(page_id).cloned(),
             )
             .await?;
             Ok(format!(

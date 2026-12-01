@@ -590,19 +590,19 @@ async fn scan_diff(
         .iter()
         .map(|c| {
             (
-                super::ids::conversation(source_id, &c.id).uuid,
+                datalib_etl_claude::ids::conversation(source_id, &c.id).uuid,
                 c.id.as_str(),
             )
         })
         .chain(cowork.iter().map(|s| {
             (
-                super::ids::conversation(source_id, &s.id).uuid,
+                datalib_etl_claude::ids::conversation(source_id, &s.id).uuid,
                 s.id.as_str(),
             )
         }))
         .chain(projects.iter().map(|p| {
             (
-                super::ids::project(source_id, &p.project_uuid).uuid,
+                datalib_etl_claude::ids::project(source_id, &p.project_uuid).uuid,
                 p.project_uuid.as_str(),
             )
         }))

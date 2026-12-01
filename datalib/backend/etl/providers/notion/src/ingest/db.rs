@@ -849,6 +849,28 @@ impl RawDb {
         Ok(())
     }
 
+    /// `page id → its document` of each page with media the store does not
+    /// hold.
+    pub async fn remote_media_documents(&self, source_id: &str) -> Result<HashMap<String, String>> {
+        let rows: Vec<(String, Option<String>)> = sql!(
+            "notion.remote_media.list_unheld_pages",
+            "SELECT DISTINCT t.id, t.created_time
+               FROM notion_remote_media r JOIN tree t ON t.id = r.page_id
+              WHERE r.blake3 IS NULL"
+        )
+        .query_as()
+        .fetch_all(self.pool())
+        .await
+        .context("list the pages of the remote media not held")?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, created)| {
+                let uuid = super::ids::page(source_id, &id, created.as_deref()).uuid;
+                (id, uuid)
+            })
+            .collect())
+    }
+
     /// An edge's bytes landed in the CAS under `blake3`.
     pub async fn store_blob(
         &self,

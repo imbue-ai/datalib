@@ -128,11 +128,18 @@ impl DataProcessor for ChatgptIngest {
                 s.blobs_from_export,
                 s.requests,
             );
-            let media = datalib_etl_web::remote_media::fetch_in_run::<
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
                 ingest::schema_raw::ChatgptRemoteMediaRow,
-            >(db.pool(), db.cas(), ctx, Some(&sealer), |id| {
-                Some(crate::ids::conversation(ctx.name, id).uuid)
-            })
+            >(
+                datalib_etl_web::remote_media::Options::of_run(
+                    db.pool(),
+                    db.cas(),
+                    ctx,
+                    &ctx.allows(),
+                    Some(&sealer),
+                ),
+                |id| Some(crate::ids::conversation(ctx.name, id).uuid),
+            )
             .await?;
             Ok(format!("{line} {}", media.line()))
         })
@@ -193,11 +200,18 @@ impl DataProcessor for ChatgptExportIngest {
                 s.skipped_blobs,
                 s.not_in_export,
             );
-            let media = datalib_etl_web::remote_media::fetch_in_run::<
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
                 ingest::schema_raw::ChatgptRemoteMediaRow,
-            >(db.pool(), db.cas(), ctx, None, |id| {
-                Some(crate::ids::conversation(ctx.name, id).uuid)
-            })
+            >(
+                datalib_etl_web::remote_media::Options::of_run(
+                    db.pool(),
+                    db.cas(),
+                    ctx,
+                    &ctx.allows(),
+                    None,
+                ),
+                |id| Some(crate::ids::conversation(ctx.name, id).uuid),
+            )
             .await?;
             Ok(format!("{line} {}", media.line()))
         })

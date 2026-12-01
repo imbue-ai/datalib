@@ -57,11 +57,18 @@ impl DataProcessor for CodexIngest {
                 control: ctx.control.clone(),
             })
             .await?;
-            let media = datalib_etl_web::remote_media::fetch_in_run::<
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
                 datalib_etl_agent_sessions::RecordRemoteMediaRow,
-            >(db.pool(), db.cas(), ctx, None, |tid| {
-                Some(crate::ids::thread(ctx.name, tid).uuid)
-            })
+            >(
+                datalib_etl_web::remote_media::Options::of_run(
+                    db.pool(),
+                    db.cas(),
+                    ctx,
+                    &ctx.allows(),
+                    None,
+                ),
+                |tid| Some(crate::ids::thread(ctx.name, tid).uuid),
+            )
             .await?;
             Ok(format!("{} {}", s.line(), media.line()))
         })

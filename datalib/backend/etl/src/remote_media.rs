@@ -151,11 +151,14 @@ pub fn rewrite(kind: Text, text: &str, address: impl Fn(&str) -> Option<String>)
     out
 }
 
-/// What any string in `value` loads, each read as markdown: everything a
-/// render can show of a record made of its strings, and perhaps more.
-pub fn urls_in_json(value: &serde_json::Value) -> Vec<String> {
+/// What any string in `records` loads, each read as markdown, each URL
+/// once: everything a render can show of records made of their strings,
+/// and perhaps more.
+pub fn urls_in_json<'a>(records: impl IntoIterator<Item = &'a serde_json::Value>) -> Vec<String> {
     let mut out = Vec::new();
-    push_json(value, &mut out);
+    for record in records {
+        push_json(record, &mut out);
+    }
     out
 }
 
@@ -210,6 +213,23 @@ pub async fn list<E: CasEdgeRow>(
     Ok(())
 }
 
+/// [`list`] for an owner stored as JSON records, from every string in
+/// them.
+pub async fn list_json<E: CasEdgeRow>(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    records: &[&str],
+    whole: bool,
+) -> Result<()> {
+    let mut urls = Vec::new();
+    for record in records {
+        let record: serde_json::Value = serde_json::from_str(record)
+            .with_context(|| format!("a record of {owner} is not JSON"))?;
+        push_json(&record, &mut urls);
+    }
+    list::<E>(tx, owner, &urls, whole).await
+}
+
 /// For the rung that adds `E` to a store already holding records: makes
 /// its tables, then lists what each record `records` selects loads. The
 /// statement answers `(owner, payload)`, the payload as JSON text.
@@ -227,12 +247,7 @@ pub async fn add_and_list_stored<E: CasEdgeRow>(
             let Some(payload) = payload else { continue };
             let record: serde_json::Value = serde_json::from_str(&payload)
                 .with_context(|| format!("a record of {owner} is not JSON"))?;
-            let urls = by_owner.entry(owner).or_default();
-            for url in urls_in_json(&record) {
-                if !urls.contains(&url) {
-                    urls.push(url);
-                }
-            }
+            push_json(&record, by_owner.entry(owner).or_default());
         }
     }
     let mut tx = sqlx::Connection::begin(&mut *conn).await?;
@@ -347,7 +362,7 @@ mod tests {
             "again": ["![a](https://cdn.example/a.png)", 3, null],
         });
         assert_eq!(
-            urls_in_json(&record),
+            urls_in_json([&record]),
             ["https://cdn.example/a.png", "https://cdn.example/b.png"]
         );
     }

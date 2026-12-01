@@ -60,11 +60,18 @@ impl DataProcessor for ClaudeCodeIngest {
                 control: ctx.control.clone(),
             })
             .await?;
-            let media = datalib_etl_web::remote_media::fetch_in_run::<
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
                 datalib_etl_agent_sessions::RecordRemoteMediaRow,
-            >(db.pool(), db.cas(), ctx, None, |tid| {
-                Some(crate::ids::transcript_document(ctx.name, tid))
-            })
+            >(
+                datalib_etl_web::remote_media::Options::of_run(
+                    db.pool(),
+                    db.cas(),
+                    ctx,
+                    &ctx.allows(),
+                    None,
+                ),
+                |tid| Some(crate::ids::transcript_document(ctx.name, tid)),
+            )
             .await?;
             Ok(format!("{} {}", s.line(), media.line()))
         })

@@ -136,13 +136,18 @@ fn breadcrumb(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>, stanza:
             break;
         };
         if let Some(title) = tree::shown_title(row) {
-            let page = || super::ids::page(stanza, &id, row.created_time.as_deref()).uuid;
+            let page = || {
+                datalib_etl_notion::ingest::ids::page(stanza, &id, row.created_time.as_deref()).uuid
+            };
             let href = match row.kind {
                 Some(TreeKind::Page) => Some(datalib_uri::Name::doc(&page(), None).write()),
                 Some(TreeKind::UnmirroredPage) => Some(datalib_uri::Name::node(&page()).write()),
-                Some(TreeKind::Database) => {
-                    Some(datalib_uri::Name::node(&super::ids::database(stanza, &id).uuid).write())
-                }
+                Some(TreeKind::Database) => Some(
+                    datalib_uri::Name::node(
+                        &datalib_etl_notion::ingest::ids::database(stanza, &id).uuid,
+                    )
+                    .write(),
+                ),
                 Some(TreeKind::Block) | None => None,
             };
             let name = escape_name_inline(title);
@@ -329,7 +334,7 @@ fn thread_sections(
     }
     let mut sections = vec![Section::unkeyed(std::mem::take(&mut out))];
     for c in members {
-        let uuid = super::ids::comment(
+        let uuid = datalib_etl_notion::ingest::ids::comment(
             stanza,
             c.get("id").and_then(|v| v.as_str()).unwrap_or(""),
             c.get("created_time").and_then(|v| v.as_str()),
@@ -686,8 +691,8 @@ mod tests {
         .collect();
         let inputs = datalib_etl_render::inputs::Inputs::default();
         let line = breadcrumb("row", inputs.lookup("tree", &tree), "notion");
-        let bridge = super::super::ids::page("notion", "bridge", None).uuid;
-        let db = super::super::ids::database("notion", "db").uuid;
+        let bridge = datalib_etl_notion::ingest::ids::page("notion", "bridge", None).uuid;
+        let db = datalib_etl_notion::ingest::ids::database("notion", "db").uuid;
         assert_eq!(
             line,
             format!(
@@ -725,7 +730,7 @@ mod tests {
         .map(|(id, row)| (id.to_string(), row))
         .collect();
         let inputs = datalib_etl_render::inputs::Inputs::default();
-        let wiki = super::super::ids::page("notion", "wiki", None).uuid;
+        let wiki = datalib_etl_notion::ingest::ids::page("notion", "wiki", None).uuid;
         assert_eq!(
             breadcrumb("debrief", inputs.lookup("tree", &tree), "notion"),
             format!("[Wiki](datalib:node/{wiki}) › Agenda\n\n")

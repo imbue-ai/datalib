@@ -29,12 +29,12 @@ use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::sources::Source;
 use datalib_handle::Handle;
 
-use super::ids;
 use super::parse::{
     shred, AttachmentRow, ContentBlockRow, MessageRow, ParsedExport, ProjectRow,
     ShreddedConversation, ATTACHMENTS_PROJECTION_SQL,
 };
 use datalib_etl_chat_common::kinds as chat_kinds;
+use datalib_etl_claude::ids;
 use datalib_id::Identity;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::kinds::Kind;

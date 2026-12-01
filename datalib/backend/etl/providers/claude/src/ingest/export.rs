@@ -311,10 +311,11 @@ async fn upsert_conversations(
     }
     bulk_upsert_first_seen_in_tx(tx, &rows, now).await?;
     for r in &rows {
-        super::db::list_remote_media::<super::schema_raw::ClaudeRemoteMediaRow>(
+        datalib_etl::remote_media::list_json::<super::schema_raw::ClaudeRemoteMediaRow>(
             tx,
             &r.id_and_payload.id,
             &[&r.id_and_payload.payload],
+            true,
         )
         .await?;
     }
@@ -406,13 +407,7 @@ async fn prune_to(
     )
     .await?;
     if table == super::schema_raw::CONVERSATIONS {
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            super::schema_raw::REMOTE_MEDIA,
-            "conversation_uuid",
-            &unlisted.deleted,
-        )
-        .await?;
+        super::db::delete_edges_of(tx, &unlisted.deleted).await?;
     }
     summary.pruned += unlisted.deleted.len();
     summary.kept_deleted_upstream += unlisted.kept.len();

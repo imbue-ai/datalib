@@ -5,19 +5,13 @@
 //! Every method runs this after its own download. First it lists the
 //! remote images of each email whose `.eml` it holds and has not read
 //! for them (`email_remote_media`, `email_remote_scans`). Then it fetches
-//! the ones a person let load (`datalib_etl_web::remote_media`, which
-//! judges a `document` allow row by the email's thread).
+//! the ones a person let load (`datalib_etl_web::remote_media`), judging
+//! a `document` allow row by the email's thread ([`unheld_threads`]).
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use app_schema::remote_media::allow::RemoteMediaAllowRow;
-use datalib_etl::control::DownloadControl;
-use datalib_etl::raw_store::Sealer;
 use datalib_etl::remote_media::{self, Text};
-use datalib_etl_web::remote_media as fetch_media;
-use datalib_remote_fetch::RemotePolicy;
 use datalib_sql::sql;
 use sqlx::Row;
 
@@ -27,69 +21,9 @@ use super::schema_raw::RemoteMediaRow;
 /// `.eml` files read for their images per transaction.
 const SCAN_BATCH: i64 = 200;
 
-pub struct Options<'a> {
-    pub db: &'a RawDb,
-    pub source_id: &'a str,
-    pub allows: Arc<Vec<RemoteMediaAllowRow>>,
-    pub blob_size_limit_bytes: Option<u64>,
-    /// `RemotePolicy::current()` but in a test whose stand-in host is on
-    /// this machine.
-    pub policy: RemotePolicy,
-    pub control: &'a DownloadControl,
-    pub sealer: Option<&'a Sealer>,
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Summary {
-    /// Emails read for their remote images this run.
-    pub scanned: usize,
-    /// Images a person let load that the store did not hold.
-    pub owed: usize,
-    pub fetched: usize,
-    pub failed: usize,
-}
-
-impl Summary {
-    pub fn line(&self) -> String {
-        format!(
-            "remote_images(scanned={} owed={} fetched={} failed={})",
-            self.scanned, self.owed, self.fetched, self.failed
-        )
-    }
-}
-
-pub async fn fetch_allowed(o: Options<'_>) -> Result<Summary> {
-    let scanned = list(o.db).await?;
-    let threads = if o.allows.is_empty() {
-        HashMap::new()
-    } else {
-        unheld_threads(o.db, o.source_id).await?
-    };
-    let fetched = fetch_media::fetch_allowed::<RemoteMediaRow>(
-        fetch_media::Options {
-            pool: o.db.pool(),
-            cas: o.db.cas(),
-            source_id: o.source_id,
-            allows: &o.allows,
-            blob_size_limit_bytes: o.blob_size_limit_bytes,
-            policy: o.policy,
-            control: o.control,
-            sealer: o.sealer,
-        },
-        |email_id| threads.get(email_id).cloned(),
-    )
-    .await?;
-    Ok(Summary {
-        scanned,
-        owed: fetched.owed,
-        fetched: fetched.fetched,
-        failed: fetched.failed,
-    })
-}
-
 /// `email id → its thread's document` of each email with an image the
 /// store does not hold, which a `document` allow row is judged by.
-async fn unheld_threads(db: &RawDb, source_id: &str) -> Result<HashMap<String, String>> {
+pub async fn unheld_threads(db: &RawDb, source_id: &str) -> Result<HashMap<String, String>> {
     let rows = sql!(
         "email.remote_images.list_unheld_threads",
         "SELECT DISTINCT e.id, e.account_id, e.thread_id
@@ -114,7 +48,7 @@ async fn unheld_threads(db: &RawDb, source_id: &str) -> Result<HashMap<String, S
 
 /// Lists the remote images of every email whose held `.eml` was not read
 /// for them, a batch per transaction. How many emails it read.
-async fn list(db: &RawDb) -> Result<usize> {
+pub async fn list(db: &RawDb) -> Result<usize> {
     let mut scanned = 0;
     loop {
         let unread = sql!(

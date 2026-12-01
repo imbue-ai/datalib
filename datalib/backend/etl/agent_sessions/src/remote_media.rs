@@ -1,7 +1,7 @@
 //! The remote media a transcript's records load (`record_remote_media`):
 //! an image a message names by a URL on another host. A transcript's are
 //! listed whole each time its file is read, and fetched once a person
-//! lets them load (`datalib_etl_web::remote_media::fetch_in_run`).
+//! lets them load (`datalib_etl_web::remote_media::fetch_allowed`).
 
 use anyhow::Result;
 use datalib_etl::remote_media;
@@ -30,17 +30,9 @@ pub struct TranscriptMedia {
 
 impl TranscriptMedia {
     pub fn of<'a>(transcript_id: &str, records: impl IntoIterator<Item = &'a Value>) -> Self {
-        let mut urls: Vec<String> = Vec::new();
-        for record in records {
-            for url in remote_media::urls_in_json(record) {
-                if !urls.contains(&url) {
-                    urls.push(url);
-                }
-            }
-        }
         Self {
             transcript_id: transcript_id.to_string(),
-            urls,
+            urls: remote_media::urls_in_json(records),
         }
     }
 }

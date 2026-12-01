@@ -139,20 +139,7 @@ impl RawDb {
         let unlisted =
             datalib_etl::prune::follow_deletions_in_tx(&mut tx, when, "conversations", &[], keep)
                 .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            &mut tx,
-            ATTACHMENTS,
-            "conversation_id",
-            &unlisted.deleted,
-        )
-        .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            &mut tx,
-            REMOTE_MEDIA,
-            "conversation_id",
-            &unlisted.deleted,
-        )
-        .await?;
+        delete_edges_of(&mut tx, &unlisted.deleted).await?;
         tx.commit().await.context("commit prune tx")?;
         datalib_etl::prune::record(
             "chatgpt conversations",
@@ -212,7 +199,13 @@ impl RawDb {
             update_time: c.update_time.clone(),
         };
         bulk_upsert_entity_in_tx(tx, &[row]).await?;
-        list_remote_media::<ChatgptRemoteMediaRow>(tx, &c.id, &[&c.payload]).await?;
+        datalib_etl::remote_media::list_json::<ChatgptRemoteMediaRow>(
+            tx,
+            &c.id,
+            &[&c.payload],
+            true,
+        )
+        .await?;
         // The sidecar row may not exist yet: the loop records the fetch
         // after this. A copy with nothing volatile clears the last one's.
         let volatile = c
@@ -277,20 +270,7 @@ impl RawDb {
         tx: &mut Transaction<'_, Sqlite>,
         id: &str,
     ) -> Result<()> {
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            ATTACHMENTS,
-            "conversation_id",
-            &[id.to_string()],
-        )
-        .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            REMOTE_MEDIA,
-            "conversation_id",
-            &[id.to_string()],
-        )
-        .await?;
+        delete_edges_of(tx, &[id.to_string()]).await?;
         sql!(
             "chatgpt.delete_conversation",
             "DELETE FROM conversations WHERE id = ?"
@@ -408,24 +388,15 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
     })
 }
 
-/// Lists what `payloads`, the records `owner` was stored as, load from
-/// other hosts: everything it loads, so an image it no longer names goes.
-pub(super) async fn list_remote_media<E: datalib_etl::blob_cas::CasEdgeRow>(
+/// Deletes the attachment and remote-media edges of `owners`, which go.
+pub(super) async fn delete_edges_of(
     tx: &mut Transaction<'_, Sqlite>,
-    owner: &str,
-    payloads: &[&str],
+    owners: &[String],
 ) -> Result<()> {
-    let mut urls: Vec<String> = Vec::new();
-    for payload in payloads {
-        let record: Value = serde_json::from_str(payload)
-            .with_context(|| format!("a record of {owner} is not JSON"))?;
-        for url in datalib_etl::remote_media::urls_in_json(&record) {
-            if !urls.contains(&url) {
-                urls.push(url);
-            }
-        }
+    for table in [ATTACHMENTS, REMOTE_MEDIA] {
+        datalib_etl::prune::delete_owned_in_tx(tx, table, "conversation_id", owners).await?;
     }
-    datalib_etl::remote_media::list::<E>(tx, owner, &urls, true).await
+    Ok(())
 }
 
 #[cfg(test)]
