@@ -4563,7 +4563,7 @@ mod source_cursor_tests {
         let pool = index_pool(root).await;
         for (source, size) in [("a", 100), ("b", 300)] {
             let docs: Vec<_> = (0..3)
-                .map(|i| RenderedMarkdown {
+                .map(|i| RenderedDocument {
                     sections: vec![crate::section::Section::unkeyed("x".repeat(size))],
                     ..doc(source, &format!("{source}-{i}"), "body")
                 })

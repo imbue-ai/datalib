@@ -2700,7 +2700,7 @@ mod tests {
         .unwrap();
         for id in ["a/ingest", "a/render", "idx/grid"] {
             let i = graph.by_id[id];
-            graph.steps[i].verbs.insert(crate::step::Verb::Compact);
+            graph.steps[i].verbs.insert(datalib_config::Verb::Compact);
         }
         let upgrade = Open {
             id: "u".into(),

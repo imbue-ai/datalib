@@ -3021,7 +3021,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
         for (id, text) in [("a", "Page text\n"), ("b", "Pagé\n")] {
-            let d = RenderedMarkdown {
+            let d = RenderedDocument {
                 sections: vec![Section::unkeyed(text.into())],
                 ..doc(id, "fp")
             };
