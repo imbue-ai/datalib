@@ -74,7 +74,9 @@ use datalib_schema::providers::Provider;
 ///     item of its own, where it was written, not joined to the answer.
 /// v17: a conversation carries no copy of its project: a stored one's
 ///     page owns its node, and one with no page is emitted once.
-pub const RENDER_VERSION: u32 = 17;
+/// v18: a project's description, instructions and files have no `author`:
+///     their headings name no one.
+pub const RENDER_VERSION: u32 = 18;
 
 pub const SOURCE_LABEL: &str = "Claude";
 
@@ -654,7 +656,7 @@ fn build_project_page(
             reply_to: None,
             message_uuid: doc_id.uuid.clone(),
             author_handle: None,
-            author_kind: AuthorKind::Unknown,
+            author_kind: AuthorKind::NoAuthor,
             author_display: label,
             date_ms: ms,
             date_offset_secs: None,
@@ -751,7 +753,7 @@ fn project_item(id: Identity, heading: &str, kind_label: Kind, text: String) -> 
         reply_to: None,
         message_uuid: id.uuid,
         author_handle: None,
-        author_kind: AuthorKind::Unknown,
+        author_kind: AuthorKind::NoAuthor,
         author_display: heading.to_string(),
         date_ms: id.at,
         date_offset_secs: None,
