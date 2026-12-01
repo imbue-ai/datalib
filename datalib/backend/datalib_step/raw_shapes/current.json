@@ -812,8 +812,8 @@
     ]
   },
   "whatsapp": {
-    "schema_hash": "d7e6127fa52097b877c26d77c1f8d8b629a348b0a4ee118002dabc6b55bef7c0",
-    "schema_version": 0,
+    "schema_hash": "331b7e89843c4b1caf1b3a20f9ba56151d2add0b291e1d3b9546b1181284ac7b",
+    "schema_version": 1,
     "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
@@ -821,7 +821,9 @@
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
       "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE wa_db_contacts( jid TEXT PRIMARY KEY, rows TEXT NOT NULL)",
-      "CREATE TABLE wa_media_files( blake3 TEXT PRIMARY KEY, relative_path TEXT NOT NULL, size_bytes INTEGER NOT NULL, mime_type TEXT, CHECK(length(blake3) = 64))"
+      "CREATE TABLE wa_media_files( id TEXT PRIMARY KEY, folder TEXT NOT NULL, relative_path TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE INDEX wa_media_files_by_folder ON wa_media_files(folder)",
+      "CREATE INDEX wa_media_files_by_relative_path ON wa_media_files(relative_path, blake3)"
     ]
   },
   "yolink": {

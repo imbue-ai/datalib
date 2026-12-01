@@ -33,7 +33,7 @@ use datalib_etl_files::fswalk::Links;
 use datalib_etl_sqlite_mirror::{mirror, MirrorOptions, MirrorStats};
 use datalib_whatsapp_backup::decrypt_file;
 
-use crate::schema_raw::{ALL_DDL, WA_DB_CONTACTS, WA_MEDIA_FILES};
+use crate::schema_raw::{full_ddl, WaMediaFileRow, LADDER, WA_DB_CONTACTS, WA_MEDIA_FILES};
 use datalib_sql::{sql, sql_id, Sql};
 
 /// The plaintext attachment tree inside a WhatsApp backup, and the prefix
@@ -93,7 +93,7 @@ impl MirrorKnobs {
 datalib_etl::raw_db! {
     /// Opened once by the download processor (`processor.rs`) at the
     /// start of a run and passed into `fetch`.
-    pub RawDb: CasEntityStore, ALL_DDL
+    pub RawDb: CasEntityStore, full_ddl(), LADDER
 }
 
 /// Standalone: open, fetch, commit, close. The DAG step goes through
@@ -345,10 +345,10 @@ async fn read_contacts(src: &mut SqliteConnection) -> Result<Vec<(String, String
     Ok(rows)
 }
 
-/// Register every media file in `wa_media_files` and make sure its bytes are
-/// in the sibling blob CAS, keyed by blake3. Render joins
-/// `message_media.file_path` → `wa_media_files.relative_path` and uses that
-/// row's blake3 as the CAS key.
+/// Register every media file in `wa_media_files`, one row per path, and make
+/// sure its bytes are in the sibling blob CAS. Render joins
+/// `message_media.file_path` → `wa_media_files.relative_path`, and a page
+/// links the file by that path's key.
 ///
 /// **`relative_path` is relative to the backup root, not to `Media/`.** That is
 /// what makes the join above match: msgstore spells a message's attachment
@@ -412,8 +412,8 @@ async fn mirror_media_files(
     let mut unreadable: Vec<(Option<String>, RecordProblem)> = Vec::new();
     // Hash → the file read for it, whose key its copies take.
     let mut staged: HashMap<String, String> = HashMap::new();
-    // `rel → (key, size)` for every file this run read.
-    let mut stored: HashMap<String, (String, i64)> = HashMap::new();
+    // `rel → key` for every file this run read.
+    let mut stored: HashMap<String, String> = HashMap::new();
     let mut pending: Vec<(String, Vec<u8>, Option<String>)> = Vec::new();
     let mut pending_bytes: u64 = 0;
     for f in &scan.files {
@@ -462,7 +462,7 @@ async fn mirror_media_files(
     // tree: the files under it are not gone. A file there and unread
     // keeps the row it had.
     let mut tx = dst.begin().await.context("begin wa_media_files tx")?;
-    let mut kept: Vec<(String, String, i64, Option<String>)> = Vec::new();
+    let mut kept: Vec<(String, String)> = Vec::new();
     let unopened = scan
         .files
         .iter()
@@ -472,8 +472,8 @@ async fn mirror_media_files(
         kept.extend(
             sql!(
                 "whatsapp.find_media_file_by_path",
-                "SELECT blake3, relative_path, size_bytes, mime_type \
-                 FROM wa_media_files WHERE relative_path = ?"
+                "SELECT relative_path, blake3 FROM wa_media_files \
+                  WHERE relative_path = ? AND blake3 IS NOT NULL"
             )
             .query_as()
             .bind(format!("{MEDIA_DIR}/{rel}"))
@@ -489,43 +489,21 @@ async fn mirror_media_files(
             .await
             .context("clear wa_media_files")?;
     }
-    for (blake3, relative_path, size, mime_type) in &kept {
-        sql!(
-            "whatsapp.keep_unread_media_file",
-            "INSERT OR IGNORE INTO wa_media_files \
-                (blake3, relative_path, size_bytes, mime_type) VALUES (?, ?, ?, ?)"
-        )
-        .query()
-        .bind(blake3)
-        .bind(relative_path)
-        .bind(size)
-        .bind(mime_type)
-        .execute(&mut *tx)
-        .await
-        .context("keep the row of an unread media file")?;
+    for (relative_path, blake3) in &kept {
+        insert_media_file(&mut tx, &WaMediaFileRow::new(relative_path, blake3))
+            .await
+            .context("keep the row of an unread media file")?;
     }
     for f in &scan.files {
         let Some(hex) = hashes.get(f.rel.as_str()) else {
             continue;
         };
         let read_as = staged.get(hex).unwrap_or(&f.rel);
-        let (blake3, size) = match stored.get(read_as) {
-            Some((key, size)) => (key.clone(), *size),
-            None => (hex.clone(), f.size),
-        };
-        sql!(
-            "whatsapp.insert_scanned_media_file",
-            "INSERT OR IGNORE INTO wa_media_files \
-                (blake3, relative_path, size_bytes, mime_type) VALUES (?, ?, ?, ?)"
-        )
-        .query()
-        .bind(blake3)
-        .bind(format!("{MEDIA_DIR}/{}", f.rel))
-        .bind(size)
-        .bind(mime_from_ext(&f.path))
-        .execute(&mut *tx)
-        .await
-        .context("insert wa_media_files")?;
+        let blake3 = stored.get(read_as).unwrap_or(hex);
+        let row = WaMediaFileRow::new(&format!("{MEDIA_DIR}/{}", f.rel), blake3);
+        insert_media_file(&mut tx, &row)
+            .await
+            .context("insert wa_media_files")?;
     }
     tx.commit().await.context("commit wa_media_files tx")?;
     summary.media_files = scan.files.len() as u64;
@@ -547,11 +525,30 @@ async fn mirror_media_files(
     Ok(())
 }
 
-/// `rel → (key, size)` for each `(rel, bytes, content type)` stored.
+async fn insert_media_file(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    row: &WaMediaFileRow,
+) -> Result<()> {
+    sql!(
+        "whatsapp.insert_media_file",
+        "INSERT OR IGNORE INTO wa_media_files (id, folder, relative_path, blake3) \
+         VALUES (?, ?, ?, ?)"
+    )
+    .query()
+    .bind(&row.id)
+    .bind(&row.folder)
+    .bind(&row.relative_path)
+    .bind(&row.blake3)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// `rel → key` for each `(rel, bytes, content type)` stored.
 async fn put_media_batch(
     cas: &BlobCas,
     items: &[(String, Vec<u8>, Option<String>)],
-) -> Result<HashMap<String, (String, i64)>> {
+) -> Result<HashMap<String, String>> {
     let inserts: Vec<CasInsert<'_, &str>> = items
         .iter()
         .map(|(rel, b, ct)| CasInsert {
@@ -566,7 +563,7 @@ async fn put_media_batch(
         .context("blob_cas put_many wa_media_files")?;
     Ok(items
         .iter()
-        .map(|(rel, b, _)| (rel.clone(), (keys[rel.as_str()].clone(), b.len() as i64)))
+        .map(|(rel, _, _)| (rel.clone(), keys[rel.as_str()].clone()))
         .collect())
 }
 
@@ -643,6 +640,115 @@ mod tests {
         // Exactly the string msgstore stores in `message_media.file_path`.
         assert_eq!(paths, vec!["Media/WhatsApp Images/IMG-0001.jpg"]);
         assert_eq!(summary.media_files, 1);
+    }
+
+    /// Two files with the same bytes were one registry row, under the hash,
+    /// so a message naming the second path found no file. Each path is a
+    /// row now, over the one blob.
+    #[tokio::test]
+    async fn two_files_with_the_same_bytes_are_two_rows() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let backup_dir = tmp.path().join("WhatsApp");
+        write_media(&backup_dir, "WhatsApp Images/IMG-0001.jpg", b"tribble");
+        write_media(&backup_dir, "WhatsApp Images/IMG-0002.jpg", b"tribble");
+        let db = RawDb::open(&tmp.path().join("wa.doltlite_db"))
+            .await
+            .expect("open raw store");
+        let cache = FingerprintCache::open(&tmp.path().join("fp.sqlite"))
+            .await
+            .expect("open fingerprint cache");
+        mirror_beside_msgstore(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &mut Default::default(),
+        )
+        .await
+        .expect("ingest beside msgstore");
+        let rows: Vec<(String, String)> =
+            test_sql!("SELECT relative_path, blake3 FROM wa_media_files ORDER BY relative_path")
+                .query_as()
+                .fetch_all(db.pool())
+                .await
+                .expect("read wa_media_files");
+        assert_eq!(cas_count(&db).await, 1, "one blob");
+        db.close().await;
+        let tribble = datalib_etl::blob_cas::blake3_hex(b"tribble");
+        assert_eq!(
+            rows,
+            [
+                (
+                    "Media/WhatsApp Images/IMG-0001.jpg".to_string(),
+                    tribble.clone()
+                ),
+                ("Media/WhatsApp Images/IMG-0002.jpg".to_string(), tribble),
+            ]
+        );
+    }
+
+    /// A store from before rung 1 keeps every file it registered, keyed by
+    /// its path on the edge table with its folder as the owner, as a file
+    /// registered now is.
+    #[tokio::test]
+    async fn the_first_rung_keys_each_media_file_by_its_path() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let path = tmp.path().join("wa.doltlite_db");
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        {
+            let pool = doltlite_raw::open(
+                &path,
+                &["CREATE TABLE IF NOT EXISTS wa_media_files (
+                    blake3 TEXT PRIMARY KEY,
+                    relative_path TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    mime_type TEXT,
+                    CHECK (length(blake3) = 64)
+                )"],
+            )
+            .await
+            .expect("open the old shape");
+            test_sql!(
+                "INSERT INTO wa_media_files (blake3, relative_path, size_bytes, mime_type)
+                 VALUES (?1, 'Media/WhatsApp Images/IMG-1701.jpg', 3, 'image/jpeg'),
+                        (?2, 'Media/WhatsApp Video/VID-1701.mp4', 5, NULL)"
+            )
+            .query()
+            .bind(&a)
+            .bind(&b)
+            .execute(&pool)
+            .await
+            .expect("seed");
+            doltlite_raw::commit_run(&pool, "rung 0's rows")
+                .await
+                .expect("commit");
+            pool.close().await;
+        }
+
+        let db = RawDb::open(&path).await.expect("the first rung carries it");
+        let rows: Vec<(String, String, String, Option<String>)> = test_sql!(
+            "SELECT id, folder, relative_path, blake3 FROM wa_media_files ORDER BY relative_path"
+        )
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .expect("read wa_media_files");
+        db.close().await;
+        let as_registered = |rel: &str, hash: &str| {
+            let r = WaMediaFileRow::new(rel, hash);
+            (r.id, r.folder, r.relative_path, r.blake3)
+        };
+        assert_eq!(
+            rows,
+            [
+                as_registered("Media/WhatsApp Images/IMG-1701.jpg", &a),
+                as_registered("Media/WhatsApp Video/VID-1701.mp4", &b),
+            ]
+        );
+        assert_eq!(
+            rows[0].0,
+            "Media/WhatsApp Images#Media/WhatsApp Images/IMG-1701.jpg"
+        );
     }
 
     /// The half of a fetch after msgstore, its problems written as a
