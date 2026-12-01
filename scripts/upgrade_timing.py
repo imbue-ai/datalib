@@ -268,17 +268,21 @@ def index_phases(
 
 
 def screen_seconds(
-    pass_closed: str | None,
+    job_closed: str | None,
     request_closed: str | None,
     asked_for_reruns: bool,
     t0: datetime.datetime,
     end: datetime.datetime,
 ) -> float:
     """The app's upgrade screen stands from the pass opening until the
-    upgrade's request closes, or the pass closes when it asked for no
-    re-run. One still open stood until the end of what was read."""
-    closed = request_closed if asked_for_reruns else pass_closed
-    return seconds(t0, closed) if closed else (end - t0).total_seconds()
+    upgrade is over: its job closed, and the upgrade's request too when the
+    pass asked for re-runs. A build that keeps the job open until they are
+    done closes it last; an earlier one closed it with the pass. One still
+    open stood until the end of what was read."""
+    closes = [job_closed] + ([request_closed] if asked_for_reruns else [])
+    if all(closes):
+        return seconds(t0, max(c for c in closes if c))
+    return (end - t0).total_seconds()
 
 
 def proc_row(p: Proc, t0: datetime.datetime, end: datetime.datetime) -> dict[str, Any]:
@@ -340,6 +344,10 @@ def analyze(
     ).fetchone()
     closes = [job["closed_at_utc"]] + ([request["closed_at_utc"]] if request else [])
     complete = all(closes)
+    # The loop opens the upgrade's request as the pass ends. A build that
+    # keeps the job open until the re-runs are done closes the job last;
+    # an earlier one closed it with the pass, and the request last.
+    pass_ended = request["opened_at_utc"] if request else job["closed_at_utc"]
     if until:
         end_text = until
     elif complete:
@@ -463,9 +471,7 @@ def analyze(
             end,
         ),
         "prepare": {
-            "took_s": seconds(t0, job["closed_at_utc"])
-            if job["closed_at_utc"]
-            else None,
+            "took_s": seconds(t0, pass_ended) if pass_ended else None,
             "steps": prepare_rows,
         },
         "renders": renders,
@@ -602,7 +608,7 @@ def render_text(report: dict[str, Any]) -> str:
         )
     )
     out.append(
-        f"  upgrade screen up (pass opened to the upgrade request closed): {dur(report['screen_s'])}"
+        f"  upgrade screen up (pass opened to the upgrade ended): {dur(report['screen_s'])}"
         + ("" if up["complete"] else ", and still up when the run stopped")
     )
     out.append(

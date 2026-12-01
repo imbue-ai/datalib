@@ -22,7 +22,8 @@ that shape is written down. The download side writes through it
   it, and `datalib-http` answers it with the row's bytes and type.
 - **A part of a stored email:**
   `/data/<group>/<function>/blob/<blake3>/part/<part blake3>`
-  ([`part_address`](src/lib.rs)) names one MIME part of the email
+  ([`part_address`](src/lib.rs)), or after the email's key
+  ([`ref_part_address`](src/lib.rs)), names one MIME part of the email
   stored under `<blake3>`: the part whose *decoded* bytes (after base64
   or quoted-printable, and for text, as UTF-8) hash to `<part blake3>`.
   The answer is those bytes, typed as the email types the part, with

@@ -25,7 +25,20 @@ for the "blob store lost it" problem. Phase C's email half is built
 `email_remote_media`, the page holds back a key on a `*_remote_media`
 edge until it is held, and **Load** opens a sync of the source's
 ingest; Notion's, Slack's, GitHub's and Claude Code's remote images
-still go through the proxy.*
+still go through the proxy. Phase B's first half (B1) puts on keys what
+already sits in an edge table under a ref of its own: an email's parts
+(`email_blobs/<id>/part/<hash>`), Notion's uploads, whose render loads
+no bytes and no longer reads `notion_attachments`, and Claude Code's
+and Codex's images (`record_blobs`). B2 is what needs the raw store's
+shape to change first: Beeper's and WhatsApp's media (no edge table),
+Takeout's Chat, Gemini and Maps files and Drive's images (refs that
+repeat, or no edge), and every contact photo, CardDAV's, Google's and
+Beeper's, whose `Photo` type changes once for all three. B2 goes a
+source at a time. Beeper's attachments are first (#2186): rung 2 of its
+ladder makes `beeper_media_files` an edge table keyed by the path under
+`media/`, and an attachment names that key. WhatsApp's media are next
+(#2191): rung 1 of its ladder makes `wa_media_files` an edge table, one
+row per path under `Media/`, where it had been one row per hash.*
 
 ## The problem
 

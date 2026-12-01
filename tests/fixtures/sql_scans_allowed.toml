@@ -938,9 +938,9 @@ files = ["*/supervisor.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:beeper_render.list_media_files */ SELECT rel_path, blake3 FROM beeper_media_files"
+statement = "/* sql:beeper_render.list_media_files */ SELECT id, blake3 FROM beeper_media_files WHERE blake3 IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
+why = "Reads every held row by design: the render reads the whole media index once."
 
 [[scan]]
 statement = "/* sql:airvisual_render.list_ingested_files */ SELECT rel_path, size_bytes FROM ingested_files ORDER BY rel_path"
@@ -1319,11 +1319,6 @@ why = "A render reads every Cowork session's small row each pass and lets the di
 
 [[scan]]
 statement = "/* sql:facebook.list_media_edges */ SELECT id, owner_id FROM media_blobs"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:notion.load_attachments */ SELECT id, page_id, ref_id, blake3 FROM notion_attachments ORDER BY page_id, ref_id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 

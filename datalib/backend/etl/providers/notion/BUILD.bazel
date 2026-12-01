@@ -69,6 +69,7 @@ rust_test(
     },
     proc_macro_deps = ["@datalib_crates//:async-trait"],
     deps = [
+        "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/etl/providers/notion_render:datalib_etl_notion_render",
         "//datalib/backend/etl/render:datalib_etl_render",

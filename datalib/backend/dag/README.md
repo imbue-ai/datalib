@@ -326,15 +326,18 @@ is nothing to do. What the process reports is one of four things:
 3. **`needs_rerun`.** What the step wrote can only be rebuilt by running
    it. The loop sets `steps.needs_rerun`, the tick treats the step as
    due until it next succeeds (rule 5), and
-   `round::rerun_offer` lists it. A host's loop (`Runner::run_forever`)
-   opens one request rooted at that list, by `upgrade`
-   (`serve::UPGRADE_REQUESTER`), unless one it opened is still open, in
-   the same commit that closes the pass (`Store::close_pass`), so no
-   reader sees the pass over before its re-runs are asked for: nothing
-   reads a store in another shape, and none of these steps
-   downloads, so it opens the request without asking a person. A
-   `datalib-pipeline` verb running the loop on its own does what it was
-   asked and names each such step on stderr instead. A `datalib-step`
+   `round::rerun_offer` lists it. The pass's job then stays open until
+   every step on that list has run again or been turned off (below).
+   A host's loop (`Runner::run_forever`) opens one request rooted at
+   that list, by `upgrade` (`serve::UPGRADE_REQUESTER`), unless one it
+   opened is still open, and names it on the job (`jobs.request`) in
+   the same commit (`Store::open_reruns`): nothing reads a store in
+   another shape, and none of these steps downloads, so it opens the
+   request without asking a person. A `datalib-pipeline` verb running
+   the loop on its own does what it was asked: if that did not run
+   every step on the list, it leaves the job open for the next loop and
+   prints the `datalib-pipeline sync` command that runs them
+   (`upgrade::unfinished`). A `datalib-step`
    render store or the grid index in another shape reports this, and so
    does `unified_grid_and_search_index` when a source it reads was drawn
    into the search index by another version of the index text or its
@@ -346,7 +349,9 @@ is nothing to do. What the process reports is one of four things:
    done, the loop opens a compaction (§"Resets and purges") of the
    steps it re-ran that take `--compact`, by `upgrade`: a full rewrite
    leaves the store's old version beside the new, which slows every
-   later read until it goes.
+   later read until it goes. The compaction is a job of its own, not
+   part of the upgrade: the upgrade's job closes as it opens, and the
+   library reads as usual while it runs.
 4. **Refused** (`failure: incompatible`). What the step wrote is in a
    shape its program cannot use, such as a newer build's. The runner
    turns the step off, as turned off by `the runner, because the step
@@ -375,16 +380,25 @@ off then has no rows until it re-renders. Its documents stay in the
 search index with their vectors, and a search reads only the sources the
 grid holds, so it leaves search too and costs a search nothing.
 
-**While the upgrade runs, nothing else does.** The upgrade runs from the
-loop's start until the pass is over and the request it opened is
-closed. Meanwhile every other request, a person's Sync and a schedule's
+**The upgrade is one job.** The pass's `prepare` job is opened as the
+loop starts and closed when the upgrade is over: the pass is over, no
+request the loop opened by `upgrade` is open, and every step the pass
+marked `needs_rerun` has run again or been turned off. A re-run that
+fails or is stopped leaves the job open until a later sync runs the step
+or a person turns it off, and a loop that stops leaves it to the next
+loop, which closes it and runs a pass of its own. A reader asks whether
+the upgrade is over by whether the job is closed, and nothing else.
+
+**While the upgrade runs, nothing else does.** From the loop's start
+until the pass is over and the request it opened is closed, every
+other request, a person's Sync and a schedule's
 alike, is held (`Request::held`): it stays open, each step only held
 requests want reads `waiting_for = "upgrade"`, and none of them starts
 until the upgrade is over. Such a step is not counted as moving, so
 nothing the upgrade runs waits on it. In the app, an upgrade screen stands in
-front of the library for as long, and while any step the pass marked
-`needs_rerun` has not run since: the cards would only show refusals,
-and the index would answer from part of the library. The screen says
+front of the library for as long as the job is open: the cards would
+only show refusals, and the index would answer from part of the
+library. The screen says
 how each source is going, from the Sources card's rows once the pass
 is over: how much its running step has queued, and when the source is
 done at its recent pace. Once nothing is left running for the upgrade
@@ -394,12 +408,13 @@ a pill where
 the sync indicator sits stays red for a step the pass could not prepare
 until it is dismissed, and amber, with a
 button that runs them, while any step the pass marked `needs_rerun` has
-not run since. The pass is a job in `system/supervisor.sqlite` of kind
-`prepare`, which the loop opens as it starts and closes when it is done,
-with a row per step it runs `--prepare` for (`job_steps`);
-`/api/config`'s `upgrade` reads it, reads the steps it marked
-`needs_rerun` from the same store, and names the open request the loop
-opened by `upgrade` (`request`). Every commit to
+not run since. The job is in `system/supervisor.sqlite`, of kind `prepare`, with a row
+per step the pass runs `--prepare` for (`job_steps`) and the request it
+opened (`jobs.request`); `/api/config`'s `upgrade` says from it whether
+the upgrade is on (`upgrading`), whether the pass still runs
+(`migrating`) and the request while it is open (`request`), and reads
+the steps the pass marked `needs_rerun` from the same store
+(`rerender`). Every commit to
 `system/supervisor.sqlite` is announced as `pass_changed` on
 `/api/sync/stream`, so the screen and the pill go as soon as that
 request closes. Freeing disk space is drawn by the same pill
@@ -941,7 +956,8 @@ sets of tables. Anyone may write the first set (`supervisor/store.rs`):
 `requests` (its `roots`, `opened_by`, a
 `stop_requested_by`, and once closed its `outcome` — `done`, `failed`
 or `stopped` — and `failed_step`), `turned_off` (`step`,
-`turned_off_by`), `jobs` (`kind`, `targets`, `opened_by`, and once
+`turned_off_by`), `jobs` (`kind`, `targets`, `opened_by`, the
+`request` a prepare pass opened to re-run what it marked, and once
 closed the `error` that stopped it, if any) and `job_steps` (a
 compaction's, collection's or prepare pass's steps in order, each
 `state`, `error` and `before_bytes`/`after_bytes`). Only the holder of

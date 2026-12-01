@@ -677,8 +677,9 @@ step decides, and says which of these it did in its outcome line:
   so what reads the output is stale.
 * **needs a rerun** — what it wrote is in a shape it cannot reach in
   place: add `"needs_rerun": true` to the outcome. The runner keeps the
-  step due until it next succeeds, and opens one request for every such
-  step once the launch's prepare pass is over.
+  step due until it next succeeds, opens one request for every such
+  step once the launch's prepare pass is over, and keeps the upgrade
+  open until each has run again or been turned off.
 * **refused** — what it wrote is in a shape this program cannot use,
   such as a newer build's: exit non-zero with `"failure":"incompatible"`
   and say why on stderr. The runner turns the step off, as turned off

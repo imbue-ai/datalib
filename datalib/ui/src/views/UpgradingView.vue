@@ -67,7 +67,10 @@ watch(
 const view = computed(() => upgradingView(props.upgrade, rows.value));
 /// Nothing is left running for the upgrade and yet the library still
 /// waits: a re-run failed, or a source is turned off.
-const stuck = computed(() => !props.upgrade.migrating && props.upgrade.request === null);
+const stuck = computed(
+  () =>
+    !props.upgrade.migrating && props.upgrade.request === null && props.upgrade.rerender.length > 0,
+);
 </script>
 
 <template>

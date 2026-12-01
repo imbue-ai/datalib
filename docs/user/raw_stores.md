@@ -1907,13 +1907,17 @@ with a listing of the app's `media/` folder.
 ### `beeper_media_files`
 
 One row per file copied out of the app's `media/` folder. A file the app
-later evicts keeps its row.
+later evicts keeps its row. It is the blob store's edge table for these
+files: a page links a cached file by its key,
+`/data/<group>/ingest/ref/beeper_media_files/<rel_path>`, whether or not
+it is held. Its size is `cas_objects.byte_len`.
 
 | column | what it holds |
 |---|---|
+| `id` | `<server>#<rel_path>` |
+| `server` | the first part of the path, the server or `localhost<bridge>` |
 | `rel_path` | the file's path under `media/`, `<server>/<media id>` |
 | `blake3` | the hash of its bytes, the key of its row in `blobs.sqlite`'s `cas_objects` |
-| `size_bytes` | its size in bytes |
 
 ## CardDAV, Fastmail, Google and `.vcf` contacts (`contacts`)
 

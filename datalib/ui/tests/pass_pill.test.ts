@@ -24,6 +24,7 @@ describe("upgradeView", () => {
   it("counts sources, not steps, while the pass runs", () => {
     const view = upgradeView(
       {
+        upgrading: true,
         migrating: true,
         settled: false,
         steps: [
@@ -44,6 +45,7 @@ describe("upgradeView", () => {
 
   it("turns red after the pass for a source it could not update, until dismissed", () => {
     const upgrade: Upgrade = {
+      upgrading: false,
       migrating: false,
       settled: true,
       steps: [step("enterprise-mail/ingest", "done"), step("holodeck-slack/ingest", "failed", "x")],
@@ -64,7 +66,14 @@ describe("upgradeView", () => {
       "unified_grid_and_search_index/unified_grid_and_search_index",
     ];
     const view = upgradeView(
-      { migrating: false, settled: true, steps: [], rerender: steps, request: null },
+      {
+        upgrading: true,
+        migrating: false,
+        settled: true,
+        steps: [],
+        rerender: steps,
+        request: null,
+      },
       false,
     );
     expect(view?.action).toEqual({ label: "Re-run now", steps });
@@ -75,6 +84,7 @@ describe("upgradeView", () => {
   it("reports a failed update before a re-run", () => {
     const view = upgradeView(
       {
+        upgrading: true,
         migrating: false,
         settled: true,
         steps: [step("mail/ingest", "failed", "refused")],
@@ -91,6 +101,7 @@ describe("upgradeView", () => {
     expect(
       upgradeView(
         {
+          upgrading: false,
           migrating: false,
           settled: true,
           steps: [step("a/ingest", "done")],
@@ -102,7 +113,14 @@ describe("upgradeView", () => {
     ).toBeNull();
     expect(
       upgradeView(
-        { migrating: false, settled: true, steps: [], rerender: [], request: null },
+        {
+          upgrading: false,
+          migrating: false,
+          settled: true,
+          steps: [],
+          rerender: [],
+          request: null,
+        },
         false,
       ),
     ).toBeNull();
@@ -189,6 +207,7 @@ describe("the sources of a pass", () => {
   /// group, so it is drawn as the source's chip under its configured name.
   it("carry their group, and the search index its plain name", () => {
     const upgrade: Upgrade = {
+      upgrading: true,
       migrating: false,
       settled: true,
       steps: [
@@ -229,21 +248,26 @@ describe("the sources of a pass", () => {
 });
 
 describe("upgrading", () => {
-  /// The library waits while the pass runs and while anything it found in
-  /// another shape has not run again, and not a moment longer.
-  it("waits on the pass, then on the re-runs", () => {
+  /// The library waits on the server's one field, which it keeps true
+  /// while the pass runs, while anything the pass found in another shape
+  /// has not run again, and while the request re-running them is open. The
+  /// page pieced that together from three fields read apart, and saw a
+  /// re-run as stuck in the moment between the pass and its request.
+  it("waits on the upgrade's one field", () => {
     const base: Upgrade = {
+      upgrading: false,
       migrating: false,
       settled: true,
       steps: [],
       rerender: [],
       request: null,
     };
-    expect(upgrading({ ...base, migrating: true, settled: false })).toBe(true);
-    expect(upgrading({ ...base, rerender: ["a/render_markdown"], request: null })).toBe(true);
+    expect(upgrading({ ...base, upgrading: true, migrating: true, settled: false })).toBe(true);
+    // The pass is over and nothing is re-running yet: still upgrading.
+    expect(upgrading({ ...base, upgrading: true, rerender: ["a/render_markdown"] })).toBe(true);
     // Every re-run is done and the index below them is still being built:
     // until it is, it answers from part of the library.
-    expect(upgrading({ ...base, request: "r1" })).toBe(true);
+    expect(upgrading({ ...base, upgrading: true, request: "r1" })).toBe(true);
     expect(upgrading(base)).toBe(false);
     expect(upgrading({ ...base, steps: [step("a/ingest", "failed", "x")] })).toBe(false);
   });
@@ -251,6 +275,7 @@ describe("upgrading", () => {
   it("says how each source stands, in the pass and then in its re-run", () => {
     const passing = upgradingView(
       {
+        upgrading: true,
         migrating: true,
         settled: false,
         steps: [step("a/ingest", "done"), step("b/ingest", "running")],
@@ -262,6 +287,7 @@ describe("upgrading", () => {
     expect(passing.rows.map((r) => r.said)).toEqual(["Done", "Updating…"]);
     const rerunning = upgradingView(
       {
+        upgrading: true,
         migrating: false,
         settled: true,
         steps: [],
@@ -325,7 +351,7 @@ describe("the upgrade's re-run, as the Sources card's rows say it", () => {
       ["Search index", "waiting", "Waiting"],
     ]);
     const view = upgradingView(
-      { migrating: false, settled: true, steps: [], rerender: [], request: "up" },
+      { upgrading: true, migrating: false, settled: true, steps: [], rerender: [], request: "up" },
       rows,
     );
     expect(view.label).toBe("Re-running 2 sources");

@@ -47,9 +47,10 @@ sync_scope_state
 
 == beeper/raw ==
 beeper_media_files
+    id
+    server
     rel_path
     blake3
-    size_bytes
 
 == chatgpt/raw ==
 chatgpt_attachments

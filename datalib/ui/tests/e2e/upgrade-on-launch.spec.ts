@@ -10,6 +10,7 @@
 import { test, expect, type Page } from "@playwright/test";
 
 type Upgrade = {
+  upgrading: boolean;
   migrating: boolean;
   settled: boolean;
   steps: { step: string; state: string; error: string | null }[];
@@ -34,6 +35,7 @@ async function launchWith(page: Page, upgrade: Upgrade) {
 }
 
 const MIGRATING: Upgrade = {
+  upgrading: true,
   migrating: true,
   settled: false,
   steps: [
@@ -48,6 +50,7 @@ const MIGRATING: Upgrade = {
 };
 
 const MIGRATED: Upgrade = {
+  upgrading: true,
   migrating: false,
   settled: true,
   steps: [
@@ -118,6 +121,7 @@ test("a step the pass could not ask turns the pill red, not a dialog, until dism
   page,
 }) => {
   await launchWith(page, {
+    upgrading: false,
     migrating: false,
     settled: true,
     steps: [

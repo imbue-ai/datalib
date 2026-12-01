@@ -34,7 +34,7 @@ impl SourceRender for NotionRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        use crate::render::{parse_api_dir, render::render_from_store, tree};
+        use crate::render::{parse_api_dir, render::render_notion, tree};
         let parsed = parse_api_dir(raw_path, ctx.raw_range())
             .with_context(|| format!("notion parse {}", raw_path.display()))?;
         // Every render unit this run renders — page or thread — is declared
@@ -54,12 +54,12 @@ impl SourceRender for NotionRender {
             || Ok(tree::containers(ctx.name, &parsed.tree)),
         )?;
         let mut on_doc = |md| ctx.emit_doc(md);
-        let s = render_from_store(
+        let s = render_notion(
             &parsed,
             ctx.name,
+            &datalib_etl::blob_cas::step_of_tree(raw_path),
             ctx.progress,
             &mut on_doc,
-            ctx.page_size.bytes,
         )
         .context("render_notion")?;
         ctx.finish(&s.render_units, parsed.head.as_deref())?;
