@@ -294,6 +294,16 @@ pub enum Photo {
         blake3: String,
         content_type: String,
     },
+    /// The image, in the blob store of the step `step`, linked by its key
+    /// there, the ref `file` on the edge table `edge`, with the type the
+    /// store holds it as. A render writes one only for a photo the store
+    /// holds, so a page never draws a photo it cannot load.
+    Keyed {
+        step: String,
+        edge: String,
+        file: String,
+        content_type: String,
+    },
     /// Only where it can be fetched; nothing fetched it yet.
     Url(String),
 }

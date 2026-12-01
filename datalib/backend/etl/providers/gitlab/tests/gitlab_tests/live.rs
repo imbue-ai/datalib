@@ -54,7 +54,7 @@ async fn gitlab_live_single_mr_snapshot() {
     let mr = &parsed.change_requests[0];
 
     let stanza = "gitlab";
-    let mut docs: Vec<datalib_etl_render::grid_index::RenderedMarkdown> = Vec::new();
+    let mut docs: Vec<datalib_etl_render::grid_index::RenderedDocument> = Vec::new();
     render_gitlab(
         &parsed,
         stanza,

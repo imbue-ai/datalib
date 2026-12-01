@@ -220,7 +220,7 @@ row, no sections — and its problem rows are the whole record of it.
 ### The markdown is in the store too
 
 There is no `.md` file. A renderer hands each document over as
-`RenderedMarkdown::sections`, and the store keeps them in `sections` and
+`RenderedDocument::sections`, and the store keeps them in `sections` and
 `drawings`, versioned with the document's rows, so a reader at a
 commit sees that commit's text. Search draws a document's text from the
 store (`IndexedMarkdownStore::index_docs`); the document view and
@@ -409,7 +409,7 @@ A renderer that keys none of its sections hands its page over as
 unkeyed pieces, drawn as one fragment; its boxes still get
 `contain: paint`. `grep -rlnE 'Section::(keyed|boxed)'
 datalib/backend/etl` lists the renderers that key theirs. Teaching
-another one is keying its `RenderedMarkdown::sections`, and the next
+another one is keying its `RenderedDocument::sections`, and the next
 render stores them.
 
 The cost is a sanitizer pass per message: in the unit tests' jsdom, a
@@ -431,7 +431,7 @@ Three shapes, in order:
    `chat-common`'s `Normalized*` types for the two chat families,
    `contact-common`'s for contacts.
 3. **The rows** — `GridRow` + `EdgeRow`, handed back through
-   `ctx.emit_doc` as a `RenderedMarkdown` and written into the
+   `ctx.emit_doc` as a `RenderedDocument` and written into the
    source's render store.
 
 (1) → (2) is parse; (2) → (3) plus the markdown is render. Both are
@@ -1213,7 +1213,7 @@ never claims a source row's id.
 What this asks of a renderer is nothing beyond the contract above: a
 render must be a pure function of the raw rows at a pin (no per-run
 stamp in a row), every row and section must carry a stable uuid, and
-the renderer must say what its sections are (`RenderedMarkdown.sections`,
+the renderer must say what its sections are (`RenderedDocument.sections`,
 concatenated they are the document's markdown) rather than leaving the driver to
 parse them back. A renderer that declares no sections has its
 documents diff as one block.

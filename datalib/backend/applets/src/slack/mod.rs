@@ -480,12 +480,12 @@ mod tests {
     use datalib_schema::providers::Provider;
 
     fn put_thread(dir: &Path, md: &str, rows: Vec<datalib_schema::grid_rows::GridRow>) {
-        use datalib_etl_render::grid_index::RenderedMarkdown;
+        use datalib_etl_render::grid_index::RenderedDocument;
         use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 
         let store = IndexedMarkdownStore::open(dir).unwrap();
         store
-            .put_document(&RenderedMarkdown {
+            .put_document(&RenderedDocument {
                 text_hash_blake3: None,
                 document_uuid: md.to_string(),
                 source_id: "slack".into(),

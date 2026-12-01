@@ -422,7 +422,7 @@ fn placeholders(rows: usize, per_row: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grid_index::{apply_one, delete_documents, open_index, RenderedMarkdown, WriteLock};
+    use crate::grid_index::{apply_one, delete_documents, open_index, RenderedDocument, WriteLock};
     use datalib_schema::grid_rows::GridRow;
     use datalib_schema::providers::Provider;
     use datalib_schema::search_terms::SearchTermKind;
@@ -491,7 +491,7 @@ mod tests {
     }
 
     /// A document of one row: its uuid, its author's handle, its title.
-    fn doc(uuid: &str, handle: &str, title: &str) -> RenderedMarkdown {
+    fn doc(uuid: &str, handle: &str, title: &str) -> RenderedDocument {
         let row = GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Claude)
@@ -506,7 +506,7 @@ mod tests {
             .document_uuid(Some(uuid.to_string()))
             .build()
             .unwrap();
-        RenderedMarkdown {
+        RenderedDocument {
             text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: "enterprise".into(),
@@ -539,7 +539,7 @@ mod tests {
             Grid { _dir: dir, pool }
         }
 
-        async fn seal(&self, put: &[RenderedMarkdown], remove: &[&str]) {
+        async fn seal(&self, put: &[RenderedDocument], remove: &[&str]) {
             let lock = WriteLock::for_index(self.pool.clone());
             for md in put {
                 apply_one(&lock, md).await.unwrap();
@@ -697,7 +697,7 @@ mod tests {
         assert!(g.holds("Kept").await);
     }
 
-    fn supplied(md: &mut RenderedMarkdown, terms: &[(SearchTermKind, &str)]) {
+    fn supplied(md: &mut RenderedDocument, terms: &[(SearchTermKind, &str)]) {
         md.rows[0].set_supplied_terms(terms.iter().map(|(k, v)| SearchTerm::new(*k, *v)));
     }
 

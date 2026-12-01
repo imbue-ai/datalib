@@ -66,6 +66,15 @@ const props = defineProps<{
 
 const AUTOSAVE_PAUSE_MS = 700;
 
+/// The photo would not load (the server answers 404 for bytes it does not
+/// hold): the drop zone shows its placeholder rather than a broken image,
+/// until the card names another photo.
+const thumbFailed = ref(false);
+watch(
+  () => props.photoUrl,
+  () => (thumbFailed.value = false),
+);
+
 const published = ref<ContactEdit | null>(null);
 const editing = ref(false);
 const form = ref<ContactEdit>({ name: "", note: null, fields: [] });
@@ -560,7 +569,13 @@ onUnmounted(() => {
         @dragleave="dropping = false"
         @drop.prevent.stop="onPhotoDrop"
       >
-        <img v-if="props.photoUrl" class="contact-edit-thumb" :src="props.photoUrl" alt="" />
+        <img
+          v-if="props.photoUrl && !thumbFailed"
+          class="contact-edit-thumb"
+          :src="props.photoUrl"
+          alt=""
+          @error="thumbFailed = true"
+        />
         <span v-else>Drop a photo</span>
       </div>
       <input

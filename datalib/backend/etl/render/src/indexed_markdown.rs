@@ -34,7 +34,7 @@ use datalib_schema::source_contact_handles::DDL as SOURCE_CONTACT_HANDLES_DDL;
 use datalib_schema::source_contacts::DDL as SOURCE_CONTACTS_DDL;
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
-use crate::grid_index::{RenderedMarkdown, WriteLock};
+use crate::grid_index::{RenderedDocument, WriteLock};
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -157,7 +157,7 @@ pub fn index_key(
 /// write beside `grid_index::apply_one`. A document read back from the
 /// store has no sections, and keeps the ones it has, as it keeps its
 /// layout.
-async fn put_sections(write_lock: &WriteLock, md: &RenderedMarkdown) -> Result<()> {
+async fn put_sections(write_lock: &WriteLock, md: &RenderedDocument) -> Result<()> {
     if !md.rows.is_empty() && md.sections.is_empty() {
         return Ok(());
     }
@@ -843,7 +843,7 @@ impl IndexedMarkdownStore {
     /// doltlite's content-addressed tables then carry no diff for it —
     /// that, and nothing here, is how "unchanged" is decided. A document
     /// with no rows is removed; its problems stay.
-    pub fn put_document(&self, md: &RenderedMarkdown) -> Result<()> {
+    pub fn put_document(&self, md: &RenderedDocument) -> Result<()> {
         if let Some(row) = md
             .rows
             .iter()
@@ -2057,7 +2057,7 @@ impl IndexedMarkdownStore {
         })
     }
 
-    pub fn documents(&self, pin: &datalib_etl::pin::Pin) -> Result<Vec<RenderedMarkdown>> {
+    pub fn documents(&self, pin: &datalib_etl::pin::Pin) -> Result<Vec<RenderedDocument>> {
         self.documents_matching(None, pin)
     }
 
@@ -2130,7 +2130,7 @@ impl IndexedMarkdownStore {
         &self,
         only: Option<&HashSet<String>>,
         pin: &datalib_etl::pin::Pin,
-    ) -> Result<Vec<RenderedMarkdown>> {
+    ) -> Result<Vec<RenderedDocument>> {
         let _ = pin; // the reader was opened at it, in `open_for_reading`
         blocking(async {
             // Only the documents asked for: an unchanged source asks for
@@ -2257,7 +2257,7 @@ impl IndexedMarkdownStore {
                     .and_then(|v| v.rsplit('.').next())
                     .and_then(|s| s.parse::<u32>().ok())
                     .unwrap_or(0);
-                out.push(RenderedMarkdown {
+                out.push(RenderedDocument {
                     document_uuid: md.document_uuid.clone(),
                     source_id: md.source_id.clone(),
                     upstream_cursor: md.upstream_cursor.clone(),
@@ -2561,12 +2561,12 @@ mod tests {
             .expect("row")
     }
 
-    fn doc(document_uuid: &str, label: &str) -> RenderedMarkdown {
+    fn doc(document_uuid: &str, label: &str) -> RenderedDocument {
         doc_with(document_uuid, label, Vec::new())
     }
 
-    fn doc_with(document_uuid: &str, _label: &str, problems: Vec<ProblemRow>) -> RenderedMarkdown {
-        RenderedMarkdown {
+    fn doc_with(document_uuid: &str, _label: &str, problems: Vec<ProblemRow>) -> RenderedDocument {
+        RenderedDocument {
             text_hash_blake3: None,
             document_uuid: document_uuid.to_string(),
             source_id: "src".into(),
@@ -2962,7 +2962,7 @@ mod tests {
             )
             .unwrap()
         };
-        let with = |id: &str, sections: Vec<Section>| RenderedMarkdown {
+        let with = |id: &str, sections: Vec<Section>| RenderedDocument {
             sections,
             ..doc(id, "fp")
         };
@@ -3193,7 +3193,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
         for id in ["a", "b"] {
-            let d = RenderedMarkdown {
+            let d = RenderedDocument {
                 sections: vec![
                     Section::unkeyed("Page text\n".into()),
                     Section::item(
@@ -3296,7 +3296,7 @@ mod tests {
             .unwrap()
             .expect("a committed store is readable");
         let pin = rd.pin().unwrap().clone();
-        let shape = |docs: Vec<RenderedMarkdown>| -> Vec<(String, Vec<String>, Vec<String>)> {
+        let shape = |docs: Vec<RenderedDocument>| -> Vec<(String, Vec<String>, Vec<String>)> {
             docs.into_iter()
                 .map(|d| {
                     (
@@ -3579,7 +3579,7 @@ mod tests {
         assert_eq!(n, 1, "one row, not two");
     }
 
-    fn doc_in(document_uuid: &str, row_uuid: &str, fp: &str) -> RenderedMarkdown {
+    fn doc_in(document_uuid: &str, row_uuid: &str, fp: &str) -> RenderedDocument {
         let mut d = doc(document_uuid, fp);
         d.rows = vec![row(row_uuid, document_uuid)];
         d
@@ -3928,7 +3928,7 @@ mod tests {
             boxed("d"),
             boxed("e"),
         ];
-        st.put_document(&RenderedMarkdown {
+        st.put_document(&RenderedDocument {
             sections: sections.clone(),
             ..doc("d1", "fp")
         })
