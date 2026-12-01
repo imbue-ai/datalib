@@ -293,7 +293,7 @@ impl Open {
 
     /// Whether step `i` is in its scope: a root, or downstream of one.
     fn reaches(&self, graph: &Graph, i: usize) -> bool {
-        graph.downstream_of(&self.request(graph).roots)[i]
+        graph.downstream_of(&self.request(graph, false).roots)[i]
     }
 
     /// Its part in step `i`'s invocation that just ended, whatever served
@@ -330,7 +330,7 @@ impl Open {
         queue: &mut ConsumerQueues,
         sink: &dyn crate::events::EventSink,
     ) -> Vec<RequestStep> {
-        let scope = graph.downstream_of(&self.request(graph).roots);
+        let scope = graph.downstream_of(&self.request(graph, false).roots);
         let mut rows = Vec::new();
         for &i in &graph.topo {
             let id = &graph.steps[i].id;
@@ -1404,6 +1404,7 @@ impl Runner {
                             stopped.push(was_open.unwrap_or(Open {
                                 id: row.id,
                                 roots: Vec::new(),
+                                opened_by: row.opened_by,
                                 opened: Seq(0),
                                 opened_at: row.opened_at,
                                 parts: BTreeMap::new(),
