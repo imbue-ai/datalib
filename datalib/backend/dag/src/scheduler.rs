@@ -46,8 +46,14 @@ pub(crate) fn invocation_env(
         datalib_step_protocol::env::DATALIB_DAG_INVOCATION_ID.into(),
         invocation.into(),
     );
-    env.insert(datalib_step_protocol::env::DATALIB_DAG_RUN_ID.into(), invocation.into());
-    env.insert(datalib_step_protocol::env::DATALIB_DAG_NOW.into(), now.into());
+    env.insert(
+        datalib_step_protocol::env::DATALIB_DAG_RUN_ID.into(),
+        invocation.into(),
+    );
+    env.insert(
+        datalib_step_protocol::env::DATALIB_DAG_NOW.into(),
+        now.into(),
+    );
     env
 }
 
