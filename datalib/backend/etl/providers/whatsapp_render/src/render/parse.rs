@@ -256,8 +256,8 @@ async fn parse_async(
     }
 
     // 3) Media joined to its `wa_media_files` row, the file's edge: a page
-    //    links the file by its path's key, held or not, and the blake3 the
-    //    row holds is what chat-common reads the held file's size by.
+    //    links the file by its path's key, held or not, and a held file's
+    //    path is what chat-common reads its size by.
     let media_rows = sql!(
         "whatsapp_render.list_message_media_with_blake3",
         "SELECT m.message_row_id, m.file_path, m.mime_type, m.file_size, \
@@ -281,7 +281,8 @@ async fn parse_async(
         let mime_type: Option<String> = r.get("mime_type");
         let file_size: Option<i64> = r.get("file_size");
         let media_caption: Option<String> = r.get("media_caption");
-        let ref_id: Option<String> = r.get("blake3");
+        let blake3: Option<String> = r.get("blake3");
+        let ref_id = blake3.and(file_path.clone());
         let inputs = &chats[msg_chat_by_rowid[&message_row_id]].inputs;
         inputs.read("message_media", &message_row_id.to_string());
         // The registry row is declared by its id, as a diff names it; one

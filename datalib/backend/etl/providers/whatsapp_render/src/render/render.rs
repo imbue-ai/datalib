@@ -165,19 +165,17 @@ pub fn render_all(
     Ok((scan.head, render_units))
 }
 
-/// SQL projection resolving an attachment's `ref_id` — the file's
-/// blake3, which render stamps onto each `NormalizedAttachment` — to
-/// its CAS entry, for the held file's size and type. Consumed by
-/// `BlobBundle::load_many`, a batch of chats at a time. A row exists only
-/// for a file the scan actually saw, so a half-extracted `Media/` tree
-/// simply yields no bytes. Two files with the same bytes are one entry.
+/// SQL projection resolving an attachment's `ref_id` — the path of a
+/// file the store holds — to its CAS entry, for the file's size and
+/// type. Consumed by `BlobBundle::load_many`, a batch of chats at a time.
+/// A row exists only for a file the scan actually saw, so a
+/// half-extracted `Media/` tree simply yields no bytes.
 const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT blake3 AS ref_id, blake3,
+    SELECT relative_path AS ref_id, blake3,
            NULL AS content_type,
-           min(relative_path) AS upstream_name
-      FROM wa_media_files
-     WHERE blake3 IN ({placeholders})
-     GROUP BY blake3";
+           relative_path AS upstream_name
+      FROM wa_media_files INDEXED BY wa_media_files_by_relative_path
+     WHERE relative_path IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// What changed between two commits, as chat JIDs: the ones HEAD still
 /// carries (re-render) and the ones it does not (gone upstream).
