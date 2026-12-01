@@ -389,6 +389,11 @@ one as the end of a listing would silently truncate.
 | `listed_pages` | roots mode only: each page the walk down or the search listed, at its `last_edited_time` | — |
 | `coverage` | the stretch of edit times the search has read, scope `search` (`roots` in roots mode) | — |
 
+The render links each upload by its key,
+`/data/<group>/<function>/ref/notion_attachments/<slot>`, whether or not
+its bytes are held, so an upload that lands later changes no document
+and renders nothing again; the key resolves once it lands.
+
 `page_markdown` is its own table so `dolt_diff_page_markdown` means
 exactly "the body changed", separate from "a property changed".
 `page_comments` is its own row so that a page being written again does
@@ -491,9 +496,8 @@ so instead of quoting something that no longer exists.
 A page is one render unit and a comment thread another, each keyed by its
 Notion id. When a render unit renders it declares every raw row it read
 (`render_inputs` in the render store): a page its `pages` row, its
-`page_markdown` row, every `notion_attachments` row — bytes fetched or
-not — its author's `users` row, found or not, and every `tree` row on
-its path, found or not; a thread its
+`page_markdown` row, its author's `users` row, found or not, and every
+`tree` row on its path, found or not; a thread its
 `comments`, its page (for the title) and its `comment_anchors` block;
 the databases and unmirrored pages all of `tree`.
 The render step diffs those tables from the commit it last completed

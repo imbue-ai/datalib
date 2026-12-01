@@ -53,7 +53,8 @@ use datalib_sql::{sql, Sql};
 /// v11: the project is emitted once, not copied into every session.
 /// v12: an image in a prompt or a tool's result is drawn from the blob
 ///     store.
-pub const RENDER_VERSION: u32 = 12;
+/// v13: an image is linked by its key, held or not.
+pub const RENDER_VERSION: u32 = 13;
 
 /// Who the harness's own rows are by: what it writes in the person's place,
 /// a tool's result, its system notes. A tool's name is not a person, and

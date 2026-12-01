@@ -141,12 +141,15 @@ database per source, at
 
 The human artifact is markdown with YAML frontmatter, spelled from the
 store; `datalib-step markdown` writes it out as `.md` files for whoever
-wants them. An attachment its source's blob store holds is linked there, at
-`/data/<group>/<function>/blob/<hash>`, which `datalib-http` answers
-([`blob_store/README.md`](../../datalib/backend/blob_store/README.md)).
-An email's attachments and inline images are MIME parts of the `.eml`
-its blob store holds, linked inside it at
-`/data/<group>/<function>/blob/<eml hash>/part/<part hash>`. A
+wants them. A file is linked by its key,
+`/data/<group>/<function>/ref/<edge table>/<ref>`, whether or not its
+source's blob store holds it yet, which `datalib-http` answers once it
+does ([`blob_store/README.md`](../../datalib/backend/blob_store/README.md)
+§"Keys"); a source not on keys yet links what its blob store holds at
+`/data/<group>/<function>/blob/<hash>`. An email's attachments and
+inline images are MIME parts of the `.eml` its blob store holds, linked
+inside it by the `.eml`'s key,
+`/data/<group>/<function>/ref/email_blobs/<blob id>/part/<part hash>`. A
 person's photo is linked in its source's blob store too
 ([`contacts.md`](contacts.md) §"Photos"), so nothing a page shows is
 written beside it.
@@ -1154,8 +1157,8 @@ its attachments, weighs them with `BlobBundle::sizes_many` (the blob
 store's `byte_len`, no bytes read), and `render_batched` loads and
 renders one batch at a time; `render_batched_at` reopens the raw store
 at the commit a parse read (`BlobsAt`) for a render whose parse has
-closed it. Beeper weighs its documents from what its parse recorded,
-and Notion loads its pages' bundles through `PageBlobs`. A person's
+closed it. Beeper weighs its documents from what its parse recorded.
+Notion loads no bytes: a page names each upload by its key. A person's
 photo is only ever a link, so no render loads one. A chat's bundle is never
 split, so one very large chat is still one batch. Only email's bundles
 hold bytes, its `.eml`s, which it renders from; everyone else's name the
