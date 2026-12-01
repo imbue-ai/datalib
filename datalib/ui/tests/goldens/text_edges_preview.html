@@ -701,13 +701,13 @@ code.hljs {
   padding: 0.1rem 0.45rem;
   opacity: 0.8;
 }
-/* A file the source knows of but does not hold. One that can be
-   fetched on request (`data-ref`) offers it on a right-click. */
+/* A file the source knows of but does not hold. One named by its key
+   (`data-key`) offers to fetch it on a right-click. */
 .chat-body .file-missing {
   color: var(--datalib-muted, #94a3b8);
   font-style: italic;
 }
-.chat-body .file-missing[data-ref] {
+.chat-body .file-missing[data-key] {
   border-bottom: 1px dashed var(--datalib-border, #d8d8d8);
   cursor: context-menu;
 }

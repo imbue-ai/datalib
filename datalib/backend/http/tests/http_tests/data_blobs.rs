@@ -1,6 +1,7 @@
 //! `GET /data/<group>/<function>/blob/<hash>[/part/<hash>]` — a step's
 //! blob store row, or a part of an email stored there, by the address a
-//! page links it with.
+//! page links it with; `…/ref/<edge>/<ref>`, a key; and `POST
+//! /api/data/held`, which keys a page names are held.
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
@@ -73,6 +74,59 @@ async fn get(app: &axum::Router, uri: &str) -> axum::response::Response {
         )
         .await
         .unwrap()
+}
+
+/// Files `hash` under the key `(edge, r)` in the blob store under `tree`.
+async fn hold(tree: &Path, edge: &str, r: &str, hash: &str) {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(SqliteConnectOptions::new().filename(tree.join(datalib_blob_store::BLOBS_DB)))
+        .await
+        .unwrap();
+    Sql::ddl(test_sql_id!(), datalib_blob_store::REFS_DDL)
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+    test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES (?, ?, ?)")
+        .query()
+        .bind(edge)
+        .bind(r)
+        .bind(hash)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+}
+
+/// What `POST /api/data/held` answers for `addresses`.
+async fn held(app: &axum::Router, addresses: &[&str]) -> Vec<String> {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/data/held")
+                .header("x-datalib-token", TEST_TOKEN)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "addresses": addresses }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    answer["held"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap().to_string())
+        .collect()
 }
 
 fn header_of(resp: &axum::response::Response, name: header::HeaderName) -> Option<&str> {
@@ -406,6 +460,17 @@ async fn a_key_answers_its_bytes_once_they_land() {
         "nothing is held yet"
     );
     assert_eq!(header_of(&before, header::CACHE_CONTROL), Some("no-store"));
+    let outside = root.path().join("no-such-group/ingest");
+    let outside_hash = blob_store(&outside, &[(Some("image/png"), b"\x89PNG shield")]).await;
+    hold(&outside, "notion_attachments", slot, &outside_hash[0]).await;
+    let elsewhere =
+        datalib_blob_store::ref_address("no-such-group/ingest", "notion_attachments", slot);
+    let asked = [
+        address.as_str(),
+        elsewhere.as_str(),
+        "/data/pdfs/ingest/blob/x",
+    ];
+    assert!(held(&app, &asked).await.is_empty(), "nothing is held yet");
 
     test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES (?, ?, ?)")
         .query()
@@ -428,6 +493,11 @@ async fn a_key_answers_its_bytes_once_they_land() {
         .await
         .unwrap();
     assert_eq!(&body[..], b"\x89PNG shield");
+    assert_eq!(
+        held(&app, &asked).await,
+        std::slice::from_ref(&address),
+        "the key now held, as the page wrote it; not one in a tree no group of the config has"
+    );
 
     for other in [
         datalib_blob_store::ref_address("pdfs/ingest", "slack_attachments", slot),

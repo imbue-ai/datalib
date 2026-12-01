@@ -23,9 +23,10 @@ use super::mrkdwn::{mentioned_users, resolve_mentions, to_commonmark, Labels};
 use super::parse::{ParsedSlack, Shared, SlackStore, SlackThreadRenderUnit};
 use super::{cards, emoji};
 use super::{ids, slack_link, ts_to_ms, Channel, Message};
+use datalib_etl_chat_common::FileKey;
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
-use datalib_etl_slack::ingest::schema_raw::split_key;
+use datalib_etl_slack::ingest::schema_raw::{split_key, SlackAttachmentRow};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::problems::{Problem, Reason, Severity};
 use datalib_schema::providers::Provider;
@@ -107,7 +108,6 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: true,
     }
 }
 
@@ -170,6 +170,7 @@ pub fn render_store(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        &store.blob_step,
         store.threads,
         progress,
         on_doc_complete,
@@ -231,6 +232,7 @@ impl PagedChats for Chats<'_> {
 pub fn render_all(
     parsed: &ParsedSlack,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
 ) -> Result<RenderSummary> {
@@ -239,6 +241,7 @@ pub fn render_all(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        blob_step,
         parsed.threads.len(),
         progress,
         on_doc_complete,
@@ -763,6 +766,7 @@ fn build_attachments(raw: &Value) -> Vec<NormalizedAttachment> {
                         mime_type,
                         byte_len: f.get("size").and_then(|v| v.as_i64()),
                         source_url,
+                        key: ref_id.as_deref().map(FileKey::of::<SlackAttachmentRow>),
                         ref_id,
                     }
                 })
@@ -1119,7 +1123,7 @@ mod tests {
             }],
         };
         let mut docs = Vec::new();
-        render_all(&parsed, "src", &Progress::noop(), &mut |d| {
+        render_all(&parsed, "src", "src/ingest", &Progress::noop(), &mut |d| {
             docs.push(d);
             Ok(())
         })
@@ -1242,7 +1246,7 @@ mod tests {
                 .into(),
         };
         let mut docs = Vec::new();
-        render_all(&parsed, "src", &Progress::noop(), &mut |d| {
+        render_all(&parsed, "src", "src/ingest", &Progress::noop(), &mut |d| {
             docs.push(d);
             Ok(())
         })

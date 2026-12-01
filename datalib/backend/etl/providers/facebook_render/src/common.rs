@@ -64,7 +64,6 @@ pub fn profile(
         render_version: RENDER_VERSION,
         text_format,
         layout: datalib_etl_chat_common::Layout::Conversation,
-        fetch_on_request: false,
     }
 }
 
@@ -158,6 +157,7 @@ pub fn media_attachment(
         byte_len: None,
         source_url: None,
         ref_id: Some(uri.to_string()),
+        key: Some(datalib_etl_chat_common::FileKey::of::<MediaBlobRow>(uri)),
     })
 }
 

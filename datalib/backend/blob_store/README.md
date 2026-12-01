@@ -70,8 +70,12 @@ For a key, the server checks that the edge is lowercase letters, digits
 and `_`, takes the rest of the path as the ref, less a trailing
 `/part/<hash>`, and reads `refs`. A key that holds nothing yet is "not
 found", and the server never fetches anything to answer it: the bytes
-come only from the step's own download. A page draws a key that is not
-found as a file not downloaded yet.
+come only from the step's own download. `POST /api/data/held` takes the
+key addresses a page found in a body and answers the ones that hold
+bytes, reading each step's store once (`held_refs`); it reads an address
+back only in the exact spelling `ref_address` writes
+(`parse_ref_address`). A page draws a key that is not held as a file not
+downloaded yet.
 
 A row never changes, so the answer tells the browser to keep it. A
 key's answer is asked again every time (`no-cache`, and `no-store` while

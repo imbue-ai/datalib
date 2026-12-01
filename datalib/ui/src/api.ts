@@ -364,6 +364,21 @@ export function remoteMediaUrl(url: string, ctx: RemoteContext): string {
   return `/api/remote_media?url=${encodeURIComponent(url)}${remoteContextParams(ctx)}`;
 }
 
+/// Which of the file keys a body names hold bytes in their source's blob
+/// store, by address (`datalib/backend/blob_store/README.md`).
+export async function checkKeys(addresses: string[], signal?: AbortSignal): Promise<Set<string>> {
+  if (addresses.length === 0) return new Set();
+  const r = await fetch("/api/data/held", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ addresses }),
+    signal,
+  });
+  if (!r.ok) throw new Error(`POST /api/data/held → ${r.status}: ${await r.text()}`);
+  const { held } = (await r.json()) as { held: string[] };
+  return new Set(held);
+}
+
 /// Which of `urls` a row lets load for `ctx`, each with its row. A
 /// URL not in the answer is held.
 export async function checkRemote(

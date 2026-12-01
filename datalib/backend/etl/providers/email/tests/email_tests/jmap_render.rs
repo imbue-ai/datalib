@@ -79,6 +79,7 @@ fn render(parsed: &ParsedEmail, source: &str, outlink: OutlinkFormat) -> Vec<Ren
         &parsed.shared,
         &parsed.docs,
         source,
+        &format!("{source}/ingest"),
         Some(outlink),
         &Progress::noop(),
         &mut |doc| {

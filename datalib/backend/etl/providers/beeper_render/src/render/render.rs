@@ -72,6 +72,7 @@ pub fn render_all(
     let rendered = render_open(
         parsed,
         source_id,
+        &blob_cas::step_of_store(raw_db_path),
         progress,
         on_doc_complete,
         cas.as_ref(),
@@ -88,6 +89,7 @@ pub fn render_all(
 fn render_open(
     parsed: &ParsedBeeper,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
     cas: Option<&blob_cas::BlobCas>,
@@ -110,6 +112,7 @@ fn render_open(
         let mut renderer = ChatRenderer::new(
             &network.profile,
             source_id,
+            blob_step,
             network.chats.len(),
             progress,
             &mut *on_doc_complete,

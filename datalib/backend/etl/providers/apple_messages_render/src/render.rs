@@ -103,7 +103,6 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: false,
     }
 }
 
@@ -192,6 +191,7 @@ pub fn render(
         &profile(),
         &changed.chats,
         source_id,
+        &datalib_etl::blob_cas::step_of_tree(raw_dir),
         &HashMap::new(),
         progress,
         on_doc_complete,
@@ -350,6 +350,7 @@ async fn load(
                 byte_len: r.get::<Option<i64>, _>("total_bytes").filter(|n| *n > 0),
                 source_url: filename,
                 ref_id: None,
+                key: None,
             });
     }
 

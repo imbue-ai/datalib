@@ -306,6 +306,8 @@ fn routes(state: AppState) -> Router {
         )
         .route("/api/remote_media/fetched", get(remote_media::list_media))
         .route("/api/remote_media/check", post(remote_media::check))
+        // Which keys a document names hold bytes (data.rs).
+        .route("/api/data/held", post(data::post_held))
         // Component code, addressed by content. Flat across every
         // namespace, so byte-identical components resolve to one URL
         // and the browser evaluates them once. See frontend.rs.

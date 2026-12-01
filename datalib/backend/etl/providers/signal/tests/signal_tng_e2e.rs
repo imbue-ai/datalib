@@ -182,6 +182,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
         let render_summary = render_all(
             &parsed,
             "signal-tng",
+            &datalib_etl::blob_cas::step_of_tree(&raw_db_path),
             &progress,
             &mut on_doc_complete,
             // One render unit's attachments a batch.
@@ -225,19 +226,18 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
 
     // PNG attachment surfaces as an inline image under the "Make it
     // so." message, with the upstream filename as the alt text, linked
-    // at its address in the source's blob store.
-    let png_hash = datalib_etl::blob_cas::blake3_hex(TINY_PNG);
+    // by its key in the source's blob store.
     assert!(
-        md.contains(&format!(
-            "![delta-shield.png](/data/raw/signal/blob/{png_hash})"
-        )),
+        md.contains("![delta-shield.png](/data/raw/signal/ref/chat_item_attachments/"),
         "expected the image attachment to link the blob store in:\n{md}"
     );
     let cas = datalib_etl::blob_cas::BlobCas::open_reader(&datalib_etl::blob_cas::cas_path_for(
         &datalib_etl::doltlite_raw::db_path_for(&raw_db_path),
     ))
     .await?;
-    let stored = cas.get(&png_hash).await?;
+    let stored = cas
+        .get(&datalib_etl::blob_cas::blake3_hex(TINY_PNG))
+        .await?;
     cas.close().await;
     assert_eq!(
         stored.map(|o| o.bytes).as_deref(),
@@ -308,6 +308,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     let render_summary_2 = render_all(
         &parsed2,
         "signal-tng",
+        &datalib_etl::blob_cas::step_of_tree(&raw_db_path),
         &progress,
         &mut |doc: RenderedMarkdown| -> Result<()> {
             rendered_docs_second_pass.push(doc);
@@ -761,6 +762,7 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
     render_all(
         &parsed,
         "signal-tng",
+        &datalib_etl::blob_cas::step_of_tree(&store),
         &Progress::noop(),
         &mut |doc| {
             mds.push(join(&doc.sections));
@@ -769,10 +771,14 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
         1,
     )?;
     assert_eq!(mds.len(), 1);
-    let png_hash = datalib_etl::blob_cas::blake3_hex(TINY_PNG);
+    let key = datalib_blob_store::ref_address(
+        &datalib_etl::blob_cas::step_of_tree(&store),
+        "chat_item_attachments",
+        &media_name,
+    );
     assert!(
-        mds[0].contains("![delta-shield.png](") && mds[0].contains(&format!("/blob/{png_hash})")),
-        "the attachment links the old phone's bytes in:\n{}",
+        mds[0].contains(&format!("![delta-shield.png]({key})")),
+        "the attachment names the key whose edge holds the old phone's bytes in:\n{}",
         mds[0]
     );
     Ok(())
@@ -1457,6 +1463,7 @@ async fn render_signal(
         render_all(
             &parsed,
             "signal-tng",
+            &datalib_etl::blob_cas::step_of_tree(&store),
             &Progress::noop(),
             &mut |d: RenderedMarkdown| {
                 docs.push(d);

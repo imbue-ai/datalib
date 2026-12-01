@@ -319,6 +319,7 @@ async fn parse_async(
                 byte_len: file_size,
                 source_url: file_path.clone().or_else(|| media_caption.clone()),
                 ref_id,
+                key: None,
             });
     }
 

@@ -65,14 +65,24 @@ pub struct CasInsert<'a, K> {
 /// writes bytes already in memory, so it lasts as long as the disk write.
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The id of the step whose tree holds the CAS at `cas_path`: a step
-/// writes `<data root>/<group>/<function>/`, so the two directories
-/// above the file. A page names the CAS by it (`datalib_blob_store::address`).
+/// The id of the step whose tree holds the CAS at `cas_path`. A page
+/// names the CAS by it (`datalib_blob_store::address`).
 fn step_of(cas_path: &Path) -> String {
-    let dirs: Vec<String> = cas_path
-        .parent()
-        .into_iter()
-        .flat_map(Path::components)
+    cas_path.parent().map(step_of_tree).unwrap_or_default()
+}
+
+/// The id of the step whose tree holds the raw store at
+/// `entity_db_path`, and the blob store beside it.
+pub fn step_of_store(entity_db_path: &Path) -> String {
+    step_of(&cas_path_for(entity_db_path))
+}
+
+/// The id of the step whose tree is `tree`: a step writes
+/// `<data root>/<group>/<function>/`, so its last two directories. A
+/// render names the blob store beside the raw store it reads by it.
+pub fn step_of_tree(tree: &Path) -> String {
+    let dirs: Vec<String> = tree
+        .components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect();
     dirs[dirs.len().saturating_sub(2)..].join("/")

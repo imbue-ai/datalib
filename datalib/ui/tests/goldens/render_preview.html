@@ -701,13 +701,13 @@ code.hljs {
   padding: 0.1rem 0.45rem;
   opacity: 0.8;
 }
-/* A file the source knows of but does not hold. One that can be
-   fetched on request (`data-ref`) offers it on a right-click. */
+/* A file the source knows of but does not hold. One named by its key
+   (`data-key`) offers to fetch it on a right-click. */
 .chat-body .file-missing {
   color: var(--datalib-muted, #94a3b8);
   font-style: italic;
 }
-.chat-body .file-missing[data-ref] {
+.chat-body .file-missing[data-key] {
   border-bottom: 1px dashed var(--datalib-border, #d8d8d8);
   cursor: context-menu;
 }
@@ -2008,7 +2008,7 @@ plt.savefig('surveys.png')
 <p>Summarize the away team report and describe the photos.</p>
 <p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="viewscreen.jpg"></p>
 <p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="beach.jpg"></p>
-<p>📎 <a href="/data/chatgpt-api/ingest/blob/4473037304ea1f988615657e0a9b3b318177adb5a3215911ffaa5597c33f531d">Away Team Report.pdf</a> — 400 B</p>
+<p>📎 <a href="/data/chatgpt-api/ingest/ref/chatgpt_attachments/file_tng0003">Away Team Report.pdf</a> — 400 B</p>
 </div>
 <details class="tool-group">
 <summary>🛠 1 tool step</summary>
@@ -2030,7 +2030,7 @@ plt.savefig('surveys.png')
 </div>
 <div id="m-0b81030b-c630-85bd-947f-8c9ccfe6c432" data-section-uuid="0b81030b-c630-85bd-947f-8c9ccfe6c432" class="msg msg--chatgpt">
 <h2><span class="msg-author">Tool</span> <time class="msg-ts" datetime="2370-10-28T08:03:10Z" title="2370-10-28 08:03:10 UTC">Wed Oct 28th, 2370 at 08:03</time></h2>
-<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="f612a31ba7cf5ab9edae17b65285ce5dde81c7365e11010b953ccd6cfff9d19e"></p>
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="file_tng0004"></p>
 </div>
 <details class="branch">
 <summary>✎ Another version · 1 message</summary>
@@ -2305,7 +2305,7 @@ Coil 2 is below threshold.
 <div id="m-0b75ba14-bb40-8501-9598-88138f280023" data-section-uuid="0b75ba14-bb40-8501-9598-88138f280023" class="msg msg--claude">
 <h2><a href="datalib:handle/me/self" title="Me" class="chip" data-handle="me:self">Me</a> <time class="msg-ts" datetime="2369-04-15T08:30:00Z" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
 <p>What's wrong with this medical-tricorder readout?</p>
-<p>🖼 <span class="file-missing">tricorder-readout.png — size unknown, not downloaded</span></p>
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="tricorder-readout.png"></p>
 </div>
 <div id="m-0b75ba15-6b08-8383-8951-f09944757e19" data-section-uuid="0b75ba15-6b08-8383-8951-f09944757e19" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-15T08:30:45Z" title="2369-04-15 08:30:45 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
@@ -2581,14 +2581,14 @@ plt.savefig(<span class="hljs-string">&#x27;holodeck_chart.png&#x27;</span>)
 <div id="m-0b7611f6-bf70-8e69-b5e0-27e3fb4f723e" data-section-uuid="0b7611f6-bf70-8e69-b5e0-27e3fb4f723e" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-05-02T10:03:50Z" title="2369-05-02 10:03:50 UTC">Fri May 2nd, 2369 at 10:03</time></h2>
 <p>Here is the chart, and the script that drew it.</p>
-<p>📎 <a href="/data/claude-api/ingest/blob/be39e008c0036098e1e19a97f6b8001825ce68fd0a693f5d8c4d02d093aae4e2">holodeck_chart.py</a> — 139 B</p>
+<p>📎 <a href="/data/claude-api/ingest/ref/claude_attachments/f8000004-1701-4d00-8000-0000000f8004">holodeck_chart.py</a> — 139 B</p>
 </div>
 <div id="m-0b7611f7-d0e0-85e0-869e-c55cb9e6bc24" data-section-uuid="0b7611f7-d0e0-85e0-869e-c55cb9e6bc24" class="msg msg--claude">
 <h2><a href="datalib:handle/me/self" title="Me" class="chip" data-handle="me:self">Me</a> <time class="msg-ts" datetime="2369-05-02T10:05:00Z" title="2369-05-02 10:05:00 UTC">Fri May 2nd, 2369 at 10:05</time></h2>
 <p>Here is the away team report and two photos from the holodeck. What do they show?</p>
 <p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="arch.png"></p>
 <p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="sherwood.png"></p>
-<p>📎 <a href="/data/claude-api/ingest/blob/4473037304ea1f988615657e0a9b3b318177adb5a3215911ffaa5597c33f531d">Away Team Report.pdf</a> — 400 B</p>
+<p>📎 <a href="/data/claude-api/ingest/ref/claude_attachments/f8000003-1701-4d00-8000-0000000f8003">Away Team Report.pdf</a> — 400 B</p>
 </div>
 <details class="branch">
 <summary>✎ Another version · 4 messages</summary>
@@ -3238,8 +3238,8 @@ Output:
 <div id="m-018f3370-7880-8c69-acd0-643b1ea98129" data-section-uuid="018f3370-7880-8c69-acd0-643b1ea98129" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000006" title="Geordi La Forge (discord:170100000000000006)" class="chip" data-handle="discord:170100000000000006">Geordi La Forge</a> <time class="msg-ts" datetime="2024-05-01T09:16:00Z" title="2024-05-01 09:16:00 UTC">Wed May 1st, 2024 at 09:16</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1235156257996801702/1235157767946241703" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Chroniton flux is climbing. Readings attached.</p>
-<p>📎 <a href="/data/discord/ingest/blob/5fe1d696d3ad347a0d1c13d49db936893a6e47a012e27e64bd4ea67ebb175218">aft_array.csv</a> — 249 B</p>
-<p>📎 <a href="/data/discord/ingest/blob/4d783dfb8910690f5ebaabf8bcdad0dfb643c4251b0a75a04cea278c8a505a98">phase_variance.lua</a> — 291 B</p>
+<p>📎 <a href="/data/discord/ingest/ref/discord_attachments/1235157767946241701">aft_array.csv</a> — 249 B</p>
+<p>📎 <a href="/data/discord/ingest/ref/discord_attachments/1235157767946241702">phase_variance.lua</a> — 291 B</p>
 </div>
 <div id="m-018f3372-4d40-84ad-aef6-362a4656b15c" data-section-uuid="018f3372-4d40-84ad-aef6-362a4656b15c" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> <time class="msg-ts" datetime="2024-05-01T09:18:00Z" title="2024-05-01 09:18:00 UTC">Wed May 1st, 2024 at 09:18</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1235156257996801702/1235158271262721701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3376,8 +3376,8 @@ Output:
 </div>
 <div id="m-018f3a7b-24e0-8762-9c23-734b725074dc" data-section-uuid="018f3a7b-24e0-8762-9c23-734b725074dc" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> <time class="msg-ts" datetime="2024-05-02T18:05:00Z" title="2024-05-02 18:05:00 UTC">Thu May 2nd, 2024 at 18:05</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224634426982401701/1235653283020801702" target="_blank" rel="noopener noreferrer">↗</a></h2>
-<p><audio controls src="/data/discord/ingest/blob/c5ad5a3427711b4538bc7eb16958f24d71898c9fd28d9533bf6b742f763e55a4"></audio></p>
-<p>🔊 <a href="/data/discord/ingest/blob/c5ad5a3427711b4538bc7eb16958f24d71898c9fd28d9533bf6b742f763e55a4">voice-message.ogg</a> — 6.7 KiB</p>
+<p><audio controls src="/data/discord/ingest/ref/discord_attachments/1235653283020801701"></audio></p>
+<p>🔊 <a href="/data/discord/ingest/ref/discord_attachments/1235653283020801701">voice-message.ogg</a> — 6.7 KiB</p>
 </div>
 <div id="m-018f3a7c-0f40-8e11-890d-34f070fbe182" data-section-uuid="018f3a7c-0f40-8e11-890d-34f070fbe182" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000007" title="Beverly Crusher (discord:170100000000000007)" class="chip" data-handle="discord:170100000000000007">Beverly Crusher</a> <time class="msg-ts" datetime="2024-05-02T18:06:00Z" title="2024-05-02 18:06:00 UTC">Thu May 2nd, 2024 at 18:06</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224634426982401701/1235653534679041701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3387,8 +3387,8 @@ Output:
 <div id="m-018f3a7c-f9a0-80cd-8b55-59520d766eb1" data-section-uuid="018f3a7c-f9a0-80cd-8b55-59520d766eb1" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> <time class="msg-ts" datetime="2024-05-02T18:07:00Z" title="2024-05-02 18:07:00 UTC">Thu May 2nd, 2024 at 18:07</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224634426982401701/1235653786337281702" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p><em>This</em> is a trombone.</p>
-<p><audio controls src="/data/discord/ingest/blob/730b0072c13027a621dc15a30559029be7bdac78dd60ff76a624aec1f6e83a08"></audio></p>
-<p>🔊 <a href="/data/discord/ingest/blob/730b0072c13027a621dc15a30559029be7bdac78dd60ff76a624aec1f6e83a08">trombone_practice.mp3</a> — 16.8 KiB</p>
+<p><audio controls src="/data/discord/ingest/ref/discord_attachments/1235653786337281701"></audio></p>
+<p>🔊 <a href="/data/discord/ingest/ref/discord_attachments/1235653786337281701">trombone_practice.mp3</a> — 16.8 KiB</p>
 </div>
 <div id="m-018f3a7f-b8c0-8802-bb0b-7298678279ad" data-section-uuid="018f3a7f-b8c0-8802-bb0b-7298678279ad" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000014" title="Lwaxana Troi 💐 (discord:170100000000000014)" class="chip" data-handle="discord:170100000000000014">Lwaxana Troi 💐</a> <time class="msg-ts" datetime="2024-05-02T18:10:00Z" title="2024-05-02 18:10:00 UTC">Thu May 2nd, 2024 at 18:10</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224634426982401701/1235654541312001701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3651,7 +3651,7 @@ Earl Grey,</p>
 <div id="m-018f35f5-0080-8136-8af4-bf4c2607cd57" data-section-uuid="018f35f5-0080-8136-8af4-bf4c2607cd57" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000001" title="Jean-Luc Picard (discord:170100000000000001)" class="chip" data-handle="discord:170100000000000001">Jean-Luc Picard</a> <time class="msg-ts" datetime="2024-05-01T21:00:00Z" title="2024-05-01 21:00:00 UTC">Wed May 1st, 2024 at 21:00</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224632917032961701/1235334935347201702" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p><strong>Captain's log, supplemental.</strong> The crew has taken to this century's habits with alarming ease. Mr. La Forge has discovered podcasts.</p>
-<p>📎 <a href="/data/discord/ingest/blob/1f2acb7a29ff7b723d8221daf6cd54ea03df3f07970c5873ac8b9d4ed62465e4">captains_log.pdf</a> — 1.5 KiB</p>
+<p>📎 <a href="/data/discord/ingest/ref/discord_attachments/1235334935347201701">captains_log.pdf</a> — 1.5 KiB</p>
 <p><span class="msg-reaction">📖 4<span class="msg-reactors"> <span id="m-018f35f5-0080-8869-b3b9-22def8a5f73b" data-section-uuid="018f35f5-0080-8869-b3b9-22def8a5f73b">4 people</span></span></span></p>
 </div>
 <div id="m-018f3b1b-5c80-89b9-a4df-ae6e6f985283" data-section-uuid="018f3b1b-5c80-89b9-a4df-ae6e6f985283" class="msg msg--discord msg--chat">
@@ -3672,18 +3672,19 @@ Earl Grey,</p>
 <div id="m-018f33d4-4360-8495-9268-a64b9c8e0215" data-section-uuid="018f33d4-4360-8495-9268-a64b9c8e0215" class="msg msg--discord msg--chat msg--cont">
 <p><span class="msg-cont"><time class="msg-ts" datetime="2024-05-01T11:05:00Z" title="2024-05-01 11:05:00 UTC">Wed May 1st, 2024 at 11:05</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224633672007681701/1235185198694401703" target="_blank" rel="noopener noreferrer">↗</a></span></p>
 <p>Full flux log, it was too long to paste:</p>
-<p>📎 <a href="/data/discord/ingest/blob/f89e9c28125088ba92454e910c7e31b845d27f1f816508e5b50ec06ff658f923">message.txt</a> — 2.3 KiB</p>
-<p>📎 <a href="/data/discord/ingest/blob/bf5ad903cbc93f5b48223a75fe734a0fbd2a137d64aaffdbc942bd71f477f071">tricorder_dump.zip</a> — 504 B</p>
+<p>📎 <a href="/data/discord/ingest/ref/discord_attachments/1235185198694401701">message.txt</a> — 2.3 KiB</p>
+<p>📎 <a href="/data/discord/ingest/ref/discord_attachments/1235185198694401702">tricorder_dump.zip</a> — 504 B</p>
 </div>
 <div id="m-018f33d8-d740-8ed1-8e31-2f810f5c8a20" data-section-uuid="018f33d8-d740-8ed1-8e31-2f810f5c8a20" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> <time class="msg-ts" datetime="2024-05-01T11:10:00Z" title="2024-05-01 11:10:00 UTC">Wed May 1st, 2024 at 11:10</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224633672007681701/1235186456985601702" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>The whole holodeck recording, for comparison.</p>
-<p>🎞 <span class="file-missing" data-ref="1235186456985601701">holodeck_program_9.mov — 45.8 MiB, not downloaded</span></p>
+<p><video controls src="/data/discord/ingest/ref/discord_attachments/1235186456985601701"></video></p>
+<p>🎞 <a href="/data/discord/ingest/ref/discord_attachments/1235186456985601701">holodeck_program_9.mov</a> — 45.8 MiB</p>
 </div>
 <div id="m-018f33da-ac00-8cd8-95e0-e67cf1265158" data-section-uuid="018f33da-ac00-8cd8-95e0-e67cf1265158" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000010" title="Broccoli (discord:170100000000000010)" class="chip" data-handle="discord:170100000000000010">Broccoli</a> <time class="msg-ts" datetime="2024-05-01T11:12:00Z" title="2024-05-01 11:12:00 UTC">Wed May 1st, 2024 at 11:12</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224633672007681701/1235186960302081702" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>I, uh, d-deleted the wrong file.</p>
-<p>🖼 <span class="file-missing" data-ref="1235186960302081701">diagnostic_scan.png — 8.0 KiB, not downloaded</span></p>
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="diagnostic_scan.png"></p>
 </div>
 <div id="m-018f33e1-ff00-858b-81b7-7c704b4900b2" data-section-uuid="018f33e1-ff00-858b-81b7-7c704b4900b2" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000006" title="Geordi La Forge (discord:170100000000000006)" class="chip" data-handle="discord:170100000000000006">Geordi La Forge</a> <time class="msg-ts" datetime="2024-05-01T11:20:00Z" title="2024-05-01 11:20:00 UTC">Wed May 1st, 2024 at 11:20</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224633672007681701/1235188973568001701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3841,8 +3842,8 @@ We are in orbit of Earth, in <strong>2024</strong>. Until the rift is understood
 <div id="m-018f39d1-c580-8f65-8891-ed445f63c520" data-section-uuid="018f39d1-c580-8f65-8891-ed445f63c520" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> <time class="msg-ts" datetime="2024-05-02T15:00:00Z" title="2024-05-02 15:00:00 UTC">Thu May 2nd, 2024 at 15:00</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1235606726246401701/1235606726246401701" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Two seconds of it, at twelve frames.</p>
-<p><video controls src="/data/discord/ingest/blob/c2e6c9ac9c0ff172711b93df56df3cfa7041b152f1da9e553e0ffc5f4171e09c"></video></p>
-<p>🎞 <a href="/data/discord/ingest/blob/c2e6c9ac9c0ff172711b93df56df3cfa7041b152f1da9e553e0ffc5f4171e09c">nebula_approach.mp4</a> — 25.0 KiB</p>
+<p><video controls src="/data/discord/ingest/ref/discord_attachments/1235606726246401702"></video></p>
+<p>🎞 <a href="/data/discord/ingest/ref/discord_attachments/1235606726246401702">nebula_approach.mp4</a> — 25.0 KiB</p>
 </div>
 <div id="m-018f39d5-6f00-89e4-9e59-1c117c7ba8cc" data-section-uuid="018f39d5-6f00-89e4-9e59-1c117c7ba8cc" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000008" title="Guinan (discord:170100000000000008)" class="chip" data-handle="discord:170100000000000008">Guinan</a> <time class="msg-ts" datetime="2024-05-02T15:04:00Z" title="2024-05-02 15:04:00 UTC">Thu May 2nd, 2024 at 15:04</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1235606726246401701/1235607732879361701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -4997,8 +4998,8 @@ Riker out.</p>
 <div id="m-0b501dea-8d00-8ed9-8a44-2b8899d19c0e" data-section-uuid="0b501dea-8d00-8ed9-8a44-2b8899d19c0e" class="msg msg--google_takeout msg--chat">
 <h2><a href="tel:+12025550101" title="Jean-Luc Picard (+12025550101)" class="chip" data-handle="tel:+12025550101">Jean-Luc Picard</a> <time class="msg-ts" datetime="2364-03-02T18:00:00Z" title="2364-03-02 18:00:00 UTC">Mon Mar 2nd, 2364 at 18:00</time></h2>
 <p><strong>Voicemail:</strong> Number One, the away team is ready. Make it so.</p>
-<p><audio controls src="/data/google-takeout/ingest/blob/1971bd86278d9dc6b0e644bdba490e69d18db586e47e37075b7f70ef4463cbb4"></audio></p>
-<p>🔊 <a href="/data/google-takeout/ingest/blob/1971bd86278d9dc6b0e644bdba490e69d18db586e47e37075b7f70ef4463cbb4">Jean-Luc Picard - Voicemail - 2364-03-02T10_00_00Z.mp3</a> — 22 B</p>
+<p><audio controls src="/data/google-takeout/ingest/ref/voice_attachments/Jean-Luc%20Picard%20-%20Voicemail%20-%202364-03-02T10_00_00Z.mp3"></audio></p>
+<p>🔊 <a href="/data/google-takeout/ingest/ref/voice_attachments/Jean-Luc%20Picard%20-%20Voicemail%20-%202364-03-02T10_00_00Z.mp3">Jean-Luc Picard - Voicemail - 2364-03-02T10_00_00Z.mp3</a> — 22 B</p>
 </div>
 </div>
 </div>
@@ -5008,8 +5009,8 @@ Riker out.</p>
 <div id="m-0b5028a5-2200-8788-8ea2-a11c5b54142e" data-section-uuid="0b5028a5-2200-8788-8ea2-a11c5b54142e" class="msg msg--google_takeout msg--chat">
 <h2><a href="tel:+12025550190" title="Ferengi Commerce Authority (+12025550190)" class="chip" data-handle="tel:+12025550190">Ferengi Commerce Authority</a> <time class="msg-ts" datetime="2364-03-04T20:00:00Z" title="2364-03-04 20:00:00 UTC">Wed Mar 4th, 2364 at 20:00</time></h2>
 <p><strong>Voicemail:</strong> Greetings, valued customer. You have won a free holodeck program.</p>
-<p><audio controls src="/data/google-takeout/ingest/blob/5b1a259c45cfa10e5d8e4e8cb5cb58c68d0f8fef5e41f9cf0837c757b57ee859"></audio></p>
-<p>🔊 <a href="/data/google-takeout/ingest/blob/5b1a259c45cfa10e5d8e4e8cb5cb58c68d0f8fef5e41f9cf0837c757b57ee859"> - Voicemail - 2364-03-04T12_00_00Z.mp3</a> — 23 B</p>
+<p><audio controls src="/data/google-takeout/ingest/ref/voice_attachments/%20-%20Voicemail%20-%202364-03-04T12_00_00Z.mp3"></audio></p>
+<p>🔊 <a href="/data/google-takeout/ingest/ref/voice_attachments/%20-%20Voicemail%20-%202364-03-04T12_00_00Z.mp3"> - Voicemail - 2364-03-04T12_00_00Z.mp3</a> — 23 B</p>
 </div>
 </div>
 </div>
@@ -5359,8 +5360,8 @@ Ask for the green drink.</p>
 <div id="m-0b503713-4920-867c-9ccd-20aa374a86f4" data-section-uuid="0b503713-4920-867c-9ccd-20aa374a86f4" class="msg msg--google_takeout msg--chat">
 <h2><a href="tel:+12025550160" title="Lieutenant Worf, Son of Mogh, Chief of Security (+12025550160)" class="chip" data-handle="tel:+12025550160">Lieutenant Worf, Son of Mogh, Chief of Security</a> <time class="msg-ts" datetime="2364-03-07T15:15:00Z" title="2364-03-07 15:15:00 UTC">Sat Mar 7th, 2364 at 15:15</time></h2>
 <p><strong>Voicemail:</strong> Commander, the away team is ready.</p>
-<p><audio controls src="/data/google-takeout/ingest/blob/a5b3ab3e7284746147292745b086a5bef098475811ddb1c09c938c4fcd657979"></audio></p>
-<p>🔊 <a href="/data/google-takeout/ingest/blob/a5b3ab3e7284746147292745b086a5bef098475811ddb1c09c938c4fcd657979">Lieutenant Worf, Son of Mogh, Chief of Security - Voi.mp3</a> — 23 B</p>
+<p><audio controls src="/data/google-takeout/ingest/ref/voice_attachments/Lieutenant%20Worf%2C%20Son%20of%20Mogh%2C%20Chief%20of%20Security%20-%20Voi.mp3"></audio></p>
+<p>🔊 <a href="/data/google-takeout/ingest/ref/voice_attachments/Lieutenant%20Worf%2C%20Son%20of%20Mogh%2C%20Chief%20of%20Security%20-%20Voi.mp3">Lieutenant Worf, Son of Mogh, Chief of Security - Voi.mp3</a> — 23 B</p>
 </div>
 </div>
 </div>
@@ -6332,8 +6333,7 @@ Ask for the green drink.</p>
 <blockquote>
 <p><a href="https://starfleet.example/specs/combadge-2369">https://starfleet.example/specs/combadge-2369</a></p>
 </blockquote>
-<p>🖼 <span class="file-missing" data-ref="F_DELTA_SHIELD">Delta shield prototype — 177 B, not downloaded</span>
-<em>(source: <a href="https://files.slack.com/files-pri/T_NCC1701D-F_DELTA_SHIELD/delta_shield.png">https://files.slack.com/files-pri/T_NCC1701D-F_DELTA_SHIELD/delta_shield.png</a>)</em></p>
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="Delta shield prototype"></p>
 </div>
 </div>
 </div>
@@ -6419,8 +6419,8 @@ Ask for the green drink.</p>
 <div id="m-0b75ba32-f1a0-824c-915f-32273472fad4" data-section-uuid="0b75ba32-f1a0-824c-915f-32273472fad4" class="msg msg--sms_backup_restore msg--chat">
 <h2><a href="tel:+12025550100" title="Me (+12025550100)" class="chip" data-handle="tel:+12025550100">Me</a> <time class="msg-ts" datetime="2369-04-15T09:03:00Z" title="2369-04-15 09:03:00 UTC">Tue Apr 15th, 2369 at 09:03</time></h2>
 <p>Captain's log, supplemental.</p>
-<p><audio controls src="/data/sms-backup-restore/ingest/blob/722dc947668381e99576a7646289e9d3374447f7b7bf56461f5901c52a14d5b8"></audio></p>
-<p>🔊 <a href="/data/sms-backup-restore/ingest/blob/722dc947668381e99576a7646289e9d3374447f7b7bf56461f5901c52a14d5b8">captainslog.m4a</a> — 895 B</p>
+<p><audio controls src="/data/sms-backup-restore/ingest/ref/sms_attachments/131f0e62-3335-5bd3-9494-e760c07ca3de%2Fcaptainslog.m4a"></audio></p>
+<p>🔊 <a href="/data/sms-backup-restore/ingest/ref/sms_attachments/131f0e62-3335-5bd3-9494-e760c07ca3de%2Fcaptainslog.m4a">captainslog.m4a</a> — 895 B</p>
 </div>
 </div>
 </div>

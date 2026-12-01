@@ -411,7 +411,7 @@ fn not_downloaded(name: &str, slot: &str) -> String {
         "" => slot.rsplit('/').next().unwrap_or("attachment"),
         named => named,
     };
-    missing_file(name, "not downloaded", None)
+    missing_file(name, "not downloaded")
 }
 
 fn inline_text(text: &str, cx: &Context<'_>) -> String {

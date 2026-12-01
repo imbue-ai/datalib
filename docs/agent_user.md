@@ -541,6 +541,10 @@ Pick the surface that fits the question:
   `/data/<group>/<function>/blob/<hash>` is a row of that step's
   `blobs.sqlite`: fetch the path from `datalib-http` with the token, or
   read the row (`SELECT bytes FROM cas_objects WHERE blake3 = '<hash>'`).
+  One linked by its key, `…/ref/<edge table>/<ref>`, is a row of that
+  store's `refs` once it is held (`SELECT blake3 FROM refs WHERE edge = ?
+  AND ref = ?`), and answers 404 from the server until then
+  ([rendered documents](user/rendered_documents.md#attachments-and-images)).
 - **A calendar's occurrences** — what Google's
   `events.list?singleEvents=true` returns: a `calendar` source's
   `render_occurrences` step writes every occurrence of every event in a
@@ -567,8 +571,9 @@ Pick the surface that fits the question:
   (`/chat/{uuid}`), the accounts, channels, labels and folders to look in
   (`/library/children?node=datalib:node/<uuid>`), who a handle is (`POST /people`) and `/sql`
   above: [the applets](user/applets.md) lists every route and what each
-  answers. Beside them, `GET /data/<group>/<function>/blob/<hash>` is an
-  attachment or photo a page links, `GET /api/log?q=…` the log in the
+  answers. Beside them, `GET /data/<group>/<function>/blob/<hash>` and
+  `…/ref/<edge table>/<ref>` are an attachment or photo a page links,
+  `POST /api/data/held` which of those keys hold bytes, `GET /api/log?q=…` the log in the
   search's grammar ([logging](dev/logging.md) §"Reading it"), `GET
   /api/dag` the step graph, and the sync routes above.
 

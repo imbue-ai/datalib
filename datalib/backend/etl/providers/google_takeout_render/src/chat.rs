@@ -925,6 +925,7 @@ fn files(
             byte_len: None,
             source_url: None,
             ref_id: Some(ChatAttachmentRow::pk_recipe(ctx.message_id, export)),
+            key: None,
         });
     }
     out

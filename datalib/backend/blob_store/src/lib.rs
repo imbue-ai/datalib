@@ -59,6 +59,39 @@ pub fn ref_address(step: &str, edge: &str, r: &str) -> String {
     format!("/data/{step}/ref/{edge}/{}", urlencoding::encode(r))
 }
 
+/// A key address read back: the step, the key, and the part named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyAddress {
+    pub group: String,
+    pub function: String,
+    pub edge: String,
+    pub r: String,
+    pub part: Option<String>,
+}
+
+/// The key `address` names, when it is a key address exactly as
+/// [`ref_address`] writes one, with an optional `/part/<hash>`; `None`
+/// for anything else.
+pub fn parse_ref_address(address: &str) -> Option<KeyAddress> {
+    let rest = address.strip_prefix("/data/")?;
+    let (key, part) = match rest.rsplit_once("/part/") {
+        Some((key, part)) if is_hash(part) => (key, Some(part.to_string())),
+        _ => (rest, None),
+    };
+    let [group, function, "ref", edge, encoded] = key.split('/').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let r = urlencoding::decode(encoded).ok()?.into_owned();
+    let canonical = ref_address(&format!("{group}/{function}"), edge, &r);
+    (is_edge(edge) && !r.is_empty() && canonical == format!("/data/{key}")).then(|| KeyAddress {
+        group: group.to_string(),
+        function: function.to_string(),
+        edge: edge.to_string(),
+        r,
+        part,
+    })
+}
+
 /// Whether `s` can name an edge table: lowercase letters, digits and `_`.
 pub fn is_edge(s: &str) -> bool {
     !s.is_empty()
@@ -135,6 +168,28 @@ pub async fn get_ref(pool: &SqlitePool, edge: &str, r: &str) -> Result<Option<St
         })
     })
     .transpose()
+}
+
+/// Which of `keys`, each an `(edge, ref)`, hold bytes in the store at
+/// `path`, in one query; none when there is no store there.
+pub async fn held_refs(path: &Path, keys: &[(&str, &str)]) -> Result<Vec<(String, String)>> {
+    if keys.is_empty() || !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let pool = open_reader(path).await?;
+    let held = sql!(
+        "blob_store.list_held_refs",
+        "SELECT k.edge, k.ref FROM json_each(?) AS asked
+           JOIN refs AS k ON k.edge = asked.value->>0 AND k.ref = asked.value->>1
+           JOIN cas_objects AS o ON o.blake3 = k.blake3"
+    )
+    .query_as::<(String, String)>()
+    .bind(serde_json::to_string(keys)?)
+    .fetch_all(&pool)
+    .await
+    .with_context(|| format!("read which keys {} holds", path.display()));
+    pool.close().await;
+    held
 }
 
 /// [`get_ref`] in the store at `path`, then the part `part` of what it
@@ -361,6 +416,61 @@ mod tests {
                 .unwrap(),
             None
         );
+        let mut held = held_refs(
+            &path,
+            &[
+                ("slack_attachments", "F0TEA"),
+                ("slack_attachments", slot),
+                ("notion_attachments", slot),
+            ],
+        )
+        .await
+        .unwrap();
+        held.sort();
+        assert_eq!(
+            held,
+            [
+                ("notion_attachments".to_string(), slot.to_string()),
+                ("slack_attachments".to_string(), "F0TEA".to_string()),
+            ],
+            "the keys held, and not one held only under another edge"
+        );
+    }
+
+    /// A key address reads back to the key it was written from, and
+    /// nothing but that exact spelling does: a page sends what it found
+    /// in a body, which its sender wrote.
+    #[test]
+    fn a_key_address_reads_back_only_as_written() {
+        let slot = "https://f.example/a b.png";
+        let address = ref_address("notion/ingest", "notion_attachments", slot);
+        let key = KeyAddress {
+            group: "notion".into(),
+            function: "ingest".into(),
+            edge: "notion_attachments".into(),
+            r: slot.into(),
+            part: None,
+        };
+        assert_eq!(parse_ref_address(&address), Some(key.clone()));
+        let part = "ab".repeat(32);
+        assert_eq!(
+            parse_ref_address(&format!("{address}/part/{part}")),
+            Some(KeyAddress {
+                part: Some(part),
+                ..key
+            })
+        );
+        for other in [
+            "/data/notion/ingest/ref/notion_attachments/https://f.example/a b.png",
+            "/data/notion/ingest/ref/notion_attachments/F%30",
+            "/data/notion/ingest/blob/notion_attachments/F0",
+            "/data/notion/ingest/ref/Notion/F0",
+            "/data/notion/ingest/ref/notion_attachments/",
+            "/data/../ingest/ref/notion_attachments/F0/x",
+            "data/notion/ingest/ref/notion_attachments/F0",
+        ] {
+            assert_eq!(parse_ref_address(other), None, "{other}");
+        }
     }
 
     /// A ref is one segment of its address, whatever it holds.

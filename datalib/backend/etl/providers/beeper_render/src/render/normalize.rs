@@ -111,7 +111,6 @@ pub fn profile_for(network: &str) -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
-        fetch_on_request: false,
     }
 }
 
@@ -333,6 +332,7 @@ fn to_attachment(m: &Event, b: &Blob) -> NormalizedAttachment {
         byte_len: b.byte_len,
         source_url: None,
         ref_id: b.blake3.clone(),
+        key: None,
     }
 }
 

@@ -79,6 +79,7 @@ pub fn with_images<'a>(
                 byte_len: None,
                 source_url: None,
                 ref_id: Some(ref_id.to_string()),
+                key: None,
             }
         })
         .collect();

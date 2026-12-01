@@ -80,6 +80,7 @@ impl SourceRender for ClaudeRender {
         let render_units = render_all(
             &parsed,
             ctx.name,
+            &datalib_etl::blob_cas::step_of_tree(raw_path),
             crate::render::render::RenderOptions {
                 max_project_doc_bytes: self.max_project_doc_bytes,
             },
