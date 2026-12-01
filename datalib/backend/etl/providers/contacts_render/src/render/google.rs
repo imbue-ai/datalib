@@ -78,6 +78,12 @@ fn person(
         inputs.push(Input::new("google_photos", id));
         blake3.clone()
     });
+    // The edge's id is `<person>#<photo source>`, and the source is its ref.
+    let photo_source = p
+        .photo
+        .as_ref()
+        .and_then(|(id, _)| id.rsplit_once('#'))
+        .map(|(_, source)| source.to_string());
     let emails = distinct(items(v, "emailAddresses").filter_map(|e| {
         let value = str_of(e, "value")?;
         Some(ContactHandle::email(which(e), value))
@@ -110,6 +116,7 @@ fn person(
         note: primary(v, "biographies").and_then(|b| str_of(b, "value")),
         photo,
         photo_url: None,
+        photo_source,
         source_url: person_page(&p.resource_name, login),
         inputs,
     }
@@ -139,6 +146,7 @@ fn label(g: &LoadedGoogleGroup, members: Vec<String>, login: Option<&str>) -> Pa
         note: None,
         photo: None,
         photo_url: None,
+        photo_source: None,
         source_url: label_page(&g.resource_name, login),
         inputs: vec![
             Input::new("google_contact_groups", &g.id),

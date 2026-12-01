@@ -93,13 +93,14 @@ async fn maps_photo_lands_row_and_blob() {
     let db = RawDb::open(&db_path).await.unwrap();
     let rows = db.load_payloads("maps_photos").await.unwrap();
     assert_eq!(rows.len(), 1);
-    // blake3 column populated from JPEG bytes.
-    let blake3: Option<String> = test_sql!("SELECT blake3 FROM maps_photos WHERE id = ?")
-        .query_scalar()
-        .bind("2026-06-04-tenfwd.jpg")
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
+    // Its media's edge holds the hash of the JPEG bytes.
+    let blake3: Option<String> =
+        test_sql!("SELECT blake3 FROM maps_photo_files WHERE photo_id = ?")
+            .query_scalar()
+            .bind("2026-06-04-tenfwd.jpg")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     let blake3 = blake3.expect("blake3 populated");
     assert_eq!(blake3.len(), 64);
     // CAS has the bytes.
@@ -205,8 +206,8 @@ async fn google_chat_lands_groups_users_messages_and_attachments() {
         vec!["DM EMPTYdm01", "DM TNG-BRIDGE", "Space AAAATenFwd"]
     );
     let stored: Vec<String> = test_sql!(
-        "SELECT export_name FROM chat_attachments \
-         WHERE message_id = 'AAAATenFwd/N1/N2' AND blake3 IS NOT NULL ORDER BY export_name"
+        "SELECT substr(attachment, length(message_id) + 2) AS name FROM chat_attachments \
+         WHERE message_id = 'AAAATenFwd/N1/N2' AND blake3 IS NOT NULL ORDER BY name"
     )
     .query_scalar()
     .fetch_all(db.pool())
@@ -215,7 +216,7 @@ async fn google_chat_lands_groups_users_messages_and_attachments() {
     assert_eq!(stored, ["nexus notes", "nexus-draft.txt"]);
     // The fetched attachment's edge row has the CAS blake3 set.
     let blake3: Option<String> =
-        test_sql!("SELECT blake3 FROM chat_attachments WHERE export_name = 'course-laid-in.txt'")
+        test_sql!("SELECT blake3 FROM chat_attachments WHERE attachment = message_id || '/course-laid-in.txt'")
             .query_scalar()
             .fetch_one(db.pool())
             .await
@@ -240,8 +241,8 @@ async fn a_chat_attachment_is_found_under_the_name_google_wrote() {
     let (_work, _summary, db_path) = run_all().await;
     let db = RawDb::open(&db_path).await.unwrap();
     let rows: Vec<(String, Option<String>)> = test_sql!(
-        "SELECT export_name, blake3 FROM chat_attachments \
-         WHERE message_id = 'TNG-BRIDGE/T3/T3' ORDER BY export_name"
+        "SELECT substr(attachment, length(message_id) + 2) AS name, blake3 FROM chat_attachments \
+         WHERE message_id = 'TNG-BRIDGE/T3/T3' ORDER BY name"
     )
     .query_as()
     .fetch_all(db.pool())
@@ -409,12 +410,14 @@ async fn gemini_apps_stores_every_file_a_cell_names() {
     assert_eq!(e.keys().await, Vec::<String>::new());
 
     let db = RawDb::open(&e.db_path).await.unwrap();
-    let rows: Vec<(String, Option<String>)> =
-        test_sql!("SELECT filename, blake3 FROM gemini_attachments ORDER BY filename")
-            .query_as()
-            .fetch_all(db.pool())
-            .await
-            .unwrap();
+    let rows: Vec<(String, Option<String>)> = test_sql!(
+        "SELECT substr(attachment, length(activity_id) + 2) AS name, blake3 \
+             FROM gemini_attachments ORDER BY name"
+    )
+    .query_as()
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
     db.close().await;
     let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
     assert_eq!(
@@ -1121,7 +1124,8 @@ const GEMINI_ATTACHMENT: &str =
 const VOICE_MMS: &str = "Voice/Calls/Jean-Luc Picard - Text - 2364-03-01T09_00_00Z-1-1.jpg";
 /// An attachment named with no extension, which Google wrote as
 /// `File-tricorder-scan.jpg` and `File-tricorder-scan(1).jpg`.
-const CHAT_AMBIGUOUS: &str = "chat_attachments:TNG-BRIDGE/T3/T3#File-tricorder-scan";
+const CHAT_AMBIGUOUS: &str =
+    "chat_attachments:TNG-BRIDGE/T3/T3#TNG-BRIDGE/T3/T3/File-tricorder-scan";
 const VOICE_MISSED: &str = "Voice/Calls/Wesley Crusher - Missed - 2364-03-03T11_00_00Z.html";
 
 /// What the checked-in export makes on every run, built in on purpose:
@@ -1133,7 +1137,7 @@ fn from_the_fixture(key: &str) -> bool {
     key.starts_with("skipped:unread_files:")
         || key.starts_with("skipped:maps_saved_places:")
         || key.starts_with("skipped:youtube_watch_history:")
-        || key == "chat_attachments:TNG-BRIDGE/T2/T2#risa-shore-leave.png"
+        || key == "chat_attachments:TNG-BRIDGE/T2/T2#TNG-BRIDGE/T2/T2/risa-shore-leave.png"
         || key == CHAT_AMBIGUOUS
 }
 
@@ -1253,7 +1257,7 @@ async fn a_chat_file_or_attachment_that_did_not_read_is_tried_again() {
     assert_eq!(
         e.problems().await,
         [(
-            "chat_attachments:TNG-BRIDGE/T2/T2#course-laid-in.txt".to_string(),
+            "chat_attachments:TNG-BRIDGE/T2/T2#TNG-BRIDGE/T2/T2/course-laid-in.txt".to_string(),
             "warning".to_string(),
             "not_found".to_string()
         )]
@@ -1280,7 +1284,7 @@ async fn a_gemini_attachment_not_in_the_export_is_tried_again() {
         problems[0].0.starts_with("gemini_attachments:")
             && problems[0]
                 .0
-                .ends_with("#Prime Directive summary-1701236400000001.txt"),
+                .ends_with("/Prime Directive summary-1701236400000001.txt"),
         "{problems:?}"
     );
     assert_eq!(
@@ -1663,7 +1667,7 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     e.sync().await;
     assert_eq!(
         e.schema_version().await,
-        "5",
+        "6",
         "a new store starts at the top"
     );
     assert_eq!(e.sync().await.gemini_activity, 0, "nothing changed");
@@ -1673,7 +1677,7 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "5");
+    assert_eq!(e.schema_version().await, "6");
     assert_eq!(
         (
             s.maps_photos,
@@ -1702,7 +1706,7 @@ async fn rung_2_reads_the_feeds_with_zoned_timestamps_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "5");
+    assert_eq!(e.schema_version().await, "6");
     assert_eq!(
         (s.youtube_watch_history, s.gemini_activity, s.chat_messages),
         (3, 3, (DM_MESSAGES + SPACE_MESSAGES) as usize),
@@ -1732,7 +1736,7 @@ async fn rung_3_reads_the_chat_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "5");
+    assert_eq!(e.schema_version().await, "6");
     assert_eq!(
         s.chat_messages,
         (DM_MESSAGES + SPACE_MESSAGES) as usize,
@@ -1756,7 +1760,7 @@ async fn rung_4_reads_the_voice_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "5");
+    assert_eq!(e.schema_version().await, "6");
     assert!(s.voice_messages > 0, "{s:?}");
     assert_eq!(
         (s.chat_messages, s.gemini_activity, s.maps_photos),
@@ -1795,7 +1799,7 @@ async fn rung_5_rekeys_the_voice_records_by_reading_their_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "5");
+    assert_eq!(e.schema_version().await, "6");
     assert!(s.voice_messages > 0, "{s:?}");
     assert_eq!(
         (s.chat_messages, s.gemini_activity, s.maps_photos),
@@ -2279,4 +2283,145 @@ async fn a_rewritten_part_is_unpacked_and_read_again() {
         again.chat_messages, 0,
         "an unchanged file is not read again"
     );
+}
+
+/// A Chat attachment's ref was its export name and a Gemini one's its
+/// file name, which another group's or a later export's file can share,
+/// and a Maps photo's media hash sat on the photo's row, which no key
+/// names. Rung 6 keys the first two by owner and name, moving each row
+/// id with its sidecar and problem rows, and moves the Maps hash to its
+/// own edge, sidecar and all.
+#[tokio::test(flavor = "multi_thread")]
+async fn rung_6_keys_attachments_by_owner_and_maps_media_by_file() {
+    let work = tempfile::tempdir().unwrap();
+    let db_path = work.path().join("gt.doltlite_db");
+    let (h1, h2, h3) = ("1".repeat(64), "2".repeat(64), "3".repeat(64));
+    {
+        let pool = datalib_etl::doltlite_raw::open(
+            &db_path,
+            &[
+                "CREATE TABLE chat_attachments( id TEXT PRIMARY KEY, message_id TEXT NOT NULL, \
+                 export_name TEXT NOT NULL, blake3 TEXT NULL, \
+                 CHECK(blake3 IS NULL OR length(blake3) = 64))",
+                "CREATE INDEX chat_attachments_by_export_name ON chat_attachments(export_name, blake3)",
+                "CREATE TABLE gemini_attachments( id TEXT PRIMARY KEY, activity_id TEXT NOT NULL, \
+                 filename TEXT NOT NULL, blake3 TEXT NULL, \
+                 CHECK(blake3 IS NULL OR length(blake3) = 64))",
+                "CREATE INDEX gemini_attachments_by_filename ON gemini_attachments(filename, blake3)",
+                "CREATE TABLE maps_photos( id TEXT PRIMARY KEY, payload TEXT NULL, \
+                 when_ts TEXT NULL, blake3 TEXT NULL)",
+                &datalib_etl::doltlite_raw::bookkeeping_ddl_for("chat_attachments"),
+                &datalib_etl::doltlite_raw::bookkeeping_ddl_for("maps_photos"),
+            ],
+        )
+        .await
+        .unwrap();
+        for (sql, binds) in [
+            (
+                test_sql!(
+                    "INSERT INTO chat_attachments VALUES ('G/M1#bridge.png', 'G/M1', 'bridge.png', ?)"
+                ),
+                vec![h1.clone()],
+            ),
+            (
+                test_sql!(
+                    "INSERT INTO chat_attachments_bookkeeping (id, attempt_count) \
+                     VALUES ('G/M1#bridge.png', 2)"
+                ),
+                vec![],
+            ),
+            (
+                test_sql!(
+                    "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                     reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
+                     VALUES ('p1', 'gt', 'ingest', 'warning', 'skipped', 'not_found', 'record', \
+                     'chat_attachments:G/M1#bridge.png', 'bridge.png', '2026', '2026')"
+                ),
+                vec![],
+            ),
+            (
+                test_sql!("INSERT INTO gemini_attachments VALUES ('A1#image.png', 'A1', 'image.png', ?)"),
+                vec![h2.clone()],
+            ),
+            (
+                test_sql!("INSERT INTO maps_photos VALUES ('tenfwd.jpg', '{}', NULL, ?)"),
+                vec![h3.clone()],
+            ),
+            (
+                test_sql!(
+                    "INSERT INTO maps_photos_bookkeeping (id, fetched_at_utc, attempt_count) \
+                     VALUES ('tenfwd.jpg', '2026-11-30T10:00:00Z', 1)"
+                ),
+                vec![],
+            ),
+            (
+                test_sql!("UPDATE _datalib_meta SET value = '5' WHERE key = 'schema_version'"),
+                vec![],
+            ),
+        ] {
+            let mut q = sql.query();
+            for b in binds {
+                q = q.bind(b);
+            }
+            q.execute(&pool).await.unwrap();
+        }
+        datalib_etl::doltlite_raw::commit_run(&pool, "rung 5's rows")
+            .await
+            .unwrap();
+        pool.close().await;
+    }
+
+    let db = RawDb::open(&db_path).await.expect("rung 6 carries it");
+    let strings = |sql: Sql| {
+        let pool = db.pool().clone();
+        async move { sql.query_scalar::<String>().fetch_all(&pool).await.unwrap() }
+    };
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT id || '|' || attachment || '|' || blake3 FROM chat_attachments"
+        ))
+        .await,
+        [format!("G/M1#G/M1/bridge.png|G/M1/bridge.png|{h1}")]
+    );
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT id || '|' || attempt_count FROM chat_attachments_bookkeeping"
+        ))
+        .await,
+        ["G/M1#G/M1/bridge.png|2"]
+    );
+    assert_eq!(
+        strings(test_sql!("SELECT scope_key FROM problems")).await,
+        ["chat_attachments:G/M1#G/M1/bridge.png"]
+    );
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT id || '|' || attachment || '|' || blake3 FROM gemini_attachments"
+        ))
+        .await,
+        [format!("A1#A1/image.png|A1/image.png|{h2}")]
+    );
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT id || '|' || photo_id || '|' || file || '|' || blake3 FROM maps_photo_files"
+        ))
+        .await,
+        [format!("tenfwd.jpg#tenfwd.jpg|tenfwd.jpg|tenfwd.jpg|{h3}")]
+    );
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT id || '|' || fetched_at_utc FROM maps_photo_files_bookkeeping"
+        ))
+        .await,
+        ["tenfwd.jpg#tenfwd.jpg|2026-11-30T10:00:00Z"]
+    );
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT c.name FROM pragma_table_info('maps_photos') c ORDER BY c.cid"
+        ))
+        .await,
+        ["id", "payload", "when_ts"],
+        "the hash is the edge's alone"
+    );
+    db.close().await;
 }

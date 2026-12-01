@@ -4,7 +4,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use datalib_etl::blob_cas::BlobBundle;
+use datalib_blob_store::ref_address;
+use datalib_etl_google_drive::ingest::schema_raw::{image_pointer, CAPTURE_PARTS};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::inputs::Inputs;
@@ -39,7 +40,8 @@ use crate::unsupported;
 ///     carries its own node alone (tree.rs, `Places::containers`).
 /// v9: a comment thread's node is of the kind its first comment's row is,
 ///     `Google Doc Comment`.
-pub const RENDER_VERSION: u32 = 9;
+/// v10: an image is linked by its key, held or not.
+pub const RENDER_VERSION: u32 = 10;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -51,7 +53,8 @@ pub struct DocInput<'a> {
     /// The native JSON, or why the store could not give it: the Doc
     /// still renders its title and comments, with the problem on it.
     pub native: Result<&'a Value, &'a Problem>,
-    pub images: &'a BlobBundle,
+    /// The step whose blob store holds the capture's images.
+    pub blob_step: &'a str,
     pub comments: &'a [(String, Value)],
     /// Every folder and shared drive the store holds, and the folders
     /// each file is in as of the newest listing.
@@ -66,7 +69,7 @@ pub fn render_doc(source_id: &str, input: &DocInput<'_>, inputs: &Inputs) -> Ren
         entry,
         capture,
         native,
-        images,
+        blob_step,
         comments: comment_rows,
         places,
     } = *input;
@@ -81,9 +84,10 @@ pub fn render_doc(source_id: &str, input: &DocInput<'_>, inputs: &Inputs) -> Ren
     let image_paths: HashMap<String, String> = capture
         .parts
         .iter()
-        .filter_map(|(id, part, _)| {
-            let pointer = part.strip_prefix("image:")?;
-            Some((pointer.to_string(), images.href_for(id)?))
+        .filter_map(|(_, part, _)| {
+            let pointer = image_pointer(part, file_id)?;
+            let key = ref_address(blob_step, CAPTURE_PARTS, part);
+            Some((pointer.to_string(), key))
         })
         .collect();
 

@@ -396,17 +396,25 @@ disagreed with `from:` for 27 of the 119 records in the TNG fixture.
 
 ### Photos
 
-`photo` is what the source gave: an image its blob store holds
-(`Photo::Stored`: the step whose store it is, the blake3 of the bytes
-and the type the store holds them as) or a URL nothing fetched
-(`Photo::Url`, a Slack avatar). Nothing writes a photo beside a page.
+`photo` is what the source gave: an image its blob store holds, linked
+by its key (`Photo::Keyed`: the step whose store it is, the edge table
+and ref that key it, and the type the store holds it as) or, for a
+vCard's photo, which is held whenever its card is, at its hash
+(`Photo::Stored`: the step and the blake3 of the bytes); or a URL
+nothing fetched (`Photo::Url`, a Slack avatar). Nothing writes a photo
+beside a page. A render writes a keyed or stored photo only for one the
+store holds, so no page or chip names a photo it cannot load; the
+person card and the contact editor draw nothing for one that answers
+404 all the same, as a chip draws its initial.
 `photo_url` is what a chip draws: a path on the app's own origin, never
 another host's, since the app fetches nothing remote unasked, and only
 for an image a browser draws: png, jpeg, gif or webp
 (`contact_schema::DRAWABLE_PHOTO_TYPES`, the one list, which the
-contacts app's photo rule shares). For a stored photo it is the photo's
-blob-store address, `/data/<group>/<function>/blob/<blake3>`, which
-`datalib-http` serves (`datalib/backend/blob_store/README.md`);
+contacts app's photo rule shares). It is the photo's key address,
+`/data/<group>/<function>/ref/<edge table>/<ref>` (a Google photo on
+`google_photos`, a Beeper avatar on `beeper_media_files`), or a vCard
+photo's blob-store address, `/data/<group>/<function>/blob/<blake3>`,
+which `datalib-http` serves (`datalib/backend/blob_store/README.md`);
 `datalib_etl_render::photo` makes it, for contact-common's one person a
 page is about and for each of a chat's source contacts. A stored photo
 of another type is still shown on its contact's page, at the same

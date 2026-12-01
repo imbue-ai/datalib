@@ -4,8 +4,8 @@
 
 use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
 use datalib_etl_chat_common::types::{
-    own_stamp_ms, AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedDoc, UpstreamRef,
+    own_stamp_ms, AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem, NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_render::inputs::Inputs;
 use datalib_id::Identity;
@@ -200,8 +200,9 @@ pub fn with_attachments(
 }
 
 /// An attachment whose bytes the feed's bundle holds under `ref_id`,
-/// shown as `name`; its type is read off `file`, the name in the export.
-pub fn attachment(ref_id: String, name: &str, file: &str) -> NormalizedAttachment {
+/// shown as `name` and linked by `key`; its type is read off `file`, the
+/// name in the export.
+pub fn attachment(ref_id: String, name: &str, file: &str, key: FileKey) -> NormalizedAttachment {
     NormalizedAttachment {
         href: None,
         file_name: Some(name.to_string()),
@@ -209,7 +210,7 @@ pub fn attachment(ref_id: String, name: &str, file: &str) -> NormalizedAttachmen
         byte_len: None,
         source_url: None,
         ref_id: Some(ref_id),
-        key: None,
+        key: Some(key),
     }
 }
 
