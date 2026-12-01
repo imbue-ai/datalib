@@ -253,7 +253,7 @@ mod tests {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let text = "[[programs]]\ncommand = \"count-words\"\nverbs = [\"check\"]\n\n\
                     [[steps]]\nid = \"words/count\"\ncommand = \"count-words\"\n";
-        let checked = crate::config::check_text(text);
+        let checked = crate::config_check::check_text(text);
         assert!(checked.is_clean(), "{:?}", checked.diagnostics);
         let found = check_params(&checked, root.path(), None).await;
         assert_eq!(found.len(), 1, "{found:?}");
