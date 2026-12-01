@@ -171,6 +171,11 @@ const OPEN_REQUESTS: Sql = sql!(
      WHERE closed_at_utc IS NULL ORDER BY opened_at_utc, id"
 );
 
+const CLOSE_JOB: Sql = sql!(
+    "dag.supervisor.close_job",
+    "UPDATE jobs SET closed_at_utc = ?, error = ? WHERE id = ? AND closed_at_utc IS NULL"
+);
+
 const OPEN_JOBS: Sql = sql!(
     "dag.supervisor.find_open_jobs",
     "SELECT id, kind, targets, opened_by, closed_at_utc, error \
@@ -398,7 +403,7 @@ impl Store {
         Ok(())
     }
 
-    pub(super) fn pool(&self) -> &SqlitePool {
+    pub(crate) fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 
@@ -435,21 +440,9 @@ impl Store {
     }
 
     pub async fn open_request(&self, roots: &[String], by: &str) -> Result<String> {
-        let id = uuid::Uuid::now_v7().to_string();
-        let (now, tz_offset) = now_split();
-        sql!(
-            "dag.supervisor.insert_request",
-            "INSERT INTO requests (id, roots, opened_by, opened_at_utc, tz_offset) \
-             VALUES (?, ?, ?, ?, ?)"
-        )
-        .query()
-        .bind(&id)
-        .bind(serde_json::to_string(roots)?)
-        .bind(by)
-        .bind(now)
-        .bind(tz_offset)
-        .execute(&self.pool)
-        .await?;
+        let mut conn = self.pool.acquire().await?;
+        let id = insert_request(&mut conn, roots, by).await?;
+        drop(conn);
         self.announce(&format!("request opened {id}"));
         Ok(id)
     }
@@ -735,18 +728,52 @@ impl Store {
     /// done; `None` when it was.
     pub async fn close_job(&self, id: &str, error: Option<&str>) -> Result<()> {
         let (now, _) = now_split();
-        sql!(
-            "dag.supervisor.close_job",
-            "UPDATE jobs SET closed_at_utc = ?, error = ? WHERE id = ? AND closed_at_utc IS NULL"
-        )
-        .query()
-        .bind(now)
-        .bind(error)
-        .bind(id)
-        .execute(&self.pool)
-        .await?;
+        CLOSE_JOB
+            .query()
+            .bind(now)
+            .bind(error)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         self.announce(&format!("job closed {id}"));
         Ok(())
+    }
+
+    /// The loop's to call, and only the loop's: close the prepare pass
+    /// `job` as done and, in the same commit, open a request rooted at
+    /// `reruns` by `by`, unless `reruns` is empty or a request `by` opened
+    /// is still open. Written apart, a reader between the two saw the
+    /// pass over, nothing open and a step still owed. The request's id,
+    /// if it opened one.
+    pub async fn close_pass(
+        &self,
+        job: &str,
+        reruns: &[String],
+        by: &str,
+    ) -> Result<Option<String>> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let (now, _) = now_split();
+        CLOSE_JOB
+            .query()
+            .bind(now)
+            .bind(None::<&str>)
+            .bind(job)
+            .execute(&mut *tx)
+            .await?;
+        let mut opened = None;
+        if !reruns.is_empty() {
+            let open = OPEN_REQUESTS.query().fetch_all(&mut *tx).await?;
+            let open: Vec<RequestRow> = open.iter().map(request_of).collect::<Result<_>>()?;
+            if !open.iter().any(|r| r.opened_by == by) {
+                opened = Some(insert_request(&mut tx, reruns, by).await?);
+            }
+        }
+        tx.commit().await?;
+        self.announce(&format!("job closed {job}"));
+        if let Some(id) = &opened {
+            self.announce(&format!("request opened {id}"));
+        }
+        Ok(opened)
     }
 
     pub async fn open_jobs(&self) -> Result<Vec<JobRow>> {
@@ -920,6 +947,31 @@ fn wipe_of(r: &sqlx::sqlite::SqliteRow) -> Result<JobRow> {
         opened_by: r.try_get("opened_by")?,
         closed: closed_at.map(|_| error),
     })
+}
+
+/// A new request's id, its row written on `conn`, which the caller
+/// commits and announces.
+async fn insert_request(
+    conn: &mut sqlx::SqliteConnection,
+    roots: &[String],
+    by: &str,
+) -> Result<String> {
+    let id = uuid::Uuid::now_v7().to_string();
+    let (now, tz_offset) = now_split();
+    sql!(
+        "dag.supervisor.insert_request",
+        "INSERT INTO requests (id, roots, opened_by, opened_at_utc, tz_offset) \
+         VALUES (?, ?, ?, ?, ?)"
+    )
+    .query()
+    .bind(&id)
+    .bind(serde_json::to_string(roots)?)
+    .bind(by)
+    .bind(now)
+    .bind(tz_offset)
+    .execute(&mut *conn)
+    .await?;
+    Ok(id)
 }
 
 fn request_of(r: &sqlx::sqlite::SqliteRow) -> Result<RequestRow> {

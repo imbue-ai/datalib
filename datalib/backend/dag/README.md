@@ -326,10 +326,12 @@ is nothing to do. What the process reports is one of four things:
 3. **`needs_rerun`.** What the step wrote can only be rebuilt by running
    it. The loop sets `steps.needs_rerun`, the tick treats the step as
    due until it next succeeds (rule 5), and
-   `round::rerun_offer` lists it. Once the pass is over, a host's loop
-   (`Runner::run_forever`) opens one request rooted at that list, by
-   `upgrade` (`serve::UPGRADE_REQUESTER`), unless one it opened is still
-   open: nothing reads a store in another shape, and none of these steps
+   `round::rerun_offer` lists it. A host's loop (`Runner::run_forever`)
+   opens one request rooted at that list, by `upgrade`
+   (`serve::UPGRADE_REQUESTER`), unless one it opened is still open, in
+   the same commit that closes the pass (`Store::close_pass`), so no
+   reader sees the pass over before its re-runs are asked for: nothing
+   reads a store in another shape, and none of these steps
    downloads, so it opens the request without asking a person. A
    `datalib-pipeline` verb running the loop on its own does what it was
    asked and names each such step on stderr instead. A `datalib-step`
