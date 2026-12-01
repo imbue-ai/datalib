@@ -220,7 +220,6 @@ fn grid_row(
         .channel(photo.folder.clone())
         .conversation_name(Some(subject(photo)))
         .conversation_uuid(photo.uuid.clone())
-        .entire_chat(format!("/chat/{}", photo.uuid))
         .body(photo.caption.clone().unwrap_or_default())
         .markdown_uuid(Some(photo.uuid.clone()))
         .upstream_id(Some(image.id_global.clone()))

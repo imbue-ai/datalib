@@ -625,7 +625,6 @@ fn build_grid_row(
         .channel(Some(doc.group_label.clone()))
         .conversation_name(Some(title))
         .conversation_uuid(doc.doc_uuid.clone())
-        .entire_chat(format!("/contact/{}", doc.doc_uuid))
         .body(summary(contact))
         .source_url(contact.source_url.clone())
         .upstream_id(Some(contact.key.clone()).filter(|k| !k.is_empty()))

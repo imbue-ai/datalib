@@ -47,7 +47,8 @@
     { "id": 15, "chat_row_id": 102, "from_me": 0, "key_id": "TNG0015", "sender_jid_row_id": 7, "timestamp": 12442119240000, "message_type": 0, "text_data": "Captain, I have a question about humour." },
     { "id": 16, "chat_row_id": 102, "from_me": 1, "key_id": "TNG0016", "sender_jid_row_id": 1, "timestamp": 12442119300000, "message_type": 0, "text_data": "Ask away, Data." },
     { "id": 17, "chat_row_id": 103, "from_me": 0, "key_id": "TNG0017", "sender_jid_row_id": 8, "timestamp": 12442119360000, "message_type": 0, "text_data": "Is this the Enterprise? Wrong number, sorry." },
-    { "id": 18, "chat_row_id": 104, "from_me": 0, "key_id": "TNG0018", "sender_jid_row_id": 9, "timestamp": 12442119420000, "message_type": 0, "text_data": "Sir, I request permission to run a tactical drill." }
+    { "id": 18, "chat_row_id": 104, "from_me": 0, "key_id": "TNG0018", "sender_jid_row_id": 9, "timestamp": 12442119420000, "message_type": 0, "text_data": "Sir, I request permission to run a tactical drill." },
+    { "id": 19, "chat_row_id": 102, "from_me": 1, "key_id": "TNG0019", "sender_jid_row_id": 1, "timestamp": 12442119330000, "message_type": 1, "text_data": null, "media": { "mime_type": "image/jpeg", "file_path": "Media/WhatsApp Images/Sent/bridge-viewscreen.jpg", "file_size": 384, "media_caption": "Forwarded: the vessel on the viewscreen. Your assessment, Data?", "width": 1920, "height": 1080 } }
   ],
   "reactions": [
     { "parent_message_id": 8, "from_me": 0, "sender_jid_row_id": 2, "reaction": "🫡", "timestamp": 12442118880000, "key_id": "REACT001" },
@@ -60,7 +61,8 @@
   "media_files": [
     { "relative_path": "WhatsApp Images/bridge-viewscreen.jpg", "size_bytes": 384 },
     { "relative_path": "WhatsApp Video/Private/warp-core-diagnostic.mp4", "size_bytes": 512 },
-    { "relative_path": "WhatsApp Voice Notes/2364/tactical-briefing.opus", "size_bytes": 640 }
+    { "relative_path": "WhatsApp Voice Notes/2364/tactical-briefing.opus", "size_bytes": 640 },
+    { "relative_path": "WhatsApp Images/Sent/bridge-viewscreen.jpg", "size_bytes": 384 }
   ],
   "wa_contacts": [
     { "jid": "17015550101@s.whatsapp.net", "display_name": "William Riker", "given_name": "William", "family_name": "Riker", "wa_name": "Number One" },
