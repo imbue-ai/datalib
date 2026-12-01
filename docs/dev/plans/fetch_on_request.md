@@ -24,8 +24,8 @@ for the "blob store lost it" problem. Phase C's email half is built
 (#2180): an email names each remote image by its key on
 `email_remote_media`, the page holds back a key on a `*_remote_media`
 edge until it is held, and **Load** opens a sync of the source's
-ingest; Notion's, Slack's, GitHub's and Claude Code's remote images
-still go through the proxy. Phase B's first half (B1) puts on keys what
+ingest; the other sources' remote images went through the proxy
+until #2201 (below). Phase B's first half (B1) puts on keys what
 already sits in an edge table under a ref of its own: an email's parts
 (`email_blobs/<id>/part/<hash>`), Notion's uploads, whose render loads
 no bytes and no longer reads `notion_attachments`, and Claude Code's
@@ -38,7 +38,13 @@ source at a time. Beeper's attachments are first (#2186): rung 2 of its
 ladder makes `beeper_media_files` an edge table keyed by the path under
 `media/`, and an attachment names that key. WhatsApp's media are next
 (#2191): rung 1 of its ladder makes `wa_media_files` an edge table, one
-row per path under `Media/`, where it had been one row per hash.*
+row per path under `Media/`, where it had been one row per hash.
+Phase C's rest is #2201: Notion, Claude, ChatGPT, Claude Code and
+Codex name a remote image by its key on `<source>_remote_media`, and
+one reader, one listing and one fetch serve them all and email
+(`datalib/backend/etl/README.md` §"A document's remote media"). GitHub,
+Slack and Google Drive still go through the proxy: their images are
+mostly on their own hosts, which need the source's sign-in.*
 
 ## The problem
 

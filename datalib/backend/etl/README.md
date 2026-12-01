@@ -938,6 +938,41 @@ the candidate names (prefer one with an extension, then lexicographically
 smallest), never by `HashMap` iteration order, which would make the rendered
 tree nondeterministic.
 
+## A document's remote media
+
+An image a document loads from another host is fetched into its
+source's own blob store only once a person lets it load, and the page
+names it by its key either way. A source takes part with four pieces,
+all shared:
+
+1. **An edge table**, `<source>_remote_media (id, <owner>, url,
+   blake3)`, a `#[derive(CasEdgeRow)]`, in `full_ddl` with its
+   bookkeeping sidecar. The owner is whatever the source writes a text
+   with: a page, a conversation, a transcript.
+2. **A listing where the text is written**, in the same transaction:
+   `remote_media::list::<Edge>(tx, owner, &urls, whole)`. `urls` comes
+   from `remote_media::urls(Text::Markdown | Text::Html, text)` for a
+   text, or `urls_in_json(&record)` for a record whose strings are the
+   text. `whole` says the list is everything the owner loads, so an
+   edge it no longer names goes; a body Notion cut short passes false.
+3. **A rung** that adds the table to a store that has data and lists
+   what it already holds: `remote_media::add_tables::<Edge>`, then the
+   listing, or `add_and_list_stored::<Edge>(conn, sql)` over `(owner,
+   payload)` rows. Left to the DDL, a new table clears every store-wide
+   cursor.
+4. **A fetch after the download**:
+   `datalib_etl_web::remote_media::fetch_in_run::<Edge>(pool, cas, ctx,
+   sealer, document_of)`, where `document_of` names the document an
+   owner renders as, which a `document` allow row is judged by.
+
+The render points each reference at
+`ref_address(blob_step, Edge::TABLE, url)` with
+`remote_media::rewrite`. It may only name what the download listed, or
+the page shows a key nothing will fetch: Notion's render rewrites only
+the URLs `remote_urls` finds in the same stored body, and a chat
+source's sets `RenderProfile::remote_media`, which rewrites a message's
+markdown, every string of which the download read.
+
 ## Event store: order is part of the contract
 
 `load_latest_by_key` returns a `Vec` in **first-seen order** — the order
