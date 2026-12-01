@@ -36,7 +36,9 @@ repeat, or no edge), and every contact photo, CardDAV's, Google's and
 Beeper's, whose `Photo` type changes once for all three. B2 goes a
 source at a time. Beeper's attachments are first (#2186): rung 2 of its
 ladder makes `beeper_media_files` an edge table keyed by the path under
-`media/`, and an attachment names that key.*
+`media/`, and an attachment names that key. WhatsApp's media are next
+(#2191): rung 1 of its ladder makes `wa_media_files` an edge table, one
+row per path under `Media/`, where it had been one row per hash.*
 
 ## The problem
 

@@ -119,7 +119,7 @@ async fn warming_reads_what_the_first_searches_would_wait_for() {
 }
 
 /// An index an upgrade is about to build again is not a failure: the app
-/// shows its upgrade screen, and warming waits for the step to finish.
+/// says an upgrade is on, and warming waits for the step to finish.
 #[tokio::test]
 async fn warming_waits_for_an_index_in_another_shape() {
     let root = fixture_root();

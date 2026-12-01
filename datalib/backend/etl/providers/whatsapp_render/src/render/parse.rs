@@ -14,13 +14,14 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::doltlite_raw::table_exists;
-use datalib_etl_chat_common::types::{AuthorKind, NamedPerson, Recipient, UpstreamRef};
+use datalib_etl_chat_common::types::{AuthorKind, FileKey, NamedPerson, Recipient, UpstreamRef};
 use datalib_etl_chat_common::unread::{integer_order, is_unread, Marks, ReadMark};
 use datalib_etl_chat_common::{
     ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
     NormalizedReaction,
 };
 use datalib_etl_render::inputs::{Inputs, RawRange};
+use datalib_etl_whatsapp::schema_raw::WaMediaFileRow;
 use datalib_handle::Handle;
 use datalib_schema::problems::{Problem, Reason};
 use sqlx::sqlite::SqlitePool;
@@ -254,10 +255,9 @@ async fn parse_async(
         msg_chat_by_rowid.insert(rowid, idx);
     }
 
-    // 3) Media joined to its `wa_media_files` row to pick up the blake3
-    //    the ingest stored alongside the blob_cas put. That blake3 IS the
-    //    `blob_refs.ref_id`, so chat-common can stream the bytes out at
-    //    render time without render touching disk.
+    // 3) Media joined to its `wa_media_files` row, the file's edge: a page
+    //    links the file by its path's key, held or not, and a held file's
+    //    path is what chat-common reads its size by.
     let media_rows = sql!(
         "whatsapp_render.list_message_media_with_blake3",
         "SELECT m.message_row_id, m.file_path, m.mime_type, m.file_size, \
@@ -281,14 +281,17 @@ async fn parse_async(
         let mime_type: Option<String> = r.get("mime_type");
         let file_size: Option<i64> = r.get("file_size");
         let media_caption: Option<String> = r.get("media_caption");
-        let ref_id: Option<String> = r.get("blake3");
+        let blake3: Option<String> = r.get("blake3");
+        let ref_id = blake3.and(file_path.clone());
         let inputs = &chats[msg_chat_by_rowid[&message_row_id]].inputs;
         inputs.read("message_media", &message_row_id.to_string());
-        // The registry row is keyed by its blake3; one that resolved is
-        // declared, one that did not reaches the chat by path through the
+        // The registry row is declared by its id, as a diff names it; one
+        // that did not resolve reaches the chat by path through the
         // render-side scan when it arrives.
-        if let Some(blake3) = ref_id.as_deref() {
-            inputs.read("wa_media_files", blake3);
+        if ref_id.is_some() {
+            if let Some(path) = file_path.as_deref() {
+                inputs.read("wa_media_files", &WaMediaFileRow::id_of(path));
+            }
         }
         // `None` means either the file went missing between scan and put, or
         // the message's `file_path` didn't resolve to a `wa_media_files` row.
@@ -319,7 +322,7 @@ async fn parse_async(
                 byte_len: file_size,
                 source_url: file_path.clone().or_else(|| media_caption.clone()),
                 ref_id,
-                key: None,
+                key: file_path.as_deref().map(FileKey::of::<WaMediaFileRow>),
             });
     }
 

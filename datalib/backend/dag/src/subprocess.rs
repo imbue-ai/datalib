@@ -2122,7 +2122,7 @@ mod tests {
     /// The request that re-runs what the pass marked, and the prepare job
     /// naming it, are one write. Written apart, a reader between them saw
     /// the pass over and nothing re-running what it marked, which the
-    /// upgrade screen draws as a re-run that failed. Refusing the request
+    /// upgrade pill draws as a re-run that failed. Refusing the request
     /// stands in for that reader without a race: the write fails, and the
     /// job names no request and stays open.
     #[tokio::test]
@@ -2171,7 +2171,7 @@ mod tests {
     /// The upgrade is one job: it stays open while a step the pass marked
     /// `needs_rerun` has not run again, even once the request the loop
     /// opened for it has closed failed, and it closes when a later sync
-    /// runs the step. The library waits on that one job.
+    /// runs the step. The app's upgrade pill reads that one job.
     #[tokio::test]
     async fn the_upgrade_stays_open_until_what_it_marked_has_run_again() {
         use crate::supervisor::store::RequestOutcome;

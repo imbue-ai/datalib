@@ -38,7 +38,7 @@ const WIPE_WAIT: Duration = Duration::from_secs(10);
 /// marked `needs_rerun` has run again or been turned off.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Upgrade {
-    /// The upgrade is not over: the library waits on this alone.
+    /// The upgrade is not over; what the app shows may be incomplete.
     pub upgrading: bool,
     /// The pass is running: a step it has not reached, and what reads
     /// one, waits for it.
@@ -49,8 +49,8 @@ pub struct Upgrade {
     pub settled: bool,
     /// The request the loop opened to re-run what the pass marked, while
     /// it is open: every step it reaches, the index below them included,
-    /// runs before the library opens, and every other request waits for
-    /// it.
+    /// runs before the upgrade is over, and every other request waits
+    /// for it.
     pub request: Option<String>,
     /// Every step the pass runs `--prepare` for, in the order it runs
     /// them.

@@ -395,20 +395,21 @@ other request, a person's Sync and a schedule's
 alike, is held (`Request::held`): it stays open, each step only held
 requests want reads `waiting_for = "upgrade"`, and none of them starts
 until the upgrade is over. Such a step is not counted as moving, so
-nothing the upgrade runs waits on it. In the app, an upgrade screen stands in
-front of the library for as long as the job is open: the cards would
-only show refusals, and the index would answer from part of the
-library. The screen says
-how each source is going, from the Sources card's rows once the pass
-is over: how much its running step has queued, and when the source is
-done at its recent pace. Once nothing is left running for the upgrade
-and a source still waits, a re-run that failed or a source turned off,
-it offers Sources, which lifts the screen for that page. After that,
-a pill where
-the sync indicator sits stays red for a step the pass could not prepare
-until it is dismissed, and amber, with a
-button that runs them, while any step the pass marked `needs_rerun` has
-not run since. The job is in `system/supervisor.sqlite`, of kind `prepare`, with a row
+nothing the upgrade runs waits on it. The app stays open meanwhile,
+and what it shows may be incomplete: a store still in another shape
+is refused, and the index answers from what it holds so far (AGENTS.md
+§"While an upgrade runs, the app may show less"). From the end of the
+pass until the job closes, a line under the toolbar says so; every
+launch runs a pass, mostly finding nothing to do, and the line would
+only flash. A pill where the
+sync indicator sits says how far it has got: amber with how
+far the pass has got, then each source of the re-run, from the Sources
+card's rows: how much its running step has queued, and when the source
+is done at its recent pace. Once nothing is left running for the
+upgrade and a step the pass marked `needs_rerun` still has not run,
+a re-run that failed or was stopped, it offers a button that runs them
+and Sources. After the job closes, it stays red for a step the pass
+could not prepare until it is dismissed. The job is in `system/supervisor.sqlite`, of kind `prepare`, with a row
 per step the pass runs `--prepare` for (`job_steps`) and the request it
 opened (`jobs.request`); `/api/config`'s `upgrade` says from it whether
 the upgrade is on (`upgrading`), whether the pass still runs
@@ -416,8 +417,7 @@ the upgrade is on (`upgrading`), whether the pass still runs
 the steps the pass marked `needs_rerun` from the same store
 (`rerender`). Every commit to
 `system/supervisor.sqlite` is announced as `pass_changed` on
-`/api/sync/stream`, so the screen and the pill go as soon as that
-request closes. Freeing disk space is drawn by the same pill
+`/api/sync/stream`, so the pill goes as soon as that request closes. Freeing disk space is drawn by the same pill
 (§"Resets and purges").
 
 Before any of that, the http server moves each tree a config rewrite

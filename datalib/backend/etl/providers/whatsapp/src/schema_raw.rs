@@ -11,27 +11,56 @@
 //! `message.chat_row_id -> chat._id` — which render resolves to the
 //! natural keys its ids are minted from.
 
-/// Catalog of plaintext media files from the source backup. Bytes live in the
-/// sibling CAS, and `blake3` is both this table's key and the CAS key, so
-/// there is one row per distinct content: of two files with the same bytes,
-/// only the first the walk reaches is registered, and a message naming the
-/// other path finds no row.
+use anyhow::{Context, Result};
+use datalib_etl::blob_cas::CasEdgeRow;
+use datalib_etl::doltlite_raw::Migration;
+use datalib_etl_macros::CasEdgeRow;
+use datalib_sql::{sql, sql_id, Sql};
+use sqlx::SqliteConnection;
+
+/// Catalog of plaintext media files from the source backup, one row per
+/// file: its bytes live in the sibling CAS under `blake3`, and the file is
+/// keyed by its path, so a page links it at
+/// `/data/<group>/<function>/ref/wa_media_files/<relative_path>` whether or
+/// not it is held. Two files with the same bytes are two rows, one blob.
 ///
 /// `relative_path` is relative to the **backup root**, so it includes the
 /// `Media/` prefix that msgstore puts on `message_media.file_path`. The
 /// shipped join is `wa_media_files.relative_path = message_media.file_path`
-/// and it only matches because both sides are anchored there.
-///
-/// Deliberately one digest: that same join is all render needs, so a second
-/// hash was stored and never read back — and computing it forced a full
-/// re-read of every media file on every run.
-pub const WA_MEDIA_FILES_DDL: &str = "CREATE TABLE IF NOT EXISTS wa_media_files (
-    blake3 TEXT PRIMARY KEY,
-    relative_path TEXT NOT NULL,
-    size_bytes INTEGER NOT NULL,
-    mime_type TEXT,
-    CHECK (length(blake3) = 64)
-);";
+/// and it only matches because both sides are anchored there. `folder` is
+/// the directory the file sits in, the owning column every edge table has.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "wa_media_files")]
+pub struct WaMediaFileRow {
+    pub id: String,
+    pub folder: String,
+    pub relative_path: String,
+    pub blake3: Option<String>,
+}
+
+impl WaMediaFileRow {
+    pub fn new(relative_path: &str, blake3: &str) -> Self {
+        Self {
+            id: Self::id_of(relative_path),
+            folder: folder_of(relative_path).to_string(),
+            relative_path: relative_path.to_string(),
+            blake3: Some(blake3.to_string()),
+        }
+    }
+
+    /// The row id of the file at `relative_path`: what a diff of the table
+    /// names it by.
+    pub fn id_of(relative_path: &str) -> String {
+        Self::pk_recipe(folder_of(relative_path), relative_path)
+    }
+}
+
+/// The directory a file's path names: everything before its last `/`.
+fn folder_of(relative_path: &str) -> &str {
+    relative_path
+        .rsplit_once('/')
+        .map_or("", |(folder, _)| folder)
+}
 
 pub const WA_MEDIA_FILES: &str = "wa_media_files";
 
@@ -58,4 +87,85 @@ pub const WA_DB_CONTACTS: &str = "wa_db_contacts";
 
 /// All DDL this provider owns. The mirror engine keeps these tables
 /// beside the mirrored ones (`MirrorOptions::sidecar_tables`).
-pub const ALL_DDL: &[&str] = &[WA_MEDIA_FILES_DDL, WA_DB_CONTACTS_DDL];
+pub fn full_ddl() -> Vec<String> {
+    let mut out = WaMediaFileRow::all_ddl();
+    out.push(WA_DB_CONTACTS_DDL.to_string());
+    out
+}
+
+/// The raw store's migration ladder (etl/README.md §"The migration
+/// ladder").
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "wa_media_files becomes an edge table keyed by path",
+    apply: |conn| Box::pin(media_files_become_edges(conn)),
+}];
+
+/// `wa_media_files` was `(blake3, relative_path, size_bytes, mime_type)`,
+/// one row per distinct content; it becomes the edge shape every blob
+/// store's keys are filled from, one row per path. The size and the type
+/// are the blob store's to know. A store no run has registered media in
+/// has no such table yet, and the open creates it.
+async fn media_files_become_edges(conn: &mut SqliteConnection) -> Result<()> {
+    let held: bool = sql!(
+        "whatsapp.migrate_media_files_exists",
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master
+                         WHERE type = 'table' AND name = 'wa_media_files')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await
+    .context("look for wa_media_files")?;
+    if !held {
+        return Ok(());
+    }
+    sql!(
+        "whatsapp.migrate_media_files_aside",
+        "ALTER TABLE wa_media_files RENAME TO wa_media_files_v0"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("set wa_media_files aside")?;
+    for ddl in WaMediaFileRow::all_ddl() {
+        // Audited: the edge table's own DDL, built from literals.
+        Sql::ddl(sql_id!("whatsapp.migrate_media_files_create"), ddl)
+            .query()
+            .execute(&mut *conn)
+            .await
+            .context("create wa_media_files as an edge table")?;
+    }
+    let rows: Vec<(String, String)> = sql!(
+        "whatsapp.migrate_media_files_read",
+        "SELECT relative_path, blake3 FROM wa_media_files_v0"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the old wa_media_files")?;
+    for (relative_path, blake3) in rows {
+        let row = WaMediaFileRow::new(&relative_path, &blake3);
+        sql!(
+            "whatsapp.migrate_media_files_copy",
+            "INSERT OR IGNORE INTO wa_media_files (id, folder, relative_path, blake3)
+             VALUES (?, ?, ?, ?)"
+        )
+        .query()
+        .bind(&row.id)
+        .bind(&row.folder)
+        .bind(&row.relative_path)
+        .bind(&row.blake3)
+        .execute(&mut *conn)
+        .await
+        .context("copy wa_media_files into the edge shape")?;
+    }
+    sql!(
+        "whatsapp.migrate_media_files_drop",
+        "DROP TABLE wa_media_files_v0"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("drop the old wa_media_files")?;
+    Ok(())
+}
