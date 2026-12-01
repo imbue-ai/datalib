@@ -1,16 +1,20 @@
 //! An email's remote image a person let load is fetched once into the
-//! source's own blob store, and the rendered email points at the copy; an
-//! image nobody let load is never asked for.
+//! source's own blob store, where its key resolves; an image nobody let
+//! load is never asked for. The rendered email names every image by its
+//! key, held or not.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use app_schema::remote_media::allow::RemoteMediaAllowRow;
 use app_schema::remote_media::AllowScope;
+use datalib_blob_store::{held_refs, ref_address};
+use datalib_etl::blob_cas::{cas_path_for, edges_of, step_of_store, sync_refs, BlobCas, Since};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_email::ingest::db::{db_path_for, RawDb};
 use datalib_etl_email::ingest::remote_images::{fetch_allowed, Options, Summary};
+use datalib_etl_email::ingest::schema_raw::REMOTE_MEDIA;
 use datalib_etl_email_render::render::parse::open;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::PageSize;
@@ -94,9 +98,10 @@ async fn pass(db_path: &std::path::Path, allows: Vec<RemoteMediaAllowRow>) -> Su
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_image_a_person_let_load_is_fetched_once_and_linked() {
+async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
     let (port, shield_hits, pixel_hits) = stand_in_host().await;
     let shield = format!("http://127.0.0.1:{port}/shield.png");
+    let pixel = format!("http://127.0.0.1:{port}/pixel.gif");
     let dir = tempfile::tempdir().unwrap();
     let mbox_path = dir.path().join("one.mbox");
     std::fs::write(
@@ -111,7 +116,7 @@ async fn an_image_a_person_let_load_is_fetched_once_and_linked() {
              Content-Type: text/html; charset=utf-8\n\
              \n\
              <p>Make it so.</p><img src=\"{shield}\" alt=\"shield\">\
-             <img src=\"http://127.0.0.1:{port}/pixel.gif\" width=1 height=1>\n"
+             <img src=\"{pixel}\" width=1 height=1>\n"
         ),
     )
     .unwrap();
@@ -150,11 +155,41 @@ async fn an_image_a_person_let_load_is_fetched_once_and_linked() {
     let (docs, _) = crate::jmap_mbox::render_paged(&store, PageSize::DEFAULT);
     store.close();
     let md = join(&docs[0].sections);
-    let copy = format!("/blob/{}", blake3::hash(SHIELD).to_hex());
-    assert!(md.contains(&copy), "the image points at its copy:\n{md}");
-    assert!(!md.contains(&shield), "and not at the sender's host:\n{md}");
+    let step = step_of_store(&db_path_for(&db_path));
+    let key = |url: &str| ref_address(&step, REMOTE_MEDIA, url);
+    assert!(md.contains(&key(&shield)), "the image names its key:\n{md}");
     assert!(
-        md.contains("/pixel.gif"),
-        "the pixel is left as it was:\n{md}"
+        md.contains(&key(&pixel)),
+        "so does the pixel, not held:\n{md}"
+    );
+    assert!(
+        !md.contains("http://127.0.0.1"),
+        "and neither names the sender's host:\n{md}"
+    );
+
+    // This test commits without a seal, so it fills the keys as the next
+    // `--prepare` would.
+    let cas_path = cas_path_for(&db_path_for(&db_path));
+    let raw = datalib_etl::doltlite_raw::open_bare(&db_path_for(&db_path))
+        .await
+        .unwrap();
+    let cas = BlobCas::open(&cas_path).await.unwrap();
+    let edges = edges_of(&raw).await.unwrap();
+    sync_refs(&raw, cas.pool(), &edges, Since::Everything)
+        .await
+        .unwrap();
+    cas.close().await;
+    raw.close().await;
+
+    let held = held_refs(
+        &cas_path,
+        &[(REMOTE_MEDIA, &shield), (REMOTE_MEDIA, &pixel)],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        held,
+        [(REMOTE_MEDIA.to_string(), shield.clone())],
+        "the image's key resolves, the pixel's does not"
     );
 }

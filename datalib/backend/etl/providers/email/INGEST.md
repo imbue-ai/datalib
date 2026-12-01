@@ -426,10 +426,17 @@ private address, too many redirects) deletes the edge, and the email is
 not read for it again. A failure that might pass is owed again next run.
 An image nobody let load is listed and never fetched.
 
-Render points each held reference at its copy (`remote_refs::rewrite`,
-beside the `cid:` rewrite), and renders a thread again when one of its
-images lands (`dolt_diff_email_remote_media` in `parse::scan_diff`).
-An image not held stays the sender's URL, which the viewer holds back.
+Render points every reference at its key,
+`/data/<group>/<function>/ref/email_remote_media/<url>`
+(`remote_refs::rewrite`, beside the `cid:` rewrite), whether or not the
+store holds it, so a thread's bytes do not change when an image lands
+and nothing renders again. The edge's key resolves once the image is
+held. Until then the viewer holds the image back, as it does any remote
+reference, and a person's **Load** writes the allow row and starts a
+sync of this source's ingest step, which fetches it. The edge's name
+ends in `_remote_media`, which is how the viewer tells a third party's
+image from a file of the source's own
+(`datalib/backend/blob_store/README.md` §"Keys").
 
 The tables came with ladder rung 11, which creates them so that a new
 table does not clear the mailbox's cursors. The first run after it reads

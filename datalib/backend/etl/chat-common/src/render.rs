@@ -235,6 +235,10 @@ pub struct ChatRenderer<'a> {
 }
 
 impl<'a> ChatRenderer<'a> {
+    pub fn blob_step(&self) -> &'a str {
+        self.blob_step
+    }
+
     /// `docs_total` is set as the progress bar's total straight away.
     /// `blob_step` is the step whose blob store holds the chats' files,
     /// the one whose raw store they were read from

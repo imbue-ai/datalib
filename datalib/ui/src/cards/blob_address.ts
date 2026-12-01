@@ -68,6 +68,19 @@ export function keyAt(address: string): FileKey | null {
   return { address, group, function: fn, edge, ref };
 }
 
+/**
+ * Whether `key` names a third party's file by the URL it is fetched
+ * from: its edge is named `<source>_remote_media`
+ * (`datalib_blob_store::REMOTE_EDGE_SUFFIX`). Loading one would tell
+ * its host who read the document, so the page holds it back until a
+ * person lets the source's download fetch it.
+ */
+export function isThirdParty(key: FileKey): boolean {
+  return key.edge.endsWith(REMOTE_EDGE_SUFFIX);
+}
+
+const REMOTE_EDGE_SUFFIX = "_remote_media";
+
 /** A ref as the Rust side's `urlencoding::encode` writes it: every byte
  *  but `A-Z a-z 0-9 - _ . ~` as `%XX`. */
 function encodeRef(ref: string): string {

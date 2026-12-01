@@ -1,10 +1,9 @@
 //! The references in an email's HTML that load something from another
 //! host when it is shown: an element's `src`, each candidate of its
 //! `srcset`, a `poster`, a `background`. One reader, so what the
-//! download fetches ([`urls`]) and what the render points at the copy
-//! ([`rewrite`]) are the same references.
+//! download lists and fetches ([`urls`]) and what the render points at
+//! each one's key ([`rewrite`]) are the same references.
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -75,20 +74,15 @@ pub fn urls(html: &str) -> Vec<String> {
     out
 }
 
-/// `html` with each reference `held` names pointing at its copy
-/// instead; every other reference is left as the sender wrote it.
-pub fn rewrite(html: &str, held: &HashMap<String, String>) -> String {
-    if held.is_empty() {
-        return html.to_string();
-    }
+/// `html` with every reference pointing at `address(url)` instead of
+/// the sender's host.
+pub fn rewrite(html: &str, address: impl Fn(&str) -> String) -> String {
     let mut out = String::with_capacity(html.len());
     let mut at = 0;
     for (range, url) in found(html) {
-        if let Some(address) = held.get(&url) {
-            out.push_str(&html[at..range.start]);
-            out.push_str(address);
-            at = range.end;
-        }
+        out.push_str(&html[at..range.start]);
+        out.push_str(&address(&url));
+        at = range.end;
     }
     out.push_str(&html[at..]);
     out
@@ -128,35 +122,33 @@ mod tests {
         );
     }
 
-    /// A held reference points at its copy, wherever and however it is
-    /// written; one not held is left alone.
+    /// Every reference points at its address, wherever and however it is
+    /// written; a link, a `cid:` part and text are left alone.
     #[test]
-    fn a_held_reference_points_at_its_copy() {
-        let held: HashMap<String, String> = [
-            (
-                "http://cdn.example/b.png?x=1&y=2",
-                "/data/mail/ingest/blob/b",
-            ),
-            ("https://cdn.example/c.png", "/data/mail/ingest/blob/c"),
-            ("https://cdn.example/d2.png", "/data/mail/ingest/blob/d2"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-        let out = rewrite(BODY, &held);
+    fn every_reference_points_at_its_address() {
+        let out = rewrite(BODY, |url| {
+            format!("/key/{}", url.rsplit('/').next().unwrap())
+        });
+        assert!(out.contains(r#"<img src="/key/a.png" alt="a">"#), "{out}");
         assert!(
-            out.contains(r#"<img alt=b src='/data/mail/ingest/blob/b'>"#),
+            out.contains(r#"<img alt=b src='/key/b.png?x=1&y=2'>"#),
             "{out}"
         );
-        assert!(out.contains("<img src=/data/mail/ingest/blob/c>"), "{out}");
+        assert!(out.contains("<img src=/key/c.png>"), "{out}");
         assert!(
-            out.contains(r#"srcset="https://cdn.example/d1.png 1x, /data/mail/ingest/blob/d2 2x""#),
+            out.contains(r#"srcset="/key/d1.png 1x, /key/d2.png 2x""#),
+            "{out}"
+        );
+        assert!(out.contains(r#"poster="/key/e.jpg""#), "{out}");
+        assert!(out.contains(r#"background="/key/f.gif""#), "{out}");
+        assert!(out.contains(r#"<img src="cid:part1@example">"#), "{out}");
+        assert!(
+            out.contains(r#"<a href="https://example.com/not-loaded">"#),
             "{out}"
         );
         assert!(
-            out.contains(r#"<img src="https://cdn.example/a.png" alt="a">"#),
+            out.contains(r#"src="https://example.com/in-text.png" is text"#),
             "{out}"
         );
-        assert_eq!(rewrite(BODY, &HashMap::new()), BODY);
     }
 }
