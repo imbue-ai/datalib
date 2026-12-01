@@ -171,7 +171,7 @@ pub fn write_samples(out_dir: &Path) -> Result<Vec<String>> {
         "samples",
         &Progress::default(),
         &mut |doc| {
-            let path = out_dir.join(format!("{}.md", doc.markdown_uuid));
+            let path = out_dir.join(format!("{}.md", doc.document_uuid));
             std::fs::write(&path, join(&doc.sections))?;
             paths.push(path.display().to_string());
             Ok(())

@@ -45,8 +45,8 @@ type Doc = { uuid: string; chat: ChatResponse; first: string; next: string };
 async function aConversation(page: Page): Promise<Doc> {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
   expect(resp.ok()).toBeTruthy();
-  const { rows } = (await resp.json()) as { rows: { markdown_uuid: string | null }[] };
-  const uuids = [...new Set(rows.flatMap((r) => (r.markdown_uuid ? [r.markdown_uuid] : [])))];
+  const { rows } = (await resp.json()) as { rows: { document_uuid: string | null }[] };
+  const uuids = [...new Set(rows.flatMap((r) => (r.document_uuid ? [r.document_uuid] : [])))];
   for (const uuid of uuids) {
     const got = await page.request.get(`${chatRoute(uuid)}?pieces=true`);
     if (!got.ok()) continue;

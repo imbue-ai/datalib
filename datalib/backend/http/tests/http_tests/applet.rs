@@ -39,7 +39,7 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             .message_index(index)
             .conversation_uuid(md)
             .body(text)
-            .markdown_uuid(Some(md.to_string()))
+            .document_uuid(Some(md.to_string()))
             .build()
             .unwrap()
     };
@@ -60,7 +60,7 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     store
         .put_document(&RenderedMarkdown {
             text_hash_blake3: None,
-            markdown_uuid: md.to_string(),
+            document_uuid: md.to_string(),
             source_id: "slack".into(),
             upstream_cursor: None,
             render_unit_key: None,

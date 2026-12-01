@@ -239,7 +239,7 @@ it ran (`runs`), the rows it returned or changed (`rows`), the rows its
 loops visited to find them (`rows_scanned`), its time (`micros`, and the
 slowest run's), and per loop, as SQLite explains it, the rows that loop
 visited: `SEARCH grid_rows USING INDEX grid_rows_by_markdown
-(markdown_uuid=?)`, which names the index it read, or `SCAN t`, which
+(document_uuid=?)`, which names the index it read, or `SCAN t`, which
 read the whole table. A statement SQLite or doltlite runs on its own
 inside one of ours (FTS5 keeping its tables, doltlite reading its
 catalog) carries no name, and is counted as `untagged:` and its first

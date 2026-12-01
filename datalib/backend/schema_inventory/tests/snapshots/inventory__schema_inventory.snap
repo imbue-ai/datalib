@@ -1993,7 +1993,7 @@ media_blobs_bookkeeping
 
 == unified_grid_and_search_index/grid ==
 documents
-    markdown_uuid
+    document_uuid
     source_id
     upstream_cursor
     renderer_version
@@ -2002,9 +2002,9 @@ documents
     front
 edges
     edge_uuid
-    src_markdown_uuid
+    src_document_uuid
     src_anchor_uuid
-    dst_markdown_uuid
+    dst_document_uuid
     dst_anchor_uuid
     label
     kind
@@ -2047,7 +2047,7 @@ grid_rows
     upstream_account
     notion_page_uuid
     notion_block_uuid
-    markdown_uuid
+    document_uuid
     byte_size
     item_count
     diff_status
@@ -2096,7 +2096,7 @@ source_cursors
     tz_offset
     documents_applied
 source_photos
-    markdown_uuid
+    document_uuid
     photo_uuid
     source_id
     photo_json

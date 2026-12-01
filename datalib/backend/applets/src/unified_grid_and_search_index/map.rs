@@ -29,7 +29,7 @@ pub struct MatchParams {
 
 #[derive(Debug, Default, Serialize)]
 pub struct MatchResponse {
-    pub markdown_uuids: Vec<String>,
+    pub document_uuids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<String>,
 }
@@ -52,7 +52,7 @@ pub struct MapResponse {
 
 #[derive(Debug, Serialize)]
 pub struct PointOut {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub x: f32,
     pub y: f32,
     pub title: String,
@@ -105,13 +105,13 @@ pub async fn matches_handler(
     Query(p): Query<MatchParams>,
 ) -> Json<MatchResponse> {
     let mut errors = Vec::new();
-    let mut markdown_uuids: Vec<String> = matching(&s, &p.q.unwrap_or_default(), &mut errors)
+    let mut document_uuids: Vec<String> = matching(&s, &p.q.unwrap_or_default(), &mut errors)
         .await
         .into_iter()
         .collect();
-    markdown_uuids.sort();
+    document_uuids.sort();
     Json(MatchResponse {
-        markdown_uuids,
+        document_uuids,
         errors,
     })
 }
@@ -150,7 +150,7 @@ async fn matching(s: &Index, q: &str, errors: &mut Vec<String>) -> HashSet<Strin
 }
 
 fn markdowns(rows: Vec<SearchRow>) -> HashSet<String> {
-    rows.into_iter().filter_map(|r| r.markdown_uuid).collect()
+    rows.into_iter().filter_map(|r| r.document_uuid).collect()
 }
 
 /// Each map point as its document row, by its document's id; a point
@@ -162,7 +162,7 @@ pub fn join(
 ) -> (Vec<PointOut>, usize) {
     let mut by_id: HashMap<String, MapDocRow> = docs
         .into_iter()
-        .map(|d| (d.markdown_uuid.clone(), d))
+        .map(|d| (d.document_uuid.clone(), d))
         .collect();
     let mut unplaced = 0;
     let mut out = Vec::with_capacity(points.len());
@@ -179,7 +179,7 @@ pub fn join(
         };
         sources.resolve(&mut row);
         out.push(PointOut {
-            markdown_uuid: doc.markdown_uuid,
+            document_uuid: doc.document_uuid,
             x: p.x,
             y: p.y,
             title: doc.title,
@@ -211,7 +211,7 @@ mod tests {
 
     fn doc(uuid: &str) -> MapDocRow {
         MapDocRow {
-            markdown_uuid: uuid.into(),
+            document_uuid: uuid.into(),
             title: format!("title {uuid}"),
             provider: "slack".into(),
             source_label: "Slack".into(),
@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(unplaced, 1);
         let got: Vec<(&str, f32)> = out
             .iter()
-            .map(|p| (p.markdown_uuid.as_str(), p.x))
+            .map(|p| (p.document_uuid.as_str(), p.x))
             .collect();
         assert_eq!(got, vec![("A-0a", 1.0), ("B-0c", 3.0)]);
         assert_eq!(out[0].provider, "Slack");

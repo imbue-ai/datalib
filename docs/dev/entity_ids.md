@@ -4,7 +4,7 @@ Every searchable thing in Datalib carries an id. That one string is
 doing more jobs than it looks like:
 
 - the **primary key** of `grid_rows`;
-- for chat/thread/page rows, the **`markdown_uuid`** of the rendered
+- for chat/thread/page rows, the **`document_uuid`** of the rendered
   document, and its **`conversation_uuid`**;
 - the **`data-section-uuid` anchor** the renderer bakes into the
   markdown body, which the UI scrolls to and highlights;
@@ -32,7 +32,7 @@ let id = Identity::mint(
     composite_key(&[channel_id, ts]),    // the upstream's own key
     Some(date_ms),                       // the row's `created_at`, or None
 );
-// id.uuid          → grid_rows.uuid / markdown_uuid / the anchor
+// id.uuid          → grid_rows.uuid / document_uuid / the anchor
 // id.natural_key   → grid_rows.upstream_id
 // id.entity_kind   → grid_rows.upstream_entity_kind
 // the account      → grid_rows.upstream_account

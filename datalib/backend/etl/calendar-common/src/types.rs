@@ -7,7 +7,7 @@ use crate::when::EventTime;
 /// render stage; the renderer never reaches back into provider rows.
 #[derive(Debug, Clone)]
 pub struct NormalizedEvent {
-    /// The document's `markdown_uuid` and its grid row's `uuid`.
+    /// The document's `document_uuid` and its grid row's `uuid`.
     pub event_uuid: String,
     pub shape: EventShape,
     /// The calendar's datalib id, and its name as the service shows it.

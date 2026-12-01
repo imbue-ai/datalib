@@ -31,7 +31,7 @@ fn record(address: &str, names: &[&str]) -> NormalizedContact {
 
 /// `md` with `n` messages `handle` wrote in it, the newest at `at`.
 fn wrote(mut md: RenderedMarkdown, handle: &str, n: usize, at: &str) -> RenderedMarkdown {
-    let document = md.markdown_uuid.clone();
+    let document = md.document_uuid.clone();
     for i in 0..n {
         let uuid = format!("{document}-{handle}-{i}");
         let row = GridRow::builder()
@@ -50,7 +50,7 @@ fn wrote(mut md: RenderedMarkdown, handle: &str, n: usize, at: &str) -> Rendered
             .author_handle(Some(handle.to_string()))
             .conversation_uuid(document.as_str())
             .body("")
-            .markdown_uuid(Some(document.clone()))
+            .document_uuid(Some(document.clone()))
             .build()
             .expect("a valid row");
         md.rows.push(row);
@@ -68,12 +68,12 @@ fn document(uuid: &str, contacts: Vec<NormalizedContact>) -> RenderedMarkdown {
         .created_at(Some("2369-01-01T10:00:00+00:00".to_string()))
         .conversation_uuid(uuid)
         .body("")
-        .markdown_uuid(Some(uuid.to_string()))
+        .document_uuid(Some(uuid.to_string()))
         .build()
         .expect("a valid row");
     RenderedMarkdown {
         text_hash_blake3: None,
-        markdown_uuid: uuid.to_string(),
+        document_uuid: uuid.to_string(),
         source_id: "mail".into(),
         upstream_cursor: None,
         render_unit_key: None,
@@ -303,7 +303,7 @@ async fn who_a_handle_is_is_read_by_its_handle() {
             vec![
                 "SEARCH d USING COVERING INDEX document_contacts_by_record (record_id=?)",
                 "SEARCH g USING COVERING INDEX grid_rows_by_author \
-                 (author_handle=? AND source_id=? AND markdown_uuid=?)",
+                 (author_handle=? AND source_id=? AND document_uuid=?)",
             ],
         ),
         (

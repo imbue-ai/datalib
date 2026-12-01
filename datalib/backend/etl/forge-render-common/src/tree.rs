@@ -73,9 +73,9 @@ pub(crate) fn reply_edges(md: &str, comments: &[&Comment]) -> Vec<EdgeRow> {
             Some(EdgeRow {
                 kind: EdgeKind::ReplyTo.as_i64(),
                 edge_uuid: datalib_id::edge_id(md, Some(&c.uuid), md, Some(to), None),
-                src_markdown_uuid: md.to_string(),
+                src_document_uuid: md.to_string(),
                 src_anchor_uuid: Some(c.uuid.clone()),
-                dst_markdown_uuid: md.to_string(),
+                dst_document_uuid: md.to_string(),
                 dst_anchor_uuid: Some(to.to_string()),
                 label: None,
             })

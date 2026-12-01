@@ -37,8 +37,8 @@ pub fn run_cli(root: &Path, ask: &Ask<'_>) -> i32 {
 }
 
 /// Where a document is written under `out`.
-pub fn file_for(out: &Path, source: &str, markdown_uuid: &str) -> PathBuf {
-    out.join(source).join(format!("{markdown_uuid}.md"))
+pub fn file_for(out: &Path, source: &str, document_uuid: &str) -> PathBuf {
+    out.join(source).join(format!("{document_uuid}.md"))
 }
 
 /// Writes the documents `ask` names, to its folder or to `printed`, and
@@ -78,7 +78,7 @@ fn write_source(
         None => store
             .document_rows()?
             .into_iter()
-            .map(|r| r.markdown_uuid)
+            .map(|r| r.document_uuid)
             .collect(),
     };
     let mut written = 0;

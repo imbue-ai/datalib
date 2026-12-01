@@ -19,9 +19,9 @@ pub(super) const DDL: &[&str] = &[
      handle TEXT NOT NULL, PRIMARY KEY (record_id, handle)) WITHOUT ROWID",
     // `is_own_card`: the document is the contact's own card (an address
     // book's card, a profile), not one that only names them.
-    "CREATE TABLE IF NOT EXISTS document_contacts (markdown_uuid TEXT NOT NULL, \
+    "CREATE TABLE IF NOT EXISTS document_contacts (document_uuid TEXT NOT NULL, \
      record_id INTEGER NOT NULL, is_own_card INTEGER NOT NULL, \
-     PRIMARY KEY (markdown_uuid, record_id)) WITHOUT ROWID",
+     PRIMARY KEY (document_uuid, record_id)) WITHOUT ROWID",
     // A number a record writes without its country code, which makes no
     // handle: its digits (`datalib_handle::home_digits`).
     "CREATE TABLE IF NOT EXISTS contact_record_numbers (record_id INTEGER NOT NULL, \
@@ -120,7 +120,7 @@ pub(super) const ORPHANED: &[&str] = &[
      WHERE d.record_id = contact_records.record_id)",
 ];
 
-/// Record that each document carries each contact, `(markdown_uuid,
+/// Record that each document carries each contact, `(document_uuid,
 /// contact)`: a record new to the index with its handles and numbers, and
 /// a row for each document that carries it, read against the document's
 /// own grid row, which is written first. Two accounts of one person in
@@ -228,7 +228,7 @@ pub(super) async fn insert_page(
     datalib_sql::values::fetch(
         conn,
         sql_id!("etl.render.grid.upsert_document_contacts"),
-        "INSERT OR REPLACE INTO document_contacts (markdown_uuid, record_id, is_own_card) \
+        "INSERT OR REPLACE INTO document_contacts (document_uuid, record_id, is_own_card) \
          SELECT v.column1, v.column2, EXISTS (SELECT 1 FROM grid_rows g \
            WHERE g.uuid = v.column1 AND g.contact IS NOT NULL) FROM (",
         2,

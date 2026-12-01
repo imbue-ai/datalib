@@ -19,7 +19,7 @@ type Problem = {
   problem_uuid: string;
   source_id: string;
   severity: string;
-  markdown_uuid: string | null;
+  document_uuid: string | null;
 };
 
 async function problems(request: APIRequestContext, q: string): Promise<Problem[]> {
@@ -154,9 +154,9 @@ test("a Document chip names its document and opens it beside the grid", async ({
   request,
 }) => {
   const counted = await problems(request, "-doc:render_store -severity:info muted:no");
-  const target = counted.find((p) => p.markdown_uuid);
+  const target = counted.find((p) => p.document_uuid);
   expect(target, "the fixture has a counted problem on a document").toBeDefined();
-  const { source_id: source, problem_uuid, markdown_uuid } = target!;
+  const { source_id: source, problem_uuid, document_uuid } = target!;
   await page.goto("/data_sources");
   await red(page, `group:${source}`).first().dblclick();
   await page.locator(SEARCH_ROWS).first().waitFor({ timeout: 15_000 });
@@ -167,15 +167,15 @@ test("a Document chip names its document and opens it beside the grid", async ({
     problem_uuid,
     async (row) => {
       const chip = row.locator('[col-id="document_ref"] a.chip[data-doc]');
-      await expect(chip).toHaveAttribute("data-doc", `datalib:doc/${markdown_uuid}`, {
+      await expect(chip).toHaveAttribute("data-doc", `datalib:doc/${document_uuid}`, {
         timeout: 3_000,
       });
-      await expect(chip).not.toContainText(markdown_uuid!);
+      await expect(chip).not.toContainText(document_uuid!);
       await chip.dblclick({ timeout: 3_000 });
     },
     "document_ref",
   );
-  await expect(cardOf(page, `documentView(${JSON.stringify(markdown_uuid)}`)).toBeVisible({
+  await expect(cardOf(page, `documentView(${JSON.stringify(document_uuid)}`)).toBeVisible({
     timeout: 10_000,
   });
   expect(page.context().pages()).toHaveLength(1);

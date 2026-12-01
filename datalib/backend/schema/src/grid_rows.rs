@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
     index = "grid_rows_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
     // Its last two columns are what a search narrowed to documents reads,
     // so it reads no row (`DOCUMENTS_INDEX` in unified_grid_and_search_index).
-    index = "grid_rows_by_is_document:is_document,touched_at_utc,uuid,source_id,markdown_uuid",
+    index = "grid_rows_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid",
     // `place:<cell>` and `near:<cell>` are ranges of this column
     // (datalib/backend/h3/README.md).
     index = "grid_rows_by_h3:h3",
@@ -114,7 +114,7 @@ pub struct GridRow {
     /// True on the one row per rendered markdown document that *is* that
     /// document — the thread, the conversation, the PR, the page, the PDF
     /// — and false on every row inside it. Every row carries a
-    /// `markdown_uuid`, so this is not "has a document": it is "opening
+    /// `document_uuid`, so this is not "has a document": it is "opening
     /// this row opens a whole document rather than a place in one". A
     /// Browse of a source starts on these rows (`is:document` in the
     /// search bar), and the render store refuses a document with any
@@ -295,7 +295,7 @@ pub struct GridRow {
     /// document's own rows must name it: the index refuses a document
     /// holding a row that does not (`grid_index::misfiled`).
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: Option<String>,
+    pub document_uuid: Option<String>,
     /// How many bytes the thing this row describes occupies. A file's
     /// size on disk, a store's size, a chat message's body in UTF-8, a
     /// conversation's messages summed. NULL when the row describes

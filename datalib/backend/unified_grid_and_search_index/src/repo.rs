@@ -40,7 +40,7 @@ pub struct Listing {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocatedProblem {
     pub row: ProblemRow,
-    pub markdown_uuid: Option<String>,
+    pub document_uuid: Option<String>,
     /// That document's title, where it has one.
     pub document_title: Option<String>,
 }
@@ -165,22 +165,22 @@ pub trait IndexRepo: Send + Sync {
 
     /// Fetch the per-markdown header data (title, account, channel, …)
     /// for the chat preview pane. Returns `Ok(None)` when no row
-    /// matches. `markdown_uuid` is the canonical addressing primitive
-    /// — the same UUID `/api/chat/{markdown_uuid}` takes.
-    async fn chat_meta(&self, markdown_uuid: &str) -> Result<Option<ChatMeta>, RepoError>;
+    /// matches. `document_uuid` is the canonical addressing primitive
+    /// — the same UUID `/api/chat/{document_uuid}` takes.
+    async fn chat_meta(&self, document_uuid: &str) -> Result<Option<ChatMeta>, RepoError>;
 
-    /// Where each of `markdown_uuids` is kept, keyed by
-    /// `documents.markdown_uuid`. A document of a source the grid index
+    /// Where each of `document_uuids` is kept, keyed by
+    /// `documents.document_uuid`. A document of a source the grid index
     /// has not read is left out.
     async fn document_stores(
         &self,
-        markdown_uuids: &[String],
+        document_uuids: &[String],
     ) -> Result<std::collections::HashMap<String, DocumentStore>, RepoError>;
 
-    /// The rows of the documents the search's hits name, by `markdown_uuid`.
+    /// The rows of the documents the search's hits name, by `document_uuid`.
     async fn grid_row_refs_for_documents(
         &self,
-        markdown_uuids: &[String],
+        document_uuids: &[String],
     ) -> Result<Vec<GridRowRef>, RepoError>;
 
     /// Every row that is a whole document, with just what the embedding
@@ -188,7 +188,7 @@ pub trait IndexRepo: Send + Sync {
     async fn document_rows(&self) -> Result<Vec<MapDocRow>, RepoError>;
 
     /// The documents a query's structured terms match: the distinct
-    /// `markdown_uuid` behind every matching row, a message's as much as
+    /// `document_uuid` behind every matching row, a message's as much as
     /// a document's. Free text is left out — the search index answers that.
     async fn matching_documents(
         &self,
@@ -196,26 +196,26 @@ pub trait IndexRepo: Send + Sync {
     ) -> Result<std::collections::HashSet<String>, RepoError>;
 
     /// Each row in a document that a query's structured terms match, as
-    /// `(uuid, markdown_uuid, is_document)`. Free text is left out.
+    /// `(uuid, document_uuid, is_document)`. Free text is left out.
     async fn matching_rows(
         &self,
         q: &ParsedQuery,
     ) -> Result<Vec<(String, String, bool)>, RepoError>;
 
-    /// Which of `markdown_uuids` hold a row `q`'s structured terms match.
+    /// Which of `document_uuids` hold a row `q`'s structured terms match.
     async fn documents_kept(
         &self,
         q: &ParsedQuery,
-        markdown_uuids: &[String],
+        document_uuids: &[String],
     ) -> Result<std::collections::HashSet<String>, RepoError>;
 
-    /// List outgoing edges originating from `markdown_uuid`. Each
+    /// List outgoing edges originating from `document_uuid`. Each
     /// returned [`EdgeRowOut`] pairs the raw edge with whatever
     /// destination metadata the UI needs to render an "outgoing
     /// destinations" list (today: the destination markdown's title).
     /// Returns an empty Vec when the doc has no outgoing edges, or — by
     /// default — when the impl doesn't support edges at all.
-    async fn outgoing_edges(&self, _markdown_uuid: &str) -> Result<Vec<EdgeRowOut>, RepoError> {
+    async fn outgoing_edges(&self, _document_uuid: &str) -> Result<Vec<EdgeRowOut>, RepoError> {
         Ok(Vec::new())
     }
 
@@ -276,7 +276,7 @@ pub trait IndexRepo: Send + Sync {
 
     /// The problems on one document: the markdown-scoped rows keyed on
     /// it, plus any entity-scoped row about one of its items.
-    async fn document_problems(&self, _markdown_uuid: &str) -> Result<Vec<ProblemRow>, RepoError> {
+    async fn document_problems(&self, _document_uuid: &str) -> Result<Vec<ProblemRow>, RepoError> {
         Ok(Vec::new())
     }
 }
@@ -298,11 +298,11 @@ pub struct EdgeRowOut {
 
 /// One document, from its document row, for the document-picker card: just
 /// enough to render a pickable list (title, provenance, recency) and
-/// address the document (`markdown_uuid`, the same UUID
-/// `/api/chat/{markdown_uuid}` takes).
+/// address the document (`document_uuid`, the same UUID
+/// `/api/chat/{document_uuid}` takes).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DocRow {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// Human-readable title; `None` when the renderer didn't set one.
     pub title: Option<String>,
     pub kind: String,
@@ -315,7 +315,7 @@ pub struct DocRow {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct MapDocRow {
     /// What the map's points are keyed by: a point's path is its id.
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub title: String,
     pub provider: String,
     /// The provider's human label ("Slack"), as the grid's `source`.

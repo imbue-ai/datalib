@@ -1,7 +1,7 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 # The one place datalib mints an entity id. Every provider's
-# `grid_rows.uuid` / `markdown_uuid` / anchor uuid derives from
+# `grid_rows.uuid` / `document_uuid` / anchor uuid derives from
 # `entity_id` here, under a single root namespace, so the question
 # "could these two ids collide?" has one answer read off one file
 # instead of sixteen per-provider recipes. See `src/lib.rs` for the

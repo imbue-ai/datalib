@@ -153,7 +153,7 @@ fn render_book(
     summary.rows_emitted += rows.len();
     on_doc_complete(RenderedMarkdown {
         text_hash_blake3: None,
-        markdown_uuid: m_uuid.clone(),
+        document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         render_unit_key: Some(render_unit_key(source_id)),
@@ -230,7 +230,7 @@ fn render_chapter(
     summary.rows_emitted += rows.len();
     on_doc_complete(RenderedMarkdown {
         text_hash_blake3: None,
-        markdown_uuid: m_uuid.clone(),
+        document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         render_unit_key: Some(render_unit_key(source_id)),
@@ -423,7 +423,7 @@ fn book_grid_row(
         )))
         .upstream_id(Some(ids::book(stanza, &book.n).natural_key))
         .upstream_entity_kind(Some(ids::KIND_BOOK.to_string()))
-        .markdown_uuid(Some(bk_uuid.to_string()))
+        .document_uuid(Some(bk_uuid.to_string()))
         .build_or_record(stanza, bk_uuid, RENDER_VERSION, problems)
 }
 
@@ -463,7 +463,7 @@ fn chapter_grid_row(
             ids::chapter(stanza, &book.n, &chapter.n, &edition.id).natural_key,
         ))
         .upstream_entity_kind(Some(ids::KIND_CHAPTER.to_string()))
-        .markdown_uuid(Some(ch_uuid.to_string()))
+        .document_uuid(Some(ch_uuid.to_string()))
         .build_or_record(stanza, ch_uuid, RENDER_VERSION, problems)
 }
 
@@ -512,7 +512,7 @@ fn section_grid_row(
             ids::section(stanza, &book.n, &chapter.n, &sec.n, &edition.id).natural_key,
         ))
         .upstream_entity_kind(Some(ids::KIND_SECTION.to_string()))
-        .markdown_uuid(Some(ch_uuid.to_string()))
+        .document_uuid(Some(ch_uuid.to_string()))
         .build_or_record(stanza, ch_uuid, RENDER_VERSION, problems)
 }
 
@@ -552,9 +552,9 @@ fn chapter_edges(
                 edges.push(EdgeRow {
                     kind: datalib_schema::edges::EdgeKind::Link.as_i64(),
                     edge_uuid: edge_id(m_uuid, None, &other_md, None, label),
-                    src_markdown_uuid: m_uuid.to_string(),
+                    src_document_uuid: m_uuid.to_string(),
                     src_anchor_uuid: None,
-                    dst_markdown_uuid: other_md.clone(),
+                    dst_document_uuid: other_md.clone(),
                     dst_anchor_uuid: None,
                     label: label.map(str::to_string),
                 });
@@ -582,9 +582,9 @@ fn chapter_edges(
                                 Some(&dst_anchor),
                                 bilingual,
                             ),
-                            src_markdown_uuid: m_uuid.to_string(),
+                            src_document_uuid: m_uuid.to_string(),
                             src_anchor_uuid: Some(src_anchor.clone()),
-                            dst_markdown_uuid: other_md.clone(),
+                            dst_document_uuid: other_md.clone(),
                             dst_anchor_uuid: Some(dst_anchor),
                             label: bilingual.map(str::to_string),
                         });

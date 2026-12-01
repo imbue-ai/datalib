@@ -2,10 +2,7 @@
 // as the `renderer_version` that produced it and the hash of its text.
 // What the grid shows of a document (its kind, title, times, provider,
 // item count) is on its own grid row, the one with `is_document = 1`;
-// `grid_rows.markdown_uuid` points here, and many rows share a document.
-//
-// TODO: rename `markdown_uuid` to `document_uuid` here and everywhere it
-// is spelled (grid_rows, edges, sections, the search index, the UI).
+// `grid_rows.document_uuid` points here, and many rows share a document.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
@@ -15,7 +12,7 @@ use serde::{Deserialize, Serialize};
 /// doltlite's content-addressed tables then carry no diff for it, which
 /// is the whole of how "unchanged" is decided downstream.
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "documents", primary_key = "markdown_uuid")]
+#[portable_table(table = "documents", primary_key = "document_uuid")]
 pub struct DocumentRow {
     /// Stable identifier for one rendered document. For providers
     /// whose native id maps 1:1 to a rendered document (Anthropic
@@ -25,7 +22,7 @@ pub struct DocumentRow {
     /// `grid_rows.uuid` uses. Must be deterministic so re-ingest is
     /// idempotent.
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// The id of the source that produced this document — its group,
     /// which is the first segment of the producing step's artifact
     /// paths. Never the display name a person gave that group; a name

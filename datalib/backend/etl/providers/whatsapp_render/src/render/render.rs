@@ -792,7 +792,7 @@ mod tests {
         .expect("insert message");
     }
 
-    /// Rendered markdown uuids, the chat JIDs reported gone, and the
+    /// Rendered document uuids, the chat JIDs reported gone, and the
     /// commit the render consumed.
     async fn render_capture(
         raw_dir: &Path,
@@ -818,7 +818,7 @@ mod tests {
             let progress = datalib_etl::progress::Progress::noop();
             let mut on_complete =
                 |md: datalib_etl_render::grid_index::RenderedMarkdown| -> Result<()> {
-                    emitted.push(md.markdown_uuid);
+                    emitted.push(md.document_uuid);
                     Ok(())
                 };
             let (consumed, render_units) = render_all(

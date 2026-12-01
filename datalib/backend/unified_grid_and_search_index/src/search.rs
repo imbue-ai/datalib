@@ -21,8 +21,8 @@ pub struct SearchRow {
     pub conversation_uuid: String,
     /// FK into the `documents` table — addresses the rendered `.md`
     /// this row lives inside. The UI passes this to
-    /// `/api/chat/{markdown_uuid}` when the user clicks the row.
-    pub markdown_uuid: Option<String>,
+    /// `/api/chat/{document_uuid}` when the user clicks the row.
+    pub document_uuid: Option<String>,
     pub message_index: Option<usize>,
     /// The Contents cell: the row's `preview`, or for a free-text hit the
     /// words the search matched.

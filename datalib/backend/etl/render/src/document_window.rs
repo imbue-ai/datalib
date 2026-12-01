@@ -109,7 +109,7 @@ mod tests {
 
     fn fold(seq: i64, opens: bool) -> FoldRow {
         FoldRow {
-            markdown_uuid: "doc".into(),
+            document_uuid: "doc".into(),
             seq,
             class: opens.then(|| "tool-group".into()),
             summary: opens.then(|| "🛠".into()),

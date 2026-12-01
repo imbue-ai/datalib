@@ -100,7 +100,7 @@ Free text never reaches `grid_rows`' SQL: the applet works out what the
 query's filters keep first, as `grid_rows` row ids read from the
 indexes alone (`db::matching_sql`), ranks the words among those in the
 search index, by their words and by their meaning, maps the hits to rows
-by their document's id (`markdown_uuid`), and shows each hit's own
+by their document's id (`document_uuid`), and shows each hit's own
 matched lines as its Contents cell. Before the first sync builds the
 search index, a search still answers its filters, a pasted id or
 address among them, finds no words, and says `search_index_missing`,
@@ -206,8 +206,8 @@ finds nothing, so a rewording is a change to say so in. `source_label` is the pl
 ### `is_document`
 
 True on exactly one row per rendered document — the row
-whose `uuid` is the document's `markdown_uuid` — and false on every
-row inside it. Every row a document carries has a `markdown_uuid`, so
+whose `uuid` is the document's `document_uuid` — and false on every
+row inside it. Every row a document carries has a `document_uuid`, so
 this is not "has a document"; it is "opening this row opens a whole
 document rather than a place in one". A container's own row, below, has
 none and is not a document. Each renderer says so through
@@ -401,7 +401,7 @@ tree and its upstream id, and no author, time or text
 (`etl/render/src/grid_index/nodes.rs`). A node that owns itself gets its
 row when the index applies it, with the `provider` and `source_label`
 its render store's `rendered_nodes` row gives; a node a document holds
-gets its owner's document row's. Such a row has no `markdown_uuid`,
+gets its owner's document row's. Such a row has no `document_uuid`,
 because it is no document's: it is kept while its node is, and deleted
 with it. So a container's uuid opens a row like any other.
 
@@ -446,7 +446,7 @@ under the group whose render store holds its document. A document that names no 
 (`RenderedMarkdown::source_id` empty) is refused, and its render fails
 rather than filing rows under nothing. The `source:` filter compares it.
 
-A row names its document by `markdown_uuid`. The document's markdown is
+A row names its document by `document_uuid`. The document's markdown is
 kept in its source's render store under that id, and nowhere else; the
 store refuses a document holding a row of another document (`misfiled`
 in `grid_index.rs`). A search hit names its document by that id and

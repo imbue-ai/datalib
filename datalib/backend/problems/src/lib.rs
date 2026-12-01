@@ -168,7 +168,7 @@ closed_vocabulary! {
     /// sweep key's type, and so which `DELETE … WHERE scope_kind = ?`
     /// clears this row when its owner is reprocessed.
     ScopeKind {
-        /// `scope_key` is the `markdown_uuid` of the document the record
+        /// `scope_key` is the `document_uuid` of the document the record
         /// belongs to. The usual case, and the link to the document.
         Markdown,
         /// `scope_key` is the raw-store entity id, because the failure
@@ -454,12 +454,13 @@ pub struct ProblemRow {
     pub reason: Reason,
     #[col(sql = "VARCHAR(16)", enum, search = "scope", alias = "scope_kind")]
     pub scope_kind: ScopeKind,
-    /// The sweep key: the `markdown_uuid` of the document the record
+    /// The sweep key: the `document_uuid` of the document the record
     /// belongs to, or — when the failure happened before we knew that —
     /// the raw-store entity id.
     #[col(
         sql = "VARCHAR(96)",
         search = "doc",
+        alias = "document_uuid",
         alias = "markdown_uuid",
         alias = "scope_key"
     )]

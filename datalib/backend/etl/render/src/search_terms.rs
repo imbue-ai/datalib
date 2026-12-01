@@ -99,7 +99,7 @@ async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usi
             format!(
                 "INSERT INTO rows (row_id, uuid, doc_row_id, is_document) \
              SELECT g.rowid, g.uuid, d.rowid, g.is_document FROM grid_rows g \
-             LEFT JOIN grid_rows d ON d.uuid = g.markdown_uuid WHERE g.uuid IN ({})",
+             LEFT JOIN grid_rows d ON d.uuid = g.document_uuid WHERE g.uuid IN ({})",
                 placeholders(chunk.len(), 1)
             ),
         );
@@ -491,12 +491,12 @@ mod tests {
             .conversation_name(Some(title.to_string()))
             .author_handle(Some(handle.to_string()))
             .body("")
-            .markdown_uuid(Some(uuid.to_string()))
+            .document_uuid(Some(uuid.to_string()))
             .build()
             .unwrap();
         RenderedMarkdown {
             text_hash_blake3: None,
-            markdown_uuid: uuid.to_string(),
+            document_uuid: uuid.to_string(),
             source_id: "enterprise".into(),
             upstream_cursor: None,
             render_unit_key: None,

@@ -234,7 +234,7 @@ async fn freeing_disk_rewrites_the_grid_index_without_its_free_pages() {
         .unwrap();
     test_sql!(
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
-         INSERT INTO documents (markdown_uuid, source_id) \
+         INSERT INTO documents (document_uuid, source_id) \
          SELECT 'md-' || i || hex(randomblob(48)), 'enterprise' FROM n"
     )
     .query()

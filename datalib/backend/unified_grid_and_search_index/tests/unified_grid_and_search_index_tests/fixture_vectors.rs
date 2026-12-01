@@ -16,7 +16,7 @@ async fn document_markdowns(repo: &DoltRepo) -> BTreeSet<String> {
         .await
         .expect("document rows")
         .into_iter()
-        .map(|r| r.markdown_uuid)
+        .map(|r| r.document_uuid)
         .collect()
 }
 
@@ -85,9 +85,9 @@ async fn matching_documents_follows_the_structured_terms() {
         .expect("match all");
     for d in &docs {
         assert!(
-            all.contains(&d.markdown_uuid),
+            all.contains(&d.document_uuid),
             "{} unmatched",
-            d.markdown_uuid
+            d.document_uuid
         );
     }
 
@@ -98,10 +98,10 @@ async fn matching_documents_follows_the_structured_terms() {
     assert!(!only.is_empty());
     for d in &docs {
         assert_eq!(
-            only.contains(&d.markdown_uuid),
+            only.contains(&d.document_uuid),
             d.source_id == source,
             "{} under source:{source}",
-            d.markdown_uuid
+            d.document_uuid
         );
     }
 }

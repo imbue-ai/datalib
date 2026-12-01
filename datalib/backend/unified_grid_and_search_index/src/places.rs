@@ -43,7 +43,7 @@ pub struct Place {
     /// The start of its own text: a Notion page has some, a channel none.
     pub preview: Option<String>,
     /// The document it is; `None` for a place that is none.
-    pub markdown_uuid: Option<String>,
+    pub document_uuid: Option<String>,
     /// Whether places lie below it.
     pub places_below: bool,
 }
@@ -86,7 +86,7 @@ pub fn level_sql(parent: &Parent) -> String {
         Parent::SourceTop(_) => "n.parent_uuid IS NULL AND n.source_id = ?1",
     };
     format!(
-        "SELECT n.uuid, n.sort_key, n.kind, n.name, g.preview, g.markdown_uuid, \
+        "SELECT n.uuid, n.sort_key, n.kind, n.name, g.preview, g.document_uuid, \
              EXISTS (SELECT 1 FROM data_nodes b INDEXED BY data_nodes_places \
                      WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
          FROM data_nodes n INDEXED BY data_nodes_places \
@@ -107,7 +107,7 @@ pub struct Node {
     /// The start of its own text, as on [`Place`].
     pub preview: Option<String>,
     /// The document it is; `None` for a node that is none.
-    pub markdown_uuid: Option<String>,
+    pub document_uuid: Option<String>,
     /// Whether places lie below it.
     pub places_below: bool,
 }
@@ -140,7 +140,7 @@ pub fn label(name: Option<&str>, preview: Option<&str>, kind: &str) -> String {
 /// The node `?1` names.
 pub const NODE_SQL: Sql = sql!(
     "unified_grid_and_search_index.read_node",
-    "SELECT n.uuid, n.source_id, n.kind, n.name, g.preview, g.markdown_uuid, \
+    "SELECT n.uuid, n.source_id, n.kind, n.name, g.preview, g.document_uuid, \
          EXISTS (SELECT 1 FROM data_nodes b INDEXED BY data_nodes_places \
                  WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
      FROM data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 \
