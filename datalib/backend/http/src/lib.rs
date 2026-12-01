@@ -1469,11 +1469,7 @@ pub async fn dag_snapshot(
     );
     // Read-only, from every step's stores and the mutes store; a running
     // step's own stores are not opened (problem_mutes/README.md).
-    let writing = manage::writing(
-        &state.steps,
-        run.as_ref().map(|r| r.run_id.as_str()),
-        &problems,
-    );
+    let writing = manage::writing(&state.steps, &problems);
     let problem_rows = datalib_problem_mutes::counts(root, &writing)
         .await
         .unwrap_or_else(|e| {

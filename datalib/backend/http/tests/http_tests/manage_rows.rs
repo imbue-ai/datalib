@@ -1287,7 +1287,7 @@ async fn the_contacts_and_time_series_apps_can_be_browsed_and_another_applet_can
 
 /// A Manage refresh opened the store of a download that was writing it,
 /// on every poll, and each reopen of a large store took seconds. While
-/// a step runs, its count is what it reported of its store in this run,
+/// a step runs, its count is what its running invocation reported of its store,
 /// less what was muted; its store is not opened. Once it has ended, its
 /// store's rows are the count again.
 #[tokio::test]
@@ -1297,12 +1297,11 @@ async fn a_running_steps_count_is_its_report_and_its_store_is_not_opened() {
 
     let tmp = tempfile::tempdir().unwrap();
     let running = r#"{
-      "steps": {"slack/ingest": {"state": "running"}},
-      "current_run": {
-        "run_id": "r2",
-        "started_at": "2026-08-31T11:00:00+01:00",
-        "states": {"slack/ingest": "running"}
-      }
+      "requests": [{"id": "q1", "roots": ["slack/ingest"]}],
+      "steps": {"slack/ingest": {"state": "running", "requests": ["q1"], "last_run": {
+        "invocation_id": "i2", "requests": ["q1"],
+        "started_at": "2026-08-31T11:00:00+01:00"
+      }}}
     }"#;
     write_root(tmp.path(), CONFIG, Some(running)).await;
     let store = tmp.path().join("slack/ingest/entities.doltlite_db");
@@ -1325,17 +1324,12 @@ async fn a_running_steps_count_is_its_report_and_its_store_is_not_opened() {
         .await
         .unwrap();
     {
-        let w = datalib_runs::RunWriter::start(
-            tmp.path(),
-            "r2",
-            "r2",
-            None,
-            datalib_runs::Retention::default(),
-        )
-        .unwrap();
+        let w =
+            datalib_runs::LoopWriter::start(tmp.path(), None, datalib_runs::Retention::default())
+                .unwrap();
         for (labels, value) in [("severity=error", 0), ("severity=warning", 3)] {
-            w.metric(datalib_runs::MetricRow {
-                run_id: "r2".into(),
+            w.metric(datalib_runs::InvocationMetricRow {
+                invocation_id: "i2".into(),
                 step: "slack/ingest".into(),
                 name: datalib_problems::METRIC.into(),
                 labels: labels.into(),
@@ -1350,7 +1344,7 @@ async fn a_running_steps_count_is_its_report_and_its_store_is_not_opened() {
     assert_eq!(
         chips_of(&rows, "slack/ingest"),
         vec![chip("warning", "3")],
-        "what it reported in this run"
+        "what its running invocation reported"
     );
     assert_eq!(datalib_step_problems::times_opened(&store), 0);
 

@@ -617,7 +617,7 @@ mod tests {
             sample("queued", from, "04:45", 850),
             sample("dequeued_total", from, "04:45", 150),
         ];
-        let refs: Vec<&MetricSampleRow> = samples.iter().collect();
+        let refs: Vec<&MetricSample> = samples.iter().collect();
         let now = current(&[
             ("queued{from=lightroom/render_markdown}", 700),
             ("dequeued_total{from=lightroom/render_markdown}", 300),

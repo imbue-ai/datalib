@@ -27,6 +27,9 @@ pub struct ProblemCounts {
     /// The invocation (or an older build's run) that count comes from, as
     /// a hover names it; empty when it never counted.
     pub reported_in: String,
+    /// The invocation that count comes from, when one did: what a running
+    /// step's count is matched against.
+    pub invocation_id: Option<String>,
     /// A streaming step's processes that failed and were started again in
     /// the last run that invoked the step, which reports only its last
     /// process.
@@ -63,34 +66,42 @@ pub fn counts_by_step(
             Severity::Warning => entry.warnings = m.value,
             Severity::Info => continue,
         }
-        // Both series come from one run; either names it.
+        // Both series come from one invocation; either names it.
         entry.reported_in = m.reported_in.to_string();
+        entry.invocation_id = match &m.reported_in {
+            datalib_runs::ReportedIn::Invocation(id) if !id.is_empty() => Some(id.clone()),
+            _ => None,
+        };
     }
     out
 }
 
-/// The steps the loop has running, each with what it has reported of
-/// its problems in `run`, the run in flight: their stores are being
+/// The steps the loop has running, each with what its running
+/// invocation has reported of its problems: their stores are being
 /// written, so the counts come from that report rather than from
 /// opening them (`datalib_problem_mutes::count_steps`). A report from an
-/// earlier run is not this run's.
+/// earlier invocation is not this one's.
 pub fn writing(
     steps: &std::collections::BTreeMap<String, datalib_dag::supervisor::record::StepRow>,
-    run: Option<&str>,
     reported: &HashMap<String, ProblemCounts>,
 ) -> datalib_problem_mutes::Writing {
     steps
         .iter()
         .filter(|(_, row)| row.state == Some(datalib_dag::supervisor::tick::StateKind::Running))
-        .map(|(id, _)| {
-            let this_run = reported
+        .map(|(id, row)| {
+            let running = row
+                .last_invocation
+                .as_ref()
+                .filter(|l| l.finished_at.is_none() && !l.invocation_id.is_empty())
+                .map(|l| l.invocation_id.as_str());
+            let this_invocation = reported
                 .get(id)
-                .filter(|r| !r.run_id.is_empty() && Some(r.run_id.as_str()) == run)
+                .filter(|r| running.is_some() && r.invocation_id.as_deref() == running)
                 .map(|r| Tally {
                     errors: r.errors,
                     warnings: r.warnings,
                 });
-            (id.clone(), this_run)
+            (id.clone(), this_invocation)
         })
         .collect()
 }

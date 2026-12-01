@@ -1401,30 +1401,29 @@ impl Runner {
         seq: &mut u64,
         slots: &mut Slots,
     ) -> Result<()> {
-        let mut admit =
-            |id: String,
-             roots: Vec<String>,
-             opened_by: String,
-             opened_at: String,
-             open: &mut Vec<Open>| {
-                let at: Vec<usize> = roots.iter().map(|r| graph.by_id[r]).collect();
-                for (i, _) in graph
-                    .downstream_of(&at)
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, &r)| r)
-                {
-                    slot_of(slots, graph, i).ever_in_scope = true;
-                }
-                *seq += 1;
-                open.push(Open {
-                    id,
-                    roots,
-                    opened_by,
-                    opened: Seq(*seq),
-                    opened_at,
-                });
-            };
+        let mut admit = |id: String,
+                         roots: Vec<String>,
+                         opened_by: String,
+                         opened_at: String,
+                         open: &mut Vec<Open>| {
+            let at: Vec<usize> = roots.iter().map(|r| graph.by_id[r]).collect();
+            for (i, _) in graph
+                .downstream_of(&at)
+                .iter()
+                .enumerate()
+                .filter(|(_, &r)| r)
+            {
+                slot_of(slots, graph, i).ever_in_scope = true;
+            }
+            *seq += 1;
+            open.push(Open {
+                id,
+                roots,
+                opened_by,
+                opened: Seq(*seq),
+                opened_at,
+            });
+        };
         let on_disk = |roots: &[String]| {
             self.reload
                 .as_ref()
