@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use datalib_columns::{Chip, ChipKind};
 use datalib_problem_mutes::{Counted, Counter, Tally};
 use datalib_problems::{severity_in_metric_labels, Severity, METRIC};
-use datalib_runs::MetricRow;
+use datalib_runs::MetricValue;
 
 /// What one step last reported of itself, from the run store.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -24,14 +24,18 @@ pub struct ProblemCounts {
     /// only for a step whose rows the index does not hold.
     pub errors: i64,
     pub warnings: i64,
-    /// The run that count comes from; empty when it never counted.
-    pub run_id: String,
+    /// The invocation (or an older build's run) that count comes from, as
+    /// a hover names it; empty when it never counted.
+    pub reported_in: String,
+    /// The invocation that count comes from, when one did: what a running
+    /// step's count is matched against.
+    pub invocation_id: Option<String>,
     /// A streaming step's processes that failed and were started again in
     /// the last run that invoked the step, which reports only its last
     /// process.
     pub failed_processes: i64,
-    /// The run that count comes from.
-    pub failed_processes_run_id: String,
+    /// The invocation (or old run) that count comes from.
+    pub failed_processes_reported_in: String,
 }
 
 /// `step id → counts`, from the newest [`METRIC`] samples per step and
@@ -40,8 +44,8 @@ pub struct ProblemCounts {
 /// reads as zero — but a label this build cannot name is skipped rather
 /// than guessed at.
 pub fn counts_by_step(
-    problems: &[MetricRow],
-    failed_processes: &[MetricRow],
+    problems: &[MetricValue],
+    failed_processes: &[MetricValue],
 ) -> HashMap<String, ProblemCounts> {
     let mut out: HashMap<String, ProblemCounts> = HashMap::new();
     for m in failed_processes
@@ -50,7 +54,7 @@ pub fn counts_by_step(
     {
         let entry = out.entry(m.step.clone()).or_default();
         entry.failed_processes = m.value;
-        entry.failed_processes_run_id = m.run_id.clone();
+        entry.failed_processes_reported_in = m.reported_in.to_string();
     }
     for m in problems.iter().filter(|m| m.name == METRIC) {
         let Some(severity) = severity_in_metric_labels(&m.labels) else {
@@ -62,34 +66,42 @@ pub fn counts_by_step(
             Severity::Warning => entry.warnings = m.value,
             Severity::Info => continue,
         }
-        // Both series come from one run; either names it.
-        entry.run_id = m.run_id.clone();
+        // Both series come from one invocation; either names it.
+        entry.reported_in = m.reported_in.to_string();
+        entry.invocation_id = match &m.reported_in {
+            datalib_runs::ReportedIn::Invocation(id) if !id.is_empty() => Some(id.clone()),
+            _ => None,
+        };
     }
     out
 }
 
-/// The steps the loop has running, each with what it has reported of
-/// its problems in `run`, the run in flight: their stores are being
+/// The steps the loop has running, each with what its running
+/// invocation has reported of its problems: their stores are being
 /// written, so the counts come from that report rather than from
 /// opening them (`datalib_problem_mutes::count_steps`). A report from an
-/// earlier run is not this run's.
+/// earlier invocation is not this one's.
 pub fn writing(
     steps: &std::collections::BTreeMap<String, datalib_supervisor_store::record::StepRow>,
-    run: Option<&str>,
     reported: &HashMap<String, ProblemCounts>,
 ) -> datalib_problem_mutes::Writing {
     steps
         .iter()
         .filter(|(_, row)| row.state == Some(datalib_supervisor_store::state::StateKind::Running))
-        .map(|(id, _)| {
-            let this_run = reported
+        .map(|(id, row)| {
+            let running = row
+                .last_invocation
+                .as_ref()
+                .filter(|l| l.finished_at.is_none() && !l.invocation_id.is_empty())
+                .map(|l| l.invocation_id.as_str());
+            let this_invocation = reported
                 .get(id)
-                .filter(|r| !r.run_id.is_empty() && Some(r.run_id.as_str()) == run)
+                .filter(|r| running.is_some() && r.invocation_id.as_deref() == running)
                 .map(|r| Tally {
                     errors: r.errors,
                     warnings: r.warnings,
                 });
-            (id.clone(), this_run)
+            (id.clone(), this_invocation)
         })
         .collect()
 }
@@ -110,7 +122,7 @@ pub struct StepProblems {
     /// run it is from. Only its log says what they are.
     pub unlisted: Option<(Tally, String)>,
     pub failed_processes: i64,
-    pub failed_processes_run_id: String,
+    pub failed_processes_reported_in: String,
 }
 
 impl StepProblems {
@@ -121,12 +133,12 @@ impl StepProblems {
             _ => None,
         };
         let unlisted = match (&counter, reported) {
-            (None, Some(r)) if !r.run_id.is_empty() => Some((
+            (None, Some(r)) if !r.reported_in.is_empty() => Some((
                 Tally {
                     errors: r.errors,
                     warnings: r.warnings,
                 },
-                r.run_id.clone(),
+                r.reported_in.clone(),
             )),
             _ => None,
         };
@@ -135,8 +147,8 @@ impl StepProblems {
             counter,
             unlisted,
             failed_processes: reported.map_or(0, |r| r.failed_processes),
-            failed_processes_run_id: reported
-                .map(|r| r.failed_processes_run_id.clone())
+            failed_processes_reported_in: reported
+                .map(|r| r.failed_processes_reported_in.clone())
                 .unwrap_or_default(),
         }
     }
@@ -171,10 +183,10 @@ pub fn chips(step: &StepProblems) -> Vec<Chip> {
         unlisted_from: step
             .unlisted
             .as_ref()
-            .map(|(_, run)| format!("as of run {run}"))
+            .map(|(_, from)| format!("as of {from}"))
             .unwrap_or_default(),
         failed_processes: step.failed_processes,
-        ran: format!("as of run {}", step.failed_processes_run_id),
+        ran: format!("as of {}", step.failed_processes_reported_in),
     })
 }
 
@@ -190,9 +202,9 @@ pub fn group_chips(steps: &[StepProblems]) -> Vec<Chip> {
         shown: sum(StepProblems::shown),
         muted: sum(|s| s.rows.map(|r| r.muted).unwrap_or_default()),
         unlisted: sum(|s| s.unlisted.as_ref().map(|(t, _)| *t).unwrap_or_default()),
-        unlisted_from: "as of each step's last run".into(),
+        unlisted_from: "as of each step's last invocation".into(),
         failed_processes: steps.iter().map(|s| s.failed_processes).sum(),
-        ran: "as of each step's last run".into(),
+        ran: "as of each step's last invocation".into(),
     })
 }
 
@@ -292,9 +304,9 @@ mod tests {
     use super::*;
     use datalib_problems::CountedBy;
 
-    fn sample(step: &str, labels: &str, value: i64, run: &str) -> MetricRow {
-        MetricRow {
-            run_id: run.into(),
+    fn sample(step: &str, labels: &str, value: i64, run: &str) -> MetricValue {
+        MetricValue {
+            reported_in: datalib_runs::ReportedIn::Run(run.into()),
             step: step.into(),
             name: METRIC.into(),
             labels: labels.into(),
@@ -322,7 +334,7 @@ mod tests {
             sample("slack/render_markdown", "severity=warning", 12, "r9"),
             sample("slack/render_markdown", "severity=loud", 99, "r9"),
             sample("mail/render_markdown", "severity=warning", 0, "r8"),
-            MetricRow {
+            MetricValue {
                 name: "rows_upserted_total".into(),
                 ..sample("mail/ingest", "", 500, "r8")
             },
@@ -333,11 +345,11 @@ mod tests {
             ProblemCounts {
                 errors: 3,
                 warnings: 12,
-                run_id: "r9".into(),
+                reported_in: "run r9".into(),
                 ..Default::default()
             }
         );
-        assert_eq!(by["mail/render_markdown"].run_id, "r8");
+        assert_eq!(by["mail/render_markdown"].reported_in, "run r8");
         assert!(
             !by.contains_key("mail/ingest"),
             "another series is not a count"
@@ -352,7 +364,7 @@ mod tests {
         let reported = ProblemCounts {
             errors: 5,
             warnings: 5,
-            run_id: "r1".into(),
+            reported_in: "run r1".into(),
             ..Default::default()
         };
         let render = datalib_problem_mutes::counter_of("enterprise", CountedBy::Render);
@@ -392,7 +404,7 @@ mod tests {
     /// Neither is in the yellow number.
     #[test]
     fn what_only_the_log_holds_is_grey_and_apart_from_the_rows() {
-        let failed = |step: &str, value: i64, run: &str| MetricRow {
+        let failed = |step: &str, value: i64, run: &str| MetricValue {
             name: datalib_metrics::FAILED_PROCESSES.into(),
             ..sample(step, "", value, run)
         };
@@ -453,7 +465,7 @@ mod tests {
     fn the_time_series_and_occurrences_steps_count_their_rows() {
         let reported = ProblemCounts {
             warnings: 9,
-            run_id: "r1".into(),
+            reported_in: "run r1".into(),
             ..Default::default()
         };
         let series = datalib_problem_mutes::counter_of("garmin", CountedBy::TimeSeries);

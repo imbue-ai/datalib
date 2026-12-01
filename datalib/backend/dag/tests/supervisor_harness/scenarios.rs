@@ -145,38 +145,57 @@ async fn a_turned_off_step_stops_and_runs_again_on_turn_on() {
     h.finish().await;
 }
 
-/// A stop during a retry's backoff ends the wait at once: the backoff
-/// here is an hour.
+/// Whether `step`'s row says it waits out a backoff before attempt `next`.
+fn backing_off(s: &State, step: &str, next: u32) -> Option<()> {
+    let st = s.record.steps.get(step)?;
+    let says =
+        format!("waiting to retry after a transient failure: attempt {next} of 3 starts at ");
+    (st.state == Some(StateKind::Waiting)
+        && st.waiting_for == Some(WaitKind::Backoff)
+        && st.state_detail.as_deref()?.starts_with(&says))
+    .then_some(())
+}
+
+/// A transient failure ends its invocation: the step's row says it waits
+/// to retry, and when. A stop during the backoff (an hour here) closes the
+/// request at once, and nothing starts again. Before, the backoff was a
+/// sleep inside the invocation, which a stop cut short.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_during_a_retry_backoff_ends_it_at_once() {
     let mut h = Harness::new(&[source("a")]).await;
     let sync = h.sync(&["a"]).await;
     h.started("a").await;
     h.run("a", "fail transient").await;
+    let end = h.ended("a", 1).await;
+    assert_eq!((end.outcome.as_str(), end.attempts), ("failed", 1));
+    h.until("a to wait out its backoff", |s| backing_off(s, "a", 2))
+        .await;
     h.stop(&sync).await;
     assert_eq!(h.closed(&sync).await, RequestOutcome::Stopped);
-    let end = h.ended("a", 1).await;
-    assert_eq!((end.outcome.as_str(), end.attempts), ("stopped", 1));
+    assert_eq!(h.state().await.started("a"), 1);
     h.finish().await;
 }
 
+/// Turned off during its backoff, a step is off, and its request closes
+/// without it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_off_during_a_retry_backoff_ends_it_at_once() {
     let mut h = Harness::new(&[source("a")]).await;
     let sync = h.sync(&["a"]).await;
     h.started("a").await;
     h.run("a", "fail transient").await;
+    h.until("a to wait out its backoff", |s| backing_off(s, "a", 2))
+        .await;
     h.turn_off("a").await;
-    let end = h.ended("a", 1).await;
-    assert_eq!((end.outcome.as_str(), end.attempts), ("stopped", 1));
     assert_eq!(h.closed(&sync).await, RequestOutcome::Done);
+    assert_eq!(h.state().await.started("a"), 1);
     h.finish().await;
 }
 
-/// A transient failure is retried inside the same invocation, by a new
-/// process.
+/// A transient failure is retried by a new invocation, which is handed
+/// the next attempt's number in `DATALIB_DAG_ATTEMPT`.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_transient_failure_is_retried_by_a_new_process_in_one_invocation() {
+async fn a_transient_failure_is_retried_by_a_new_invocation() {
     let mut h = Harness::with(&[source("a")], retries_at_once()).await;
     let sync = h.sync(&["a"]).await;
     let first = h.started("a").await;
@@ -185,9 +204,13 @@ async fn a_transient_failure_is_retried_by_a_new_process_in_one_invocation() {
     assert_ne!(first, second);
     h.run("a", "ok v1").await;
     assert_eq!(h.closed(&sync).await, RequestOutcome::Done);
-    let end = h.ended("a", 1).await;
-    assert_eq!((end.outcome.as_str(), end.attempts), ("succeeded", 2));
-    assert_eq!(h.state().await.started("a"), 1, "one invocation");
+    let state = h.state().await;
+    let ends: Vec<(&str, u32)> = state
+        .ended("a")
+        .into_iter()
+        .map(|e| (e.outcome.as_str(), e.attempts))
+        .collect();
+    assert_eq!(ends, [("failed", 1), ("succeeded", 2)], "two invocations");
     h.finish().await;
 }
 
@@ -269,8 +292,8 @@ async fn a_failed_step_is_not_retried_for_its_request_after_a_config_edit() {
 }
 
 /// A step the config drops between two of its processes, while what it
-/// reads is still being written, is finished there and then under the
-/// graph it ran in: its run log closes, and the edit waits for nothing.
+/// reads is still being written, waits for nothing any more: its row
+/// stops reading waiting, and the edit waits for nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_dropped_between_invocations_finishes_when_the_config_drops_it() {
     let mut h = Harness::new(&[source("a"), reads("c", &["a"])]).await;
@@ -285,9 +308,9 @@ async fn a_step_dropped_between_invocations_finishes_when_the_config_drops_it() 
     h.edit_config(&[source("a"), source("b")]);
     let other = h.sync(&["b"]).await;
     h.started("b").await;
-    h.wait("c's run to be finished", |s| match s {
-        Seen::Event(Event::StepFinish { step, .. }) if step == "c" => Some(()),
-        _ => None,
+    h.until("c to wait for nothing", |s| {
+        let c = s.record.steps.get("c")?;
+        (c.state.is_none() && c.last_invocation.as_ref()?.status == "succeeded").then_some(())
     })
     .await;
     h.run("b", "ok v1").await;
@@ -535,11 +558,11 @@ async fn a_consumer_runs_on_each_seal_of_a_streaming_producer() {
     h.finish().await;
 }
 
-/// A consumer whose first process crashed and whose next, on the
-/// producer's next seal, succeeded was recorded as succeeded with no
-/// error: the crash was only its own stderr, at info. The failed process
-/// is an error line in the run store, and a count (`failed_passes`) the
-/// Manage row reads.
+/// A consumer whose first pass crashed and whose next, on the producer's
+/// next seal, succeeded was recorded as succeeded with no error: the crash
+/// was only its own stderr, at info. The failed invocation is an error
+/// line in the run store, filed under the request it served, and a count
+/// of failed passes the Manage row reads.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_invocation_that_runs_again_is_an_error_and_a_count() {
     let mut h = Harness::recording(&chain()).await;
@@ -557,7 +580,7 @@ async fn a_failed_invocation_that_runs_again_is_an_error_and_a_count() {
     assert_eq!(h.closed(&sync).await, RequestOutcome::Done);
     assert_eq!(
         h.state().await.record.steps["c"]
-            .last_run
+            .last_invocation
             .as_ref()
             .map(|r| r.status.as_str()),
         Some("succeeded"),
@@ -569,12 +592,7 @@ async fn a_failed_invocation_that_runs_again_is_an_error_and_a_count() {
     .await;
 
     let root = h.root.path().to_path_buf();
-    let run = datalib_runs::snapshot(&root)
-        .await
-        .unwrap()
-        .run_id
-        .expect("the run is in the store");
-    let errors: Vec<String> = datalib_runs::log_after(&root, &run, Some("c"), 0, 100)
+    let errors: Vec<String> = datalib_runs::log_after(&root, &sync, Some("c"), 0, 100)
         .await
         .unwrap()
         .into_iter()
@@ -583,7 +601,7 @@ async fn a_failed_invocation_that_runs_again_is_an_error_and_a_count() {
         .collect();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
-        errors[0].starts_with("pass 1 failed: step c exited with exit status: 1")
+        errors[0].starts_with("step c exited with exit status: 1")
             && errors[0].contains("Traceback: boom"),
         "{errors:?}"
     );

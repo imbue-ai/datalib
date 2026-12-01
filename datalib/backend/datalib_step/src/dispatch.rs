@@ -327,6 +327,12 @@ pub fn plan(
             datalib_etl_sms_backup_restore,
             datalib_etl_sms_backup_restore_render
         ),
+        SourceType::Granola => arm!(
+            datalib_etl_granola_config::GranolaConfig,
+            datalib_etl_granola_config::GranolaRenderConfig,
+            datalib_etl_granola,
+            datalib_etl_granola_render
+        ),
         SourceType::Todoist => arm!(
             datalib_etl_todoist_config::TodoistConfig,
             datalib_etl_todoist_config::TodoistRenderConfig,
@@ -405,6 +411,7 @@ pub async fn migrate(step_type: &str, raw_dir: &Path) -> Result<()> {
         SourceType::SmsBackupRestore => {
             datalib_etl_sms_backup_restore::processor::migrate(raw_dir).await
         }
+        SourceType::Granola => datalib_etl_granola::processor::migrate(raw_dir).await,
         SourceType::Todoist => datalib_etl_todoist::processor::migrate(raw_dir).await,
         SourceType::Lightroom => datalib_etl_lightroom::processor::migrate(raw_dir).await,
         SourceType::Linear => datalib_etl_linear::processor::migrate(raw_dir).await,

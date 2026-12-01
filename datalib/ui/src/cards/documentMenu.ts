@@ -3,13 +3,13 @@
 // document's chip offers the part of it a chip can do
 // (documentChip.ts). Pure; the card showing the document does what an
 // entry names (DocCard.ce.vue).
-import type { ChatResponse } from "@/api";
+import type { DocumentResponse } from "@/api";
 import { filePathFromUrl } from "@/desktop";
 import { outsideLink } from "@/outsideLink";
 import { writeDoc } from "@/uri";
 
 export type DocumentAbout = Pick<
-  ChatResponse,
+  DocumentResponse,
   "document_uuid" | "name" | "source_label" | "source_url" | "source_ref"
 >;
 

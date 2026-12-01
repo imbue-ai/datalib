@@ -25,5 +25,5 @@ pub mod version;
 pub use artifact::ArtifactPath;
 pub use events::{Event, EventSink, NdjsonSink, StepProgress};
 pub use graph::Graph;
-pub use scheduler::{RunReport, Runner, StepReport, StepStatus};
+pub use scheduler::Runner;
 pub use step::{ArtifactState, FailureKind, StepCtx, StepError, StepOutcome, StepRun, StepSpec};

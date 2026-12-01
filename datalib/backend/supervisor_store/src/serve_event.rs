@@ -11,13 +11,10 @@ use serde::{Deserialize, Serialize};
 pub enum ServeEvent {
     /// This process holds `runner-lock`: the loop is its from here on.
     Holding,
-    /// A run began: the loop is busy until [`ServeEvent::SyncOver`].
-    SyncStarted {
-        run_id: String,
-    },
-    SyncOver {
-        run_id: String,
-    },
+    /// The loop has taken on work: it is busy until [`ServeEvent::Idle`].
+    Busy,
+    /// Nothing is open and nothing runs.
+    Idle,
     /// This process wrote to the run store, so a reader showing it should
     /// read it again. A filesystem watch would say so too, but late.
     RunStoreWritten,
@@ -33,8 +30,8 @@ mod tests {
     fn a_serve_event_reads_back_as_it_was_written() {
         let events = [
             ServeEvent::Holding,
-            ServeEvent::SyncStarted { run_id: "r".into() },
-            ServeEvent::SyncOver { run_id: "r".into() },
+            ServeEvent::Busy,
+            ServeEvent::Idle,
             ServeEvent::RunStoreWritten,
         ];
         for event in events {

@@ -220,17 +220,20 @@ downloaded, reset its render step first:
 `datalib-step help <function>` gives the commands for each kind of step.
 
 **The stderr stream is NDJSON and made for you**: `run_plan` (every step's
-id and group, in topo order), then `step_start` / `progress_*` / `log` / `hint` /
-`step_finish` per step, closed by one `run_summary` — parse it instead
-of scraping human output. A step that reads one that streams its
-output runs once per seal it reads (unless it says `start =
-"after_inputs_settle"`), each pass but the last closed by a `pass_end`
-whose `status` says how it went; one that failed and was run again is
-an `error` line in the step's log even when the step ends `succeeded`,
-and `run_summary` counts them in the step's `failed_passes`. Failures carry a kind
+id and group, in topo order), then `invocation_start` / `step_start` /
+`progress_*` / `log` / `hint` / `invocation_end` per invocation (one
+process of one step), and one `request_end` as your request closes,
+with a row for each step it reached — parse it instead of scraping
+human output. A step that reads one that streams its output runs once
+per seal it reads (unless it says `start = "after_inputs_settle"`), so
+it may have several `invocation_end`s, each with the `status` of that
+process; one that failed and was run again is an `error` line in the
+step's log even when the step ends `succeeded`, and its `request_end`
+row counts them in `failed_before`. Failures carry a kind
 (`transient` / `rate_limited` / `auth` / `permission` / `data` /
 `cancelled` / `incomplete`); the
-runner already retries transient/rate-limited ones with backoff, and
+runner already retries transient/rate-limited ones with backoff (each
+attempt its own invocation, the wait shown as `waiting_for: backoff`), and
 what a failed step committed is still read downstream; only a step
 whose inputs were never written at all is `blocked`. Ctrl-C is graceful:
 steps checkpoint-commit partial progress and the next run resumes.
@@ -357,11 +360,15 @@ right-click on the data root's size) asks the same, and a pill in the
 toolbar shows that progress.
 
 **Logs.** The run store is where to read what happened.
-`GET /api/runs` lists runs: a run is one stretch of the loop being busy,
-and every request served in that stretch is in it.
-`/api/runs/{run}/steps` gives every step's state and metrics, and
-`/api/runs/{run}/log?step=&after_seq=` is the log, which you can tail
-by `seq`. `GET /api/log?q=` is the same log across every run, in the
+`GET /api/runs` lists runs: a run is one request (a sync someone asked
+for) or one job (a reset, freeing disk, the prepare pass at a start),
+with the invocations started for it — one invocation is one process of
+one step. `/api/runs/{run}/invocations` lists those,
+`/api/runs/{run}/steps` gives each step's newest invocation in it with
+its metrics, and `/api/runs/{run}/log?step=&after_seq=` is their log,
+which you can tail by `seq`. Runs an older Datalib recorded, one per
+stretch of the loop being busy, are listed too, with `"old": true`.
+`GET /api/log?q=` is the same log across every run, in the
 search bar's grammar (`level:warn -target:sqlx "history"`), and
 `process:http` narrows it to what the server itself said (its sync
 loop, the applets, requests that failed). `GET /api/sync/stream` is a
@@ -372,9 +379,9 @@ All of it is one file, `<data_root>/system/runs/runs.sqlite`: every
 line any Datalib process wrote — the runner, each step, the server,
 the applets. It is plain SQLite, so stock `sqlite3` reads it with no
 server up. `log` holds one row per line, `processes` says who wrote
-each (join on `process_id`), `runs` and `step_runs` hold each run and
-each step's state, attempt and error, and `metrics` holds a step's
-numbers:
+each (join on `process_id`), `invocations` holds each invocation's
+step, state, attempt and error, `invocation_requests` which requests
+each served, and `invocation_metrics` an invocation's numbers:
 
 ```sh
 sqlite3 <data_root>/system/runs/runs.sqlite \
@@ -384,8 +391,8 @@ sqlite3 <data_root>/system/runs/runs.sqlite \
     ORDER BY l.seq DESC LIMIT 50"
 ```
 
-`select run_id, step, state, attempt, error from step_runs where error
-is not null` lists the steps that failed. Every table and column is in
+`select invocation_id, step, state, attempt, error from invocations
+where error is not null` lists the invocations that failed. Every table and column is in
 [`docs/dev/logging.md`](dev/logging.md).
 
 ## Before you answer from the copy
@@ -528,7 +535,7 @@ Pick the surface that fits the question:
   markdown: `datalib-step markdown <data root> --source <group> --document
   <document_uuid>` prints one, `--out <folder>` writes every one as
   `<folder>/<group>/<document_uuid>.md`, and `GET
-  /applet/unified_grid_and_search_index/chat/{document_uuid}` serves it.
+  /applet/unified_grid_and_search_index/doc/{document_uuid}` serves it.
   The render store keeps every document; there are no `.md` files under
   `<group>/render_markdown/` to read.
 - **Raw stores** — the per-source doltlite stores under
@@ -570,7 +577,7 @@ Pick the surface that fits the question:
 - **HTTP API** — `datalib-http <data_root>` serves the app and, under
   `/applet/unified_grid_and_search_index/`, the search (`/search?q=…`,
   in [the query language](user/searching.md)), each document
-  (`/chat/{uuid}`), the accounts, channels, labels and folders to look in
+  (`/doc/{uuid}`), the accounts, channels, labels and folders to look in
   (`/library/children?node=datalib:node/<uuid>`), who a handle is (`POST /people`) and `/sql`
   above: [the applets](user/applets.md) lists every route and what each
   answers. Beside them, `GET /data/<group>/<function>/blob/<hash>` and
@@ -727,7 +734,7 @@ what exists and misbehaves (a one-line "this doc is wrong", a full
 bug), and what would make Datalib easier to wield for whatever you and
 the user are trying to do with it — a surface that fought you, a query
 you had to work around, a use case it doesn't serve yet. Paste the
-`datalib-pipeline check` output or the failing step's `step_finish` event
+`datalib-pipeline check` output or the failing step's `invocation_end` event
 where you have one; it saves a round-trip. If you cannot reach GitHub,
 write the report out for the user to file. **The tracker is public:
 keep the user's private data out of it.** Log lines and events can

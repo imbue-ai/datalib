@@ -141,6 +141,7 @@ const CATALOG: &[Entry] = &[
     e("lightroom", None, "Lightroom (Local)", Some("lightroom")),
     e("linear", None, "Linear", Some("linear")),
     e("todoist", None, "Todoist", Some("todoist")),
+    e("granola", None, "Granola", Some("granola")),
     e(
         "apple_photos",
         None,

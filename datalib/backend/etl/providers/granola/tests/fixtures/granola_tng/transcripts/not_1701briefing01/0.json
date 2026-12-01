@@ -1,0 +1,25 @@
+{
+  "id": "not_1701briefing01",
+  "title": "Senior staff: the Dyson sphere",
+  "created_at": "2369-04-12T08:58:12.000+00:00",
+  "meeting_at": "2369-04-12T09:00:00+00:00",
+  "recording_context": {
+    "description": "Granola recorded the microphone and the computer's audio.",
+    "audio_sources": {
+      "Microphone": "the recorder's microphone",
+      "System audio": "everyone else on the call"
+    },
+    "recorder": {
+      "name": "Jean-Luc Picard"
+    },
+    "microphone_sharing": "unknown"
+  },
+  "include_timestamps": true,
+  "offset": 0,
+  "total_chars": 589,
+  "transcript": "[09:00:05] Microphone: Let us begin. Mister Data, what did the away team find?\n\n[09:00:12] System audio (spk1): A Dyson sphere, Captain, some two hundred million kilometres across. Its inner surface is as large as two hundred fifty million Class M planets.\n\n[09:01:02] System audio (spk2): And a transport crashed on its hull, the Jenolan, seventy-five years overdue. Its transporter buffer is still running",
+  "truncated": true,
+  "content_advisory": "Transcripts are raw speech.",
+  "next_offset": 408,
+  "ends_mid_utterance": true
+}

@@ -1,0 +1,23 @@
+{
+  "id": "not_1701tenforward",
+  "title": "Ten Forward: poker night",
+  "created_at": "2369-03-30T18:59:30.000+00:00",
+  "meeting_at": "2369-03-30T19:00:00+00:00",
+  "recording_context": {
+    "description": "Granola recorded the microphone and the computer's audio.",
+    "audio_sources": {
+      "Microphone": "the recorder's microphone",
+      "System audio": "everyone else on the call"
+    },
+    "recorder": {
+      "name": "Jean-Luc Picard"
+    },
+    "microphone_sharing": "unknown"
+  },
+  "include_timestamps": true,
+  "offset": 0,
+  "total_chars": 277,
+  "transcript": "[19:00:03] Speaker A: Five-card stud, nothing wild. Captain, are you in?\n\n[19:00:09] Microphone: Only if the Counselor promises not to read the table.\n\n[19:00:15] Speaker B: I make no promises, Captain.\n\n[19:00:21] Speaker A: Then bring your best bluff, sir. Guinan is dealing.",
+  "truncated": false,
+  "content_advisory": "Transcripts are raw speech."
+}

@@ -1,0 +1,20 @@
+{
+  "email": "picard@enterprise.starfleet",
+  "sign_out_url": "https://notes.granola.ai/signout",
+  "mcp_plan": "paid",
+  "active_workspace": {
+    "id": "0000e1d0-1701-4d00-8000-000000000001",
+    "display_name": "USS Enterprise"
+  },
+  "workspaces": [
+    {
+      "id": "0000e1d0-1701-4d00-8000-000000000001",
+      "display_name": "USS Enterprise"
+    }
+  ],
+  "mcp_note_access": {
+    "scopes": ["personal", "public"]
+  },
+  "current_time": "2369-04-15T00:00:00.000+00:00",
+  "timezone": "UTC"
+}

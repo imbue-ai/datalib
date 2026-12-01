@@ -4842,6 +4842,80 @@ One video watched, from `watch-history.html`.
 | `video_id` | the video's id |
 | `channel_id` | the channel's id; NULL when the entry names no channel |
 
+## Granola (`granola`)
+
+Granola's meetings are kept as its MCP server answered them. Its tools
+answer in text, not a documented JSON API, so a payload is that text
+wrapped in JSON: a meeting is the `<meeting>` element `get_meetings`
+answered with, verbatim, XML-like with its references (`&amp;`) as
+Granola wrote them; a transcript is every page `get_meeting_transcript`
+answered with, in order. Every table is just `id` and `payload`.
+
+**Which id is which:**
+
+| you have | it is in the mirror as |
+|---|---|
+| a meeting's id (the `not_…` in `notes.granola.ai/d/<id>`) | `meetings.id`; `transcripts.id` for its transcript |
+| the account's address | `account.payload ->> '$.email'` |
+
+A meeting is held at the `updated_at` the listing named
+(`meetings_bookkeeping.held_version`); a sync fetches a meeting again
+only when that moves.
+
+**Meetings and when they were:**
+
+```sql
+SELECT id,
+       substr(payload ->> '$.meeting', 1, 200) AS head
+  FROM meetings;
+```
+
+The element's attributes (`title`, `meeting_at`, `updated_at`,
+`organizer`, `url`) are in its first line. Datalib's own rendered
+documents read them for you; the store keeps them only as Granola wrote
+them.
+
+**A meeting's transcript, as text:**
+
+```sql
+SELECT group_concat(p.value ->> '$.transcript', char(10) || char(10))
+  FROM transcripts t, json_each(t.payload -> '$.pages') p
+ WHERE t.id = :meeting_id;
+```
+
+Each turn is `[HH:MM:SS] Speaker: words`, the clock in the meeting's
+date and offset; `Microphone` is the recorder's side of the call and
+`System audio` everyone else's.
+
+### `account`
+
+The account the source signs in as, from `get_account_info`.
+
+| column | what it holds |
+|---|---|
+| `id` | always `me` |
+| `payload` | `email`, `mcp_plan`, `active_workspace`, `workspaces`, `mcp_note_access`, `timezone`; without `sign_out_url`, and with `current_time` in the sidecar |
+
+### `meetings`
+
+One row per meeting, written each time the listing names it at a newer
+`updated_at`.
+
+| column | what it holds |
+|---|---|
+| `id` | the meeting's id |
+| `payload` | `{"meeting": "<meeting …>…</meeting>"}`: its attributes, `<known_participants>`, `<folders>`, `<private_notes>` (with a `status`), `<transcript available="…">`, `<summary>` (markdown), `<context_for_agents>` and `<attachments>` |
+
+### `transcripts`
+
+One row per meeting with a transcript, written with its meeting. A
+transcript Granola no longer has keeps this row.
+
+| column | what it holds |
+|---|---|
+| `id` | the meeting's id |
+| `payload` | `{"pages": [...]}`: each page as `get_meeting_transcript` answered it (`transcript`, `offset`, `next_offset`, `truncated`, `total_chars`, `recording_context`, …), with timestamps |
+
 ## IQAir AirVisual (`airvisual`)
 
 The store is read from the AirVisual Pro's own files: the monthly

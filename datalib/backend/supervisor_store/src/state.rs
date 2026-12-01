@@ -57,6 +57,9 @@ pub enum WaitKind {
     /// The prepare pass at the loop's start has not yet reached it, or a
     /// step it reads.
     Prepare,
+    /// Its last attempt failed in a way that is retried; the loop waits out
+    /// the backoff before the next, holding no lock.
+    Backoff,
     /// It is wanted only by a sync asked for while an upgrade runs.
     Upgrade,
 }
@@ -95,6 +98,7 @@ mod tests {
                 "disk_space",
                 "config",
                 "prepare",
+                "backoff",
                 "upgrade"
             ]
         );

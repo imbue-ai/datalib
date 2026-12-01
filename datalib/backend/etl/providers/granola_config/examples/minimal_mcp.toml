@@ -1,0 +1,22 @@
+# Your Granola meeting notes over the MCP server Granola runs for AI
+# clients, signed in through latchkey's built-in `granola-mcp`.
+# An empty `mcp` table copies every meeting of yours and every one shared
+# with you: its notes, AI summary and transcript. Later syncs read only the
+# meetings that changed.
+[[groups]]
+id = "granola"
+name = "Granola"
+type = "granola"
+
+[[steps]]
+id = "granola/ingest"
+command = "datalib-step run ingest granola"
+
+[steps.params.mcp]
+
+# One document per meeting: its summary, your notes and the transcript.
+[[steps]]
+id = "granola/render_markdown"
+command = "datalib-step run render_markdown granola"
+inputs = ["granola/ingest"]
+reads = "pinned"

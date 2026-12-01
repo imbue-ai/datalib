@@ -415,8 +415,9 @@ filled in place is read once more.
 A page document opens with the path above it — `Bridge › Crew
 manifest` for a row of the crew database — so a row of a synced
 database says where it came from. Each page on the path links its
-document; a database or a page this source does not render (an
-`unmirrored_page`) links its node, `/name/node/<uuid>`, which the
+document by its name, `datalib:doc/<uuid>`, as a link in a page's text
+does; a database or a page this source does not render (an
+`unmirrored_page`) links its node, `datalib:node/<uuid>`, which the
 Library tree shows; a titled block is named and links nothing. `tree`
 holds what that path is walked through: one row per
 page, database and block, with its kind, title and parent. Its own

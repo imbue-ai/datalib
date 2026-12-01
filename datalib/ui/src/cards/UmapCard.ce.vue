@@ -456,7 +456,7 @@ function loadPreview(uuid: string) {
   if (preview.value !== null) return;
   previewTimer = setTimeout(async () => {
     try {
-      const chat = await api.fetchChat(uuid);
+      const chat = await api.fetchDocument(uuid);
       previews.set(uuid, previewText(bodyOf(chat)));
     } catch {
       previews.set(uuid, "");

@@ -284,7 +284,6 @@ async fn mark_running(root: &Path, step: &str) {
             },
         )]
         .into(),
-        ..Default::default()
     };
     store
         .save_state(&LoopState::default(), &state)

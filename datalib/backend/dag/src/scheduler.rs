@@ -22,46 +22,47 @@ use crate::step::{
     StopSignal,
 };
 use crate::subprocess::Shrink;
-use datalib_supervisor_store::record::{LastRun, LoopState};
-use datalib_supervisor_store::run_state::RunState;
+use datalib_supervisor_store::record::{LastInvocation, LoopState};
 
-#[derive(Debug, Clone)]
-pub struct RetryPolicy {
-    /// Max invocations (first try + retries) per failure kind.
-    pub transient_attempts: u32,
-    pub rate_limited_attempts: u32,
-    /// Sleep before the first retry, doubled each further retry.
-    pub backoff: Duration,
+/// What the loop starts an invocation for: the open requests it serves,
+/// or the one job, and the `DATALIB_DAG_NOW` that gives it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Serves {
+    pub requests: Vec<String>,
+    pub now: String,
 }
 
-impl Default for RetryPolicy {
-    fn default() -> Self {
-        Self {
-            transient_attempts: 3,
-            rate_limited_attempts: 3,
-            backoff: Duration::from_secs(1),
-        }
-    }
+/// The variables one invocation is handed on top of the loop's
+/// environment: its id, under its own name and the name it had before,
+/// and its "now".
+pub(crate) fn invocation_env(
+    base: &BTreeMap<String, String>,
+    invocation: &str,
+    now: &str,
+) -> BTreeMap<String, String> {
+    let mut env = base.clone();
+    env.insert(
+        datalib_step_protocol::env::DATALIB_DAG_INVOCATION_ID.into(),
+        invocation.into(),
+    );
+    env.insert(
+        datalib_step_protocol::env::DATALIB_DAG_RUN_ID.into(),
+        invocation.into(),
+    );
+    env.insert(
+        datalib_step_protocol::env::DATALIB_DAG_NOW.into(),
+        now.into(),
+    );
+    env
 }
 
-impl RetryPolicy {
-    fn max_attempts(&self, kind: FailureKind) -> u32 {
-        match kind {
-            FailureKind::Transient => self.transient_attempts,
-            FailureKind::RateLimited => self.rate_limited_attempts,
-            // Auth: a human has to act. Data: retrying won't help.
-            // Cancelled: the user asked us to stop. Incomplete: the
-            // step's own retries already ran out. Incompatible: what it
-            // wrote will not change by asking again.
-            FailureKind::Auth
-            | FailureKind::Permission
-            | FailureKind::Data
-            | FailureKind::Cancelled
-            | FailureKind::Incomplete
-            | FailureKind::Incompatible => 1,
-        }
-    }
+/// A fresh invocation id. UUID v7, so ids sort in the order the
+/// invocations started while still being unique by construction.
+pub fn new_invocation_id() -> String {
+    uuid::Uuid::now_v7().to_string()
 }
+
+use crate::supervisor::tick::RetryPolicy;
 
 pub struct Runner {
     pub data_root: PathBuf,
@@ -70,12 +71,16 @@ pub struct Runner {
     pub lock_slots: BTreeMap<String, usize>,
     pub sink: Arc<dyn EventSink>,
     pub retry: RetryPolicy,
-    /// Extra environment applied to every subprocess step — settings
-    /// for the whole run like `PATH` (with the binary dir prepended) and
-    /// the pinned `DATALIB_DAG_NOW`. A step's own `env:` entries win on
-    /// key collision. [`Runner::run_forever`] replaces it as each run
-    /// opens.
+    /// Extra environment applied to every subprocess step, such as `PATH`
+    /// with the binary dir prepended; each invocation's own id and "now"
+    /// go on top. A step's own `env:` entries win on key collision.
+    /// [`Runner::run_forever`] builds it again from the host before each
+    /// tick that starts something.
     child_env: std::sync::RwLock<Arc<BTreeMap<String, String>>>,
+    /// Every invocation's `DATALIB_DAG_NOW`, in place of the time its
+    /// request was opened: for fixtures, whose output must not depend on
+    /// the day they were built.
+    pub now: Option<String>,
     /// Flipped to `true` to stop the round: running steps get SIGINT on
     /// their process group and nothing new starts.
     pub stop: Option<tokio::sync::watch::Receiver<bool>>,
@@ -97,6 +102,7 @@ impl Runner {
             sink: Arc::new(NoopSink),
             retry: RetryPolicy::default(),
             child_env: Default::default(),
+            now: None,
             stop: None,
             stop_grace: crate::step::STOP_GRACE,
             reload: None,
@@ -122,6 +128,24 @@ impl Runner {
     pub fn child_env(self, env: BTreeMap<String, String>) -> Self {
         self.set_steps_env(Arc::new(env));
         self
+    }
+
+    pub fn pin_now(mut self, now: Option<String>) -> Self {
+        self.now = now;
+        self
+    }
+
+    /// The `DATALIB_DAG_NOW` of an invocation whose oldest request (or
+    /// job) was opened at `opened_at`, to the second as a step reads it;
+    /// the pinned one when there is one.
+    pub(crate) fn now_for(&self, opened_at: Option<&str>) -> String {
+        if let Some(now) = &self.now {
+            return now.clone();
+        }
+        let at = opened_at
+            .and_then(|s| datalib_time::parse_strict(s).ok())
+            .unwrap_or_else(datalib_time::IsoOffsetTimestamp::now_local);
+        at.to_rfc3339_secs()
     }
 
     /// The environment a step started now gets on top of the host's.
@@ -156,7 +180,12 @@ impl Runner {
     /// the verb, else its tree deleted. Its index, and the version its
     /// emptied tree is at. Emptied, not gone: what reads it sees a new
     /// version and runs, which is how the emptiness reaches the grid.
-    pub(crate) async fn reset_one(&self, graph: &Graph, step: &StepId) -> Result<(usize, String)> {
+    pub(crate) async fn reset_one(
+        &self,
+        graph: &Graph,
+        step: &StepId,
+        serves: Serves,
+    ) -> Result<(usize, String)> {
         let &i = graph
             .by_id
             .get(step)
@@ -164,7 +193,7 @@ impl Runner {
         let fingerprint = &graph.fingerprints[i];
         let reported = if graph.steps[i].takes(Verb::Reset) {
             let (_, outcome) = self
-                .invoke_once(graph, step, Verb::Reset)
+                .invoke_once(graph, step, Verb::Reset, serves)
                 .await
                 .map_err(|e| anyhow::anyhow!("reset {step}: {e}"))?;
             reported_version(&graph.steps[i], fingerprint, &outcome.outputs)?
@@ -193,9 +222,10 @@ impl Runner {
         graph: &Graph,
         step: &StepId,
         how: Shrink,
+        serves: Serves,
     ) -> std::result::Result<(Option<String>, Option<crate::step::StoreBytes>), String> {
         let (i, outcome) = self
-            .invoke_once(graph, step, how.verb())
+            .invoke_once(graph, step, how.verb(), serves)
             .await
             .map_err(|e| e.to_string())?;
         let version = reported_version(&graph.steps[i], &graph.fingerprints[i], &outcome.outputs)
@@ -213,7 +243,11 @@ impl Runner {
         step: &StepId,
         verb: Verb,
     ) -> std::result::Result<std::result::Result<Vec<String>, String>, String> {
-        match self.invoke_once(graph, step, verb).await {
+        let serves = Serves {
+            requests: Vec::new(),
+            now: self.now_for(None),
+        };
+        match self.invoke_once(graph, step, verb, serves).await {
             Ok((_, outcome)) => Ok(Ok(outcome.warnings)),
             Err(InvokeError::NotStarted(why)) => Ok(Err(why)),
             Err(e) => Err(e.to_string()),
@@ -228,27 +262,44 @@ impl Runner {
         graph: &Graph,
         step: &StepId,
         verb: Verb,
+        serves: Serves,
     ) -> std::result::Result<(usize, StepOutcome), InvokeError> {
         let &i = graph
             .by_id
             .get(step)
             .ok_or_else(|| InvokeError::Failed("no such step".to_string()))?;
-        let outcome = self.verb_task(&graph.steps[i], verb).await?;
+        let outcome = self
+            .verb_task(&graph.steps[i], &graph.fingerprints[i], verb, serves)
+            .await?;
         Ok((i, outcome))
     }
 
     /// [`Runner::invoke_once`] of one step, owning what it needs, so the
-    /// loop can run it beside the steps it runs.
+    /// loop can run it beside the steps it runs. An invocation of its own,
+    /// for what `serves` names.
     pub(crate) fn verb_task(
         &self,
         spec: &crate::step::StepSpec,
+        fingerprint: &str,
         verb: Verb,
+        serves: Serves,
     ) -> impl std::future::Future<Output = std::result::Result<StepOutcome, InvokeError>> + Send + 'static
     {
         let spec = spec.clone();
         let data_root = self.data_root.clone();
         let sink = self.sink.clone();
-        let child_env = self.steps_env();
+        let invocation = new_invocation_id();
+        let child_env = invocation_env(&self.steps_env(), &invocation, &serves.now);
+        sink.emit(&Event::InvocationStart {
+            step: spec.id.clone(),
+            invocation: invocation.clone(),
+            group: spec.group.clone(),
+            verb: Some(verb),
+            requests: serves.requests,
+            now: serves.now,
+            fingerprint: fingerprint.to_string(),
+            reads: BTreeMap::new(),
+        });
         async move {
             let StepRun::Subprocess { argv, env, params } = &spec.run else {
                 return Err(InvokeError::Failed("not a subprocess step".to_string()));
@@ -284,16 +335,19 @@ impl Runner {
                 Ok(o) => o.exit,
                 Err(e) => e.exit,
             };
-            sink.emit(&Event::StepFinish {
+            let status = if error.is_none() {
+                RunState::Succeeded
+            } else {
+                RunState::Failed
+            };
+            sink.emit(&Event::InvocationEnd {
                 step: spec.id.clone(),
-                status: if error.is_none() {
-                    RunState::Succeeded
-                } else {
-                    RunState::Failed
-                },
+                invocation,
+                status,
                 error: error.clone(),
                 exit_code: exit.and_then(|x| x.code),
                 signal: exit.and_then(|x| x.signal),
+                attempts: 1,
             });
             match result {
                 Ok(o) => Ok(o),
@@ -365,151 +419,80 @@ pub enum PrepareError {
     Failed(String),
 }
 
-/// Terminal state of one step in one run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StepStatus {
-    /// Ran to completion. `changed` = number of outputs whose version
-    /// moved relative to the previous run.
-    Succeeded {
-        changed: usize,
-    },
-    /// Wanted, but up to date: same inputs, same fingerprint as at its
-    /// last success. Checked, and current.
-    SkippedUpToDate,
-    /// An upstream step failed (or was itself blocked); not invoked.
-    Blocked {
-        on: String,
-    },
-    Failed {
-        kind: FailureKind,
-    },
-}
-
-impl StepStatus {
-    /// This status with its payload dropped — the part every reader
-    /// outside the scheduler gets, and the only part that is written
-    /// down. [`RunState`] owns the spelling.
-    pub fn state(&self) -> RunState {
-        match self {
-            StepStatus::Succeeded { .. } => RunState::Succeeded,
-            StepStatus::SkippedUpToDate => RunState::SkippedUpToDate,
-            StepStatus::Blocked { .. } => RunState::Blocked,
-            // A cancel is the one failure kind that is not a failure:
-            // the person asked for it, and the step did as asked.
-            StepStatus::Failed {
-                kind: FailureKind::Cancelled,
-            } => RunState::Stopped,
-            StepStatus::Failed { .. } => RunState::Failed,
-        }
-    }
-    pub fn is_ok(&self) -> bool {
-        self.state().is_ok()
-    }
-}
-
+/// How one invocation's process ended, as the loop records it.
 #[derive(Debug, Clone)]
-pub struct StepReport {
-    pub id: String,
-    pub status: StepStatus,
-    /// Invocations this run (0 when skipped/blocked).
-    pub attempts: u32,
+pub(crate) struct Ended {
+    pub outcome: RunState,
+    pub failure: Option<FailureKind>,
     pub error: Option<String>,
-    /// Processes that failed and were started again; `status` is the last
-    /// one's.
-    pub failed_passes: u32,
-    /// (artifact path, version now, changed this run)
-    pub outputs: Vec<(String, String, bool)>,
+    pub exit: Option<crate::step::Exit>,
+    pub attempts: u32,
 }
 
-impl StepReport {
-    /// The step's line in `datalib-pipeline`'s report on stdout.
-    pub fn line(&self) -> String {
-        let error = self
-            .error
-            .as_deref()
-            .map(|e| format!("  ({e})"))
-            .unwrap_or_default();
-        let failed = match self.failed_passes {
-            0 => String::new(),
-            1 => "  (1 pass failed and was run again; its error is in the step's log)".into(),
-            n => format!(
-                "  ({n} passes failed and were run again; their errors are in the step's log)"
-            ),
-        };
-        format!("{:<32} {:?}{error}{failed}", self.id, self.status)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct RunReport {
-    /// One entry per step a request reached, in topological order.
-    pub steps: Vec<StepReport>,
-}
-
-impl RunReport {
-    pub fn step(&self, id: &str) -> &StepReport {
-        self.steps
-            .iter()
-            .find(|s| s.id == id)
-            .unwrap_or_else(|| panic!("no step {id:?} in report"))
-    }
-    pub fn all_ok(&self) -> bool {
-        self.steps.iter().all(|s| s.status.is_ok())
-    }
-}
-
-impl Runner {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn finish(
-        &self,
-        graph: &Graph,
-        state: &mut LoopState,
-        status: &mut Option<StepStatus>,
-        i: usize,
-        st: StepStatus,
-        error: Option<String>,
+impl Ended {
+    pub fn failed(
+        kind: FailureKind,
+        error: String,
         exit: Option<crate::step::Exit>,
         attempts: u32,
-    ) {
-        let id = &graph.steps[i].id;
-        self.sink.emit(&Event::StepFinish {
-            step: id.clone(),
-            status: st.state(),
-            error: error.clone(),
-            exit_code: exit.and_then(|e| e.code),
-            signal: exit.and_then(|e| e.signal),
-        });
-        let stamp = now_stamp();
-        if let Some(run) = state.current_run.as_mut() {
-            run.states
-                .insert(id.clone(), st.state().as_str().to_string());
+    ) -> Ended {
+        Ended {
+            // A cancel is the one failure kind that is not a failure: the
+            // person asked for it, and the step did as asked.
+            outcome: match kind {
+                FailureKind::Cancelled => RunState::Stopped,
+                _ => RunState::Failed,
+            },
+            failure: Some(kind),
+            error: Some(error),
+            exit,
+            attempts,
         }
-        {
-            let run_id = state
-                .current_run
-                .as_ref()
-                .map(|r| r.run_id.clone())
-                .unwrap_or_default();
-            let entry = state.steps.entry(id.clone()).or_default();
-            let last = entry.last_run.get_or_insert_with(|| LastRun {
-                run_id: run_id.clone(),
-                started_at: stamp.clone(),
-                ..Default::default()
-            });
-            last.run_id = run_id;
-            last.finished_at = Some(stamp.clone());
-            last.status = st.state().as_str().to_string();
-            last.attempts = attempts;
-            last.error = error;
-            last.failure = match &st {
-                StepStatus::Failed { kind } => Some(*kind),
-                _ => None,
-            };
-            if matches!(st.state(), RunState::Succeeded | RunState::SkippedUpToDate) {
-                entry.last_success_at = Some(stamp);
-            }
-        }
-        *status = Some(st);
+    }
+}
+
+/// A step's invocation ended: its record says how, at once, whether or not
+/// it runs again on its producer's next seal.
+pub(crate) fn record_end(state: &mut LoopState, id: &StepId, e: &Ended) {
+    let stamp = now_stamp();
+    let entry = state.steps.entry(id.clone()).or_default();
+    let last = entry.last_invocation.get_or_insert_with(|| LastInvocation {
+        started_at: stamp.clone(),
+        ..Default::default()
+    });
+    last.finished_at = Some(stamp.clone());
+    last.status = e.outcome.as_str().to_string();
+    last.attempts = e.attempts;
+    last.error = e.error.clone();
+    last.failure = e.failure;
+    if e.outcome == RunState::Succeeded {
+        entry.last_success_at = Some(stamp);
+    }
+}
+
+/// A request reached a step and ran nothing of it: it was up to date, or
+/// blocked. Its record keeps its last invocation's id, which is where the
+/// step's log is, and names the requests that reached it.
+pub(crate) fn record_unrun(
+    state: &mut LoopState,
+    id: &StepId,
+    outcome: RunState,
+    requests: Vec<String>,
+) {
+    let stamp = now_stamp();
+    let entry = state.steps.entry(id.clone()).or_default();
+    let last = entry.last_invocation.get_or_insert_with(|| LastInvocation {
+        started_at: stamp.clone(),
+        ..Default::default()
+    });
+    last.requests = requests;
+    last.finished_at = Some(stamp.clone());
+    last.status = outcome.as_str().to_string();
+    last.attempts = 0;
+    last.error = None;
+    last.failure = None;
+    if outcome == RunState::SkippedUpToDate {
+        entry.last_success_at = Some(stamp);
     }
 }
 
@@ -519,21 +502,18 @@ pub(crate) fn now_stamp() -> String {
     datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_micros()
 }
 
-/// Set a step's `last_run` to a new, unfinished one when the scheduler
-/// dispatches it, so a
+/// Open a step's record of its invocation as the loop starts it, so a
 /// reader can tell "running" from "not reached yet".
-pub(crate) fn mark_running(state: &mut LoopState, id: &StepId, stamp: &str) {
-    if let Some(run) = state.current_run.as_mut() {
-        run.states
-            .insert(id.clone(), RunState::Running.as_str().to_string());
-    }
-    let run_id = state
-        .current_run
-        .as_ref()
-        .map(|r| r.run_id.clone())
-        .unwrap_or_default();
-    state.steps.entry(id.clone()).or_default().last_run = Some(LastRun {
-        run_id,
+pub(crate) fn mark_running(
+    state: &mut LoopState,
+    id: &StepId,
+    stamp: &str,
+    invocation: &str,
+    serves: &Serves,
+) {
+    state.steps.entry(id.clone()).or_default().last_invocation = Some(LastInvocation {
+        invocation_id: invocation.to_string(),
+        requests: serves.requests.clone(),
         started_at: stamp.to_string(),
         finished_at: None,
         status: String::new(),
@@ -541,30 +521,6 @@ pub(crate) fn mark_running(state: &mut LoopState, id: &StepId, stamp: &str) {
         error: None,
         failure: None,
     });
-}
-
-pub(crate) fn step_summary(r: &StepReport) -> crate::events::StepSummary {
-    let failure = match &r.status {
-        StepStatus::Failed { kind } => Some(*kind),
-        _ => None,
-    };
-    crate::events::StepSummary {
-        step: r.id.clone(),
-        status: r.status.state(),
-        failure,
-        attempts: r.attempts,
-        error: r.error.clone(),
-        failed_passes: r.failed_passes,
-        outputs: r
-            .outputs
-            .iter()
-            .map(|(path, version, changed)| crate::events::OutputSummary {
-                path: path.clone(),
-                version: version.clone(),
-                changed: *changed,
-            })
-            .collect(),
-    }
 }
 
 /// The version a step reported for the tree it writes, with its
@@ -814,66 +770,43 @@ fn rows_of(seals: impl Iterator<Item = Seal>) -> u64 {
     seals.map(|(_, n)| n.unwrap_or(0)).sum()
 }
 
-/// A fresh run id. UUID v7, so ids sort in the order the runs started
-/// while still being unique by construction — two runs pinned to the
-/// same `--now` (the tests do this) get different ids.
-pub fn new_run_id() -> String {
-    uuid::Uuid::now_v7().to_string()
-}
-
-pub(crate) async fn invoke_with_retry(
+/// One attempt at a step: one process, or one call of an in-process step.
+/// Whether it is tried again is the tick's to say.
+pub(crate) async fn invoke(
     run: &StepRun,
     ctx: StepCtx,
+    attempt: u32,
     retry: &RetryPolicy,
     sink: &Arc<dyn EventSink>,
     child_env: &BTreeMap<String, String>,
-) -> (u32, Result<StepOutcome, StepError>) {
-    let mut attempt = 1u32;
-    loop {
-        sink.emit(&Event::StepStart {
-            step: ctx.step_id.clone(),
-            attempt,
-        });
-        let res = match run {
-            StepRun::InProcess(f) => f(ctx.clone()).await,
-            StepRun::Subprocess { argv, env, params } => {
-                crate::subprocess::run_subprocess(
-                    argv,
-                    env,
-                    params.as_deref(),
-                    child_env,
-                    attempt,
-                    &ctx,
-                    sink,
-                )
-                .await
-            }
-        };
-        match res {
-            Ok(outcome) => return (attempt, Ok(outcome)),
-            Err(e) => {
-                if attempt >= retry.max_attempts(e.kind) {
-                    return (attempt, Err(e));
-                }
-                // A step interrupted mid-request can come back `transient`;
-                // retrying it would start it again after the stop.
-                let stopped = |mut e: StepError| {
-                    e.kind = FailureKind::Cancelled;
-                    (attempt, Err(e))
-                };
-                if ctx.stop.is_requested() {
-                    return stopped(e);
-                }
-                let backoff = retry.backoff * 2u32.saturating_pow(attempt - 1);
-                let mut stop = ctx.stop.clone();
-                tokio::select! {
-                    _ = tokio::time::sleep(backoff) => {}
-                    _ = stop.requested() => return stopped(e),
-                }
-                attempt += 1;
-            }
+) -> Result<StepOutcome, StepError> {
+    sink.emit(&Event::StepStart {
+        step: ctx.step_id.clone(),
+        attempt,
+    });
+    let res = match run {
+        StepRun::InProcess(f) => f(ctx.clone()).await,
+        StepRun::Subprocess { argv, env, params } => {
+            crate::subprocess::run_subprocess(
+                argv,
+                env,
+                params.as_deref(),
+                child_env,
+                attempt,
+                &ctx,
+                sink,
+            )
+            .await
         }
-    }
+    };
+    // A step interrupted mid-request can come back `transient`; trying it
+    // again would start it after the stop.
+    res.map_err(|mut e| {
+        if ctx.stop.is_requested() && retry.max_attempts(e.kind) > 1 {
+            e.kind = FailureKind::Cancelled;
+        }
+        e
+    })
 }
 
 #[cfg(test)]
@@ -882,16 +815,12 @@ mod tests {
     struct Subset<'a>(Runner, &'a [&'a str]);
 
     impl Subset<'_> {
-        async fn run(&self, graph: &Graph) -> Result<RunReport> {
+        async fn run(&self, graph: &Graph) -> Result<Report> {
             self.0.run_roots(graph, self.1).await
         }
     }
 
-    impl RunReport {
-        fn is_absent(&self, id: &str) -> bool {
-            self.steps.iter().all(|s| s.id != id)
-        }
-    }
+    use crate::supervisor::round::Report;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Mutex;
 
@@ -1318,7 +1247,7 @@ mod tests {
         let mut r = runner(root.path());
         r.sink = rec.clone();
         let report = r.run(&graph).await.unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
 
         let queued: Vec<i64> = rec
             .0
@@ -1384,7 +1313,7 @@ mod tests {
         r.sink = rec.clone();
         let report = r.run(&graph).await.unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         // Three checkpoints each dispatched an invocation. The fourth is
         // the last one, which runs because the producer's real output
         // version ("final") differs from the last checkpoint's.
@@ -1476,7 +1405,7 @@ mod tests {
         .unwrap();
 
         let report = runner(root.path()).run(&graph).await.unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert!(
             sink_passes_at_producer_end.load(Ordering::SeqCst) >= 2,
             "the last step ran {} time(s) before the first finished; \
@@ -1486,20 +1415,20 @@ mod tests {
     }
 
     /// A chain of three, the last step two hops from a producer still
-    /// running. Its early invocation must end with a `PassEnd`, not a
-    /// `StepFinish`: the middle step is waiting on the next seal, so a
-    /// step upstream of the last one is still running or waiting.
-    /// Finishing it would show the index Succeeded under a render and a
-    /// download that both still read Running.
+    /// running. Once its early invocation ends, its row must read waiting:
+    /// the middle step is waiting on the next seal, so a step upstream of
+    /// the last one is still running or waiting. Reading it done would
+    /// show the index up to date under a render and a download that both
+    /// still read Running.
     #[tokio::test]
     async fn the_end_of_a_chain_stays_running_while_its_first_step_runs() {
         let root = tempfile::tempdir().unwrap();
         let rec = Arc::new(Recorder::default());
         let sink_passes = Arc::new(AtomicU32::new(0));
-        let finished_early = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let finished_early = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let ended = |events: &[Event]| {
             events.iter().any(|e| {
-                matches!(e, Event::PassEnd { step, .. } | Event::StepFinish { step, .. }
+                matches!(e, Event::InvocationEnd { step, .. }
                     if step == "unified_grid_and_search_index/grid")
             })
         };
@@ -1517,7 +1446,7 @@ mod tests {
                         std::fs::create_dir_all(&dir).unwrap();
                         std::fs::write(dir.join("data.txt"), "batch0").unwrap();
                         // Bounded, so a regression fails rather than hangs.
-                        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                        let deadline = std::time::Instant::now() + Duration::from_secs(10);
                         let sink_ran = || {
                             let events = rec.0.lock().unwrap();
                             sink_passes.load(Ordering::SeqCst) >= 1 && ended(events.as_slice())
@@ -1526,14 +1455,20 @@ mod tests {
                             ctx.checkpoint("v0");
                             tokio::time::sleep(Duration::from_millis(2)).await;
                         }
-                        let finished = {
-                            let events = rec.0.lock().unwrap();
-                            events.iter().any(|e| {
-                                matches!(e, Event::StepFinish { step, .. }
-                                    if step == "unified_grid_and_search_index/grid")
-                            })
+                        let waits = || async {
+                            let record =
+                                crate::supervisor::recorded::saved_state(&ctx.data_root).await;
+                            record
+                                .steps
+                                .get("unified_grid_and_search_index/grid")
+                                .is_some_and(|s| {
+                                    s.state == Some(datalib_supervisor_store::state::StateKind::Waiting)
+                                })
                         };
-                        finished_early.store(finished, Ordering::SeqCst);
+                        while !waits().await && std::time::Instant::now() < deadline {
+                            tokio::time::sleep(Duration::from_millis(2)).await;
+                        }
+                        finished_early.store(!waits().await, Ordering::SeqCst);
                         std::fs::write(dir.join("data.txt"), "final").unwrap();
                         let pat = crate::ArtifactPath::parse(&ctx.step_id).unwrap();
                         Ok(StepOutcome {
@@ -1563,7 +1498,7 @@ mod tests {
         let mut r = runner(root.path());
         r.sink = rec.clone();
         let report = r.run(&graph).await.unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert!(
             ended(rec.0.lock().unwrap().as_slice()),
             "the last step never ran while the first was running"
@@ -1620,7 +1555,7 @@ mod tests {
         r.sink = rec.clone();
         let report = r.run(&graph).await.unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert_eq!(
             passes.load(Ordering::SeqCst),
             1,
@@ -1705,7 +1640,7 @@ mod tests {
         let graph = Graph::build(vec![chatty("slack"), chatty("email"), consumer]).unwrap();
         let report = runner(root.path()).run(&graph).await.unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert_eq!(
             max_seen.load(Ordering::SeqCst),
             1,
@@ -1848,7 +1783,7 @@ mod tests {
             .await
             .expect("the run must terminate")
             .unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         let trace: Vec<String> = rec
             .0
             .lock()
@@ -1856,7 +1791,7 @@ mod tests {
             .iter()
             .filter_map(|e| match e {
                 Event::StepStart { step, .. } => Some(format!("start {step}")),
-                Event::StepFinish { step, .. } => Some(format!("finish {step}")),
+                Event::InvocationEnd { step, .. } => Some(format!("end {step}")),
                 Event::Checkpoint { step, version, .. } => Some(format!("seal {step} {version}")),
                 _ => None,
             })
@@ -2015,7 +1950,7 @@ mod tests {
             .await
             .expect("the run must terminate")
             .unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert_eq!(
             max_seen.load(Ordering::SeqCst),
             1,
@@ -2155,7 +2090,7 @@ mod tests {
             .expect("a streaming pass competing for ordinary slots would deadlock here")
             .unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert!(
             passes.load(Ordering::SeqCst) >= 2,
             "the consumer must have run early, while all four slots were held"
@@ -2247,7 +2182,7 @@ mod tests {
             .expect("the fan-in must not deadlock when both producers finish together")
             .unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert_eq!(
             max_seen.load(Ordering::SeqCst),
             1,
@@ -2263,9 +2198,9 @@ mod tests {
         let idx = report
             .steps
             .iter()
-            .find(|s| s.id == "unified_grid_and_search_index/grid")
+            .find(|s| s.step == "unified_grid_and_search_index/grid")
             .unwrap();
-        assert!(idx.status.is_ok(), "{:?}", idx.status);
+        assert!(idx.outcome.is_ok(), "{:?}", idx.outcome);
         // And the invocation that followed the first one read *both* finals:
         // the second producer's finish arrived while the fan-in was busy
         // with the first's, and not starting at once is not the same as
@@ -2385,7 +2320,7 @@ mod tests {
             .expect("the fan-in never ran, so the slow producer never returned")
             .unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert!(
             ran_early.load(std::sync::atomic::Ordering::SeqCst),
             "the fan-in waited for every producer: a source that finished early \
@@ -2421,38 +2356,43 @@ mod tests {
         spec
     }
 
-    /// A source's own steps finish while another source is still running,
-    /// and the fan-in that reads them all finishes last. The search steps had
+    /// Whether the loop's saved record says `step` is done for now: up to
+    /// date, its last outcome `outcome`, and serving no request.
+    async fn recorded_done(root: &std::path::Path, step: &str, outcome: &str) -> bool {
+        let record = crate::supervisor::recorded::saved_state(root).await;
+        record.steps.get(step).is_some_and(|s| {
+            s.state == Some(datalib_supervisor_store::state::StateKind::Fresh)
+                && s.requests.is_empty()
+                && s.last_invocation
+                    .as_ref()
+                    .is_some_and(|l| l.status == outcome)
+        })
+    }
+
+    /// A source's own steps are done while another source is still running,
+    /// and the fan-in that reads them all runs last. The search steps had
     /// a fan-in upstream of them, and every source's search steps read
     /// Running until the slowest source in the sync was done.
     #[tokio::test]
     async fn a_sources_steps_finish_before_a_slower_source_and_the_fan_in_after() {
         let root = tempfile::tempdir().unwrap();
         let rec = Arc::new(Recorder::default());
-        let finished = |rec: &Recorder, id: &str| {
-            rec.0
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|e| matches!(e, Event::StepFinish { step, .. } if step == id))
-        };
         let saw_fast_finish = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let slow = {
-            let (rec, saw) = (rec.clone(), saw_fast_finish.clone());
+            let saw = saw_fast_finish.clone();
             StepSpec::new(
                 "slow/render",
                 StepRun::in_process(move |ctx: StepCtx| {
-                    let (rec, saw) = (rec.clone(), saw.clone());
+                    let saw = saw.clone();
                     async move {
                         // Bounded, so a regression fails rather than hangs.
-                        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-                        while !finished(&rec, "fast/keyword")
-                            && std::time::Instant::now() < deadline
-                        {
+                        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                        let done = || recorded_done(&ctx.data_root, "fast/keyword", "succeeded");
+                        while !done().await && std::time::Instant::now() < deadline {
                             tokio::time::sleep(Duration::from_millis(2)).await;
                         }
-                        saw.store(finished(&rec, "fast/keyword"), Ordering::SeqCst);
+                        saw.store(done().await, Ordering::SeqCst);
                         let dir = ctx.path_str(&ctx.step_id);
                         std::fs::create_dir_all(&dir).unwrap();
                         let pat = crate::ArtifactPath::parse(&ctx.step_id).unwrap();
@@ -2482,7 +2422,7 @@ mod tests {
         let mut r = runner(root.path());
         r.sink = rec.clone();
         let report = r.run(&graph).await.unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert!(
             saw_fast_finish.load(Ordering::SeqCst),
             "fast/keyword had not finished when the slow source did: a source's own \
@@ -2494,7 +2434,7 @@ mod tests {
             .unwrap()
             .iter()
             .filter_map(|e| match e {
-                Event::StepFinish { step, .. } => Some(step.clone()),
+                Event::InvocationEnd { step, .. } => Some(step.clone()),
                 _ => None,
             })
             .collect();
@@ -2512,32 +2452,26 @@ mod tests {
     #[tokio::test]
     async fn a_skipped_step_reports_before_a_slower_source_finishes() {
         let root = tempfile::tempdir().unwrap();
-        let rec = Arc::new(Recorder::default());
-        let skipped = |rec: &Recorder, id: &str| {
-            rec.0.lock().unwrap().iter().any(|e| {
-                matches!(e, Event::StepFinish { step, status, .. }
-                    if step == id && *status == RunState::SkippedUpToDate)
-            })
-        };
         let saw_skip = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let second_run = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let slow = {
-            let (rec, saw, second) = (rec.clone(), saw_skip.clone(), second_run.clone());
+            let (saw, second) = (saw_skip.clone(), second_run.clone());
             StepSpec::new(
                 "slow/render",
                 StepRun::in_process(move |ctx: StepCtx| {
-                    let (rec, saw, second) = (rec.clone(), saw.clone(), second.clone());
+                    let (saw, second) = (saw.clone(), second.clone());
                     async move {
                         if second.load(Ordering::SeqCst) {
                             // Bounded, so a regression fails rather than hangs.
-                            let deadline = std::time::Instant::now() + Duration::from_secs(2);
-                            while !skipped(&rec, "fast/keyword")
-                                && std::time::Instant::now() < deadline
-                            {
+                            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                            let skipped = || {
+                                recorded_done(&ctx.data_root, "fast/keyword", "skipped_up_to_date")
+                            };
+                            while !skipped().await && std::time::Instant::now() < deadline {
                                 tokio::time::sleep(Duration::from_millis(2)).await;
                             }
-                            saw.store(skipped(&rec, "fast/keyword"), Ordering::SeqCst);
+                            saw.store(skipped().await, Ordering::SeqCst);
                         }
                         let dir = ctx.path_str(&ctx.step_id);
                         std::fs::create_dir_all(&dir).unwrap();
@@ -2561,16 +2495,15 @@ mod tests {
         .unwrap();
 
         let first = runner(root.path()).run(&graph).await.unwrap();
-        assert!(first.steps.iter().all(|s| s.status.is_ok()), "{first:#?}");
+        assert!(first.all_ok(), "{first:#?}");
 
         second_run.store(true, Ordering::SeqCst);
-        let mut r = runner(root.path());
-        r.sink = rec.clone();
+        let r = runner(root.path());
         let report = r.run(&graph).await.unwrap();
         assert!(
             matches!(
-                report.step("fast/keyword").status,
-                StepStatus::SkippedUpToDate
+                report.step("fast/keyword").outcome,
+                RunState::SkippedUpToDate
             ),
             "{report:#?}"
         );
@@ -2629,12 +2562,12 @@ mod tests {
         };
 
         let r1 = runner(root.path()).run(&build()).await.unwrap();
-        assert!(r1.steps.iter().all(|s| s.status.is_ok()), "{r1:#?}");
+        assert!(r1.all_ok(), "{r1:#?}");
         let after_first = passes.load(Ordering::SeqCst);
         assert!(after_first >= 1, "the fan-in never ran on the first run");
 
         let r2 = runner(root.path()).run(&build()).await.unwrap();
-        assert!(r2.steps.iter().all(|s| s.status.is_ok()), "{r2:#?}");
+        assert!(r2.all_ok(), "{r2:#?}");
         assert_eq!(
             passes.load(Ordering::SeqCst),
             after_first,
@@ -2644,12 +2577,12 @@ mod tests {
         let idx = r2
             .steps
             .iter()
-            .find(|s| s.id == "unified_grid_and_search_index/grid")
+            .find(|s| s.step == "unified_grid_and_search_index/grid")
             .unwrap();
         assert!(
-            matches!(idx.status, StepStatus::SkippedUpToDate),
+            matches!(idx.outcome, RunState::SkippedUpToDate),
             "expected the fan-in to be skipped up-to-date, got {:?}",
-            idx.status
+            idx.outcome
         );
     }
 
@@ -2786,7 +2719,7 @@ mod tests {
             .await
             .expect("deadlock")
             .unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
 
         let passes = saw_late.lock().unwrap().clone();
         assert!(
@@ -2847,7 +2780,7 @@ mod tests {
         .unwrap();
         let report = runner(root.path()).run(&graph).await.unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert_eq!(
             passes.load(Ordering::SeqCst),
             1,
@@ -2856,12 +2789,12 @@ mod tests {
         let consumer = report
             .steps
             .iter()
-            .find(|s| s.id == "unified_grid_and_search_index/grid")
+            .find(|s| s.step == "unified_grid_and_search_index/grid")
             .unwrap();
         assert!(
-            matches!(consumer.status, StepStatus::Succeeded { .. }),
+            matches!(consumer.outcome, RunState::Succeeded),
             "its one pass is its outcome, got {:?}",
-            consumer.status
+            consumer.outcome
         );
     }
 
@@ -2882,9 +2815,9 @@ mod tests {
         ] {
             assert_eq!(fx.run_count(id), 1, "{id} should have run once");
             assert!(
-                matches!(rep1.step(id).status, StepStatus::Succeeded { .. }),
+                matches!(rep1.step(id).outcome, RunState::Succeeded),
                 "{id}: {:?}",
-                rep1.step(id).status
+                rep1.step(id).outcome
             );
         }
         let idx = fx
@@ -2911,63 +2844,74 @@ mod tests {
             "index must skip"
         );
         assert_eq!(
-            rep2.step("slack/rendered_md").status,
-            StepStatus::SkippedUpToDate
+            rep2.step("slack/rendered_md").outcome,
+            RunState::SkippedUpToDate
         );
         assert_eq!(
-            rep2.step("unified_grid_and_search_index/grid").status,
-            StepStatus::SkippedUpToDate
+            rep2.step("unified_grid_and_search_index/grid").outcome,
+            RunState::SkippedUpToDate
         );
     }
 
-    /// The run's rows in the loop's store (`system/supervisor.sqlite`) are
-    /// the only thing that makes a run visible to anyone who did not spawn
-    /// it — a terminal `datalib-pipeline` and the UI's worker write the
-    /// same file, so the UI can show either. Its id is the one the caller
-    /// chose, so the run store (keyed by the same id) and the loop's store
-    /// describe the same run.
+    /// The record names each step's last invocation by the id the event
+    /// stream (and so the run store) announced it under, so the Manage
+    /// screen's log link finds its lines; and a pinned "now" is the one
+    /// every invocation is handed.
     #[tokio::test]
-    async fn the_run_id_is_the_one_handed_to_the_steps() {
+    async fn the_invocation_the_record_names_is_the_one_the_stream_announced() {
         let fx = Fixture::new();
         let g = fx.graph();
         let pinned = "2026-08-31T12:34:56+02:00";
-        let r = runner(fx.root.path()).child_env(BTreeMap::from([
-            (
-                datalib_step_protocol::env::DATALIB_DAG_NOW.to_string(),
-                pinned.to_string(),
-            ),
-            (
-                datalib_step_protocol::env::DATALIB_DAG_RUN_ID.to_string(),
-                "run-abc".to_string(),
-            ),
-        ]));
+        let seen = Arc::new(Recorder::default());
+        let r = runner(fx.root.path())
+            .pin_now(Some(pinned.to_string()))
+            .sink(seen.clone());
         assert!(r.run(&g).await.unwrap().all_ok());
 
+        let started: Vec<(String, String, String)> = seen
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Event::InvocationStart {
+                    step,
+                    invocation,
+                    now,
+                    ..
+                } => Some((step.clone(), invocation.clone(), now.clone())),
+                _ => None,
+            })
+            .collect();
         let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
-        let run = st.current_run.expect("a run leaves a record");
-        assert_eq!(run.run_id, "run-abc");
-        assert_eq!(run.started_at, pinned);
+        for (step, invocation, now) in &started {
+            assert_eq!(now, pinned, "{step}: a pinned now is every invocation's");
+            let last = st.steps[step].last_invocation.as_ref().unwrap();
+            assert_eq!(&last.invocation_id, invocation, "{step}");
+            assert_eq!(last.requests.len(), 1, "{step}: the one request it served");
+        }
+        assert_eq!(started.len(), g.steps.len());
     }
 
-    /// Without a caller-chosen id the runner mints one, and two runs
-    /// pinned to the same clock still get different ids.
+    /// Two runs pinned to the same clock still give every invocation an
+    /// id of its own.
     #[tokio::test]
-    async fn a_run_without_a_given_id_mints_a_unique_one() {
+    async fn every_invocation_gets_an_id_of_its_own() {
         let fx = Fixture::new();
         let g = fx.graph();
         let mut ids = Vec::new();
-        for _ in 0..2 {
-            let r = runner(fx.root.path()).child_env(BTreeMap::from([(
-                datalib_step_protocol::env::DATALIB_DAG_NOW.to_string(),
-                "2026-08-31T12:34:56+02:00".to_string(),
-            )]));
+        for content in ["slack v1", "slack v2"] {
+            *fx.slack_content.lock().unwrap() = content.to_string();
+            let r = runner(fx.root.path()).pin_now(Some("2026-08-31T12:34:56+02:00".to_string()));
             assert!(r.run(&g).await.unwrap().all_ok());
             ids.push(
                 crate::supervisor::recorded::saved_state(fx.root.path())
                     .await
-                    .current_run
+                    .steps["slack/raw"]
+                    .last_invocation
+                    .clone()
                     .unwrap()
-                    .run_id,
+                    .invocation_id,
             );
         }
         assert_ne!(ids[0], ids[1]);
@@ -2982,19 +2926,12 @@ mod tests {
         assert!(r.run(&g).await.unwrap().all_ok());
 
         let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
-        let run = st.current_run.expect("a run leaves a record");
-        assert!(run.finished_at.is_some(), "a completed run is closed");
         let every: Vec<&str> = g.steps.iter().map(|s| s.id.as_str()).collect();
         for id in &every {
-            assert_eq!(
-                run.states.get(*id).map(String::as_str),
-                Some("succeeded"),
-                "{id} has no state in the run record"
-            );
-        }
-
-        for id in &every {
-            let last = st.steps[*id].last_run.as_ref().expect("{id}: no last_run");
+            let last = st.steps[*id]
+                .last_invocation
+                .as_ref()
+                .expect("{id}: no last_invocation");
             assert_eq!(last.status, "succeeded");
             assert!(last.finished_at.is_some());
             assert!(!last.started_at.is_empty());
@@ -3005,14 +2942,9 @@ mod tests {
         // rather than leaving last run's state in place.
         assert!(r.run(&g).await.unwrap().all_ok());
         let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
-        let run = st.current_run.expect("second run recorded");
-        assert_eq!(
-            run.states["slack/rendered_md"], "skipped_up_to_date",
-            "a skipped step is recorded as skipped, not left as succeeded"
-        );
         assert_eq!(
             st.steps["slack/rendered_md"]
-                .last_run
+                .last_invocation
                 .as_ref()
                 .unwrap()
                 .status,
@@ -3052,11 +2984,10 @@ mod tests {
         let _ = runner(fx.root.path()).run(&g).await.unwrap();
 
         let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
-        let run = st.current_run.unwrap();
-        assert_eq!(run.states["email/rendered_md"], "failed");
-        assert_eq!(run.states["unified_grid_and_search_index/grid"], "blocked");
-
-        let failed = st.steps["email/rendered_md"].last_run.as_ref().unwrap();
+        let failed = st.steps["email/rendered_md"]
+            .last_invocation
+            .as_ref()
+            .unwrap();
         assert_eq!(failed.status, "failed");
         assert!(failed.error.as_deref().unwrap().contains("bad json"));
         assert_eq!(failed.attempts, 1, "a Data failure is not retried");
@@ -3064,7 +2995,7 @@ mod tests {
         // A step that never ran still gets a `last_run` — "blocked, and on
         // what" is what the table needs.
         let blocked = st.steps["unified_grid_and_search_index/grid"]
-            .last_run
+            .last_invocation
             .as_ref()
             .unwrap();
         assert_eq!(blocked.status, "blocked");
@@ -3115,10 +3046,10 @@ mod tests {
         assert!(!rep.all_ok(), "a stopped run is not a clean one");
 
         let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
-        let run = st.current_run.unwrap();
-        assert_eq!(run.states["email/rendered_md"], "stopped");
-        assert_eq!(run.states["unified_grid_and_search_index/grid"], "blocked");
-        let stopped = st.steps["email/rendered_md"].last_run.as_ref().unwrap();
+        let stopped = st.steps["email/rendered_md"]
+            .last_invocation
+            .as_ref()
+            .unwrap();
         assert_eq!(stopped.status, "stopped");
         assert_eq!(stopped.attempts, 1, "a cancel is not retried");
 
@@ -3129,7 +3060,7 @@ mod tests {
         let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         assert_eq!(
             st.steps["email/rendered_md"]
-                .last_run
+                .last_invocation
                 .as_ref()
                 .unwrap()
                 .status,
@@ -3137,7 +3068,7 @@ mod tests {
         );
     }
 
-    /// A failure moves `last_run` and leaves `last_success_at` where the
+    /// A failure moves `last_invocation` and leaves `last_success_at` where the
     /// last good run put it — the Manage screen's "last success" (#646).
     #[tokio::test]
     async fn a_failure_keeps_the_last_success_it_follows() {
@@ -3174,7 +3105,7 @@ mod tests {
         r.run(&g).await.unwrap();
         let mut st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let good = st.steps.get_mut("email/rendered_md").unwrap();
-        let succeeded_at = good.last_run.as_ref().unwrap().finished_at.clone();
+        let succeeded_at = good.last_invocation.as_ref().unwrap().finished_at.clone();
         assert!(succeeded_at.is_some());
         assert_eq!(good.last_success_at, succeeded_at);
         // Both runs finish within the same second, so a stamp the
@@ -3190,7 +3121,7 @@ mod tests {
         r.run(&g).await.unwrap();
         let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let after = &st.steps["email/rendered_md"];
-        assert_eq!(after.last_run.as_ref().unwrap().status, "failed");
+        assert_eq!(after.last_invocation.as_ref().unwrap().status, "failed");
         assert_eq!(after.last_success_at, succeeded_at);
     }
 
@@ -3311,15 +3242,10 @@ mod tests {
         let seen = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let st = crate::supervisor::recorded::saved_state(root.path()).await;
-                if let Some(cur) = st
-                    .current_run
-                    .as_ref()
-                    .and_then(|c| c.states.get("gate/raw"))
-                {
-                    return (
-                        cur.clone(),
-                        st.steps.get("gate/raw").and_then(|s| s.last_run.clone()),
-                    );
+                if let Some(step) = st.steps.get("gate/raw") {
+                    if step.state == Some(datalib_supervisor_store::state::StateKind::Running) {
+                        return (step.state, step.last_invocation.clone());
+                    }
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
@@ -3327,8 +3253,10 @@ mod tests {
         .await
         .expect("a step in flight must be readable as running from the record");
 
-        assert_eq!(seen.0, "running");
-        let last = seen.1.expect("a dispatched step has an open last_run");
+        assert_eq!(seen.0, Some(datalib_supervisor_store::state::StateKind::Running));
+        let last = seen
+            .1
+            .expect("a dispatched step has an open last_invocation");
         assert!(
             last.finished_at.is_none(),
             "an in-flight step has no finish time yet: {last:?}"
@@ -3354,7 +3282,7 @@ mod tests {
         let before = crate::supervisor::recorded::saved_state(fx.root.path())
             .await
             .steps["email/raw"]
-            .last_run
+            .last_invocation
             .clone()
             .expect("the first run recorded email/raw");
         assert_eq!(before.status, "succeeded");
@@ -3366,7 +3294,7 @@ mod tests {
 
         let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let after = st.steps["email/raw"]
-            .last_run
+            .last_invocation
             .as_ref()
             .expect("email/raw keeps its record");
         assert_eq!(
@@ -3378,20 +3306,13 @@ mod tests {
             "nor when it did it — this is the timestamp the grid shows as \
              'last synced', and it moved on every unrelated sync"
         );
-
-        // And the run has no state for it: no request reached it.
-        assert!(!st
-            .current_run
-            .expect("a run leaves a record")
-            .states
-            .contains_key("email/raw"));
     }
 
     /// A step no request has ever reached has no history to keep, and
     /// must not acquire a fake one: it stays "never run" rather than
     /// becoming a row stamped with a run that skipped it.
     #[tokio::test]
-    async fn a_never_selected_step_has_no_last_run_at_all() {
+    async fn a_never_selected_step_has_no_last_invocation_at_all() {
         let fx = Fixture::new();
         let g = fx.graph();
         let r = Subset(runner(fx.root.path()), &["slack/raw"]);
@@ -3401,7 +3322,7 @@ mod tests {
         assert!(
             st.steps
                 .get("email/raw")
-                .and_then(|s| s.last_run.as_ref())
+                .and_then(|s| s.last_invocation.as_ref())
                 .is_none(),
             "a step this run never selected has not run, and must not \
              claim to have: {:#?}",
@@ -3500,8 +3421,8 @@ mod tests {
         let rep1 = runner(fx.root.path()).run(&broken).await.unwrap();
         assert!(!rep1.all_ok());
         assert!(matches!(
-            rep1.step("email/rendered_md").status,
-            StepStatus::Failed { .. }
+            rep1.step("email/rendered_md").outcome,
+            RunState::Failed
         ));
 
         // Run 2: sync slack only. The email chain is untouched — no
@@ -3571,10 +3492,7 @@ mod tests {
 
         // Run 1 (full): email's download writes and then fails.
         let rep1 = runner(fx.root.path()).run(&broken).await.unwrap();
-        assert!(matches!(
-            rep1.step("email/raw").status,
-            StepStatus::Failed { .. }
-        ));
+        assert!(matches!(rep1.step("email/raw").outcome, RunState::Failed));
         let store = fx.root.path().join("email/raw/data.txt");
         assert!(
             store.exists(),
@@ -3663,8 +3581,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            rep2.step("slack/rendered_md").status,
-            StepStatus::SkippedUpToDate
+            rep2.step("slack/rendered_md").outcome,
+            RunState::SkippedUpToDate
         );
         assert_eq!(runs.load(Ordering::SeqCst), 1, "idempotent re-run");
 
@@ -3676,12 +3594,9 @@ mod tests {
             .unwrap();
         assert!(rep3.all_ok(), "{rep3:#?}");
         assert!(
-            matches!(
-                rep3.step("slack/rendered_md").status,
-                StepStatus::Succeeded { .. }
-            ),
+            matches!(rep3.step("slack/rendered_md").outcome, RunState::Succeeded),
             "a config change must re-run the step: {:?}",
-            rep3.step("slack/rendered_md").status
+            rep3.step("slack/rendered_md").outcome
         );
         assert_eq!(runs.load(Ordering::SeqCst), 2);
         assert_eq!(
@@ -3738,18 +3653,16 @@ mod tests {
         let rep = runner(fx.root.path()).run(&g2).await.unwrap();
         assert!(rep.all_ok(), "{rep:#?}");
         // The download re-polled and found nothing new...
-        assert!(
-            matches!(
-                rep.step("slack/raw").status,
-                StepStatus::Succeeded { changed: 0 }
-            ),
-            "{:?}",
-            rep.step("slack/raw").status
+        let raw = rep.step("slack/raw");
+        assert_eq!(
+            (raw.outcome, raw.changed),
+            (RunState::Succeeded, false),
+            "{raw:?}"
         );
         // ...the existing render is up to date...
         assert_eq!(
-            rep.step("slack/rendered_md").status,
-            StepStatus::SkippedUpToDate
+            rep.step("slack/rendered_md").outcome,
+            RunState::SkippedUpToDate
         );
         // ...and the new step still runs.
         assert_eq!(audit_runs.load(Ordering::SeqCst), 1);
@@ -3844,24 +3757,23 @@ mod tests {
 
         let rep = runner(fx.root.path()).run(&g).await.unwrap();
         assert!(!rep.all_ok());
+        let md = rep.step("slack/rendered_md");
         assert_eq!(
-            rep.step("slack/rendered_md").status,
-            StepStatus::Failed {
-                kind: FailureKind::Data
-            }
+            (md.outcome, md.failure),
+            (RunState::Failed, Some(FailureKind::Data))
         );
         // Data errors don't retry.
         assert_eq!(rep.step("slack/rendered_md").attempts, 1);
         // The sibling chain still ran to completion...
         assert!(matches!(
-            rep.step("email/rendered_md").status,
-            StepStatus::Succeeded { .. }
+            rep.step("email/rendered_md").outcome,
+            RunState::Succeeded
         ));
         // ...and so did the fan-in, over what email committed.
         assert!(
             matches!(
-                rep.step("unified_grid_and_search_index/grid").status,
-                StepStatus::Succeeded { .. }
+                rep.step("unified_grid_and_search_index/grid").outcome,
+                RunState::Succeeded
             ),
             "{rep:#?}"
         );
@@ -3904,14 +3816,14 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         stop.send(true).unwrap();
-        let rep = round.await.unwrap().unwrap();
+        round.await.unwrap().unwrap();
 
-        assert_eq!(runs.load(Ordering::SeqCst), 1, "{rep:#?}");
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
+        let last = record.steps["src/raw"].last_invocation.clone().unwrap();
         assert_eq!(
-            rep.step("src/raw").status,
-            StepStatus::Failed {
-                kind: FailureKind::Cancelled
-            }
+            (last.status.as_str(), last.failure),
+            ("stopped", Some(FailureKind::Cancelled))
         );
     }
 
@@ -3943,6 +3855,11 @@ mod tests {
         let rep = runner(root.path()).run(&g).await.unwrap();
         assert!(rep.all_ok(), "{rep:#?}");
         assert_eq!(rep.step("flaky/raw").attempts, 3);
+        assert_eq!(
+            rep.step("flaky/raw").failed_before,
+            0,
+            "a retried failure is an attempt of the same run, not one a later run hid"
+        );
     }
 
     #[tokio::test]
@@ -3982,21 +3899,17 @@ mod tests {
 
         let r = runner(root.path());
         let rep1 = r.run(&g).await.unwrap();
+        let raw = rep1.step("src/raw");
         assert_eq!(
-            rep1.step("src/raw").status,
-            StepStatus::Failed {
-                kind: FailureKind::Auth
-            }
+            (raw.outcome, raw.failure),
+            (RunState::Failed, Some(FailureKind::Auth))
         );
         // Auth doesn't retry.
         assert_eq!(rep1.step("src/raw").attempts, 1);
         // What the failed download committed, it reported, so the
         // render reads it (dag/README.md §"Versions: reported by the step").
         assert!(
-            matches!(
-                rep1.step("src/rendered_md").status,
-                StepStatus::Succeeded { .. }
-            ),
+            matches!(rep1.step("src/rendered_md").outcome, RunState::Succeeded),
             "{rep1:#?}"
         );
         assert_eq!(
@@ -4037,10 +3950,18 @@ mod tests {
             e,
             Event::ProgressInc { step, .. } if step == "slack/raw"
         )));
-        let finishes = events
+        let ends = events
             .iter()
-            .filter(|e| matches!(e, Event::StepFinish { .. }))
+            .filter(|e| matches!(e, Event::InvocationEnd { .. }))
             .count();
-        assert_eq!(finishes, 5);
+        assert_eq!(ends, 5);
+        let closed: Vec<usize> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::RequestEnd { steps, .. } => Some(steps.len()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, [5], "one request, with a row for every step");
     }
 }

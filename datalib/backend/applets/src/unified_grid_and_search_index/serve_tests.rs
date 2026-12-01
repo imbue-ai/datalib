@@ -242,14 +242,20 @@ fn people_by_handle_gives_each_sources_account() {
             "facebook",
             "google-drive",
             "google-takeout",
+            "granola",
             "slack",
             "tng_contacts",
             "tng_email"
         ],
         "{body}"
     );
+    // Granola names its account by address alone, so it calls him "Me".
     for c in people[picard].as_array().unwrap() {
-        assert_eq!(c["names"][0], "Jean-Luc Picard", "{body}");
+        let named = match c["source_id"].as_str() {
+            Some("granola") => "Me",
+            _ => "Jean-Luc Picard",
+        };
+        assert_eq!(c["names"][0], named, "{body}");
     }
     child.kill().ok();
 }
