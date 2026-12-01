@@ -171,6 +171,35 @@ turns it on. The image build sees none of it: `devcontainer.yml` never
 runs `prepare-bazel`, `.bazelrc.user` is in `.dockerignore`, and what
 the image bakes is public archives verified by sha256.
 
+## The test job's shards
+
+On one 4-vCPU runner, `bazel test //...` was bound by CPU: on a PR that
+touched a crate many others link, about half the job went to compiling
+our crates and linking each test binary again, and half to running the
+tests those rebuilt, so the job took 15 to 30 minutes. Five runners do
+that work side by side. `tools/ci_test_shard.sh` names each shard's
+target patterns:
+
+| shard | targets |
+|---|---|
+| `providers-a` | every other provider under `datalib/backend/etl/providers/` by name (the 1st, 3rd, …), each with its `_render` and `_config` crates |
+| `providers-b` | the rest of `datalib/backend/etl/providers/` |
+| `fixtures` | `//tests/...` and `//tools/...`: the tests that run the shipped binaries on the TNG fixture, and the release scripts' tests |
+| `etl` | the rest of `//datalib/backend/etl/...`, and `//datalib/backend/datalib_step/...` |
+| `rest` | `//...` less all of the above, less `//datalib/ui:e2e_test` |
+
+Each shard takes its patterns less every earlier shard's, so the
+shards never overlap and add up to the whole tree. A provider's crates
+stay in one shard because they compile together; the providers
+alternate between two shards because a split by halves put most of the
+costly ones in the first half (773 s against 421 s). A crate both a
+shard's tests link is compiled in each shard that misses it in the
+cache, so the shards cost more runner-minutes than one job, not less.
+
+To rebalance, read each shard's `bazel test` step time and its `N
+processes: … processwrapper-sandbox` line (§"Reading a run"), and move
+a package pattern from the slowest shard to the fastest.
+
 ## Two caches: contributor and release
 
 Bazel does not verify an action-cache hit, so whoever can write a
@@ -492,6 +521,7 @@ job, from that job's log. Each row's PR has the run ids.
 | 2026-09-22 | `datalib/backend/http`'s 14 integration-test targets become 2 (#664) | for those targets: 447 s of `Compiling Rust bin`, 254 s of `Clippy`, 290 s of `Testing` | 39 s, 5 s, 24 s. The before run's box was saturated (713 sandbox actions) and the after run's was idle, so read it as "~10x, direction certain, factor approximate". The merged 13-file binary compiles in 23 s where each 1-file binary took 20–50 s: the per-file content is nearly free, the per-binary link is the whole cost |
 
 | 2026-10-09 | the Playwright suite in a job of its own (#1139) | from dispatch to the last test job done, median: 1565 s after a one-line change to `datalib_etl` (n=3), 614 s after a change to one e2e spec (n=5), 163 s with nothing changed | 974 s (n=3), 488 s (n=5), 156 s |
+| 2026-12-01 | `bazel test //...` over five shards, and the slowest tests made cheaper | the `bazel test //...` job after a one-line change to `datalib_etl`: 1294, 1707, 1662 s; dispatch to the last job done: 1667 s (third run) | slowest shard: 949 s (four shards, before the test changes), 773 s, 616 s; dispatch to the last job done: 865 s, now bounded by `e2e sandboxes` and the musl build (both ~830 s) |
 
 The container pull (`Initialize containers`) is 55–75 s and is the
 largest fixed cost left. Dropping the archives from the image brought
@@ -522,14 +552,13 @@ test job's pull (64 s → 56–60 s, two runs) and cut the *push* in
 
 ## Next levers, in the order they are worth trying
 
-1. **More test jobs.** Measured on experiment branches beside #1139's
-   runs, same two changes, medians: the provider tests
-   (`//datalib/backend/etl/providers/...`) in a job apart from the
-   rest, 974 s → 701 s on the `datalib_etl` change (n=3). The e2e
-   suite in three Playwright shards (`--test_arg=--shard=i/3`) measured
-   488 s → 311 s on the e2e-spec change (n=4); the suite runs as
-   three jobs, one per part. Each job added is another runner per run
-   and another chance to lose DNS to BuildBuddy.
+1. **The jobs that now set the time.** With the test job in shards
+   (§"The test job's shards"), a run after a change to a shared crate
+   ends when `e2e sandboxes` and `bazel build :dist (musl static)` do,
+   each about 830 s. Both ran 130 to 190 s slower beside the shards
+   than beside the single test job, in each of the two runs measured;
+   why is not known. Each job added is another runner per run and
+   another chance to lose DNS to BuildBuddy.
 2. **BuildBuddy remote execution** (`--config=remote`): −34% on a cold
    run, measured in #324, left dispatch-only pending the free tier's
    cache-transfer quota — which #497 and #499 have since cut by most
