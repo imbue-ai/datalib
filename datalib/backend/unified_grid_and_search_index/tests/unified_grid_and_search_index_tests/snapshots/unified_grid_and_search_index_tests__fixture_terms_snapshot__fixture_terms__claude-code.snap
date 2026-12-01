@@ -34,10 +34,14 @@ expression: source.render()
   author: claude-opus-5
 0b50eb29-17a0-824d-ad1c-f67a2544df7e  Tool Result
   author: Claude Code
-0b50eb29-32f8-82ce-8fce-d10ba90226cf  LLM Response
+0b50eb29-32f8-8f4c-bea9-dc6410351ffa  Tool Call
+  author: claude-opus-5
+0b50eb29-4e50-85f9-b3b1-9cef2b7bccd9  Tool Result
+  author: Claude Code
+0b50eb29-69a8-8314-9297-d29e53d341c0  LLM Response
   from: ai_model:claude-sonnet-5
   author: claude-sonnet-5
-  upstream_id: 58d10040-b2df-5e0e-89b0-366b91100f4c
+  upstream_id: 412a83cc-8770-55e8-b04c-4506163aef59
 00000000-0000-8b27-94b8-759d35b8fe6b  Claude Code Session
   title: Deflector dish drift
   participant: ai_model:claude-opus-5

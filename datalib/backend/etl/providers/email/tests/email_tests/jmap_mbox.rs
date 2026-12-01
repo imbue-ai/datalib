@@ -98,7 +98,7 @@ fn enterprise() -> mbox::MboxAccountConfig {
     }
 }
 
-async fn fetch_into_tmp(mbox_path: PathBuf) -> (tempfile::TempDir, PathBuf) {
+pub(crate) async fn fetch_into_tmp(mbox_path: PathBuf) -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let db_path = tmp.path().join("e.doltlite_db");
     let db = RawDb::open(&db_path).await.unwrap();

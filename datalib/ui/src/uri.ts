@@ -1,7 +1,11 @@
-// datalib's names: a `datalib:<kind>/<id>` link saying what something is
-// (docs/dev/plans/datalib_uris.md). The Rust crate `datalib_uri` is the
-// same; both read and write `tests/uri-fixtures.json` alike. The `doc`,
-// `photo` and `node` kinds live here so far.
+// Datalib's names: a `datalib:<kind>/<id>` link saying what something is,
+// and the library it is in when it leaves the app
+// (datalib/backend/uri/README.md). The Rust crate `datalib_uri` is the
+// same; both read and write `tests/uri-fixtures.json` alike. A handle is
+// named as its chip links to it, mostly in a scheme other apps follow
+// (`mailto:`), so not every name starts `datalib:`.
+
+import { handleFromUri, uriFromHandle } from "./cards/chipLinks";
 
 /** A rendered page, and a section of it: a message's uuid, its
  *  `data-section-uuid`. */
@@ -13,6 +17,11 @@ const DOC = "datalib:doc/";
 // (docs/dev/entity_ids.md). An id is put into a route, so one of any
 // other shape (`..`) could name another route.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A uuid as Datalib writes one, with dashes, in either case. */
+export function isUuid(id: unknown): id is string {
+  return typeof id === "string" && UUID.test(id);
+}
 
 /** With a `title`, the page's uuid is written after it, as words and
  *  dashes (`datalib:doc/Ten-Forward-<uuid>`), for a person to read. The
@@ -33,7 +42,7 @@ export function parseDoc(link: string): DocName | null {
   const page = titled.slice(-UUID_LEN);
   const words = titled.slice(0, -UUID_LEN);
   if (words !== "" && !SLUG.test(words)) return null;
-  if (!UUID.test(page) || (section !== "" && !UUID.test(section))) return null;
+  if (!isUuid(page) || (section !== "" && !isUuid(section))) return null;
   return { page, section: section === "" ? null : section };
 }
 
@@ -74,7 +83,7 @@ export function writePhoto(id: string): string {
 export function parsePhoto(link: string): string | null {
   if (!link.startsWith(PHOTO)) return null;
   const id = link.slice(PHOTO.length);
-  return UUID.test(id) ? id : null;
+  return isUuid(id) ? id : null;
 }
 
 const NODE = "datalib:node/";
@@ -88,5 +97,115 @@ export function writeNode(id: string): string {
 export function parseNode(link: string): string | null {
   if (!link.startsWith(NODE)) return null;
   const id = link.slice(NODE.length);
-  return UUID.test(id) ? id : null;
+  return isUuid(id) ? id : null;
+}
+
+// A config entry's id: path segments of the portable filename characters,
+// none of them `.` or `..`, as the config loader takes one.
+const CONFIG_ID =
+  /^(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*)*$/;
+
+/** Whether `id` is a config entry's id, as a group's, a step's or an
+ *  applet's name carries it. */
+export function isConfigId(id: unknown): id is string {
+  return typeof id === "string" && CONFIG_ID.test(id);
+}
+
+const GROUP = "datalib:group/";
+const STEP = "datalib:step/";
+const APPLET = "datalib:applet/";
+
+/** A `[[groups]]` entry: a source, a comparison, an index. */
+export function writeGroup(id: string): string {
+  return GROUP + id;
+}
+
+/** The group's id, or `null` for anything that is not a `group` name. */
+export function parseGroup(link: string): string | null {
+  if (!link.startsWith(GROUP)) return null;
+  const id = link.slice(GROUP.length);
+  return isConfigId(id) ? id : null;
+}
+
+/** A `[[steps]]` entry, `<group>/<function>`. */
+export function writeStep(id: string): string {
+  return STEP + id;
+}
+
+/** The step's id, or `null` for anything that is not a `step` name. */
+export function parseStep(link: string): string | null {
+  if (!link.startsWith(STEP)) return null;
+  const id = link.slice(STEP.length);
+  return isConfigId(id) && id.includes("/") ? id : null;
+}
+
+/** An `[[applets]]` entry. */
+export function writeApplet(id: string): string {
+  return APPLET + id;
+}
+
+/** The applet's id, or `null` for anything that is not an `applet` name. */
+export function parseApplet(link: string): string | null {
+  if (!link.startsWith(APPLET)) return null;
+  const id = link.slice(APPLET.length);
+  return isConfigId(id) && !id.includes("/") ? id : null;
+}
+
+const CONTACT = "datalib:contact/";
+
+/** One of your contacts, by its id in the contacts store. */
+export function writeContact(id: string): string {
+  return CONTACT + id;
+}
+
+/** The contact's id, or `null` for anything that is not a `contact` name. */
+export function parseContact(link: string): string | null {
+  if (!link.startsWith(CONTACT)) return null;
+  const id = link.slice(CONTACT.length);
+  return isUuid(id) ? id : null;
+}
+
+/** A way to reach someone, as it is stored (`email:…`, `slack:T/U`),
+ *  written as its chip's link: `mailto:`, `tel:`, Slack's own link, a
+ *  LinkedIn profile, else `datalib:handle/<kind>/<value>`. */
+export function writeHandle(handle: string): string | null {
+  return uriFromHandle(handle);
+}
+
+/** The handle a name is, as it is stored, or `null` for anything that
+ *  names none this build knows. */
+export function parseHandle(link: string): string | null {
+  return handleFromUri(link);
+}
+
+const SCHEME = "datalib:";
+
+/** A name, and the library it is in when the link names one. */
+export type Link = { name: string; library: string | null };
+
+const LIBRARY = "library=";
+
+/** `name` as it leaves the app, carrying the library it is in, before a
+ *  page's section as a web address's query goes before its fragment:
+ *  `datalib:doc/<page>?library=<uuid>#<section>`. A name in another app's
+ *  scheme (a handle's `mailto:`) opens in that app and carries none. */
+export function withLibrary(name: string, library: string): string {
+  if (!name.startsWith(SCHEME)) return name;
+  const hash = name.indexOf("#");
+  if (hash === -1) return `${name}?${LIBRARY}${library}`;
+  return `${name.slice(0, hash)}?${LIBRARY}${library}${name.slice(hash)}`;
+}
+
+/** The name a link carries and its library; `null` for a query that is
+ *  anything but one library's uuid. The name is still to be read. */
+export function splitLibrary(link: string): Link | null {
+  if (!link.startsWith(SCHEME)) return { name: link, library: null };
+  const q = link.indexOf("?");
+  const hash = link.indexOf("#");
+  if (q === -1 || (hash !== -1 && hash < q)) return { name: link, library: null };
+  const end = hash === -1 ? link.length : hash;
+  const query = link.slice(q + 1, end);
+  const library = query.startsWith(LIBRARY) ? query.slice(LIBRARY.length) : "";
+  if (!isUuid(library)) return null;
+  return { name: link.slice(0, q) + link.slice(end), library };
 }

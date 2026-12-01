@@ -72,8 +72,8 @@ impl DataProcessor for FileInventoryIngest {
                 db,
                 source_id: self.source_id.clone(),
                 root: self.root.clone(),
-                // Branch selection is the standalone CLI's concern; the
-                // orchestrator scans the source's default branch.
+                // Only the `file_inventory` CLI picks a branch (`--branch`);
+                // the download step writes the branch the store opened on.
                 target_doltlite_branch: None,
                 cache,
                 no_stamp: !self.stamp,

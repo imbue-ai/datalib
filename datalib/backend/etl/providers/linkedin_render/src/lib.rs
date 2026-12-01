@@ -4,6 +4,7 @@
 pub mod account;
 pub mod connections;
 pub mod ids;
+pub mod kinds;
 pub mod posts;
 pub mod processor;
 pub mod render;

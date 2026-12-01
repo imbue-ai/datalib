@@ -874,7 +874,7 @@ async fn a_store_from_version_10_is_upgraded_in_place() {
     .unwrap();
     pool.close().await;
 
-    let server = ProcessLogWriter::start(td.path(), Process::Http, None, Retention::default())
+    let server = ProcessLogWriter::start(td.path(), Process::Http, None, KEEP)
         .expect("the upgraded store opens");
     server.process(ProcessRow {
         process_id: "applet-1".into(),

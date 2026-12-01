@@ -5,7 +5,10 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_claude_config::ClaudeRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+};
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
 /// The render step: always present (renders whatever is in the raw store).
@@ -63,10 +66,21 @@ impl SourceRender for ClaudeRender {
         use crate::render::{parse::parse, render::render_all};
         let parsed = parse(raw_path, ctx.name, ctx.raw_range())
             .with_context(|| format!("claude parse {}", raw_path.display()))?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: crate::render::render::CONTAINERS_RENDER_UNIT,
+                reads: crate::render::render::CONTAINERS_READ,
+                provider: Provider::Claude,
+                source_label: crate::render::render::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            || Ok(crate::render::render::containers(&parsed, ctx.name)),
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let render_units = render_all(
             &parsed,
             ctx.name,
+            &datalib_etl::blob_cas::step_of_tree(raw_path),
             crate::render::render::RenderOptions {
                 max_project_doc_bytes: self.max_project_doc_bytes,
             },

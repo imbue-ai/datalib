@@ -19,6 +19,7 @@ async fn server(root: &Path) -> AppState {
         None,
         ApiToken::from_value(TOKEN, root),
         Default::default(),
+        Default::default(),
     )
     .await
     .expect("the server boots")

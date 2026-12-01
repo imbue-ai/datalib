@@ -13,7 +13,7 @@ pub mod units;
 
 /// Bump when the rendered markdown layout or the grid
 /// row shape changes enough that an existing page must be
-/// re-rendered. Stamped onto the `markdowns` row AND into the render
+/// re-rendered. Stamped onto the `documents` row AND into the render
 /// cursor's `params` (see [`render::cursor_params`]), so a bump
 /// invalidates the "HEAD unchanged → skip" fast path too. v3: `account`
 /// stopped carrying the source name. v4: ids are minted through
@@ -22,4 +22,5 @@ pub mod units;
 /// its kind. Every uuid moved.
 /// v9: every stamp on a page is a `<time>`.
 /// v10: a device's box is a part of the page (`PAGE_PART`), drawn flat.
-pub const RENDER_VERSION: u32 = 10;
+/// v11: a reading's time, which names no clock, is written `Z`.
+pub const RENDER_VERSION: u32 = 11;

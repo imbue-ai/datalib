@@ -24,7 +24,7 @@ pub fn sample_profile() -> ContactRenderProfile {
     ContactRenderProfile {
         provider: Provider::Contacts,
         source_label: "Contacts".to_string(),
-        contact_kind: "Contact".to_string(),
+        contact_kind: crate::kinds::CONTACT,
         contact_entity_kind: "contact",
         account: None,
         render_version: 1,

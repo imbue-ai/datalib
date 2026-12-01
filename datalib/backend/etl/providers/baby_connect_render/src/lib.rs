@@ -4,6 +4,7 @@
 
 pub mod categories;
 pub mod ids;
+pub mod kinds;
 pub mod processor;
 pub mod render;
 pub mod store;

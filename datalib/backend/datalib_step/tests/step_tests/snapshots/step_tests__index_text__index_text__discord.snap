@@ -568,7 +568,7 @@ title: #main-engineering | text: Data — Wed 1 May 2024 11:10
 
 The whole holodeck recording, for comparison.
 
-🎞 *[holodeck_program_9.mov (not yet fetched)]*
+🎞 holodeck_program_9.mov — 45.8 MiB
 
 
 --- chunk 3
@@ -576,7 +576,7 @@ title: #main-engineering | text: Broccoli — Wed 1 May 2024 11:12
 
 I, uh, d-deleted the wrong file.
 
-🖼 *[diagnostic_scan.png (not yet fetched)]*
+diagnostic_scan.png
 
 
 --- chunk 4
@@ -742,29 +742,6 @@ title: Three Musketeers, with fewer Musketeers | text: Deanna Troi — Wed 1 May
 
 Reg, shall we discuss this on Thursday?
 
-
-=== discord 00000000-0000-8e45-b7d4-aad6c3661846 discord storage
---- chunk 0
-title: discord storage | text: Source: discord
-
-# discord — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `discord/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `discord/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `discord/ingest/blobs.sqlite#cas_objects` |  | 14 rows | `00000000` |
-| Store | ingest | `discord/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `discord/ingest/entities.doltlite_db#account` |  | 1 row | `00000000` |
-| Table | ingest | `discord/ingest/entities.doltlite_db#channels` |  | 32 rows | `00000000` |
-| Table | ingest | `discord/ingest/entities.doltlite_db#coverage` |  | 29 rows | `00000000` |
-| Table | ingest | `discord/ingest/entities.doltlite_db#discord_attachments` |  | 18 rows | `00000000` |
-| Table | ingest | `discord/ingest/entities.doltlite_db#guilds` |  | 2 rows | `00000000` |
-| Table | ingest | `discord/ingest/entities.doltlite_db#members` |  | 2 rows | `00000000` |
-| Table | ingest | `discord/ingest/entities.doltlite_db#messages` |  | 112 rows | `00000000` |
-| Table | ingest | `discord/ingest/entities.doltlite_db#roles` |  | 5 rows | `00000000` |
-| Table | ingest | `discord/ingest/entities.doltlite_db#users` |  | 17 rows | `00000000` |
 
 === discord 00000000-0000-8e94-9c06-b7dad21b31e7 The nebula, on approach
 --- chunk 0

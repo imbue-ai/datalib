@@ -356,7 +356,7 @@ async fn walk_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
             if walk.stopping() {
                 info!(event = "garmin_phase_skipped", phase = $name, "told to stop; leaving this phase for the next run");
             } else if let Err(e) = $fut.await {
-                if is_auth(&e) {
+                if ends_the_run(&e) {
                     return Err(e.context(concat!("garmin ", $name)));
                 }
                 let detail = format!("{e:#}");
@@ -481,7 +481,7 @@ async fn fetch_account(
             display_name: Some(display_name.clone()),
         }),
         Ok(Fetched::Nothing) => {}
-        Err(e) if is_auth(&e) => return Err(e.context("garmin user-settings")),
+        Err(e) if ends_the_run(&e) => return Err(e.context("garmin user-settings")),
         Err(e) if stop.requested() => {
             info!(event = "garmin_user_settings_stopped", error = %format!("{e:#}"), "user-settings ended on the stop");
         }
@@ -582,7 +582,7 @@ impl Walk<'_> {
         for listed in batch {
             let outcome = match request(listed.key.clone()).await {
                 Ok(outcome) => outcome,
-                Err(e) if is_auth(&e) => return Err(BatchError::Abort(e)),
+                Err(e) if ends_the_run(&e) => return Err(BatchError::Abort(e)),
                 Err(e) if self.stopping() => return Err(BatchError::Batch(e)),
                 Err(e) => Outcome::Failed(format!("{e:#}")),
             };
@@ -609,7 +609,7 @@ impl Walk<'_> {
     ) -> Result<std::result::Result<Vec<Value>, String>> {
         match self.client.get_json(path).await {
             Ok(fetched) => Ok(listing_array(fetched, wrapped)),
-            Err(e) if is_auth(&e) => Err(e),
+            Err(e) if ends_the_run(&e) => Err(e),
             Err(e) => Ok(Err(format!("{e:#}"))),
         }
     }
@@ -788,7 +788,7 @@ impl Walk<'_> {
                     }
                 },
                 Ok(Fetched::Nothing) => Err(NOTHING.to_string()),
-                Err(e) if is_auth(&e) => return Err(e),
+                Err(e) if ends_the_run(&e) => return Err(e),
                 Err(e) => Err(format!("{e:#}")),
             };
             match listed {
@@ -1287,9 +1287,9 @@ async fn store_edges<R: BulkUpsertable + Sync>(
     bulk_upsert_entity_in_tx(tx, &rows).await
 }
 
-fn is_auth(e: &anyhow::Error) -> bool {
+fn ends_the_run(e: &anyhow::Error) -> bool {
     e.downcast_ref::<GarminError>()
-        .is_some_and(|g| matches!(g, GarminError::Auth(..)))
+        .is_some_and(GarminError::ends_the_run)
 }
 
 /// Garmin's "no data for that day" comes in several spellings.

@@ -34,8 +34,9 @@ step said is in git.
 |---|---|
 | **block** | content: one thing a person or program wrote, with one author, one time and a body (a message, an email, a comment, an event, a tool call, a page's own text). What search ranks and a hit lands on. A `grid_rows` row; the text below and the search index's code call it an **item**. A page source's whole page (a Notion page, a calendar event, a contact) is one **big block** for now, which its renderer may later split into the blocks it is made of. |
 | **layout** | what is drawn around blocks and says nothing of its own: front matter, the title, a `<details>` opener. The code calls a block and a stretch of layout alike a section (`Section`, the render store's `sections`). |
-| **data node** | a node of the tree that holds blocks and other data nodes: a chat, a thread, a channel, a label, a page, a session. It often has a name and other metadata (its kind, its upstream id), and most of what it says is in the blocks it holds. A `nodes` row. Many data nodes are **places**: ones a person browses or filters by, such as a channel, a mailbox or a workspace. |
-| **document** | a group of blocks that are often read together: a thread, a chat, a page. Rows of its source's render store. |
+| **data node** | a node of the tree that holds blocks and other data nodes: a chat, a thread, a channel, a label, a folder, a page, a session. It often has a name and other metadata (its kind, its upstream id), and most of what it says is in the blocks it holds. A `nodes` row. Many data nodes are **places**: ones a person browses or filters by, such as a channel, a mailbox or a workspace. Everything is a data node, as everything is a file on Unix: a document is one, and a folder, a label or an account is one with no document. |
+| **document** | a data node that has markdown: a group of blocks that are often read together, a thread, a chat, a page. Rows of its source's render store. Not every data node is a document. |
+| **owner** | what a row of a render store is filed under, and goes with: a document, or a data node a render emits on its own (a folder, a label), which owns itself (`rendered_nodes`; [`grid_rows.md`](../grid_rows.md) §"`parent_uuid`, …"). A container is never kept alive by copies in the documents under it, for a source that emits its containers. |
 
 The text below also calls a container **read together**. When that holds
 is not settled; see §"Open questions".
@@ -457,6 +458,17 @@ against the eval before the next.
      real library 60,395 of 63,976 data nodes already were a document's
      row, and the 590 that were not were nearly all places (Slack
      channels, email labels and accounts, calendars, repositories).
+     **A container owns itself** (#2119): a render emits each
+     folder, label, account or database once (`RenderCtx::emit_containers`)
+     rather than every document under it carrying a copy, which on one
+     Lightroom library came to 1.31M `data_nodes` rows for 173k nodes.
+     Every source does (Notion's table of contents went with it: the
+     Library tree is that list). ChatGPT's projects and custom GPTs, and
+     a Claude project the store holds no row of, are known only from the
+     conversations' payloads, and are listed through an expression index
+     on the raw table, which an open adds with no rung. `nodes.rs` still
+     chooses among several accounts of one node, which no source now
+     gives it.
      Still to come in 4a:
      - **A path on each data node.** The ancestors' ids from the top of
        its source, so everything under a node is a prefix range, as

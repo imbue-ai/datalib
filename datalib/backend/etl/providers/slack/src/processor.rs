@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use datalib_etl::processor::{DataProcessor, PlanContext, RunCtx};
 use datalib_etl_slack_config::{Scope, SlackApiSync, SlackConfig};
 use datalib_etl_web::http::LatchkeySettings;
+use datalib_etl_web::owed_files::SizeLimit;
 
 use crate::ingest;
 
@@ -109,7 +110,10 @@ impl DataProcessor for SlackIngest {
                 media: self.sync.media,
                 dms: self.sync.dms,
                 dm_conversations: self.sync.dm_conversations.clone(),
-                blob_size_limit_bytes: self.blob_size_limit_bytes,
+                size_limit: SizeLimit {
+                    bytes: self.blob_size_limit_bytes,
+                    asked_for: ctx.files_asked_for(),
+                },
                 search_replies: true,
                 involves_me: match self.sync.scope {
                     Scope::EveryConversation => None,

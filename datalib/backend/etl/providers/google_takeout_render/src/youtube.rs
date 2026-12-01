@@ -25,7 +25,7 @@ pub fn build_history(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
             let mut item = feeds::own_item(
                 ids::feed_item(source_id, ids::KIND_YOUTUBE_WATCH, &row.id, date_ms),
                 date_ms,
-                "YouTube Watch",
+                crate::kinds::YOUTUBE_WATCH,
                 problems,
             );
             let video = link(&row.payload, "/videoTitle", "/videoUrl");
@@ -60,7 +60,7 @@ pub fn build_subscriptions(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat>
             let mut item = feeds::own_item(
                 ids::feed_item(source_id, ids::KIND_YOUTUBE_SUBSCRIPTION, &row.id, None),
                 None,
-                "YouTube Subscription",
+                crate::kinds::YOUTUBE_SUBSCRIPTION,
                 Vec::new(),
             );
             item.text = link(&row.payload, "/channelTitle", "/channelUrl");

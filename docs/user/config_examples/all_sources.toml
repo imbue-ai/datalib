@@ -235,8 +235,7 @@ gc = false           # collect unreachable chunks each run: a smaller store,
 path = "~/Pictures/Photos Library.photoslibrary"
 
 # Apple Photos renders no documents: query the raw store with
-# `datalib-doltlite`. This step writes the storage report every source
-# gets, which is what puts Apple Photos in the grid.
+# `datalib-doltlite`. This step counts its photos for the Manage screen.
 [[steps]]
 id = "apple_photos/render_markdown"
 command = "datalib-step run render_markdown apple_photos"
@@ -1516,8 +1515,7 @@ stamp = false  # true writes `.file_inventory.toml` UUID breadcrumbs into each d
 [steps.params.fswalk]
 path = "~/Documents/starfleet"  # the tree to scan; `~` is your home folder
 
-# Renders no documents, only the storage report every source gets, which
-# is what puts the source in the grid. No options.
+# Renders no documents; counts the files for the Manage screen. No options.
 [[steps]]
 id = "file_inventory/render_markdown"
 command = "datalib-step run render_markdown file_inventory"
@@ -1910,8 +1908,8 @@ account = "enterprise"
 teams = ["ENG"]                 # by key (any case) or by name
 projects = ["Warp core refit"]  # by name, as Linear shows it
 
-# Nothing renders as documents; this step writes the storage report that
-# puts the source in the grid and counts its issues.
+# Nothing renders as documents; this step counts its issues for the
+# Manage screen.
 [[steps]]
 id = "linear/render_markdown"
 command = "datalib-step run render_markdown linear"
@@ -2023,8 +2021,7 @@ skip_dataless = true           # skip cloud placeholders (Dropbox online-only, i
 path = "~/Music"  # the folder to scan
 
 # Media renders no documents: query the raw store with `datalib-doltlite`.
-# This step writes the storage report every source gets, which is what
-# puts Media in the grid.
+# This step counts its files for the Manage screen.
 [[steps]]
 id = "media/render_markdown"
 command = "datalib-step run render_markdown media"

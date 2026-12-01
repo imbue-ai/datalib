@@ -35,7 +35,9 @@ use datalib_sql::{sql_id, Sql};
 /// v15: a message someone else sent is to the account (`to:me`).
 /// v16: a chat is one document, keyed on the chat's own uuid, rather
 ///      than one per month.
-pub const RENDER_VERSION: u32 = 16;
+/// v17: WhatsApp's own account (`0@s.whatsapp.net`) is called "WhatsApp",
+///      not `+0`.
+pub const RENDER_VERSION: u32 = 17;
 
 const SOURCE_LABEL: &str = "WhatsApp";
 
@@ -44,9 +46,9 @@ fn profile() -> RenderProfile {
         stamp_precision: super::ids::STAMP_PRECISION,
         provider: Provider::Whatsapp,
         source_label: SOURCE_LABEL.to_string(),
-        chat_kind: "WhatsApp Chat".to_string(),
-        message_kind: "WhatsApp Message".to_string(),
-        reaction_kind: "WhatsApp Reaction".to_string(),
+        chat_kind: crate::kinds::WHATSAPP_CHAT,
+        message_kind: crate::kinds::WHATSAPP_MESSAGE,
+        reaction_kind: crate::kinds::WHATSAPP_REACTION,
         chat_entity_kind: super::ids::KIND_CHAT,
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
@@ -127,9 +129,11 @@ pub fn render_all(
     named.extend(narrowed.gone);
     let to_render: &[NormalizedChat] = filtered.as_deref().unwrap_or(chats);
     let profile = profile();
+    let blob_step = datalib_etl::blob_cas::step_of_tree(raw_dir);
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        &blob_step,
         to_render.iter().map(|c| c.render_units.len()).sum(),
         progress,
         on_doc_complete,
@@ -417,9 +421,10 @@ mod tests {
         let pool = open_doltlite(&db_path, datalib_etl_whatsapp::schema_raw::ALL_DDL)
             .await
             .expect("open doltlite");
-        if !has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         for q in [
             test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
             test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
@@ -456,20 +461,10 @@ mod tests {
         let pool = open_doltlite(&db_path, MSGSTORE_DDL)
             .await
             .expect("open doltlite");
-        if !has_dolt_extensions(&pool).await {
-            // Diagnostic — without it a stock-sqlite test run looks
-            // indistinguishable from a passing doltlite run. Same
-            // pattern as `commit_run_returns_hash_and_dolt_log_entry_or_skips`
-            // in etl/doltlite_raw.
-            #[allow(clippy::disallowed_macros)]
-            {
-                eprintln!(
-                    "[whatsapp incremental test] stock libsqlite3 — \
-                     dolt_diff_<table> unavailable, skipping"
-                );
-            }
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
 
         // dolt_commit wants a committer identity.
         for q in [
@@ -596,9 +591,10 @@ mod tests {
         // The first mirror that succeeds lands in that same store.
         let db_path = datalib_etl::doltlite_raw::db_path_for(&raw_dir);
         let pool = open_doltlite(&db_path, MSGSTORE_DDL).await.expect("open");
-        if !has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         for q in [
             test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
             test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
@@ -629,9 +625,10 @@ mod tests {
         let pool = open_doltlite(&db_path, MSGSTORE_DDL)
             .await
             .expect("open doltlite");
-        if !has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         for q in [
             test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
             test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
@@ -732,9 +729,10 @@ mod tests {
         let pool = open_doltlite(&db_path, MSGSTORE_DDL)
             .await
             .expect("open doltlite");
-        if !has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         for q in [
             test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
             test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),

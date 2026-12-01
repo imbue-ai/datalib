@@ -59,6 +59,10 @@ pub struct Listing {
     /// The files to render; `None` renders every Doc.
     pub render: Option<HashSet<String>>,
     pub places: Places,
+    /// Every Doc that renders, in scope or not, with the parents its
+    /// listing entry names: what the folders a Doc is in are worked out
+    /// from.
+    pub rendered_docs: BTreeMap<String, Vec<String>>,
 }
 
 impl Listing {
@@ -113,6 +117,7 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
         render: range.narrow(forward.as_ref()),
         ..Listing::default()
     };
+    let mut doc_parents: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for row in sql!(
         "google_drive_render.list_files",
         "SELECT id, json(payload) AS payload FROM files"
@@ -131,6 +136,10 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
             .as_ref()
             .and_then(|e| e.get("mimeType"))
             .and_then(Value::as_str);
+        if mime == Some(DOC_MIME) {
+            let parents = entry.as_ref().map(crate::tree::parents).unwrap_or_default();
+            doc_parents.insert(id.clone(), parents);
+        }
         if mime != Some(DOC_MIME) && mime != Some(FOLDER_MIME) {
             let kind = mime
                 .unwrap_or("unknown")
@@ -161,6 +170,9 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
     .context("read captures")?
     {
         let file: String = row.try_get("file_id")?;
+        if let Some(parents) = doc_parents.remove(&file) {
+            out.rendered_docs.insert(file.clone(), parents);
+        }
         if !out.docs.contains_key(&file) {
             continue;
         }

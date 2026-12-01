@@ -67,3 +67,11 @@ disallowed-macros = [
     { path = "std::eprintln", reason = "Bypasses bar suspension and corrupts the progress display. Use `datalib_obs::status_line!` for status banners or `tracing::{info,warn,error}!` for log events." },
     { path = "std::println", reason = "Same as eprintln above. Stdout sinks (CLI piped-output tools) that genuinely need stdout add `#[allow(clippy::disallowed_macros)]`." },
 ]
+
+# A hash Datalib picks for itself is BLAKE3 (AGENTS.md §"Hashes"). SHA-256
+# is refused everywhere but where a format or an upstream fixes it, and
+# each of those places carries an `#[allow(clippy::disallowed_types)]`
+# saying which.
+disallowed-types = [
+    { path = "sha2::Sha256", reason = "Hash with blake3 (AGENTS.md §\"Hashes\"). Where a format or an upstream fixes SHA-256, allow it at that site and say which." },
+]

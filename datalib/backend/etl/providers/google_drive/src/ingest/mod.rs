@@ -40,7 +40,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_google_drive_config::{ExportFormat, FileKind, GoogleDriveApi};
-use datalib_etl_web::http::LatchkeySettings;
+use datalib_etl_web::http::{LatchkeySettings, ShownUrl};
 use datalib_etl_web::owed::{self, BatchError, Fetcher, Listed, Loop, Outcome};
 
 pub use db::{db_path_for, RawDb};
@@ -662,30 +662,40 @@ impl Captures<'_> {
             }
             held_at.push((name, held));
         }
-        // An image past the size cap is left out, and the rest kept.
-        let fetched: HashMap<String, Option<String>> = futures::stream::iter(wanted)
+        // An image past the size cap, or on a host that is not Google's,
+        // is left out, and the rest kept.
+        let fetched: HashMap<String, Image> = futures::stream::iter(wanted)
             .map(|(pointer, url)| async move {
-                let (bytes, content_type) = match api::get_image(&url).await {
+                let Some(req) = api::image_request(&url) else {
+                    return anyhow::Ok((url, Image::NotGoogles));
+                };
+                let (bytes, content_type) = match api::get_image(req).await {
                     Ok(got) => got,
-                    Err(e) if api::is_too_large(&e) => return anyhow::Ok((url, None)),
+                    Err(e) if api::is_too_large(&e) => return anyhow::Ok((url, Image::TooLarge)),
                     Err(e) => return Err(e.context(format!("image at {pointer}"))),
                 };
                 self.images.fetch_add(1, Ordering::Relaxed);
-                anyhow::Ok((url, Some(self.stash(bytes, content_type).await?)))
+                anyhow::Ok((url, Image::Stashed(self.stash(bytes, content_type).await?)))
             })
             .buffer_unordered(IMAGES_AT_ONCE)
             .try_collect()
             .await?;
         let mut images_too_large = 0;
+        let mut not_googles = Vec::new();
         for ((name, held), (_, url)) in held_at.into_iter().zip(&links) {
-            let blake3 =
-                held.map_or_else(|| fetched[url.as_str()].clone(), |h| Some(h.to_string()));
-            let body = match blake3 {
-                Some(blake3) => Body::Held(blake3),
-                None => {
-                    images_too_large += 1;
-                    Body::Declined
-                }
+            let body = match held {
+                Some(blake3) => Body::Held(blake3.to_string()),
+                None => match &fetched[url.as_str()] {
+                    Image::Stashed(blake3) => Body::Held(blake3.clone()),
+                    Image::TooLarge => {
+                        images_too_large += 1;
+                        Body::Declined
+                    }
+                    Image::NotGoogles => {
+                        not_googles.push(ShownUrl::new(api::HTTP_SERVICE, url).to_string());
+                        Body::Declined
+                    }
+                },
             };
             parts.push(Part { name, body });
         }
@@ -752,23 +762,14 @@ impl Captures<'_> {
             })?,
             parts,
         };
-        let images_left_out = (images_too_large > 0).then(|| {
-            format!("{images_too_large} image(s) larger than one download takes were left out")
-        });
         Ok(
-            match (declined_exports(&too_large, &not_allowed), images_left_out) {
-                (None, None) => Outcome::Got(capture),
-                (None, Some(why)) => {
-                    Outcome::Unusable(capture, datalib_problems::Reason::OverSizeLimit, why)
-                }
-                (Some(why), None) => {
-                    Outcome::Unusable(capture, datalib_problems::Reason::FetchFailed, why)
-                }
-                (Some(exports), Some(images)) => Outcome::Unusable(
-                    capture,
-                    datalib_problems::Reason::FetchFailed,
-                    format!("{exports}; {images}"),
-                ),
+            match left_out(
+                declined_exports(&too_large, &not_allowed),
+                images_too_large,
+                &not_googles,
+            ) {
+                None => Outcome::Got(capture),
+                Some((reason, why)) => Outcome::Unusable(capture, reason, why),
             },
         )
     }
@@ -808,6 +809,44 @@ impl Captures<'_> {
             .await
             .context("write a fetched part to the CAS")?
     }
+}
+
+/// What became of one image link a capture wanted.
+enum Image {
+    /// In the CAS, under this hash.
+    Stashed(String),
+    TooLarge,
+    /// On a host that is not one of Google's content hosts: never asked.
+    NotGoogles,
+}
+
+/// What a capture left out, and the reason it is reported under: over
+/// the size limit when that is all it left out.
+fn left_out(
+    exports: Option<String>,
+    images_too_large: usize,
+    not_googles: &[String],
+) -> Option<(datalib_problems::Reason, String)> {
+    let reason = if exports.is_none() && not_googles.is_empty() {
+        datalib_problems::Reason::OverSizeLimit
+    } else {
+        datalib_problems::Reason::FetchFailed
+    };
+    let mut why: Vec<String> = exports.into_iter().collect();
+    if images_too_large > 0 {
+        why.push(format!(
+            "{images_too_large} image(s) larger than one download takes were left out"
+        ));
+    }
+    if !not_googles.is_empty() {
+        why.push(format!(
+            "{} image(s) were left out, their links not on docs.google.com or \
+             googleusercontent.com: {}",
+            not_googles.len(),
+            not_googles.join(", ")
+        ));
+    }
+    (!why.is_empty()).then(|| (reason, why.join("; ")))
 }
 
 /// What a capture whose exports Google declined says about them.

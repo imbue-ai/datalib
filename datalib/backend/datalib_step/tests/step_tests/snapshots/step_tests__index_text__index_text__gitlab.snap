@@ -2,23 +2,6 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
-=== gitlab 00000000-0000-8b91-8399-3668763e7fba gitlab storage
---- chunk 0
-title: gitlab storage | text: Source: gitlab
-
-# gitlab — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `gitlab/ingest` | <size> | 2 files | `00000000` |
-| Store | ingest | `gitlab/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `gitlab/ingest/entities.doltlite_db#coverage` |  | 3 rows | `00000000` |
-| Table | ingest | `gitlab/ingest/entities.doltlite_db#discussions` |  | 4 rows | `00000000` |
-| Table | ingest | `gitlab/ingest/entities.doltlite_db#listed_change_requests` |  | 2 rows | `00000000` |
-| Table | ingest | `gitlab/ingest/entities.doltlite_db#merge_requests` |  | 2 rows | `00000000` |
-| Table | ingest | `gitlab/ingest/entities.doltlite_db#self_identity` |  | 1 row | `00000000` |
-
 === gitlab 0b75b9f9-4400-887d-bae6-937c2e6ee3a6 Add Earl Grey, hot to replicator menu
 --- chunk 0
 title: Add Earl Grey, hot to replicator menu | text: Source: GitLab

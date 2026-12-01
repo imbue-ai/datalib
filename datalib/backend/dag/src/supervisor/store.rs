@@ -102,12 +102,40 @@ const LADDER: &[datalib_store_meta::Migration] = &[
     },
     datalib_store_meta::Migration {
         version: 8,
+        name: "a prepare job names the request that re-runs what it marked",
+        apply: |conn| {
+            Box::pin(async move {
+                // A store being made by another process at once can be
+                // read as version 0 while its `jobs` already has the column.
+                let lacking: i64 = sql!(
+                    "dag.supervisor.migrate_v8_jobs_lacks_request",
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'jobs' \
+                     AND NOT EXISTS (SELECT 1 FROM pragma_table_info('jobs') WHERE name = 'request')"
+                )
+                .query_scalar()
+                .fetch_one(&mut *conn)
+                .await?;
+                if lacking > 0 {
+                    sql!(
+                        "dag.supervisor.migrate_v8_add_job_request",
+                        "ALTER TABLE jobs ADD COLUMN request TEXT"
+                    )
+                    .query()
+                    .execute(&mut *conn)
+                    .await?;
+                }
+                Ok(())
+            })
+        },
+    },
+    datalib_store_meta::Migration {
+        version: 9,
         name: "invocations replace runs: a step's last outcome names its invocation",
         apply: |conn| {
             Box::pin(async move {
                 let has_column = |table: &'static str, column: &'static str| {
                     sql!(
-                        "dag.supervisor.migrate_v8_has_column",
+                        "dag.supervisor.migrate_v9_has_column",
                         "SELECT count(*) FROM pragma_table_info(?) WHERE name = ?"
                     )
                     .query_scalar::<i64>()
@@ -123,7 +151,7 @@ const LADDER: &[datalib_store_meta::Migration] = &[
                     > 0
                 {
                     sql!(
-                        "dag.supervisor.migrate_v8_steps_name_invocations",
+                        "dag.supervisor.migrate_v9_steps_name_invocations",
                         "ALTER TABLE steps RENAME COLUMN last_run_id TO last_invocation_id; \
                          UPDATE steps SET last_invocation_id = '' \
                            WHERE last_invocation_id IS NOT NULL; \
@@ -134,7 +162,7 @@ const LADDER: &[datalib_store_meta::Migration] = &[
                     .await?;
                 }
                 sql!(
-                    "dag.supervisor.migrate_v8_drop_runs",
+                    "dag.supervisor.migrate_v9_drop_runs",
                     "DROP TABLE IF EXISTS runs; DROP TABLE IF EXISTS run_steps"
                 )
                 .raw()
@@ -146,7 +174,7 @@ const LADDER: &[datalib_store_meta::Migration] = &[
                     > 0
                 {
                     sql!(
-                        "dag.supervisor.migrate_v8_invocations_drop_run",
+                        "dag.supervisor.migrate_v9_invocations_drop_run",
                         "ALTER TABLE invocations DROP COLUMN run_id"
                     )
                     .query()
@@ -166,7 +194,7 @@ const LADDER: &[datalib_store_meta::Migration] = &[
     },
 ];
 
-/// `steps` as rung 6 makes it, the shape rung 8 starts from.
+/// `steps` as rung 6 makes it, the shape rung 9 starts from.
 const STEPS_AT_V6: &str = "CREATE TABLE IF NOT EXISTS steps (
         step TEXT PRIMARY KEY,
         succeeded INTEGER NOT NULL,
@@ -241,7 +269,8 @@ const DDL: [&str; 4] = [
         opened_at_utc TEXT NOT NULL,
         tz_offset TEXT NOT NULL,
         closed_at_utc TEXT,
-        error TEXT
+        error TEXT,
+        request TEXT
     )",
     // How a compaction, a collection or the prepare pass stands with each
     // step it runs its verb for, in the order it runs them: what the app's
@@ -273,9 +302,15 @@ const OPEN_REQUESTS: Sql = sql!(
      WHERE closed_at_utc IS NULL ORDER BY opened_at_utc, id"
 );
 
+const CLOSE_JOB: Sql = sql!(
+    "dag.supervisor.close_job",
+    "UPDATE jobs SET closed_at_utc = ?, error = ? WHERE id = ? AND closed_at_utc IS NULL"
+);
+
 const OPEN_JOBS: Sql = sql!(
     "dag.supervisor.find_open_jobs",
-    "SELECT id, kind, targets, opened_by, opened_at_utc, tz_offset, closed_at_utc, error \
+    "SELECT id, kind, targets, opened_by, opened_at_utc, tz_offset, closed_at_utc, error, \
+     request \
      FROM jobs INDEXED BY jobs_open \
      WHERE closed_at_utc IS NULL ORDER BY opened_at_utc, id"
 );
@@ -382,6 +417,9 @@ pub struct JobRow {
     /// `None` while it is open; then `Some(None)` if it was done, or the
     /// reason it was not.
     pub closed: Option<Option<String>>,
+    /// The request the job opened to finish its work: for the prepare
+    /// pass, the one that re-runs what it marked `needs_rerun`.
+    pub request: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -511,7 +549,7 @@ impl Store {
         Ok(())
     }
 
-    pub(super) fn pool(&self) -> &SqlitePool {
+    pub(crate) fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 
@@ -559,23 +597,9 @@ impl Store {
         roots: &[String],
         by: &str,
     ) -> Result<String> {
-        let id = id
-            .map(str::to_string)
-            .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
-        let (now, tz_offset) = now_split();
-        sql!(
-            "dag.supervisor.insert_request",
-            "INSERT INTO requests (id, roots, opened_by, opened_at_utc, tz_offset) \
-             VALUES (?, ?, ?, ?, ?)"
-        )
-        .query()
-        .bind(&id)
-        .bind(serde_json::to_string(roots)?)
-        .bind(by)
-        .bind(now)
-        .bind(tz_offset)
-        .execute(&self.pool)
-        .await?;
+        let mut conn = self.pool.acquire().await?;
+        let id = insert_request(&mut conn, id, roots, by).await?;
+        drop(conn);
         self.announce(&format!("request opened {id}"));
         Ok(id)
     }
@@ -876,18 +900,51 @@ impl Store {
     /// done; `None` when it was.
     pub async fn close_job(&self, id: &str, error: Option<&str>) -> Result<()> {
         let (now, _) = now_split();
-        sql!(
-            "dag.supervisor.close_job",
-            "UPDATE jobs SET closed_at_utc = ?, error = ? WHERE id = ? AND closed_at_utc IS NULL"
-        )
-        .query()
-        .bind(now)
-        .bind(error)
-        .bind(id)
-        .execute(&self.pool)
-        .await?;
+        CLOSE_JOB
+            .query()
+            .bind(now)
+            .bind(error)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         self.announce(&format!("job closed {id}"));
         Ok(())
+    }
+
+    /// The loop's to call, and only the loop's, as the prepare pass `job`
+    /// ends with steps to re-run: in one commit, a request rooted at
+    /// `reruns` by `by`, unless one `by` opened is still open, and that
+    /// request named as the job's. Written apart, a reader between the two
+    /// saw the pass over and nothing re-running what it marked. The
+    /// request's id, if it opened one.
+    pub async fn open_reruns(
+        &self,
+        job: &str,
+        reruns: &[String],
+        by: &str,
+    ) -> Result<Option<String>> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let open = OPEN_REQUESTS.query().fetch_all(&mut *tx).await?;
+        let open: Vec<RequestRow> = open.iter().map(request_of).collect::<Result<_>>()?;
+        let (request, opened) = match open.into_iter().find(|r| r.opened_by == by) {
+            Some(r) => (r.id, false),
+            None => (insert_request(&mut tx, None, reruns, by).await?, true),
+        };
+        sql!(
+            "dag.supervisor.name_job_request",
+            "UPDATE jobs SET request = ? WHERE id = ?"
+        )
+        .query()
+        .bind(&request)
+        .bind(job)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if opened {
+            self.announce(&format!("request opened {request}"));
+        }
+        self.announce(&format!("{JOB_MOVED} {job}"));
+        Ok(opened.then_some(request))
     }
 
     pub async fn open_jobs(&self) -> Result<Vec<JobRow>> {
@@ -899,7 +956,8 @@ impl Store {
     pub async fn jobs(&self) -> Result<Vec<JobRow>> {
         let rows = sql!(
             "dag.supervisor.list_jobs",
-            "SELECT id, kind, targets, opened_by, opened_at_utc, tz_offset, closed_at_utc, error \
+            "SELECT id, kind, targets, opened_by, opened_at_utc, tz_offset, closed_at_utc, error, \
+             request \
              FROM jobs ORDER BY opened_at_utc, id"
         )
         .query()
@@ -925,8 +983,8 @@ impl Store {
     pub async fn job(&self, id: &str) -> Result<Option<JobRow>> {
         let row = sql!(
             "dag.supervisor.read_job",
-            "SELECT id, kind, targets, opened_by, opened_at_utc, tz_offset, closed_at_utc, error \
-             FROM jobs WHERE id = ?"
+            "SELECT id, kind, targets, opened_by, opened_at_utc, tz_offset, closed_at_utc, error, \
+             request FROM jobs WHERE id = ?"
         )
         .query()
         .bind(id)
@@ -1041,8 +1099,9 @@ impl Store {
         let kinds: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
         let row = sql!(
             "dag.supervisor.find_latest_job_since",
-            "SELECT id, kind, targets, opened_by, opened_at_utc, tz_offset, closed_at_utc, error \
-             FROM jobs WHERE kind IN (SELECT value FROM json_each(?)) AND opened_at_utc >= ? \
+            "SELECT id, kind, targets, opened_by, opened_at_utc, tz_offset, closed_at_utc, error, \
+             request FROM jobs WHERE kind IN (SELECT value FROM json_each(?)) \
+             AND opened_at_utc >= ? \
              ORDER BY opened_at_utc DESC, id DESC LIMIT 1"
         )
         .query()
@@ -1078,7 +1137,36 @@ fn wipe_of(r: &sqlx::sqlite::SqliteRow) -> Result<JobRow> {
         closed: closed_at.as_ref().map(|_| error),
         opened_at,
         closed_at,
+        request: r.try_get("request")?,
     })
+}
+
+/// A new request's id, its row written on `conn`, which the caller
+/// commits and announces.
+async fn insert_request(
+    conn: &mut sqlx::SqliteConnection,
+    id: Option<&str>,
+    roots: &[String],
+    by: &str,
+) -> Result<String> {
+    let id = id
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+    let (now, tz_offset) = now_split();
+    sql!(
+        "dag.supervisor.insert_request",
+        "INSERT INTO requests (id, roots, opened_by, opened_at_utc, tz_offset) \
+         VALUES (?, ?, ?, ?, ?)"
+    )
+    .query()
+    .bind(&id)
+    .bind(serde_json::to_string(roots)?)
+    .bind(by)
+    .bind(now)
+    .bind(tz_offset)
+    .execute(&mut *conn)
+    .await?;
+    Ok(id)
 }
 
 fn request_of(r: &sqlx::sqlite::SqliteRow) -> Result<RequestRow> {
@@ -1183,7 +1271,12 @@ mod tests {
                 .connect_with(options(&path))
                 .await
                 .unwrap();
-            for stmt in old.iter().chain(DDL.iter()) {
+            // `jobs` came with the ladder; `wipes`, which became it, is the
+            // next test's.
+            let others = DDL
+                .iter()
+                .filter(|s| !s.contains("TABLE IF NOT EXISTS jobs ("));
+            for stmt in old.iter().chain(others) {
                 // Safe: every statement is a constant of this file.
                 Sql::dynamic(test_sql_id!(), *stmt)
                     .query()
@@ -1302,7 +1395,13 @@ mod tests {
         .unwrap();
         pool.close().await;
 
+        let fresh = tempfile::tempdir().unwrap();
+        let new_store = Store::open(fresh.path()).await.unwrap();
+        let want = columns(&new_store, "jobs").await;
+        new_store.close().await;
+
         let store = Store::open(root.path()).await.unwrap();
+        assert_eq!(columns(&store, "jobs").await, want);
         let open = store.open_jobs().await.unwrap();
         assert_eq!(open.len(), 1, "{open:?}");
         assert_eq!(
@@ -1591,6 +1690,27 @@ mod tests {
             .await
             .unwrap();
         assert_ne!(loop_side.data_version().await.unwrap(), before);
+    }
+
+    /// A store records its version a row at a time, so a process opening
+    /// it while another makes it can read the version as missing, 0, and
+    /// run every rung over tables already in this build's shape: seven
+    /// processes making the store at once failed with "duplicate column
+    /// name: request". Every rung is a no-op on a store already there.
+    #[tokio::test]
+    async fn every_rung_leaves_a_store_in_this_builds_shape_as_it_is() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        let want = columns(&store, "jobs").await;
+        test_sql!("DELETE FROM _datalib_meta WHERE key = 'schema_version'")
+            .query()
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        store.close().await;
+        let store = Store::open(root.path()).await.unwrap();
+        assert_eq!(columns(&store, "jobs").await, want);
+        store.close().await;
     }
 
     #[tokio::test]

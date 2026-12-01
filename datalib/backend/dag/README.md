@@ -146,7 +146,9 @@ starts** in a tick, visited in topological order, iff:
 1. **it is not running**: one instance of a step at a time;
 2. **it is not turned off**;
 3. **an open request wants it**: some request's scope (its roots and
-   everything downstream) holds it;
+   everything downstream) holds it, and that request is not held for
+   an upgrade (§"Upgrading a root"). A step only held requests want
+   waits for the upgrade, and nothing below it waits on it;
 4. **it has not failed for every request that wants it**: its last run
    failed, after that request opened, on the inputs and definition it has
    now. A run the loop sent SIGINT to, and that stopped, is neither a
@@ -170,7 +172,9 @@ starts** in a tick, visited in topological order, iff:
    A step that says `start = "after_inputs_settle"` waits for more:
    while any step upstream of it is running or waiting, streaming or
    not, it waits, so it runs once on what they ended with rather than
-   once per seal;
+   once per seal. So does a step that, or a step upstream of which,
+   still has the `needs_rerun` an upgrade's pass gave it: what it reads
+   is being rewritten whole, and a pass over half of it is thrown away;
 7. **it has something to read**: a step with inputs none of whose
    producers ever published is `blocked`, or waits if one is about to run;
 8. **every lock it would take is free** (below, "What keeps steps apart");
@@ -179,8 +183,10 @@ starts** in a tick, visited in topological order, iff:
 
 A step that waits says why twice in its row. `waiting_for` is the
 kind, one word a program can test (`WaitKind` in `supervisor/tick.rs`):
-`upstream`, `reader`, `lock`, `disk_space`, or `config` for a step a
-request names that the config the loop runs does not have yet.
+`upstream`, `reader`, `lock`, `disk_space`, `config` for a step a
+request names that the config the loop runs does not have yet,
+`prepare` for a step the prepare pass has not yet reached, or
+`upgrade` for a step only requests held for an upgrade want.
 `state_detail` is the sentence a person reads: `waiting for a`,
 `waiting for c, which reads what this writes`, `waiting for lock gpu,
 held by trainer`, `waiting for disk space: 3.2 GB free on the data
@@ -326,11 +332,12 @@ entry lists the `prepare` verb once, with `--prepare` appended to its
 command (`docs/dev/step_protocol.md` § Prepare). Those runs, and the
 `jobs` row that says how far they have got, are the **prepare pass**. In a
 host's loop (`Runner::run_forever`: the http server's `datalib-pipeline
-serve`) the pass runs beside everything else. A step's `--prepare` starts once the
+serve`) the pass runs as the loop starts. A step's `--prepare` starts once the
 `--prepare` of every step upstream of it has exited, and up to four run
 at once (`round::PREPARES_AT_ONCE`). A step whose `--prepare` has not
 exited, and every step downstream of one, does not start a normal run
-(`waiting_for = "prepare"`); the rest run as requests want them. A
+(`waiting_for = "prepare"`), and any other request waits until the
+upgrade is over (below). A
 `datalib-pipeline sync` that finds no loop running runs the same loop
 until it is idle (`Runner::run_until_idle`), with the same pass. Since
 `--prepare` runs at every start, a step should exit quickly when there
@@ -344,17 +351,32 @@ is nothing to do. What the process reports is one of four things:
 3. **`needs_rerun`.** What the step wrote can only be rebuilt by running
    it. The loop sets `steps.needs_rerun`, the tick treats the step as
    due until it next succeeds (rule 5), and
-   `round::rerun_offer` lists it. Once the pass is over, a host's loop
-   (`Runner::run_forever`) opens one request rooted at that list, by
-   `upgrade` (`serve::UPGRADE_REQUESTER`), unless one it opened is still
-   open: nothing reads a store in another shape, and none of these steps
-   downloads, so it opens the request without asking a person. A
-   `datalib-pipeline` verb running the loop on its own does what it was
-   asked and names each such step on stderr instead. A `datalib-step`
+   `round::rerun_offer` lists it. The pass's job then stays open until
+   every step on that list has run again or been turned off (below).
+   A host's loop (`Runner::run_forever`) opens one request rooted at
+   that list, by `upgrade` (`serve::UPGRADE_REQUESTER`), unless one it
+   opened is still open, and names it on the job (`jobs.request`) in
+   the same commit (`Store::open_reruns`): nothing reads a store in
+   another shape, and none of these steps downloads, so it opens the
+   request without asking a person. A `datalib-pipeline` verb running
+   the loop on its own does what it was asked: if that did not run
+   every step on the list, it leaves the job open for the next loop and
+   prints the `datalib-pipeline sync` command that runs them
+   (`upgrade::unfinished`). A `datalib-step`
    render store or the grid index in another shape reports this, and so
    does `unified_grid_and_search_index` when a source it reads was drawn
    into the search index by another version of the index text or its
-   chunking (`INDEX_TEXT_VERSION`), which no render moved.
+   chunking (`INDEX_TEXT_VERSION`), which no render moved. The request
+   reaches everything below those steps, the index included, and a
+   step at or below one still marked `needs_rerun` waits for its inputs
+   to settle (rule 6), so the index runs once, over every finished
+   render, rather than over each render's first seals. Once that request is
+   done, the loop opens a compaction (§"Resets and purges") of the
+   steps it re-ran that take `--compact`, by `upgrade`: a full rewrite
+   leaves the store's old version beside the new, which slows every
+   later read until it goes. The compaction is a job of its own, not
+   part of the upgrade: the upgrade's job closes as it opens, and the
+   library reads as usual while it runs.
 4. **Refused** (`failure: incompatible`). What the step wrote is in a
    shape its program cannot use, such as a newer build's. The runner
    turns the step off, as turned off by `the runner, because the step
@@ -367,9 +389,11 @@ steps' `--prepare` still run. For `datalib-step`'s own steps, a store is read on
 build's shape (`datalib/backend/store_meta/README.md`). A store whose
 indexes alone moved is brought up to date in place: prepare opens it as
 its owner, which makes them. So is a grid index some of whose parts
-moved (`grid_index::Part`): prepare empties those parts' tables and
-reports `needs_rerun`, so the run that fills them follows, and the parts that did not move stay
-readable meanwhile. So is an inference cache in smaller pages
+moved (`grid_index::Part`): prepare empties those parts' tables, copies
+what is left to a compacted file that takes the old one's place, and
+reports `needs_rerun`, so the run that fills them follows, writing in
+order at the file's end, and the parts that did not move stay readable
+meanwhile. So is an inference cache in smaller pages
 than this build's, which `unified_grid_and_search_index`'s prepare
 rewrites, keeping every vector: minutes on a large library, once. Until
 a store in another shape is rebuilt, nothing reads it, and the refusal
@@ -379,27 +403,46 @@ shape, the grid and documents answer with that refusal. A rebuild of the
 index has nothing to keep, so a source whose render step stays turned
 off then has no rows until it re-renders. Its documents stay in the
 search index with their vectors, and a search reads only the sources the
-grid holds, so it leaves search too and costs a search nothing. In the
-app, an upgrade screen stands in front of the library while the pass
-runs and while any step it marked `needs_rerun` has not run since,
-saying how each source is going: the cards would only show refusals
-meanwhile. Its one button opens Sources, for a source whose re-run
-fails, and lifts the screen for that page. Every Sync on the Sources
-card stays offered while the pass runs; a step whose `--prepare` has
-not exited yet does not start, reads as waiting on the upgrade, and runs
-once its `--prepare` has. After it,
+grid holds, so it leaves search too and costs a search nothing.
+
+**The upgrade is one job.** The pass's `prepare` job is opened as the
+loop starts and closed when the upgrade is over: the pass is over, no
+request the loop opened by `upgrade` is open, and every step the pass
+marked `needs_rerun` has run again or been turned off. A re-run that
+fails or is stopped leaves the job open until a later sync runs the step
+or a person turns it off, and a loop that stops leaves it to the next
+loop, which closes it and runs a pass of its own. A reader asks whether
+the upgrade is over by whether the job is closed, and nothing else.
+
+**While the upgrade runs, nothing else does.** From the loop's start
+until the pass is over and the request it opened is closed, every
+other request, a person's Sync and a schedule's
+alike, is held (`Request::held`): it stays open, each step only held
+requests want reads `waiting_for = "upgrade"`, and none of them starts
+until the upgrade is over. Such a step is not counted as moving, so
+nothing the upgrade runs waits on it. In the app, an upgrade screen stands in
+front of the library for as long as the job is open: the cards would
+only show refusals, and the index would answer from part of the
+library. The screen says
+how each source is going, from the Sources card's rows once the pass
+is over: how much its running step has queued, and when the source is
+done at its recent pace. Once nothing is left running for the upgrade
+and a source still waits, a re-run that failed or a source turned off,
+it offers Sources, which lifts the screen for that page. After that,
 a pill where
 the sync indicator sits stays red for a step the pass could not prepare
-until it is dismissed, and, once the screen is lifted, amber, with a
+until it is dismissed, and amber, with a
 button that runs them, while any step the pass marked `needs_rerun` has
-not run since. The pass is a job in `system/supervisor.sqlite` of kind
-`prepare`, which the loop opens as it starts and closes when it is done,
-with a row per step it runs `--prepare` for (`job_steps`);
-`/api/config`'s `upgrade` reads it, and reads the steps it marked
-`needs_rerun` from the same store. Every commit to
+not run since. The job is in `system/supervisor.sqlite`, of kind `prepare`, with a row
+per step the pass runs `--prepare` for (`job_steps`) and the request it
+opened (`jobs.request`); `/api/config`'s `upgrade` says from it whether
+the upgrade is on (`upgrading`), whether the pass still runs
+(`migrating`) and the request while it is open (`request`), and reads
+the steps the pass marked `needs_rerun` from the same store
+(`rerender`). Every commit to
 `system/supervisor.sqlite` is announced as `pass_changed` on
-`/api/sync/stream`, so the screen and the pill go as soon as the last
-re-run succeeds. Freeing disk space is drawn by the same pill
+`/api/sync/stream`, so the screen and the pill go as soon as that
+request closes. Freeing disk space is drawn by the same pill
 (§"Resets and purges").
 
 Before any of that, the http server moves each tree a config rewrite
@@ -411,7 +454,10 @@ spelled with capitals.
 [`config_model.md`](../../../docs/dev/config_model.md#the-retired-shapes)
 has each rewrite and its move. In the repo,
 `datalib/backend/datalib_step/raw_shapes/` holds the raw shape every
-release left, and a test migrates each one to this build.
+release left, and a test migrates each one to this build. How long an
+upgrade takes on a real library, phase by phase, is measured on a clone
+of it by `scripts/upgrade_timing.py`
+([`upgrade_timing.md`](../../../docs/dev/upgrade_timing.md)).
 
 ## What keeps steps apart: locks
 
@@ -721,7 +767,25 @@ ETA reads. The scheduler keeps a pair of its own per producer for each
 consumer (`ConsumerQueues`): `queued{from=…}`, the rows sealed and not
 yet read, which rises seal by seal and falls to zero when the
 consumer's process ends, and `dequeued_total{from=…}`, the rows taken off so far, which only
-grows — the pace a sampled sawtooth can lose the bottoms of. When a
+grows — the pace a sampled sawtooth can lose the bottoms of.
+
+A consumer whose one process reads a large seal for a long time says
+how far it has got with a `read{from=<producer>}` metric
+(`datalib_metrics::READ`): the rows of that producer's seals this
+process has read, from zero each process. `subprocess.rs` hands it to
+the scheduler as a `StepSignal::Read` as well as to the event stream,
+and `ConsumerQueues` takes that many off `queued{from=…}` and adds them
+to `dequeued_total{from=…}` at once, never more than the queue holds
+and never taking any back when the figure is smaller than the last.
+When the process ends having read its inputs, it takes off only the
+rest of the seals it read; when it fails or is stopped, its seals go
+back on the queue for the next process, and what it read stays counted
+as come off. So the grid index, which reports each source's documents
+loaded page by page, shows its queue falling and an ETA during a pass
+over 86,418 Lightroom documents, rather than "measuring" until the
+pass ends.
+
+When a
 step ends, however it ended — succeeded, failed, stopped, turned off —
 the sink sets every `queued` series of that step to zero, its own and
 each `queued{from=…}`: an invocation that has ended has nothing ahead
@@ -919,7 +983,8 @@ sets of tables. Anyone may write the first set (`supervisor/store.rs`):
 `requests` (its `roots`, `opened_by`, a
 `stop_requested_by`, and once closed its `outcome` — `done`, `failed`
 or `stopped` — and `failed_step`), `turned_off` (`step`,
-`turned_off_by`), `jobs` (`kind`, `targets`, `opened_by`, and once
+`turned_off_by`), `jobs` (`kind`, `targets`, `opened_by`, the
+`request` a prepare pass opened to re-run what it marked, and once
 closed the `error` that stopped it, if any) and `job_steps` (a
 compaction's, collection's or prepare pass's steps in order, each
 `state`, `error` and `before_bytes`/`after_bytes`). Only the holder of

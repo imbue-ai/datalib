@@ -6,6 +6,7 @@ pub mod blobs;
 pub mod branches;
 pub mod changed;
 pub mod findings;
+pub mod kinds;
 pub mod normalize;
 pub mod paged;
 pub mod people;
@@ -23,6 +24,6 @@ pub use render::{render_all, Layout, RenderProfile, RenderSummary, TextFormat, L
 // taking a dependency on `datalib-time` just for the enum.
 pub use datalib_time::RecordStampPrecision;
 pub use types::{
-    own_stamp_ms, AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedDoc, NormalizedReaction, Replies,
+    own_stamp_ms, AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem, NormalizedDoc, NormalizedReaction, Replies,
 };

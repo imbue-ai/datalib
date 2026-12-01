@@ -37,7 +37,7 @@ use datalib_etl::upstream::Upstream;
 use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, BatchError, Fetched, Fetcher, Listed, Outcome};
-use datalib_etl_web::owed_files::File;
+use datalib_etl_web::owed_files::{File, SizeLimit};
 pub use db::{
     block_on_load_all, db_path_for, Enumerated, FetchTarget, LoadedMessage, LoadedRaw,
     MessageInput, OwedFile, RawDb, Thread, UserDirectoryEntry,
@@ -1093,7 +1093,7 @@ impl Totals {
 struct Mirror<'a> {
     db: &'a RawDb,
     team_id: &'a str,
-    blob_size_limit_bytes: Option<u64>,
+    size_limit: &'a SizeLimit,
     bar: &'a RunBar,
     latchkey: &'a LatchkeySettings,
     stop: &'a StopFlag,
@@ -1502,7 +1502,7 @@ impl Mirror<'_> {
         FileFetcher {
             db: self.db,
             latchkey: self.latchkey,
-            blob_size_limit_bytes: self.blob_size_limit_bytes,
+            size_limit: self.size_limit.clone(),
             blake3_by_file: self.blake3_by_file,
             bar: self.bar,
             downloaded: AtomicUsize::new(0),
@@ -1695,7 +1695,7 @@ pub struct FetchOptions {
     /// `SlackApiSync::validate` rejects the other combination before it
     /// gets here.
     pub dm_conversations: Option<Vec<String>>,
-    pub blob_size_limit_bytes: Option<u64>,
+    pub size_limit: SizeLimit,
     /// Search for new replies on threads history will not read again
     /// (`reply_search`). Off in [`FetchOptions::new`], whose playback
     /// tests run on the wall clock: the query names the run's days.
@@ -1728,7 +1728,7 @@ impl FetchOptions {
             media: true,
             dms: false,
             dm_conversations: None,
-            blob_size_limit_bytes: None,
+            size_limit: SizeLimit::default(),
             search_replies: false,
             involves_me: None,
             now: Utc::now(),
@@ -1772,7 +1772,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
-    let _ = datalib_etl_web::latchkey::ensure_curl_router();
     let db = opts.db.clone();
 
     let since_dt =
@@ -1797,7 +1796,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         "media": opts.media,
         "dms": opts.dms,
         "dm_conversations": opts.dm_conversations,
-        "blob_size_limit_bytes": opts.blob_size_limit_bytes,
+        "blob_size_limit_bytes": opts.size_limit.bytes,
         "search_replies": opts.search_replies,
         "involves_me": opts.involves_me.as_ref().map(|o| json!({
             "kinds": o.kinds.iter().map(|k| k.as_str()).collect::<Vec<_>>(),
@@ -2172,7 +2171,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         let mirror = Mirror {
             db: &db,
             team_id: &team_id,
-            blob_size_limit_bytes: opts.blob_size_limit_bytes,
+            size_limit: &opts.size_limit,
             bar: &bar,
             latchkey: &opts.latchkey,
             stop: &opts.control.stop,

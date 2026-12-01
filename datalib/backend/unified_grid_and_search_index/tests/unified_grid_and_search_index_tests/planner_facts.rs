@@ -176,7 +176,7 @@ async fn two_sets_one_index_covers_are_tried_in_pairs() {
     let db = unranked().await;
     let pairs = "SELECT markdown_uuid FROM grid_rows INDEXED BY grid_rows_by_markdown_source \
          WHERE source_id = 'x' AND rowid IN (SELECT row_id FROM terms WHERE val_id = 1) \
-         AND markdown_uuid IN (SELECT markdown_uuid FROM markdowns)";
+         AND markdown_uuid IN (SELECT markdown_uuid FROM documents)";
     let plan = explain(&db, pairs, &[]).await;
     assert!(
         plan[0].ends_with("(markdown_uuid=? AND source_id=? AND rowid=?)"),

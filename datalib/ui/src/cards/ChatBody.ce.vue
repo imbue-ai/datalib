@@ -105,6 +105,12 @@ const props = defineProps<{
   remoteAccept?: (url: string) => boolean;
   /** What this body is, for the server's answer (`remoteMedia.ts`). */
   remoteContext?: RemoteContext;
+  /**
+   * Which file keys the body names hold bytes: the server's answer. One
+   * that does not is drawn as not downloaded. A new function re-renders
+   * the body under the new answer.
+   */
+  keyHeld?: (address: string) => boolean;
   /** The source this document came from: a person card opened from one
    *  of its chips leads with that source's record. */
   sourceId?: string | null;
@@ -150,13 +156,18 @@ const body = frameBody;
 /// about remote media, and the remote references they carry.
 let drawnNodes: readonly BodyNode[] = [];
 let drawnAccept: RemoteAccept | undefined;
+let drawnHeld: ((address: string) => boolean) | undefined;
 let drawnRemote: RemoteRef[] = [];
 let frameStops: (() => void)[] = [];
 
 type RemoteAccept = ((url: string) => boolean) | undefined;
 
 function render(nodes: readonly BodyNode[]) {
-  return renderDocument(nodes, { accept: props.remoteAccept, context: props.remoteContext });
+  return renderDocument(nodes, {
+    accept: props.remoteAccept,
+    context: props.remoteContext,
+    held: props.keyHeld,
+  });
 }
 
 // A re-render that only let an image through must not scroll the
@@ -452,7 +463,7 @@ function topOnScreen(el: HTMLElement): { node: Element; top: number } | null {
 /// reader does not move; anew otherwise.
 function draw(el: HTMLElement): "new" | "grew" | "same" {
   const g =
-    drawnAccept === props.remoteAccept
+    drawnAccept === props.remoteAccept && drawnHeld === props.keyHeld
       ? growth(drawnNodes, props.pieces)
       : { kind: "new" as const };
   if (g.kind === "new") {
@@ -469,6 +480,7 @@ function draw(el: HTMLElement): "new" | "grew" | "same" {
   }
   drawnNodes = props.pieces;
   drawnAccept = props.remoteAccept;
+  drawnHeld = props.keyHeld;
   if (g.kind !== "same") emit("remote-media", drawnRemote);
   return g.kind;
 }
@@ -598,7 +610,7 @@ watch(
   },
 );
 
-watch([() => props.pieces, () => props.remoteAccept], async () => {
+watch([() => props.pieces, () => props.remoteAccept, () => props.keyHeld], async () => {
   await nextTick();
   paint();
 });

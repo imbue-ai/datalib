@@ -39,32 +39,6 @@ Ask Quark
 — Quark, proprietor
 
 
-=== tng_email 00000000-0000-8781-ba6c-a1937ea67209 tng_email storage
---- chunk 0
-title: tng_email storage | text: Source: tng_email
-
-# tng_email — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `tng_email/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `tng_email/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `tng_email/ingest/blobs.sqlite#cas_objects` |  | 8 rows | `00000000` |
-| Store | ingest | `tng_email/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#accounts` |  | 1 row | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#email_blobs` |  | 8 rows | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#email_keywords` |  | 3 rows | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#email_mailboxes` |  | 11 rows | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#emails` |  | 8 rows | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#ingested_files` |  | 2 rows | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#listed_messages` |  | 0 rows | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#listed_whole` |  | 0 rows | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#mailboxes` |  | 3 rows | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#read_marks` |  | 8 rows | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#thread_members` |  | 0 rows | `00000000` |
-| Table | ingest | `tng_email/ingest/entities.doltlite_db#threads` |  | 6 rows | `00000000` |
-
 === tng_email 00000000-0000-89ac-8ef1-ba5e79d09b76 Your bar tab
 --- chunk 0
 title: Your bar tab | text: Quark's Bar <prizes@quarks.example> to Jean-Luc Picard <picard@enterprise.starfleet> — Fri 9 Jan 2026 21:00
@@ -105,7 +79,7 @@ Risa Tourism Board Follow
 --- chunk 0
 title: Mission Briefing — Sector 001 | text: Starfleet Command <command@starfleet.gov> to Jean-Luc Picard <picard@enterprise.starfleet>; cc William Riker <riker@enterprise.starfleet> — Mon 5 Jan 2026 09:00
 
-Labels: Starred, Important, Inbox
+Labels: Starred, Important, Inbox, Missions/Sector 001
 
 Captain Picard,
 
@@ -155,7 +129,7 @@ recommend a brief stop at Starbase 173 if the mission allows.
 --- chunk 0
 title: Bridge status display | text: LCARS Status <lcars@enterprise.starfleet> to Jean-Luc Picard <picard@enterprise.starfleet> — Wed 7 Jan 2026 09:00
 
-Labels: Inbox
+Labels: Inbox, Missions/Sector 001/Bridge
 
 Bridge status display below:
 

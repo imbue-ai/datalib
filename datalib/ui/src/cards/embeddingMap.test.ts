@@ -131,6 +131,32 @@ describe("previewText", () => {
     expect(previewText(body)).toBe("When · Thu 3 Oct · Calendar · Team");
   });
 
+  /** `&amp;` was decoded first, so an escaped `&lt;` came out as `<`. */
+  it("decodes each entity once", () => {
+    expect(previewText("a &amp;lt; b &amp;amp; c")).toBe("a &lt; b &amp; c");
+  });
+
+  /** Each of these hung the hover card for seconds to minutes. */
+  it("stays fast on bodies that make a careless pattern backtrack", () => {
+    const n = 20_000;
+    const bodies = [
+      "| a |" + " ** |".repeat(n) + "\n\nnext",
+      "-".repeat(n) + "x",
+      "a<".repeat(n),
+      "![".repeat(n),
+      "[a](".repeat(n),
+    ];
+    for (const body of bodies) {
+      const started = performance.now();
+      previewText(body);
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
+  });
+
+  it("drops leading and trailing separators but keeps a dot inside", () => {
+    expect(previewText("| ** | a · b | ** |")).toBe("a · b");
+  });
+
   it("cuts a long body at a word", () => {
     const out = previewText("word ".repeat(200), 50);
     expect(out.endsWith("word…")).toBe(true);

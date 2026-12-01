@@ -49,6 +49,12 @@ authenticate as when more than one is stored for the service
 | `chatgpt_attachments` | (conversation, attachment) | `conversation_id`, `file_id`, `blake3`              |
 | `ingested_files`      | file of the export, as last read whole | `scope`, `rel_path`, `blake3` (`file_checkpoint`) |
 
+`conversations_by_gizmo` indexes each conversation's
+`json_extract(payload, '$.gizmo_id')`, the project or custom GPT it was
+held in, so the render lists them without reading a payload. It is an
+expression index, not a column: an open adds it over the rows a store
+already holds, with no rung and no refetch.
+
 `payload` is the endpoint's JSON response, stored as JSONB, with two
 changes, both because an unchanged conversation has to serialize
 identically to itself:
@@ -474,7 +480,7 @@ or a machine whose `chatgpt` service you would rather not deregister.
 `chatgpt.com` is fronted by Cloudflare's managed challenge, which
 fingerprints TLS handshakes, so every request goes out through the
 bundled Chrome-impersonating curl. Leave `LATCHKEY_CURL` unset and the
-downloader finds it (`ensure_curl_router`); setting it by hand is in
+downloader finds it (`curl_router`); setting it by hand is in
 [`docs/dev/curl_impersonate.md`](/docs/dev/curl_impersonate.md).
 
 Cloudflare issues a `cf_clearance` cookie only to a client whose

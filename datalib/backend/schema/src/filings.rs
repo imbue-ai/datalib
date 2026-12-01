@@ -10,13 +10,11 @@ use serde::{Deserialize, Serialize};
 /// an email thread under each of its labels, a photo under a keyword. The
 /// rows under it are those whose `conversation_uuid` it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(
-    table = "filings",
-    primary_key = "markdown_uuid, node_uuid, under_uuid"
-)]
+#[portable_table(table = "filings", primary_key = "owner_uuid, node_uuid, under_uuid")]
 pub struct FilingRow {
+    /// The data node that owns this row, as on `data_nodes`.
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub owner_uuid: String,
     #[col(sql = "VARCHAR(96)")]
     pub node_uuid: String,
     #[col(sql = "VARCHAR(96)")]
@@ -25,12 +23,12 @@ pub struct FilingRow {
 
 impl FilingRow {
     pub fn new(
-        markdown_uuid: impl Into<String>,
+        owner_uuid: impl Into<String>,
         node_uuid: impl Into<String>,
         under_uuid: impl Into<String>,
     ) -> Self {
         FilingRow {
-            markdown_uuid: markdown_uuid.into(),
+            owner_uuid: owner_uuid.into(),
             node_uuid: node_uuid.into(),
             under_uuid: under_uuid.into(),
         }

@@ -1,0 +1,8 @@
+//! The kinds of row and data node this crate writes
+//! (`datalib_schema::kinds`).
+
+use datalib_schema::kinds::Kind;
+pub const GITLAB_INLINE_NOTE: Kind = Kind::new("GitLab Inline Note");
+pub const GITLAB_MR: Kind = Kind::new("GitLab MR");
+pub const GITLAB_PROJECT: Kind = Kind::new("GitLab project");
+pub const GITLAB_DISCUSSION_NOTE: Kind = Kind::new("GitLab Discussion Note");

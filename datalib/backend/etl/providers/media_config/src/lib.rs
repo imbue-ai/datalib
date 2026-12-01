@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `media` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name [`MediaConfig`]
+//! (serde + anyhow), so `datalib-step` can name [`MediaConfig`]
 //! without linking the provider.
 
 use datalib_source_common::{byte_size, LocalPath, SourceCommon};

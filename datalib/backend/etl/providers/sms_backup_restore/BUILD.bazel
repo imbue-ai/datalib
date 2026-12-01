@@ -32,7 +32,7 @@ rust_library(
         "@datalib_crates//:quick-xml",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
-        "@datalib_crates//:sha2",
+        "@datalib_crates//:blake3",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:uuid",
     ],

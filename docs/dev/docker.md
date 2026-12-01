@@ -33,7 +33,13 @@ security model the walkthrough's bind-mount rules rest on.
   build time from its pinned HuggingFace revision and sha256-verified,
   so search by meaning works with nothing fetched. The query-expansion
   and reranker models are pinned too but nothing loads them, so nothing
-  fetches or ships them;
+  fetches or ships them. The model is Google's EmbeddingGemma, under
+  the [Gemma Terms of Use](https://gemma.ai/resources/terms/), not a
+  permissive license, and those terms require every copy passed on to
+  come with a `NOTICE` file: the image has one beside the model,
+  `/root/.cache/qmd/models/NOTICE`
+  ([`third-party/embedding_models/NOTICE`](../../third-party/embedding_models/NOTICE)),
+  and the same text in the tarball's `licenses/gemma/NOTICE`;
 - the demo data library at `/opt/datalib/demo`, the TNG library,
   synced at image build time (see below);
 - `tini` as PID 1 and [`entrypoint.sh`](../../datalib/docker/entrypoint.sh),
@@ -200,6 +206,20 @@ to land in your host shell. The container sees only what you
 bind-mount, so the blast radius is exactly the folders you map in.
 That only holds if you stick to the walkthrough's mount table:
 mounting `$HOME`, or running with `--privileged`, defeats the point.
+
+### Which address reaches the server
+
+The image sets `DATALIB_BIND=0.0.0.0:8731`, so `datalib-http` listens on
+the container's own interface, and `-p` decides what the host exposes.
+The walkthrough's `-p 127.0.0.1:<port>:8731` keeps it to the host's
+loopback, where the browser sends `Host: 127.0.0.1:<port>`, which the
+server answers. It answers no other name: a request sent to
+`http://192.168.1.5:8731/` or `http://datalib.lan:8731/` gets a `421`
+naming that host (`datalib_http::allowed_hosts`). To reach the image from
+another machine, or through a proxy that passes its own `Host` on,
+publish the port on that interface and name the host:
+`-e DATALIB_ALLOWED_HOSTS="datalib.lan 192.168.1.5"`. Every request
+still needs the token.
 
 ### Latchkey's encryption key is provisioned inside the bind mount
 

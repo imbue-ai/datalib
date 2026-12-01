@@ -89,6 +89,8 @@ pub struct RenderOutcome {
 /// Which source a pass renders and what it tells the step as it goes.
 pub struct RenderTarget<'a> {
     pub source_id: &'a str,
+    /// See [`crate::render::ChatRenderer::new`].
+    pub blob_step: &'a str,
     pub progress: &'a Progress,
     pub on_doc_complete: &'a mut dyn FnMut(RenderedMarkdown) -> Result<()>,
 }

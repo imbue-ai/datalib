@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `google_takeout` source.
-//! Schema-only (serde + anyhow), so the orchestrator can name
+//! Schema-only (serde + anyhow), so `datalib-step` can name
 //! `GoogleTakeoutConfig` without linking the provider.
 
 use std::path::PathBuf;

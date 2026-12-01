@@ -28,7 +28,10 @@ taken out of the JSON that is stored (`shape::take_image_links`). The
 image bytes, which do not change, are stored by where each link was.
 An image larger than one plain request takes (1 GiB) is left out: its
 part has no bytes, the rest of the capture is kept, and a warning on the
-file says how many were left out.
+file says how many were left out. So is an image whose link is not
+https on `docs.google.com` or `googleusercontent.com`, written exactly
+as it parses (`datalib_etl_web::google::is_google_image_link`): it is
+never asked for, and the warning names its scheme, host and path.
 
 A refusal from one service (latchkey has no sign-in for it, the token
 lacks a scope, or the API is off for the OAuth project) ends that kind
