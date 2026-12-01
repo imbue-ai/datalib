@@ -4427,12 +4427,14 @@ One row per version of a file a sync stored. Rows are only ever added: a file's 
 ### `capture_parts`
 
 One row per part of a capture, pointing at its bytes in `blobs.sqlite`.
+A page links an image by its key, `…/ref/capture_parts/<part>`, whether
+or not it is held.
 
 | column | what it holds |
 |---|---|
 | `id` | `<capture id>#<part>` |
 | `capture_id` | the `captures.id` it belongs to |
-| `part` | `native.json.gz` (Google's own JSON for the file, gzipped, its image links taken out), `export.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<JSON pointer>` (an image, by where its link was in the native JSON) |
+| `part` | `native.json.gz` (Google's own JSON for the file, gzipped, its image links taken out), `export.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<file id><JSON pointer>` (an image, by its file and where its link was in the native JSON) |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL for an export Google declined (over 10 MB, or download turned off) or an image over 1 GiB |
 
 ### `revisions`

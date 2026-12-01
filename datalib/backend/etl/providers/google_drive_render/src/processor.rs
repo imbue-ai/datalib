@@ -54,14 +54,15 @@ impl SourceRender for GoogleDriveRender {
             return Ok("no store yet".to_string());
         }
         // On this thread rather than as part of the `Send` future
-        // `async_trait` builds: the blob loader's future is not one rustc
-        // can prove `Send` for every lifetime.
+        // `async_trait` builds: the store's loader's future is not one
+        // rustc can prove `Send` for every lifetime.
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async {
                 let Some(db) = RawDb::open_reader(&db_path, ctx.raw_range().pin).await? else {
                     return Ok("nothing committed yet".to_string());
                 };
-                let result = render_all(&db, ctx).await;
+                let blob_step = datalib_etl::blob_cas::step_of_tree(raw_path);
+                let result = render_all(&db, ctx, &blob_step).await;
                 db.close().await;
                 result
             })
@@ -74,7 +75,7 @@ impl SourceRender for GoogleDriveRender {
 const FOLDERS_RENDER_UNIT: &str = "folders";
 const FOLDERS_READ: &[&str] = &["folders", "drives", "file_parents", "files", "captures"];
 
-async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
+async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<String> {
     let head = db.pin().map(|p| p.commit().to_string());
     let listing = store::load(db, ctx.raw_range()).await?;
     let mut work: Vec<(String, store::Capture)> = listing
@@ -99,7 +100,6 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
     for (file_id, capture) in work {
         ctx.progress.inc(1);
         let native = store::native(db, &capture).await?;
-        let images = store::images(db, &capture).await?;
         let inputs = Inputs::default();
         let comments: &[(String, serde_json::Value)] = match listing.comments.get(&file_id) {
             Some(c) => c,
@@ -112,7 +112,7 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
                 entry: &listing.docs[&file_id],
                 capture: &capture,
                 native: native.as_ref(),
-                images: &images,
+                blob_step,
                 comments,
                 places: &listing.places,
             },
