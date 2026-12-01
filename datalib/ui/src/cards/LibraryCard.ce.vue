@@ -787,7 +787,7 @@ const TREE_CHIP_CSS = `.label { display: flex; align-items: center; gap: 4px; mi
   --vs-tree-bg: var(--datalib-bg);
   --vs-tree-hover: var(--datalib-hover);
   --vs-tree-focus: var(--datalib-accent);
-  --vs-tree-focus-bg: color-mix(in srgb, var(--datalib-accent) 10%, var(--datalib-bg));
+  --vs-tree-drop-bg: color-mix(in srgb, var(--datalib-accent) 10%, var(--datalib-bg));
   --vs-tree-selected-bg: color-mix(in srgb, var(--datalib-accent) 22%, var(--datalib-bg));
   --vs-tree-selected-fg: var(--datalib-fg);
   --vs-tree-inactive-selected-bg: var(--datalib-selected);
