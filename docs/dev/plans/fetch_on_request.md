@@ -42,9 +42,10 @@ row per path under `Media/`, where it had been one row per hash.
 Phase C's rest is #2201: Notion, Claude, ChatGPT, Claude Code and
 Codex name a remote image by its key on `<source>_remote_media`, and
 one reader, one listing and one fetch serve them all and email
-(`datalib/backend/etl/README.md` §"A document's remote media"). GitHub,
-Slack and Google Drive still go through the proxy: their images are
-mostly on their own hosts, which need the source's sign-in.*
+(`datalib/backend/etl/README.md` §"A document's remote media"). GitHub's
+and GitLab's still go through the proxy: their images are mostly on
+their own hosts, which the download should fetch as its own files,
+signed in through latchkey, with no allow row (#2206).*
 
 ## The problem
 
