@@ -539,7 +539,8 @@ Pick the surface that fits the question:
   `json(payload)`), how to read one commit and follow changes, and
   each table and column, with the ids that trip people up. An
   attachment or a person's photo a page links as
-  `/data/<group>/<function>/blob/<hash>` is a row of that step's
+  `/data/<group>/<function>/blob/<hash>`, as a source not yet on keys
+  links one, is a row of that step's
   `blobs.sqlite`: fetch the path from `datalib-http` with the token, or
   read the row (`SELECT bytes FROM cas_objects WHERE blake3 = '<hash>'`).
   One linked by its key, `…/ref/<edge table>/<ref>`, is a row of that

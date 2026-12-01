@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use datalib_blob_store::ref_address;
 use datalib_contact_schema::NormalizedContact;
 use datalib_etl::blob_cas::{blake3_hex, BlobBundle, Described};
+use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::normalize::iso_to_ms;
 use datalib_etl_chat_common::people;
@@ -23,7 +24,7 @@ use datalib_etl_chat_common::TextFormat;
 use datalib_etl_email::ingest::db::{LoadedAttachment, LoadedEmail};
 use datalib_etl_email::ingest::labels;
 use datalib_etl_email::ingest::remote_refs;
-use datalib_etl_email::ingest::schema_raw::REMOTE_MEDIA;
+use datalib_etl_email::ingest::schema_raw::{EmlBlobRow, REMOTE_MEDIA};
 use datalib_etl_email::mailbox_labels::MailboxNode;
 use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::html::{
@@ -83,7 +84,8 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 /// v26: every account and mailbox is emitted once, an empty one too, and a
 ///     thread carries its own node alone.
 /// v27: a remote image names its key, held or not, not its copy or the
-///     sender's host.
+///     sender's host; a part is linked inside its `.eml` by the `.eml`'s
+///     key, not its hash.
 pub const RENDER_VERSION: u32 = 27;
 
 /// Which webmail to build each email's `↗` outlink for. Mirrors
@@ -494,6 +496,8 @@ fn build_chat(
 
     for em in &render_unit.emails {
         let eml = render_unit.blobs.get(&em.blob_id);
+        // A part is linked inside its `.eml`, by the `.eml`'s key.
+        let eml_key = (EmlBlobRow::TABLE, em.blob_id.as_str());
         let parsed_eml = eml
             .map(|b| ParsedEml::from_eml_bytes(b.bytes.as_deref().unwrap_or_default()))
             .unwrap_or_default();
@@ -526,7 +530,7 @@ fn build_chat(
                     content_type: a.content_type.clone(),
                 };
                 let name = a.name.as_deref().map(without_bidi_controls);
-                render_bundle.add_part(a.blob_id.clone(), eml, part, name);
+                render_bundle.add_part(a.blob_id.clone(), eml, eml_key, part, name);
             }
         }
 
@@ -542,7 +546,9 @@ fn build_chat(
                 byte_len: inline.bytes.len() as u64,
                 content_type: inline.content_type.clone(),
             };
-            if !eml.is_some_and(|eml| render_bundle.add_part(ref_id.clone(), eml, part, None)) {
+            if !eml
+                .is_some_and(|eml| render_bundle.add_part(ref_id.clone(), eml, eml_key, part, None))
+            {
                 continue;
             }
             match &inline.cid {

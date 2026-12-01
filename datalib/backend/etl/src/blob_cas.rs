@@ -574,9 +574,14 @@ fn name_rank(name: &str) -> (bool, std::cmp::Reverse<&str>) {
 pub enum Held {
     /// A row of the CAS of `step` (`<group>/<function>`).
     InStore { step: String },
-    /// A MIME part of the message the CAS of `step` holds under the hash
-    /// `message`; the blob's own hash is that of the part's decoded bytes.
-    InMessage { step: String, message: String },
+    /// A MIME part of the message the CAS of `step` holds under the key
+    /// `(edge, message)`; the blob's own hash is that of the part's decoded
+    /// bytes.
+    InMessage {
+        step: String,
+        edge: String,
+        message: String,
+    },
 }
 
 /// One attachment inside a [`BlobBundle`]: its hash, what is known about
@@ -694,12 +699,14 @@ impl BlobBundle {
 
     /// Record a MIME part of the message `message` holds, by the hash of
     /// the part's decoded bytes. A page links the part inside the stored
-    /// message, so nothing is written for it. `false`, and nothing
-    /// recorded, when `message` is not in a CAS.
+    /// message by the message's key, `message_ref` on `edge`, so nothing is
+    /// written for it. `false`, and nothing recorded, when `message` is not
+    /// in a CAS.
     pub fn add_part(
         &mut self,
         ref_id: impl Into<String>,
         message: &Blob,
+        (edge, message_ref): (&str, &str),
         part: Described,
         upstream_name: Option<String>,
     ) -> bool {
@@ -715,7 +722,8 @@ impl BlobBundle {
                 upstream_name,
                 held: Held::InMessage {
                     step: step.clone(),
-                    message: message.blake3.clone(),
+                    edge: edge.to_string(),
+                    message: message_ref.to_string(),
                 },
                 bytes: None,
             },
@@ -1003,8 +1011,13 @@ impl BlobBundle {
         let blob = self.by_ref.get(ref_id)?;
         match &blob.held {
             Held::InStore { step } => Some(datalib_blob_store::address(step, &blob.blake3)),
-            Held::InMessage { step, message } => Some(datalib_blob_store::part_address(
+            Held::InMessage {
                 step,
+                edge,
+                message,
+            } => Some(datalib_blob_store::ref_part_address(
+                step,
+                edge,
                 message,
                 &blob.blake3,
             )),
@@ -2012,7 +2025,8 @@ mod tests {
         assert_eq!(b.href_for("absent"), None);
     }
 
-    /// A part of a stored message is linked inside it; a part of a part
+    /// A part of a stored message is linked inside it, by the message's
+    /// key; a part of a part
     /// has no message to be linked in, so it is not recorded.
     #[test]
     fn a_part_is_linked_inside_its_stored_message() {
@@ -2034,12 +2048,13 @@ mod tests {
             None,
         );
         let mut b = BlobBundle::new();
-        assert!(b.add_part("p", emls.get("eml").unwrap(), part.clone(), None));
+        let key = ("email_blobs", "M1");
+        assert!(b.add_part("p", emls.get("eml").unwrap(), key, part.clone(), None));
         let inner = b.get("p").unwrap().clone();
-        assert!(!b.add_part("q", &inner, part.clone(), None));
+        assert!(!b.add_part("q", &inner, key, part.clone(), None));
         assert_eq!(
             b.href_for("p").as_deref(),
-            Some(format!("/data/gmail/ingest/blob/{message}/part/{}", part.blake3).as_str())
+            Some(format!("/data/gmail/ingest/ref/email_blobs/M1/part/{}", part.blake3).as_str())
         );
         assert_eq!(b.href_for("q"), None);
     }

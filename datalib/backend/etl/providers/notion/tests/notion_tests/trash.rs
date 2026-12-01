@@ -3,7 +3,7 @@
 //! document. The search by edit time shows none of this, so without the
 //! pass each of these reads as an ordinary page.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 use datalib_etl::progress::Progress;
@@ -64,10 +64,9 @@ fn document(store: &Path, id: &str) -> String {
     render_notion(
         &parsed,
         "notion",
+        "notion/ingest",
         &Progress::noop(),
         &mut on_doc,
-        &HashMap::new(),
-        1,
     )
     .unwrap();
     docs.into_iter()

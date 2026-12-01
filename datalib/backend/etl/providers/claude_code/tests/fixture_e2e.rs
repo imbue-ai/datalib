@@ -21,6 +21,21 @@ const SESSION_1: &str = "91ad7d3f-2915-5956-995d-cba3754abadc";
 const SESSION_2: &str = "16e654a6-fc21-5e23-a5a4-def9b696c409";
 const AGENT_1: &str = "ae0c430478585517d";
 
+/// The hashes of the files `md` links by their `record_blobs` key, each
+/// looked up in the edges the download wrote.
+fn linked_blobs(
+    md: &str,
+    blob_of: &std::collections::HashMap<String, String>,
+) -> std::collections::BTreeSet<String> {
+    md.split("](")
+        .skip(1)
+        .filter_map(|rest| rest.split(')').next())
+        .filter_map(datalib_blob_store::parse_ref_address)
+        .filter(|key| key.edge == "record_blobs")
+        .filter_map(|key| blob_of.get(&key.r).cloned())
+        .collect()
+}
+
 fn fixture_dir() -> PathBuf {
     if let Ok(d) = std::env::var("CLAUDE_CODE_FIXTURE_DIR") {
         return PathBuf::from(d);
@@ -65,6 +80,14 @@ async fn the_tng_fixture_ingests_and_renders() {
     let pool = db.pool();
     let png = datalib_etl::blob_cas::blake3_hex(b"\x89PNG\r\n\x1a\n");
     let gif = datalib_etl::blob_cas::blake3_hex(b"GIF89a");
+    let blob_of: std::collections::HashMap<String, String> =
+        test_sql!("SELECT ref_id, blake3 FROM record_blobs")
+            .query_as()
+            .fetch_all(pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
     let mut edges: Vec<(String, String)> = test_sql!(
         "SELECT substr(ref_id, instr(ref_id, '/') + 1), blake3 FROM record_blobs ORDER BY ref_id"
     )
@@ -256,12 +279,12 @@ async fn the_tng_fixture_ingests_and_renders() {
     let s2 = by_title("cold Earl Grey");
     let md = join(&s2.sections);
     assert!(md.contains("Tool result: Bash (error)"));
-    for hash in [&png, &gif] {
-        assert!(
-            md.contains(&format!("/blob/{hash})")),
-            "the pasted screenshot and the one Read returned are drawn from the blob store: {md}"
-        );
-    }
+    assert_eq!(
+        linked_blobs(&md, &blob_of),
+        [png.clone(), gif.clone()].into(),
+        "the pasted screenshot and the one Read returned are linked by their keys: {md}"
+    );
+    assert!(!md.contains("/blob/"), "{md}");
     assert!(md.contains("Tool result: Read"));
     assert!(!md.contains("not shown"));
     assert!(md.contains("claude-sonnet-5"));
