@@ -65,6 +65,12 @@ indicatif = "0.18"
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 kamadak-exif = "0.6"
 libc = "0.2"
+# The one set of SQLite C bindings: bindgen's, made from a real
+# `sqlite3.h`, and the crate sqlx already links (so doltlite, by the
+# annotation in MODULE.bazel). `//datalib/backend/header_check:sqlite`
+# compiles them against doltlite's own header. Held at the version the
+# annotation's patch is made against, as the sqlx entry below says.
+libsqlite3-sys = "=0.37.0"
 lofty = "0.25"
 log = "0.4"
 lopdf = { version = "0.45", default-features = false }
@@ -99,6 +105,10 @@ regex = "1.11"
 # on every client.
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
 runfiles = "0.3"
+# `datalib_sql_guard`'s safe way into the SQLite C API: the authorizer,
+# the progress handler and the limits, over the same `libsqlite3-sys`.
+# A rusqlite bump that moves libsqlite3-sys is a hand bump with it.
+rusqlite = { version = "0.39", default-features = false, features = ["hooks", "limits"] }
 # `debug-embed`: without it a debug build reads the UI from the
 # compile-time path at run time, which a Bazel-built binary cannot.
 rust-embed = { version = "8", features = ["debug-embed", "interpolate-folder-path"] }
@@ -119,7 +129,9 @@ similar = "3"
 # That annotation's patch is made against libsqlite3-sys 0.37.0, and
 # sqlx accepts anything up to 0.37: a 0.37.x release can move the
 # lines the patch expects, so `.github/workflows/cargo-update.yml`
-# leaves it alone and a move is a hand bump.
+# leaves it alone and a move is a hand bump. Its version is spelled
+# again in the repository name MODULE.bazel's `use_repo` gives it and
+# third-party/doltlite/BUILD.bazel's `bindings_match_header` reads.
 sqlx = { version = "0.9", default-features = false, features = [
     "chrono",
     "macros",

@@ -19,16 +19,17 @@ pub mod judge;
 pub mod params;
 mod recording;
 mod rows_read;
+mod stmt;
 mod totals;
-
-// Links the SQLite (doltlite) the C calls below resolve against.
-use sqlx as _;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
+use std::ffi::{c_char, c_int, c_uint, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Once;
+
+use libsqlite3_sys as ffi;
+use stmt::{borrowed, Stmt};
 
 pub use budget::Budget;
 pub use judge::Work;
@@ -55,47 +56,6 @@ pub const CENSUS_ENV: &str = datalib_env::DATALIB_SQL_CENSUS;
 /// The longest statement text a line carries.
 const SQL_CHARS: usize = 4_000;
 
-// Doltlite is the SQLite API, linked through sqlx's libsqlite3-sys; these
-// are declared here, as `etl/src/doltlite_raw.rs` does its own.
-extern "C" {
-    fn sqlite3_auto_extension(entry: *const c_void) -> c_int;
-    fn sqlite3_trace_v2(
-        db: *mut c_void,
-        mask: c_uint,
-        callback: Option<
-            unsafe extern "C" fn(c_uint, *mut c_void, *mut c_void, *mut c_void) -> c_int,
-        >,
-        ctx: *mut c_void,
-    ) -> c_int;
-    fn sqlite3_stmt_status(stmt: *mut c_void, op: c_int, reset: c_int) -> c_int;
-    fn sqlite3_sql(stmt: *mut c_void) -> *const c_char;
-    fn sqlite3_expanded_sql(stmt: *mut c_void) -> *mut c_char;
-    fn sqlite3_free(p: *mut c_void);
-    fn sqlite3_db_handle(stmt: *mut c_void) -> *mut c_void;
-    fn sqlite3_db_filename(db: *mut c_void, name: *const c_char) -> *const c_char;
-    fn sqlite3_stmt_readonly(stmt: *mut c_void) -> c_int;
-    fn sqlite3_changes64(db: *mut c_void) -> i64;
-    fn sqlite3_stmt_scanstatus_v2(
-        stmt: *mut c_void,
-        idx: c_int,
-        op: c_int,
-        flags: c_int,
-        out: *mut c_void,
-    ) -> c_int;
-    fn sqlite3_stmt_scanstatus_reset(stmt: *mut c_void);
-}
-
-const SQLITE_TRACE_STMT: c_uint = 0x01;
-const SQLITE_TRACE_PROFILE: c_uint = 0x02;
-const SQLITE_TRACE_ROW: c_uint = 0x04;
-const SQLITE_STMTSTATUS_FULLSCAN_STEP: c_int = 1;
-const SQLITE_STMTSTATUS_SORT: c_int = 2;
-const SQLITE_STMTSTATUS_AUTOINDEX: c_int = 3;
-const SQLITE_STMTSTATUS_VM_STEP: c_int = 4;
-const SQLITE_SCANSTAT_NVISIT: c_int = 1;
-const SQLITE_SCANSTAT_NAME: c_int = 3;
-const SQLITE_SCANSTAT_EXPLAIN: c_int = 4;
-
 /// The table-valued functions a statement is handed a set of keys through.
 /// A loop over one visits the keys, not a table.
 const SET_FUNCTIONS: [&str; 2] = ["json_each", "json_tree"];
@@ -111,9 +71,9 @@ pub(crate) fn installed() -> bool {
 pub fn install() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        // Safety: `on_open` has the signature SQLite calls an automatic
-        // extension with; SQLite keeps the pointer for the process's life.
-        let rc = unsafe { sqlite3_auto_extension(on_open as *const c_void) };
+        // Safety: `on_open` is an entry point SQLite may call for every
+        // connection, from any thread, for the process's life.
+        let rc = unsafe { ffi::sqlite3_auto_extension(Some(on_open)) };
         if rc != 0 {
             tracing::error!(target: TARGET, rc, "could not count SQLite statements");
             return;
@@ -123,21 +83,20 @@ pub fn install() {
 }
 
 unsafe extern "C" fn on_open(
-    db: *mut c_void,
+    db: *mut ffi::sqlite3,
     _err: *mut *mut c_char,
-    _api: *const c_void,
+    _api: *const ffi::sqlite3_api_routines,
 ) -> c_int {
-    // Safety: `db` is the connection SQLite is opening, and `on_trace`
-    // matches `sqlite3_trace_v2`'s callback.
+    // Safety: `db` is the connection SQLite is opening.
     unsafe {
-        sqlite3_trace_v2(
+        ffi::sqlite3_trace_v2(
             db,
-            SQLITE_TRACE_STMT | SQLITE_TRACE_PROFILE | SQLITE_TRACE_ROW,
+            ffi::SQLITE_TRACE_STMT | ffi::SQLITE_TRACE_PROFILE | ffi::SQLITE_TRACE_ROW,
             Some(on_trace),
             std::ptr::null_mut(),
         )
     };
-    0
+    ffi::SQLITE_OK
 }
 
 thread_local! {
@@ -160,6 +119,11 @@ unsafe extern "C" fn on_trace(
     p: *mut c_void,
     x: *mut c_void,
 ) -> c_int {
+    // Safety: SQLite passes each event the statement it is running, and
+    // `stmt` is dropped before this returns.
+    let Some(stmt) = (unsafe { Stmt::of_trace(p) }) else {
+        return ffi::SQLITE_OK;
+    };
     // A panic must not cross into SQLite's C frames.
     let r = std::panic::catch_unwind(|| match kind {
         // A run starts with no rows. Doltlite runs statements of its own
@@ -168,61 +132,54 @@ unsafe extern "C" fn on_trace(
         // trigger starting inside a run says so with a `--` comment, and
         // the run's rows go on.
         // Safety: for a start SQLite passes the statement's text.
-        SQLITE_TRACE_STMT if !unsafe { borrowed(x as *const c_char) }.starts_with("--") => {
-            ROWS.with(|rows| rows.borrow_mut().remove(&(p as usize)));
-            STARTED.with(|s| s.borrow_mut().insert(p as usize, std::time::Instant::now()));
+        ffi::SQLITE_TRACE_STMT if !unsafe { borrowed(x as *const c_char) }.starts_with("--") => {
+            ROWS.with(|rows| rows.borrow_mut().remove(&stmt.key()));
+            STARTED.with(|s| s.borrow_mut().insert(stmt.key(), std::time::Instant::now()));
         }
-        SQLITE_TRACE_ROW => {
-            ROWS.with(|rows| *rows.borrow_mut().entry(p as usize).or_default() += 1)
+        ffi::SQLITE_TRACE_ROW => {
+            ROWS.with(|rows| *rows.borrow_mut().entry(stmt.key()).or_default() += 1)
         }
-        // Safety: for a profile event SQLite passes the statement and a
-        // pointer to its run time in nanoseconds.
-        SQLITE_TRACE_PROFILE => unsafe { finished(p, *(x as *const i64)) },
+        // Safety: for a profile event SQLite passes a pointer to the run's
+        // time in nanoseconds.
+        ffi::SQLITE_TRACE_PROFILE => finished(stmt, unsafe { *(x as *const i64) }),
         _ => {}
     });
     if r.is_err() {
         // Our bug, not the statement's: say so, and leave SQLite be.
         tracing::error!(target: TARGET, "the SQLite statement counter panicked");
     }
-    0
+    ffi::SQLITE_OK
 }
 
 /// One run of `stmt` has ended: read and reset its counters, add its work
 /// to this process's totals and to the count it ran inside, log it if it
 /// was heavy, and record it in the census if one was asked for. A statement
 /// run while a line is being written is the log's own, and counts nowhere.
-unsafe fn finished(stmt: *mut c_void, nanos: i64) {
+fn finished(stmt: Stmt<'_>, nanos: i64) {
     if WRITING.with(Cell::get) {
         return;
     }
-    // Safety, for every call below: `stmt` is the statement SQLite has
-    // just finished running, alive until this callback returns, and so is
-    // every string it hands back.
-    let status = |op| unsafe { sqlite3_stmt_status(stmt, op, 1) }.max(0) as u64;
     let returned = ROWS
-        .with(|rows| rows.borrow_mut().remove(&(stmt as usize)))
+        .with(|rows| rows.borrow_mut().remove(&stmt.key()))
         .unwrap_or(0);
     let nanos = STARTED
-        .with(|s| s.borrow_mut().remove(&(stmt as usize)))
+        .with(|s| s.borrow_mut().remove(&stmt.key()))
         .map_or(nanos.max(0) as u64, |at| at.elapsed().as_nanos() as u64);
-    let sql = unsafe { borrowed(sqlite3_sql(stmt)) };
-    let db = unsafe { sqlite3_db_handle(stmt) };
-    let (loops, inputs) = unsafe { loops_of(stmt) };
+    let sql = stmt.sql();
+    let (loops, inputs) = loops_of(stmt);
     let mut work = Work {
-        vm_steps: status(SQLITE_STMTSTATUS_VM_STEP),
-        fullscan_steps: status(SQLITE_STMTSTATUS_FULLSCAN_STEP),
-        autoindex_rows: status(SQLITE_STMTSTATUS_AUTOINDEX),
-        sorts: status(SQLITE_STMTSTATUS_SORT),
+        vm_steps: stmt.take_status(ffi::SQLITE_STMTSTATUS_VM_STEP),
+        fullscan_steps: stmt.take_status(ffi::SQLITE_STMTSTATUS_FULLSCAN_STEP),
+        autoindex_rows: stmt.take_status(ffi::SQLITE_STMTSTATUS_AUTOINDEX),
+        sorts: stmt.take_status(ffi::SQLITE_STMTSTATUS_SORT),
         rows: returned,
         inputs,
         nanos,
     };
     // Doltlite marks some reads as writes, and the connection's count of
     // changes is then its last write's: a read counts the rows it returned.
-    if unsafe { sqlite3_stmt_readonly(stmt) } == 0 && judge::changes_rows(&sql) {
-        work.rows = work
-            .rows
-            .max(unsafe { sqlite3_changes64(db) }.max(0) as u64);
+    if !stmt.readonly() && judge::changes_rows(&sql) {
+        work.rows = work.rows.max(stmt.changes());
     }
     let name = datalib_sql::tag::filed_under(&sql);
     let run = OneRun {
@@ -238,7 +195,7 @@ unsafe fn finished(stmt: *mut c_void, nanos: i64) {
     if !(work.is_heavy() || census.is_some() || recording) || !judge::reads_or_writes_rows(&sql) {
         return;
     }
-    let file = text(unsafe { sqlite3_db_filename(db, c"main".as_ptr()) });
+    let file = stmt.file();
     if let Some(dir) = census {
         census::note(dir, &sql, &file, work.fullscan_steps > 0);
     }
@@ -248,88 +205,30 @@ unsafe fn finished(stmt: *mut c_void, nanos: i64) {
     if !work.is_heavy() || judge::walks_by_design(&sql) {
         return;
     }
-    let expanded = unsafe { sqlite3_expanded_sql(stmt) };
-    let expanded_text = text(expanded);
-    unsafe { sqlite3_free(expanded as *mut c_void) };
+    let expanded = stmt.expanded_sql();
     WRITING.with(|w| w.set(true));
-    say(&work, &sql, &file, &expanded_text, &loops);
+    say(&work, &sql, &file, &expanded, &loops);
     WRITING.with(|w| w.set(false));
 }
 
 /// Each loop of the run that just ended, as SQLite explains it (`SCAN t`,
 /// `SEARCH t USING INDEX t_by_x (x=?)`), with the rows it visited, and the
-/// keys its set loops visited ([`SET_FUNCTIONS`]); then the counters start
-/// again for the statement's next run. A set loop is known by the table it
-/// reads, not by its explanation, which names an alias where one is given.
-///
-/// # Safety
-/// `stmt` is a statement SQLite has just finished running, and the strings
-/// borrowed from it are used before the callback returns.
-unsafe fn loops_of<'s>(stmt: *mut c_void) -> (Vec<(&'s str, u64)>, u64) {
-    let mut loops = Vec::new();
+/// keys its set loops visited ([`SET_FUNCTIONS`]). A set loop is known by
+/// the table it reads, not by its explanation, which names an alias where
+/// one is given.
+fn loops_of<'cb>(stmt: Stmt<'cb>) -> (Vec<(&'cb str, u64)>, u64) {
     let mut inputs = 0;
-    for idx in 0.. {
-        let mut visited: i64 = 0;
-        let mut explain: *const c_char = std::ptr::null();
-        // Safety: each out pointer is the type the op writes.
-        let rc = unsafe {
-            sqlite3_stmt_scanstatus_v2(
-                stmt,
-                idx,
-                SQLITE_SCANSTAT_NVISIT,
-                0,
-                (&mut visited as *mut i64).cast(),
-            )
-        };
-        if rc != 0 {
-            break;
-        }
-        unsafe {
-            sqlite3_stmt_scanstatus_v2(
-                stmt,
-                idx,
-                SQLITE_SCANSTAT_EXPLAIN,
-                0,
-                (&mut explain as *mut *const c_char).cast(),
-            )
-        };
-        if explain.is_null() {
-            continue;
-        }
-        let mut table: *const c_char = std::ptr::null();
-        unsafe {
-            sqlite3_stmt_scanstatus_v2(
-                stmt,
-                idx,
-                SQLITE_SCANSTAT_NAME,
-                0,
-                (&mut table as *mut *const c_char).cast(),
-            )
-        };
-        let visited = visited.max(0) as u64;
-        // Safety, for both: SQLite's own NUL-terminated text (or null, for
-        // the table of a loop that reads none), alive with `stmt`.
-        if SET_FUNCTIONS.contains(&unsafe { borrowed(table) }.as_ref()) {
-            inputs += visited;
-        }
-        let explain = unsafe { CStr::from_ptr(explain) }.to_str().unwrap_or("?");
-        loops.push((explain, visited));
-    }
-    unsafe { sqlite3_stmt_scanstatus_reset(stmt) };
+    let loops = stmt
+        .take_scans()
+        .into_iter()
+        .map(|scan| {
+            if SET_FUNCTIONS.contains(&scan.table.as_ref()) {
+                inputs += scan.visited;
+            }
+            (scan.explain, scan.visited)
+        })
+        .collect();
     (loops, inputs)
-}
-
-/// A C string SQLite owns, borrowed when it is UTF-8; empty for a null
-/// pointer.
-///
-/// # Safety
-/// `p` is null or NUL-terminated, and alive while the result is.
-unsafe fn borrowed<'s>(p: *const c_char) -> std::borrow::Cow<'s, str> {
-    if p.is_null() {
-        return "".into();
-    }
-    // Safety: as the caller promises.
-    unsafe { CStr::from_ptr(p) }.to_string_lossy()
 }
 
 fn say(work: &Work, sql: &str, file: &str, expanded: &str, loops: &[(&str, u64)]) {
@@ -371,14 +270,4 @@ fn loops_text(loops: &[(&str, u64)]) -> String {
         .map(|(explain, visited)| format!("{explain}: {visited}"))
         .collect::<Vec<_>>()
         .join("; ")
-}
-
-/// A C string SQLite owns, copied; empty for a null pointer.
-fn text(p: *const c_char) -> String {
-    if p.is_null() {
-        return String::new();
-    }
-    // Safety: SQLite hands back a NUL-terminated string, alive until the
-    // statement or connection that owns it changes, after this copy.
-    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }

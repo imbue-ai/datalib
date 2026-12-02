@@ -55,6 +55,11 @@ instead from `bazel run //:precommit` and as a plain step in
  25. Every SQL statement's name (`sql!`, `sql_id!`) is written in one
      place.
  26. `Kind::interned` is called only in a file named `kinds.rs`.
+ 27. No first-party Rust declares a SQLite C function or copies a
+     SQLite constant's number: both come from `libsqlite3-sys`, whose
+     bindings `//third-party/doltlite:bindings_match_header` compiles
+     against doltlite's header. Nor does any name a constant that test
+     skips as wrong for doltlite (`BINDINGS_WRONG_FOR_DOLTLITE`).
 
 Checks 4, 5 and 6 — a render read must be pinned, a reader must not
 open writably, a download takes its store rather than opening one —
@@ -371,6 +376,7 @@ def main() -> int:
     rc |= _check_sql_names_are_unique(root)
     rc |= _check_server_names_step_program_where_listed(root)
     rc |= _check_kinds_are_composed_in_kinds_rs(root)
+    rc |= _check_sqlite_comes_from_the_bindings(root)
     return rc
 
 
@@ -1996,6 +2002,91 @@ def _check_kinds_are_composed_in_kinds_rs(root: Path) -> int:
         + "\n\n  A kind is defined by the crate that knows it, in its kinds.rs:\n"
         "  a `pub const` for a fixed label, or a function there that composes\n"
         "  one. Call that instead. See lint_repo.py check 26.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 27: SQLite's C API comes from the bindings ------------------
+#
+# A hand-written `extern "C"` declaration is taken on trust by rustc: a
+# wrong argument type or a copied number that drifted builds fine and is
+# undefined behaviour or a wrong answer at run time. `libsqlite3-sys`'s
+# bindings are compiled against doltlite's own header by
+# //third-party/doltlite:bindings_match_header, so they are the one
+# source. The header check's own tests spell declarations as data.
+_SQLITE_DECL = re.compile(
+    r"\b(?:fn|static(?:\s+mut)?)\s+(sqlite3\w*)\s*[(:][^{;]*;", re.DOTALL
+)
+_SQLITE_NUMBER = re.compile(
+    r"\bconst\s+(SQLITE_\w+)\s*:\s*[\w:]+\s*=\s*-?\s*(?:0x)?[0-9][0-9a-fA-F_]*\s*;"
+)
+_WRONG_FOR_DOLTLITE = re.compile(
+    r"BINDINGS_WRONG_FOR_DOLTLITE\s*=\s*\{(.*?)\n\}", re.DOTALL
+)
+_SQLITE_CHECK_EXEMPT = ("datalib/backend/header_check/",)
+
+
+def wrong_for_doltlite(build_text: str) -> list[str]:
+    """The names `BINDINGS_WRONG_FOR_DOLTLITE` lists in doltlite's BUILD."""
+    found = _WRONG_FOR_DOLTLITE.search(build_text)
+    if not found:
+        return []
+    return re.findall(r'^\s*"(\w+)"\s*:', found.group(1), re.MULTILINE)
+
+
+def sqlite_bypasses(files: dict[str, str], wrong: list[str]) -> list[str]:
+    """Each hand-written SQLite declaration or number, and each use of a
+    name in `wrong`, as `path:line: what`. Comments are not code."""
+    uses = [re.compile(rf"\b{re.escape(name)}\b") for name in wrong]
+    hits = []
+    for rel, text in sorted(files.items()):
+        if rel.startswith(_SQLITE_CHECK_EXEMPT):
+            continue
+        code = "\n".join(
+            "" if line.lstrip().startswith("//") else line for line in text.splitlines()
+        )
+        for match in _SQLITE_DECL.finditer(code):
+            line = code.count("\n", 0, match.start()) + 1
+            hits.append(f"{rel}:{line}: declares {match.group(1)}")
+        for match in _SQLITE_NUMBER.finditer(code):
+            line = code.count("\n", 0, match.start()) + 1
+            hits.append(f"{rel}:{line}: copies the number of {match.group(1)}")
+        for name, use in zip(wrong, uses):
+            for match in use.finditer(code):
+                line = code.count("\n", 0, match.start()) + 1
+                hits.append(
+                    f"{rel}:{line}: names {name}, which the bindings have wrong"
+                )
+    return hits
+
+
+def _check_sqlite_comes_from_the_bindings(root: Path) -> int:
+    files = {}
+    for rel in _git_ls_files(root, "datalib/*.rs"):
+        path = root / rel
+        if path.is_file():
+            files[rel] = path.read_text(encoding="utf-8")
+    build = (root / "third-party/doltlite/BUILD.bazel").read_text(encoding="utf-8")
+    wrong = wrong_for_doltlite(build)
+    if not wrong:
+        print(
+            "ERROR: found no BINDINGS_WRONG_FOR_DOLTLITE in third-party/doltlite/BUILD.bazel;\n"
+            "  check 27 reads the names it must refuse from there.",
+            file=sys.stderr,
+        )
+        return 1
+    hits = sqlite_bypasses(files, wrong)
+    if not hits:
+        print("OK: SQLite's C API is reached only through the checked bindings.")
+        return 0
+    print(
+        "ERROR: SQLite's C API reached around the checked bindings:\n\n"
+        + "\n".join(f"  {h}" for h in hits)
+        + "\n\n  Use `libsqlite3_sys::<name>` (or rusqlite), whose declarations\n"
+        "  //third-party/doltlite:bindings_match_header compiles against\n"
+        "  doltlite's header. A constant the bindings have wrong is asked of\n"
+        "  the library instead. See lint_repo.py check 27.",
         file=sys.stderr,
     )
     return 1
