@@ -19,9 +19,12 @@ reference behind them.
 - `cargo deny` — a RustSec and license scan of both Cargo lockfiles
   (`datalib/backend/deny.toml`, `datalib/tauri/deny.toml`), on the bare
   runner, with no bazel in it.
-- `pnpm audit` — `pnpm audit --prod --audit-level high` over the three
-  npm trees a release ships (`datalib/ui`, `third-party/latchkey/runtime`
-  and `third-party/modal/runtime`), also on the bare runner. An advisory
+- `pnpm audit` — `pnpm audit --audit-level high`, devDependencies
+  included, in every directory that holds a `pnpm-lock.yaml` (found with
+  `git ls-files`, so a new tree is audited without editing the job),
+  also on the bare runner. The devDependencies matter: they are what
+  runs during the build, such as vite for the UI bundle, esbuild for `<vs-tree>` and
+  the Tauri CLI in `datalib/tauri` that the signing job runs. An advisory
   is fixed by a bump or a pnpm `overrides` entry in that tree's
   `pnpm-workspace.yaml`, held to the 7-day burn-in
   ([`first_time_dev.md`](first_time_dev.md) § "Version policy").

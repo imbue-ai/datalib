@@ -181,11 +181,14 @@ jobs:
       - name: cargo deny check (tauri shell)
         run: cd datalib/tauri && cargo deny check
 
-  # The same for the three npm trees a release ships: the UI bundle, and
-  # the latchkey and modal trees in the runtime asset, which the app and
-  # the docker image carry too. A high or critical advisory against a
-  # production dependency of any of them fails this job; the fix is a bump, or a pnpm `overrides` entry in that
-  # tree's pnpm-workspace.yaml. Only when no fixed release exists, an
+  # The same for every npm tree in the repo, each directory holding a
+  # `pnpm-lock.yaml`, found with `git ls-files` so a new tree is audited
+  # without editing this job. devDependencies are included: vite and
+  # the Vue plugin build the UI bundle, esbuild builds `<vs-tree>`,
+  # and `datalib/tauri` is the Tauri CLI the signing job runs. A high or
+  # critical advisory against any package in any of them fails this job;
+  # the fix is a bump, or a pnpm `overrides` entry in that tree's
+  # pnpm-workspace.yaml. Only when no fixed release exists, an
   # `auditConfig.ignoreGhsas` entry there skips the one advisory, with a
   # comment saying when to take it out. `pnpm audit` reads the lockfile
   # and asks the registry; nothing is installed.
@@ -202,13 +205,18 @@ jobs:
         with:
           package_json_file: datalib/ui/package.json
 
-      - name: pnpm audit --prod --audit-level high
+      - name: pnpm audit --audit-level high
         run: |
           set -uo pipefail
           failed=""
-          for tree in datalib/ui third-party/latchkey/runtime third-party/modal/runtime; do
+          trees=$(git ls-files '*pnpm-lock.yaml' | xargs -n1 dirname)
+          if [ -z "$trees" ]; then
+            echo "::error::git ls-files found no pnpm-lock.yaml"
+            exit 1
+          fi
+          for tree in $trees; do
             echo "::group::$tree"
-            (cd "$tree" && pnpm audit --prod --audit-level high) || failed="$failed $tree"
+            (cd "$tree" && pnpm audit --audit-level high) || failed="$failed $tree"
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then
