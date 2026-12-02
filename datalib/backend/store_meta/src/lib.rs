@@ -81,6 +81,10 @@ pub enum StoreKind {
     /// `datalib_curated/datalib_home/home.doltlite_db`: the folders a
     /// person made in the Library tree and the links in them.
     Home,
+    /// `datalib_curated/datalib_annotations/annotations.doltlite_db`: what a
+    /// person or an agent said about things: labels, filings, stars,
+    /// picks and comments.
+    Annotations,
     /// `<step>/problems.sqlite`: the problems of a step that keeps no
     /// store of its own. Plain SQLite.
     StepProblems,

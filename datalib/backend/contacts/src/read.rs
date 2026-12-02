@@ -13,6 +13,7 @@ use datalib_etl::doltlite_raw;
 
 use crate::{label_counts_in, search_in, store_path, ContactSummary, LabelCount};
 use datalib_sql::sql;
+use sqlx::Row;
 
 pub struct ContactsReader {
     reader: doltlite_raw::Reader,
@@ -214,6 +215,40 @@ impl ContactsReader {
     /// Contacts whose name contains `q`, as the store's own search.
     pub async fn search(&self, q: &str, limit: u32) -> Result<Vec<ContactSummary>> {
         search_in(self.reader.pool(), q, limit).await
+    }
+
+    /// Every row of the `labels` table the contacts app kept before
+    /// labels moved to the Annotations app, which copies them once
+    /// (`datalib_annotations`'s `copy.rs`). Nothing writes the table now.
+    pub async fn label_rows(&self) -> Result<Vec<crate::schema::labels::LabelRow>> {
+        let rows = sql!(
+            "contacts_app.read.list_label_rows",
+            "SELECT subject, label, applies, decided_how, agent, reason, decided_at_utc, \
+                    reviewed_at_utc, tz_offset, confidence, run FROM labels \
+              ORDER BY subject, label"
+        )
+        .query()
+        .fetch_all(self.reader.pool())
+        .await
+        .context("read the contact labels")?;
+        rows.iter()
+            .map(|r| {
+                let how: String = r.try_get("decided_how")?;
+                Ok(crate::schema::labels::LabelRow {
+                    subject: r.try_get("subject")?,
+                    label: r.try_get("label")?,
+                    applies: r.try_get("applies")?,
+                    decided_how: crate::DecidedHow::parse(&how).unwrap_or(crate::DecidedHow::Agent),
+                    agent: r.try_get("agent")?,
+                    reason: r.try_get("reason")?,
+                    decided_at_utc: r.try_get("decided_at_utc")?,
+                    reviewed_at_utc: r.try_get("reviewed_at_utc")?,
+                    tz_offset: r.try_get("tz_offset")?,
+                    confidence: r.try_get("confidence")?,
+                    run: r.try_get("run")?,
+                })
+            })
+            .collect()
     }
 
     /// The commit this read is of: what a search over its answers is
