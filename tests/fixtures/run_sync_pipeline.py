@@ -108,8 +108,8 @@ Args (positional):
                       `datalib-step synthesize discord` expands it into
                       playback fixtures.
     32: granola_tng   What Granola's MCP server answers the account: its
-                      meetings, transcript pages and the listing's
-                      run starts. `datalib-step synthesize granola`
+                      meetings and transcript pages.
+                      `datalib-step synthesize granola`
                       expands it into playback fixtures.
     33: datalib-http binary, optional. Given, every sync goes through a
                       server on the root, driven over its API the way
@@ -1177,7 +1177,7 @@ def _source_config(
         source["common"] = {"blob_size_limit_bytes": 1_000_000}
     elif type_str == "granola":
         # Every meeting: the fixture's tapes answer the listing from the
-        # start of time to the run's start.
+        # start of time.
         source["mcp"] = {}
     else:
         source["api"] = {}

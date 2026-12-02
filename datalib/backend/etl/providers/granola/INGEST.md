@@ -32,7 +32,7 @@ only these four, each marked read-only by the server:
 | tool | what the download asks it |
 |---|---|
 | `get_account_info` | who is signed in, which workspace is active |
-| `search_meetings` | with no query, every meeting from `since` (or 1970) to now, newest first |
+| `search_meetings` | with no query, every meeting from `since` (or 1970) on, newest first |
 | `get_meetings` | one meeting, whole but for its transcript |
 | `get_meeting_transcript` | that meeting's transcript, a page at a time |
 
@@ -75,9 +75,10 @@ playback tape, is the same every time) and reads every answer;
    only when it changed: its `current_time` goes to the sidecar, and its
    `sign_out_url` is never stored.
 2. **The listing.** `search_meetings` with `from_date` (`since`, or
-   1970-01-01), `to_date` (the run's start, so the calendar's upcoming
-   meetings, which are no note yet, stay out), `limit` 100, and after
-   the first page the cursor the last named, until a page names none. A
+   1970-01-01), and no `to_date`, so a run whose clock is pinned
+   earlier (the live golden's is) still lists every meeting; `limit`
+   100, and after the first page the cursor the last named, until a page
+   names none. A
    meeting only the workspace's visibility reached (not captured by the
    account, the account not on it, visible to the whole workspace) is
    left out unless `workspace_notes` is set; the summary counts it as
