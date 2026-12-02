@@ -139,4 +139,19 @@ describe("the placeholders", () => {
     expect(bare.classList.contains("remote-media--not-kept")).toBe(true);
     expect(bare.getAttribute("title")).toContain("keeps no copy");
   });
+
+  /** A bare poster beside a keyed source marked the whole video not kept,
+   *  so its placeholder offered nothing though the source could load. */
+  it("offer to load an element whose keyed reference waits, beside a bare one", () => {
+    const key = `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(HERO)}`;
+    const { html } = sanitizeRenderedHtml(`<video src="${key}" poster="${PIXEL}"></video>`, {
+      held: () => false,
+    });
+    const root = dom(html);
+    decorateRemoteMedia(root);
+    const chip = root.querySelector<HTMLElement>(".remote-media")!;
+    expect(chip.tagName).toBe("BUTTON");
+    expect(chip.dataset.remoteUrl).toBe(HERO);
+    expect(root.querySelector("video")!.classList.contains("remote-not-kept")).toBe(false);
+  });
 });

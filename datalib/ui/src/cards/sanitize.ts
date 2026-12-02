@@ -260,6 +260,10 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   // link to a file key is still a key the body names.
   const href = el.getAttribute("href");
   if (href !== null && blobAddress(href) === href && keyAt(href)) foundKeys.push(href);
+  // Not kept: some reference has no key, and none held back here has one
+  // a click could let load.
+  let bare = false;
+  let keyedHeldBack = false;
   for (const attr of LOADING_ATTRIBUTES) {
     const raw = el.getAttribute(attr);
     if (raw === null) continue;
@@ -276,24 +280,26 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
       if (remoteKeys.some((k) => accept(keyAt(k)!.ref))) el.classList.add(WAITING_CLASS);
       el.setAttribute(attr, asSent(attr, value));
       blockAttribute(el, attr, null);
+      keyedHeldBack = true;
     } else if (attr === "srcset") {
       const { remote } = rewriteSrcset(value, (u) => u);
       if (remote.length === 0) continue;
       for (const u of remote) record(u, node, attr, false);
       blockAttribute(el, attr, null);
-      el.classList.add(NOT_KEPT_CLASS);
+      bare = true;
     } else if (attr === "style") {
       const { style: stripped, remote } = rewriteStyleUrls(value, () => null);
       if (remote.length === 0) continue;
       for (const u of remote) record(u, node, attr, false);
       blockAttribute(el, attr, stripped);
-      el.classList.add(NOT_KEPT_CLASS);
+      bare = true;
     } else if (isRemoteUrl(value)) {
       record(value, node, attr, false);
       blockAttribute(el, attr, null);
-      el.classList.add(NOT_KEPT_CLASS);
+      bare = true;
     }
   }
+  if (bare && !keyedHeldBack) el.classList.add(NOT_KEPT_CLASS);
 });
 
 /** The style as the browser's own CSS parser reads it, so a shorthand
