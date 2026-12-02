@@ -796,4 +796,12 @@ crate.from_cargo(
         "x86_64-unknown-nixos-gnu",
     ],
 )
-use_repo(crate, "datalib_crates")
+use_repo(
+    crate,
+    "datalib_crates",
+    # The libsqlite3-sys build script's output directory holds the
+    # bindings the crate compiles, which
+    # //datalib/backend/header_check:sqlite compiles against doltlite's
+    # `sqlite3.h`. The version is libsqlite3-sys's, moved with it.
+    "datalib_crates__libsqlite3-sys-0.37.0",
+)

@@ -1,6 +1,7 @@
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//datalib/backend/header_check:defs.bzl", "header_check_test")
 
 # Public patches consumed by crate_universe annotations in MODULE.bazel.
 exports_files(
@@ -175,6 +176,47 @@ cc_library(
     copts = DOLTLITE_LIBRARY_COPTS,
     linkopts = DOLTLITE_LINKOPTS,
     visibility = ["//visibility:public"],
+)
+
+# The constants whose libsqlite3-sys value is stock SQLite 3.51.3's and
+# not the linked doltlite's. `scripts/lint_repo.py` (check 27) refuses
+# first-party Rust that names one; ask the library instead.
+BINDINGS_WRONG_FOR_DOLTLITE = {
+    "SQLITE_DBCONFIG_MAX": "the largest op number, which grows with SQLite",
+    "SQLITE_TESTCTRL_LAST": "the largest op number, which grows with SQLite",
+    "SQLITE_VERSION_NUMBER": "the bindings' version: `sqlite3_libversion_number()` is the library's",
+}
+
+# The SQLite C bindings every Rust caller uses are libsqlite3-sys's,
+# which bindgen made from stock SQLite's header. This compiles every
+# function, static, integer constant and type alias in the file the crate
+# compiled against the header of the doltlite we link, so one that does
+# not match fails the build (datalib/backend/header_check/README.md).
+#
+# Defining the session and pre-update hook options makes the header
+# declare that API too, as it did for bindgen, and so does leaving
+# NDEBUG undefined in an optimised build, for `sqlite3_mutex_held` and
+# `sqlite3_mutex_notheld`. Doltlite is built without them, so a Rust call
+# to one fails to link rather than misbehaving.
+header_check_test(
+    name = "bindings_match_header",
+    bindings = True,
+    copts = ["-UNDEBUG"],
+    headers = ["sqlite3.h"],
+    local_defines = [
+        "SQLITE_ENABLE_PREUPDATE_HOOK",
+        "SQLITE_ENABLE_SESSION",
+    ],
+    rust = "@datalib_crates__libsqlite3-sys-0.37.0//:build_script_build",
+    rust_member = "bindgen.rs",
+    skip = BINDINGS_WRONG_FOR_DOLTLITE | {
+        # libsqlite3-sys gives the argument the entry point's real type;
+        # the header's `void (*)(void)` is a stand-in SQLite casts back
+        # from. Either way one function pointer is passed.
+        "sqlite3_auto_extension": "declared with the entry point's real type",
+        "sqlite3_cancel_auto_extension": "declared with the entry point's real type",
+    },
+    deps = [":sqlite3"],
 )
 
 # `libdoltlite` — the same amalgamation as a shared library, for a program

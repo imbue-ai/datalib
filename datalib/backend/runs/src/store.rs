@@ -339,22 +339,15 @@ async fn reset(path: &Path) -> Result<(), sqlx::Error> {
     vacuumed.map(|_| ())
 }
 
-/// Doltlite is the SQLite API; the entry point is declared here, as
-/// `etl/src/doltlite_raw.rs` does, because `libsqlite3-sys` is not a
-/// direct dependency.
 async fn set_reset_database(
     conn: &mut sqlx::sqlite::SqliteConnection,
     on: bool,
 ) -> Result<(), sqlx::Error> {
-    use std::ffi::{c_int, c_void};
-
-    extern "C" {
-        fn sqlite3_db_config(db: *mut c_void, op: c_int, ...) -> c_int;
-    }
-    const SQLITE_DBCONFIG_RESET_DATABASE: c_int = 1009;
+    use libsqlite3_sys::{sqlite3_db_config, SQLITE_DBCONFIG_RESET_DATABASE};
+    use std::ffi::c_int;
 
     let mut handle = conn.lock_handle().await?;
-    let db = handle.as_raw_handle().as_ptr() as *mut c_void;
+    let db = handle.as_raw_handle().as_ptr();
     // Safety: `db` is the live connection sqlx just handed us, and this
     // op takes an int and an `int*` (which may be null).
     let rc = unsafe {

@@ -1,5 +1,6 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("//datalib/backend/header_check:defs.bzl", "header_check_test")
 
 # Text to vectors in process, with llama.cpp (//third-party/llama_cpp)
 # running a GGUF embedding model, for the search index (README.md).
@@ -26,6 +27,23 @@ rust_library(
         "//datalib/backend/env:datalib_env",
         "@datalib_crates//:anyhow",
     ],
+)
+
+# The shim's functions as `src/lib.rs` declares them, and ggml's CPU
+# feature probes its tests declare, compiled against `csrc/embedder.h`
+# and ggml's header (datalib/backend/header_check/README.md).
+header_check_test(
+    name = "ffi_matches_header",
+    c_names = {
+        "Embedder": "dl_embedder",
+        "Tokenizer": "dl_tokenizer",
+    },
+    headers = [
+        "datalib/backend/embedder/csrc/embedder.h",
+        "ggml-cpu.h",
+    ],
+    rust = "src/lib.rs",
+    deps = [":embedder_shim"],
 )
 
 # The TNG fixture's vectors (`//tests/fixtures:ingested_tng_vectors`). It

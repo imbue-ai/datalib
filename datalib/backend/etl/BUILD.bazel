@@ -32,6 +32,7 @@ rust_library(
 
         "//datalib/backend/uuid_text:datalib_uuid_text",
         "@datalib_crates//:anyhow",
+        "@datalib_crates//:libsqlite3-sys",
         "@datalib_crates//:blake3",
         "@datalib_crates//:chrono",
         "@datalib_crates//:indicatif",

@@ -6,121 +6,27 @@
 //! detached one, `SELECT dolt_creds_new()` still writes a key under
 //! `~/.doltlite/creds`.
 //!
-//! The statement runs through SQLite's C API rather than sqlx, so the one
-//! the authorizer checked is the one that runs, and its parameters bind by
-//! name as well as by position (sqlx takes only `?` and `?NNN`). Doltlite
-//! is the SQLite API, so the entry points are declared here, as
-//! `etl/src/doltlite_raw.rs` does; `libsqlite3-sys` links them, by way of
-//! sqlx.
+//! The statement runs through rusqlite rather than sqlx, so the one the
+//! authorizer checked is the one that runs, and its parameters bind by
+//! name as well as by position (sqlx takes only `?` and `?NNN`). Both
+//! link the same SQLite, doltlite.
 
-use std::cell::RefCell;
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
-use std::sync::OnceLock;
-use std::time::Instant;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use sqlx as _;
-
-extern "C" {
-    fn sqlite3_open_v2(
-        filename: *const c_char,
-        db: *mut *mut c_void,
-        flags: c_int,
-        vfs: *const c_char,
-    ) -> c_int;
-    fn sqlite3_close_v2(db: *mut c_void) -> c_int;
-    fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
-    fn sqlite3_set_authorizer(
-        db: *mut c_void,
-        callback: Option<
-            unsafe extern "C" fn(
-                *mut c_void,
-                c_int,
-                *const c_char,
-                *const c_char,
-                *const c_char,
-                *const c_char,
-            ) -> c_int,
-        >,
-        arg: *mut c_void,
-    ) -> c_int;
-    fn sqlite3_progress_handler(
-        db: *mut c_void,
-        n_ops: c_int,
-        callback: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
-        arg: *mut c_void,
-    );
-    fn sqlite3_limit(db: *mut c_void, id: c_int, new_val: c_int) -> c_int;
-    fn sqlite3_errmsg(db: *mut c_void) -> *const c_char;
-    fn sqlite3_prepare_v2(
-        db: *mut c_void,
-        sql: *const c_char,
-        n_byte: c_int,
-        stmt: *mut *mut c_void,
-        tail: *mut *const c_char,
-    ) -> c_int;
-    fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
-    fn sqlite3_stmt_readonly(stmt: *mut c_void) -> c_int;
-    fn sqlite3_bind_parameter_count(stmt: *mut c_void) -> c_int;
-    fn sqlite3_bind_parameter_name(stmt: *mut c_void, i: c_int) -> *const c_char;
-    fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
-    fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, value: i64) -> c_int;
-    fn sqlite3_bind_double(stmt: *mut c_void, i: c_int, value: f64) -> c_int;
-    // The destructor is `SQLITE_TRANSIENT`, -1 cast to a function pointer:
-    // SQLite copies the bytes before the call returns.
-    fn sqlite3_bind_text(
-        stmt: *mut c_void,
-        i: c_int,
-        text: *const c_char,
-        n: c_int,
-        destructor: isize,
-    ) -> c_int;
-    fn sqlite3_bind_blob(
-        stmt: *mut c_void,
-        i: c_int,
-        blob: *const c_void,
-        n: c_int,
-        destructor: isize,
-    ) -> c_int;
-    fn sqlite3_step(stmt: *mut c_void) -> c_int;
-    fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
-    fn sqlite3_column_name(stmt: *mut c_void, i: c_int) -> *const c_char;
-    fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
-    fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
-    fn sqlite3_column_double(stmt: *mut c_void, i: c_int) -> f64;
-    fn sqlite3_column_text(stmt: *mut c_void, i: c_int) -> *const u8;
-    fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const c_void;
-    fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
-}
-
-const SQLITE_OK: c_int = 0;
-const SQLITE_DENY: c_int = 1;
-const SQLITE_ROW: c_int = 100;
-const SQLITE_DONE: c_int = 101;
-const SQLITE_OPEN_READONLY: c_int = 0x1;
-const SQLITE_TRANSIENT: isize = -1;
-const SQLITE_INTEGER: c_int = 1;
-const SQLITE_FLOAT: c_int = 2;
-const SQLITE_BLOB: c_int = 4;
-const SQLITE_NULL: c_int = 5;
-const SQLITE_INSERT: c_int = 18;
-const SQLITE_PRAGMA: c_int = 19;
-const SQLITE_READ: c_int = 20;
-const SQLITE_SELECT: c_int = 21;
-const SQLITE_TRANSACTION: c_int = 22;
-const SQLITE_UPDATE: c_int = 23;
-const SQLITE_ATTACH: c_int = 24;
-const SQLITE_FUNCTION: c_int = 31;
-const SQLITE_RECURSIVE: c_int = 33;
-const SQLITE_DELETE: c_int = 9;
-const SQLITE_LIMIT_ATTACHED: c_int = 7;
+use rusqlite::fallible_iterator::FallibleIterator;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::limits::Limit;
+use rusqlite::types::{ToSqlOutput, ValueRef};
+use rusqlite::{Batch, Connection, OpenFlags, Statement};
 
 /// How many virtual-machine steps pass between two looks at the clock.
-const STEPS_PER_CHECK: c_int = 1000;
+const STEPS_PER_CHECK: i32 = 1000;
 
 /// How long a read waits on a plain SQLite file another process is
 /// checkpointing, as sqlx's default.
-const BUSY_TIMEOUT_MS: c_int = 5000;
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One thing a statement asks to do, as SQLite's authorizer reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,18 +36,27 @@ pub enum Action<'a> {
     Recursive,
     Function(&'a str),
     Pragma(&'a str),
-    Other(c_int),
+    /// Anything else, as a person would name it.
+    Other(String),
 }
 
 impl<'a> Action<'a> {
-    fn of(code: c_int, first: &'a str, second: &'a str) -> Self {
-        match code {
-            SQLITE_READ => Action::Read,
-            SQLITE_SELECT => Action::Select,
-            SQLITE_RECURSIVE => Action::Recursive,
-            SQLITE_FUNCTION => Action::Function(second),
-            SQLITE_PRAGMA => Action::Pragma(first),
-            other => Action::Other(other),
+    fn of(action: &AuthAction<'a>) -> Self {
+        match *action {
+            AuthAction::Read { .. } => Action::Read,
+            AuthAction::Select => Action::Select,
+            AuthAction::Recursive => Action::Recursive,
+            AuthAction::Function { function_name } => Action::Function(function_name),
+            AuthAction::Pragma { pragma_name, .. } => Action::Pragma(pragma_name),
+            AuthAction::Insert { .. } | AuthAction::Update { .. } | AuthAction::Delete { .. } => {
+                Action::Other("a write".to_string())
+            }
+            AuthAction::Attach { .. } => Action::Other("ATTACH".to_string()),
+            AuthAction::Transaction { .. } => Action::Other("a transaction".to_string()),
+            AuthAction::Unknown { code, .. } => {
+                Action::Other(format!("an action SQLite numbers {code}"))
+            }
+            ref other => Action::Other(format!("{other:?}")),
         }
     }
 
@@ -149,12 +64,7 @@ impl<'a> Action<'a> {
         match self {
             Action::Function(name) => format!("the function {name}()"),
             Action::Pragma(name) => format!("PRAGMA {name}"),
-            Action::Other(code) => match *code {
-                SQLITE_INSERT | SQLITE_UPDATE | SQLITE_DELETE => "a write".to_string(),
-                SQLITE_ATTACH => "ATTACH".to_string(),
-                SQLITE_TRANSACTION => "a transaction".to_string(),
-                code => format!("an action SQLite numbers {code}"),
-            },
+            Action::Other(what) => what.clone(),
             Action::Read | Action::Select | Action::Recursive => "a read".to_string(),
         }
     }
@@ -337,56 +247,6 @@ pub fn allows(action: &Action) -> bool {
     }
 }
 
-thread_local! {
-    /// What the authorizer last refused on this thread, for the message.
-    /// A statement is prepared on the thread that reads it, so it reads
-    /// its own refusal.
-    static REFUSED: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-unsafe fn text<'a>(p: *const c_char) -> &'a str {
-    if p.is_null() {
-        ""
-    } else {
-        // Safety: SQLite hands back NUL-terminated strings that live until
-        // the next call on the same statement or connection.
-        unsafe { CStr::from_ptr(p) }.to_str().unwrap_or("")
-    }
-}
-
-unsafe extern "C" fn authorize(
-    _arg: *mut c_void,
-    code: c_int,
-    first: *const c_char,
-    second: *const c_char,
-    _database: *const c_char,
-    _trigger: *const c_char,
-) -> c_int {
-    // Safety: see `text`.
-    let action = Action::of(code, unsafe { text(first) }, unsafe { text(second) });
-    if allows(&action) {
-        return SQLITE_OK;
-    }
-    REFUSED.with(|r| *r.borrow_mut() = Some(action.described()));
-    SQLITE_DENY
-}
-
-/// The deadline travels to the progress handler as its argument, in
-/// milliseconds since the first deadline this process set: a number, so
-/// there is no allocation for a closed connection to leave dangling.
-fn epoch() -> Instant {
-    static EPOCH: OnceLock<Instant> = OnceLock::new();
-    *EPOCH.get_or_init(Instant::now)
-}
-
-fn millis_since_epoch(t: Instant) -> usize {
-    usize::try_from(t.saturating_duration_since(epoch()).as_millis()).unwrap_or(usize::MAX)
-}
-
-unsafe extern "C" fn past_deadline(deadline: *mut c_void) -> c_int {
-    c_int::from(millis_since_epoch(Instant::now()) >= deadline as usize)
-}
-
 /// A value SQLite holds: what a row's cell is, and what a parameter binds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -440,28 +300,9 @@ pub struct Window {
 /// A store opened read-only, with the authorizer and the deadline on it
 /// and no database attachable. Every call on it blocks; it closes on drop.
 pub struct Reader {
-    db: *mut c_void,
-}
-
-// Safety: a connection may move between threads while one thread at a
-// time uses it, which `&mut self` ensures; SQLite is built threadsafe.
-unsafe impl Send for Reader {}
-
-impl Drop for Reader {
-    fn drop(&mut self) {
-        // Safety: `db` came from `sqlite3_open_v2` and is closed once.
-        unsafe { sqlite3_close_v2(self.db) };
-    }
-}
-
-/// A prepared statement, finalized on drop.
-struct Statement(*mut c_void);
-
-impl Drop for Statement {
-    fn drop(&mut self) {
-        // Safety: finalized once; a null statement is a no-op.
-        unsafe { sqlite3_finalize(self.0) };
-    }
+    conn: Connection,
+    /// What the authorizer last refused, for the message.
+    refused: Arc<Mutex<Option<String>>>,
 }
 
 impl Reader {
@@ -471,86 +312,66 @@ impl Reader {
     /// still running at `deadline` is interrupted.
     pub fn open(name: &Path, deadline: Instant) -> Result<Reader, String> {
         let shown = name.display();
-        let c_name = name
-            .to_str()
-            .and_then(|s| CString::new(s).ok())
-            .ok_or_else(|| format!("{shown} is not a name SQLite can open"))?;
-        let mut db: *mut c_void = std::ptr::null_mut();
-        // Safety: `c_name` outlives the call. Without SQLITE_OPEN_URI the
-        // name is a file's, never a URI; the callers' names are absolute
-        // or start `./`, so none reads as `:memory:`.
-        let rc = unsafe {
-            sqlite3_open_v2(
-                c_name.as_ptr(),
-                &mut db,
-                SQLITE_OPEN_READONLY,
-                std::ptr::null(),
-            )
-        };
-        // Owned from here, so an open that failed is closed too.
-        let reader = Reader { db };
-        if rc != SQLITE_OK {
-            return Err(format!("open {shown}: {}", reader.message()));
-        }
-        // Rounded up, so the interrupt never comes before `deadline` itself.
-        let deadline = millis_since_epoch(deadline).saturating_add(1);
-        // Safety: `db` is open and ours; the callbacks match SQLite's
-        // signatures, and neither argument is a pointer anything reads.
-        let rc = unsafe {
-            sqlite3_busy_timeout(db, BUSY_TIMEOUT_MS);
-            sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, 0);
-            sqlite3_progress_handler(
-                db,
-                STEPS_PER_CHECK,
-                Some(past_deadline),
-                deadline as *mut c_void,
-            );
-            sqlite3_set_authorizer(db, Some(authorize), std::ptr::null_mut())
-        };
-        if rc != SQLITE_OK {
-            return Err(format!("install the read-only authorizer: sqlite rc {rc}"));
-        }
-        Ok(reader)
-    }
-
-    fn message(&self) -> String {
-        // Safety: SQLite's message for the last call on `db`; a null `db`
-        // (an open that could not allocate) has one too.
-        unsafe { text(sqlite3_errmsg(self.db)) }.to_string()
+        // Without SQLITE_OPEN_URI the name is a file's, never a URI; the
+        // callers' names are absolute or start `./`, so none reads as
+        // `:memory:`.
+        let conn = Connection::open_with_flags(name, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| format!("open {shown}: {}", said(&e)))?;
+        let refused = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&refused);
+        let guarded = conn
+            .busy_timeout(BUSY_TIMEOUT)
+            .and_then(|()| conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0))
+            .and_then(|_| {
+                conn.progress_handler(STEPS_PER_CHECK, Some(move || Instant::now() >= deadline))
+            })
+            .and_then(|()| {
+                conn.authorizer(Some(move |context: AuthContext<'_>| {
+                    let action = Action::of(&context.action);
+                    if allows(&action) {
+                        return Authorization::Allow;
+                    }
+                    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(action.described());
+                    Authorization::Deny
+                }))
+            });
+        guarded.map_err(|e| format!("install the read-only authorizer: {}", said(&e)))?;
+        Ok(Reader { conn, refused })
     }
 
     /// One page of `sql`'s rows, its parameters bound from `params`. The
     /// statement must be one the authorizer allows, and only one.
     pub fn read(&mut self, sql: &str, params: &Params, window: Window) -> Result<Read, Refusal> {
-        let statement = self.prepare(&paged(sql, window.offset, window.limit))?;
-        let stmt = statement.0;
-        // Safety, for the block: `stmt` is live until `statement` drops.
-        let names: Vec<Option<String>> = (1..=unsafe { sqlite3_bind_parameter_count(stmt) })
-            .map(|i| {
-                let p = unsafe { sqlite3_bind_parameter_name(stmt, i) };
-                (!p.is_null()).then(|| unsafe { text(p) }.to_string())
-            })
+        let paged = paged(sql, window.offset, window.limit);
+        let mut statement = self.prepare(&paged)?;
+        let names: Vec<Option<String>> = (1..=statement.parameter_count())
+            .map(|i| statement.parameter_name(i).map(str::to_string))
             .collect();
         for (i, value) in (1..).zip(ordered(params, &names).map_err(Refusal::Params)?) {
-            self.bind(stmt, i, &value)?;
+            statement
+                .raw_bind_parameter(i, ToSqlOutput::Borrowed(bound(&value)))
+                .map_err(|e| Refusal::Params(format!("bind parameter {i}: {}", said(&e))))?;
         }
-        let columns: Vec<String> = (0..unsafe { sqlite3_column_count(stmt) })
-            .map(|i| unsafe { text(sqlite3_column_name(stmt, i)) }.to_string())
+        let columns: Vec<String> = statement
+            .column_names()
+            .into_iter()
+            .map(str::to_string)
             .collect();
         let mut rows = Vec::new();
         let mut bytes = 0;
+        let mut stepping = statement.raw_query();
         loop {
-            match unsafe { sqlite3_step(stmt) } {
-                SQLITE_ROW => {}
-                SQLITE_DONE => {
+            let row = match stepping.next() {
+                Ok(Some(row)) => row,
+                Ok(None) => {
                     return Ok(Read {
                         columns,
                         rows,
                         more: false,
                     })
                 }
-                _ => return Err(Refusal::Sql(self.message())),
-            }
+                Err(e) => return Err(Refusal::Sql(said(&e))),
+            };
             if rows.len() == window.limit || bytes > window.max_bytes {
                 return Ok(Read {
                     columns,
@@ -558,9 +379,10 @@ impl Reader {
                     more: true,
                 });
             }
-            let row: Vec<Value> = (0..columns.len() as c_int)
-                .map(|i| unsafe { cell(stmt, i) })
-                .collect();
+            let row: Vec<Value> = (0..columns.len())
+                .map(|i| row.get_ref(i).map(cell))
+                .collect::<Result<_, _>>()
+                .map_err(|e| Refusal::Sql(said(&e)))?;
             bytes += row.iter().map(Value::size).sum::<usize>();
             rows.push(row);
         }
@@ -572,95 +394,70 @@ impl Reader {
         self.prepare(sql).map(drop)
     }
 
-    fn prepare(&mut self, sql: &str) -> Result<Statement, Refusal> {
-        let c_sql =
-            CString::new(sql).map_err(|_| Refusal::Sql("the SQL holds a NUL byte".into()))?;
-        REFUSED.with(|r| r.borrow_mut().take());
-        let mut stmt: *mut c_void = std::ptr::null_mut();
-        let mut tail: *const c_char = std::ptr::null();
-        // Safety: `db` is live; `c_sql` outlives the call, and `tail`
-        // points into it.
-        let rc = unsafe { sqlite3_prepare_v2(self.db, c_sql.as_ptr(), -1, &mut stmt, &mut tail) };
-        let statement = Statement(stmt);
-        if rc != SQLITE_OK {
-            if let Some(refused) = REFUSED.with(|r| r.borrow_mut().take()) {
-                return Err(Refusal::Refused(refused));
-            }
-            return Err(Refusal::Sql(self.message()));
+    fn prepare(&self, sql: &str) -> Result<Statement<'_>, Refusal> {
+        // SQLite reads the text only up to a NUL, and would ignore the rest.
+        if sql.contains('\0') {
+            return Err(Refusal::Sql("the SQL holds a NUL byte".into()));
         }
-        // Safety: `tail` points into `c_sql`, at or before its NUL.
-        if stmt.is_null() || !unsafe { text(tail) }.trim().is_empty() {
+        self.take_refused();
+        let mut batch = Batch::new(&self.conn, sql);
+        let statement = match batch.next() {
+            Ok(Some(statement)) => statement,
+            Ok(None) => return Err(Refusal::NotOneStatement),
+            Err(e) => {
+                return Err(match self.take_refused() {
+                    Some(refused) => Refusal::Refused(refused),
+                    None => Refusal::Sql(said(&e)),
+                })
+            }
+        };
+        // Preparing what follows runs nothing; whatever it is, a second
+        // statement, a refused one or one SQLite cannot read, it is more
+        // than one statement. Comments and whitespace prepare to none.
+        if !matches!(batch.next(), Ok(None)) {
             return Err(Refusal::NotOneStatement);
         }
         // A second lock behind the authorizer, which already refused any
         // statement that writes.
-        // Safety: `stmt` is the statement just prepared.
-        if unsafe { sqlite3_stmt_readonly(stmt) } == 0 {
+        if !statement.readonly() {
             return Err(Refusal::Refused("a write".into()));
         }
         Ok(statement)
     }
 
-    fn bind(&self, stmt: *mut c_void, i: c_int, value: &Value) -> Result<(), Refusal> {
-        let too_long = |n: usize| {
-            c_int::try_from(n).map_err(|_| Refusal::Params(format!("parameter {i} is too long")))
-        };
-        // Safety: `stmt` is live and `i` one of its parameters; text and
-        // blob bytes are copied (SQLITE_TRANSIENT) before the call returns.
-        let rc = unsafe {
-            match value {
-                Value::Null => sqlite3_bind_null(stmt, i),
-                Value::Integer(n) => sqlite3_bind_int64(stmt, i, *n),
-                Value::Real(f) => sqlite3_bind_double(stmt, i, *f),
-                Value::Text(s) => sqlite3_bind_text(
-                    stmt,
-                    i,
-                    s.as_ptr().cast(),
-                    too_long(s.len())?,
-                    SQLITE_TRANSIENT,
-                ),
-                Value::Blob(b) => sqlite3_bind_blob(
-                    stmt,
-                    i,
-                    b.as_ptr().cast(),
-                    too_long(b.len())?,
-                    SQLITE_TRANSIENT,
-                ),
-            }
-        };
-        if rc != SQLITE_OK {
-            return Err(Refusal::Params(format!(
-                "bind parameter {i}: {}",
-                self.message()
-            )));
-        }
-        Ok(())
+    fn take_refused(&self) -> Option<String> {
+        self.refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 }
 
-/// Column `i` of the row `stmt` is on.
-///
-/// Safety: `stmt` has just returned SQLITE_ROW and `i` is a column of it.
-unsafe fn cell(stmt: *mut c_void, i: c_int) -> Value {
-    let bytes = |p: *const u8| {
-        let n = usize::try_from(unsafe { sqlite3_column_bytes(stmt, i) }).unwrap_or(0);
-        if p.is_null() || n == 0 {
-            &[][..]
-        } else {
-            // Safety: SQLite's buffer of `n` bytes, valid until the next step.
-            unsafe { std::slice::from_raw_parts(p, n) }
-        }
-    };
-    unsafe {
-        match sqlite3_column_type(stmt, i) {
-            SQLITE_NULL => Value::Null,
-            SQLITE_INTEGER => Value::Integer(sqlite3_column_int64(stmt, i)),
-            SQLITE_FLOAT => Value::Real(sqlite3_column_double(stmt, i)),
-            SQLITE_BLOB => Value::Blob(bytes(sqlite3_column_blob(stmt, i).cast()).to_vec()),
-            _ => Value::Text(
-                String::from_utf8_lossy(bytes(sqlite3_column_text(stmt, i))).into_owned(),
-            ),
-        }
+/// SQLite's own message for an error, without rusqlite's wrapping.
+fn said(error: &rusqlite::Error) -> String {
+    match error {
+        rusqlite::Error::SqliteFailure(_, Some(message)) => message.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn bound(value: &Value) -> ValueRef<'_> {
+    match value {
+        Value::Null => ValueRef::Null,
+        Value::Integer(n) => ValueRef::Integer(*n),
+        Value::Real(f) => ValueRef::Real(*f),
+        Value::Text(s) => ValueRef::Text(s.as_bytes()),
+        Value::Blob(b) => ValueRef::Blob(b),
+    }
+}
+
+fn cell(value: ValueRef<'_>) -> Value {
+    match value {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(n) => Value::Integer(n),
+        ValueRef::Real(f) => Value::Real(f),
+        ValueRef::Text(t) => Value::Text(String::from_utf8_lossy(t).into_owned()),
+        ValueRef::Blob(b) => Value::Blob(b.to_vec()),
     }
 }
 
@@ -832,8 +629,8 @@ mod tests {
         }
         assert!(allows(&Action::Pragma("table_info")));
         assert!(!allows(&Action::Pragma("writable_schema")));
-        assert!(!allows(&Action::Other(SQLITE_ATTACH)));
-        assert!(!allows(&Action::Other(SQLITE_INSERT)));
+        assert!(!allows(&Action::Other("ATTACH".into())));
+        assert!(!allows(&Action::Other("a write".into())));
     }
 
     /// No name is on both lists.
@@ -847,44 +644,15 @@ mod tests {
         assert!(both.is_empty(), "{both:?}");
     }
 
-    extern "C" {
-        fn sqlite3_exec(
-            db: *mut c_void,
-            sql: *const c_char,
-            callback: *const c_void,
-            arg: *mut c_void,
-            errmsg: *mut *mut c_char,
-        ) -> c_int;
-    }
-
-    const SQLITE_OPEN_READWRITE: c_int = 0x2;
-    const SQLITE_OPEN_CREATE: c_int = 0x4;
-    const SQLITE_OPEN_URI: c_int = 0x40;
-
     /// Writes a store with one table: a doltlite store at a plain path, a
     /// plain SQLite file through `file:…?doltlite_engine=sqlite`.
     fn write_store(name: &str) {
-        let c_name = CString::new(name).unwrap();
-        let mut db: *mut c_void = std::ptr::null_mut();
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_URI;
-        // Safety: `c_name` outlives the calls; `db` is closed once.
-        unsafe {
-            assert_eq!(
-                sqlite3_open_v2(c_name.as_ptr(), &mut db, flags, std::ptr::null()),
-                SQLITE_OK,
-                "open {name}"
-            );
-            let sql = CString::new("CREATE TABLE t(x)").unwrap();
-            let rc = sqlite3_exec(
-                db,
-                sql.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            );
-            sqlite3_close_v2(db);
-            assert_eq!(rc, SQLITE_OK, "create a table in {name}");
-        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_URI;
+        let conn = Connection::open_with_flags(name, flags).expect(name);
+        conn.execute_batch("CREATE TABLE t(x)").expect(name);
+        conn.close().map_err(|(_, e)| e).expect(name);
     }
 
     /// Every function name a guarded connection to `path` has registered.
@@ -967,6 +735,47 @@ mod tests {
         ] {
             assert_eq!(reader.check(read), Ok(()), "{read}");
         }
+    }
+
+    /// One statement and nothing after it but whitespace or a comment; a
+    /// second statement is refused as one, whatever it would have done.
+    #[test]
+    fn only_one_statement_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store.doltlite_db");
+        write_store(store.to_str().unwrap());
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
+        let mut reader = Reader::open(&store, deadline).unwrap();
+        for one in [
+            "SELECT 1",
+            "SELECT 1;",
+            "SELECT 1; -- a note\n",
+            "SELECT 1;\n\n",
+        ] {
+            assert_eq!(reader.check(one), Ok(()), "{one:?}");
+        }
+        for not_one in [
+            "",
+            "-- only a note",
+            "SELECT 1; SELECT 2",
+            "SELECT 1; DELETE FROM t",
+            "SELECT 1; SELECT dolt_creds_new()",
+            "SELECT 1; not sql at all",
+        ] {
+            assert_eq!(
+                reader.check(not_one),
+                Err(Refusal::NotOneStatement),
+                "{not_one:?}"
+            );
+        }
+        assert_eq!(
+            reader.check("SELECT 1\0; DELETE FROM t"),
+            Err(Refusal::Sql("the SQL holds a NUL byte".into()))
+        );
+        assert_eq!(
+            reader.check("DELETE FROM t"),
+            Err(Refusal::Refused("a write".into()))
+        );
     }
 
     fn names(names: &[Option<&str>]) -> Vec<Option<String>> {

@@ -736,42 +736,29 @@ async fn connect_pool(db_path: &Path, access: Access, on_branch: bool) -> Result
 /// registered with a destructor has its destructor run at
 /// `sqlite3_close` — the call `Pool::close()` waits on — so a no-op
 /// function whose "application data" is the lock ties the two lifetimes
-/// together. Doltlite is the SQLite API, so the C entry point is
-/// declared here rather than through `libsqlite3-sys`, which is not a
-/// direct dependency.
+/// together.
 async fn attach_writer_lock(
     conn: &mut sqlx::sqlite::SqliteConnection,
     lock: FileLock,
 ) -> std::result::Result<(), sqlx::Error> {
-    use std::ffi::{c_char, c_int, c_void};
+    use libsqlite3_sys::{
+        sqlite3_context, sqlite3_create_function_v2, sqlite3_value, SQLITE_OK, SQLITE_UTF8,
+    };
+    use std::ffi::{c_int, c_void};
 
-    extern "C" {
-        fn sqlite3_create_function_v2(
-            db: *mut c_void,
-            name: *const c_char,
-            n_arg: c_int,
-            text_rep: c_int,
-            app: *mut c_void,
-            x_func: Option<unsafe extern "C" fn(*mut c_void, c_int, *mut *mut c_void)>,
-            x_step: Option<unsafe extern "C" fn(*mut c_void, c_int, *mut *mut c_void)>,
-            x_final: Option<unsafe extern "C" fn(*mut c_void)>,
-            x_destroy: Option<unsafe extern "C" fn(*mut c_void)>,
-        ) -> c_int;
-    }
-    unsafe extern "C" fn holds(_ctx: *mut c_void, _n: c_int, _args: *mut *mut c_void) {}
+    unsafe extern "C" fn holds(_: *mut sqlite3_context, _: c_int, _: *mut *mut sqlite3_value) {}
     unsafe extern "C" fn release(app: *mut c_void) {
         // Safety: `app` is the `Box<FileLock>` leaked below, and SQLite
         // calls this exactly once, when the connection closes.
-        drop(unsafe { Box::from_raw(app as *mut FileLock) });
+        drop(unsafe { Box::from_raw(app.cast::<FileLock>()) });
     }
-    const SQLITE_UTF8: c_int = 1;
 
     let mut handle = conn.lock_handle().await?;
-    let db = handle.as_raw_handle().as_ptr() as *mut c_void;
-    let app = Box::into_raw(Box::new(lock)) as *mut c_void;
+    let db = handle.as_raw_handle().as_ptr();
+    let app = Box::into_raw(Box::new(lock)).cast::<c_void>();
     // Safety: `db` is the live connection sqlx just handed us, the name is
-    // a NUL-terminated literal, and the callbacks match SQLite's
-    // signatures (the argument types are opaque pointers on both sides).
+    // a NUL-terminated literal, and the callbacks have the types the
+    // bindings give them.
     let rc = unsafe {
         sqlite3_create_function_v2(
             db,
@@ -785,9 +772,10 @@ async fn attach_writer_lock(
             Some(release),
         )
     };
-    if rc != 0 {
+    if rc != SQLITE_OK {
         // SQLite does not run the destructor on a failed registration.
-        drop(unsafe { Box::from_raw(app as *mut FileLock) });
+        // Safety: `app` is the box leaked above, which SQLite did not keep.
+        drop(unsafe { Box::from_raw(app.cast::<FileLock>()) });
         return Err(sqlx::Error::Configuration(
             format!("register the writer-lock holder on the connection: sqlite rc {rc}").into(),
         ));

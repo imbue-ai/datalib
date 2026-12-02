@@ -396,11 +396,10 @@ async fn leave_wal(conn: &mut SqliteConnection, wait: Duration) -> Result<()> {
 
 /// Whether SQLite answered `SQLITE_BUSY`, in any of its extended forms.
 fn is_busy(e: &sqlx::Error) -> bool {
-    const SQLITE_BUSY: i32 = 5;
     e.as_database_error()
         .and_then(|d| d.code())
         .and_then(|code| code.parse::<i32>().ok())
-        .is_some_and(|code| code & 0xff == SQLITE_BUSY)
+        .is_some_and(|code| code & 0xff == libsqlite3_sys::SQLITE_BUSY)
 }
 
 pub struct InferenceCache {

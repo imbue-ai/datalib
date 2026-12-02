@@ -379,9 +379,15 @@ datalib/
                    walked many rows for few. Every binary that opens a
                    store installs it.
     sql_guard/     reads SQL a caller wrote, and nothing else: a
-                   read-only open over SQLite's C API, the authorizer,
+                   read-only open through rusqlite, the authorizer,
                    deadline and one-statement check, parameters by name
                    or position; behind the search applet's `POST /sql`.
+    header_check/  compiles the C declarations a Rust file makes against
+                   the header they bind, as a `cc_test`: the SQLite
+                   bindings against doltlite's, the embedder's against
+                   its shim's (header_check/README.md). Rust reaches
+                   SQLite's C API only through `libsqlite3-sys`'s
+                   bindings or rusqlite, never a declaration of its own.
     blob_store/    the blob store's shape and its reader: the one table
                    of a step's data `datalib-http` serves.
     core/          the app stores plus re-exports of `runtime`.

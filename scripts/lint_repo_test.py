@@ -1,4 +1,4 @@
-"""lint_repo.py's checks on what can be misspelled: checks 11, 19, 20, 23, 24, 25 and 26."""
+"""lint_repo.py's checks on what can be misspelled: checks 11, 19, 20, 23, 24, 25, 26 and 27."""
 
 from __future__ import annotations
 
@@ -14,9 +14,11 @@ from lint_repo import (
     release_grant_problems,
     release_key_problems,
     server_step_program_problems,
+    sqlite_bypasses,
     step_program_mentions,
     ui_code_sinks,
     unliteral_opens,
+    wrong_for_doltlite,
 )
 
 
@@ -567,6 +569,61 @@ class InternedKindTest(unittest.TestCase):
     def test_a_comment_naming_it_is_not_a_call(self):
         files = {"a.rs": "/// Only a crate's kinds.rs calls `Kind::interned(..)`.\n"}
         self.assertEqual(interned_outside_kinds_rs(files), [])
+
+
+class SqliteBindingsTest(unittest.TestCase):
+    """Check 27: SQLite's C API comes from the checked bindings."""
+
+    def test_a_hand_written_declaration_or_number_is_refused(self):
+        files = {
+            "datalib/backend/a/src/lib.rs": (
+                'extern "C" {\n'
+                "    fn sqlite3_db_config(db: *mut c_void, op: c_int, ...) -> c_int;\n"
+                "    pub fn sqlite3_create_function_v2(\n"
+                "        db: *mut c_void,\n"
+                "    ) -> c_int;\n"
+                "    static mut sqlite3_temp_directory: *mut c_char;\n"
+                "}\n"
+                "fn f() {\n    const SQLITE_BUSY: i32 = 5;\n}\n"
+            ),
+        }
+        self.assertEqual(
+            sqlite_bypasses(files, []),
+            [
+                "datalib/backend/a/src/lib.rs:2: declares sqlite3_db_config",
+                "datalib/backend/a/src/lib.rs:3: declares sqlite3_create_function_v2",
+                "datalib/backend/a/src/lib.rs:6: declares sqlite3_temp_directory",
+                "datalib/backend/a/src/lib.rs:9: copies the number of SQLITE_BUSY",
+            ],
+        )
+
+    def test_the_bindings_a_definition_and_a_comment_are_not(self):
+        files = {
+            "datalib/backend/a/src/lib.rs": (
+                "// fn sqlite3_free(p: *mut c_void);\n"
+                "use libsqlite3_sys::{sqlite3_db_config, SQLITE_BUSY};\n"
+                "unsafe { ffi::sqlite3_free(p.cast()); }\n"
+                "pub const SQLITE_MAX_VARIABLES: usize = datalib_sql::values::MAX_VARIABLES;\n"
+                "fn sqlite3_like(x: i32) -> i32 { x }\n"
+            ),
+            "datalib/backend/header_check/src/lib.rs": 'r"fn sqlite3_free(p: *mut c_void);"\n',
+        }
+        self.assertEqual(sqlite_bypasses(files, []), [])
+
+    def test_a_constant_the_bindings_have_wrong_is_refused(self):
+        build = (
+            "BINDINGS_WRONG_FOR_DOLTLITE = {\n"
+            '    "SQLITE_DBCONFIG_MAX": "the largest op number",\n'
+            '    "SQLITE_VERSION_NUMBER": "the bindings\' version",\n'
+            "}\n"
+        )
+        wrong = wrong_for_doltlite(build)
+        self.assertEqual(wrong, ["SQLITE_DBCONFIG_MAX", "SQLITE_VERSION_NUMBER"])
+        files = {"a.rs": "let v = libsqlite3_sys::SQLITE_VERSION_NUMBER;\n"}
+        self.assertEqual(
+            sqlite_bypasses(files, wrong),
+            ["a.rs:1: names SQLITE_VERSION_NUMBER, which the bindings have wrong"],
+        )
 
 
 if __name__ == "__main__":
