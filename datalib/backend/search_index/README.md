@@ -37,8 +37,14 @@ text (`PUT_BYTES`) and removes 500 documents at a time, so it never holds
 the grid back for long either.
 
 **`search_state.generation`** rises with every write that changes what
-the index holds, so search knows to read its vectors again without
-watching a file the grid writes far more often.
+the index holds, so search knows to read its documents again without
+watching a file the grid writes far more often. The applet's held
+chunks (`HeldVectors` in `unified_grid_and_search_index`) are read again
+only when it or the inference cache's file has moved; a write of the
+grid alone moves the shared file and nothing else, and costs one read of
+the generation. A new index starts the generation at a random number,
+so tables emptied and made again never count up to the number a reader
+last saw.
 
 **Rows are named by uuid**, the message's `grid_rows.uuid`, not by the
 grid's integer row id. A row removed and written again (a source reset,
