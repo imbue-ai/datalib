@@ -30,7 +30,9 @@ use datalib_etl::processor::RunCtx;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems;
 use datalib_problems::Reason;
-use datalib_remote_fetch::{fetch, host_key, Fetched as Media, Refusal, RemotePolicy, MAX_BYTES};
+use datalib_remote_fetch::{
+    fetch, host_key, target, Fetched as Media, Refusal, RemotePolicy, MAX_BYTES,
+};
 use datalib_sql::{sql_id, Sql};
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
@@ -281,9 +283,11 @@ struct MediaFetcher<'a, E> {
 }
 
 impl<E> MediaFetcher<'_, E> {
-    /// The bytes the retired proxy kept for `url`, where it kept them.
+    /// The bytes the retired proxy kept for `url`, where it kept them. It
+    /// keyed each by the URL as `target` writes it.
     async fn kept_copy(&self, url: &str) -> Option<std::result::Result<Media, Refusal>> {
-        let (path, content_type) = self.kept.of(url)?;
+        let keyed = target(url).ok()?;
+        let (path, content_type) = self.kept.of(keyed.as_str())?;
         let body = tokio::fs::read(&path).await.ok()?;
         Some(if body.len() > self.max_bytes {
             Err(Refusal::TooLarge)

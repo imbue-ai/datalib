@@ -224,14 +224,17 @@ async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
 
 /// The server's proxy kept an image a person let load before the source
 /// fetched remote media itself; the host may have deleted it since. The
-/// download takes the kept copy and never asks the host.
+/// download takes the kept copy and never asks the host, though the email
+/// spells the URL otherwise than the proxy, which keyed it as `url::Url`
+/// writes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_image_the_retired_proxy_kept_is_taken_from_its_copy() {
     let (port, shield_hits, _) = stand_in_host().await;
+    let written = format!("HTTP://127.0.0.1:{port}/shield.png");
     let shield = format!("http://127.0.0.1:{port}/shield.png");
     let pixel = format!("http://127.0.0.1:{port}/pixel.gif");
     let dir = tempfile::tempdir().unwrap();
-    let (_tmp, db_path) = one_email(dir.path(), &shield, &pixel).await;
+    let (_tmp, db_path) = one_email(dir.path(), &written, &pixel).await;
     let kept_dir = tempfile::tempdir().unwrap();
     let sha256 = "5e".repeat(32);
     std::fs::write(
@@ -255,7 +258,7 @@ async fn an_image_the_retired_proxy_kept_is_taken_from_its_copy() {
         .into(),
     };
 
-    let allows = vec![allow(AllowScope::Url, &shield)];
+    let allows = vec![allow(AllowScope::Url, &written)];
     assert_eq!(pass_keeping(&db_path, allows, kept).await, (1, 1, 1));
     assert_eq!(
         shield_hits.load(Ordering::SeqCst),
