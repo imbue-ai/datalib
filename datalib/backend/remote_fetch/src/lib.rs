@@ -7,16 +7,10 @@
 //! caller's size is kept. No cookie, no referrer.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use reqwest::header;
 use url::{Host, Url};
-
-/// Set to `1` to let a fetch reach loopback and private addresses —
-/// for a test whose stand-in remote host is on this machine. Logged
-/// when it is on, because it removes the one guard a fetch has.
-pub const ALLOW_PRIVATE_ENV: &str = "DATALIB_REMOTE_MEDIA_ALLOW_PRIVATE";
 
 /// Larger than any image an email or a chat embeds; a body past this
 /// is not media but a mistake or an attack on the fetcher's memory.
@@ -25,34 +19,19 @@ pub const MAX_REDIRECTS: usize = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The default is the one every download runs under. `allow_private`
+/// lets a fetch reach loopback and private addresses, for a test whose
+/// stand-in remote host is on this machine.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RemotePolicy {
     pub allow_private: bool,
 }
 
-impl RemotePolicy {
-    /// This process's policy, read from the environment once.
-    pub fn current() -> Self {
-        static POLICY: OnceLock<RemotePolicy> = OnceLock::new();
-        *POLICY.get_or_init(|| {
-            let allow_private = std::env::var(ALLOW_PRIVATE_ENV).is_ok_and(|v| v == "1");
-            if allow_private {
-                tracing::warn!("{ALLOW_PRIVATE_ENV}=1: a remote fetch may reach private addresses");
-            }
-            RemotePolicy { allow_private }
-        })
-    }
-}
-
-/// Why a fetch did not produce media. Each maps to one status: a
-/// malformed request is the caller's (400), a private target or a URL
-/// no allow row covers is refused (403), and everything upstream did
-/// or failed to do is a bad gateway (502) with the reason in the body.
+/// Why a fetch did not produce media.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
     NotHttp(String),
     NoHost,
-    NotAllowed(String),
     PrivateAddress(IpAddr),
     Unresolvable(String),
     TooManyRedirects,
@@ -68,7 +47,6 @@ impl Refusal {
     pub fn logged(&self) -> String {
         match self {
             Refusal::NotHttp(_) => "not an http(s) URL".to_string(),
-            Refusal::NotAllowed(_) => "refused: no rule lets it load".to_string(),
             other => other.to_string(),
         }
     }
@@ -79,7 +57,6 @@ impl std::fmt::Display for Refusal {
         match self {
             Refusal::NotHttp(u) => write!(f, "not an http(s) URL: {u}"),
             Refusal::NoHost => write!(f, "the URL names no host"),
-            Refusal::NotAllowed(u) => write!(f, "refused: no rule lets {u} load"),
             Refusal::PrivateAddress(ip) => {
                 write!(f, "refused: the host resolves to a private address ({ip})")
             }
@@ -100,7 +77,7 @@ pub struct Fetched {
     pub body: Vec<u8>,
 }
 
-/// An address the route may fetch from: routable on the public
+/// An address a fetch may reach: routable on the public
 /// internet. Everything the machine or its LAN answers on is refused —
 /// loopback, RFC 1918 and the carrier-grade range, link-local (which is
 /// where cloud metadata services live) and every other special-purpose
@@ -161,7 +138,7 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
     }
 }
 
-/// The URL as something this route will fetch: http or https, with a
+/// The URL as something a fetch will reach: http or https, with a
 /// host. Nothing about the address is decided here; that needs a
 /// lookup.
 pub fn target(raw: &str) -> Result<Url, Refusal> {

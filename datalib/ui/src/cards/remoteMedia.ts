@@ -147,6 +147,10 @@ export const WAITING_CLASS = "remote-waiting";
 /** On a held-back element its body names only by its URL: no source
  *  keeps a copy, so it never loads. */
 export const NOT_KEPT_CLASS = "remote-not-kept";
+/** The URL of the first reference held back on an element that its body
+ *  names by a key: what its placeholder offers to load, though a bare URL
+ *  sits in an earlier attribute. */
+export const KEYED_ATTR = "data-remote-keyed";
 export const CHIP_CLASS = "remote-media";
 
 /** Take a remote reference off the element, keeping it for the
@@ -196,12 +200,13 @@ export function decorateRemoteMedia(root: ParentNode): void {
     ),
   )) {
     if (el.previousElementSibling?.classList.contains(CHIP_CLASS)) continue;
-    const url = primaryUrl(el);
+    const notKept = el.classList.contains(NOT_KEPT_CLASS);
+    const url = (notKept ? null : el.getAttribute(KEYED_ATTR)) ?? primaryUrl(el);
     if (!url) continue;
     const doc = el.ownerDocument;
-    const notKept = el.classList.contains(NOT_KEPT_CLASS);
     const chip = doc.createElement(notKept ? "span" : "button");
-    if (chip instanceof HTMLButtonElement) chip.type = "button";
+    // Not `instanceof`: the body is in the document frame, another realm.
+    if (!notKept) chip.setAttribute("type", "button");
     chip.className = CHIP_CLASS;
     const pixel = isTrackingPixel(el);
     if (pixel) chip.classList.add(`${CHIP_CLASS}--pixel`);

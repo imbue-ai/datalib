@@ -419,9 +419,12 @@ lets it, by a row in the app's allow store (`docs/dev/app_stores.md`
    fetched through `datalib_remote_fetch`
    (`datalib_etl_web::remote_media::fetch_allowed`). That fetch reaches only public
    addresses, keeps only an image, video or audio answer, and holds it to
-   `common.blob_size_limit_bytes` and 50 MiB. Its bytes go into this
-   source's CAS like any other file, and the same URL under another email
-   is not fetched again.
+   `common.blob_size_limit_bytes` and 50 MiB. A URL the app server's
+   retired proxy kept a copy of under `system/remote_media/` is taken
+   from that copy instead, and its host is not asked
+   (`datalib_core::asked_for::kept`). Its bytes go into this source's CAS
+   like any other file, and the same URL under another email is not
+   fetched again.
 
 An answer that no later run would change (a 404 or 410, not media, a
 private address, too many redirects) deletes the edge, and the email is

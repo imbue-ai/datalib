@@ -3,8 +3,9 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 # One remote image or media file fetched from a URL somebody else
 # wrote, behind the guard that keeps it off the machine's own network.
 # Linked by a download that owes the remote images a person let load,
-# and by the app server for `host_key`, which names a host as an allow
-# row does.
+# and by the app server, which reads a URL and names its host as an
+# allow row does (`target`, `host_key`) and judges a served file's type
+# and charset (`mime_essence`, `is_token`).
 rust_library(
     name = "datalib_remote_fetch",
     srcs = glob(["src/**/*.rs"]),
@@ -26,6 +27,20 @@ rust_test(
     size = "small",
     crate = ":datalib_remote_fetch",
     deps = ["@datalib_crates//:tokio"],
+)
+
+# What a fetch brings back from a stand-in host on loopback.
+rust_test(
+    name = "fetch_test",
+    size = "small",
+    srcs = ["tests/fetch.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_remote_fetch",
+        "@datalib_crates//:axum",
+        "@datalib_crates//:futures",
+        "@datalib_crates//:tokio",
+    ],
 )
 
 # A fetch ignores a proxy the environment names. Alone, because the

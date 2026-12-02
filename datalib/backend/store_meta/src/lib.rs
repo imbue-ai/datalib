@@ -66,7 +66,7 @@ pub enum StoreKind {
     /// the free space on its disk, over time. Plain SQLite.
     DiskStats,
     /// `system/remote_media.doltlite_db`: what remote media a person
-    /// let a document load, and the URLs fetched into the download CAS.
+    /// let a document load, and the URLs the retired proxy kept.
     RemoteMedia,
     /// `system/runs/runs.sqlite`: every run's step states, log and metrics.
     Runs,
