@@ -262,6 +262,7 @@ fn routes() -> Router<Index> {
         .route("/index_state", post(index_state))
         .route("/docs", get(list_docs))
         .route("/people", post(people))
+        .route("/said_by_sources", post(said_by_sources))
         .route("/people/contacts", get(people_list::contact_counts))
         .route("/people/unfiled", get(people_list::unfiled))
         .route("/embedding_map", get(map::handler))
@@ -1545,6 +1546,50 @@ async fn people(
             Err(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+struct SaidBody {
+    targets: Vec<String>,
+}
+
+/// `{said: {<target>: [{kind, value, source_id}]}}`: what the sources said
+/// of each target that a person's annotations say too, their labels,
+/// keywords, stars and pick (`source_said`), for a document, a message
+/// or a photo; nothing for anything else, which no source annotates.
+async fn said_by_sources(
+    State(s): State<Index>,
+    Json(body): Json<SaidBody>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let mut out = serde_json::Map::new();
+    for t in &body.targets {
+        let (documents, rows): (Vec<String>, Vec<String>) = match datalib_uri::Name::parse(t) {
+            Some(datalib_uri::Name::Doc {
+                page,
+                section: None,
+            }) => (vec![page], Vec::new()),
+            Some(datalib_uri::Name::Doc {
+                section: Some(section),
+                ..
+            }) => (Vec::new(), vec![section]),
+            Some(datalib_uri::Name::Photo { id }) => (Vec::new(), vec![id]),
+            _ => (Vec::new(), Vec::new()),
+        };
+        if documents.is_empty() && rows.is_empty() {
+            out.insert(t.clone(), serde_json::json!([]));
+            continue;
+        }
+        match s.repo.said_by_sources(&documents, &rows).await {
+            Ok(said) => {
+                out.insert(t.clone(), serde_json::json!(said));
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "could not read what the sources said");
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        }
+    }
+    Ok(Json(serde_json::json!({ "said": out })))
 }
 
 /// `parsed` with each `me` and `contact:` value given the handles it

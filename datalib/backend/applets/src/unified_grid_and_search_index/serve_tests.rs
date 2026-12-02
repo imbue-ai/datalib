@@ -1704,3 +1704,53 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
         "a label on a contact finds what their handles took part in"
     );
 }
+
+/// What a source said of a document that a person's annotations say too,
+/// its labels, is read off the index's terms for the Annotations card;
+/// what no source annotates, a contact, says nothing.
+#[test]
+fn what_the_sources_said_of_a_thing_is_read_off_its_terms() {
+    let root = tempfile::tempdir().unwrap();
+    datalib_search_fixture::copy_grid_index(root.path());
+    let mut child = applet()
+        .env(super::DATA_ROOT_ENV, root.path())
+        .current_dir(root.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start the applet");
+    let port = printed_port(&mut child);
+    let (status, labelled) = post(
+        port,
+        "/sql",
+        &serde_json::json!({
+            "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
+            "sql": "SELECT g.conversation_uuid, v.value FROM grid_rows g \
+                    JOIN terms t ON t.row_id = g.rowid JOIN vals v ON v.val_id = t.val_id \
+                    WHERE t.kind = 8 ORDER BY 1, 2 LIMIT 1",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{labelled}");
+    let thread = labelled["rows"][0][0]
+        .as_str()
+        .expect("a document a source filed under a label")
+        .to_string();
+    let label = labelled["rows"][0][1].as_str().unwrap().to_string();
+    let doc = format!("datalib:doc/{thread}");
+    let contact = "datalib:contact/4b1d0000-0000-4000-8000-000000000005";
+    let (status, said) = post(
+        port,
+        "/said_by_sources",
+        &serde_json::json!({ "targets": [doc, contact] }).to_string(),
+    );
+    assert_eq!(status, 200, "{said}");
+    let of_doc = said["said"][&doc].as_array().unwrap();
+    assert!(
+        of_doc.iter().any(|s| s["kind"] == "label"
+            && s["value"] == label.as_str()
+            && s["source_id"].is_string()),
+        "{said}"
+    );
+    assert_eq!(said["said"][contact], serde_json::json!([]));
+    child.kill().ok();
+}

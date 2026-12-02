@@ -1408,10 +1408,7 @@ fn answered(rows: Vec<AnnotationRow>, labels: &[LabelRow]) -> Vec<Annotation> {
                     .as_ref()
                     .and_then(|l| paths.get(l).cloned())
                     .unwrap_or_default(),
-                label_role: r
-                    .label_uuid
-                    .as_deref()
-                    .and_then(|l| roles.get(l).copied()),
+                label_role: r.label_uuid.as_deref().and_then(|l| roles.get(l).copied()),
                 annotation_uuid: r.annotation_uuid,
                 kind: r.kind,
                 target: r.target,

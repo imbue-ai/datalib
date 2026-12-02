@@ -197,6 +197,42 @@ export async function review(uuids: string[], yes: boolean): Promise<number> {
   return r.confirmed ?? r.turned_down ?? 0;
 }
 
+// ── What the sources said ──────────────────────────────────────────────
+
+/** One thing a source said that a person's annotations say too: a label
+ *  or keyword it filed the thing under, its stars, its pick. Drawn
+ *  without the mark: it is the source's. */
+export type SourceSaid = {
+  kind: "label" | "keyword" | "rating" | "pick";
+  value: string;
+  source_id: string;
+};
+
+/** What the sources said of each target, read off the grid index by the
+ *  grid applet (`POST /said_by_sources`). */
+export async function saidBySources(targets: string[]): Promise<Record<string, SourceSaid[]>> {
+  const r = await fetch("/applet/unified_grid_and_search_index/said_by_sources", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ targets }),
+  });
+  if (!r.ok) throw new Error(`said_by_sources → ${r.status}: ${await r.text()}`);
+  return ((await r.json()) as { said: Record<string, SourceSaid[]> }).said;
+}
+
+/** What a source's own annotation says, in a few words. */
+export function sourceSaidText(s: SourceSaid): string {
+  switch (s.kind) {
+    case "rating":
+      return "\u2605".repeat(Number(s.value) || 0);
+    case "pick":
+      return s.value === "up" ? "picked" : "rejected";
+    case "label":
+    case "keyword":
+      return s.value;
+  }
+}
+
 // ── How it reads ───────────────────────────────────────────────────────
 
 /** A label of a person's, as it is drawn: the mark, then its path. */

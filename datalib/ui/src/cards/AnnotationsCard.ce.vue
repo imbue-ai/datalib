@@ -29,10 +29,13 @@ import {
   removeLabel,
   renameLabel,
   review,
+  saidBySources,
+  sourceSaidText,
   suggestions as readSuggestions,
   suggestionText,
   type Annotation,
   type Label,
+  type SourceSaid,
 } from "./annotations";
 import { chipElAt, chipOf, runChipAction } from "./chipActions";
 import { movesPeople } from "./contacts";
@@ -64,6 +67,8 @@ filed nowhere and no search finds it. <em>No</em> is remembered.</p>`);
 
 const all = ref<Label[]>([]);
 const said = ref<Annotation[]>([]);
+/// What the sources said of the thing, drawn without the mark.
+const fromSources = ref<SourceSaid[]>([]);
 const theLabel = ref<Label | null>(null);
 const filed = ref<Annotation[]>([]);
 const waiting = ref<Annotation[]>([]);
@@ -98,6 +103,10 @@ async function load() {
     all.value = labels;
     if (mode === "thing" && target) {
       said.value = (await about([target]))[target] ?? [];
+      // A library with no index yet has nothing from its sources to show.
+      fromSources.value =
+        (await saidBySources([target]).catch((): Record<string, SourceSaid[]> => ({})))[target] ??
+        [];
     } else if (mode === "label" && labelUuid) {
       const got = await labelWithFiled(labelUuid);
       theLabel.value = got.label;
@@ -379,6 +388,20 @@ onBeforeUnmount(() => stop?.());
         </form>
       </section>
 
+      <section v-if="fromSources.length" class="annotations-section" aria-label="From the source">
+        <h3>From the source</h3>
+        <div class="annotations-labels">
+          <span
+            v-for="s in fromSources"
+            :key="`${s.source_id}\u0000${s.kind}\u0000${s.value}`"
+            class="annotation-label annotation-source"
+            :title="`${s.source_id} says this (${s.kind})`"
+          >
+            {{ sourceSaidText(s) }}
+          </span>
+        </div>
+      </section>
+
       <section v-if="now.waiting.length" class="annotations-section" aria-label="Suggested">
         <h3>Suggested</h3>
         <ul class="annotations-list">
@@ -545,6 +568,9 @@ onBeforeUnmount(() => stop?.());
   border: 1px solid var(--datalib-border-soft);
   border-radius: 999px;
   background: var(--datalib-surface);
+}
+.annotation-source {
+  border-style: dashed;
 }
 .annotation-out {
   color: var(--datalib-muted);
