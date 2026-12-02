@@ -285,14 +285,15 @@ const keyHeld = computed(() => {
   return (address: string) => keysHeld.value.has(address);
 });
 
-/// One entry per distinct URL.
+/// One entry per distinct URL: the one named by its key, where the body
+/// names it both bare and by its key, since that one can load.
 const remoteUnique = computed<RemoteRef[]>(() => {
-  const seen = new Set<string>();
-  return remoteRefs.value.filter((r) => {
-    if (seen.has(r.url)) return false;
-    seen.add(r.url);
-    return true;
-  });
+  const byUrl = new Map<string, RemoteRef>();
+  for (const r of remoteRefs.value) {
+    const seen = byUrl.get(r.url);
+    if (!seen || (!seen.key && r.key)) byUrl.set(r.url, r);
+  }
+  return [...byUrl.values()];
 });
 /// Named by a key its source's download has not fetched, and not let load.
 const remotePending = computed(() =>
