@@ -1,9 +1,8 @@
 # The Annotations applet: what a person says about anything
 
 *Proposal (2026-12-01). Step 1 is built (#2161). Steps 2, 4, 6 and 7
-are built on the branch `claude/dazzling-fermi-gmiyut`, with step 3's
-chip menu, and steps 5 and 8 are not; where the build differs from what
-follows, this is what was built
+are built (#2213), with step 3's chip menu, and steps 5 and 8 are not;
+where the build differs from what follows, this is what was built
 ([`annotations/README.md`](../../../datalib/backend/annotations/README.md)
 is the reference):*
 
