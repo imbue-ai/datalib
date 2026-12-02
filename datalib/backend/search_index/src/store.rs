@@ -101,9 +101,13 @@ impl Index {
         let pool = crate::file::open(path, &DDL, WAIT_FOR_THE_GRID)
             .await
             .with_context(|| format!("open the search index in {}", path.display()))?;
+        // A random start: a reader compares the generation with the one it
+        // read last, and tables emptied and made again must not count up
+        // to that number with other documents in them.
         let started = sql!(
             "search_index.store.insert_initial_generation",
-            "INSERT INTO search_state (id, generation) VALUES (1, 0) ON CONFLICT (id) DO NOTHING"
+            "INSERT INTO search_state (id, generation) VALUES (1, abs(random() / 2)) \
+             ON CONFLICT (id) DO NOTHING"
         )
         .query()
         .execute(&pool)
