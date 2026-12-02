@@ -18,7 +18,7 @@ test.describe("new-card gallery (outside edit mode)", () => {
 
     // The gallery card appears, builtins listed by title.
     const galleryRows = page.locator(".gv-row");
-    await expect(galleryRows.first()).toContainText("Contacts");
+    await expect(galleryRows.first()).toContainText("Annotations");
     await expect(cardOf(page, "galleryView()")).toHaveCount(1);
 
     // Pick "Markdown Document" → the gallery card becomes the document picker.
