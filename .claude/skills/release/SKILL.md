@@ -229,12 +229,12 @@ published from a local machine — the tag is the trigger.
     checks out:
 
     ```sh
-    gh release download vX.Y.Z -p 'datalib-sample-library.tar.gz*' -D /tmp/sample-vX.Y.Z
-    gh attestation verify /tmp/sample-vX.Y.Z/datalib-sample-library.tar.gz \
+    gh release download vX.Y.Z -p 'star_trek_tng_demo_library.zip*' -D /tmp/sample-vX.Y.Z
+    gh attestation verify /tmp/sample-vX.Y.Z/star_trek_tng_demo_library.zip \
       --repo imbue-ai/datalib \
       --signer-workflow imbue-ai/datalib/.github/workflows/release.yml \
       --source-ref refs/tags/vX.Y.Z
-    cat /tmp/sample-vX.Y.Z/datalib-sample-library.tar.gz.sha256
+    cat /tmp/sample-vX.Y.Z/star_trek_tng_demo_library.zip.sha256
     ```
 
     Add `("X.Y.Z", "<that sha256>")` to `SAMPLE_LIBRARIES` in

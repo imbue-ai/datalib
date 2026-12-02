@@ -18,10 +18,10 @@ import os
 import sqlite3
 import subprocess
 import sys
-import tarfile
 import tempfile
 import tomllib
 import unittest
+import zipfile
 from pathlib import Path
 
 # The fixture's own clock (tests/fixtures/README.md §"Conventions").
@@ -35,9 +35,9 @@ BIN_DIR: Path
 def lay_down(library: Path, into: Path) -> Path:
     """The library at a path under `into`: the archive unpacked, its one
     top folder the root, or the root `materialize_tng_root` lays down."""
-    if library.name.endswith(".tar.gz"):
-        with tarfile.open(library) as tar:
-            tar.extractall(into, filter="data")
+    if library.name.endswith(".zip"):
+        with zipfile.ZipFile(library) as zf:
+            zf.extractall(into)
         (top,) = into.iterdir()
         return top
     root = into / "library"

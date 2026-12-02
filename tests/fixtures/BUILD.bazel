@@ -644,7 +644,7 @@ genrule(
         "//tests/fixtures/curated:tng",
         "//third-party/embedding_models:embeddinggemma",
     ],
-    outs = ["sample/datalib-sample-library.tar.gz"],
+    outs = ["sample/star_trek_tng_demo_library.zip"],
     tools = [":make_sample_library"],
     cmd = " ".join([
         "$(execpath :make_sample_library)",

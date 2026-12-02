@@ -2,22 +2,28 @@
 as a folder a person unpacks anywhere and opens with the app
 (docs/user/sample_library.md). `lay_tng_root.sh` lays the stores down;
 this adds Picard's curated stores, writes a config that names nothing
-outside the folder, and packs it as `datalib-sample-library/…`, each
-entry in name order with no owner or time of its own.
+outside the folder, and packs it as a zip, which every platform opens:
+`star_trek_tng_demo_library.datalib/…`, each entry in name order with no
+time of its own.
 
-    make_sample_library.py <out.tar.gz> <datalib_curated.tar> <applets.toml>
+    make_sample_library.py <out.zip> <datalib_curated.tar> <applets.toml>
         <lay_tng_root.sh> <lay_tng_root.sh's arguments after the root>…
 """
 
-import gzip
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 
-TOP = "datalib-sample-library"
+TOP = "star_trek_tng_demo_library.datalib"
+
+# The earliest time a zip entry can record: every entry gets it, so the
+# archive is the same bytes for the same stores.
+ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 
 # Where the library's config says its inputs are, as the fixture build
 # leaves it (`run_sync_pipeline.py`'s INPUTS).
@@ -56,32 +62,30 @@ def is_lock(name):
 
 
 def pack(root, out):
-    """`root` as `TOP/…`, gzipped with no name or time in its header, so the
+    """`root` as `TOP/…`, zipped with no time or owner of its own, so the
     archive is the same bytes for the same stores."""
 
-    def plain(info):
-        info.uid = info.gid = 0
-        info.uname = info.gname = ""
-        info.mtime = 0
-        info.mode = 0o755 if info.isdir() else 0o644
+    def entry(arcname, mode):
+        info = zipfile.ZipInfo(arcname, date_time=ZIP_EPOCH)
+        info.create_system = 3  # Unix, so an unzip there keeps the modes
+        info.external_attr = mode << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
         return info
 
-    with (
-        open(out, "wb") as raw,
-        gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz,
-        tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar,
-    ):
+    with zipfile.ZipFile(out, "w") as zf:
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames.sort()
             rel = os.path.relpath(dirpath, os.path.dirname(root))
-            tar.add(dirpath, arcname=rel, recursive=False, filter=plain)
+            zf.writestr(entry(rel + "/", stat.S_IFDIR | 0o755), b"")
             for name in sorted(filenames):
                 if is_lock(name):
                     continue
                 path = os.path.join(dirpath, name)
                 if os.path.islink(path):
                     raise SystemExit(f"a link in the sample library: {path}")
-                tar.add(path, arcname=os.path.join(rel, name), filter=plain)
+                with open(path, "rb") as f:
+                    data = f.read()
+                zf.writestr(entry(f"{rel}/{name}", stat.S_IFREG | 0o644), data)
 
 
 def main(out, curated_tar, applets_toml, lay, *lay_args):

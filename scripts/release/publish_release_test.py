@@ -164,8 +164,8 @@ class WhatIsTakenTest(ArtifactsCase):
             CUDA_IMAGE_DIGEST,
         }
         sample = {
-            "datalib-sample-library.tar.gz",
-            "datalib-sample-library.tar.gz.sha256",
+            "star_trek_tng_demo_library.zip",
+            "star_trek_tng_demo_library.zip.sha256",
         }
         expected = {f for files in expected_artifacts().values() for f in files}
         self.assertEqual(expected, shipped | {IMAGE_DIGEST} | cuda | sample)
