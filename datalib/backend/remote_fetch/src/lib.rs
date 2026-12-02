@@ -7,16 +7,10 @@
 //! caller's size is kept. No cookie, no referrer.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use reqwest::header;
 use url::{Host, Url};
-
-/// Set to `1` to let a fetch reach loopback and private addresses —
-/// for a test whose stand-in remote host is on this machine. Logged
-/// when it is on, because it removes the one guard a fetch has.
-pub const ALLOW_PRIVATE_ENV: &str = "DATALIB_REMOTE_MEDIA_ALLOW_PRIVATE";
 
 /// Larger than any image an email or a chat embeds; a body past this
 /// is not media but a mistake or an attack on the fetcher's memory.
@@ -25,23 +19,12 @@ pub const MAX_REDIRECTS: usize = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The default is the one every download runs under. `allow_private`
+/// lets a fetch reach loopback and private addresses, for a test whose
+/// stand-in remote host is on this machine.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RemotePolicy {
     pub allow_private: bool,
-}
-
-impl RemotePolicy {
-    /// This process's policy, read from the environment once.
-    pub fn current() -> Self {
-        static POLICY: OnceLock<RemotePolicy> = OnceLock::new();
-        *POLICY.get_or_init(|| {
-            let allow_private = std::env::var(ALLOW_PRIVATE_ENV).is_ok_and(|v| v == "1");
-            if allow_private {
-                tracing::warn!("{ALLOW_PRIVATE_ENV}=1: a remote fetch may reach private addresses");
-            }
-            RemotePolicy { allow_private }
-        })
-    }
 }
 
 /// Why a fetch did not produce media.

@@ -47,7 +47,7 @@ pub struct Options<'a> {
     pub source_id: &'a str,
     pub allows: &'a [RemoteMediaAllowRow],
     pub blob_size_limit_bytes: Option<u64>,
-    /// `RemotePolicy::current()` but in a test whose stand-in host is on
+    /// `RemotePolicy::default()` but in a test whose stand-in host is on
     /// this machine.
     pub policy: RemotePolicy,
     pub control: &'a DownloadControl,
@@ -72,7 +72,7 @@ impl<'a> Options<'a> {
             source_id: ctx.name,
             allows,
             blob_size_limit_bytes: None,
-            policy: RemotePolicy::current(),
+            policy: RemotePolicy::default(),
             control: ctx.control,
             sealer,
             kept: ctx.kept(),
