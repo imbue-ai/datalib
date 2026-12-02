@@ -2,7 +2,7 @@
 //! search index the TNG fixture builds: a first run lays every embedded
 //! document out afresh, a second starts from the first, and a reset
 //! deletes the map so the next run starts over.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::Value;
@@ -10,24 +10,15 @@ use serde_json::Value;
 const STEP: &str = "unified_grid_and_search_index/embedding_map";
 
 fn materialize(root: &Path) {
-    for (var, at) in [
-        (
-            "SEARCH_INDEX_GRID",
-            datalib_runtime::layout::grid_index_db(root),
-        ),
-        (
-            "SEARCH_INDEX_CACHE",
-            datalib_runtime::layout::inference_cache_db(root),
-        ),
-    ] {
-        let from = std::env::var_os(var).unwrap_or_else(|| panic!("{var}"));
-        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::fs::copy(from, &at).unwrap();
-        let mut perms = std::fs::metadata(&at).unwrap().permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        perms.set_readonly(false);
-        std::fs::set_permissions(&at, perms).unwrap();
-    }
+    let from = |var: &str| PathBuf::from(std::env::var_os(var).unwrap_or_else(|| panic!("{var}")));
+    let grid = datalib_runtime::layout::grid_index_db(root);
+    std::fs::create_dir_all(grid.parent().unwrap()).unwrap();
+    std::fs::write(&grid, std::fs::read(from("SEARCH_INDEX_GRID")).unwrap()).unwrap();
+    datalib_search_index::vector_file::copy_cache(
+        &from("SEARCH_INDEX_CACHE"),
+        &datalib_runtime::layout::inference_cache_db(root),
+    )
+    .unwrap();
 }
 
 /// Run the step and return its outcome line.

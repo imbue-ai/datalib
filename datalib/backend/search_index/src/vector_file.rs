@@ -208,7 +208,7 @@ impl std::fmt::Display for GenerationGone {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} was replaced while it was being opened",
+            "{} is gone: the inference cache names it, and it was deleted or replaced",
             self.0.display()
         )
     }
