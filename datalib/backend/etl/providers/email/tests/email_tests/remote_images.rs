@@ -237,11 +237,8 @@ async fn an_image_the_retired_proxy_kept_is_taken_from_its_copy() {
     let (_tmp, db_path) = one_email(dir.path(), &written, &pixel).await;
     let kept_dir = tempfile::tempdir().unwrap();
     let sha256 = "5e".repeat(32);
-    std::fs::write(
-        kept_dir.path().join(&sha256),
-        b"\x89PNG the shield as it was",
-    )
-    .unwrap();
+    let as_it_was: &[u8] = b"\x89PNG the shield as it was";
+    std::fs::write(kept_dir.path().join(&sha256), as_it_was).unwrap();
     let kept = Kept {
         dir: kept_dir.path().to_path_buf(),
         by_url: [(
@@ -265,6 +262,18 @@ async fn an_image_the_retired_proxy_kept_is_taken_from_its_copy() {
         0,
         "the host is never asked"
     );
+
+    let db = RawDb::open(&db_path).await.unwrap();
+    let blake3: Option<String> =
+        datalib_sql::test_sql!("SELECT blake3 FROM email_remote_media WHERE url = ?")
+            .query_scalar()
+            .bind(&written)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    let held = db.cas().get(&blake3.expect("held")).await.unwrap();
+    db.close().await;
+    assert_eq!(held.expect("in the CAS").bytes, as_it_was, "the kept bytes");
 }
 
 /// A kept copy that is there but cannot be read is the download's failure,
