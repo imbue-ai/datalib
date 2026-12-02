@@ -68,9 +68,7 @@ def annotate(a):
     # Stars, a thumbs up and a comment with a reply.
     a.annotations("POST", "/rate", {"targets": [thread], "stars": 5})
     a.annotations("POST", "/pick", {"targets": [thread], "pick": 1})
-    said = a.annotations(
-        "POST", "/comments", {"target": thread, "text": "Make it so."}
-    )
+    said = a.annotations("POST", "/comments", {"target": thread, "text": "Make it so."})
     a.annotations(
         "POST",
         "/comments",

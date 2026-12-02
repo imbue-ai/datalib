@@ -11,8 +11,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from curated_client import Applets, png
 from curate_tng_annotations import annotate
+from curated_client import Applets, png
 
 a = Applets(sys.argv[1])
 
