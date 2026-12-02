@@ -183,8 +183,8 @@ jobs:
 
   # The same for every npm tree in the repo, each directory holding a
   # `pnpm-lock.yaml`, found with `git ls-files` so a new tree is audited
-  # without editing this job. devDependencies are included: vite, esbuild
-  # and the Vue plugin build the UI bundle, esbuild builds `<vs-tree>`,
+  # without editing this job. devDependencies are included: vite and
+  # the Vue plugin build the UI bundle, esbuild builds `<vs-tree>`,
   # and `datalib/tauri` is the Tauri CLI the signing job runs. A high or
   # critical advisory against any package in any of them fails this job;
   # the fix is a bump, or a pnpm `overrides` entry in that tree's

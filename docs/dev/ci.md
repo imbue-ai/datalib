@@ -23,7 +23,7 @@ reference behind them.
   included, in every directory that holds a `pnpm-lock.yaml` (found with
   `git ls-files`, so a new tree is audited without editing the job),
   also on the bare runner. The devDependencies matter: they are what
-  runs during the build, such as vite and esbuild for the UI bundle and
+  runs during the build, such as vite for the UI bundle, esbuild for `<vs-tree>` and
   the Tauri CLI in `datalib/tauri` that the signing job runs. An advisory
   is fixed by a bump or a pnpm `overrides` entry in that tree's
   `pnpm-workspace.yaml`, held to the 7-day burn-in
