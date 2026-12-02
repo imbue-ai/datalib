@@ -132,12 +132,18 @@ pub fn latchkey_tokio_command() -> anyhow::Result<tokio::process::Command> {
 pub fn latchkey_curl_command(
     settings: &datalib_source_common::LatchkeySettings,
 ) -> anyhow::Result<tokio::process::Command> {
-    let mut cmd = latchkey_tokio_command()?;
+    Ok(curl_subcommand(latchkey_tokio_command()?, settings))
+}
+
+fn curl_subcommand(
+    mut cmd: tokio::process::Command,
+    settings: &datalib_source_common::LatchkeySettings,
+) -> tokio::process::Command {
     if let Some(account) = settings.account() {
         cmd.arg("--account").arg(account);
     }
     cmd.arg("curl");
-    Ok(cmd)
+    cmd
 }
 
 const GATEWAY_SIGN_IN: &str = "Sign in again where the latchkey gateway that holds the \
@@ -254,9 +260,7 @@ mod tests {
         let settings = datalib_source_common::LatchkeySettings {
             account: Some("thad@imbue.com".to_string()),
         };
-        // SAFETY: the test reads the env for no other reason.
-        unsafe { std::env::set_var(datalib_runtime::node_runtime::ALLOW_NPX_ENV, "1") };
-        let cmd = latchkey_curl_command(&settings).expect("npx fallback enabled above");
+        let cmd = curl_subcommand(tokio::process::Command::new("latchkey"), &settings);
         let args: Vec<String> = cmd
             .as_std()
             .get_args()
@@ -278,10 +282,10 @@ mod tests {
     /// so latchkey resolves the single stored credential itself.
     #[test]
     fn no_account_configured_passes_no_selector() {
-        // SAFETY: the test reads the env for no other reason.
-        unsafe { std::env::set_var(datalib_runtime::node_runtime::ALLOW_NPX_ENV, "1") };
-        let cmd = latchkey_curl_command(&datalib_source_common::LatchkeySettings::default())
-            .expect("npx fallback enabled above");
+        let cmd = curl_subcommand(
+            tokio::process::Command::new("latchkey"),
+            &datalib_source_common::LatchkeySettings::default(),
+        );
         let args: Vec<String> = cmd
             .as_std()
             .get_args()
@@ -301,9 +305,8 @@ mod tests {
             "the test's environment names a curl or a gateway already"
         );
         let router = curl_router().expect("the router is in this test's runfiles");
-        // SAFETY: the test reads the env for no other reason.
-        unsafe { std::env::set_var(datalib_runtime::node_runtime::ALLOW_NPX_ENV, "1") };
-        let cmd = latchkey_command().expect("npx fallback enabled above");
+        let mut cmd = std::process::Command::new("latchkey");
+        point_at_curl_router(&mut cmd);
         let set = cmd
             .get_envs()
             .find(|(name, _)| *name == CURL_ENV_VAR)

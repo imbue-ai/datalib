@@ -869,8 +869,9 @@ Three neighbours of the same mistake:
   add a process-local counter to the pid. An environment variable is
   the same trap — one test's `set_var` is every test's, and outlives
   it. Prefer passing the value in (`models_dir_under` in
-  `embedding_models`); where the variable itself is what's under test, take
-  a lock and restore on drop (`EnvGuard` in `node_runtime.rs`).
+  `embedding_models`, `RuntimeEnv` in `node_runtime.rs`); where the
+  variable itself is what's under test, take a lock and restore on drop
+  (`EnvGuard` in `dag/src/subprocess.rs`'s tests).
 - **A test that takes more than a third of its timeout on CI is a
   flake waiting to happen** once the runner is busy. Tag it `cpu:N`
   or `exclusive` so bazel schedules it alone, or raise the timeout and

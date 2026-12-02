@@ -283,11 +283,8 @@ impl Mapped {
         let Some(map) = &self.map else {
             return &[];
         };
-        // SAFETY: every bit pattern is a `u16`, and a map starts on a page
-        // boundary, so nothing is split off before the values.
-        let (before, values, _) = unsafe { map.align_to::<u16>() };
-        debug_assert!(before.is_empty());
-        values
+        // A map starts on a page boundary, so the values are aligned.
+        bytemuck::cast_slice(&map[..map.len() & !1])
     }
 
     /// The vector in `slot`.

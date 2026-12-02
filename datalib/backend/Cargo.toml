@@ -36,6 +36,9 @@ async-trait = "0.1"
 axum = "0.8"
 base64 = "0.23"
 blake3 = { version = "1", default-features = false, features = ["mmap", "rayon", "std"] }
+# Casts a mapped file's bytes to the values they hold, checking the
+# alignment and length `align_to` left to the caller.
+bytemuck = "1"
 candle-core = "0.11"
 candle-nn = "0.11"
 candle-transformers = "0.11"
@@ -112,6 +115,9 @@ rusqlite = { version = "0.43", default-features = false, features = ["hooks", "l
 # `debug-embed`: without it a debug build reads the UI from the
 # compile-time path at run time, which a Bazel-built binary cannot.
 rust-embed = { version = "8", features = ["debug-embed", "interpolate-folder-path"] }
+# The syscalls std does not wrap (kill, statvfs, mkfifo, prctl), as
+# safe functions: what `libc` called through `unsafe`.
+rustix = { version = "1", features = ["event", "fs", "process", "std", "stdio", "thread"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The config crates' params as JSON Schema: `datalib-step help <type>
 # <method>` prints each field from it, and a test holds every source's
