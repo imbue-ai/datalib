@@ -315,27 +315,11 @@ impl Reader {
         // Without SQLITE_OPEN_URI the name is a file's, never a URI; the
         // callers' names are absolute or start `./`, so none reads as
         // `:memory:`.
-        let conn = Connection::open_with_flags(name, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        let mut conn = Connection::open_with_flags(name, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| format!("open {shown}: {}", said(&e)))?;
         let refused = Arc::new(Mutex::new(None));
-        let slot = Arc::clone(&refused);
-        let guarded = conn
-            .busy_timeout(BUSY_TIMEOUT)
-            .and_then(|()| conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0))
-            .and_then(|_| {
-                conn.progress_handler(STEPS_PER_CHECK, Some(move || Instant::now() >= deadline))
-            })
-            .and_then(|()| {
-                conn.authorizer(Some(move |context: AuthContext<'_>| {
-                    let action = Action::of(&context.action);
-                    if allows(&action) {
-                        return Authorization::Allow;
-                    }
-                    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(action.described());
-                    Authorization::Deny
-                }))
-            });
-        guarded.map_err(|e| format!("install the read-only authorizer: {}", said(&e)))?;
+        guard(&mut conn, deadline, Arc::clone(&refused))
+            .map_err(|e| format!("install the read-only authorizer: {}", said(&e)))?;
         Ok(Reader { conn, refused })
     }
 
@@ -352,11 +336,7 @@ impl Reader {
                 .raw_bind_parameter(i, ToSqlOutput::Borrowed(bound(&value)))
                 .map_err(|e| Refusal::Params(format!("bind parameter {i}: {}", said(&e))))?;
         }
-        let columns: Vec<String> = statement
-            .column_names()
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let columns: Vec<String> = statement.column_names().map(str::to_string).collect();
         let mut rows = Vec::new();
         let mut bytes = 0;
         let mut stepping = statement.raw_query();
@@ -431,6 +411,26 @@ impl Reader {
             .unwrap_or_else(PoisonError::into_inner)
             .take()
     }
+}
+
+/// No database attachable, the deadline, and the authorizer, which notes
+/// what it refused in `refused`.
+fn guard(
+    conn: &mut Connection,
+    deadline: Instant,
+    refused: Arc<Mutex<Option<String>>>,
+) -> rusqlite::Result<()> {
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+    conn.progress_handler(STEPS_PER_CHECK, Some(move || Instant::now() >= deadline))?;
+    conn.authorizer(Some(move |context: AuthContext<'_>| {
+        let action = Action::of(&context.action);
+        if allows(&action) {
+            return Authorization::Allow;
+        }
+        *refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(action.described());
+        Authorization::Deny
+    }))
 }
 
 /// SQLite's own message for an error, without rusqlite's wrapping.

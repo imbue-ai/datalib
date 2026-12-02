@@ -15,7 +15,6 @@
 //! whole check and nothing is re-hashed on later starts.
 
 use std::fs;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -112,15 +111,10 @@ impl Lock {
             .open(path)
             .with_context(|| format!("open {}", path.display()))?;
         loop {
-            // SAFETY: a valid, open descriptor; flock has no other
-            // preconditions.
-            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
-            if rc == 0 {
-                return Ok(Self(file));
-            }
-            let err = std::io::Error::last_os_error();
-            if err.kind() != std::io::ErrorKind::Interrupted {
-                return Err(err).with_context(|| format!("lock {}", path.display()));
+            match file.lock() {
+                Ok(()) => return Ok(Self(file)),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e).with_context(|| format!("lock {}", path.display())),
             }
         }
     }
@@ -128,8 +122,7 @@ impl Lock {
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        // SAFETY: as above; the descriptor is ours until `self.0` drops.
-        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        let _ = self.0.unlock();
     }
 }
 

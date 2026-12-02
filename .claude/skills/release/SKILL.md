@@ -224,6 +224,24 @@ published from a local machine — the tag is the trigger.
     DOCKER_CONFIG="$D" uv run python scripts/release/pin_release.py vX.Y.Z
     rm -rf "$D"
     ```
+    In the same PR, pin the release's sample library for the upgrade
+    test (`docs/dev/plans/sample_library.md`), once its attestation
+    checks out:
+
+    ```sh
+    gh release download vX.Y.Z -p 'datalib-sample-library.tar.gz*' -D /tmp/sample-vX.Y.Z
+    gh attestation verify /tmp/sample-vX.Y.Z/datalib-sample-library.tar.gz \
+      --repo imbue-ai/datalib \
+      --signer-workflow imbue-ai/datalib/.github/workflows/release.yml \
+      --source-ref refs/tags/vX.Y.Z
+    cat /tmp/sample-vX.Y.Z/datalib-sample-library.tar.gz.sha256
+    ```
+
+    Add `("X.Y.Z", "<that sha256>")` to `SAMPLE_LIBRARIES` in
+    `MODULE.bazel`, and `"X.Y.Z=$(rlocationpath
+    @sample_library_X_Y_Z//file)"` to `SAMPLES`, with the label in
+    `data`, on `//datalib/backend/dag:sample_upgrade_test`. Run that test
+    before you push.
 13. Bump the pin in DWT, `imbue-ai/default-workspace-template`
     (§"Updating DWT"). Only after step 11 — every pin there is a
     tag-relative URL that has to resolve when a workspace first uses

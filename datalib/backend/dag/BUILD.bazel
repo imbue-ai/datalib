@@ -46,6 +46,7 @@ rust_library(
         "@datalib_crates//:futures",
         "@datalib_crates//:libc",
         "@datalib_crates//:process-wrap",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:shlex",
@@ -132,7 +133,7 @@ rust_test(
     deps = [
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/sql:datalib_sql",
-        "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
@@ -193,6 +194,7 @@ rust_test(
         "//datalib/backend/schema:datalib_schema",
         "//datalib/backend/search_index:datalib_search_index",
         "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/store_diff:datalib_store_diff",
         "//datalib/backend/store_dump:datalib_store_dump",
         "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "@datalib_crates//:chrono",
@@ -248,6 +250,35 @@ rust_test(
     ],
 )
 
+# Each sample library, synced by this build, holds what this build makes
+# from the same inputs from nothing (tests/sample_upgrade.rs,
+# docs/dev/plans/sample_library.md). `SAMPLES` names each one as
+# `<what it is>=<runfiles path>`: this build's own, and each release's.
+rust_test(
+    name = "sample_upgrade_test",
+    size = "large",
+    srcs = ["tests/sample_upgrade.rs"],
+    data = [
+        "//datalib/backend:bin",
+        "//tests/fixtures:sample_library",
+    ],
+    edition = "2021",
+    env = {
+        "BIN_RLOC": "$(rlocationpath //datalib/backend:bin)",
+        "SAMPLES": " ".join([
+            "this_build=$(rlocationpath //tests/fixtures:sample_library)",
+        ]),
+    },
+    deps = [
+        "//datalib/backend/store_diff:datalib_store_diff",
+        "@datalib_crates//:runfiles",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+        "@datalib_crates//:toml",
+        "@datalib_crates//:walkdir",
+    ],
+)
+
 # `manual` keeps these out of `//...`, so nothing else ever builds them.
 # See scripts/lint_repo.py check 7.
 build_test(
@@ -265,6 +296,7 @@ rust_binary(
     edition = "2021",
     deps = [
         "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
     ],
 )
@@ -286,6 +318,7 @@ rust_test(
         "//datalib/backend/runs:datalib_runs",
         "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",

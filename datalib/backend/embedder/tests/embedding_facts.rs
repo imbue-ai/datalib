@@ -285,17 +285,14 @@ fn four_threads_on_one_core_wait_asleep() {
 /// The threads ggml starts from this one inherit its CPU mask.
 #[cfg(target_os = "linux")]
 fn pin_this_thread_to_one_core() {
-    let size = std::mem::size_of::<libc::cpu_set_t>();
-    unsafe {
-        let mut set: libc::cpu_set_t = std::mem::zeroed();
-        assert_eq!(libc::sched_getaffinity(0, size, &mut set), 0);
-        let first = (0..libc::CPU_SETSIZE as usize)
-            .find(|&cpu| libc::CPU_ISSET(cpu, &set))
-            .expect("a CPU this thread may run on");
-        libc::CPU_ZERO(&mut set);
-        libc::CPU_SET(first, &mut set);
-        assert_eq!(libc::sched_setaffinity(0, size, &set), 0);
-    }
+    use rustix::thread::{sched_getaffinity, sched_setaffinity, CpuSet};
+    let allowed = sched_getaffinity(None).expect("sched_getaffinity");
+    let first = (0..CpuSet::MAX_CPU)
+        .find(|&cpu| allowed.is_set(cpu))
+        .expect("a CPU this thread may run on");
+    let mut one = CpuSet::new();
+    one.set(first);
+    sched_setaffinity(None, &one).expect("sched_setaffinity");
 }
 
 // ── Exit ────────────────────────────────────────────────────────────

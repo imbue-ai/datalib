@@ -1,6 +1,6 @@
 --- a/build.rs
 +++ b/build.rs
-@@ -1,5 +1,31 @@
+@@ -1,5 +1,32 @@
  use std::env;
 -use std::path::Path;
 +use std::path::{Path, PathBuf};
@@ -27,13 +27,14 @@
 +    let execroot = &manifest[..idx];
 +    let abs = PathBuf::from(execroot).join(&val);
 +    if abs.exists() {
-+        env::set_var(name, abs.as_os_str());
++        // Safety: the build script has started no thread yet.
++        unsafe { env::set_var(name, abs.as_os_str()) };
 +    }
 +}
  
- #[cfg(all(feature = "loadable_extension", feature = "preupdate_hook"))]
- compile_error!("feature \"loadable_extension\" and feature \"preupdate_hook\" cannot be enabled at the same time");
-@@ -40,6 +66,8 @@
+ // Just to keep MSRV low
+ #[cfg(any(
+@@ -69,6 +96,8 @@
  }
  
  fn main() {
@@ -42,7 +43,7 @@
      let out_dir = env::var("OUT_DIR").unwrap();
      let out_path = Path::new(&out_dir).join("bindgen.rs");
      if cfg!(feature = "in_gecko") {
-@@ -67,6 +95,20 @@
+@@ -96,6 +125,20 @@
              );
          }
          build_linked::main(&out_dir, &out_path);

@@ -101,7 +101,7 @@ rust_test(
         ":datalib_embedder",
         "@datalib_crates//:runfiles",
     ] + select({
-        "@platforms//os:linux": ["@datalib_crates//:libc"],
+        "@platforms//os:linux": ["@datalib_crates//:rustix"],
         "//conditions:default": [],
     }),
 )

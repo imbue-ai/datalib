@@ -4,16 +4,10 @@
 //! (`render_contract_test`). The watchdog makes a stalled exit
 //! describe its threads, then ends it: the outcome already stands.
 
-use std::io::Write;
-use std::mem::ManuallyDrop;
-use std::os::fd::FromRawFd;
+use std::os::fd::AsFd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-
-// `libc` is named only on Linux, for `prctl`.
-#[cfg(not(target_os = "linux"))]
-use libc as _;
 
 /// The first words of the report, which `render_contract_test` looks for.
 pub const MARKER: &str = "exit stalled after the outcome";
@@ -35,13 +29,22 @@ pub fn arm(grace: Duration) {
             );
             // Straight to fd 2, around std's stderr lock and the tracing
             // layer: either could be what the teardown is stuck in.
-            // SAFETY: fd 2 stays open for the life of the process, and
-            // ManuallyDrop keeps this handle from closing it.
-            let mut stderr = ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(2) });
-            let _ = stderr.write_all(report.as_bytes());
+            // `as_fd` borrows the descriptor without taking the lock.
+            write_all_unlocked(std::io::stderr().as_fd(), report.as_bytes());
             std::process::exit(0);
         })
         .expect("spawn the exit watchdog");
+}
+
+fn write_all_unlocked(fd: std::os::fd::BorrowedFd<'_>, mut rest: &[u8]) {
+    while !rest.is_empty() {
+        match rustix::io::write(fd, rest) {
+            Ok(0) => return,
+            Ok(n) => rest = &rest[n..],
+            Err(rustix::io::Errno::INTR) => {}
+            Err(_) => return,
+        }
+    }
 }
 
 /// One line per thread: its name, the kernel function it sleeps in and
@@ -85,10 +88,7 @@ fn gdb_backtraces() -> String {
     // Yama (ptrace_scope=1) lets a process be traced only by its
     // ancestors, and gdb is our child: say it may trace us.
     #[cfg(target_os = "linux")]
-    // SAFETY: prctl with integer arguments touches no memory.
-    unsafe {
-        libc::prctl(libc::PR_SET_PTRACER, libc::PR_SET_PTRACER_ANY, 0, 0, 0);
-    }
+    let _ = rustix::process::set_ptracer(rustix::process::PTracer::Any);
     let spawned = Command::new("gdb")
         .args(["-batch", "-nx", "-p", &std::process::id().to_string()])
         .args(["-ex", "thread apply all bt"])
@@ -130,10 +130,7 @@ mod tests {
         let states = thread_states(Path::new("/proc/self/task"));
         #[cfg(target_os = "linux")]
         {
-            // SAFETY: gettid takes no arguments and touches no memory. By
-            // syscall: the glibc the Linux toolchain links against predates
-            // its wrapper.
-            let tid = unsafe { libc::syscall(libc::SYS_gettid) };
+            let tid = rustix::thread::gettid().as_raw_pid();
             let line = states
                 .lines()
                 .find(|l| l.trim_start().starts_with(&format!("{tid} ")))

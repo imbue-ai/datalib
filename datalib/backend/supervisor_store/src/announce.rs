@@ -282,13 +282,8 @@ impl Fifo {
         let making = dir.join(format!("{name}.making"));
         let path = dir.join(format!("{name}.fifo"));
         let _ = std::fs::remove_file(&making);
-        let c = std::ffi::CString::new(making.as_os_str().as_encoded_bytes())
-            .context("a listener's path holds a NUL")?;
-        // SAFETY: a NUL-terminated path and a mode.
-        if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } != 0 {
-            return Err(std::io::Error::last_os_error())
-                .with_context(|| format!("mkfifo {}", making.display()));
-        }
+        rustix::fs::mkfifoat(rustix::fs::CWD, &making, rustix::fs::Mode::from(0o600))
+            .with_context(|| format!("mkfifo {}", making.display()))?;
         let read = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
@@ -384,9 +379,7 @@ mod tests {
         let dir = listeners_dir(td.path());
         std::fs::create_dir_all(&dir).unwrap();
         let orphan = dir.join("1-0.fifo");
-        let c = std::ffi::CString::new(orphan.as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: a NUL-terminated path and a mode.
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        rustix::fs::mkfifoat(rustix::fs::CWD, &orphan, rustix::fs::Mode::from(0o600)).unwrap();
         announce(&dir, FROM_SERVER, "anything");
         assert!(!orphan.exists());
     }

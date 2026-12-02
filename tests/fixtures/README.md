@@ -27,6 +27,7 @@ driver, the generators, and the tests over the result.
 | build the synced corpus | `bazelisk build //tests/fixtures:ingested_tng` |
 | sync it from scratch and check it | `bazelisk test //tests/fixtures:ingested_tng_test` |
 | sync the library `dev_tng` opens | `bazelisk test //tests/fixtures:tng_library_test` |
+| build the sample library a release publishes | `bazelisk build //tests/fixtures:sample_library` ([`sample_library.md`](../../docs/user/sample_library.md)) |
 
 `dev_tng` lays the corpus down as a library in a temporary directory
 and opens the app on it, with Picard's curated contacts, annotations and
@@ -248,6 +249,8 @@ can agree by luck.
 | each provider's own tests | its parse and render snapshots, over its own fixture |
 | `//datalib/ui:e2e_test` | the Playwright suite, against a root from `materialize_tng_root` |
 | `//datalib/backend/curated_overlay:tng_overlay_test` | Picard's curated stores laid over the root `materialize_tng_root` builds: those this build's routes make ([`curated/`](curated/)`:tng`), whose every contact, merge, `me`, label, star, thumb, comment, mute and *Home* link fits the corpus; and each set a release left (`curated/shapes/`), which this build must bring to the same shape ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)) |
+| `:sample_library_test` | the same as `:tng_library_test`, over the sample library a release publishes, unpacked as a person unpacks it: its config's paths are relative to the library ([`make_sample_library.py`](make_sample_library.py)) |
+| `//datalib/backend/dag:sample_upgrade_test` | each sample library, this build's and each release's, synced by this build, holds what this build makes from the same inputs from nothing, compared store by store ([`store_diff/README.md`](../../datalib/backend/store_diff/README.md)) |
 | `:sync_drivers_test` | both sync drivers fail at once, naming the floor, when the loop holds their steps for disk space |
 | `:tng_fuzz_test` (manual) | random clicks and killed steps, then a full sync compared with a sync from nothing |
 

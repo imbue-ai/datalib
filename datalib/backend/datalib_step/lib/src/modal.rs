@@ -12,6 +12,7 @@ use std::process::Stdio;
 
 use anyhow::{bail, Context, Result};
 use datalib_etl::progress::Progress;
+use rustix::process::{Pid, Signal};
 use serde::Deserialize;
 
 /// The step's one parameter, as a person writes it.
@@ -420,9 +421,14 @@ pub(crate) fn report(progress: &Progress, usage: &Usage, options: &Options) {
 /// Sends SIGTERM to the driver, which ends the Sandboxes it started and
 /// exits.
 pub(crate) fn interrupt(child: &tokio::process::Child) {
-    if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
-        // SAFETY: a pid this process spawned and has not reaped.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
+    // A pid this process spawned and has not reaped, so it is still the
+    // driver's.
+    if let Some(pid) = child
+        .id()
+        .and_then(|p| i32::try_from(p).ok())
+        .and_then(Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(pid, Signal::TERM);
     }
 }
 

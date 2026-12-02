@@ -600,6 +600,51 @@ genrule(
     visibility = ["//visibility:public"],
 )
 
+# The sample library a release publishes (make_sample_library.py,
+# docs/user/sample_library.md): the TNG library laid down by
+# lay_tng_root.sh, with Picard's curated stores and a config that names
+# nothing outside its folder. The binaries and the fixture are `srcs`,
+# not `tools`, for the reason `:ingested_tng` gives.
+genrule(
+    name = "sample_library",
+    srcs = [
+        "ingested/config_body.toml",
+        "ingested/inference_cache.sqlite",
+        "ingested/library.tar",
+        "ingested/rendered.tar",
+        "ingested/search_index.sqlite",
+        "ingested/time_series.tar",
+        "ingested/vectors.1.f16",
+        "lay_tng_root.sh",
+        "//datalib/backend/applets:datalib_applet",
+        "//datalib/backend/etl/providers/file_inventory:tng_fixture",
+        "//datalib/docker:demo/applets.toml",
+        "//tests/fixtures/curated:tng",
+        "//third-party/embedding_models:embeddinggemma",
+    ],
+    outs = ["sample/datalib-sample-library.tar.gz"],
+    tools = ["make_sample_library.py"],
+    cmd = " ".join([
+        "python3 $(execpath make_sample_library.py)",
+        "$@",
+        "$(execpath //tests/fixtures/curated:tng)",
+        "$(execpath //datalib/docker:demo/applets.toml)",
+        "$(execpath lay_tng_root.sh)",
+        "$(execpath //datalib/backend/applets:datalib_applet)",
+        "$(execpath ingested/search_index.sqlite)",
+        "$(execpath ingested/inference_cache.sqlite)",
+        "$(execpath ingested/vectors.1.f16)",
+        "$(execpath ingested/rendered.tar)",
+        "$(execpath ingested/time_series.tar)",
+        "$(execpath ingested/config_body.toml)",
+        "$(execpath ingested/library.tar)",
+        "$(execpath //third-party/embedding_models:embeddinggemma)",
+        # The one file of the file_inventory fixture its tree is found by.
+        "$$(printf '%s\\n' $(execpaths //datalib/backend/etl/providers/file_inventory:tng_fixture) | grep '/[.]file_inventory[.]toml$$')",
+    ]),
+    visibility = ["//visibility:public"],
+)
+
 # The run store, end to end, read by an engine that is not ours.
 #
 # Runs the real runner and opens `system/runs/runs.sqlite` with Python's
@@ -716,4 +761,21 @@ py_test(
         ":materialize_tng_root",
         "//datalib/backend:bin",
     ],
+)
+
+# The same, over the sample library a release publishes, unpacked as a
+# person unpacks it.
+py_test(
+    name = "sample_library_test",
+    size = "medium",
+    srcs = ["tng_library_test.py"],
+    args = [
+        "$(rootpath :sample_library)",
+        "$(rootpath //datalib/backend:bin)",
+    ],
+    data = [
+        ":sample_library",
+        "//datalib/backend:bin",
+    ],
+    main = "tng_library_test.py",
 )

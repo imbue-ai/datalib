@@ -167,9 +167,10 @@ fn gone_keys(
         return Vec::new();
     };
     let minted: HashSet<&str> = events.iter().map(|e| e.event_uuid.as_str()).collect();
+    // The calendars' own unit is minted by no event, and is never gone.
     let mut gone: Vec<String> = render
         .iter()
-        .filter(|key| !minted.contains(key.as_str()))
+        .filter(|key| key.as_str() != CONTAINERS_RENDER_UNIT && !minted.contains(key.as_str()))
         .cloned()
         .collect();
     gone.sort();
@@ -374,6 +375,18 @@ mod tests {
             "Bridge#garbled",
             "not iCalendar",
         ));
+        assert!(gone_keys(Some(&asked), &events, &parsed).is_empty());
+    }
+
+    /// An incremental render asked for the calendars' own unit dropped what
+    /// that unit reads, as a key no event mints, right after declaring it:
+    /// a later change to `accounts` or `calendars` alone then rendered
+    /// nothing. Found by the sample library's upgrade test.
+    #[test]
+    fn the_calendars_unit_is_never_gone() {
+        let parsed = tng();
+        let events = normalize_all(&parsed, "tng_calendar");
+        let asked: HashSet<String> = [CONTAINERS_RENDER_UNIT.to_string()].into();
         assert!(gone_keys(Some(&asked), &events, &parsed).is_empty());
     }
 }

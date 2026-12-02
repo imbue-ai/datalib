@@ -142,7 +142,7 @@ class WhatIsTakenTest(ArtifactsCase):
         self.assertEqual(self.problems(), [])
 
     def test_every_asset_a_release_shipped_is_expected(self) -> None:
-        """v0.50.0's twenty assets, read from GitHub, plus the image digest; then the CUDA module and the -cuda image's digest."""
+        """v0.50.0's twenty assets, read from GitHub, plus the image digest; then the CUDA module and the -cuda image's digest; then the sample library."""
         shipped = {
             f"{stem}{suffix}"
             for stem in [
@@ -163,8 +163,12 @@ class WhatIsTakenTest(ArtifactsCase):
             "ggml-cuda-x86_64-unknown-linux-gnu.tar.gz.sha256",
             CUDA_IMAGE_DIGEST,
         }
+        sample = {
+            "datalib-sample-library.tar.gz",
+            "datalib-sample-library.tar.gz.sha256",
+        }
         expected = {f for files in expected_artifacts().values() for f in files}
-        self.assertEqual(expected, shipped | {IMAGE_DIGEST} | cuda)
+        self.assertEqual(expected, shipped | {IMAGE_DIGEST} | cuda | sample)
 
     def test_a_build_cannot_carry_the_dmg_in_its_own_artifact(self) -> None:
         """A file named like another job's would otherwise replace it on the release."""

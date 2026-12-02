@@ -39,23 +39,10 @@ impl LowDisk {
 
 #[cfg(unix)]
 pub fn space(path: &Path) -> std::io::Result<Space> {
-    use std::os::unix::ffi::OsStrExt;
-    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `c_path` is a valid NUL-terminated string and `st` is a
-    // properly sized, writable statvfs.
-    let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut st) };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // The field widths differ between macOS and Linux.
-    #[allow(clippy::unnecessary_cast)]
-    let block = st.f_frsize as u64;
-    #[allow(clippy::unnecessary_cast)]
+    let st = rustix::fs::statvfs(path)?;
     Ok(Space {
-        available: (st.f_bavail as u64).saturating_mul(block),
-        total: (st.f_blocks as u64).saturating_mul(block),
+        available: st.f_bavail.saturating_mul(st.f_frsize),
+        total: st.f_blocks.saturating_mul(st.f_frsize),
     })
 }
 

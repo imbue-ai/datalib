@@ -127,7 +127,13 @@ it properly — then bring the existing data along:
   §"The retired shapes").
 - **A derived store** (a render store, the grid or search index) can be
   rebuilt from the raw stores; a change that costs a re-render or
-  re-index is fine.
+  re-index is fine. A table a render store can fill from what it holds
+  gets a rung on its own ladder instead (`indexed_markdown::LADDER`).
+- **Every release publishes a sample library**, the TNG library synced
+  (`docs/user/sample_library.md`), and
+  `//datalib/backend/dag:sample_upgrade_test` syncs each release's with
+  this build and compares every store with the same library made from
+  nothing (`datalib/backend/store_diff/README.md`).
 
 Where no migration can be written, a reset (`datalib-pipeline reset
 <data_root> <step>`) is the last resort; say so, and why, in the commit message.
@@ -409,6 +415,10 @@ datalib/
                    written lowercase with dashes; the one reader. No deps.
     store_dump/    a store's tables as the text of a golden, one row a
                    line; only tests link it.
+    store_diff/    whether two stores hold the same thing: doltlite's
+                   diff of their content tables, in one file or two,
+                   and the stamps a dump redacts; the bake and the
+                   upgrade test link it (store_diff/README.md).
     curated_overlay/ a `datalib_curated/` laid over a root and checked
                    to fit: the TNG stores each build makes and each
                    release left, and the live bake's. Only tests link it.
@@ -859,8 +869,9 @@ Three neighbours of the same mistake:
   add a process-local counter to the pid. An environment variable is
   the same trap — one test's `set_var` is every test's, and outlives
   it. Prefer passing the value in (`models_dir_under` in
-  `embedding_models`); where the variable itself is what's under test, take
-  a lock and restore on drop (`EnvGuard` in `node_runtime.rs`).
+  `embedding_models`, `RuntimeEnv` in `node_runtime.rs`); where the
+  variable itself is what's under test, take a lock and restore on drop
+  (`EnvGuard` in `dag/src/subprocess.rs`'s tests).
 - **A test that takes more than a third of its timeout on CI is a
   flake waiting to happen** once the runner is busy. Tag it `cpu:N`
   or `exclusive` so bazel schedules it alone, or raise the timeout and

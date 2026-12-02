@@ -643,7 +643,8 @@ fn load_entries(
             // Resolve `binary_dir` exactly the way the DAG runner does,
             // so `command = "datalib-applet slack"` finds the same binary
             // whether a step or an applet names it.
-            let dir = datalib_config::resolve_binary_dir(&checked.cfg, binary_dir.as_deref());
+            let dir =
+                datalib_config::resolve_binary_dir(&checked.cfg, binary_dir.as_deref(), data_root);
             // `checked.cfg.applets` is already only the entries that
             // loaded: a bad entry costs its own applet and no other.
             for d in checked.diagnostics.iter().filter(|d| {
@@ -1508,8 +1509,10 @@ mod tests {
                     .ok()
                     .and_then(|p| p.trim().parse().ok())
                 {
-                    // Safety: plain kill(2) on the dd this test started.
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                    // The dd this test started.
+                    if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+                        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+                    }
                 }
             }
         }

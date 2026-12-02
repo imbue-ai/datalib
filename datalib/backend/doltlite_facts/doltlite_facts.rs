@@ -368,17 +368,16 @@ mod locks {
     /// own on the file is closed: closing any descriptor on a file drops
     /// every POSIX lock this process holds on it.
     fn shared_lock_holder(probe: &std::fs::File) -> Option<i32> {
-        use std::os::fd::AsRawFd;
-        // SAFETY: an all-zero `flock` is a valid value of a plain C struct.
-        let mut lock: libc::flock = unsafe { std::mem::zeroed() };
-        lock.l_type = libc::F_WRLCK as _;
-        lock.l_whence = libc::SEEK_SET as _;
-        lock.l_start = SHARED_FIRST as _;
-        lock.l_len = SHARED_SIZE as _;
-        // SAFETY: `lock` lives across the call and the descriptor is open.
-        let rc = unsafe { libc::fcntl(probe.as_raw_fd(), libc::F_GETLK, &mut lock) };
-        assert_eq!(rc, 0, "F_GETLK: {}", std::io::Error::last_os_error());
-        (lock.l_type != libc::F_UNLCK as _).then_some(lock.l_pid)
+        use rustix::process::{Flock, FlockOffsetType, FlockType};
+        let wanted = Flock {
+            start: SHARED_FIRST as u64,
+            length: SHARED_SIZE as u64,
+            pid: None,
+            typ: FlockType::WriteLock,
+            offset_type: FlockOffsetType::Set,
+        };
+        let held = rustix::process::fcntl_getlk(probe, &wanted).expect("F_GETLK");
+        held.map(|lock| lock.pid.map_or(0, rustix::process::Pid::as_raw_pid))
     }
 
     /// A `doltlite` process opening the store read-only, waiting at

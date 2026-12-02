@@ -37,7 +37,7 @@ pub(crate) fn doltlite(db: &Path, sql: &str) -> Vec<String> {
 
 #[test]
 fn sigint_ends_the_ingest_at_a_channel_boundary_with_a_final_commit() {
-    stops_at_a_channel_boundary_with_a_final_commit(libc::SIGINT);
+    stops_at_a_channel_boundary_with_a_final_commit(rustix::process::Signal::INT);
 }
 
 /// SIGTERM is what a process manager (supervisord, Docker) sends to stop
@@ -45,10 +45,10 @@ fn sigint_ends_the_ingest_at_a_channel_boundary_with_a_final_commit() {
 /// discarding what it had fetched since its last seal.
 #[test]
 fn sigterm_ends_the_ingest_at_a_channel_boundary_with_a_final_commit() {
-    stops_at_a_channel_boundary_with_a_final_commit(libc::SIGTERM);
+    stops_at_a_channel_boundary_with_a_final_commit(rustix::process::Signal::TERM);
 }
 
-fn stops_at_a_channel_boundary_with_a_final_commit(signal: libc::c_int) {
+fn stops_at_a_channel_boundary_with_a_final_commit(signal: rustix::process::Signal) {
     let d = tempfile::tempdir().unwrap();
     let root = d.path().join("root");
     let api = d.path().join("input_raw");
@@ -98,9 +98,9 @@ fn stops_at_a_channel_boundary_with_a_final_commit(signal: libc::c_int) {
             if !signalled {
                 if let Ok(v) = serde_json::from_str::<Value>(&line) {
                     if v["event"] == "progress_inc" && v["step"] == STEP {
-                        // Safety: our own child, still running (we hold
-                        // its handle), a valid signal.
-                        unsafe { libc::kill(pid as libc::pid_t, signal) };
+                        // Our own child, still running: we hold its handle.
+                        let pid = rustix::process::Pid::from_raw(pid as i32).unwrap();
+                        rustix::process::kill_process(pid, signal).unwrap();
                         signalled = true;
                     }
                 }
