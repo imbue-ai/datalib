@@ -65,7 +65,7 @@ What is still to build is §"Not built" at the end.
 | **source contact** | a `NormalizedContact` a source wrote: that source's attempt at a neutral, unified record of what it knows about one person, keyed by `source_id` and the source's own `key`. A render store keeps them in `source_contacts`, one per document that names the person; the index keeps each distinct one once, in `contact_records`; the UI holds them as `Who.sourceContacts`. |
 | **contact** | a person's own record in the contacts app, of a person or an organization they added, also served as a `NormalizedContact` (always `kind: person`), with `source_id = "datalib_contacts"`. |
 | **link** | a row in the contacts app saying a handle belongs to a contact. Made by a person, or proposed by an agent for a person to confirm; no source or step makes one. |
-| **label** | a word on a handle or a contact (`real`, `family`), in or out, with who said so. §"Agents propose, a person decides"; a contact's are in the Library tree (§"The contacts list"). |
+| **label** | a word a person files a handle or a contact under (`family`, and `real`, not spam), in or out, with who said so. The Annotations app's, not the contacts app's: [`annotations_app.md`](../user/annotations_app.md), and the store's `datalib/backend/annotations/README.md`. |
 | **the contacts app** | the `datalib_contacts` applet and its store under `datalib_curated/`. Optional: without it, chips still say what the individual sources know, and offer nothing to link. |
 
 ## Handles
@@ -464,7 +464,7 @@ work, and nothing can rebuild it:
 | `contacts` | `contact_id`, a random v4 (the one id here that is a person's act, not a function of a record) | `name`, `note`, `merged_into`, `agent` (the agent that made it, if one did), stamps |
 | `handles` | `(handle, contact_id)`, the handle as `datalib_handle` spells it | `linked_how` (`manual` or `agent`), `linked_at_utc`, `stopped_working_by`, `agent`, `reason`, `confidence`, `run`, `reviewed_at_utc`; `label` ("work") and `copied_from_source` and `_key`, the card it was added from |
 | `not_linked` | `(handle, contact_id)` | a handle a person took off a contact: `contact_name`, the `agent` and `reason` that proposed it where an agent did, `decided_at_utc`, `contact_rejected` (the agent's whole contact was rejected) |
-| `labels` | `(subject, label)`, the subject a handle or `contact:<id>` | `applies` (in or out), `decided_how`, `agent`, `reason`, `confidence`, `run`, `decided_at_utc`, `reviewed_at_utc` |
+| `labels` | `(subject, label)`, the subject a handle or `contact:<id>` | `applies` (in or out), `decided_how`, `agent`, `reason`, `confidence`, `run`, `decided_at_utc`, `reviewed_at_utc`. Nothing reads or writes it now but the ladder's rung 4 and the Annotations app, which copies it once when it first opens its store (its `copy.rs`); a later rung drops it |
 | `photos` | `contact_id` | `content_type`, `bytes`, `set_at_utc` |
 | `fields` | `field_id`, minted by the card | `contact_id`, `kind` (`FieldKind`), `label`, `value`, `handle`, `position`, `copied_from_source` and `_key`: everything a contact says that is not a handle |
 | `me` | `contact_id` | `marked_at_utc`: the person said this contact is them |
@@ -515,14 +515,12 @@ for an agent, as steps:
 | `GET /health` | `{ok: true}` |
 | `POST /resolve` | `{handles}` → `{resolved: {<handle>: [NormalizedContact]}}`, the contacts each handle is on, by name; a handle nobody holds is absent |
 | `GET /search?q=` | contacts whose name contains `q`, for the person card's *Add to contacts* |
-| `GET /contacts` | every contact, by name, as a typed table (`columns`, `rows`): the contact as its own chip (`datalib:contact/<id>`), never by a handle, which another contact may share; the first address and number; its labels but `real`; how many handles; the note; when it changed. What the contacts app's own table shows |
-| `GET /labels` | `{labels: [{label, contacts}]}`: every label your contacts carry but `real`, by label, and how many carry each; what the Library tree's *Contacts* lists, counted by `label_counts_in` (`contacts/src/lib.rs`), which the tree's own route reads too |
+| `GET /contacts` | every contact, by name, as a typed table (`columns`, `rows`): the contact as its own chip (`datalib:contact/<id>`), never by a handle, which another contact may share; the first address and number; its labels but `real`, read from the Annotations store and drawn with ✊; how many handles; the note; when it changed. What the contacts app's own table shows |
 | `POST /contacts` | create, with `name` and the `handles` to link at once |
 | `POST /contacts/add` | `{people: [{name, handles, held?, said?}]}`, in one commit (`add_people.rs`): each a new contact with every handle, unless a contact has one of them; then, when it has their name (case aside), they are that contact, which gets the rest, less any taken off it as not theirs, and when it has another name they are skipped, since it may be an address two people share and only the person can say. `held`, `{<handle>: "share" \| "move"}`, names handles other contacts have that are theirs too or theirs alone; those never make them one of those contacts. `said`, `{<handle>: {label?, copied_from?}}`, is what the card each handle came from said of it, its label and the card as `{source_id, key}`, and the handle keeps both. A person with no handle is already there when a contact has their name. Answers `{created, added_to, already, skipped: [{what, why}]}`; skipped are those with no name, those whose handles are on a contact of another name, and those whose handles are on several contacts |
 | `GET /contact/{id}` | one contact, working handles first; a merged-away id answers as its survivor |
-| `GET /contact/{id}/labels` | `{labels}`: the contact's labels but `real`, which `POST /label` sets with the subject `contact:<id>`; a merged-away id answers its survivor's |
 | `DELETE /contact/{id}` | delete the contact and every contact merged into it: their links, fields, photo, drafts and memberships. Its handles are nobody's afterwards; the commit before holds it all |
-| `POST /merge` | `{from, into}`: `into` survives and takes `from`'s links, fields and labels, its photo and note where it has none (two notes are kept one after the other); `from` stays as a row whose `merged_into` names `into`, so a `contact:<id>` saved anywhere still reaches the person, and anything merged into `from` now points at `into` |
+| `POST /merge` | `{from, into}`: `into` survives and takes `from`'s links and fields, its photo and note where it has none (two notes are kept one after the other); `from` stays as a row whose `merged_into` names `into`, so a `contact:<id>` saved anywhere still reaches the person, and anything merged into `from` now points at `into` |
 | `POST /link`, `POST /unlink` | `{handle, contact_id, held?, label?, copied_from?}` / `{handle, contact_id}`: one handle to or from a contact, as the person's own act; an agent proposes instead. A handle another contact has is refused (409, naming who) unless `held` is `share`, so both have it, or `move`, which unlinks it from the others. `label` and `copied_from` are what the card it came from said; a handle linked already keeps its own. Unlinking is written down in `not_linked`; anyone else who has the handle keeps it |
 | `POST /handle_label` | `{handle, contact_id, label}`: the contact's label for one of its handles; `label: null` clears it |
 | `POST /stopped_working` | `{handle, contact_id, by}`: by when it stopped working for that contact; `by: null` means it works again |
@@ -533,11 +531,10 @@ for an agent, as steps:
 | `POST`, `GET /contact/{id}/draft` | open the contact's draft (cut it if there is none) / read it: `{base, mine, published, published_commit}` |
 | `PUT`, `DELETE /contact/{id}/draft` | autosave the whole edit onto the draft, uncommitted, answering `{handles: {<field_id>: <handle>}}` for each field whose value is an address or number / discard the draft |
 | `POST /contact/{id}/draft/save` | `{seen, held?}`, the published commit the card last showed: publishes the draft, and each email and number in its fields becomes a handle of the contact. `{"outcome": "saved", "commit"}`; `{"outcome": "stale", "view"}` when the contact moved since; or `{"outcome": "held", "held": [{handle, by}]}` for a handle other contacts have (`by` their names) that `held`, `{<handle>: "share" \| "move"}`, says nothing of. Only `saved` saved anything |
-| `POST /proposals` | an agent's batch, one commit: `{agent, run?, contacts: [{contact_id?, name?, handles, reason?, confidence?, labels}], handles: [{handle, labels}]}`, each label `{label, applies?, reason?, confidence?}`, a confidence 0 to 1. Answers `{contacts_created, linked, labelled, skipped: [{what, why}]}` |
-| `GET /review/items` | the review as plain records: every contact or handle with anything an agent proposed or a label, and who said so |
-| `GET /suggestions` | `{suggestions}`: what agents suggested that waits for the person, least sure first. Each is a new contact (`new_contact`), handles for one of yours (`handles`, beside what it `held` already) or labels, with its `agents`, `runs`, `reasons` and `confidence`, and the `subject` that `/review/confirm` (Yes) and `/review/reject` (No) take. What the contacts card's suggestions show |
+| `POST /proposals` | an agent's batch, one commit: `{agent, run?, contacts: [{contact_id?, name?, handles, reason?, confidence?}]}`, a confidence 0 to 1. Answers `{contacts_created, linked, skipped: [{what, why}]}`. A batch still carrying `labels` (or a sender's own, `handles`) is refused whole with a 409 naming the Annotations app's route |
+| `GET /review/items` | the review as plain records: every contact with anything an agent proposed, and who said so |
+| `GET /suggestions` | `{suggestions}`: what agents suggested that waits for the person, least sure first. Each is a new contact (`new_contact`), handles for one of yours (`handles`, beside what it `held` already), with its `agents`, `runs`, `reasons` and `confidence`, and the `subject` that `/review/confirm` (Yes) and `/review/reject` (No) take. What the contacts card's suggestions show |
 | `POST /review/confirm`, `POST /review/reject` | `{subjects}`, each a handle or `contact:<id>`: agree with, or turn down, everything an agent proposed for each |
-| `POST /label` | `{subjects, label, applies}`: a person's in (`true`), out (`false`) or unknown (`null`) |
 | `GET /not_linked` | every handle a person took off a contact, newest first |
 
 The config entry is `[[applets]] id = "datalib_contacts"` with
@@ -628,19 +625,18 @@ Not built yet: history and undo, and the export.
 
 ### Agents propose, a person decides
 
-An agent may curate the contacts app too: group handles into contacts,
-and label people and senders. Nothing it says is final, and the store
-writes down where a person agreed or did not, so a later agent can
-learn from it (`contacts/src/review.rs`). The label rules themselves
-(`contacts/src/labels.rs`) know nothing of contacts: the contacts app
-is where the pattern is proved before other parts of Datalib label
-things the same way.
+An agent may curate the contacts app too: group handles into contacts.
+Nothing it says is final, and the store writes down where a person
+agreed or did not, so a later agent can learn from it
+(`contacts/src/review.rs`). Labelling people and senders is the
+Annotations app's, under the same rules for every kind of annotation
+(`datalib/backend/annotations/src/rules.rs`).
 
-- **Who said so is on every row.** A link, a contact and a label each
+- **Who said so is on every row.** A link and a contact each
   name the `agent` that made them, its `reason`, how sure it was
   (`confidence`, 0 to 1) and which of its runs it was (`run`); a
   person's own say is `manual` and names none. `reviewed_at_utc` is when
-  a person looked: an agent's link or label without one waits for
+  a person looked: an agent's link without one waits for
   review.
 - **Until a person says Yes, an agent's link is a suggestion and
   nobody's.** A link counts when it is `manual` or has a
@@ -659,47 +655,32 @@ things the same way.
   it to the very contact it was suggested for is a Yes to that link
   (`settle_suggestions` in `contacts/src/lib.rs`). An agent still never
   proposes a handle any contact has, a suggestion included.
-- **A label is in, out, or unknown.** A row says in or out
-  (`applies`); no row says nobody has decided, which is most of them.
-  A label is any word or phrase, kept as typed, trimmed and its inner
-  whitespace one space (`labels::normalize_label`); one typed again in
-  another case is the label already held, in its spelling, so a label
-  never splits in two by case (`review::spelled_as_held`), and `real`
-  is always `real`. Each stands alone: what one says never changes
-  another. A person gives a contact theirs on its page. The one agents
-  curate is `real` (`REAL`): in when
-  the person or sender is not spam, which takes in a machine the person
-  wants (a receipt, a notification) as well as the people they deal
-  with. An agent's close calls are what its `confidence` is for: a
-  person reviews the least sure first.
 - **Confirm keeps the agent's row; reject turns it around.** Confirming
   stamps `reviewed_at_utc`. Rejecting unlinks each link the agent made,
-  into `not_linked`, and flips each label, so its in becomes the
-  person's out; the row stays `manual` and still names the agent, which
-  said the opposite. A contact an agent made that is left holding no
+  into `not_linked`. A contact an agent made that is left holding no
   handle goes with its links. Taking a handle off a contact anywhere else
   (*Not theirs*, on the person card) is written down the same way,
   whoever put it there, so no agent puts it back; the person linking it
   again deletes that `not_linked` row.
 - **A person's word stands.** An agent's batch skips, and names in its
-  answer, a handle someone else holds, a pair in `not_linked`, a label
-  a person answered the other way; an
+  answer, a handle someone else holds or a pair in `not_linked`; an
   agent may re-propose over its own rows nobody has reviewed yet. A
   new contact repeating every handle of an agent's contact the person
   rejected whole is skipped too (`contact_rejected`); fewer of them is
   a different claim and may be made.
 - **Merges and deletes carry them.** A merge moves the merged-away
-  contact's labels and turn-downs to the survivor, the survivor's own
-  answer winning where both have one; a delete takes the contact's labels and keeps its
-  turn-downs, which name it as it was called.
+  contact's turn-downs to the survivor; a delete keeps its turn-downs,
+  which name it as it was called. What was said of a merged-away
+  contact in the Annotations app is read as the survivor's.
 
 The person's side is the contacts card's suggestions (§"The contacts
 list") and the person's page, which shows each suggestion about them
 (`suggestions.ts::suggestionsAbout`) with *Yes* (`/review/confirm`) and
-*No* (`/review/reject`). A person says a sender is not real from
-*Unfiled*'s right-click, *Hide this sender* (`POST /label`). Labels sit
-over the view like links: no document renders again, and the search
-does not read them yet.
+*No* (`/review/reject`); an agent's labels on a contact or a sender,
+from the Annotations app, are shown beside them and answered there
+(`suggestions.ts::withLabels`). A person says a sender is not real from
+*Unfiled*'s right-click, *Hide this sender*, which files the sender out
+of the Annotations app's label with the role `real`.
 
 ## In the UI
 
@@ -806,23 +787,12 @@ the grid's rows (§"How much someone wrote", `authors.rs` in
 contacts store (`ContactsReader::filing`, a detached read):
 
 - **Labels.** A person gives a contact a label on its page, which shows
-  the contact's labels, each with an ×, and a box offering the labels
-  the others carry (`GET /contact/{id}/labels`, `GET /labels`, `POST
-  /label`). The list shows them as *Labels*, and its filter box finds
-  them. The Library tree (`docs/dev/cards.md`, `libraryTreeView`) has
-  *Contacts* under *Applets*, each label a node under it
-  (`datalib:node/<uuid>`, minted from the label by
-  `datalib_contacts::label_node_uuid`), as an address book's groups are
-  under it; picking one lists who carries it
-  beside the tree (`contactsView({ label })`), and a contact made there
-  carries it. Today the store keeps a label as its text and nothing
-  else, so its node in the tree is minted from that text
-  (`label_node_uuid`), and taking a label off and putting it back under
-  another spelling makes another one. That is where labels are now, not
-  where they are going: a label should have an id that is not its name
-  and apply to anything, not only contacts, kept by an Annotations
-  applet with `real` among them
-  ([`annotations.md`](plans/annotations.md)). `real` is left out of
+  the contact's labels, each drawn with ✊ and an ×, and a box offering
+  every label they made. The labels are the Annotations app's
+  (`annotations.ts`: `POST /about`, `POST /file`), and so is the
+  Library tree's node for each, under *Applets* › *Annotations*. The
+  list shows them as *Labels*, read from the Annotations store by the
+  contacts applet, and its filter box finds them. `real` is left out of
   all of these: it says whether a sender is spam, and *Unfiled*'s *Hide
   this sender* sets it.
 - **A contact's name and place.** A contact is named
@@ -853,8 +823,9 @@ contacts store (`ContactsReader::filing`, a detached read):
 - **`GET /people/unfiled`** answers a typed table of everyone the grid's
   rows were written by who is on no contact, the most first: not the
   library's own accounts (`account_handles`), `me` or a model, and no
-  sender marked not real (a `real` label out, by a person or an agent)
-  unless `?not_real=true`, which marks them. One row per handle, named
+  sender marked not real (filed out of the Annotations app's label with
+  the role `real`, by a person or an agent Yes'd, read from the
+  Annotations store) unless `?not_real=true`, which marks them. One row per handle, named
   by the name it wrote the most under. *Unfiled* (`UnfiledList.ce.vue`)
   sorts it as the list does; selecting rows and *Add selected to
   contacts*, or *Add to contacts* on the right-click, adds each with

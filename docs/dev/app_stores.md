@@ -52,6 +52,13 @@
                                                   linked to them and the photo they put
                                                   on one; written only by the
                                                   `datalib_contacts` applet
+<data_root>/datalib_curated/datalib_annotations/annotations.doltlite_db
+                                                  the labels a person made and what a
+                                                  person or an agent said about things:
+                                                  filings, stars, picks, comments; written
+                                                  only by the `datalib_annotations`
+                                                  applet, read by the contacts applet
+                                                  and the grid applet
 <data_root>/datalib_curated/datalib_problem_mutes/mutes.doltlite_db
                                                   the problem rows a person muted; written
                                                   only by the `unified_grid_and_search_index`

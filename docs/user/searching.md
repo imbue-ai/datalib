@@ -210,12 +210,14 @@ A person is found by the part they played:
 | `mention:` | was mentioned, where the source marks mentions up |
 | `with:` (also `involves:`) | played any of those parts, or took part in the conversation the row is or is named after (a direct message's other party, even where only you wrote), or is who an address-book card is about, or is tagged in a photo |
 | `pictured:` | is tagged in a photo, on a face or by a person keyword. A tag is a name and no address, so the value matches the name |
-| `label:` (also `in:`, as Gmail writes `in:sent`) | (not a person) an email's labels and mailboxes; a photo's keywords (and the keywords above them), the people tagged in it and its albums |
+| `label:` (also `in:`, as Gmail writes `in:sent`) | (not a person) an email's labels and mailboxes; a photo's keywords (and the keywords above them), the people tagged in it and its albums; and what you filed under a label of your own, or a label inside it, in the Annotations app (below) |
 | `place:` | (not a person) where a photo was taken: a city or a landmark; or, given an [H3](https://h3geo.org) cell at any resolution (`place:86283082fffffff`), every row whose location falls in it |
 | `near:` | (not a person) given an H3 cell, every row in it or in one of its six neighbours: what the photo card's "photos in this area" writes. `place:` with a cell can miss a row just inside the cell's edge, because H3's coarse cells do not exactly hold their finer ones; `near:` never does, and also finds some rows just outside |
 | `caption:` | (not a person) a photo's caption. Free text finds it too, on the photo's page, unless the photo's source is in `not_searched` |
 | `keyword:` (also `tag:`) | (not a person) a photo's keywords, and the keywords above them in the keyword tree |
-| `rating:` | (not a person) a photo's stars, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
+| `rating:` | (not a person) a photo's stars, and the stars you gave anything, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
+| `pick:` | (not a person) `pick:up` or `pick:down`: a Lightroom photo picked or rejected, and what you gave a thumbs up or down |
+| `comment:` | (not a person) what you wrote a comment on whose words hold the value: `comment:"warp nine"` |
 | `collection:` (also `album:`) | (not a person) the collections a photo is in: in Lightroom its collections, the Quick Collection, a saved book, slideshow, print or web gallery, and a publish service's collections (Flickr, Hard Drive, …). A collection inside a set answers to its own name, each set's name above it, and its whole path, `"Trips › Japan"`. A smart collection is a saved search, not a list of photos, and is not one |
 
 The value can be:
@@ -240,6 +242,20 @@ The value can be:
   contacts app. The app writes this for
   you when you pick a person from the search box's suggestions.
 - **`me`**: you. See below.
+
+## What you said
+
+The labels you make in the Annotations app, the stars and thumbs you
+give, and your comments are found by `label:`, `rating:`, `pick:` and
+`comment:` beside what the sources said, as you make them: nothing is
+indexed again. A label inside another is a kind of it, so `label:Work`
+finds what you filed under "Clients" inside "Work". What you said is
+about a thing, and finds the rows of that thing: a document's rows, a
+message, a photo, what is in a place, and, for a contact or an address,
+every row they took part in under any of their handles. An agent's
+suggestion finds nothing until you say Yes to it. The app draws what you
+said with ✊, so it is told from a source's own
+([the Annotations app](annotations_app.md)).
 
 ## `me`
 

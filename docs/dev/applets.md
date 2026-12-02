@@ -422,7 +422,8 @@ writes the indexes, and by `datalib-applet`, which serves them.
 
 `datalib/backend/applets` — `datalib-applet`, one subcommand per
 applet (`slack`, `unified_grid_and_search_index`, `unified_time_series_index`,
-`datalib_contacts` and `photos`), the same shape as `datalib-step`.
+`datalib_contacts`, `datalib_annotations` and `photos`), the same shape
+as `datalib-step`.
 Each one's routes are in [`docs/user/applets.md`](../user/applets.md).
 It ships beside `datalib-step`, so a config names it bare. One binary
 rather than one per applet keeps the shared machinery in one place;
@@ -435,11 +436,11 @@ adding an applet is a subcommand plus a module.
   `datalib:photo/…` name with.
 - `unified_time_series_index` reads the points from each source's own
   store, at the commit the index recorded for it.
-- `datalib_contacts` is the one that writes: it is the only writer of
-  the contacts store under `datalib_curated/`, and like
-  `unified_grid_and_search_index` it contributes endpoints only. Its
-  routes are registered with what each says about itself, and `GET /`
-  and `--help` list them.
+- `datalib_contacts` and `datalib_annotations` write: each is the only
+  writer of its store under `datalib_curated/`, and like
+  `unified_grid_and_search_index` each contributes endpoints only.
+  Their routes are registered with what each says about itself
+  (`route_list.rs`), and `GET /` and `--help` list them.
 - `search` is not an applet: it answers one `/search` with no server,
   through the same function the route calls, so the command and the
   search box cannot drift apart.

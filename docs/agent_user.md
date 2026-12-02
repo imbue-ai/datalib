@@ -704,8 +704,8 @@ doc](dev/contacts.md) § "The contacts app".
 An applet is a long-lived server the app runs, one per `[[applets]]`
 entry in the config: `datalib-http` starts each when it starts and
 serves it at `/applet/<id>/`, behind the API token. Search, the
-contacts app, the time-series index, photos and the Slack browser are
-all applets. A sync needs none of them; what they serve needs the app
+contacts app, the Annotations app, the time-series index, photos and the
+Slack browser are all applets. A sync needs none of them; what they serve needs the app
 up. [The applets](user/applets.md) lists what each one serves.
 
 ## Who a handle is: the contacts app
@@ -713,9 +713,9 @@ up. [The applets](user/applets.md) lists what each one serves.
 Sources know a person only by *handles* (`email:riker@enterprise.org`,
 `tel:+12025550101`, `slack:T01/U02`), so one person arrives as several.
 The contacts app links handles to one contact, which every chip draws
-and `with:contact:<id>` searches follow at once, with no re-render. It
-also holds labels on people and senders (`real`: in when not spam, out
-for spam).
+and `with:contact:<id>` searches follow at once, with no re-render.
+Labels on people and senders (`real`: in when not spam, out for spam)
+are the Annotations app's, below.
 
 An agent **proposes**: send one batch to `POST
 /applet/datalib_contacts/proposals`, and nothing is final until the
@@ -724,6 +724,16 @@ user confirms it on the contacts card's *Review*. **Don't reach for
 reviewed. [The contacts app](user/contacts_app.md) has the steps, from
 finding the handles to what the user sees;
 `GET /applet/datalib_contacts/` lists every route and which are whose.
+
+## What a person says about things: the Annotations app
+
+The Annotations app keeps what the user says about anything with a
+name: labels they make and nest, a thing filed under any of them, one to
+five stars, a thumbs up or down, comments. `label:`, `rating:`, `pick:`
+and `comment:` find them beside what the sources said. Propose the same
+way as to the contacts app: one batch to `POST
+/applet/datalib_annotations/proposals`, which waits for the user's Yes.
+[The Annotations app](user/annotations_app.md) has the steps.
 
 ## Feedback
 
