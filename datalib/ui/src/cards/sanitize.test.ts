@@ -155,6 +155,29 @@ describe("the placeholders", () => {
     expect(root.querySelector("video")!.classList.contains("remote-not-kept")).toBe(false);
   });
 
+  /** A bare poster beside a held source hid the whole video, so what its
+   *  source holds never showed. */
+  it("show an element that loads from a held key, without a bare reference beside it", () => {
+    const key = `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(HERO)}`;
+    const { html, remote } = sanitizeRenderedHtml(
+      `<video src="${key}" poster="${PIXEL}"></video>`,
+      { held: () => true },
+    );
+    const root = dom(html);
+    decorateRemoteMedia(root);
+    const video = root.querySelector("video")!;
+    expect(video.getAttribute("src")).toBe(key);
+    expect(video.getAttribute("poster")).toBeNull();
+    expect(video.getAttribute("data-remote-poster")).toBe(PIXEL);
+    expect(video.classList.contains("remote-blocked")).toBe(false);
+    expect(video.classList.contains("remote-not-kept")).toBe(false);
+    expect(root.querySelector(".remote-media")).toBeNull();
+    expect(remote.map((r) => [r.url, r.loaded])).toEqual([
+      [HERO, true],
+      [PIXEL, false],
+    ]);
+  });
+
   /** A bare `src` before a keyed `poster` gave the placeholder the bare
    *  URL, so a click let load a URL no download fetches. */
   it("offer the keyed reference, not a bare one in an earlier attribute", () => {

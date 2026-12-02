@@ -49,6 +49,7 @@
 import DOMPurify from "dompurify";
 import { blobAddress, isThirdParty, keyAt } from "./blob_address";
 import {
+  BLOCKED_CLASS,
   blockAttribute,
   WAITING_CLASS,
   hostOf,
@@ -261,9 +262,11 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   // link to a file key is still a key the body names.
   const href = el.getAttribute("href");
   if (href !== null && blobAddress(href) === href && keyAt(href)) foundKeys.push(href);
-  // Not kept: some reference has no key, and none held back here has one
-  // a click could let load.
+  // A bare reference never loads. The element is hidden for it only when
+  // nothing keyed loads in its place, and is then not kept unless a keyed
+  // one held back here waits for a click.
   let bare = false;
+  let keyedHeld = false;
   let keyedHeldBack = false;
   for (const attr of LOADING_ATTRIBUTES) {
     const raw = el.getAttribute(attr);
@@ -277,7 +280,10 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
       // All or nothing: a srcset half held would still name a host.
       const all = remoteKeys.every((k) => held?.(k) ?? false);
       for (const k of remoteKeys) record(keyAt(k)!.ref, node, attr, all, k);
-      if (all) continue;
+      if (all) {
+        keyedHeld = true;
+        continue;
+      }
       if (remoteKeys.some((k) => accept(keyAt(k)!.ref))) el.classList.add(WAITING_CLASS);
       if (!keyedHeldBack) el.setAttribute(KEYED_ATTR, keyAt(remoteKeys[0])!.ref);
       el.setAttribute(attr, asSent(attr, value));
@@ -301,7 +307,10 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
       bare = true;
     }
   }
-  if (bare && !keyedHeldBack) el.classList.add(NOT_KEPT_CLASS);
+  if (bare && !keyedHeldBack) {
+    if (keyedHeld) el.classList.remove(BLOCKED_CLASS);
+    else el.classList.add(NOT_KEPT_CLASS);
+  }
 });
 
 /** The style as the browser's own CSS parser reads it, so a shorthand
