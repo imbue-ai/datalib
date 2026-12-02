@@ -55,6 +55,7 @@ import {
   isRemoteUrl,
   kindOf,
   LOADING_ATTRIBUTES,
+  KEYED_ATTR,
   NOT_KEPT_CLASS,
   rewriteSrcset,
   rewriteStyleUrls,
@@ -278,6 +279,7 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
       for (const k of remoteKeys) record(keyAt(k)!.ref, node, attr, all, k);
       if (all) continue;
       if (remoteKeys.some((k) => accept(keyAt(k)!.ref))) el.classList.add(WAITING_CLASS);
+      if (!keyedHeldBack) el.setAttribute(KEYED_ATTR, keyAt(remoteKeys[0])!.ref);
       el.setAttribute(attr, asSent(attr, value));
       blockAttribute(el, attr, null);
       keyedHeldBack = true;

@@ -154,4 +154,19 @@ describe("the placeholders", () => {
     expect(chip.dataset.remoteUrl).toBe(HERO);
     expect(root.querySelector("video")!.classList.contains("remote-not-kept")).toBe(false);
   });
+
+  /** A bare `src` before a keyed `poster` gave the placeholder the bare
+   *  URL, so a click let load a URL no download fetches. */
+  it("offer the keyed reference, not a bare one in an earlier attribute", () => {
+    const key = `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(HERO)}`;
+    const { html } = sanitizeRenderedHtml(`<video src="${PIXEL}" poster="${key}"></video>`, {
+      held: () => false,
+    });
+    const root = dom(html);
+    decorateRemoteMedia(root);
+    const chip = root.querySelector<HTMLElement>(".remote-media")!;
+    expect(chip.tagName).toBe("BUTTON");
+    expect(chip.dataset.remoteUrl).toBe(HERO);
+    expect(chip.getAttribute("title")).toContain(HERO);
+  });
 });
