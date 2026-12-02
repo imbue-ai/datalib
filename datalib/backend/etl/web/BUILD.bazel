@@ -53,6 +53,7 @@ rust_test(
     edition = "2021",
     deps = [
         "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:tracing-subscriber",
     ],
 )

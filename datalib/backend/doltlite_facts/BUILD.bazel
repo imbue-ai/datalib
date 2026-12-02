@@ -21,7 +21,7 @@ rust_test(
     },
     deps = [
         "//datalib/backend/sql:datalib_sql",
-        "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",

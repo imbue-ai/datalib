@@ -46,6 +46,7 @@ rust_library(
         "@datalib_crates//:futures",
         "@datalib_crates//:libc",
         "@datalib_crates//:process-wrap",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:shlex",
@@ -132,7 +133,7 @@ rust_test(
     deps = [
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/sql:datalib_sql",
-        "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
@@ -295,6 +296,7 @@ rust_binary(
     edition = "2021",
     deps = [
         "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
     ],
 )
@@ -316,6 +318,7 @@ rust_test(
         "//datalib/backend/runs:datalib_runs",
         "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",

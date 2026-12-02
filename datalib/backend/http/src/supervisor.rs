@@ -20,6 +20,7 @@ use datalib_supervisor_store::announce::Listener;
 use datalib_supervisor_store::pass::PassRow;
 use datalib_supervisor_store::serve_event::ServeEvent;
 use datalib_supervisor_store::store::{JobKind, Store};
+use rustix::process::{Pid, Signal};
 use tokio::io::AsyncBufReadExt;
 use tokio::sync::{watch, OnceCell};
 
@@ -423,10 +424,14 @@ async fn run_child(
             },
             _ = stop.wait_for(|stopped| *stopped), if !stopping => {
                 stopping = true;
-                if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
-                    // Safety: kill(2) on the child this function started
-                    // and has not yet reaped, so the pid is still its.
-                    unsafe { libc::kill(pid, libc::SIGTERM) };
+                // The child this function started and has not yet reaped,
+                // so the pid is still its.
+                if let Some(pid) = child
+                    .id()
+                    .and_then(|p| i32::try_from(p).ok())
+                    .and_then(Pid::from_raw)
+                {
+                    let _ = rustix::process::kill_process(pid, Signal::TERM);
                 }
             }
         }

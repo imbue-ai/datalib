@@ -1424,8 +1424,10 @@ mod live {
                 "curl {curl} still held the connection 20s after the request timed out"
             );
 
-            // Safety: kill(2) with the null signal sends nothing.
-            let alive = |pid: libc::pid_t| unsafe { libc::kill(pid, 0) == 0 };
+            let alive = |pid: libc::pid_t| {
+                rustix::process::Pid::from_raw(pid)
+                    .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
+            };
             let deadline = std::time::Instant::now() + Duration::from_secs(20);
             while alive(latchkey) || alive(curl) {
                 assert!(

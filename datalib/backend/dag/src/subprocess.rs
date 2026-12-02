@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use process_wrap::tokio::{CommandWrap, ProcessGroup};
+use rustix::process::{Pid, Signal};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::events::{Event, EventSink, LogLevel, Stream};
@@ -730,7 +731,7 @@ impl Drop for RegisteredChild {
 /// `stopped`.
 pub fn interrupt_children() {
     #[cfg(unix)]
-    signal_children(libc::SIGINT);
+    signal_children(Signal::INT);
 }
 
 /// SIGKILL every running step and what it spawned. For the exits
@@ -744,11 +745,11 @@ pub fn interrupt_children() {
 /// the only one.
 pub fn kill_children() {
     #[cfg(unix)]
-    signal_children(libc::SIGKILL);
+    signal_children(Signal::KILL);
 }
 
 #[cfg(unix)]
-fn signal_children(signal: libc::c_int) {
+fn signal_children(signal: Signal) {
     let pids: Vec<u32> = CHILD_PIDS
         .lock()
         .unwrap()
@@ -765,21 +766,20 @@ fn signal_children(signal: libc::c_int) {
 /// (`step_protocol.md` § Signals), and SIGKILL once `grace` has passed,
 /// for one that ignored it. Both to the group, so what the step spawned
 /// goes too.
-fn stop_ladder(grace: std::time::Duration) -> [(std::time::Duration, libc::c_int); 2] {
+fn stop_ladder(grace: std::time::Duration) -> [(std::time::Duration, Signal); 2] {
     [
-        (std::time::Duration::ZERO, libc::SIGINT),
-        (grace, libc::SIGKILL),
+        (std::time::Duration::ZERO, Signal::INT),
+        (grace, Signal::KILL),
     ]
 }
 
 /// The step's process *group*, not the step: `spawn` gives each one a
 /// group of its own, so its id is the step's pid and this reaches
 /// whatever the step spawned as well as the step.
-fn signal_group(pid: u32, signal: libc::c_int) {
-    // Safety: plain kill(2) with a valid signal; racing a just-exited
-    // group is benign (ESRCH).
-    unsafe {
-        libc::kill(-(pid as libc::pid_t), signal);
+fn signal_group(pid: u32, signal: Signal) {
+    // A group that has just exited answers ESRCH, which says nothing new.
+    if let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
+        let _ = rustix::process::kill_process_group(group, signal);
     }
 }
 
@@ -1075,8 +1075,7 @@ mod tests {
     /// sending anything.
     #[cfg(unix)]
     fn alive(pid: libc::pid_t) -> bool {
-        // Safety: plain kill(2) with the null signal.
-        unsafe { libc::kill(pid, 0) == 0 }
+        Pid::from_raw(pid).is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
     }
 
     /// Wait for what the next assertion is about, so a hang names what
@@ -1208,10 +1207,10 @@ mod tests {
     /// outlived the app that started it: the step never forwarded the
     /// signal, and nothing else ever signals a step.
     ///
-    /// The kill below is `signal_children`'s exact call. If a step were
-    /// left in the runner's own group there would be no group whose id
-    /// is the step's pid, the kill would be ESRCH, and the grandchild
-    /// would still be running when the deadline passed.
+    /// The kill below is `signal_children`'s call. If a step were left in
+    /// the runner's own group there would be no group whose id is the
+    /// step's pid, the kill would be ESRCH, and the grandchild would
+    /// still be running when the deadline passed.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_signal_to_a_step_reaches_what_the_step_spawned() {
@@ -1249,8 +1248,7 @@ mod tests {
         let grandchild = pid("grandchild.pid").unwrap();
         assert!(alive(grandchild), "the spawned child should be running");
 
-        // Safety: plain kill(2) on the group the runner just created.
-        unsafe { libc::kill(-step, libc::SIGKILL) };
+        signal_group(step as u32, Signal::KILL);
 
         until("the step's own child to go with it", || !alive(grandchild)).await;
         let _ = runner.await;

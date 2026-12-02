@@ -2798,21 +2798,11 @@ mod tests {
     /// is asked with `fstat` on a copy of it: on macOS, `stat` of
     /// `/dev/fd/N` answers with devfs's device number, not the file's.
     fn held_open((dev, ino): (u64, u64)) -> bool {
-        use std::os::fd::{BorrowedFd, RawFd};
         use std::os::unix::fs::MetadataExt;
         std::fs::read_dir("/dev/fd")
             .unwrap()
             .flatten()
-            .filter_map(|entry| entry.file_name().to_str()?.parse::<RawFd>().ok())
-            .filter_map(|fd| {
-                // SAFETY: only `dup`ed. A descriptor another test closed
-                // meanwhile fails with EBADF or copies whatever took its
-                // number; neither touches the original.
-                unsafe { BorrowedFd::borrow_raw(fd) }
-                    .try_clone_to_owned()
-                    .ok()
-            })
-            .filter_map(|fd| std::fs::File::from(fd).metadata().ok())
+            .filter_map(|entry| std::fs::metadata(entry.path()).ok())
             .any(|m| (m.dev(), m.ino()) == (dev, ino))
     }
 
