@@ -82,13 +82,13 @@ MODELS = [
     genrule(
         name = short,
         outs = ["hf_%s_%s" % (repo.split("/")[0], basename)],
-        cmd = "python3 $(execpath //tools:fetch_pinned.py) " +
+        cmd = "$(execpath //tools:fetch_pinned) " +
               "'https://huggingface.co/%s/resolve/%s/%s' %s $@" % (repo, rev, basename, sha),
         tags = [
             "no-remote-exec",
             "requires-network",
         ],
-        tools = ["//tools:fetch_pinned.py"],
+        tools = ["//tools:fetch_pinned"],
         visibility = ["//visibility:public"],
     )
     for short, repo, rev, basename, sha in MODELS

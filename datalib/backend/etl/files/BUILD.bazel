@@ -24,7 +24,11 @@ rust_library(
         "@datalib_crates//:tracing",
         "@datalib_crates//:zip",
     ] + select({
-        "@platforms//os:macos": ["@datalib_crates//:libc"],
+        "@platforms//os:macos": [
+            "@datalib_crates//:bytemuck",
+            "@datalib_crates//:libc",
+            "@datalib_crates//:rustix",
+        ],
         "//conditions:default": [],
     }),
 )

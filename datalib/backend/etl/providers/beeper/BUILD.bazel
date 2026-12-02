@@ -32,10 +32,10 @@ genrule(
         "tng_beeper_texts/media/localhostlocal-signal/TNGART01",
         "tng_beeper_texts/media/localhostlocal-signal/TNGAVDATA",
     ],
-    cmd = "python3 $(execpath //tests/fixtures:make_beeper_texts.py) " +
+    cmd = "$(execpath //tests/fixtures:make_beeper_texts) " +
           "$$(dirname $(execpath tests/fixtures/beeper_tng/index_db.sql)) " +
           "$(RULEDIR)/tng_beeper_texts",
-    tools = ["//tests/fixtures:make_beeper_texts.py"],
+    tools = ["//tests/fixtures:make_beeper_texts"],
     visibility = ["//datalib:__subpackages__"],
 )
 

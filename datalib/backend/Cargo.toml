@@ -82,6 +82,8 @@ md-5 = "0.11"
 memmap2 = "0.9"
 mime_guess = "2"
 ndarray = "0.17"
+# `mkfifo`, which rustix does not offer on macOS.
+nix = { version = "0.32", features = ["fs"] }
 # Default features: FSEvents on macOS, inotify on Linux.
 notify = "8"
 opentelemetry = "0.33"

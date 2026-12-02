@@ -318,6 +318,7 @@ rust_test(
         "//datalib/backend/runs:datalib_runs",
         "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "@datalib_crates//:libc",
+        "@datalib_crates//:nix",
         "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",
