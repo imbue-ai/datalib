@@ -571,3 +571,65 @@ fn the_vectors_shape_is_the_one_libraries_hold() {
         "e0b868ef2cfff1ca443975a59d03022ef485f9eb27d0f4575c7957bd224cf977"
     );
 }
+
+/// An open's cleanup beside a compaction that has written the next
+/// generation and not yet committed it leaves that file alone: it waits
+/// for the compaction's write lock, here refused at once, and after the
+/// commit deletes only the generation replaced. Read without the lock, it
+/// deleted the file being written, and the compaction then committed a
+/// generation whose file was gone.
+#[tokio::test]
+async fn an_open_beside_a_compaction_keeps_its_uncommitted_file() {
+    let (dir, cache) = open().await;
+    let path = dir.path().join("cache.sqlite");
+    cache
+        .put("gemma", &[(h("a"), vec![1.0, 0.0])])
+        .await
+        .unwrap();
+    let at = vector_file::read(&mut cache.pool.acquire().await.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let compaction = crate::file::open(&path, &[], WAIT).await.unwrap();
+    let mut tx = compaction.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    std::fs::copy(vector_file::path(&path, 1), vector_file::path(&path, 2)).unwrap();
+    let next = Committed {
+        generation: 2,
+        ..at
+    };
+    vector_file::write(&mut tx, &next).await.unwrap();
+
+    // Refused the write lock at once rather than waiting for it.
+    let impatient = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .busy_timeout(Duration::ZERO),
+        )
+        .await
+        .unwrap();
+    let e = remove_unnamed_files(&impatient, &path).await.unwrap_err();
+    assert!(format!("{e:#}").contains("locked"), "{e:#}");
+    assert!(
+        vector_file::path(&path, 2).exists(),
+        "the file being written"
+    );
+
+    tx.commit().await.unwrap();
+    compaction.close().await;
+    remove_unnamed_files(&impatient, &path).await.unwrap();
+    impatient.close().await;
+    assert!(
+        !vector_file::path(&path, 1).exists(),
+        "the generation replaced"
+    );
+    assert_eq!(
+        cache.get("gemma", &[h("a")]).await.unwrap()[&h("a")],
+        [1.0, 0.0]
+    );
+    cache.close().await;
+}

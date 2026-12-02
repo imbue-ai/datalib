@@ -144,9 +144,24 @@ pub(crate) fn copy_slots(from: &Mapped, cache: &Path, to: i64, slots: &[u32]) ->
 }
 
 /// Deletes every vectors file beside `cache` but the one of `keep`: an
-/// older generation a compaction was interrupted before deleting, or a
-/// newer one it was interrupted before committing.
+/// older generation a compaction stopped before deleting, or a newer one
+/// it stopped before committing. Only while holding the cache's write
+/// lock: a compaction holds it from before it writes the next generation
+/// until it commits it, so without the lock a file being written is
+/// deleted, and the compaction commits a file that is gone.
 pub(crate) fn remove_others(cache: &Path, keep: Option<i64>) {
+    remove_where(cache, |generation| Some(generation) != keep);
+}
+
+/// Deletes every vectors file beside `cache` of a generation below
+/// `than`. Safe without the write lock: a generation once replaced is
+/// never written again, since a compaction writes the one above the
+/// generation committed.
+pub(crate) fn remove_older(cache: &Path, than: i64) {
+    remove_where(cache, |generation| generation < than);
+}
+
+fn remove_where(cache: &Path, gone: impl Fn(i64) -> bool) {
     let Some(dir) = cache.parent() else {
         return;
     };
@@ -158,7 +173,7 @@ pub(crate) fn remove_others(cache: &Path, keep: Option<i64>) {
         let Some(generation) = name.to_str().and_then(generation_of) else {
             continue;
         };
-        if Some(generation) == keep {
+        if !gone(generation) {
             continue;
         }
         match std::fs::remove_file(entry.path()) {
@@ -339,7 +354,7 @@ mod tests {
         append(&cache, &at(0), &[1, 2, 3, 4]).unwrap();
         let mapped = Mapped::open(&cache, &at(2)).unwrap();
         copy_slots(&mapped, &cache, 2, &[1]).unwrap();
-        remove_others(&cache, Some(2));
+        remove_older(&cache, 2);
         assert!(!path(&cache, 1).exists());
         assert_eq!(mapped.values(), [1, 2, 3, 4]);
         let next = Committed {
@@ -349,6 +364,20 @@ mod tests {
         assert_eq!(Mapped::open(&cache, &next).unwrap().values(), [3, 4]);
         let gone = Mapped::open(&cache, &at(2)).unwrap_err();
         assert!(gone.downcast_ref::<GenerationGone>().is_some(), "{gone:#}");
+    }
+
+    /// A compaction that has just committed deletes only the generations
+    /// below its own: a newer file is one another writer may be writing.
+    #[test]
+    fn only_older_generations_go_after_a_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.sqlite");
+        for g in 1..=3 {
+            std::fs::write(path(&cache, g), b"").unwrap();
+        }
+        remove_older(&cache, 2);
+        let left: Vec<bool> = (1..=3).map(|g| path(&cache, g).exists()).collect();
+        assert_eq!(left, [false, true, true]);
     }
 
     #[test]

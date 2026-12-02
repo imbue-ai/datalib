@@ -150,8 +150,16 @@ file safe:
    one transaction, and deletes the old file. A reader that has the old
    one mapped keeps reading it (a deleted file stays readable while it
    is mapped); one that read the old generation but had not opened it
-   yet finds it gone and reads again. Opening the cache deletes any
-   other generation lying beside it.
+   yet finds it gone and reads again. After its commit it deletes only
+   the generations below its own.
+4. **A file the cache does not name is deleted only under the write
+   lock.** Opening the cache deletes every other generation lying beside
+   it, one a writer that stopped left, but reads which generation is
+   committed and deletes inside one `BEGIN IMMEDIATE` transaction. A
+   compaction holds that lock from before it writes the next generation
+   until it commits it, so the file it is writing is never one found
+   unnamed; read without the lock, it was, and the compaction committed
+   a file that had been deleted.
 
 **Search ranks by brute force, over the mapped file.** The applet maps
 the committed part of the file (`vector_file::Mapped`) and holds, per

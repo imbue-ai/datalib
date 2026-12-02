@@ -402,6 +402,18 @@ fn is_busy(e: &sqlx::Error) -> bool {
         .is_some_and(|code| code & 0xff == libsqlite3_sys::SQLITE_BUSY)
 }
 
+/// Deletes every vectors file the cache at `path` does not name, under
+/// the write lock, which a compaction holds from before it writes the
+/// next generation until it commits it: a file found unnamed under the
+/// lock is one a writer that stopped left, never one being written.
+async fn remove_unnamed_files(pool: &SqlitePool, path: &Path) -> Result<()> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let at = vector_file::read(&mut tx).await?;
+    vector_file::remove_others(path, at.map(|a| a.generation));
+    tx.rollback().await?;
+    Ok(())
+}
+
 pub struct InferenceCache {
     pub(crate) pool: SqlitePool,
     pub(crate) path: PathBuf,
@@ -429,9 +441,7 @@ impl InferenceCache {
             )
             .await?;
             to_page_size(&pool, WAIT).await?;
-            let at = vector_file::read(&mut *pool.acquire().await?).await?;
-            vector_file::remove_others(path, at.map(|a| a.generation));
-            anyhow::Ok(())
+            remove_unnamed_files(&pool, path).await
         };
         if let Err(e) = set_up.await {
             pool.close().await;
@@ -672,7 +682,7 @@ impl InferenceCache {
         tx.commit()
             .await
             .context("commit the compacted vectors file")?;
-        vector_file::remove_others(&self.path, Some(next));
+        vector_file::remove_older(&self.path, next);
         tracing::info!(
             generation = next,
             kept = named,
