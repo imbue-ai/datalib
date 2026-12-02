@@ -273,7 +273,7 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     foundKeys.push(...keys);
     const remoteKeys = keys.filter((k) => isThirdParty(keyAt(k)!));
     if (remoteKeys.length > 0) {
-      // All or nothing, as below.
+      // All or nothing: a srcset half held would still name a host.
       const all = remoteKeys.every((k) => held?.(k) ?? false);
       for (const k of remoteKeys) record(keyAt(k)!.ref, node, attr, all, k);
       if (all) continue;
