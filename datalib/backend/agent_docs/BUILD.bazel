@@ -30,6 +30,7 @@ rust_library(
         "//docs/user:getting_your_data.md",
         "//docs/user:raw_stores.md",
         "//docs/user:rendered_documents.md",
+        "//docs/user:sample_library.md",
         "//docs/user:searching.md",
         "//docs/user/config_examples:all_sources.toml",
         "//docs/user/config_examples:claude_only.toml",

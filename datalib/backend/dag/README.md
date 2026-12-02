@@ -363,7 +363,8 @@ is nothing to do. What the process reports is one of four things:
 2. **Brought up to date in place.** The step reports its output's new
    version, which the loop records as its sink's version while keeping
    the step's last success, so what reads the output is stale. A `datalib-step` raw
-   store is migrated this way.
+   store is migrated this way, and so is a render store at a lower rung
+   of its ladder (`indexed_markdown::LADDER`, `etl/README.md`).
 3. **`needs_rerun`.** What the step wrote can only be rebuilt by running
    it. The loop sets `steps.needs_rerun`, the tick treats the step as
    due until it next succeeds (rule 5), and
@@ -379,7 +380,8 @@ is nothing to do. What the process reports is one of four things:
    every step on the list, it leaves the job open for the next loop and
    prints the `datalib-pipeline sync` command that runs them
    (`upgrade::unfinished`). A `datalib-step`
-   render store or the grid index in another shape reports this, and so
+   render store in a shape its ladder does not reach, or the grid index
+   in another shape, reports this, and so
    does `unified_grid_and_search_index` when a source it reads was drawn
    into the search index by another version of the index text or its
    chunking (`INDEX_TEXT_VERSION`), which no render moved, or when a

@@ -43,11 +43,13 @@ use crate::locks::Hold;
 #[serde(deny_unknown_fields)]
 pub struct DagConfig {
     /// Root for all artifacts. Defaults to the directory the config file
-    /// lives in, so a data root containing its own config is self-contained.
+    /// lives in, so a data root containing its own config is self-contained;
+    /// a relative one is relative to that directory ([`data_root_of`]).
     #[serde(default)]
     pub data_root: Option<PathBuf>,
     /// Directory prepended to `PATH` for every step subprocess, so commands
-    /// can name binaries bare. See [`resolve_binary_dir`] for the fallback.
+    /// can name binaries bare; a relative one is relative to the data root.
+    /// See [`resolve_binary_dir`] for the fallback.
     #[serde(default)]
     pub binary_dir: Option<PathBuf>,
     /// The containers steps and applets are filed under. A source is a group
@@ -625,19 +627,20 @@ pub fn load(path: &Path) -> Result<(DagConfig, PathBuf)> {
     Ok((cfg, root))
 }
 
-/// Where a config at `path` keeps its data: its `data_root`, else its own
-/// directory. Always absolute: a step runs with the root as its working
-/// directory, and would resolve a relative one a second time.
+/// Where a config at `path` keeps its data: its `data_root`, relative to
+/// the config's own directory when it is relative, else that directory.
+/// Always absolute: a step runs with the root as its working directory,
+/// and would resolve a relative one a second time.
 pub fn data_root_of(path: &Path, cfg: &DagConfig) -> PathBuf {
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| absolutize(path.to_path_buf()));
+    let dir = abs
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
     match &cfg.data_root {
-        Some(p) => absolutize(expand_tilde(p)),
-        None => {
-            let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-            abs.parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."))
-        }
+        Some(p) => dir.join(expand_tilde(p)),
+        None => dir,
     }
 }
 
@@ -755,14 +758,20 @@ fn params_to_json(v: &toml::Value, step: &str) -> Result<serde_json::Value> {
 }
 
 /// The directory prepended to every step's `PATH`. Precedence: CLI override,
-/// config `binary_dir`, then this executable's own directory. Relative paths
-/// are absolutized against the *runner's* cwd, since steps run in `data_root`.
-pub fn resolve_binary_dir(cfg: &DagConfig, cli_override: Option<&Path>) -> Option<PathBuf> {
+/// config `binary_dir`, then this executable's own directory. A relative
+/// override is relative to the runner's working directory, where whoever
+/// typed it stood; a relative `binary_dir`, like every relative path in the
+/// config, to the data root.
+pub fn resolve_binary_dir(
+    cfg: &DagConfig,
+    cli_override: Option<&Path>,
+    data_root: &Path,
+) -> Option<PathBuf> {
     if let Some(p) = cli_override {
         return Some(absolutize(expand_tilde(p)));
     }
     if let Some(p) = &cfg.binary_dir {
-        return Some(absolutize(expand_tilde(p)));
+        return Some(data_root.join(expand_tilde(p)));
     }
     std::env::current_exe()
         .ok()
@@ -1921,19 +1930,27 @@ mod tests {
 
     #[test]
     fn binary_dir_resolution_prefers_cli_then_config() {
+        let root = Path::new("/libraries/tng");
         let cfg: DagConfig = toml::from_str(r#"binary_dir = "/opt/datalib/bin""#).unwrap();
         assert_eq!(
-            resolve_binary_dir(&cfg, None),
+            resolve_binary_dir(&cfg, None, root),
             Some(PathBuf::from("/opt/datalib/bin"))
         );
-        // CLI override wins, and relative paths are pinned to the
-        // runner's cwd (children run with cwd = data_root).
-        let got = resolve_binary_dir(&cfg, Some(Path::new("bazel-bin/x"))).unwrap();
+        // CLI override wins, and a relative one is pinned to the runner's
+        // cwd, where whoever typed it stood.
+        let got = resolve_binary_dir(&cfg, Some(Path::new("bazel-bin/x")), root).unwrap();
         assert_eq!(got, std::env::current_dir().unwrap().join("bazel-bin/x"));
+
+        // A relative `binary_dir` is the library's own, wherever it is.
+        let cfg: DagConfig = toml::from_str(r#"binary_dir = "system/bin""#).unwrap();
+        assert_eq!(
+            resolve_binary_dir(&cfg, None, root),
+            Some(root.join("system/bin"))
+        );
 
         // No CLI/config → the runner executable's own directory.
         let cfg: DagConfig = toml::from_str("").unwrap();
-        let got = resolve_binary_dir(&cfg, None).unwrap();
+        let got = resolve_binary_dir(&cfg, None, root).unwrap();
         assert_eq!(
             got,
             std::env::current_exe().unwrap().parent().unwrap(),
@@ -1948,6 +1965,25 @@ mod tests {
         std::fs::write(&p, "steps = []\n").unwrap();
         let (_cfg, root) = load(&p).unwrap();
         assert_eq!(root, std::fs::canonicalize(td.path()).unwrap());
+    }
+
+    /// A config that names its data root relatively names it beside itself,
+    /// whatever directory the program reading it was started in.
+    #[test]
+    fn a_relative_data_root_is_beside_the_config() {
+        let td = tempfile::tempdir().unwrap();
+        let p = td.path().join("config.toml");
+        std::fs::write(&p, "data_root = \"library\"\n").unwrap();
+        let (_cfg, root) = load(&p).unwrap();
+        assert_eq!(
+            root,
+            std::fs::canonicalize(td.path()).unwrap().join("library")
+        );
+        assert_ne!(
+            std::env::current_dir().unwrap(),
+            std::fs::canonicalize(td.path()).unwrap(),
+            "precondition: the test runs elsewhere than the config's folder"
+        );
     }
 
     #[test]

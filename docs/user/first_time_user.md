@@ -9,7 +9,9 @@ does the same thing behind a folder picker, and the
 [Docker image](docker.md) keeps everything inside a container that
 sees only the folders you mount, with a demo library already loaded.
 The sections on credentials (step 2) and on getting your data back out
-(step 8) apply to all three.
+(step 8) apply to all three. To look around before bringing your own
+data, open the [sample library](sample_library.md) each release
+publishes.
 
 > 🛑 **WITH GREAT POWER COMES GREAT RESPONSIBILITY** 🛑
 >

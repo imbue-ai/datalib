@@ -107,6 +107,13 @@ pub const DOCS: &[Doc] = &[
         text: include_str!("../../../../docs/user/docker.md"),
     },
     Doc {
+        topic: "sample-library",
+        path: "docs/user/sample_library.md",
+        kind: Kind::Guide,
+        about: "the sample library each release publishes: opening it, and what is in it",
+        text: include_str!("../../../../docs/user/sample_library.md"),
+    },
+    Doc {
         topic: "backing-up",
         path: "docs/user/backing_up.md",
         kind: Kind::Guide,

@@ -15,8 +15,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use datalib_sql::{test_sql, test_sql_id, Sql};
-use datalib_store_dump::{cell_value, open_readonly, store_as_jsonl, Keep};
+use datalib_sql::test_sql;
+use datalib_store_diff::content::{content_drift, keys_moved, StoreAt};
+use datalib_store_diff::volatile::{
+    is_github_repo_object, redact_row, strip_volatile, REDACTED, REPO_VOLATILE_KEYS,
+};
+use datalib_store_dump::{open_readonly, store_as_jsonl, Keep};
 use datalib_supervisor_store::run_state::RunState;
 use insta::{assert_json_snapshot, assert_snapshot};
 use serde_json::Value;
@@ -82,138 +86,6 @@ fn scrub_commit(s: &str) -> String {
     out.push_str(rest);
     out
 }
-
-const VOLATILE_KEYS: &[&str] = &[
-    "_recorded_at",
-    "duration_ms",
-    "_item_hashes",
-    "request_id",
-    "fetched_at_utc",
-    "last_edited_time",
-    "created_time",
-    "cache_ts",
-    // NB: `updated` is deliberately NOT redacted. It is per-fetch bookkeeping
-    // that the pipeline splits into the `volatile_payload` sidecar (which this
-    // dump excludes), so it never reaches a content table. If a new provider's
-    // volatile `updated` shows up as golden churn, split it at the source —
-    // don't re-add it here.
-
-    // Fields of `sync_summary_<now>.json` that don't reproduce byte-identically,
-    // and `sync_runs`' wall-clock pair in every raw store.
-    "started_at",
-    "finished_at",
-    "started_at_utc",
-    "finished_at_utc",
-    "duration_secs",
-    "data_root",
-    // Per-source stats are provider-specific and capture counts of
-    // items fetched; on a live API they jitter with whatever new
-    // activity has happened. Snapshot the structure, not the values.
-    "stats",
-    // Per-row bookkeeping in the doltlite raw stores. Stamped to
-    // "now" on every fetch attempt, so they churn on every run even
-    // when the upstream payload is byte-identical.
-    "last_attempt_at_utc",
-    // NB: `captured_at` was here under the same heading and should not be —
-    // the only emitter is `media_visual.captured_at`, the moment the shutter
-    // opened, parsed out of fixed EXIF bytes. Redacting it meant the golden
-    // could not catch a regression in EXIF timestamp parsing.
-
-    // CAS blob "first stored" wall-clock stamp. Identical bytes land at the
-    // same PK, but the timestamp is whenever this run first wrote them.
-    // A problem's two stamps are wall-clock too.
-    "first_seen_at_utc",
-    "changed_at_utc",
-    // Resume-cursor / bookkeeping wall-clock stamps: `sync_scope_state`'s
-    // `last_finished_at_utc` + `after` (real now when the scope ran, not the
-    // `--now` arg), and `last_seen_at_utc` (when a row was last fetched). The
-    // cursor `before` is a `--now`-relative window start and stays put, as do
-    // genuine upstream content times (`last_sign_in_at`, `latest_build_*`).
-    "last_finished_at_utc",
-    "after",
-    "last_seen_at_utc",
-    // GitLab's `local_time` is the user's *current* local time, so it ticks
-    // every minute; `last_activity_on` is the same class one granularity
-    // coarser. Genuine upstream data that tracks the observer, not the
-    // observed.
-    "local_time",
-    "last_activity_on",
-    // Notion file blocks carry a pre-signed S3 link the API re-signs on every
-    // fetch: `expiry_time` is its rotating expiry; the sibling `url`'s volatile
-    // query string is collapsed by `scrub_presigned` (the base URL stays).
-    "expiry_time",
-    // Dolt commit hashes (`load.commit_hash`, per-source `commit`) fold in a
-    // wall-clock timestamp, so they differ on every run even for identical
-    // content. The actual content equality is covered by row counts + the
-    // per-file snapshots.
-    "commit_hash",
-    // `load.write_lock` timings are pure wall-clock jitter; the meaningful
-    // `acquisitions` count is preserved.
-    "avg_hold_ms",
-    "avg_wait_ms",
-    "total_hold_ms",
-    "total_wait_ms",
-    // The extract-metrics report's per-db byte sizes wobble run-to-run
-    // (sqlite page layout, ordering) even when row counts match — keep the
-    // `rows_*` signal, drop the bytes.
-    "bytes_before",
-    "bytes_after",
-    "bytes_delta",
-    // Per-source fetch wall-clock timing recorded in `sync_runs` (every
-    // provider's raw db carries it). Pure jitter; the `--now`-derived
-    // start/stop timestamps and content fields stay put.
-    "elapsed_ms",
-    "network_seconds",
-    // file_inventory's `scan_meta` columns. `last_scan_at_utc` is wall-clock, so it
-    // churns run-to-run even when the scanned bytes are identical, and
-    // `scanner_version` is redacted so a version bump doesn't churn the
-    // golden.
-    "mtime_ns",
-    "ctime_ns",
-    "inode",
-    "dev",
-    "last_scan_at_utc",
-    "scanner_version",
-    // The offset the clock was in when a stamp above was minted (AGENTS.md
-    // "Timestamp convention"): a property of the machine that baked, not
-    // of the data, and it rides beside stamps that are already redacted.
-    "tz_offset",
-    // The raw-store commit a render store's `render_cursor` row was
-    // rendered from: a dolt hash, so it moves on every run like
-    // `commit_hash`.
-    "raw_commit",
-];
-
-/// Live counters on an embedded GitHub *repo* object (a PR payload carries the
-/// full head/base repo) that drift as the repo is used. Redacted ONLY inside a
-/// repo object — see `is_github_repo_object` — so the same generic names
-/// elsewhere (a file's `size`, a comment's `updated_at`) survive as content.
-const REPO_VOLATILE_KEYS: &[&str] = &[
-    "size",
-    "forks",
-    "forks_count",
-    "watchers",
-    "watchers_count",
-    "open_issues",
-    "open_issues_count",
-    "stargazers_count",
-    "pushed_at",
-    "updated_at",
-];
-
-fn is_github_repo_object(map: &serde_json::Map<String, Value>) -> bool {
-    map.contains_key("full_name") && map.contains_key("default_branch")
-}
-
-/// Per-TABLE volatile columns: `(table, keys)` redacted only in rows of that
-/// table. Applied in [`redact_row`], which knows the table name for
-/// certain — no shape-sniffing required.
-const TABLE_VOLATILE_KEYS: &[(&str, &[&str])] = &[
-    // The store's record of which build wrote it: the stamp is the wall
-    // clock, and the `git_hash` row (redacted below, by key) is a new
-    // commit on every bake. The versions and the schema hash stay.
-    ("_datalib_meta", &["written_at_utc"]),
-];
 
 /// Stores dumped as one row count per table instead of row by row. A
 /// mirror source's store is every table of an application's own
@@ -325,8 +197,6 @@ fn stanza_of(path: &Path) -> Option<String> {
             .into_owned(),
     )
 }
-
-const REDACTED: &str = "[redacted]";
 
 /// Path components whose entire contents we deliberately omit. Slack's
 /// workspace-wide listings: every channel the user is in, every user in
@@ -731,12 +601,12 @@ fn manual_e2e_live_sync_golden() {
         "no <group>/ingest under {}",
         data_root.display()
     );
-    let ingest_stores_at = |data_root: &Path| -> Vec<StoreAtCommit> {
+    let ingest_stores_at = |data_root: &Path| -> Vec<StoreAt> {
         ingest_steps
             .iter()
             .map(|step| data_root.join(step).join("entities.doltlite_db"))
             .filter(|p| p.is_file())
-            .map(|p| StoreAtCommit::head(data_root, &p))
+            .map(|p| store_at_head(data_root, &p))
             .collect()
     };
     let stores_before_run2 = ingest_stores_at(&data_root);
@@ -759,7 +629,7 @@ fn manual_e2e_live_sync_golden() {
     // that changed what the problem says; the scope key says which one.
     let problems_moved: Vec<String> = stores_before_run2
         .iter()
-        .filter_map(StoreAtCommit::problems_moved_to_head)
+        .filter_map(problems_moved_to_head)
         .collect();
     assert!(
         problems_moved.is_empty(),
@@ -830,7 +700,7 @@ fn manual_e2e_live_sync_golden() {
 
     let drifts: Vec<String> = stores_before
         .iter()
-        .flat_map(StoreAtCommit::content_drift_to_head)
+        .flat_map(content_drift_to_head)
         .collect();
     assert!(
         drifts.is_empty(),
@@ -857,317 +727,44 @@ fn manual_e2e_live_sync_golden() {
     }
 }
 
-/// One raw store and the commit it was at before a run; what the store's
-/// own diff says moved between then and `HEAD` is the finding — its
-/// problems across run 2, its content across run 3's reset.
-struct StoreAtCommit {
-    name: String,
-    path: PathBuf,
-    commit: String,
-    tables: Vec<String>,
+fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build tokio runtime for a store diff")
+        .block_on(f)
 }
 
-impl StoreAtCommit {
-    fn head(data_root: &Path, path: &Path) -> Self {
-        let name = path
-            .strip_prefix(data_root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .into_owned();
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("build tokio runtime for store head");
-        let (commit, tables) = rt.block_on(async {
-            use sqlx::Row;
-
-            let pool = open_readonly(path).await;
-            let commit: String = test_sql!("SELECT commit_hash FROM dolt_log() LIMIT 1")
-                .query()
-                .fetch_one(&pool)
-                .await
-                .unwrap_or_else(|e| panic!("{name}: dolt_log: {e}"))
-                .get(0);
-            let tables = content_table_names(&pool).await;
-            pool.close().await;
-            (commit, tables)
-        });
-        StoreAtCommit {
-            name,
-            path: path.to_path_buf(),
-            commit,
-            tables,
-        }
-    }
-
-    /// The `problems` rows that changed between this commit and `HEAD`,
-    /// by scope key; `None` when none did.
-    fn problems_moved_to_head(&self) -> Option<String> {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("build tokio runtime for store diff");
-        rt.block_on(async {
-            use sqlx::Row;
-
-            let pool = open_readonly(&self.path).await;
-            let has_problems: Option<i64> =
-                test_sql!("SELECT 1 FROM sqlite_master WHERE type='table' AND name='problems'")
-                    .query_scalar()
-                    .fetch_optional(&pool)
-                    .await
-                    .expect("read sqlite_master");
-            if has_problems.is_none() {
-                pool.close().await;
-                return None;
-            }
-            let rows = test_sql!(
-                "SELECT diff_type, COALESCE(to_scope_key, from_scope_key) AS scope_key \
-                   FROM dolt_diff_problems WHERE from_ref = ? AND to_ref = 'HEAD' \
-                  ORDER BY scope_key"
-            )
-            .query()
-            .bind(&self.commit)
-            .fetch_all(&pool)
-            .await
-            .unwrap_or_else(|e| panic!("{}#problems: dolt_diff_problems: {e}", self.name));
-            pool.close().await;
-            let moved: Vec<String> = rows
-                .iter()
-                .map(|r| {
-                    let kind: String = r.get("diff_type");
-                    let key: Option<String> = r.get("scope_key");
-                    format!("{kind} {}", key.unwrap_or_default())
-                })
-                .collect();
-            (!moved.is_empty()).then(|| format!("{}#problems: {}", self.name, moved.join(", ")))
-        })
-    }
-
-    fn content_drift_to_head(&self) -> Vec<String> {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("build tokio runtime for store diff");
-        rt.block_on(self.content_drift_to_head_async())
-    }
-
-    async fn content_drift_to_head_async(&self) -> Vec<String> {
-        use sqlx::{Column, Row};
-
-        let pool = open_readonly(&self.path).await;
-        let mut findings = Vec::new();
-        let now = content_table_names(&pool).await;
-        for t in &self.tables {
-            if !now.contains(t) {
-                findings.push(format!("{}#{t}: gone after the re-download", self.name));
-            }
-        }
-        for t in &now {
-            if !self.tables.contains(t) {
-                findings.push(format!("{}#{t}: new after the re-download", self.name));
-                continue;
-            }
-            let stat = test_sql!(
-                "SELECT rows_added, rows_deleted, rows_modified FROM dolt_diff_stat(?, 'HEAD', ?)"
-            )
-            .query()
-            .bind(&self.commit)
-            .bind(t)
-            .fetch_optional(&pool)
-            .await
-            .unwrap_or_else(|e| panic!("{}#{t}: dolt_diff_stat: {e}", self.name));
-            // No row at all is how an unchanged table answers.
-            let Some(stat) = stat else {
-                continue;
-            };
-            let (added, deleted, modified): (i64, i64, i64) =
-                (stat.get(0), stat.get(1), stat.get(2));
-            if added + deleted + modified == 0 {
-                continue;
-            }
-            // Which columns moved, row by row: `dolt_diff_<t>` pairs every
-            // column as `from_<c>` / `to_<c>`. A modified row whose only
-            // differences are known stamp leaks is not a finding. The
-            // table name was read out of this store's own `sqlite_master`,
-            // and the refs are bound.
-            // `payload` is JSONB, so it is read back through `json()`.
-            let info = Sql::dynamic(test_sql_id!(), format!("PRAGMA table_info(\"{t}\")"))
-                .query()
-                .fetch_all(&pool)
-                .await
-                .expect("table_info");
-            let select_list = info
-                .iter()
-                .map(|r| r.get::<String, _>("name"))
-                .flat_map(|c| {
-                    ["from", "to"].map(|side| {
-                        if c == "payload" {
-                            format!("json({side}_payload) AS {side}_payload")
-                        } else {
-                            format!("\"{side}_{c}\"")
-                        }
-                    })
-                })
-                .chain(["diff_type".to_string()])
-                .collect::<Vec<_>>()
-                .join(", ");
-            let rows = Sql::dynamic(
-                test_sql_id!(),
-                format!(
-                "SELECT {select_list} FROM \"dolt_diff_{t}\" WHERE from_ref = ? AND to_ref = 'HEAD'"
-            ),
-            )
-            .query()
-            .bind(&self.commit)
-            .fetch_all(&pool)
-            .await
-            .unwrap_or_else(|e| panic!("{}#{t}: dolt_diff_{t}: {e}", self.name));
-            let exempt = |c: &str| KNOWN_STAMP_LEAKS.contains(&(t.as_str(), c));
-            let mut moved: std::collections::BTreeMap<String, usize> =
-                std::collections::BTreeMap::new();
-            let mut leaked_only = 0usize;
-            let mut example: Option<String> = None;
-            for row in &rows {
-                let kind: String = row.try_get("diff_type").unwrap_or_default();
-                let mut here: Vec<String> = Vec::new();
-                for col in row.columns() {
-                    let Some(c) = col.name().strip_prefix("to_") else {
-                        continue;
-                    };
-                    if c == "commit" || c == "commit_date" {
-                        continue;
-                    }
-                    let from = format!("from_{c}");
-                    if row.columns().iter().all(|k| k.name() != from) {
-                        continue;
-                    }
-                    let a = cell_for_diff(row, &from);
-                    let b = cell_for_diff(row, col.name());
-                    if a == b || exempt(c) {
-                        continue;
-                    }
-                    let (a, b) = if c == "payload" {
-                        let keys: Vec<&str> = KNOWN_STAMP_LEAKS
-                            .iter()
-                            .filter(|(table, _)| *table == t)
-                            .filter_map(|(_, path)| path.strip_prefix("payload."))
-                            .collect();
-                        (without_keys(&a, &keys), without_keys(&b, &keys))
-                    } else {
-                        (a, b)
-                    };
-                    if a == b {
-                        continue;
-                    }
-                    *moved.entry(c.to_string()).or_default() += 1;
-                    if here.len() < 4 {
-                        here.push(format!("{c}: {} → {}", short_cell(&a), short_cell(&b)));
-                    }
-                }
-                if kind == "modified" && here.is_empty() {
-                    leaked_only += 1;
-                    continue;
-                }
-                if example.is_none() {
-                    example = Some(format!("{kind}: {}", here.join("; ")));
-                }
-            }
-            if added + deleted == 0 && leaked_only as i64 == modified {
-                eprintln!(
-                    "[test] {}#{t}: {modified} row(s) differ only in a known stamp leak",
-                    self.name
-                );
-                continue;
-            }
-            findings.push(format!(
-                "{}#{t}: added={added} removed={deleted} modified={modified} \
-                 (of which {leaked_only} only in a known stamp leak); columns \
-                 differing: {}; e.g. {}",
-                self.name,
-                moved
-                    .iter()
-                    .map(|(c, n)| format!("{c}×{n}"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                example.unwrap_or_default()
-            ));
-        }
-        pool.close().await;
-        findings
-    }
+/// A raw store as its `main` stands now, named by its path under the root.
+fn store_at_head(data_root: &Path, path: &Path) -> StoreAt {
+    let name = path
+        .strip_prefix(data_root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned();
+    block_on(StoreAt::head(&name, path)).unwrap_or_else(|e| panic!("{name}: {e:#}"))
 }
 
-/// A cell for comparison: a BLOB that is text — a JSON payload — is
-/// compared as text, and any other BLOB by its bytes.
-fn cell_for_diff(row: &sqlx::sqlite::SqliteRow, name: &str) -> Value {
-    use sqlx::{Row, TypeInfo, ValueRef};
-
-    let raw = row.try_get_raw(name).expect("try_get_raw");
-    if !raw.is_null() && raw.type_info().into_owned().name() == "BLOB" {
-        let bytes: Vec<u8> = row.try_get(name).unwrap_or_default();
-        return match String::from_utf8(bytes) {
-            Ok(text) => Value::String(text),
-            Err(e) => {
-                let bytes = e.into_bytes();
-                use std::hash::{Hash, Hasher};
-                let mut h = std::hash::DefaultHasher::new();
-                bytes.hash(&mut h);
-                Value::String(format!("<bytes {} hash={:016x}>", bytes.len(), h.finish()))
-            }
-        };
-    }
-    cell_value(row, name, false)
+/// The `problems` rows that changed between `before` and the store's
+/// head now, by scope key; `None` when none did.
+fn problems_moved_to_head(before: &StoreAt) -> Option<String> {
+    let after = block_on(StoreAt::head(&before.name, &before.path))
+        .unwrap_or_else(|e| panic!("{}: {e:#}", before.name));
+    let moved = block_on(keys_moved(before, &after, "problems", "scope_key"))
+        .unwrap_or_else(|e| panic!("{}#problems: {e:#}", before.name));
+    (!moved.is_empty()).then(|| format!("{}#problems: {}", before.name, moved.join(", ")))
 }
 
-/// The JSON text with the named top-level keys removed; anything that is
-/// not a JSON object comes back as it was.
-fn without_keys(v: &Value, keys: &[&str]) -> Value {
-    let Value::String(text) = v else {
-        return v.clone();
-    };
-    match serde_json::from_str::<Value>(text) {
-        Ok(Value::Object(mut map)) => {
-            for k in keys {
-                map.remove(*k);
-            }
-            Value::Object(map)
-        }
-        _ => v.clone(),
-    }
-}
-
-fn short_cell(v: &Value) -> String {
-    let s = match v {
-        Value::String(s) => format!("{s:?}"),
-        other => other.to_string(),
-    };
-    if s.chars().count() > 80 {
-        let cut: String = s.chars().take(77).collect();
-        format!("{cut}…")
-    } else {
-        s
-    }
-}
-
-/// The tables whose rows are the source's content: every user table but
-/// the `*_bookkeeping` sidecars and [`NON_CONTENT_TABLES`].
-async fn content_table_names(pool: &sqlx::SqlitePool) -> Vec<String> {
-    use sqlx::Row;
-
-    test_sql!(
-        "SELECT name FROM sqlite_master \
-         WHERE type='table' AND name NOT LIKE 'sqlite_%' \
-         ORDER BY name"
-    )
-    .query()
-    .fetch_all(pool)
-    .await
-    .expect("list tables")
-    .iter()
-    .map(|r| r.get::<String, _>(0))
-    .filter(|t| !t.ends_with("_bookkeeping") && !NON_CONTENT_TABLES.contains(&t.as_str()))
-    .collect()
+/// What moved in `before`'s content tables between it and the store's
+/// head now (`datalib_store_diff::content`).
+fn content_drift_to_head(before: &StoreAt) -> Vec<String> {
+    let after = block_on(StoreAt::head(&before.name, &before.path))
+        .unwrap_or_else(|e| panic!("{}: {e:#}", before.name));
+    block_on(content_drift(before, &after))
+        .unwrap_or_else(|e| panic!("{}: {e:#}", before.name))
+        .iter()
+        .map(ToString::to_string)
+        .collect()
 }
 
 /// One invocation of `datalib-pipeline`, with its stderr captured.
@@ -1488,36 +1085,6 @@ fn search_terms(data_root: &Path) -> String {
     lines.join("\n")
 }
 
-/// Whole-table bookkeeping that legitimately changes across a reset, so it
-/// is excluded from the content-stability comparison: the store's record
-/// of itself, of its runs and cursors, of the spans a walk has looked at
-/// (whose newest end is the run's clock) and when it last found nothing
-/// newer, of the token each listed
-/// message was last named under (Gmail's is account-wide, so any new mail
-/// restamps every row a re-list names), and of the files or scans a
-/// file-backed ingest has already been through.
-const NON_CONTENT_TABLES: &[&str] = &[
-    "_datalib_meta",
-    "sync_runs",
-    "sync_scope_state",
-    "coverage",
-    "coverage_checked",
-    "listed_messages",
-    "problems",
-    "ingested_files",
-    "scan_meta",
-    "media_scan_meta",
-    "pdf_scan_meta",
-];
-
-/// Stamps a store mints inside a content row, each a known leak: the
-/// row reads as modified on every re-fetch, so a render that diffs the
-/// raw store re-renders it every run. A `payload.<key>` entry names a
-/// key inside the JSON payload. An entry is deleted when its stamp
-/// moves to a bookkeeping sidecar or out of the payload; the check
-/// then holds that table to the byte. Empty is the goal.
-const KNOWN_STAMP_LEAKS: &[(&str, &str)] = &[];
-
 /// Every document `stanza`'s render store holds, as the store spells it
 /// (what the viewer shows and `datalib-step markdown` exports), at
 /// `<stanza>/render_markdown/<id>.md`, beside the store's own snapshot.
@@ -1775,7 +1342,7 @@ fn summarize_file(path: &Path) -> SnapValue {
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
     if name.ends_with(".doltlite_db") || name.ends_with(".sqlite") {
         let mut v = dump_store(path);
-        strip_volatile(&mut v);
+        strip_volatile(&mut v, &normalize_str);
         return SnapValue::Text(store_as_jsonl(&v));
     }
     if name.ends_with(".jsonl") {
@@ -1785,7 +1352,7 @@ fn summarize_file(path: &Path) -> SnapValue {
             .filter(|l| !l.trim().is_empty())
             .map(|l| match serde_json::from_str::<Value>(l) {
                 Ok(mut v) => {
-                    strip_volatile(&mut v);
+                    strip_volatile(&mut v, &normalize_str);
                     v
                 }
                 Err(_) => Value::String(l.to_string()),
@@ -1797,7 +1364,7 @@ fn summarize_file(path: &Path) -> SnapValue {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         match serde_json::from_str::<Value>(&text) {
             Ok(mut v) => {
-                strip_volatile(&mut v);
+                strip_volatile(&mut v, &normalize_str);
                 SnapValue::Json(v)
             }
             Err(_) => SnapValue::Text(normalize_str(&text)),
@@ -1956,46 +1523,6 @@ async fn dump_store_async(path: &Path) -> Value {
         }
     }
     dump
-}
-
-fn redact_row(table: &str, row: &mut Value) {
-    let Value::Object(map) = row else {
-        return;
-    };
-    let volatile = TABLE_VOLATILE_KEYS.iter().find(|(name, _)| *name == table);
-    for k in volatile.into_iter().flat_map(|(_, keys)| *keys) {
-        if let Some(slot) = map.get_mut(*k) {
-            *slot = Value::String(REDACTED.into());
-        }
-    }
-    if table == "_datalib_meta" && map.get("key").and_then(Value::as_str) == Some("git_hash") {
-        map.insert("value".into(), Value::String(REDACTED.into()));
-    }
-}
-
-fn strip_volatile(v: &mut Value) {
-    match v {
-        Value::Object(map) => {
-            let repo = is_github_repo_object(map);
-            for (k, child) in map.iter_mut() {
-                if VOLATILE_KEYS.contains(&k.as_str())
-                    || (repo && REPO_VOLATILE_KEYS.contains(&k.as_str()))
-                {
-                    *child = Value::String(REDACTED.into());
-                    continue;
-                }
-                strip_volatile(child);
-            }
-        }
-        Value::Array(items) => {
-            for item in items.iter_mut() {
-                strip_volatile(item);
-            }
-        }
-        // Normalize the tempdir data_root out of any embedded path string.
-        Value::String(s) => *s = normalize_str(s),
-        _ => {}
-    }
 }
 
 /// Redaction for the run-2 incrementality snapshot: stricter on time fields,
