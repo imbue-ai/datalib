@@ -156,6 +156,8 @@ pub fn time_series_index_db(data_root: &Path) -> PathBuf {
 
 /// The inference cache: each chunk's vector, in a file of its own so it
 /// outlives the search index and the grid index it shares a file with.
+/// The vectors themselves are in the vectors file beside it
+/// (`datalib_search_index::vector_file`).
 pub fn inference_cache_db(data_root: &Path) -> PathBuf {
     unified_grid_and_search_index_dir(data_root)
         .join(SEARCH_INDEX_DIR)

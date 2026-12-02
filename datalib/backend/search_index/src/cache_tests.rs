@@ -1,0 +1,573 @@
+use super::*;
+
+use datalib_sql::{test_sql, test_sql_id, Sql};
+
+async fn open() -> (tempfile::TempDir, InferenceCache) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = InferenceCache::open(&dir.path().join("cache.sqlite"))
+        .await
+        .unwrap();
+    (dir, cache)
+}
+
+fn h(s: &str) -> String {
+    s.to_string()
+}
+
+/// `v` as the cache keeps it and reads it back: unit length, halved.
+fn kept(v: &[f32]) -> Vec<f32> {
+    crate::half::unit_half(v)
+        .unwrap()
+        .iter()
+        .map(|x| crate::half::to_f32(*x))
+        .collect()
+}
+
+/// The tables and the shape they were made in are one commit. Apart,
+/// a second step opening the file between them found tables with no
+/// shape recorded and emptied the file. Refusing the shape stands in
+/// for that step without a race: the open fails, and leaves no table.
+#[tokio::test]
+async fn the_tables_and_their_shape_are_written_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let pool = crate::file::open(&path, &[], WAIT).await.unwrap();
+    Sql::dynamic(test_sql_id!(), datalib_store_meta::DDL)
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+    test_sql!(
+        "CREATE TRIGGER refuse_shape BEFORE INSERT ON _datalib_meta \
+         WHEN NEW.key = 'schema_hash' \
+         BEGIN SELECT RAISE(ABORT, 'this test refuses the shape'); END"
+    )
+    .query()
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let err = InferenceCache::open(&path).await.err().expect("refused");
+    assert!(format!("{err:#}").contains("refuses the shape"), "{err:#}");
+    let pool = crate::file::open(&path, &[], WAIT).await.unwrap();
+    let tables: Vec<String> = test_sql!(
+        "SELECT name FROM sqlite_master WHERE type = 'table' \
+         AND name NOT LIKE 'sqlite_%' AND name <> '_datalib_meta'"
+    )
+    .query_scalar()
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert!(
+        tables.is_empty(),
+        "tables with no shape recorded: {tables:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_vector_is_found_under_its_model_and_hash_only() {
+    let (_dir, cache) = open().await;
+    cache
+        .put("gemma", &[(h("a"), vec![3.0, -4.0])])
+        .await
+        .unwrap();
+    assert_eq!(
+        cache
+            .missing("gemma", &[h("a"), h("b"), h("b")])
+            .await
+            .unwrap(),
+        [h("b")]
+    );
+    assert_eq!(cache.missing("other", &[h("a")]).await.unwrap(), [h("a")]);
+    let got = cache.get("gemma", &[h("a"), h("b")]).await.unwrap();
+    assert_eq!(got, HashMap::from([(h("a"), kept(&[3.0, -4.0]))]));
+}
+
+/// A vector of zeros is held, so it is not embedded again, but takes no
+/// slot in the file: no query is near it.
+#[tokio::test]
+async fn a_vector_of_zeros_is_held_in_no_slot() {
+    let (dir, cache) = open().await;
+    cache
+        .put(
+            "gemma",
+            &[(h("z"), vec![0.0, 0.0]), (h("a"), vec![1.0, 0.0])],
+        )
+        .await
+        .unwrap();
+    assert!(cache.missing("gemma", &[h("z")]).await.unwrap().is_empty());
+    let got = cache.get("gemma", &[h("z"), h("a")]).await.unwrap();
+    assert_eq!(got[&h("z")], [0.0, 0.0]);
+    assert_eq!(got[&h("a")], [1.0, 0.0]);
+    let file = vector_file::path(&dir.path().join("cache.sqlite"), 1);
+    assert_eq!(std::fs::metadata(file).unwrap().len(), 4, "one slot");
+}
+
+/// A hash given twice in one batch keeps its last vector, and one cached
+/// again gets a new slot.
+#[tokio::test]
+async fn the_last_vector_given_for_a_hash_is_kept() {
+    let (_dir, cache) = open().await;
+    cache
+        .put(
+            "gemma",
+            &[(h("a"), vec![1.0, 0.0]), (h("a"), vec![0.0, 1.0])],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        cache.get("gemma", &[h("a")]).await.unwrap()[&h("a")],
+        [0.0, 1.0]
+    );
+    cache
+        .put("gemma", &[(h("a"), vec![1.0, 0.0])])
+        .await
+        .unwrap();
+    assert_eq!(
+        cache.get("gemma", &[h("a")]).await.unwrap()[&h("a")],
+        [1.0, 0.0]
+    );
+}
+
+/// Vectors of another length than the file's are refused, not laid in
+/// slots of the wrong width.
+#[tokio::test]
+async fn a_vector_of_another_length_is_refused() {
+    let (_dir, cache) = open().await;
+    cache
+        .put("gemma", &[(h("a"), vec![1.0, 0.0])])
+        .await
+        .unwrap();
+    let e = cache.put("gemma", &[(h("b"), vec![1.0, 0.0, 0.0])]).await;
+    assert!(format!("{:#}", e.unwrap_err()).contains("of 2"));
+    let e = cache
+        .put("gemma", &[(h("c"), vec![1.0]), (h("d"), vec![1.0, 0.0])])
+        .await;
+    assert!(e.is_err());
+}
+
+/// An append whose commit never came leaves bytes no row names past
+/// the committed end: the next append cuts them off, and every vector
+/// reads back as it was put.
+#[tokio::test]
+async fn an_append_never_committed_is_cut_off_by_the_next() {
+    let (dir, cache) = open().await;
+    let path = dir.path().join("cache.sqlite");
+    cache
+        .put("gemma", &[(h("a"), vec![1.0, 0.0])])
+        .await
+        .unwrap();
+    let at = vector_file::read(&mut cache.pool.acquire().await.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    vector_file::append(&path, &at, &[7, 7, 7, 7]).unwrap();
+    let file = vector_file::path(&path, 1);
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 12, "set up");
+    cache
+        .put("gemma", &[(h("b"), vec![0.0, 1.0])])
+        .await
+        .unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 8);
+    let got = cache.get("gemma", &[h("a"), h("b")]).await.unwrap();
+    assert_eq!(got[&h("a")], [1.0, 0.0]);
+    assert_eq!(got[&h("b")], [0.0, 1.0]);
+}
+
+#[tokio::test]
+async fn the_cache_outlives_its_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let cache = InferenceCache::open(&path).await.unwrap();
+    cache.put("gemma", &[(h("a"), vec![0.5])]).await.unwrap();
+    cache.close().await;
+    let cache = InferenceCache::open(&path).await.unwrap();
+    assert!(cache.missing("gemma", &[h("a")]).await.unwrap().is_empty());
+    assert_eq!(cache.get("gemma", &[h("a")]).await.unwrap()[&h("a")], [1.0]);
+}
+
+/// Opening the cache deletes a vectors file it does not name: one a
+/// compaction wrote and never committed.
+#[tokio::test]
+async fn an_open_deletes_the_vectors_files_the_cache_does_not_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let cache = InferenceCache::open(&path).await.unwrap();
+    cache.put("gemma", &[(h("a"), vec![0.5])]).await.unwrap();
+    cache.close().await;
+    std::fs::write(vector_file::path(&path, 2), b"half written").unwrap();
+    let cache = InferenceCache::open(&path).await.unwrap();
+    assert!(!vector_file::path(&path, 2).exists());
+    assert!(vector_file::path(&path, 1).exists());
+    cache.close().await;
+}
+
+async fn plan(cache: &InferenceCache, sql: &str, binds: &[&str]) -> Vec<String> {
+    // `sql` is one of this crate's own constant statements.
+    let explain = Sql::dynamic(test_sql_id!(), format!("EXPLAIN QUERY PLAN {sql}"));
+    let mut query = explain.query_as::<(i64, i64, i64, String)>();
+    for bind in binds {
+        query = query.bind(*bind);
+    }
+    query
+        .fetch_all(&cache.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, _, _, detail)| detail)
+        .collect()
+}
+
+/// Whether a vector is held is asked by its key, never by reading the
+/// table: an embed asks it of every chunk of a source.
+#[tokio::test]
+async fn whether_a_vector_is_held_is_asked_by_its_key() {
+    let (_dir, cache) = open().await;
+    for (sql, binds) in [
+        (HELD_SQL, ["gemma", "[]"]),
+        (crate::chunked::OWED_SQL, ["mail", "gemma"]),
+    ] {
+        let plan = plan(&cache, sql.as_str(), &binds).await;
+        assert!(
+            plan.iter().any(|d| d.starts_with("SEARCH v")
+                && d.contains("USING PRIMARY KEY (model=? AND hash=?)")),
+            "{plan:?}"
+        );
+        assert!(plan.iter().all(|d| !d.starts_with("SCAN v")), "{plan:?}");
+    }
+}
+
+async fn pragma(cache: &InferenceCache, name: &str) -> String {
+    // `name` is one of the pragmas below.
+    let sql = Sql::dynamic(
+        test_sql_id!(),
+        format!("SELECT CAST({name} AS TEXT) FROM pragma_{name}"),
+    );
+    sql.query_scalar().fetch_one(&cache.pool).await.unwrap()
+}
+
+/// A cache at `path` holding one vector, under "a", in SQLite's
+/// default 4 KB pages as an earlier build wrote it; and that vector as
+/// the cache keeps it.
+async fn in_small_pages(path: &Path) -> Vec<f32> {
+    let cache = InferenceCache::open(path).await.unwrap();
+    let vector: Vec<f32> = (0..768).map(|i| i as f32).collect();
+    cache
+        .put("gemma", &[(h("a"), vector.clone())])
+        .await
+        .unwrap();
+    for sql in [
+        test_sql!("PRAGMA journal_mode = DELETE"),
+        test_sql!("PRAGMA page_size = 4096"),
+        test_sql!("VACUUM"),
+        test_sql!("PRAGMA journal_mode = WAL"),
+    ] {
+        sql.query().execute(&cache.pool).await.unwrap();
+    }
+    assert_eq!(pragma(&cache, "page_size").await, "4096", "set up");
+    cache.close().await;
+    assert!(needs_rewrite(path).await.unwrap(), "set up");
+    kept(&vector)
+}
+
+async fn holds_in_large_pages(path: &Path, vector: Vec<f32>) {
+    assert!(!needs_rewrite(path).await.unwrap());
+    let cache = InferenceCache::open(path).await.unwrap();
+    assert_eq!(pragma(&cache, "page_size").await, PAGE_SIZE.to_string());
+    assert_eq!(pragma(&cache, "journal_mode").await, "wal");
+    let got = cache.get("gemma", &[h("a")]).await.unwrap();
+    assert_eq!(got, HashMap::from([(h("a"), vector)]));
+    cache.close().await;
+}
+
+#[tokio::test]
+async fn a_cache_in_small_pages_is_rewritten_keeping_every_vector() {
+    let dir = tempfile::tempdir().unwrap();
+    for opened_as_its_owner in [false, true] {
+        let path = dir
+            .path()
+            .join(format!("{opened_as_its_owner}"))
+            .join("cache.sqlite");
+        let vector = in_small_pages(&path).await;
+        if opened_as_its_owner {
+            InferenceCache::open(&path).await.unwrap().close().await;
+        } else {
+            rewrite(&path).await.unwrap();
+        }
+        holds_in_large_pages(&path, vector).await;
+    }
+}
+
+/// The search app opens the cache at launch, beside the prepare pass
+/// that rewrites it, and holds it for as long as it reads. It refuses
+/// small pages before it reads, so the rewrite finds no one there: a
+/// rewrite that waited for the app to close never ran.
+#[tokio::test]
+async fn a_reader_refuses_small_pages_and_leaves_them_to_be_rewritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let (index, path) = (dir.path().join("db.sqlite"), dir.path().join("c.sqlite"));
+    crate::store::Index::open(&index)
+        .await
+        .unwrap()
+        .close()
+        .await;
+    let vector = in_small_pages(&path).await;
+
+    let e = crate::Reader::open(&index, &path).await.err().unwrap();
+    let refused = datalib_store_meta::other_shape(&e).expect("for its pages");
+    assert_eq!(refused.step.as_deref(), Some(CACHE_STEP));
+
+    rewrite_within(&path, Duration::ZERO).await.unwrap();
+    let reader = crate::Reader::open(&index, &path).await.unwrap();
+    reader.expect("the index is started").close().await;
+    holds_in_large_pages(&path, vector).await;
+}
+
+/// Another connection that has the file open fails the rewrite, which
+/// says so and leaves the cache as it was; once it has gone, the
+/// rewrite goes through.
+#[tokio::test]
+async fn a_rewrite_fails_while_another_connection_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let vector = in_small_pages(&path).await;
+    let reader = crate::read::connect(&path).await.unwrap();
+    let held: i64 = test_sql!("SELECT count(*) FROM vectors")
+        .query_scalar()
+        .fetch_one(&reader)
+        .await
+        .unwrap();
+    assert_eq!(held, 1, "the reader reads the cache");
+
+    let e = rewrite_within(&path, Duration::ZERO).await;
+    let e = format!("{:#}", e.unwrap_err());
+    assert!(e.contains("needs no other connection open"), "{e}");
+    assert!(needs_rewrite(&path).await.unwrap());
+
+    reader.close().await;
+    rewrite_within(&path, Duration::ZERO).await.unwrap();
+    holds_in_large_pages(&path, vector).await;
+}
+
+/// A cache at `path` as a build before the vectors file left it: each
+/// row of `vectors` holding the model's 32-bit vector, the keys' index
+/// beside them, and its chunks filed.
+async fn before_the_vectors_file(path: &Path, rows: &[(&str, &str, Vec<f32>)]) {
+    let pool = crate::file::open(path, &[], WAIT).await.unwrap();
+    let ddl: Vec<&str> = DDL_BEFORE_THE_FILE
+        .iter()
+        .copied()
+        .chain(crate::chunked::DDL)
+        .chain([KEYS_BEFORE_THE_FILE])
+        .collect();
+    crate::file::keep_in_shape(
+        &pool,
+        path,
+        StoreKind::InferenceCache,
+        &before_the_file(),
+        &ddl,
+        crate::chunked::TABLES,
+    )
+    .await
+    .unwrap();
+    for (model, hash, v) in rows {
+        let blob: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+        test_sql!("INSERT INTO vectors (model, hash, vector) VALUES (?, ?, ?)")
+            .query()
+            .bind(model)
+            .bind(hash)
+            .bind(blob)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    test_sql!(
+        "INSERT INTO search_chunked (source_id, document_uuid, text_hash_blake3, text_version) \
+         VALUES ('mail', 'd', 'h', 1)"
+    )
+    .query()
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+}
+
+/// The shapes this file says a cache from before the vectors file was
+/// in are the ones those builds recorded: were either to drift, the
+/// cache would be emptied instead of moved.
+#[test]
+fn the_shape_before_the_file_is_the_one_libraries_hold() {
+    let before = before_the_file();
+    assert_eq!(
+        before.tables,
+        "819354133eed18be9605e86cc206456aecbf3859ed4dde8722162cc048f748e6"
+    );
+    assert_eq!(
+        before.indexes.as_deref(),
+        Some("a734a41a1eed7219995f70a3cd12a289f1b309e544159b56d8e427dfe42bffed")
+    );
+}
+
+/// A cache from before the vectors file is moved into one when opened:
+/// every vector of the model is kept, each bit for bit what search held
+/// of it, a vector of zeros held in no slot; its chunks are kept, since
+/// only the keys' index left its indexes; and the 32-bit copy is gone.
+#[tokio::test]
+async fn a_cache_from_before_the_file_moves_every_vector_into_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for opened_as_its_owner in [false, true] {
+        let path = dir
+            .path()
+            .join(format!("{opened_as_its_owner}"))
+            .join("cache.sqlite");
+        let model = crate::model_key();
+        let vectors: Vec<(String, Vec<f32>)> = (0..CONVERT_PAGE as usize + 3)
+            .map(|i| {
+                let v: Vec<f32> = (0..4)
+                    .map(|j| ((i * 7 + j * 3) % 11) as f32 - 5.0)
+                    .collect();
+                (format!("h{i:05}"), v)
+            })
+            .collect();
+        let mut rows: Vec<(&str, &str, Vec<f32>)> = vectors
+            .iter()
+            .map(|(hash, v)| (model.as_str(), hash.as_str(), v.clone()))
+            .collect();
+        rows.push((model.as_str(), "zeros", vec![0.0; 4]));
+        rows.push(("another", "wider", vec![1.0; 6]));
+        before_the_vectors_file(&path, &rows).await;
+        assert!(needs_rewrite(&path).await.unwrap(), "set up");
+
+        let index = dir.path().join(format!("{opened_as_its_owner}.db.sqlite"));
+        crate::store::Index::open(&index)
+            .await
+            .unwrap()
+            .close()
+            .await;
+        let e = crate::Reader::open(&index, &path).await.err().unwrap();
+        assert!(
+            datalib_store_meta::other_shape(&e).is_some(),
+            "refused, not read"
+        );
+
+        if opened_as_its_owner {
+            InferenceCache::open(&path).await.unwrap().close().await;
+        } else {
+            rewrite(&path).await.unwrap();
+        }
+        assert!(!needs_rewrite(&path).await.unwrap());
+        let cache = InferenceCache::open(&path).await.unwrap();
+        assert_eq!(cache.chunked("mail").await.unwrap().len(), 1, "chunks kept");
+        let mut hashes: Vec<String> = vectors.iter().map(|(h, _)| h.clone()).collect();
+        hashes.push(h("zeros"));
+        let got = cache.get(&model, &hashes).await.unwrap();
+        for (hash, v) in &vectors {
+            assert_eq!(got[hash], kept(v), "{hash}");
+        }
+        assert_eq!(got[&h("zeros")], [0.0; 4]);
+        assert_eq!(
+            cache.missing("another", &[h("wider")]).await.unwrap(),
+            [h("wider")],
+            "another length is left behind"
+        );
+        let file = vector_file::path(&path, 1);
+        let want = vectors.len() as u64 * 4 * 2;
+        assert_eq!(std::fs::metadata(file).unwrap().len(), want);
+        let columns: Vec<String> = test_sql!("SELECT name FROM pragma_table_info('vectors')")
+            .query_scalar()
+            .fetch_all(&cache.pool)
+            .await
+            .unwrap();
+        assert_eq!(columns, ["model", "hash", "slot"]);
+        let indexes: Vec<String> =
+            test_sql!("SELECT name FROM sqlite_master WHERE name = 'vectors_keys'")
+                .query_scalar()
+                .fetch_all(&cache.pool)
+                .await
+                .unwrap();
+        assert!(indexes.is_empty(), "{indexes:?}");
+        cache.close().await;
+        crate::Reader::open(&index, &path)
+            .await
+            .unwrap()
+            .unwrap()
+            .close()
+            .await;
+    }
+}
+
+/// A cache holding `a`, then marked as reshaped by `version`: its
+/// recorded tables are no longer this build's.
+async fn reshaped_by(version: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let cache = InferenceCache::open(&path).await.unwrap();
+    cache.put("gemma", &[(h("a"), vec![0.5])]).await.unwrap();
+    test_sql!("UPDATE _datalib_meta SET value = 'another' WHERE key = 'schema_hash'")
+        .query()
+        .execute(&cache.pool)
+        .await
+        .unwrap();
+    test_sql!("UPDATE _datalib_meta SET value = ? WHERE key = 'datalib_version'")
+        .query()
+        .bind(version)
+        .execute(&cache.pool)
+        .await
+        .unwrap();
+    cache.close().await;
+    (dir, path)
+}
+
+async fn vectors_held(path: &Path) -> i64 {
+    let pool = crate::file::open(path, &[], WAIT).await.unwrap();
+    let n = test_sql!("SELECT count(*) FROM vectors")
+        .query_scalar()
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    n
+}
+
+/// An older build opening a cache a newer line reshaped refuses it,
+/// naming the build that wrote it, and keeps every vector: emptying
+/// it would cost the library every embedding.
+#[tokio::test]
+async fn a_cache_a_newer_line_reshaped_is_refused_and_kept() {
+    let (_dir, path) = reshaped_by("99.0.0").await;
+    let err = match InferenceCache::open(&path).await {
+        Ok(_) => panic!("a cache a newer line wrote was opened"),
+        Err(e) => e,
+    };
+    let newer = err
+        .chain()
+        .find_map(|e| e.downcast_ref::<datalib_store_meta::NewerBuild>())
+        .unwrap_or_else(|| panic!("not refused as newer: {err:#}"));
+    assert_eq!(newer.wrote, "99.0.0");
+    assert_eq!(vectors_held(&path).await, 1);
+    assert!(vector_file::path(&path, 1).exists());
+}
+
+/// A cache an older line wrote in another shape is still emptied and
+/// made again in this build's, its vectors file with it.
+#[tokio::test]
+async fn a_cache_an_older_line_wrote_in_another_shape_is_emptied() {
+    let (_dir, path) = reshaped_by("0.0.1").await;
+    let cache = InferenceCache::open(&path).await.unwrap();
+    assert_eq!(cache.missing("gemma", &[h("a")]).await.unwrap(), [h("a")]);
+    assert!(!vector_file::path(&path, 1).exists());
+    cache.close().await;
+}
+
+/// The vectors' shape is the one every library's cache records: a
+/// change to [`DDL`] moves this hash, and opening a cache in another
+/// shape empties it, which costs a library every embedding it holds.
+#[test]
+fn the_vectors_shape_is_the_one_libraries_hold() {
+    assert_eq!(
+        datalib_store_meta::schema_hash(DDL),
+        "e0b868ef2cfff1ca443975a59d03022ef485f9eb27d0f4575c7957bd224cf977"
+    );
+}

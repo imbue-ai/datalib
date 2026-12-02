@@ -907,6 +907,7 @@ dependencies = [
  "lopdf",
  "mail-parser",
  "md-5",
+ "memmap2",
  "mime_guess",
  "ndarray",
  "notify",

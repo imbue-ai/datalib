@@ -580,7 +580,11 @@ genrule(
         "ingested/search_chunks.sqlite",
         "//datalib/backend/search_index:cache_vectors",
     ],
-    outs = ["ingested/inference_cache.sqlite"],
+    # The cache writes its vectors file beside itself (`vector_file.rs`).
+    outs = [
+        "ingested/inference_cache.sqlite",
+        "ingested/vectors.1.f16",
+    ],
     tools = ["quiet.sh"],
     cmd = " ".join([
         "$(execpath quiet.sh) $(RULEDIR)/inference_cache.log",

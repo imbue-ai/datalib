@@ -1,6 +1,6 @@
-//! Half precision (IEEE 754 binary16), as the bits of a `u16`: how search
-//! holds a vector in memory, half the size of the f32 the cache stores.
-//! Only finite values are read back: a held vector is unit length.
+//! Half precision (IEEE 754 binary16), as the bits of a `u16`: how the
+//! cache keeps a vector, half the size of the f32 the model returns.
+//! Only finite values are read back: a kept vector is unit length.
 
 /// 2^112: rescales a binary16 exponent, shifted into an f32's place, from
 /// binary16's bias (15) to f32's (127).
@@ -45,6 +45,24 @@ pub fn from_f32(f: f32) -> u16 {
         (rebiased >> 13) as u16
     };
     magnitude | sign
+}
+
+/// Scales `v` to unit length; false for a vector of zeros, which no query
+/// is near.
+pub fn unit(v: &mut [f32]) -> bool {
+    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm == 0.0 || !norm.is_finite() {
+        return false;
+    }
+    v.iter_mut().for_each(|x| *x /= norm);
+    true
+}
+
+/// `v` scaled to unit length, in binary16: what the cache keeps of a
+/// model's vector. `None` for a vector of zeros.
+pub fn unit_half(v: &[f32]) -> Option<Vec<u16>> {
+    let mut v = v.to_vec();
+    unit(&mut v).then(|| v.iter().map(|x| from_f32(*x)).collect())
 }
 
 /// `v · q`, with `v` in binary16.

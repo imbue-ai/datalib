@@ -70,6 +70,7 @@ rust_library(
     visibility = ["//datalib/backend/applets:__pkg__"],
     deps = [
         "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/search_index:datalib_search_index",
         "@datalib_crates//:runfiles",
     ],
 )

@@ -52,6 +52,8 @@ The inference cache's shape has one part `_datalib_meta` does not hold:
 its page size, which the file's own header records
 (`search_index::cache::PAGE_SIZE`). Its readers refuse any other size as
 an `OtherShape`, and prepare rewrites the file in it, keeping every row.
+Prepare also moves a cache from before the vectors file into one,
+keeping every vector (`search_index/README.md` §"Meaning").
 Refusing is what lets prepare rewrite it: SQLite changes a page size only
 when no other connection has the file open, and the search applet opens
 the cache as soon as the app starts.

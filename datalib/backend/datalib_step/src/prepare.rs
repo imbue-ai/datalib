@@ -286,21 +286,23 @@ fn delete(found: &Leftovers) -> (usize, u64) {
     (entries, bytes)
 }
 
-/// The one thing of the inference cache's shape prepare moves itself: its
-/// page size, which no reader reads around. Every source's `embed` writes
-/// the cache, but there is one `unified_grid_and_search_index` step, so
-/// its `--prepare` run rewrites it.
+/// What of the inference cache's shape prepare moves itself, keeping
+/// every vector: its vectors, from the table where builds before the
+/// vectors file kept them into that file, and its page size; no reader
+/// reads around either. Every source's `embed` writes the cache, but there
+/// is one `unified_grid_and_search_index` step, so its `--prepare` run
+/// rewrites it.
 async fn rewrite_inference_cache(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<()> {
     use datalib_search_index::cache;
     let path = datalib_core::layout::inference_cache_db(data_root);
-    if !path.exists() || !cache::in_other_pages(&path).await? {
+    if !path.exists() || !cache::needs_rewrite(&path).await? {
         return Ok(());
     }
     meta_of(&path).await?;
     const REWRITING: &str = "rewriting the stored embeddings so search loads them faster";
     tracing::info!(step = %env.step, "prepare: {REWRITING}");
     emitter.progress().set_message(REWRITING);
-    cache::rewrite_pages(&path).await
+    cache::rewrite(&path).await
 }
 
 /// The map is one JSON file, every byte of it a layout of the search
@@ -1884,10 +1886,10 @@ mod tests {
             sql.query().execute(&pool).await.unwrap();
         }
         pool.close().await;
-        assert!(cache::in_other_pages(&path).await.unwrap(), "set up");
+        assert!(cache::needs_rewrite(&path).await.unwrap(), "set up");
 
         run_prepare().await;
-        assert!(!cache::in_other_pages(&path).await.unwrap());
+        assert!(!cache::needs_rewrite(&path).await.unwrap());
         let kept = InferenceCache::open(&path).await.unwrap();
         let missing = kept.missing("gemma", &["a".to_string()]).await.unwrap();
         kept.close().await;
@@ -2094,8 +2096,8 @@ mod tests {
     /// The index's group as a build before the grid index was plain SQLite
     /// left it: the doltlite store and its locks, the search terms file,
     /// the search index's own file, and the retired aggregator's tree with
-    /// its link to the shared models. They go; the index, the cache and
-    /// the models stay. A second prepare finds nothing.
+    /// its link to the shared models. They go; the index, the cache, its
+    /// vectors file and the models stay. A second prepare finds nothing.
     #[test]
     fn the_index_loses_the_files_earlier_builds_kept() {
         let root = tempfile::tempdir().unwrap();
@@ -2107,6 +2109,7 @@ mod tests {
             "unified_grid_and_search_index/db.sqlite",
             "unified_grid_and_search_index/db.sqlite-wal",
             "search_index/inference_cache.sqlite",
+            "search_index/vectors.1.f16",
         ] {
             touch(&group, kept, 1);
         }
@@ -2133,6 +2136,7 @@ mod tests {
             [
                 "search_index",
                 "search_index/inference_cache.sqlite",
+                "search_index/vectors.1.f16",
                 "unified_grid_and_search_index",
                 "unified_grid_and_search_index/db.sqlite",
                 "unified_grid_and_search_index/db.sqlite-wal",

@@ -421,7 +421,8 @@ what is left to a compacted file that takes the old one's place, and
 reports `needs_rerun`, so the run that fills them follows, writing in
 order at the file's end, and the parts that did not move stay readable
 meanwhile. So is an inference cache in smaller pages
-than this build's, which `unified_grid_and_search_index`'s prepare
+than this build's, or one whose vectors are still in its table from
+before the vectors file, which `unified_grid_and_search_index`'s prepare
 rewrites, keeping every vector: minutes on a large library, once. Until
 a store in another shape is rebuilt, nothing reads it, and the refusal
 names the step to run. The grid index leaves such a source's rows as it
