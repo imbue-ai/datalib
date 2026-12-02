@@ -838,7 +838,8 @@ watch(
           </span>
           <span v-if="remoteNotKept.length" class="remote-banner-text remote-banner-not-kept">
             <strong>{{ remoteNotKept.length }}</strong> {{ remoteNoun(remoteNotKept.length) }} not
-            shown — {{ chat.source_ref?.label ?? "this source" }} keeps no copy of them.
+            shown — {{ chat.source_ref?.label ?? "this source" }} keeps no copy of
+            {{ remoteNotKept.length === 1 ? "it" : "them" }}.
           </span>
           <span v-if="remoteRules.length" class="remote-banner-rules">
             <span class="remote-rules-label">Let through by</span>
