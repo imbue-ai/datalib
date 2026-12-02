@@ -285,14 +285,15 @@ const keyHeld = computed(() => {
   return (address: string) => keysHeld.value.has(address);
 });
 
-/// One entry per distinct URL.
+/// One entry per distinct URL: the one named by its key, where the body
+/// names it both bare and by its key, since that one can load.
 const remoteUnique = computed<RemoteRef[]>(() => {
-  const seen = new Set<string>();
-  return remoteRefs.value.filter((r) => {
-    if (seen.has(r.url)) return false;
-    seen.add(r.url);
-    return true;
-  });
+  const byUrl = new Map<string, RemoteRef>();
+  for (const r of remoteRefs.value) {
+    const seen = byUrl.get(r.url);
+    if (!seen || (!seen.key && r.key)) byUrl.set(r.url, r);
+  }
+  return [...byUrl.values()];
 });
 /// Named by a key its source's download has not fetched, and not let load.
 const remotePending = computed(() =>
@@ -838,7 +839,8 @@ watch(
           </span>
           <span v-if="remoteNotKept.length" class="remote-banner-text remote-banner-not-kept">
             <strong>{{ remoteNotKept.length }}</strong> {{ remoteNoun(remoteNotKept.length) }} not
-            shown — {{ chat.source_ref?.label ?? "this source" }} keeps no copy of them.
+            shown — {{ chat.source_ref?.label ?? "this source" }} keeps no copy of
+            {{ remoteNotKept.length === 1 ? "it" : "them" }}.
           </span>
           <span v-if="remoteRules.length" class="remote-banner-rules">
             <span class="remote-rules-label">Let through by</span>

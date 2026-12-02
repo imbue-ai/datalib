@@ -912,6 +912,7 @@ dependencies = [
  "memmap2",
  "mime_guess",
  "ndarray",
+ "nix 0.32.0",
  "notify",
  "opentelemetry",
  "opentelemetry-otlp",

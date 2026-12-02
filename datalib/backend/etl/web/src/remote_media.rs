@@ -30,7 +30,9 @@ use datalib_etl::processor::RunCtx;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems;
 use datalib_problems::Reason;
-use datalib_remote_fetch::{fetch, host_key, Fetched as Media, Refusal, RemotePolicy, MAX_BYTES};
+use datalib_remote_fetch::{
+    fetch, host_key, target, Fetched as Media, Refusal, RemotePolicy, MAX_BYTES,
+};
 use datalib_sql::{sql_id, Sql};
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
@@ -45,7 +47,7 @@ pub struct Options<'a> {
     pub source_id: &'a str,
     pub allows: &'a [RemoteMediaAllowRow],
     pub blob_size_limit_bytes: Option<u64>,
-    /// `RemotePolicy::current()` but in a test whose stand-in host is on
+    /// `RemotePolicy::default()` but in a test whose stand-in host is on
     /// this machine.
     pub policy: RemotePolicy,
     pub control: &'a DownloadControl,
@@ -70,7 +72,7 @@ impl<'a> Options<'a> {
             source_id: ctx.name,
             allows,
             blob_size_limit_bytes: None,
-            policy: RemotePolicy::current(),
+            policy: RemotePolicy::default(),
             control: ctx.control,
             sealer,
             kept: ctx.kept(),
@@ -281,10 +283,20 @@ struct MediaFetcher<'a, E> {
 }
 
 impl<E> MediaFetcher<'_, E> {
-    /// The bytes the retired proxy kept for `url`, where it kept them.
+    /// The bytes the retired proxy kept for `url`, where it kept them. It
+    /// keyed each by the URL as `target` writes it. A row whose file is
+    /// gone kept nothing.
     async fn kept_copy(&self, url: &str) -> Option<std::result::Result<Media, Refusal>> {
-        let (path, content_type) = self.kept.of(url)?;
-        let body = tokio::fs::read(&path).await.ok()?;
+        let keyed = target(url).ok()?;
+        let (path, content_type) = self.kept.of(keyed.as_str())?;
+        let body = match tokio::fs::read(&path).await {
+            Ok(body) => body,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                let why = format!("read the kept copy {}: {e}", path.display());
+                return Some(Err(Refusal::Transport(why)));
+            }
+        };
         Some(if body.len() > self.max_bytes {
             Err(Refusal::TooLarge)
         } else {

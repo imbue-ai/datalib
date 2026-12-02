@@ -10,7 +10,7 @@ export function refetchesOn(url: string, e: RootEvent): boolean {
   // the `problems` table.
   if (path.startsWith("/applet/unified_grid_and_search_index/")) return e.kind === "index_changed";
   if (path === "/api/manage/rows") return changed(e, "manage.rows");
-  // No frame names the rest (the remote-media tables); any frame is a
+  // No frame names the rest (the remote-media allow rows); any frame is a
   // cue to look again, except the `log` one, which a request of our own
   // causes.
   return !changed(e, "log");

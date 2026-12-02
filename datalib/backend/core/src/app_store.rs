@@ -1,5 +1,5 @@
 //! `AppStore` — the two stores this server owns: remote media (the
-//! allow-list and the download CAS's index), doltlite, and the disk
+//! allow-list, and what the retired proxy kept), doltlite, and the disk
 //! timeseries, plain SQLite.
 
 use crate::repo::{AppRepo, RepoError};
@@ -40,9 +40,9 @@ pub struct AppStore {
     /// written every few seconds while the server is up. The rows are the
     /// history; there is nothing to commit.
     disk_stats_pool: SqlitePool,
-    /// What remote media a person let a document load, and the URLs
-    /// fetched into the download CAS. Committed per write, so the
-    /// decisions have a history.
+    /// What remote media a person let a document load, and the URLs the
+    /// retired proxy kept, which nothing writes now. Committed per write,
+    /// so the decisions have a history.
     remote_media_pool: SqlitePool,
     /// Whether the linked libsqlite3 is doltlite (exposes `dolt_commit`).
     /// Probed once at connect time via `pragma_function_list`. When

@@ -47,8 +47,8 @@
 #          <time_series.tar> <config_body.toml> <library.tar>
 #          <embedding model .gguf> <file_inventory_tng/.file_inventory.toml>
 #
-# Requires python3 on PATH. Nothing about the host's home directory: the
-# embedding model arrives as a bazel input.
+# Nothing about the host's home directory: the embedding model arrives
+# as a bazel input.
 
 set -euo pipefail
 
@@ -74,8 +74,6 @@ FILE_INVENTORY_BREADCRUMB="${11}"
 [[ -f "$LIBRARY_TAR" ]]   || { echo "ERROR: library.tar not found at $LIBRARY_TAR" >&2; exit 1; }
 [[ -s "$EMBED_MODEL" ]]   || { echo "ERROR: embedding model not found at $EMBED_MODEL" >&2; exit 1; }
 [[ -f "$FILE_INVENTORY_BREADCRUMB" ]] || { echo "ERROR: file_inventory_tng fixture not found at $FILE_INVENTORY_BREADCRUMB" >&2; exit 1; }
-
-command -v python3 >/dev/null || { echo "ERROR: python3 not on PATH" >&2; exit 1; }
 
 mkdir -p "$OUT_ROOT"
 

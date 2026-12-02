@@ -2795,14 +2795,19 @@ mod tests {
     /// Whether any test in this process has the file `(dev, ino)` open.
     /// The caller keeps a name linked to that file, so its number cannot
     /// be handed to another test's file while it looks. Each descriptor
-    /// is asked with `fstat` on a copy of it: on macOS, `stat` of
-    /// `/dev/fd/N` answers with devfs's device number, not the file's.
+    /// is asked with `fstat` on an open of `/dev/fd/N`: on macOS, `stat`
+    /// of that path answers with devfs's device number, not the file's,
+    /// and the open is a `dup`. `NONBLOCK`, so a pipe with no writer left
+    /// does not hang the open on Linux, where it is a fresh open.
     fn held_open((dev, ino): (u64, u64)) -> bool {
+        use rustix::fs::{Mode, OFlags};
         use std::os::unix::fs::MetadataExt;
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
         std::fs::read_dir("/dev/fd")
             .unwrap()
             .flatten()
-            .filter_map(|entry| std::fs::metadata(entry.path()).ok())
+            .filter_map(|entry| rustix::fs::open(entry.path(), flags, Mode::empty()).ok())
+            .filter_map(|fd| std::fs::File::from(fd).metadata().ok())
             .any(|m| (m.dev(), m.ino()) == (dev, ino))
     }
 

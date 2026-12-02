@@ -222,11 +222,66 @@ async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
     );
 }
 
+/// What the proxy kept of one URL: its row, naming `sha256` under `dir`.
+fn kept_one(dir: &std::path::Path, url: &str, sha256: String) -> Kept {
+    let row = KeptRow {
+        url: url.to_string(),
+        sha256,
+        content_type: "image/png".into(),
+        byte_size: 26,
+        fetched_at_utc: "2369-04-12T00:00:00.000000+00:00".into(),
+        tz_offset: Some("+00:00".into()),
+    };
+    Kept {
+        dir: dir.to_path_buf(),
+        by_url: [(url.to_string(), row)].into(),
+    }
+}
+
 /// The server's proxy kept an image a person let load before the source
 /// fetched remote media itself; the host may have deleted it since. The
-/// download takes the kept copy and never asks the host.
+/// download takes the kept copy and never asks the host, though the email
+/// spells the URL otherwise than the proxy, which keyed it as `url::Url`
+/// writes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_image_the_retired_proxy_kept_is_taken_from_its_copy() {
+    let (port, shield_hits, _) = stand_in_host().await;
+    let written = format!("HTTP://127.0.0.1:{port}/shield.png");
+    let shield = format!("http://127.0.0.1:{port}/shield.png");
+    let pixel = format!("http://127.0.0.1:{port}/pixel.gif");
+    let dir = tempfile::tempdir().unwrap();
+    let (_tmp, db_path) = one_email(dir.path(), &written, &pixel).await;
+    let kept_dir = tempfile::tempdir().unwrap();
+    let sha256 = "5e".repeat(32);
+    let as_it_was: &[u8] = b"\x89PNG the shield as it was";
+    std::fs::write(kept_dir.path().join(&sha256), as_it_was).unwrap();
+    let kept = kept_one(kept_dir.path(), &shield, sha256);
+
+    let allows = vec![allow(AllowScope::Url, &written)];
+    assert_eq!(pass_keeping(&db_path, allows, kept).await, (1, 1, 1));
+    assert_eq!(
+        shield_hits.load(Ordering::SeqCst),
+        0,
+        "the host is never asked"
+    );
+
+    let db = RawDb::open(&db_path).await.unwrap();
+    let blake3: Option<String> =
+        datalib_sql::test_sql!("SELECT blake3 FROM email_remote_media WHERE url = ?")
+            .query_scalar()
+            .bind(&written)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    let held = db.cas().get(&blake3.expect("held")).await.unwrap();
+    db.close().await;
+    assert_eq!(held.expect("in the CAS").bytes, as_it_was, "the kept bytes");
+}
+
+/// A kept copy that is there but cannot be read is the download's failure,
+/// owed again next run, rather than a reason to ask the host.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_copy_that_cannot_be_read_fails_without_asking_the_host() {
     let (port, shield_hits, _) = stand_in_host().await;
     let shield = format!("http://127.0.0.1:{port}/shield.png");
     let pixel = format!("http://127.0.0.1:{port}/pixel.gif");
@@ -234,32 +289,43 @@ async fn an_image_the_retired_proxy_kept_is_taken_from_its_copy() {
     let (_tmp, db_path) = one_email(dir.path(), &shield, &pixel).await;
     let kept_dir = tempfile::tempdir().unwrap();
     let sha256 = "5e".repeat(32);
-    std::fs::write(
-        kept_dir.path().join(&sha256),
-        b"\x89PNG the shield as it was",
-    )
-    .unwrap();
-    let kept = Kept {
-        dir: kept_dir.path().to_path_buf(),
-        by_url: [(
-            shield.clone(),
-            KeptRow {
-                url: shield.clone(),
-                sha256,
-                content_type: "image/png".into(),
-                byte_size: 26,
-                fetched_at_utc: "2369-04-12T00:00:00.000000+00:00".into(),
-                tz_offset: Some("+00:00".into()),
-            },
-        )]
-        .into(),
-    };
+    std::fs::create_dir(kept_dir.path().join(&sha256)).unwrap();
+    let kept = kept_one(kept_dir.path(), &shield, sha256);
 
     let allows = vec![allow(AllowScope::Url, &shield)];
-    assert_eq!(pass_keeping(&db_path, allows, kept).await, (1, 1, 1));
+    assert_eq!(pass_keeping(&db_path, allows, kept).await, (1, 1, 0));
     assert_eq!(
         shield_hits.load(Ordering::SeqCst),
         0,
-        "the host is never asked"
+        "the host is not asked"
     );
+}
+
+/// A kept row whose file is gone kept nothing, as on a root whose kept
+/// files were deleted: the download asks the host, as for any URL it owes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_row_whose_file_is_gone_is_fetched_from_its_host() {
+    let (port, shield_hits, _) = stand_in_host().await;
+    let shield = format!("http://127.0.0.1:{port}/shield.png");
+    let pixel = format!("http://127.0.0.1:{port}/pixel.gif");
+    let dir = tempfile::tempdir().unwrap();
+    let (_tmp, db_path) = one_email(dir.path(), &shield, &pixel).await;
+    let kept_dir = tempfile::tempdir().unwrap();
+    let kept = kept_one(kept_dir.path(), &shield, "5e".repeat(32));
+
+    let allows = vec![allow(AllowScope::Url, &shield)];
+    assert_eq!(pass_keeping(&db_path, allows, kept).await, (1, 1, 1));
+    assert_eq!(shield_hits.load(Ordering::SeqCst), 1, "the host is asked");
+
+    let db = RawDb::open(&db_path).await.unwrap();
+    let blake3: Option<String> =
+        datalib_sql::test_sql!("SELECT blake3 FROM email_remote_media WHERE url = ?")
+            .query_scalar()
+            .bind(&shield)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    let held = db.cas().get(&blake3.expect("held")).await.unwrap();
+    db.close().await;
+    assert_eq!(held.expect("in the CAS").bytes, SHIELD, "the host's bytes");
 }

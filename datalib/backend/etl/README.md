@@ -970,7 +970,9 @@ all shared:
    `datalib_etl_web::remote_media::fetch_allowed::<Edge>(Options::of_run(pool,
    cas, ctx, &allows, sealer), document_of)`, where `document_of` names
    the document an owner renders as, which a `document` allow row is
-   judged by.
+   judged by. A URL the app server's retired proxy kept a copy of
+   (`RunCtx::kept`, read by `datalib_core::asked_for::kept`) is taken from
+   that copy rather than from its host.
 
 The render points each reference at
 `ref_address(blob_step, Edge::TABLE, url)` with

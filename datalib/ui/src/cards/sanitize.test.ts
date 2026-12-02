@@ -90,6 +90,31 @@ describe("sanitizeRenderedHtml and remote references", () => {
     expect(covered.remote.every((r) => !r.loaded)).toBe(true);
   });
 
+  /** A bare background hid its whole element, text and all, and a bare
+   *  poster hid a video of the source's own file. Neither reference ever
+   *  loads, so what the element shows stayed hidden for good. */
+  it("keeps an element shown whose bare reference is a background, or beside its own file", () => {
+    const { html, remote } = sanitizeRenderedHtml(
+      `<p style="color: red; background-image: url('${HERO}')">still here</p>` +
+        `<video src="${own("e5")}" poster="${PIXEL}"></video>`,
+    );
+    const root = dom(html);
+    decorateRemoteMedia(root);
+    const p = root.querySelector("p")!;
+    expect(p.textContent).toBe("still here");
+    expect(p.classList.contains("remote-blocked")).toBe(false);
+    const video = root.querySelector("video")!;
+    expect(video.getAttribute("src")).toBe(own("e5"));
+    expect(video.getAttribute("data-remote-poster")).toBe(PIXEL);
+    expect(video.classList.contains("remote-blocked")).toBe(false);
+    expect(video.classList.contains("remote-not-kept")).toBe(false);
+    expect(root.querySelector(".remote-media")).toBeNull();
+    expect(remote.map((r) => [r.url, r.loaded])).toEqual([
+      [HERO, false],
+      [PIXEL, false],
+    ]);
+  });
+
   it("does not show a reference the source itself claimed to have held", () => {
     const { html, remote } = sanitizeRenderedHtml(`<img data-remote-src="${HERO}" alt="x">`);
     expect(dom(html).querySelector("img")!.getAttribute("data-remote-src")).toBeNull();
@@ -138,5 +163,81 @@ describe("the placeholders", () => {
     expect(bare.dataset.remoteUrl).toBeUndefined();
     expect(bare.classList.contains("remote-media--not-kept")).toBe(true);
     expect(bare.getAttribute("title")).toContain("keeps no copy");
+  });
+
+  /** In the app the body is in the document frame, another realm, where
+   *  an `instanceof HTMLButtonElement` check never held and the clickable
+   *  placeholder lost its `type="button"`. */
+  it("make a clickable placeholder a plain button in the document frame too", () => {
+    const key = `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(HERO)}`;
+    const { html } = sanitizeRenderedHtml(`<img src="${key}" alt="Hero"><img src="${PIXEL}">`, {
+      held: () => false,
+    });
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    try {
+      const body = frame.contentDocument!.body;
+      expect(body.ownerDocument.defaultView!.HTMLButtonElement).not.toBe(HTMLButtonElement);
+      body.innerHTML = html;
+      decorateRemoteMedia(body);
+      const [keyed, bare] = Array.from(body.querySelectorAll<HTMLElement>(".remote-media"));
+      expect(keyed.getAttribute("type")).toBe("button");
+      expect(bare.hasAttribute("type")).toBe(false);
+    } finally {
+      frame.remove();
+    }
+  });
+
+  /** A bare poster beside a keyed source marked the whole video not kept,
+   *  so its placeholder offered nothing though the source could load. */
+  it("offer to load an element whose keyed reference waits, beside a bare one", () => {
+    const key = `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(HERO)}`;
+    const { html } = sanitizeRenderedHtml(`<video src="${key}" poster="${PIXEL}"></video>`, {
+      held: () => false,
+    });
+    const root = dom(html);
+    decorateRemoteMedia(root);
+    const chip = root.querySelector<HTMLElement>(".remote-media")!;
+    expect(chip.tagName).toBe("BUTTON");
+    expect(chip.dataset.remoteUrl).toBe(HERO);
+    expect(root.querySelector("video")!.classList.contains("remote-not-kept")).toBe(false);
+  });
+
+  /** A bare poster beside a held source hid the whole video, so what its
+   *  source holds never showed. */
+  it("show an element that loads from a held key, without a bare reference beside it", () => {
+    const key = `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(HERO)}`;
+    const { html, remote } = sanitizeRenderedHtml(
+      `<video src="${key}" poster="${PIXEL}"></video>`,
+      { held: () => true },
+    );
+    const root = dom(html);
+    decorateRemoteMedia(root);
+    const video = root.querySelector("video")!;
+    expect(video.getAttribute("src")).toBe(key);
+    expect(video.getAttribute("poster")).toBeNull();
+    expect(video.getAttribute("data-remote-poster")).toBe(PIXEL);
+    expect(video.classList.contains("remote-blocked")).toBe(false);
+    expect(video.classList.contains("remote-not-kept")).toBe(false);
+    expect(root.querySelector(".remote-media")).toBeNull();
+    expect(remote.map((r) => [r.url, r.loaded])).toEqual([
+      [HERO, true],
+      [PIXEL, false],
+    ]);
+  });
+
+  /** A bare `src` before a keyed `poster` gave the placeholder the bare
+   *  URL, so a click let load a URL no download fetches. */
+  it("offer the keyed reference, not a bare one in an earlier attribute", () => {
+    const key = `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(HERO)}`;
+    const { html } = sanitizeRenderedHtml(`<video src="${PIXEL}" poster="${key}"></video>`, {
+      held: () => false,
+    });
+    const root = dom(html);
+    decorateRemoteMedia(root);
+    const chip = root.querySelector<HTMLElement>(".remote-media")!;
+    expect(chip.tagName).toBe("BUTTON");
+    expect(chip.dataset.remoteUrl).toBe(HERO);
+    expect(chip.getAttribute("title")).toContain(HERO);
   });
 });
