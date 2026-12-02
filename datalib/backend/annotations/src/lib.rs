@@ -517,12 +517,13 @@ impl Store {
         Ok(Ok(gone as usize))
     }
 
-    /// The label a request names, made at the top when it names one by a
-    /// name no label has.
-    async fn resolve_label(&self, by: &LabelRef) -> Result<Result<LabelRow, Refused>> {
+    /// The label a request names, and whether it was made now: at the
+    /// top, when the request names one by a name no label has. One made
+    /// now is in the next commit, whatever else the call writes.
+    async fn resolve_label(&self, by: &LabelRef) -> Result<Result<(LabelRow, bool), Refused>> {
         let rows = all_labels(&self.pool).await?;
         match pick_label(&rows, by) {
-            Picked::Found(row) => Ok(Ok(row)),
+            Picked::Found(row) => Ok(Ok((row, false))),
             Picked::Refused(why) => Ok(Err(why)),
             Picked::Make(name) => {
                 let (now, tz) = now();
@@ -535,7 +536,7 @@ impl Store {
                     tz_offset: tz,
                 };
                 insert_label(&self.pool, &row).await?;
-                Ok(Ok(row))
+                Ok(Ok((row, true)))
             }
         }
     }
@@ -556,7 +557,7 @@ impl Store {
             Ok(t) => t,
             Err(why) => return Ok(Err(why)),
         };
-        let label = match self.resolve_label(label).await? {
+        let (label, made) = match self.resolve_label(label).await? {
             Ok(l) => l,
             Err(why) => return Ok(Err(why)),
         };
@@ -568,7 +569,7 @@ impl Store {
                 changed += 1;
             }
         }
-        if changed > 0 {
+        if changed > 0 || made {
             let what = match applies {
                 Some(true) => "file",
                 Some(false) => "file out",
@@ -751,6 +752,7 @@ impl Store {
             return Ok(Err(Refused("an agent names itself in `agent`".into())));
         }
         let mut out = ProposeOutcome::default();
+        let mut made_labels = false;
         let (now, tz) = now();
         for a in &p.annotations {
             let what = format!("{} on {}", a.kind.as_str(), a.target);
@@ -790,7 +792,10 @@ impl Store {
                     }
                     let label = if kind == AnnotationKind::Filing {
                         match self.resolve_label(&a.label).await? {
-                            Ok(l) => Some(l.label_uuid),
+                            Ok((l, made)) => {
+                                made_labels |= made;
+                                Some(l.label_uuid)
+                            }
                             Err(why) => {
                                 out.skipped.push(skip(why.0));
                                 continue;
@@ -839,7 +844,7 @@ impl Store {
                 }
             }
         }
-        if out.written > 0 {
+        if out.written > 0 || made_labels {
             let run = p
                 .run
                 .as_deref()

@@ -87,6 +87,9 @@ export type TreeNode = {
 /// The contacts applet's node: the Contacts tab is the tree pinned there.
 export const CONTACTS_APPLET = writeApplet("datalib_contacts");
 
+/// The Annotations applet's node, under which it places a person's labels.
+export const ANNOTATIONS_NODE = writeApplet("datalib_annotations");
+
 /// A node as the tree route answers it under `parent`, as `<vs-tree>`
 /// draws it. What each level holds and its order are the route's
 /// (`library.rs` in the `unified_grid_and_search_index` applet).

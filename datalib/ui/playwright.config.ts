@@ -195,8 +195,9 @@ command = "'${APPLET_BIN}' unified_grid_and_search_index"
   return root;
 }
 // The fixture root with the contacts and Annotations apps beside the
-// search applet, for the spec that links handles to contacts and labels them. Its own root, because a link
-// is a write: on the shared root every other spec's chips would resolve.
+// search applet, for the spec that links handles to contacts and labels
+// them. Its own root, because a link is a write: on the shared root every
+// other spec's chips would resolve.
 function contactsRoot(prefix: string): string {
   const root = materializeRoot(prefix);
   appendFileSync(
