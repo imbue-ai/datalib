@@ -47,8 +47,9 @@ Its one writer and reader is the `unified_grid_and_search_index` applet
 (`applets/src/unified_grid_and_search_index/home.rs`), which also answers
 the tree route, so a level of *Home* and a level of *Data* come from
 one place. Its routes are in `docs/user/applets.md` § "Home". The TNG
-fixture checks a store in (`tests/fixtures/curated/`), so every change
-that moves its shape carries a library's folders forward
+fixture makes a store through those routes with every build, and keeps
+the one each release left (`tests/fixtures/curated/`), so a change that
+moves its shape must carry a library's folders forward
 (`curated_overlay/README.md`).
 
 Any folder or link can be pinned to the sidebar, as any node of the tree

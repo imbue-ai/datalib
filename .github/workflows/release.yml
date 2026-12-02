@@ -161,10 +161,11 @@ jobs:
       - name: Build the TNG library
         run: |
           set -euo pipefail
-          bazel build //tests/fixtures:ingested_tng -c opt --build_metadata=ROLE=CI
+          bazel build //tests/fixtures:ingested_tng //tests/fixtures/curated:tng -c opt --build_metadata=ROLE=CI
           mkdir -p "${RUNNER_TEMP}/tng-library"
           cp bazel-bin/tests/fixtures/ingested/library.tar \
-             bazel-bin/tests/fixtures/ingested/config_body.toml "${RUNNER_TEMP}/tng-library/"
+             bazel-bin/tests/fixtures/ingested/config_body.toml \
+             bazel-bin/tests/fixtures/curated/datalib_curated.tar "${RUNNER_TEMP}/tng-library/"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

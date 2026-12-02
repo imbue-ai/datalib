@@ -6,33 +6,39 @@
 # `library.tar` (every source's raw stores and the inputs the
 # file-reading sources read) and its config, finished here with where
 # the inputs land in the image, `/opt/datalib/demo/inputs`, and the
-# applets in demo/applets.toml. Picard's curated stores
-# (tests/fixtures/curated/datalib_curated/) come too, so the contacts
-# app opens with people already linked.
+# applets in demo/applets.toml. Picard's curated stores come too, made
+# through the applets' routes by `//tests/fixtures/curated:tng`, so the
+# contacts app opens with people already linked and the Annotations app
+# with bookmarks, labels, stars and comments.
 #
-# The archive is copied, not unpacked: it is another job's artifact, and
-# this runs in the job that pushes the image. The Dockerfile unpacks it
-# with demo/unpack.sh, which it copies into the context too.
+# The library's archive is copied, not unpacked: it is another job's
+# artifact, and this runs in the job that pushes the image. The
+# Dockerfile unpacks it with demo/unpack.sh, which it copies into the
+# context too. The curated stores, a few megabytes, are unpacked here.
 #
 # Called by scripts/build_docker.sh, by release.yml's image jobs through
 # scripts/release/stage_docker_context.sh, and by
 # //datalib/backend/dag:copy_restore_test.
 #
-# Usage: datalib/docker/stage_demo.sh <build-context-dir> <ingested-dir>
+# Usage: datalib/docker/stage_demo.sh <build-context-dir> <ingested-dir> <datalib_curated.tar>
 #   <ingested-dir> holds `library.tar` and `config_body.toml`, as
 #   `bazelisk build //tests/fixtures:ingested_tng` leaves them in
-#   bazel-bin/tests/fixtures/ingested/.
+#   bazel-bin/tests/fixtures/ingested/; `datalib_curated.tar` is
+#   `//tests/fixtures/curated:tng`'s, in bazel-bin/tests/fixtures/curated/.
 
 set -euo pipefail
 
-ctx="${1:?usage: stage_demo.sh <build-context-dir> <ingested-dir>}"
-ingested="${2:?usage: stage_demo.sh <build-context-dir> <ingested-dir>}"
+usage="usage: stage_demo.sh <build-context-dir> <ingested-dir> <datalib_curated.tar>"
+ctx="${1:?$usage}"
+ingested="${2:?$usage}"
+curated="${3:?$usage}"
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 dest="${ctx}/demo"
 
 for f in library.tar config_body.toml; do
     [[ -f "${ingested}/${f}" ]] || { echo "stage_demo: no ${f} in ${ingested}" >&2; exit 1; }
 done
+[[ -f "${curated}" ]] || { echo "stage_demo: no curated stores at ${curated}" >&2; exit 1; }
 
 rm -rf "${dest}"
 mkdir -p "${dest}"
@@ -56,11 +62,5 @@ EOF
     cat "${repo_root}/datalib/docker/demo/applets.toml"
 } > "${dest}/config.toml"
 
-curated="${repo_root}/tests/fixtures/curated/datalib_curated"
-for store in "${curated}"/*/*.doltlite_db; do
-    [[ -f "${store}" ]] || { echo "stage_demo: no curated stores under ${curated}" >&2; exit 1; }
-    rel="${store#"${curated}"/}"
-    mkdir -p "${dest}/datalib_curated/$(dirname "${rel}")"
-    cp "${store}" "${dest}/datalib_curated/${rel}"
-done
+tar -xf "${curated}" -C "${dest}" --no-same-owner
 echo "stage_demo: staged $(find "${dest}" -type f | wc -l | tr -d ' ') files into ${dest}"

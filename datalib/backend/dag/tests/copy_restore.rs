@@ -77,6 +77,7 @@ fn staged_demo(dir: &Path) -> PathBuf {
     let staged = Command::new(runfile("datalib/docker/stage_demo.sh"))
         .arg(&ctx)
         .arg(ingested.parent().expect("the fixture build's folder"))
+        .arg(runfile("tests/fixtures/curated/datalib_curated.tar"))
         .status()
         .expect("run stage_demo.sh");
     assert!(staged.success(), "stage_demo.sh failed");

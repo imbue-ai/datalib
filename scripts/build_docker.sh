@@ -85,8 +85,9 @@ trap 'rm -rf "${ctx}"' EXIT INT TERM
 cp datalib/docker/Dockerfile "${ctx}/Dockerfile"
 cp datalib/docker/entrypoint.sh "${ctx}/entrypoint.sh"
 cp third-party/embedding_models/NOTICE "${ctx}/gemma-NOTICE"
-bazelisk build //tests/fixtures:ingested_tng
-datalib/docker/stage_demo.sh "${ctx}" bazel-bin/tests/fixtures/ingested
+bazelisk build //tests/fixtures:ingested_tng //tests/fixtures/curated:tng
+datalib/docker/stage_demo.sh "${ctx}" bazel-bin/tests/fixtures/ingested \
+    bazel-bin/tests/fixtures/curated/datalib_curated.tar
 mkdir -p "${ctx}/dist/amd64" "${ctx}/dist/arm64"
 
 # The binaries tarball, and the CPU runtime asset the Dockerfile unpacks
