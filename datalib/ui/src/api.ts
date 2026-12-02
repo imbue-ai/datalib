@@ -323,10 +323,9 @@ export type DocEntry = {
 // A document's images on remote hosts are held back until a person lets
 // them load. A decision is an allow row in `system/remote_media`, and the
 // server is the one judge of what a row covers: the page asks it which
-// of a document's references may load, and the bytes of a URL let
-// through are fetched once by the server into its download CAS and
-// served from there. Mirrors `app_schema::remote_media` and
-// `http/src/remote_media.rs`.
+// of a document's references may load, and the source's download fetches
+// those into its own blob store, where the page loads them by their key.
+// Mirrors `app_schema::remote_media` and `http/src/remote_media.rs`.
 
 export type AllowScope = "url" | "document" | "host" | "source" | "record";
 
