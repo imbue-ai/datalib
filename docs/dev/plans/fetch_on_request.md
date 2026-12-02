@@ -48,8 +48,14 @@ file, on `<source>_attachments`, fetched in the download with no allow
 row; an image on another host is on `<source>_remote_media`. GitLab's
 upload is fetched from the API through latchkey. latchkey signs no
 request to `github.com`, so GitHub's is fetched from the signed copy
-the API's HTML of the same body names, with nothing but its URL. What
-is left is phase E, and phase D if wanted.*
+the API's HTML of the same body names, with nothing but its URL.
+Phase E is built too, differently from §"Phases": the proxy's routes
+are gone, `/check` stays (the page asks it which keyed images a row
+lets load), and a download takes a URL it owes from what the proxy
+kept before asking its host, rather than a `--prepare` copying it all.
+A source that writes a remote image only by its URL (markdown,
+Todoist, Granola, PDF) has it drawn as its host and never loaded. What
+is left is phase D, if wanted.*
 
 ## The problem
 
@@ -138,7 +144,7 @@ indirection, so **the rendered bytes do not change when a fetch lands.**
 | **goes** | rendering a document again when a fetch lands: the `dolt_diff` branches over edge tables that only see `blake3` move |
 | **goes** | the placeholder written into a document: `span.file-missing`, its `data-ref`, `RenderProfile::fetch_on_request` |
 | **goes** | a render loading a bundle to turn a ref into a `/blob/<blake3>` address: chat-common's link step, Notion's slot rewrite, email's held-image rewrite |
-| **goes** | the server's remote-media proxy, its SHA-256 store, `/check` and `believed_context` (phase E) |
+| **goes** | the server's remote-media proxy, its SHA-256 store and `believed_context` (phase E) |
 | **comes** | `refs (edge, ref, blake3)` in `blobs.sqlite`, and its writers |
 | **comes** | `GET …/ref/<edge table>/<ref>` |
 | **comes** | the viewer drawing a key that is not held |
@@ -226,7 +232,9 @@ inside code counts too.
 | Claude, ChatGPT, Codex | 719 | 7 | 0 | 1 |
 | Discord, calendars, Garmin, AirVisual, YoLink, Baby Connect, Linear, Takeout, contacts | — | 0 | 0 | 0 |
 
-So **the proxy cannot go after email alone**: Notion, Claude Code,
-Google Drive, Slack and GitHub write remote references too. Phase C
-gives each of them keys, and phase E removes the proxy.
+So **the proxy cannot go after email alone**: Notion, Claude Code and
+GitHub write remote references too. Phase C gives each of them keys,
+and phase E removes the proxy. The Google Drive and Slack rows are
+`LIKE` matches on text that is not an image the page loads (a link, a
+code block); a closer read of the same stores found none.
 

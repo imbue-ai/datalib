@@ -30,13 +30,12 @@
 //
 // A reference to a remote host — an image, a video, a CSS background —
 // is not a script but a request the browser would make on the sender's
-// behalf, telling them who opened the document and when. Unless the
-// caller's `accept` says the person let it load, every such reference
-// is taken off its element and kept as `data-remote-<attr>` for the
-// document view to show in its place; one accepted is rewritten to the
-// server's `/api/remote_media` route (`remoteMedia.ts`). Nothing leaves
-// here pointing at a remote host, and the app's CSP refuses anything
-// that still does.
+// behalf, telling them who opened the document and when. Every such
+// reference is taken off its element and kept as `data-remote-<attr>`
+// for the document view to show in its place (`remoteMedia.ts`). One the
+// body names only by its URL is one its source keeps no copy of, and it
+// never loads. Nothing leaves here pointing at a remote host, and the
+// app's CSP refuses anything that still does.
 //
 // A reference to our own origin is a request too, sent with the
 // person's cookie, so it loads only if it is a file's address in a
@@ -56,11 +55,9 @@ import {
   isRemoteUrl,
   kindOf,
   LOADING_ATTRIBUTES,
-  NO_CONTEXT,
-  proxied,
+  NOT_KEPT_CLASS,
   rewriteSrcset,
   rewriteStyleUrls,
-  type RemoteContext,
   type RemoteRef,
 } from "./remoteMedia";
 
@@ -68,12 +65,10 @@ export type SanitizeOptions = {
   /** The value the markdown plugin signed this render's chip links
    *  with. Absent: no link is a chip. */
   chipMark?: string;
-  /** Which remote references may load, through the server — the
-   *  server's own answer, asked beforehand. Absent: none. */
+  /** Which remote references a person let load — the server's own
+   *  answer, asked beforehand. One the body names by its key is then
+   *  marked as waiting for its source's download. Absent: none. */
   accept?: (url: string) => boolean;
-  /** What the body is, sent along with each load so the server can
-   *  judge a `document` or `source` row. */
-  context?: RemoteContext;
   /** Which file keys hold bytes — the server's answer, asked
    *  beforehand. Absent: every key is drawn as written. */
   held?: (address: string) => boolean;
@@ -81,8 +76,8 @@ export type SanitizeOptions = {
 
 export type Sanitized = {
   html: string;
-  /** Every remote reference the body carried, whether held or let
-   *  through: in document order, but for a body rendered in sections,
+  /** Every remote reference the body carried, held or not: in
+   *  document order, but for a body rendered in sections,
    *  whose frame's come first. */
   remote: RemoteRef[];
   /** Every file key the body names, as written, in document order. */
@@ -92,7 +87,6 @@ export type Sanitized = {
 // DOMPurify's hooks are global and synchronous, so the options and the
 // findings of the call in progress live here for its duration.
 let accept: (url: string) => boolean = () => false;
-let context: RemoteContext = NO_CONTEXT;
 let found: RemoteRef[] = [];
 let foundKeys: string[] = [];
 let held: ((address: string) => boolean) | null = null;
@@ -230,10 +224,6 @@ function toOwn(url: string): string | null {
   return blobAddress(url);
 }
 
-function toProxy(url: string): string {
-  return proxied(url, context);
-}
-
 function record(url: string, node: Node, attr: string, loaded: boolean, key?: string): void {
   found.push({ url, host: hostOf(url), kind: kindOf(node.nodeName, attr), loaded, key });
 }
@@ -287,25 +277,21 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
       el.setAttribute(attr, asSent(attr, value));
       blockAttribute(el, attr, null);
     } else if (attr === "srcset") {
-      // All or nothing: a srcset half held would still name a host.
       const { remote } = rewriteSrcset(value, (u) => u);
       if (remote.length === 0) continue;
-      const all = remote.every(accept);
-      for (const u of remote) record(u, node, attr, all);
-      if (all) el.setAttribute(attr, rewriteSrcset(value, toProxy).srcset);
-      else blockAttribute(el, attr, null);
+      for (const u of remote) record(u, node, attr, false);
+      blockAttribute(el, attr, null);
+      el.classList.add(NOT_KEPT_CLASS);
     } else if (attr === "style") {
       const { style: stripped, remote } = rewriteStyleUrls(value, () => null);
       if (remote.length === 0) continue;
-      const all = remote.every(accept);
-      for (const u of remote) record(u, node, attr, all);
-      if (all) el.setAttribute(attr, rewriteStyleUrls(value, toProxy).style);
-      else blockAttribute(el, attr, stripped);
+      for (const u of remote) record(u, node, attr, false);
+      blockAttribute(el, attr, stripped);
+      el.classList.add(NOT_KEPT_CLASS);
     } else if (isRemoteUrl(value)) {
-      const loaded = accept(value);
-      record(value, node, attr, loaded);
-      if (loaded) el.setAttribute(attr, toProxy(value));
-      else blockAttribute(el, attr, null);
+      record(value, node, attr, false);
+      blockAttribute(el, attr, null);
+      el.classList.add(NOT_KEPT_CLASS);
     }
   }
 });
@@ -353,7 +339,6 @@ function ownPass(el: Element, attr: string, value: string): string | null {
 export function sanitizeRenderedHtml(html: string, options: SanitizeOptions = {}): Sanitized {
   accept = options.accept ?? (() => false);
   held = options.held ?? null;
-  context = options.context ?? NO_CONTEXT;
   chipMark = options.chipMark ?? null;
   found = [];
   const clean = DOMPurify.sanitize(html, {

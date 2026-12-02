@@ -295,9 +295,8 @@ fn routes(state: AppState) -> Router {
         )
         .route("/api/sync/stream", get(sync_stream))
         .route("/api/frontend", get(get_frontend))
-        // Remote media a document was let load (remote_media.rs): the
-        // bytes, fetched once into the CAS, and the allow-list.
-        .route(remote_media::ROUTE, get(remote_media::get_media))
+        // What a person let a document load (remote_media.rs): the
+        // allow-list, and which of a document's references it covers.
         .route(
             "/api/remote_media/allow",
             get(remote_media::list_allows).post(remote_media::post_allow),
@@ -306,7 +305,6 @@ fn routes(state: AppState) -> Router {
             "/api/remote_media/allow/{allow_uuid}",
             axum::routing::delete(remote_media::delete_allow),
         )
-        .route("/api/remote_media/fetched", get(remote_media::list_media))
         .route("/api/remote_media/check", post(remote_media::check))
         // Which keys a document names hold bytes (data.rs).
         .route("/api/data/held", post(data::post_held))

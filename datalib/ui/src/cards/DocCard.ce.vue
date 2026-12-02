@@ -12,7 +12,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   REMOTE_ALLOW_TABLE,
-  REMOTE_FETCHED_TABLE,
   type AllowScope,
   type DocumentResponse,
   type DocProblem,
@@ -217,20 +216,22 @@ function onProblemJump(p: DocProblem) {
   });
 }
 
-// ── Remote images. The body's references to other hosts are held back
-// by the sanitizer unless the server says an allow row lets them
-// through (`remoteMedia.ts`): the card renders the body once without
-// mounting it to learn the references, asks `/api/remote_media/check`,
-// and only then shows the document, so the first paint is already the
-// server's answer. The banner says how many are held and from where,
-// offers to let them load — one, a host's worth, this document's,
-// this source's — and names the rows that let the rest load, each
-// deletable. A decision is a row in the server's store; after each
-// write the card asks again and the body re-renders, so nothing here
-// touches the DOM. A remote image the body names by its key loads only
-// once its source's download has fetched it: a decision that lets one
-// load opens a sync of that download, and the card asks about the keys
-// again each time a step's state moves until they are held.
+// ── Remote images. The body names a remote image its source keeps by
+// its key, which loads once the source's download has fetched it into
+// its blob store; the sanitizer holds back every other remote reference
+// (`remoteMedia.ts`). The card renders the body once without mounting it
+// to learn the references, asks `/api/remote_media/check` which of the
+// keyed ones an allow row covers and `/api/data/held` which keys hold
+// bytes, and only then shows the document, so the first paint is
+// already the server's answer. The banner says how many are held and
+// from where, offers to let them load — one, a host's worth, this
+// document's, this source's — and names the rows that let the rest
+// load, each deletable. A decision is a row in the server's store; a
+// decision that lets one load opens a sync of that download, and the
+// card asks about the keys again each time a step's state moves until
+// they are held. A remote image the body names only by its URL is one
+// no source keeps; the banner counts it as not shown, with nothing to
+// offer.
 const remoteRefs = ref<RemoteRef[]>([]);
 /// The server's answer: the row covering each reference it lets load,
 /// keyed by the URL as the body wrote it.
@@ -241,9 +242,6 @@ const remoteError = ref<string | null>(null);
 function contextOf(doc: DocumentResponse): RemoteContext {
   return { document: doc.document_uuid, source: doc.source_ref?.id ?? null };
 }
-const remoteContext = computed<RemoteContext>(() =>
-  chat.value ? contextOf(chat.value) : { document: null, source: null },
-);
 
 /// Each once, in order.
 function unique(items: string[]): string[] {
@@ -258,7 +256,7 @@ async function askAbout(
   const drawn = renderDocument(doc.pieces);
   keysNamed.value = unique([...keysNamed.value, ...drawn.keys]);
   const [covered, held] = await Promise.all([
-    checkRemote(contextOf(doc), unique(drawn.remote.map((r) => r.url))),
+    checkRemote(contextOf(doc), unique(drawn.remote.flatMap((r) => (r.key ? [r.url] : [])))),
     checkKeys(unique(drawn.keys)),
   ]);
   return { covered, held };
@@ -296,13 +294,17 @@ const remoteUnique = computed<RemoteRef[]>(() => {
     return true;
   });
 });
+/// Named by a key its source's download has not fetched, and not let load.
 const remotePending = computed(() =>
-  remoteUnique.value.filter((r) => !r.loaded && !remoteCovered.value.has(r.url)),
+  remoteUnique.value.filter((r) => r.key && !r.loaded && !remoteCovered.value.has(r.url)),
 );
 /// Let load, and named by a key its source's download has not fetched.
 const remoteWaiting = computed(() =>
-  remoteUnique.value.filter((r) => !r.loaded && remoteCovered.value.has(r.url)),
+  remoteUnique.value.filter((r) => r.key && !r.loaded && remoteCovered.value.has(r.url)),
 );
+const remoteLoaded = computed(() => remoteUnique.value.filter((r) => r.loaded));
+/// Named only by its URL: no source keeps a copy, so it never loads.
+const remoteNotKept = computed(() => remoteUnique.value.filter((r) => !r.key));
 
 /// The hosts still held, most-referenced first.
 const remoteHosts = computed<{ host: string; count: number }[]>(() => {
@@ -831,8 +833,12 @@ watch(
             load — they show once {{ chat.source_ref?.label ?? "this source" }}'s next download has
             fetched them.
           </span>
-          <span v-else class="remote-banner-text">
-            {{ remoteNoun(remoteUnique.length).replace(/^remote/, "Remote") }} loaded.
+          <span v-else-if="remoteLoaded.length" class="remote-banner-text">
+            {{ remoteNoun(remoteLoaded.length).replace(/^remote/, "Remote") }} loaded.
+          </span>
+          <span v-if="remoteNotKept.length" class="remote-banner-text remote-banner-not-kept">
+            <strong>{{ remoteNotKept.length }}</strong> {{ remoteNoun(remoteNotKept.length) }} not
+            shown — {{ chat.source_ref?.label ?? "this source" }} keeps no copy of them.
           </span>
           <span v-if="remoteRules.length" class="remote-banner-rules">
             <span class="remote-rules-label">Let through by</span>
@@ -852,12 +858,6 @@ watch(
           <span class="remote-banner-links">
             <a href="#" @click.prevent="openRemoteTable(REMOTE_ALLOW_TABLE, 'Remote media rules')"
               >all rules</a
-            >
-            ·
-            <a
-              href="#"
-              @click.prevent="openRemoteTable(REMOTE_FETCHED_TABLE, 'Remote media fetched')"
-              >fetched</a
             >
           </span>
           <span v-if="remoteError" class="remote-banner-error">{{ remoteError }}</span>
@@ -904,7 +904,6 @@ watch(
             @painted="shown('shown', { bytes: bodyOf(chat).length })"
             @need-more="onNeedMore"
             :remote-accept="remoteAccept"
-            :remote-context="remoteContext"
             :key-held="keyHeld"
             :source-id="chat.source_ref?.id ?? null"
             @remote-media="remoteRefs = $event"

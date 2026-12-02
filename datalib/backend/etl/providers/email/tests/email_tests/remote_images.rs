@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use app_schema::remote_media::allow::RemoteMediaAllowRow;
-use app_schema::remote_media::AllowScope;
+use app_schema::remote_media::media::RemoteMediaRow as KeptRow;
+use app_schema::remote_media::{AllowScope, Kept};
 use datalib_blob_store::{held_refs, ref_address};
 use datalib_etl::blob_cas::{cas_path_for, edges_of, step_of_store, sync_refs, BlobCas, Since};
 use datalib_etl::control::DownloadControl;
@@ -80,6 +81,15 @@ async fn pass(
     db_path: &std::path::Path,
     allows: Vec<RemoteMediaAllowRow>,
 ) -> (usize, usize, usize) {
+    pass_keeping(db_path, allows, Kept::default()).await
+}
+
+/// [`pass`] in a root where the server's retired proxy had kept `kept`.
+async fn pass_keeping(
+    db_path: &std::path::Path,
+    allows: Vec<RemoteMediaAllowRow>,
+    kept: Kept,
+) -> (usize, usize, usize) {
     let db = RawDb::open(db_path).await.unwrap();
     let control = DownloadControl::default();
     let scanned = list(&db).await.unwrap();
@@ -96,6 +106,7 @@ async fn pass(
             },
             control: &control,
             sealer: None,
+            kept: Arc::new(kept),
         },
         |email_id: &str| threads.get(email_id).cloned(),
     )
@@ -109,13 +120,13 @@ async fn pass(
     (scanned, s.owed, s.fetched)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
-    let (port, shield_hits, pixel_hits) = stand_in_host().await;
-    let shield = format!("http://127.0.0.1:{port}/shield.png");
-    let pixel = format!("http://127.0.0.1:{port}/pixel.gif");
-    let dir = tempfile::tempdir().unwrap();
-    let mbox_path = dir.path().join("one.mbox");
+/// One email loading `shield` and `pixel`, downloaded into a store.
+async fn one_email(
+    dir: &std::path::Path,
+    shield: &str,
+    pixel: &str,
+) -> (tempfile::TempDir, std::path::PathBuf) {
+    let mbox_path = dir.join("one.mbox");
     std::fs::write(
         &mbox_path,
         format!(
@@ -132,7 +143,16 @@ async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
         ),
     )
     .unwrap();
-    let (_tmp, db_path) = crate::jmap_mbox::fetch_into_tmp(mbox_path).await;
+    crate::jmap_mbox::fetch_into_tmp(mbox_path).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
+    let (port, shield_hits, pixel_hits) = stand_in_host().await;
+    let shield = format!("http://127.0.0.1:{port}/shield.png");
+    let pixel = format!("http://127.0.0.1:{port}/pixel.gif");
+    let dir = tempfile::tempdir().unwrap();
+    let (_tmp, db_path) = one_email(dir.path(), &shield, &pixel).await;
 
     let nobody_asked = pass(&db_path, Vec::new()).await;
     assert_eq!(nobody_asked, (1, 0, 0));
@@ -199,5 +219,47 @@ async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
         held,
         [(REMOTE_MEDIA.to_string(), shield.clone())],
         "the image's key resolves, the pixel's does not"
+    );
+}
+
+/// The server's proxy kept an image a person let load before the source
+/// fetched remote media itself; the host may have deleted it since. The
+/// download takes the kept copy and never asks the host.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_the_retired_proxy_kept_is_taken_from_its_copy() {
+    let (port, shield_hits, _) = stand_in_host().await;
+    let shield = format!("http://127.0.0.1:{port}/shield.png");
+    let pixel = format!("http://127.0.0.1:{port}/pixel.gif");
+    let dir = tempfile::tempdir().unwrap();
+    let (_tmp, db_path) = one_email(dir.path(), &shield, &pixel).await;
+    let kept_dir = tempfile::tempdir().unwrap();
+    let sha256 = "5e".repeat(32);
+    std::fs::write(
+        kept_dir.path().join(&sha256),
+        b"\x89PNG the shield as it was",
+    )
+    .unwrap();
+    let kept = Kept {
+        dir: kept_dir.path().to_path_buf(),
+        by_url: [(
+            shield.clone(),
+            KeptRow {
+                url: shield.clone(),
+                sha256,
+                content_type: "image/png".into(),
+                byte_size: 26,
+                fetched_at_utc: "2369-04-12T00:00:00.000000+00:00".into(),
+                tz_offset: Some("+00:00".into()),
+            },
+        )]
+        .into(),
+    };
+
+    let allows = vec![allow(AllowScope::Url, &shield)];
+    assert_eq!(pass_keeping(&db_path, allows, kept).await, (1, 1, 1));
+    assert_eq!(
+        shield_hits.load(Ordering::SeqCst),
+        0,
+        "the host is never asked"
     );
 }

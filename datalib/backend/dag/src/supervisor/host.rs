@@ -43,7 +43,7 @@ pub fn step_env(cfg: &DagConfig, binary_dir: Option<&Path>, data_root: &Path) ->
 /// may make it between runs, and a missing entry costs nothing.
 pub fn step_path(cfg: &DagConfig, binary_dir: Option<&Path>, data_root: &Path) -> Result<String> {
     let host_path = std::env::var_os("PATH");
-    let all = datalib_config::resolve_binary_dir(cfg, binary_dir)
+    let all = datalib_config::resolve_binary_dir(cfg, binary_dir, data_root)
         .into_iter()
         .chain([data_root.join(datalib_runtime::layout::BIN_DIR_REL)])
         .chain(host_path.iter().flat_map(std::env::split_paths));

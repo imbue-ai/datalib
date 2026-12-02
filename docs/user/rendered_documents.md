@@ -255,8 +255,9 @@ key is held; a reader of the raw document can take the URL from the
 ref, at the same cost.
 
 Any other link in a body is what the source wrote, and points wherever
-its sender pointed it. Datalib's viewer loads no other remote image
-until its reader asks.
+its sender pointed it. Datalib's viewer never loads any other remote
+image: it shows the image's host in its place, since no source keeps a
+copy.
 
 ## Other links Datalib writes
 

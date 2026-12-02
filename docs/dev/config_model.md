@@ -372,6 +372,23 @@ Three things are refused:
   bytes, and its render reads the files themselves, so it cannot keep
   its documents without its folder. `datalib-pipeline check` says so.
 
+## Paths: relative to the library
+
+A relative path in a config is relative to the library, so a library
+moved or unpacked elsewhere, the sample library a release publishes
+among them, still finds what it names:
+
+- **`data_root`**, when it is relative, is relative to the folder the
+  config is in; left out, it is that folder.
+- **`binary_dir`**, and a path in a step's params (the folder or file a
+  source reads), are relative to the data root. A step's program runs
+  with the data root as its working directory (`step_protocol.md`), and
+  so do a probe the server runs and an applet the gateway starts, so a
+  program reads such a path as it is written.
+- **`~/`** at the start of any of them is the home directory.
+
+The command line's `--binary-dir` is relative to where it was typed.
+
 ## Examples and the field reference
 
 Each source type carries its own example stanzas: a minimal and a

@@ -20,7 +20,7 @@
 // body's stylesheet (`documentBody.css`) goes in with the frame's document.
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import type { BodyNode, EdgeOut } from "@/api";
-import { decorateRemoteMedia, type RemoteContext, type RemoteRef } from "./remoteMedia";
+import { decorateRemoteMedia, type RemoteRef } from "./remoteMedia";
 import {
   copyWithHandles,
   decorateHandles,
@@ -98,13 +98,11 @@ const props = defineProps<{
   /** The document's title, written into a 🔗 link for a person to read. */
   docTitle?: string | null;
   /**
-   * Which of the body's remote references may load, through the
-   * server: the allow-list applied (`remoteMedia.ts`). Absent: none.
+   * Which of the body's remote references a person let load: the
+   * allow-list applied by the server (`remoteMedia.ts`). Absent: none.
    * A new function re-renders the body under the new answer.
    */
   remoteAccept?: (url: string) => boolean;
-  /** What this body is, for the server's answer (`remoteMedia.ts`). */
-  remoteContext?: RemoteContext;
   /**
    * Which file keys the body names hold bytes: the server's answer. One
    * that does not is drawn as not downloaded. A new function re-renders
@@ -165,7 +163,6 @@ type RemoteAccept = ((url: string) => boolean) | undefined;
 function render(nodes: readonly BodyNode[]) {
   return renderDocument(nodes, {
     accept: props.remoteAccept,
-    context: props.remoteContext,
     held: props.keyHeld,
   });
 }

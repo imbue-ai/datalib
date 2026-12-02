@@ -1,0 +1,65 @@
+//! A plain SQLite file read for comparison: every table as `store_dump`
+//! reads it, the stamps a sync mints redacted (`volatile`), each table's
+//! rows in the order of their text. For the grid index, whose rows are
+//! numbered in load order, `grid_index::view` reads it instead.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use datalib_store_dump::Keep;
+use serde_json::Value;
+
+use crate::volatile::{redact_row, strip_volatile};
+
+/// The file at `path` as `{table: [row, …]}`, stamps redacted.
+pub async fn view(path: &Path) -> Value {
+    let mut dump = datalib_store_dump::dump(path, |_| Keep::Rows).await;
+    for (table, rows) in dump.as_object_mut().into_iter().flatten() {
+        for row in rows.as_array_mut().into_iter().flatten() {
+            redact_row(table, row);
+        }
+    }
+    strip_volatile(&mut dump, &|s| s.to_string());
+    for rows in dump
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|o| o.values_mut())
+    {
+        if let Value::Array(rows) = rows {
+            rows.sort_by_cached_key(Value::to_string);
+        }
+    }
+    dump
+}
+
+/// Each table of two views that differs: how many rows each has, and the
+/// first row that differs.
+pub fn differences(name: &str, a: &Value, b: &Value) -> Vec<String> {
+    let tables: BTreeSet<&String> = a
+        .as_object()
+        .into_iter()
+        .chain(b.as_object())
+        .flat_map(|o| o.keys())
+        .collect();
+    let mut out = Vec::new();
+    for t in tables {
+        let rows = |v: &Value| v[t].as_array().cloned().unwrap_or_default();
+        let (xs, ys) = (rows(a), rows(b));
+        if xs == ys {
+            continue;
+        }
+        let first = xs
+            .iter()
+            .zip(&ys)
+            .find(|(p, q)| p != q)
+            .map(|(p, q)| format!("{p} → {q}"))
+            .unwrap_or_else(|| "one has rows the other has not".to_string());
+        let cut: String = first.chars().take(400).collect();
+        out.push(format!(
+            "{name}#{t}: {} rows → {} rows; e.g. {cut}",
+            xs.len(),
+            ys.len()
+        ));
+    }
+    out
+}

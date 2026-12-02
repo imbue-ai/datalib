@@ -14,5 +14,6 @@ exports_files([
     "getting_your_data.md",
     "raw_stores.md",
     "rendered_documents.md",
+    "sample_library.md",
     "searching.md",
 ])

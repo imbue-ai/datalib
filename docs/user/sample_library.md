@@ -1,0 +1,54 @@
+# Trying Datalib on a sample library
+
+Every release publishes a library to try the app on before you bring
+your own data: `datalib-sample-library.tar.gz`, beside the binaries on
+the [release page](https://github.com/imbue-ai/datalib/releases/latest).
+It is the TNG library, made-up data in the world of *Star Trek: The Next
+Generation* that Datalib's own tests run on: Picard's mail, chats,
+calendar, documents, contacts and a few sensors, across 27 sources,
+already synced by that release.
+
+## Open it
+
+1. Download it and unpack it anywhere:
+
+   ```sh
+   curl -LO https://github.com/imbue-ai/datalib/releases/latest/download/datalib-sample-library.tar.gz
+   tar -xzf datalib-sample-library.tar.gz
+   ```
+
+   That makes one folder, `datalib-sample-library/`, which is the
+   library.
+2. Open the folder:
+   - **The desktop app:** choose it in the launcher's folder picker.
+   - **The command line:** `datalib-http datalib-sample-library`, which
+     opens it in your browser.
+
+Search, the documents, the Library tree, the contacts and the
+annotations work at once, with nothing to sync. A search by meaning
+fetches the embedding model the first time (about 330 MB); a search by
+words needs nothing.
+
+## What is in it
+
+- Every source's raw store, what it rendered, and the search index, as a
+  sync leaves them.
+- Picard's contacts, some linked across sources and many still to link,
+  and his annotations: bookmarks, labels inside labels, stars, thumbs,
+  comments with a reply, and an agent's suggestions waiting for a Yes
+  or a No.
+- `inputs/`: copies of the files the file-reading sources read (an
+  export, a folder of `.ics` files). The config names them relative to
+  the library, so the folder works wherever it lands.
+
+Pressing Sync reaches nothing outside the folder. A source that reads
+files reads its copy under `inputs/`; every other source keeps what its
+raw store holds, since there is no account behind it to download from
+(`common.download = false` in its config).
+
+## An older sample in a newer app
+
+A sample from an older release opens in a newer app: the app brings
+every store to its own shape on the first start, as it does a library
+you have kept for a while. Each release is tested that way against the
+samples of the releases before it.
