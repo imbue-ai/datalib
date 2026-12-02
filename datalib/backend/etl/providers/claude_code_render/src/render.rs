@@ -55,7 +55,7 @@ use datalib_sql::{sql, Sql};
 ///     store.
 /// v13: an image is linked by its key, held or not.
 /// v14: so is an image on another host a message loads.
-pub const RENDER_VERSION: u32 = 14;
+pub const RENDER_VERSION: u32 = 15;
 
 /// Who the harness's own rows are by: what it writes in the person's place,
 /// a tool's result, its system notes. A tool's name is not a person, and
