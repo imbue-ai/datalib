@@ -205,7 +205,8 @@ export function decorateRemoteMedia(root: ParentNode): void {
     if (!url) continue;
     const doc = el.ownerDocument;
     const chip = doc.createElement(notKept ? "span" : "button");
-    if (chip instanceof HTMLButtonElement) chip.type = "button";
+    // Not `instanceof`: the body is in the document frame, another realm.
+    if (!notKept) chip.setAttribute("type", "button");
     chip.className = CHIP_CLASS;
     const pixel = isTrackingPixel(el);
     if (pixel) chip.classList.add(`${CHIP_CLASS}--pixel`);

@@ -140,6 +140,29 @@ describe("the placeholders", () => {
     expect(bare.getAttribute("title")).toContain("keeps no copy");
   });
 
+  /** In the app the body is in the document frame, another realm, where
+   *  an `instanceof HTMLButtonElement` check never held and the clickable
+   *  placeholder lost its `type="button"`. */
+  it("make a clickable placeholder a plain button in the document frame too", () => {
+    const key = `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(HERO)}`;
+    const { html } = sanitizeRenderedHtml(`<img src="${key}" alt="Hero"><img src="${PIXEL}">`, {
+      held: () => false,
+    });
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    try {
+      const body = frame.contentDocument!.body;
+      expect(body.ownerDocument.defaultView!.HTMLButtonElement).not.toBe(HTMLButtonElement);
+      body.innerHTML = html;
+      decorateRemoteMedia(body);
+      const [keyed, bare] = Array.from(body.querySelectorAll<HTMLElement>(".remote-media"));
+      expect(keyed.getAttribute("type")).toBe("button");
+      expect(bare.hasAttribute("type")).toBe(false);
+    } finally {
+      frame.remove();
+    }
+  });
+
   /** A bare poster beside a keyed source marked the whole video not kept,
    *  so its placeholder offered nothing though the source could load. */
   it("offer to load an element whose keyed reference waits, beside a bare one", () => {
