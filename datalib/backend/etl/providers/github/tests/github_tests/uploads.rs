@@ -88,6 +88,7 @@ async fn fetch_uploads(out: &std::path::Path, pb: &std::path::Path, port: u16) -
                 },
                 control: &control,
                 sealer: None,
+                kept: Default::default(),
             },
             &Uploads::signed_at(&client, &format!("http://127.0.0.1:{port}/")),
         ),

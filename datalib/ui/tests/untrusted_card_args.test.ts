@@ -259,7 +259,6 @@ describe("a grid or table card", () => {
     for (const url of [
       "/api/manage/rows",
       "/api/remote_media/allow",
-      "/api/remote_media/fetched",
       "/applet/unified_grid_and_search_index/problems",
     ]) {
       expect(() => tableView({ url }), url).not.toThrow();

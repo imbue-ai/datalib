@@ -4,19 +4,17 @@
 // banner. An email names each image by its key, so a click also starts
 // the email source's download, and the image loads from the source's own
 // blob store once that has fetched it; the download is stood in for
-// here. A body that names a remote URL instead goes through the
-// server's `/api/remote_media`. Writes the allow store, so it runs on its
-// own root.
+// here. A body that names a remote image only by its URL names one no
+// source keeps, and it never loads. Writes the allow store, so it runs on
+// its own root.
 
 import { test, expect, type Page } from "@playwright/test";
 import { createServer } from "node:http";
 import { docBody, EVERY_ROW, SEARCH_ROWS, openRowByUuid } from "./grid-helpers";
 
 declare const Buffer: { from(data: string, encoding: "base64"): Uint8Array };
-declare const process: { env: Record<string, string | undefined> };
-// A 1×1 transparent PNG, standing in for the server's answer: the
-// fixture's hosts resolve to nothing, and what the server does with a
-// URL is the Rust suite's business (http/tests/remote_media.rs).
+// A 1×1 transparent PNG, standing in for an image the source's download
+// fetched: the fixture's hosts resolve to nothing.
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
   "base64",
@@ -48,10 +46,6 @@ async function marketingEmail(page: Page): Promise<EmailRow> {
   return email!;
 }
 
-async function marketingEmailUuid(page: Page): Promise<string> {
-  return (await marketingEmail(page)).document_uuid;
-}
-
 /// Opens the fixture's Risa marketing email; returns its document uuid.
 async function openMarketingEmail(page: Page): Promise<string> {
   const email = await marketingEmail(page);
@@ -60,15 +54,6 @@ async function openMarketingEmail(page: Page): Promise<string> {
   await openRowByUuid(page, email.uuid);
   await expect(docBody(page)).toBeVisible();
   return email.document_uuid;
-}
-
-/// This spec's tests share a root, and each starts from no rows.
-async function deleteEveryRule(page: Page): Promise<void> {
-  const resp = await page.request.get("/api/remote_media/allow");
-  const { rows } = (await resp.json()) as { rows: { allow_uuid: string }[] };
-  for (const { allow_uuid } of rows) {
-    await page.request.delete(`/api/remote_media/allow/${allow_uuid}`);
-  }
 }
 
 async function allowRows(page: Page): Promise<{ scope: string; key: string }[]> {
@@ -110,10 +95,8 @@ test("a click records an allow and starts the download; a fetched image loads fr
   page,
 }) => {
   const remoteRequests: string[] = [];
-  const proxied: string[] = [];
   page.on("request", (req) => {
     if (isRemoteHost(req.url())) remoteRequests.push(req.url());
-    if (new URL(req.url()).pathname === "/api/remote_media") proxied.push(req.url());
   });
   const { landed, syncs } = await standInDownload(page);
   await openMarketingEmail(page);
@@ -188,63 +171,45 @@ test("a click records an allow and starts the download; a fetched image loads fr
   await banner.getByRole("link", { name: "all rules" }).click();
   await expect(page.locator(".tg-grid").last()).toBeVisible();
 
-  // Nothing went through the proxy, and nothing reached the sender.
-  expect(proxied).toEqual([]);
+  // Nothing reached the sender.
   expect(remoteRequests).toEqual([]);
 });
 
-test.describe("with only the session cookie", () => {
-  test.use({ extraHTTPHeaders: {} });
-
-  /// Nothing stands in here but the sender's host, which is on this machine
-  /// (`DATALIB_REMOTE_MEDIA_ALLOW_PRIVATE`, playwright.config.ts). An image
-  /// the document's frame loads is no navigation, so the rule that keeps a
-  /// link from another site off this route has to leave it alone.
-  test("an allowed image reaches the document's frame through the server", async ({
-    page,
-    baseURL,
-  }) => {
-    let hits = 0;
-    const sender = createServer((_req, res) => {
-      hits += 1;
-      res.writeHead(200, { "content-type": "image/png" });
-      res.end(PNG);
-    });
-    await new Promise<void>((ready) => sender.listen(0, "127.0.0.1", ready));
-    try {
-      await page.goto(`${baseURL}/?token=${process.env.DATALIB_TOKEN}`);
-      const image = `http://127.0.0.1:${sender.address().port}/lagoon.png`;
-      const md = await marketingEmailUuid(page);
-      const chat = `/applet/unified_grid_and_search_index/doc/${md}`;
-      await page.route(
-        (url) => url.pathname === chat,
-        async (route) => {
-          const resp = await route.fetch();
-          const md = `<img alt="Temtibi Lagoon at sunset" src="${image}">`;
-          const pieces = [{ uuid: null, md }];
-          await route.fulfill({ response: resp, json: { ...(await resp.json()), pieces } });
-        },
-      );
-      await page.goto(`/chat/${md}`);
-
-      const load = page.waitForResponse((r) =>
-        new URL(r.url()).pathname.endsWith("/api/remote_media"),
-      );
-      await page
-        .locator(".chat-preview .remote-banner")
-        .getByRole("button", { name: "Load all" })
-        .click();
-      const answer = await load;
-      expect(answer.request().resourceType()).toBe("image");
-      expect(answer.request().isNavigationRequest()).toBe(false);
-      expect(answer.status()).toBe(200);
-
-      const drawn = docBody(page).locator(`img[alt="Temtibi Lagoon at sunset"]`);
-      await expect.poll(() => drawn.evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(1);
-      expect(hits).toBe(1);
-    } finally {
-      sender.close();
-      await deleteEveryRule(page);
-    }
+/// The sender's host is on this machine, so a request that reached it
+/// would be counted: the fixture's hosts resolve to nothing.
+test("an image named only by its URL shows its host and never loads", async ({ page }) => {
+  let hits = 0;
+  const sender = createServer((_req, res) => {
+    hits += 1;
+    res.writeHead(200, { "content-type": "image/png" });
+    res.end(PNG);
   });
+  await new Promise<void>((ready) => sender.listen(0, "127.0.0.1", ready));
+  try {
+    const image = `http://127.0.0.1:${sender.address().port}/lagoon.png`;
+    const email = await marketingEmail(page);
+    const chat = `/applet/unified_grid_and_search_index/doc/${email.document_uuid}`;
+    await page.route(
+      (url) => url.pathname === chat,
+      async (route) => {
+        const resp = await route.fetch();
+        const md = `<img alt="Temtibi Lagoon at sunset" src="${image}">`;
+        const pieces = [{ uuid: null, md }];
+        await route.fulfill({ response: resp, json: { ...(await resp.json()), pieces } });
+      },
+    );
+    await page.goto(`/chat/${email.document_uuid}`);
+
+    const chip = docBody(page).locator(".remote-media--not-kept");
+    await expect(chip).toHaveCount(1);
+    await expect(chip.locator(".remote-media-host")).toContainText("127.0.0.1");
+    await expect(docBody(page).locator("button.remote-media")).toHaveCount(0);
+    const banner = page.locator(".chat-preview .remote-banner");
+    await expect(banner).toContainText("1 remote image not shown");
+    await expect(banner.getByRole("button", { name: "Load all" })).toHaveCount(0);
+    await expect(docBody(page).locator(`img[src="${image}"]`)).toHaveCount(0);
+    expect(hits).toBe(0);
+  } finally {
+    sender.close();
+  }
 });

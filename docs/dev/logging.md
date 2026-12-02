@@ -324,9 +324,9 @@ a record's subject, an account's name.
 - **Never a secret**: a token, a password, a cookie, an API key. Do it
   by construction, not by scrubbing a pattern out afterwards: print a
   URL as a `ShownUrl` (scheme, host, path), since a signed URL carries
-  its credential in the query. The request log drops `?token=`, and of
-  `/api/remote_media`'s `?url=` keeps only the host (`url_host=`), since
-  the rest of a remote image's URL can be its sender's tracking token.
+  its credential in the query, and that includes a remote image's URL,
+  whose query can be its sender's tracking token. The request log drops
+  `?token=`.
 - **The home directory is written `~`** in every line's message and
   fields and in a step's error, where lines enter the store, so you
   need not do it yourself. It only matches a whole path prefix:

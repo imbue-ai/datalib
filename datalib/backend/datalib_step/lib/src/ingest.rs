@@ -69,6 +69,11 @@ async fn run_unboxed(
             .await
             .context("read what a person let this source load or fetch")?,
     );
+    let kept = std::sync::Arc::new(
+        datalib_core::asked_for::kept(data_root)
+            .await
+            .context("read what the server's retired remote-media proxy kept")?,
+    );
     let body = async {
         for proc in processors {
             let ctx = RunCtx::new(
@@ -79,7 +84,8 @@ async fn run_unboxed(
                 control,
                 metrics.clone(),
             )
-            .with_allows(allows.clone());
+            .with_allows(allows.clone())
+            .with_kept(kept.clone());
             let summary = proc
                 .run(&ctx)
                 .await

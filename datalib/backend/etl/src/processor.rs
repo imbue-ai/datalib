@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use app_schema::remote_media::allow::RemoteMediaAllowRow;
+use app_schema::remote_media::Kept;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -73,6 +74,8 @@ pub struct RunCtx<'a> {
     metrics: Arc<DownloadMetrics>,
     /// What a person let load or fetch ([`RunCtx::with_allows`]).
     allows: Arc<Vec<RemoteMediaAllowRow>>,
+    /// What the server's retired proxy kept ([`RunCtx::with_kept`]).
+    kept: Arc<Kept>,
 }
 
 impl<'a> RunCtx<'a> {
@@ -93,6 +96,7 @@ impl<'a> RunCtx<'a> {
             control,
             metrics,
             allows: Arc::default(),
+            kept: Arc::default(),
         }
     }
 
@@ -106,6 +110,17 @@ impl<'a> RunCtx<'a> {
 
     pub fn allows(&self) -> Arc<Vec<RemoteMediaAllowRow>> {
         self.allows.clone()
+    }
+
+    /// What the server's retired proxy kept (`datalib_core::asked_for::kept`),
+    /// which a download takes before asking a host again.
+    pub fn with_kept(mut self, kept: Arc<Kept>) -> Self {
+        self.kept = kept;
+        self
+    }
+
+    pub fn kept(&self) -> Arc<Kept> {
+        self.kept.clone()
     }
 
     /// The ids of the files a person asked this source to fetch despite

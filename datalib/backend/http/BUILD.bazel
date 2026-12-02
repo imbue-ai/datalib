@@ -227,12 +227,10 @@ rust_test(
     edition = "2021",
     env = {
         "DATALIB_PIPELINE_BIN": "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
-        "DATALIB_REMOTE_MEDIA_ALLOW_PRIVATE": "1",
     },
     deps = [
         "//datalib/backend/app_schema:app_schema",
         ":datalib_http",
-        "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/core:datalib_core",
         "//datalib/backend/config:datalib_config",
@@ -255,7 +253,6 @@ rust_test(
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:axum",
         "@datalib_crates//:blake3",
-        "@datalib_crates//:futures",
         "@datalib_crates//:libc",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
@@ -263,7 +260,6 @@ rust_test(
         "@datalib_crates//:tokio",
         "@datalib_crates//:tower",
         "@datalib_crates//:tracing",
-        "@datalib_crates//:url",
     ],
 )
 

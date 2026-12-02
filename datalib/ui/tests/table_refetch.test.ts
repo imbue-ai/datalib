@@ -32,7 +32,7 @@ describe("refetchesOn", () => {
   });
 
   it("refetches a table no frame names on any frame but the log's", () => {
-    expect(refetchesOn("/api/remote_media/fetched", storage)).toBe(true);
-    expect(refetchesOn("/api/remote_media/fetched", index)).toBe(true);
+    expect(refetchesOn("/api/remote_media/allow", storage)).toBe(true);
+    expect(refetchesOn("/api/remote_media/allow", index)).toBe(true);
   });
 });
