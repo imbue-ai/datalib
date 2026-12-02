@@ -1,3 +1,4 @@
+import { annotationsSource } from "./annotations";
 import { describe, expect, it } from "vitest";
 import type { LibraryChild } from "@/api";
 import { LIBRARY_AREAS } from "@/generated/libraryAreas";
@@ -64,9 +65,13 @@ const link = treeNode(
 const contacts = treeNode(child({ name: CONTACTS_APPLET, label: "Contacts", has_children: true }));
 const CONTACT = "4b1d0000-0000-4000-8000-000000000005";
 const contact = `datalib:contact/${CONTACT}`;
+const ANNOTATIONS = "datalib:applet/datalib_annotations";
+const annotations = treeNode(
+  child({ name: ANNOTATIONS, label: "Annotations", has_children: true }),
+);
 const label = treeNode(
-  child({ name: node(FOLDER), label: "Away team", kind: "Contact label" }),
-  contacts,
+  child({ name: node(FOLDER), label: "Away team", kind: "Label", annotation_label: true }),
+  annotations,
 );
 
 describe("treeNode", () => {
@@ -91,13 +96,14 @@ describe("treeNode", () => {
       kind: "Slack Channel",
       hasChildren: false,
     });
-    expect(label.contactsLabel).toBe("Away team");
+    expect(label.annotationLabel).toBe(FOLDER);
+    expect(label.label).toBe("\u270a Away team");
   });
 });
 
 describe("treeChip", () => {
   /** A group and a step are their chips, a place its node's; an area, an
-   *  applet, a contact label and a folder of Home are their words. */
+   *  applet, a person's label and a folder of Home are their words. */
   it("draws a group, a step and a place as chips, and the rest as text", () => {
     expect(treeChip(source)).toEqual({
       kind: "group",
@@ -176,13 +182,14 @@ describe("what a node shows beside the tree", () => {
     }
   });
 
-  it("opens an applet as its screen, a contact label as those carrying it", () => {
+  it("opens an applet as its screen, a person's label as what is filed under it", () => {
     expect(opens(contacts)).toBe(contactsSource());
     expect(paneSource({ node: "datalib:applet/unified_time_series_index" })).toBe(
       timeSeriesSource(),
     );
     expect(paneSource({ node: "datalib:applet/unified_grid_and_search_index" })).toBeNull();
-    expect(opens(label)).toBe(contactsSource("Away team"));
+    expect(opens(annotations)).toBe(annotationsSource());
+    expect(opens(label)).toBe(annotationsSource({ label: FOLDER }));
   });
 
   it("shows a link as what it names, a folder as nothing", () => {

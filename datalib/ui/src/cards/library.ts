@@ -20,7 +20,6 @@ import {
 import {
   appletBrowseSource,
   contactSubject,
-  contactsSource,
   librarySource,
   nodeSource,
   personSource,
@@ -29,6 +28,7 @@ import {
   type NodeViewOpts,
 } from "./cardSources";
 import { LIBRARY_AREAS } from "@/generated/libraryAreas";
+import { annotationsSource, MARK } from "./annotations";
 import type { MenuItem } from "./chipActions";
 import { SOURCES_CARD } from "./sourcesAsk";
 
@@ -79,12 +79,12 @@ export type TreeNode = {
   gone?: boolean;
   /// Seen through a link of Home, not where it lives.
   viaLink?: true;
-  /// A label a person gave contacts, which the contacts applet places
-  /// under its node: the label.
-  contactsLabel?: string;
+  /// A label a person made, which the Annotations applet places under its
+  /// node: the label's uuid.
+  annotationLabel?: string;
 };
 
-/// The contacts applet's node, under which it places the labels.
+/// The contacts applet's node: the Contacts tab is the tree pinned there.
 export const CONTACTS_APPLET = writeApplet("datalib_contacts");
 
 /// A node as the tree route answers it under `parent`, as `<vs-tree>`
@@ -95,7 +95,7 @@ export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeN
   return {
     id: parent ? `${parent.id}>${c.name}` : c.name,
     name: c.name,
-    label: c.label,
+    label: c.annotation_label ? `${MARK} ${c.label}` : c.label,
     hasChildren: c.has_children,
     ...(c.kind ? { kind: c.kind } : {}),
     ...(c.description ? { description: c.description } : {}),
@@ -106,7 +106,7 @@ export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeN
     ...(c.target ? { target: c.target } : {}),
     ...(c.gone ? { gone: true } : {}),
     ...(viaLink ? { viaLink: true as const } : {}),
-    ...(parent?.name === CONTACTS_APPLET ? { contactsLabel: c.label } : {}),
+    ...(c.annotation_label ? { annotationLabel: parseNode(c.name) ?? "" } : {}),
   };
 }
 
@@ -293,7 +293,7 @@ export function treeChip(node: TreeNode): TreeChip | null {
     };
   }
   if (node.home) return node.target ? linkChip(node.target, node.label) : null;
-  if (node.contactsLabel !== undefined) return null;
+  if (node.annotationLabel !== undefined) return null;
   return chipOfName(node.name, node.label, node.mark ?? null, node.kind ?? "", node.doc ?? null);
 }
 
@@ -322,13 +322,13 @@ function linkChip(target: string, shown: string): TreeChip | null {
 /// The card a node shows beside the tree, and opens as a card of its own:
 /// a source's data its source card, a group that card's Sync tab, a step
 /// that tab at its section,
-/// an applet its screen, a contact label the contacts carrying it, a
+/// an applet its screen, a person's label what is filed under it, a
 /// Manage entry its table or file, a place its node card, a contact or a
 /// handle the person's page. Null for a node that only holds others: an
 /// area, Comparisons, Indexes, an applet with no screen, a folder of Home.
 export function paneSource(opts: Shown): string | null {
   if (opts.folder) return null;
-  if (opts.contactsLabel !== undefined) return contactsSource(opts.contactsLabel);
+  if (opts.annotationLabel !== undefined) return annotationsSource({ label: opts.annotationLabel });
   if (opts.source !== undefined) return sourceSource({ group: opts.source });
   const name = opts.node;
   const group = parseGroup(name);
@@ -372,14 +372,14 @@ export function scopeOf(name: string): string {
 
 /// What the pane beside the tree shows, by the node's name: what a node
 /// card takes, a folder of Home (which only holds what is under it), a
-/// contact label (the contacts carrying it), or a source's data (its
+/// person's label (what is filed under it), or a source's data (its
 /// source's card).
 export type Shown = {
   node: string;
   name?: string | null;
   doc?: string | null;
   folder?: true;
-  contactsLabel?: string;
+  annotationLabel?: string;
   source?: string;
 };
 
@@ -402,8 +402,8 @@ export function nodeOpts(node: TreeNode): Shown {
       ? { node: writeNode(doc.page), name: node.label, doc: doc.page }
       : { node: node.target, name: node.label };
   }
-  if (node.contactsLabel !== undefined) {
-    return { node: node.name, name: node.label, contactsLabel: node.contactsLabel };
+  if (node.annotationLabel !== undefined) {
+    return { node: node.name, name: node.label, annotationLabel: node.annotationLabel };
   }
   return { node: node.name, name: node.label, ...(node.doc ? { doc: node.doc } : {}) };
 }

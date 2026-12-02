@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runsOf, said, suggestionsAbout, type Suggestion } from "./suggestions";
+import { runsOf, said, suggestionsAbout, withLabels, type Suggestion } from "./suggestions";
 
 function suggestion(extra: Partial<Suggestion>): Suggestion {
   return {
@@ -87,5 +87,59 @@ describe("runsOf", () => {
       { agent: "claude", run: "run-2", subjects: ["contact:b"] },
       { agent: "codex", run: null, subjects: ["contact:c"] },
     ]);
+  });
+});
+
+describe("withLabels", () => {
+  const CONTACT = "4b1d0000-0000-4000-8000-000000000005";
+  const label = (over: Record<string, unknown>) =>
+    ({
+      annotation_uuid: "a1",
+      name: "datalib:annotation/a1",
+      kind: "filing",
+      target: `datalib:contact/${CONTACT}`,
+      shown_as: "Will Riker",
+      label_uuid: "l1",
+      label_path: ["Bridge crew"],
+      value: 1,
+      text: null,
+      decided_how: "agent",
+      agent: "sorter",
+      reason: "on the bridge",
+      confidence: 0.4,
+      run: "r2",
+      decided_at_utc: "t",
+      reviewed_at_utc: null,
+      edited_at_utc: null,
+      awaiting: true,
+      ...over,
+    }) as Parameters<typeof withLabels>[1][number];
+
+  /** The Annotations app's waiting labels on a contact join the contacts
+   *  app's suggestion about it, or stand as one of their own; `real` reads
+   *  by its role, whatever the label is called; anything not about a
+   *  person waits in the Annotations card. */
+  it("puts the Annotations app's labels beside the contacts app's suggestions", () => {
+    const links = [
+      suggestion({ subject: `contact:${CONTACT}`, contact_id: CONTACT, handles: [RIKER] }),
+    ];
+    const got = withLabels(links, [
+      label({}),
+      label({
+        annotation_uuid: "a2",
+        target: "mailto:offers@ferengi.test",
+        label_path: ["Not spam"],
+        label_role: "real",
+        value: 0,
+      }),
+      label({ annotation_uuid: "a3", target: "datalib:doc/7d000000-0000-4000-8000-000000000001" }),
+    ]);
+    expect(got).toHaveLength(2);
+    expect(got[0].labels).toEqual([{ label: "Bridge crew", applies: true }]);
+    expect(got[0].annotations).toEqual(["a1"]);
+    expect(got[0].confidence).toBe(0.4);
+    expect(got[1].subject).toBe("email:offers@ferengi.test");
+    expect(said(got[1]).before).toBe("This is not real (spam)");
+    expect(links[0].labels).toEqual([]);
   });
 });

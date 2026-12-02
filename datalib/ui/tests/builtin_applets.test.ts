@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_APPLETS,
+  ANNOTATIONS_APP,
   CONTACTS_APP,
   PHOTOS_APP,
   builtinApplet,
@@ -59,6 +60,7 @@ describe("the apps", () => {
   it("are found by the picker's filter", () => {
     expect(filterApps("contact")).toEqual([CONTACTS_APP]);
     expect(filterApps("lightroom")).toEqual([PHOTOS_APP]);
+    expect(filterApps("labels")).toEqual([ANNOTATIONS_APP]);
     expect(filterApps("")).toEqual(BUILTIN_APPLETS);
   });
 

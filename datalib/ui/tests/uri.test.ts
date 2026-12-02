@@ -82,7 +82,17 @@ describe("datalib names", () => {
         });
       }
     }
-    if (f.doc || f.photo || f.node || f.group || f.step || f.applet || f.contact || f.annotation || f.handle) {
+    if (
+      f.doc ||
+      f.photo ||
+      f.node ||
+      f.group ||
+      f.step ||
+      f.applet ||
+      f.contact ||
+      f.annotation ||
+      f.handle
+    ) {
       it(`reads ${f.name}'s library`, () => {
         expect(split?.library ?? null).toEqual(f.library ?? null);
       });

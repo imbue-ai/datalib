@@ -39,6 +39,8 @@ export type Annotation = {
   shown_as: string | null;
   label_uuid: string | null;
   label_path?: string[];
+  /** What the app made the label for, for a filing under one it made. */
+  label_role?: Role;
   value: number | null;
   text: string | null;
   decided_how: "manual" | "agent";
@@ -99,9 +101,7 @@ export async function labels(): Promise<Label[]> {
 }
 
 /** A label and what is filed directly under it. */
-export async function labelWithFiled(
-  uuid: string,
-): Promise<{ label: Label; filed: Annotation[] }> {
+export async function labelWithFiled(uuid: string): Promise<{ label: Label; filed: Annotation[] }> {
   return call(`/label/${encodeURIComponent(uuid)}`);
 }
 
@@ -126,8 +126,7 @@ export async function removeLabel(uuid: string): Promise<void> {
 
 /** Everything said about each target, by target. */
 export async function about(targets: string[]): Promise<Record<string, Annotation[]>> {
-  return (await send<{ about: Record<string, Annotation[]> }>("POST", "/about", { targets }))
-    .about;
+  return (await send<{ about: Record<string, Annotation[]> }>("POST", "/about", { targets })).about;
 }
 
 /** File each target under a label (`true`), say it is not (`false`), or
@@ -230,6 +229,23 @@ export function held(said: Annotation[]): Held {
     comments: settled.filter((a) => a.kind === "comment"),
     waiting: said.filter((a) => a.awaiting),
   };
+}
+
+/** The labels a person filed `target` under, but those with a role
+ *  (`real`, which says something else), and every label they could add:
+ *  what a contact's page shows and offers. None on a root without the
+ *  Annotations app. */
+export async function labelsOn(
+  target: string,
+): Promise<{ on: Annotation[]; known: Label[]; absent: boolean }> {
+  try {
+    const [said, known] = await Promise.all([about([target]), labels()]);
+    const on = held(said[target] ?? []).labels.filter((a) => !a.label_role);
+    return { on, known: known.filter((l) => l.role === null), absent: false };
+  } catch (e) {
+    if (e instanceof AnnotationsError && e.absent) return { on: [], known: [], absent: true };
+    throw e;
+  }
 }
 
 /** What an agent's suggestion says, in a line. */

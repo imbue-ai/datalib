@@ -838,6 +838,8 @@ const UNIFIED_GRID_AND_SEARCH_INDEX_APPLET: &str = "unified_grid_and_search_inde
 /// The contacts app's applet id: its mount prefix, and the row whose
 /// Browse opens its table.
 pub(crate) const CONTACTS_APPLET: &str = "datalib_contacts";
+/// The Annotations app, whose rows (labels and what is said) are its own.
+pub(crate) const ANNOTATIONS_APPLET: &str = "datalib_annotations";
 
 fn configured_source_count(ids: &[String]) -> usize {
     let prefix = format!(
@@ -2598,7 +2600,7 @@ mod tests {
             [
                 UNIFIED_GRID_AND_SEARCH_INDEX_APPLET,
                 CONTACTS_APPLET,
-                "datalib_annotations"
+                ANNOTATIONS_APPLET
             ]
         );
     }

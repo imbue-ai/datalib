@@ -1338,6 +1338,13 @@ impl RowCtx<'_> {
                 "Open every contact in the contacts app.",
                 None,
             ),
+            // So are the Annotations app's: Browse opens its card
+            // (`annotationsView()`).
+            Entry::Applet(a) if a.id == crate::ANNOTATIONS_APPLET => browse_action(
+                "Browse your annotations",
+                "Open your labels, what agents suggested, and the newest annotations.",
+                None,
+            ),
             // So are the time-series index's: Browse opens the Time series
             // card (`timeSeriesView()`).
             Entry::Applet(a) if a.id == crate::step_program::TIME_SERIES_INDEX_GROUP => {

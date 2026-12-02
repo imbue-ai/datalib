@@ -215,6 +215,10 @@ pub struct Annotation {
     /// The label's path, from the top, for a filing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub label_path: Vec<String>,
+    /// What the app made the label for, for a filing under one it made
+    /// (`real`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_role: Option<Role>,
     pub value: Option<i64>,
     pub text: Option<String>,
     pub decided_how: DecidedHow,
@@ -1387,6 +1391,10 @@ async fn delete_row(pool: &SqlitePool, uuid: &str) -> Result<()> {
 /// Stored rows as the app answers them, with each filing's label path.
 fn answered(rows: Vec<AnnotationRow>, labels: &[LabelRow]) -> Vec<Annotation> {
     let paths = paths(labels);
+    let roles: HashMap<&str, Role> = labels
+        .iter()
+        .filter_map(|l| Some((l.label_uuid.as_str(), l.role?)))
+        .collect();
     rows.into_iter()
         .map(|r| {
             let awaiting = r.awaiting();
@@ -1400,6 +1408,10 @@ fn answered(rows: Vec<AnnotationRow>, labels: &[LabelRow]) -> Vec<Annotation> {
                     .as_ref()
                     .and_then(|l| paths.get(l).cloned())
                     .unwrap_or_default(),
+                label_role: r
+                    .label_uuid
+                    .as_deref()
+                    .and_then(|l| roles.get(l).copied()),
                 annotation_uuid: r.annotation_uuid,
                 kind: r.kind,
                 target: r.target,

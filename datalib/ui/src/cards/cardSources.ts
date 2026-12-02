@@ -1,6 +1,7 @@
 // The card sources other cards open, as strings, with nothing else
 // attached: a chip or a menu that only needs `logView(…)` to hand to
 // `openCards` should not pull the card's components in with it.
+import { annotationsSource } from "./annotations";
 import { parseCardSource } from "./cardCall";
 
 export type LogViewOpts = {
@@ -136,10 +137,9 @@ export function pageSubject(page: string): string {
   return `page:${page}`;
 }
 
-/// The source of the contacts app's table, or of those of your contacts
-/// that carry `label`.
-export function contactsSource(label: string | null = null): string {
-  return label === null ? "contactsView()" : `contactsView(${JSON.stringify({ label })})`;
+/// The source of the contacts app's table.
+export function contactsSource(): string {
+  return "contactsView()";
 }
 
 /// The source of the Time series card.
@@ -152,6 +152,7 @@ export function timeSeriesSource(): string {
 /// nothing.
 export function appletBrowseSource(appletId: string): string | null {
   if (appletId === "datalib_contacts") return contactsSource();
+  if (appletId === "datalib_annotations") return annotationsSource();
   if (appletId === "unified_time_series_index") return timeSeriesSource();
   return null;
 }

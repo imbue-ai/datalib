@@ -521,7 +521,7 @@ watchEffect(() => {
   const el = titleEl.value;
   const opts = shown.value;
   if (!el || !opts) return;
-  if (opts.folder || opts.contactsLabel !== undefined) {
+  if (opts.folder || opts.annotationLabel !== undefined) {
     el.replaceChildren(paneTitle.value || opts.name || "");
     return;
   }

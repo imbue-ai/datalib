@@ -26,6 +26,7 @@ import {
 } from "./dashboardSections";
 import { personView } from "./personView";
 import { contactsView } from "./contactsView";
+import { annotationsView } from "./annotationsView";
 import { timeSeriesView } from "./timeSeriesView";
 import { libraryTreeView } from "./libraryTreeView";
 import { nodeView } from "./nodeView";
@@ -58,6 +59,7 @@ export const viewLibs: ViewLibs = {
   sourceView,
   personView,
   contactsView,
+  annotationsView,
   timeSeriesView,
   libraryTreeView,
   nodeView,

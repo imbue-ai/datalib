@@ -230,6 +230,12 @@ export type ViewLibs = {
   // Every contact in the contacts app, read straight from it; Browse on
   // the app's row opens it. See cards/ContactsCard.ce.vue.
   contactsView: () => CardRender;
+  // The Annotations app: its labels, what agents suggested and the
+  // newest annotations; with `{label}`, what is filed under one label;
+  // with `{target, name}`, everything said about one thing. Browse on the
+  // app's row and a chip's Annotate… open it. See
+  // cards/AnnotationsCard.ce.vue.
+  annotationsView: (opts?: { label?: string; target?: string; name?: string }) => CardRender;
   // Every time series in the time-series index, picked from a list and
   // drawn on one chart, one axis per unit. Browse on the time-series
   // applet's row opens it. See cards/TimeSeriesCard.ce.vue.

@@ -460,7 +460,8 @@ export type LibraryChild = {
   name: string;
   label: string;
   kind?: string;
-  /// A word drawn after the label: how many contacts carry a label.
+  /// A word drawn after the label: how much is filed under a person's
+  /// label.
   description?: string;
   has_children: boolean;
   /// The document a place is, when it is one.
@@ -476,6 +477,8 @@ export type LibraryChild = {
   target?: string;
   /// A link whose target the library no longer has.
   gone?: boolean;
+  /// A label a person made, in the Annotations app: drawn with ✊.
+  annotation_label?: boolean;
 };
 
 /// What lies directly under one node of the Library tree, whatever kind
