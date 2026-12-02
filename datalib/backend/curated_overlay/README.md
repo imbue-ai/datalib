@@ -95,8 +95,10 @@ bazelisk run //datalib/backend/curated_overlay:tng_overlay_test.update
 
 The bake keeps one set, its own, and carries it forward:
 **`changed_by_this_build`** names each store whose rows or shape this
-build changed, leaving out the line naming the build that opened it, and
-the bake writes it back over the checked-in file, as it writes the
+build changed, leaving out the line naming the build that opened it,
+and each store this build made that is not checked in (an app's first
+open copying from another's store). The bake writes each back over the
+checked-in file, or beside the others when there is none, as it writes the
 config's upgrade back over `dag.toml`, so the next bake starts from it.
 
 ## Changing what the TNG stores hold

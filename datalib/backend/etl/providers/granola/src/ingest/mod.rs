@@ -3,7 +3,7 @@
 //!
 //! A run is three parts. `get_account_info` says who is signed in.
 //! `search_meetings`, with no query and the dates from `since` (or the
-//! start of time) to now, lists every meeting newest first, a page at a
+//! start of time) on, lists every meeting newest first, a page at a
 //! time, each with the `updated_at` its summary or content last changed
 //! at. Every listed meeting the store does not hold at that version is
 //! owed; each is read with `get_meetings` and its transcript, page by
@@ -64,8 +64,8 @@ pub fn account_request() -> HttpRequest {
 
 /// A page of the listing: every meeting from `from` to `to`, and the
 /// cursor after the first page. The same dates go with every page.
-pub fn listing_request(from: &str, to: &str, cursor: Option<&str>) -> HttpRequest {
-    let mut args = json!({"from_date": from, "to_date": to, "limit": PAGE_LIMIT});
+pub fn listing_request(from: &str, cursor: Option<&str>) -> HttpRequest {
+    let mut args = json!({"from_date": from, "limit": PAGE_LIMIT});
     if let Some(c) = cursor {
         args["cursor"] = json!(c);
     }
@@ -94,8 +94,7 @@ pub struct FetchOptions {
     /// construction").
     pub db: RawDb,
     pub sync: GranolaSync,
-    /// The top of the listing; the clock when `None`. A test pins it, so
-    /// its tape knows what is asked.
+    /// What a relative `since` is measured from; the clock when `None`.
     pub now: Option<IsoOffsetTimestamp>,
     pub progress: datalib_etl::progress::Progress,
     pub control: datalib_etl::control::DownloadControl,
@@ -196,15 +195,13 @@ impl Ctx<'_> {
         self.writes.wrote(1).await
     }
 
-    /// The listing's dates: from `since`, or the start of time, to now.
-    /// Capped at now, so the calendar's upcoming meetings, which are no
-    /// note yet, stay out of the answer.
-    fn listing_dates(&self) -> Result<(String, String)> {
-        let from = match &self.opts.sync.since {
+    /// Where the listing starts: `since`, or the start of time. It has no
+    /// end, so a run whose clock is pinned before a meeting still lists it.
+    fn listing_from(&self) -> Result<String> {
+        Ok(match &self.opts.sync.since {
             Some(since) => datalib_time::TimeBound::absolute(since, &self.now)?,
             None => BEGINNING.to_string(),
-        };
-        Ok((from, self.now.to_rfc3339()))
+        })
     }
 
     /// Every meeting in scope, at the version the listing names it at. A
@@ -213,12 +210,12 @@ impl Ctx<'_> {
         self.opts.progress.set_message("listing meetings");
         let mut listed = Vec::new();
         let mut cursor: Option<String> = None;
-        let (from, to) = self.listing_dates()?;
+        let from = self.listing_from()?;
         loop {
             if self.stopped() {
                 return Ok(listed);
             }
-            let req = listing_request(&from, &to, cursor.as_deref());
+            let req = listing_request(&from, cursor.as_deref());
             let text = match self.ask(req).await {
                 Ok(text) => text,
                 Err(_) if self.stopped() => return Ok(listed),

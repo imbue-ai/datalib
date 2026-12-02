@@ -259,7 +259,6 @@ fn transcript_page(id: &str, lines: &[&str], offset: u64, next: Option<u64>, tot
 /// Writes `edition`'s tape under `root` and returns its directory.
 pub fn tape(root: &Path, edition: Edition) -> PathBuf {
     let dir = root.join(edition.dir());
-    let now = edition.now().to_rfc3339();
     put(
         &dir,
         ingest::account_request(),
@@ -271,12 +270,12 @@ pub fn tape(root: &Path, edition: Edition) -> PathBuf {
     let (first, second) = refs.split_at(2);
     put(
         &dir,
-        ingest::listing_request(BEGINNING, &now, None),
+        ingest::listing_request(BEGINNING, None),
         answer(&page(first, Some("page-2"), refs.len())),
     );
     put(
         &dir,
-        ingest::listing_request(BEGINNING, &now, Some("page-2")),
+        ingest::listing_request(BEGINNING, Some("page-2")),
         answer(&page(second, None, refs.len())),
     );
 

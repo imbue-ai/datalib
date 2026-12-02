@@ -10,12 +10,6 @@ playback tapes. The shapes are the ones a real account was answered on
 | `account.json` | `get_account_info`'s answer |
 | `meetings/<id>.xml` | each meeting's `<meeting>` element, as `get_meetings` answers it; the listing is made from these |
 | `transcripts/<id>/<offset>.json` | each page `get_meeting_transcript` answers, by the offset it is asked from |
-| `listing.json` | `to_dates`: the run starts the listing is asked up to, one tape each |
-
-The listing asks for every meeting up to the run's start, so a tape
-answers one start only. `to_dates` names the starts the corpus syncs
-at: the pipeline's pinned now, and the two later runs of
-`//tests/fixtures:ingested_tng_test`.
 
 The four meetings, newest first:
 
