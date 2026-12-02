@@ -288,7 +288,7 @@ fn contacts_are_counted_as_from_finds_and_unfiled_is_everyone_else() {
             ..Default::default()
         };
         annotations
-            .file(&[quark.to_string()], &real, Some(false))
+            .file(&[quark.to_string()], &real, Some(false), None)
             .await
             .unwrap()
             .unwrap();
@@ -678,7 +678,7 @@ command = "datalib-applet datalib_annotations"
             ..Default::default()
         };
         annotations
-            .file(&[format!("datalib:contact/{riker}")], &by, Some(true))
+            .file(&[format!("datalib:contact/{riker}")], &by, Some(true), None)
             .await
             .unwrap()
             .unwrap();
@@ -1559,4 +1559,148 @@ fn the_search_command_refuses_a_directory_with_no_index() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("has no grid index"), "{stderr}");
+}
+
+/// What a person said in the Annotations app is found beside what the
+/// sources said, read when the search runs: `label:` finds a thing filed
+/// under a label and under every label that label is inside, `rating:`
+/// its stars, `pick:` its thumbs, `comment:` the words said of it, and a
+/// label on a contact finds what every handle of theirs took part in. An
+/// agent's suggestion nobody has said Yes to finds nothing.
+#[test]
+fn a_search_finds_what_a_person_said_beside_the_sources() {
+    let root = tempfile::tempdir().unwrap();
+    datalib_search_fixture::copy_grid_index(root.path());
+    let search = |q: &str| -> Vec<serde_json::Value> {
+        let out = search_command(root.path(), q)
+            .args(["--limit", "100000"])
+            .output()
+            .expect("run the search command");
+        assert!(
+            out.status.success(),
+            "{q}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+        body["rows"].as_array().cloned().unwrap_or_default()
+    };
+    let documents: Vec<String> = search("is:document")
+        .iter()
+        .map(|r| r["uuid"].as_str().unwrap().to_string())
+        .collect();
+    assert!(documents.len() >= 2, "the fixture has documents to file");
+    let (page, other) = (documents[0].clone(), documents[1].clone());
+    let riker_handle = "email:riker@enterprise.starfleet";
+    let riker = tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let contacts = datalib_contacts::Store::open(&datalib_contacts::store_path(root.path()))
+            .await
+            .unwrap();
+        let riker = contacts
+            .create(
+                "Will Riker",
+                &[datalib_handle::Handle::parse(riker_handle).unwrap()],
+            )
+            .await
+            .unwrap();
+        contacts.close().await;
+        let store = datalib_annotations::Store::open(root.path()).await.unwrap();
+        let outer = store.make_label("Theorists", None).await.unwrap().unwrap();
+        let inner = store
+            .make_label("Warp field theory", Some(&outer))
+            .await
+            .unwrap()
+            .unwrap();
+        let by = |uuid: &str| datalib_annotations::LabelRef {
+            label_uuid: Some(uuid.to_string()),
+            ..Default::default()
+        };
+        let doc = format!("datalib:doc/{page}");
+        store
+            .file(std::slice::from_ref(&doc), &by(&inner), Some(true), None)
+            .await
+            .unwrap()
+            .unwrap();
+        store
+            .rate(&[format!("datalib:doc/{other}")], Some(5), None)
+            .await
+            .unwrap()
+            .unwrap();
+        store
+            .pick(std::slice::from_ref(&doc), Some(1), None)
+            .await
+            .unwrap()
+            .unwrap();
+        store
+            .comment(&doc, "Engage at warp nine", None)
+            .await
+            .unwrap()
+            .unwrap();
+        let officers = datalib_annotations::LabelRef {
+            label: Some("Bridge officers".into()),
+            ..Default::default()
+        };
+        store
+            .file(
+                &[format!("datalib:contact/{riker}")],
+                &officers,
+                Some(true),
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let suggested: datalib_annotations::Proposals = serde_json::from_value(serde_json::json!({
+            "agent": "claude-test",
+            "annotations": [{"target": format!("datalib:doc/{other}"), "kind": "filing",
+                             "label": "Suggested only"}],
+        }))
+        .unwrap();
+        store.propose(&suggested).await.unwrap().unwrap();
+        store.close().await;
+        riker
+    });
+    let in_docs = |rows: &[serde_json::Value]| -> std::collections::BTreeSet<String> {
+        rows.iter()
+            .map(|r| r["conversation_uuid"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let filed = search("label:\"Warp field theory\"");
+    assert!(!filed.is_empty(), "the filed document's rows are found");
+    assert_eq!(in_docs(&filed), [page.clone()].into());
+    assert_eq!(
+        in_docs(&search("label:Theorists")),
+        [page.clone()].into(),
+        "a label finds what is filed under the labels inside it"
+    );
+    assert!(
+        search("pick:up -label:\"Warp field theory\"").is_empty(),
+        "and `-label:` leaves it out"
+    );
+    assert!(in_docs(&search("rating:>=5")).contains(&other));
+    assert!(!in_docs(&search("rating:5")).contains(&page));
+    assert_eq!(in_docs(&search("pick:up")), [page.clone()].into());
+    assert_eq!(
+        in_docs(&search("comment:\"warp nine\"")),
+        [page.clone()].into()
+    );
+    assert!(search("comment:tribbles").is_empty());
+    assert!(
+        search("label:\"Suggested only\"").is_empty(),
+        "an agent's suggestion is no one's until Yes"
+    );
+    let theirs = search(&format!("with:contact:{riker}"));
+    assert!(
+        !theirs.is_empty(),
+        "Riker took part in nothing here, so this checks nothing"
+    );
+    let labelled = search("label:\"Bridge officers\"");
+    let uuids = |rows: &[serde_json::Value]| -> std::collections::BTreeSet<String> {
+        rows.iter()
+            .map(|r| r["uuid"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(
+        uuids(&theirs).is_subset(&uuids(&labelled)),
+        "a label on a contact finds what their handles took part in"
+    );
 }

@@ -152,31 +152,33 @@ fn api() -> Api<Arc<App>> {
             Post,
             "/file",
             Person,
-            "`{targets, label_uuid | role | label, in}`: file each target under the label \
-             (`in: true`), say it is not (`false`), or neither again (`null`). `label`, a name, \
-             finds the label called that or makes it at the top. Answers `{changed}`",
+            "`{targets, label_uuid | role | label, in, shown_as?}`: file each target under the \
+             label (`in: true`), say it is not (`false`), or neither again (`null`). `label`, a \
+             name, finds the label called that or makes it at the top; `shown_as` is what the \
+             target is called, drawn for it once it is gone. Answers `{changed}`",
             file,
         )
         .add(
             Post,
             "/rate",
             Person,
-            "`{targets, stars}`: one to five stars, or `null` to take them off",
+            "`{targets, stars, shown_as?}`: one to five stars, or `null` to take them off",
             rate,
         )
         .add(
             Post,
             "/pick",
             Person,
-            "`{targets, pick}`: thumbs up (`1`) or down (`-1`), or `null` to take it off",
+            "`{targets, pick, shown_as?}`: thumbs up (`1`) or down (`-1`), or `null` to take it \
+             off",
             pick,
         )
         .add(
             Post,
             "/comments",
             Person,
-            "`{target, text}`: a comment; on an annotation's name (`datalib:annotation/<uuid>`), \
-             a reply. Answers `{annotation_uuid}`",
+            "`{target, text, shown_as?}`: a comment; on an annotation's name \
+             (`datalib:annotation/<uuid>`), a reply. Answers `{annotation_uuid}`",
             comment,
         )
         .add(
@@ -204,7 +206,7 @@ fn api() -> Api<Arc<App>> {
             Post,
             "/proposals",
             Propose,
-            "an agent's batch, one commit: `{agent, run?, annotations: [{target, kind, \
+            "an agent's batch, one commit: `{agent, run?, annotations: [{target, shown_as?, kind, \
              label_uuid | role | label, value?, text?, reason?, confidence?}]}`; `kind` is \
              `filing` (value 1 in, 0 out; 1 if absent), `rating` (1 to 5), `pick` (1 or -1) or \
              `comment` (`text`). Answers `{written, already, skipped: [{what, why}]}`",
@@ -486,6 +488,8 @@ struct FileBody {
     label: LabelRef,
     #[serde(rename = "in")]
     applies: Option<bool>,
+    #[serde(default)]
+    shown_as: Option<String>,
 }
 
 async fn file(
@@ -494,7 +498,12 @@ async fn file(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let changed = answer(
         app.store
-            .file(&body.targets, &body.label, body.applies)
+            .file(
+                &body.targets,
+                &body.label,
+                body.applies,
+                body.shown_as.as_deref(),
+            )
             .await,
     )?;
     Ok(Json(json!({ "changed": changed })))
@@ -504,13 +513,19 @@ async fn file(
 struct RateBody {
     targets: Vec<String>,
     stars: Option<i64>,
+    #[serde(default)]
+    shown_as: Option<String>,
 }
 
 async fn rate(
     State(app): AppState,
     Json(body): Json<RateBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let changed = answer(app.store.rate(&body.targets, body.stars).await)?;
+    let changed = answer(
+        app.store
+            .rate(&body.targets, body.stars, body.shown_as.as_deref())
+            .await,
+    )?;
     Ok(Json(json!({ "changed": changed })))
 }
 
@@ -518,13 +533,19 @@ async fn rate(
 struct PickBody {
     targets: Vec<String>,
     pick: Option<i64>,
+    #[serde(default)]
+    shown_as: Option<String>,
 }
 
 async fn pick(
     State(app): AppState,
     Json(body): Json<PickBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let changed = answer(app.store.pick(&body.targets, body.pick).await)?;
+    let changed = answer(
+        app.store
+            .pick(&body.targets, body.pick, body.shown_as.as_deref())
+            .await,
+    )?;
     Ok(Json(json!({ "changed": changed })))
 }
 
@@ -532,13 +553,19 @@ async fn pick(
 struct CommentBody {
     target: String,
     text: String,
+    #[serde(default)]
+    shown_as: Option<String>,
 }
 
 async fn comment(
     State(app): AppState,
     Json(body): Json<CommentBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let uuid = answer(app.store.comment(&body.target, &body.text).await)?;
+    let uuid = answer(
+        app.store
+            .comment(&body.target, &body.text, body.shown_as.as_deref())
+            .await,
+    )?;
     Ok(Json(json!({ "annotation_uuid": uuid })))
 }
 

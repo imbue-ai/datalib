@@ -62,7 +62,7 @@ server. The kinds mean what they mean on the contacts app
 
 ## Naming what an annotation is about
 
-A `target` is any `datalib:` name ([links](../../datalib/backend/uri/README.md)):
+A `target` is any `datalib:` name:
 `datalib:contact/<uuid>`, `datalib:doc/<uuid>` (a document) or
 `datalib:doc/<uuid>#<uuid>` (a message in it), `datalib:photo/<uuid>`,
 `datalib:node/<uuid>` (a place, such as a channel), `datalib:annotation/<uuid>`.

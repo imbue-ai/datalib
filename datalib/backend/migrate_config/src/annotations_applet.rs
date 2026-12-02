@@ -91,7 +91,7 @@ command = "datalib-applet datalib_contacts"
             .cfg
             .applets
             .iter()
-            .map(|a| (a.id.as_str(), a.group.as_str()))
+            .map(|a| (a.id.as_str(), a.group.as_deref().unwrap_or_default()))
             .collect();
         assert_eq!(
             applets,

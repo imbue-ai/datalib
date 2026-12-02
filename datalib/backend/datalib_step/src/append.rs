@@ -664,7 +664,7 @@ mod tests {
         assert_eq!(cfg.programs[0].command, "datalib-step");
         let locks: Vec<&str> = cfg.locks.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(locks, ["index"]);
-        assert_eq!(cfg.applets.len(), 2);
+        assert_eq!(cfg.applets.len(), 3);
         let source_at = appended.text.find("[[groups]]\nid = \"slack\"").unwrap();
         let index_at = appended
             .text

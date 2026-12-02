@@ -1548,15 +1548,138 @@ async fn people(
 }
 
 /// `parsed` with each `me` and `contact:` value given the handles it
-/// reaches, and the key its results are cached under: the query and
-/// those handles, so a search after they change is a new search.
+/// reaches, and each key that finds what a person said given the rows of
+/// it, and the key its results are cached under: the query and those
+/// handles and the commits they were read at, so a search after they
+/// change is a new search.
 pub async fn with_people(
     root: &std::path::Path,
     q: &str,
     parsed: ParsedQuery,
 ) -> Result<(ParsedQuery, String), String> {
     let (parsed, key) = with_me(root, q, parsed).await?;
-    with_contacts(root, &key, parsed).await
+    let (parsed, key) = with_contacts(root, &key, parsed).await?;
+    with_said(root, &key, parsed).await
+}
+
+/// Each term on a key that finds what a person said (`label:`,
+/// `rating:`, `pick:`, `comment:`) given the rows of what their matching
+/// annotations are about, read from the Annotations store now (a detached
+/// read: the `datalib_annotations` applet stays its one writer). A contact
+/// is every handle it reaches, read from the contacts store. No store, no
+/// rows: what a source said is still found.
+async fn with_said(
+    root: &std::path::Path,
+    q: &str,
+    parsed: ParsedQuery,
+) -> Result<(ParsedQuery, String), String> {
+    use datalib_annotations::read::AnnotationsReader;
+    use datalib_annotations::AnnotationKind;
+    use datalib_unified_grid_and_search_index::query::SaidRows;
+    use datalib_unified_grid_and_search_index::terms_keys::Said;
+    let asked = parsed.said_asked();
+    if asked.is_empty() {
+        return Ok((parsed, q.to_string()));
+    }
+    let Some(reader) = AnnotationsReader::open(root)
+        .await
+        .map_err(|e| format!("read the Annotations app's store: {e:#}"))?
+    else {
+        return Ok((parsed, q.to_string()));
+    };
+    let commit = reader.commit().to_string();
+    let said = reader.said().await;
+    reader.close().await;
+    let terms = said
+        .map_err(|e| format!("read the Annotations app's store: {e:#}"))?
+        .terms();
+    let kind = |said: Said| match said {
+        Said::Label => AnnotationKind::Filing,
+        Said::Rating => AnnotationKind::Rating,
+        Said::Pick => AnnotationKind::Pick,
+        Said::Comment => AnnotationKind::Comment,
+    };
+    let matched: Vec<(usize, std::collections::BTreeSet<&str>)> = asked
+        .iter()
+        .map(|(i, said, value)| {
+            let targets = terms
+                .iter()
+                .filter(|t| t.kind == kind(*said) && value.matches(&t.value))
+                .map(|t| t.target.as_str())
+                .collect();
+            (*i, targets)
+        })
+        .collect();
+    let contacts: std::collections::BTreeSet<String> = matched
+        .iter()
+        .flat_map(|(_, targets)| targets.iter())
+        .filter_map(|t| match datalib_uri::Name::parse(t) {
+            Some(datalib_uri::Name::Contact { id }) => Some(id),
+            _ => None,
+        })
+        .collect();
+    let mut reach: std::collections::HashMap<String, Vec<String>> = Default::default();
+    let mut key = format!("{q}\u{1f}said={commit}");
+    if !contacts.is_empty() {
+        if let Some(people) = datalib_contacts::read::ContactsReader::open(root)
+            .await
+            .map_err(|e| format!("read the contacts app's store: {e:#}"))?
+        {
+            key.push_str(&format!("\u{1f}contacts={}", people.commit()));
+            let mut failed = None;
+            for id in &contacts {
+                match people.handles(id).await {
+                    Ok(handles) => {
+                        reach.insert(
+                            id.clone(),
+                            handles.unwrap_or_default().into_iter().collect(),
+                        );
+                    }
+                    Err(e) => {
+                        failed = Some(format!("read contact `{id}`: {e:#}"));
+                        break;
+                    }
+                }
+            }
+            people.close().await;
+            if let Some(why) = failed {
+                return Err(why);
+            }
+        }
+    }
+    let rows = matched
+        .into_iter()
+        .map(|(i, targets)| {
+            let mut rows = SaidRows::default();
+            for t in targets {
+                match datalib_uri::Name::parse(t) {
+                    Some(datalib_uri::Name::Doc {
+                        page,
+                        section: None,
+                    }) => rows.documents.push(page),
+                    Some(datalib_uri::Name::Doc {
+                        section: Some(section),
+                        ..
+                    }) => rows.rows.push(section),
+                    Some(datalib_uri::Name::Photo { id }) => rows.rows.push(id),
+                    Some(datalib_uri::Name::Node { id }) => rows.places.push(id),
+                    Some(datalib_uri::Name::Contact { id }) => rows
+                        .handles
+                        .extend(reach.get(&id).into_iter().flatten().cloned()),
+                    Some(datalib_uri::Name::Handle(h)) => rows.handles.push(h.as_str().to_string()),
+                    Some(
+                        datalib_uri::Name::Group { .. }
+                        | datalib_uri::Name::Step { .. }
+                        | datalib_uri::Name::Applet { .. }
+                        | datalib_uri::Name::Annotation { .. },
+                    )
+                    | None => {}
+                }
+            }
+            (i, rows)
+        })
+        .collect();
+    Ok((parsed.with_said_rows(rows), key))
 }
 
 /// Each `me` value given the owner's handles: `me:self`, the stand-in

@@ -129,6 +129,7 @@ mod tests {
             annotation_uuid: "a".into(),
             kind: AnnotationKind::Rating,
             target: "datalib:contact/c".into(),
+            shown_as: None,
             label_uuid: None,
             value,
             text: None,

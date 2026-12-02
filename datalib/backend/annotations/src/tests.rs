@@ -95,11 +95,17 @@ async fn a_person_files_rates_picks_and_comments() {
     let store = Store::open(root.path()).await.unwrap();
     let away = named("Away team");
     assert_eq!(
-        store.file(&[riker()], &away, Some(true)).await.unwrap(),
+        store
+            .file(&[riker()], &away, Some(true), None)
+            .await
+            .unwrap(),
         Ok(1)
     );
     assert_eq!(
-        store.file(&[riker()], &away, Some(true)).await.unwrap(),
+        store
+            .file(&[riker()], &away, Some(true), None)
+            .await
+            .unwrap(),
         Ok(0),
         "saying it again changes nothing"
     );
@@ -113,7 +119,7 @@ async fn a_person_files_rates_picks_and_comments() {
     assert_eq!(label.filed, 1);
     assert_eq!(
         store
-            .file(&[thread()], &by_uuid(&label.label_uuid), Some(false))
+            .file(&[thread()], &by_uuid(&label.label_uuid), Some(false), None)
             .await
             .unwrap(),
         Ok(1)
@@ -125,22 +131,37 @@ async fn a_person_files_rates_picks_and_comments() {
         "an out filing is in no listing"
     );
 
-    assert_eq!(store.rate(&[thread()], Some(4)).await.unwrap(), Ok(1));
-    assert_eq!(store.rate(&[thread()], Some(5)).await.unwrap(), Ok(1));
-    assert!(store.rate(&[thread()], Some(6)).await.unwrap().is_err());
-    assert_eq!(store.pick(&[thread()], Some(-1)).await.unwrap(), Ok(1));
+    assert_eq!(store.rate(&[thread()], Some(4), None).await.unwrap(), Ok(1));
+    assert_eq!(store.rate(&[thread()], Some(5), None).await.unwrap(), Ok(1));
+    assert!(store
+        .rate(&[thread()], Some(6), None)
+        .await
+        .unwrap()
+        .is_err());
+    assert_eq!(
+        store.pick(&[thread()], Some(-1), None).await.unwrap(),
+        Ok(1)
+    );
     let first = store
-        .comment(&thread(), "  Make it so ")
+        .comment(&thread(), "  Make it so ", None)
         .await
         .unwrap()
         .unwrap();
     let reply = store
-        .comment(&format!("datalib:annotation/{first}"), "Aye")
+        .comment(&format!("datalib:annotation/{first}"), "Aye", None)
         .await
         .unwrap()
         .unwrap();
-    store.comment(&thread(), "Engage").await.unwrap().unwrap();
-    assert!(store.comment("not a name", "x").await.unwrap().is_err());
+    store
+        .comment(&thread(), "Engage", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(store
+        .comment("not a name", "x", None)
+        .await
+        .unwrap()
+        .is_err());
 
     let said = store.about(&[thread()]).await.unwrap();
     let kinds: Vec<(AnnotationKind, Option<i64>, Option<&str>)> = said
@@ -170,10 +191,10 @@ async fn a_person_files_rates_picks_and_comments() {
     assert_eq!(replies[0].text.as_deref(), Some("Aye, sir"));
     assert!(replies[0].edited_at_utc.is_some());
 
-    assert_eq!(store.rate(&[thread()], None).await.unwrap(), Ok(1));
+    assert_eq!(store.rate(&[thread()], None, None).await.unwrap(), Ok(1));
     assert_eq!(
         store
-            .file(&[thread()], &by_uuid(&label.label_uuid), None)
+            .file(&[thread()], &by_uuid(&label.label_uuid), None, None)
             .await
             .unwrap(),
         Ok(1)
@@ -358,19 +379,27 @@ async fn what_a_person_said_reads_as_search_terms() {
         .unwrap()
         .unwrap();
     store
-        .file(&[thread()], &by_uuid(&clients), Some(true))
+        .file(&[thread()], &by_uuid(&clients), Some(true), None)
         .await
         .unwrap()
         .unwrap();
     store
-        .file(&[riker()], &by_uuid(&clients), Some(false))
+        .file(&[riker()], &by_uuid(&clients), Some(false), None)
         .await
         .unwrap()
         .unwrap();
-    store.rate(&[riker()], Some(5)).await.unwrap().unwrap();
-    store.pick(&[thread()], Some(1)).await.unwrap().unwrap();
     store
-        .comment(&thread(), "Red alert")
+        .rate(&[riker()], Some(5), None)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .pick(&[thread()], Some(1), None)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .comment(&thread(), "Red alert", None)
         .await
         .unwrap()
         .unwrap();
@@ -380,6 +409,7 @@ async fn what_a_person_said_reads_as_search_terms() {
             run: None,
             annotations: vec![Proposed {
                 target: riker(),
+                shown_as: None,
                 kind: AnnotationKind::Pick,
                 label: LabelRef::default(),
                 value: Some(-1),

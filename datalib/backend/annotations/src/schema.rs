@@ -58,6 +58,10 @@ pub mod annotations {
         pub kind: AnnotationKind,
         #[col(sql = "TEXT")]
         pub target: String,
+        /// What the target was called when this was said, drawn for it
+        /// once it is gone, as a link of *Home* keeps its name.
+        #[col(sql = "TEXT")]
+        pub shown_as: Option<String>,
         #[col(sql = "TEXT")]
         pub label_uuid: Option<String>,
         #[col(sql = "INTEGER")]

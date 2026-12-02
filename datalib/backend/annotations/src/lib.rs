@@ -209,6 +209,8 @@ pub struct Annotation {
     pub name: String,
     pub kind: AnnotationKind,
     pub target: String,
+    /// What the target was called when this was said.
+    pub shown_as: Option<String>,
     pub label_uuid: Option<String>,
     /// The label's path, from the top, for a filing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -256,6 +258,9 @@ pub struct Proposals {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Proposed {
     pub target: String,
+    /// What the target is called, drawn for it once it is gone.
+    #[serde(default)]
+    pub shown_as: Option<String>,
     pub kind: AnnotationKind,
     #[serde(flatten)]
     pub label: LabelRef,
@@ -541,6 +546,7 @@ impl Store {
         targets: &[String],
         label: &LabelRef,
         applies: Option<bool>,
+        shown_as: Option<&str>,
     ) -> Result<Result<usize, Refused>> {
         let targets = match checked_targets(targets) {
             Ok(t) => t,
@@ -553,7 +559,7 @@ impl Store {
         let value = applies.map(i64::from);
         let mut changed = 0;
         for t in &targets {
-            let slot = Slot::filing(t, &label.label_uuid);
+            let slot = Slot::filing(t, &label.label_uuid).shown(shown_as);
             if self.person_sets(&slot, value).await? {
                 changed += 1;
             }
@@ -578,8 +584,10 @@ impl Store {
         &self,
         targets: &[String],
         stars: Option<i64>,
+        shown_as: Option<&str>,
     ) -> Result<Result<usize, Refused>> {
-        self.set_one(targets, AnnotationKind::Rating, stars).await
+        self.set_one(targets, AnnotationKind::Rating, stars, shown_as)
+            .await
     }
 
     /// Gives each target thumbs up (1) or down (-1), or takes it off (`None`).
@@ -587,8 +595,10 @@ impl Store {
         &self,
         targets: &[String],
         pick: Option<i64>,
+        shown_as: Option<&str>,
     ) -> Result<Result<usize, Refused>> {
-        self.set_one(targets, AnnotationKind::Pick, pick).await
+        self.set_one(targets, AnnotationKind::Pick, pick, shown_as)
+            .await
     }
 
     async fn set_one(
@@ -596,6 +606,7 @@ impl Store {
         targets: &[String],
         kind: AnnotationKind,
         value: Option<i64>,
+        shown_as: Option<&str>,
     ) -> Result<Result<usize, Refused>> {
         if let Some(v) = value {
             if let Err(why) = rules::check_value(kind, v) {
@@ -608,7 +619,10 @@ impl Store {
         };
         let mut changed = 0;
         for t in &targets {
-            if self.person_sets(&Slot::one(t, kind), value).await? {
+            if self
+                .person_sets(&Slot::one(t, kind).shown(shown_as), value)
+                .await?
+            {
                 changed += 1;
             }
         }
@@ -637,7 +651,10 @@ impl Store {
                 if Held::of(&row).settled && row.value == Some(v) {
                     return Ok(false);
                 }
-                let after = rules::person_says(&row, v, &now, &tz);
+                let after = AnnotationRow {
+                    shown_as: slot.shown_as.map(str::to_string).or(row.shown_as.clone()),
+                    ..rules::person_says(&row, v, &now, &tz)
+                };
                 upsert_row(&self.pool, &after).await?;
                 Ok(true)
             }
@@ -650,7 +667,12 @@ impl Store {
 
     /// A person's comment on `target` (a reply, when the target is an
     /// annotation's name), and its uuid.
-    pub async fn comment(&self, target: &str, text: &str) -> Result<Result<String, Refused>> {
+    pub async fn comment(
+        &self,
+        target: &str,
+        text: &str,
+        shown_as: Option<&str>,
+    ) -> Result<Result<String, Refused>> {
         let Some(target) = target_name(target) else {
             return Ok(Err(not_a_target(target)));
         };
@@ -661,7 +683,9 @@ impl Store {
             ))));
         };
         let (now, tz) = now();
-        let row = Slot::one(&target, AnnotationKind::Comment).new_row(None, Some(text), &now, &tz);
+        let row = Slot::one(&target, AnnotationKind::Comment)
+            .shown(shown_as)
+            .new_row(None, Some(text), &now, &tz);
         upsert_row(&self.pool, &row).await?;
         self.commit(&format!("annotations: comment on {target}"))
             .await?;
@@ -778,6 +802,7 @@ impl Store {
                 target: &target,
                 kind: a.kind,
                 label_uuid: slot_label.as_deref(),
+                shown_as: a.shown_as.as_deref(),
             };
             let stored = if a.kind.one_per_thing() {
                 slot_row(&self.pool, &slot).await?
@@ -916,6 +941,8 @@ pub(crate) struct Slot<'a> {
     pub target: &'a str,
     pub kind: AnnotationKind,
     pub label_uuid: Option<&'a str>,
+    /// What the target is called, for a row this writes.
+    pub shown_as: Option<&'a str>,
 }
 
 impl<'a> Slot<'a> {
@@ -924,6 +951,7 @@ impl<'a> Slot<'a> {
             target,
             kind: AnnotationKind::Filing,
             label_uuid: Some(label_uuid),
+            shown_as: None,
         }
     }
 
@@ -932,7 +960,12 @@ impl<'a> Slot<'a> {
             target,
             kind,
             label_uuid: None,
+            shown_as: None,
         }
+    }
+
+    fn shown(self, shown_as: Option<&'a str>) -> Self {
+        Slot { shown_as, ..self }
     }
 
     /// A person's new row in this slot.
@@ -947,6 +980,7 @@ impl<'a> Slot<'a> {
             annotation_uuid: uuid::Uuid::new_v4().to_string(),
             kind: self.kind,
             target: self.target.to_string(),
+            shown_as: self.shown_as.map(str::to_string),
             label_uuid: self.label_uuid.map(str::to_string),
             value,
             text,
@@ -1246,6 +1280,7 @@ fn row_of(r: &sqlx::sqlite::SqliteRow) -> Result<AnnotationRow> {
         kind: AnnotationKind::parse(&kind)
             .with_context(|| format!("an annotation of a kind this build does not know: {kind}"))?,
         target: r.try_get("target")?,
+        shown_as: r.try_get("shown_as")?,
         label_uuid: r.try_get("label_uuid")?,
         value: r.try_get("value")?,
         text: r.try_get("text")?,
@@ -1264,7 +1299,7 @@ fn row_of(r: &sqlx::sqlite::SqliteRow) -> Result<AnnotationRow> {
 async fn row_by_uuid(pool: &SqlitePool, uuid: &str) -> Result<Option<AnnotationRow>> {
     sql!(
         "annotations.read_annotation",
-        "SELECT annotation_uuid, kind, target, label_uuid, value, text, decided_how, agent, \
+        "SELECT annotation_uuid, kind, target, shown_as, label_uuid, value, text, decided_how, agent, \
                 reason, confidence, run, decided_at_utc, reviewed_at_utc, edited_at_utc, \
                 tz_offset \
            FROM annotations WHERE annotation_uuid = ?"
@@ -1282,7 +1317,7 @@ async fn row_by_uuid(pool: &SqlitePool, uuid: &str) -> Result<Option<AnnotationR
 async fn slot_row(pool: &SqlitePool, slot: &Slot<'_>) -> Result<Option<AnnotationRow>> {
     let rows = sql!(
         "annotations.list_annotations_of_target_and_kind",
-        "SELECT annotation_uuid, kind, target, label_uuid, value, text, decided_how, agent, \
+        "SELECT annotation_uuid, kind, target, shown_as, label_uuid, value, text, decided_how, agent, \
                 reason, confidence, run, decided_at_utc, reviewed_at_utc, edited_at_utc, \
                 tz_offset \
            FROM annotations INDEXED BY annotations_by_target WHERE target = ? AND kind = ?"
@@ -1308,15 +1343,16 @@ pub(crate) async fn upsert_row(
 ) -> Result<()> {
     sql!(
         "annotations.upsert_annotation",
-        "INSERT OR REPLACE INTO annotations (annotation_uuid, kind, target, label_uuid, value, \
-              text, decided_how, agent, reason, confidence, run, decided_at_utc, \
+        "INSERT OR REPLACE INTO annotations (annotation_uuid, kind, target, shown_as, label_uuid, \
+              value, text, decided_how, agent, reason, confidence, run, decided_at_utc, \
               reviewed_at_utc, edited_at_utc, tz_offset) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
     .query()
     .bind(&row.annotation_uuid)
     .bind(row.kind.as_str())
     .bind(&row.target)
+    .bind(&row.shown_as)
     .bind(&row.label_uuid)
     .bind(row.value)
     .bind(&row.text)
@@ -1367,6 +1403,7 @@ fn answered(rows: Vec<AnnotationRow>, labels: &[LabelRow]) -> Vec<Annotation> {
                 annotation_uuid: r.annotation_uuid,
                 kind: r.kind,
                 target: r.target,
+                shown_as: r.shown_as,
                 label_uuid: r.label_uuid,
                 value: r.value,
                 text: r.text,
@@ -1392,7 +1429,7 @@ pub(crate) async fn about_in(pool: &SqlitePool, targets: &[String]) -> Result<Ve
     let wanted: Vec<String> = targets.iter().filter_map(|t| target_name(t)).collect();
     let rows = sql!(
         "annotations.list_annotations_of_targets",
-        "SELECT annotation_uuid, kind, target, label_uuid, value, text, decided_how, agent, \
+        "SELECT annotation_uuid, kind, target, shown_as, label_uuid, value, text, decided_how, agent, \
                 reason, confidence, run, decided_at_utc, reviewed_at_utc, edited_at_utc, \
                 tz_offset \
            FROM annotations INDEXED BY annotations_by_target \
@@ -1414,7 +1451,7 @@ pub(crate) async fn about_in(pool: &SqlitePool, targets: &[String]) -> Result<Ve
 pub(crate) async fn filed_under_in(pool: &SqlitePool, label_uuid: &str) -> Result<Vec<Annotation>> {
     let rows = sql!(
         "annotations.list_filings_under_label",
-        "SELECT annotation_uuid, kind, target, label_uuid, value, text, decided_how, agent, \
+        "SELECT annotation_uuid, kind, target, shown_as, label_uuid, value, text, decided_how, agent, \
                 reason, confidence, run, decided_at_utc, reviewed_at_utc, edited_at_utc, \
                 tz_offset \
            FROM annotations INDEXED BY annotations_by_label \
@@ -1439,7 +1476,7 @@ pub(crate) async fn filed_under_in(pool: &SqlitePool, label_uuid: &str) -> Resul
 pub(crate) async fn all_rows_in(pool: &SqlitePool) -> Result<Vec<AnnotationRow>> {
     let rows = sql!(
         "annotations.list_all_annotations",
-        "SELECT annotation_uuid, kind, target, label_uuid, value, text, decided_how, agent, \
+        "SELECT annotation_uuid, kind, target, shown_as, label_uuid, value, text, decided_how, agent, \
                 reason, confidence, run, decided_at_utc, reviewed_at_utc, edited_at_utc, \
                 tz_offset \
            FROM annotations"

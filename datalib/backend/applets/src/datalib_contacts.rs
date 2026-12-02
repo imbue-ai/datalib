@@ -1084,7 +1084,7 @@ mod tests {
                 label_uuid: None,
             };
             annotations
-                .file(&of_q, &by, Some(applies))
+                .file(&of_q, &by, Some(applies), None)
                 .await
                 .unwrap()
                 .unwrap();

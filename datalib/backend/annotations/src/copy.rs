@@ -77,6 +77,7 @@ pub(crate) fn plan(rows: &[ContactLabel], held: &[LabelRow], now: &str, tz: &str
             annotation_uuid: filing_uuid(&r.subject, &r.label),
             kind: crate::AnnotationKind::Filing,
             target,
+            shown_as: None,
             label_uuid: Some(label_uuid),
             value: Some(i64::from(r.applies)),
             text: None,
