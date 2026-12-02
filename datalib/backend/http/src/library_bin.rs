@@ -61,7 +61,7 @@ pub fn bring_forward(root: &Path, checked: &ConfigCheck, binary_dir: Option<&Pat
 
 fn bring_forward_from(root: &Path, checked: &ConfigCheck, binary_dir: Option<&Path>, old: &Path) {
     let bin = root.join(datalib_runtime::layout::BIN_DIR_REL);
-    let first = datalib_config::resolve_binary_dir(&checked.cfg, binary_dir);
+    let first = datalib_config::resolve_binary_dir(&checked.cfg, binary_dir, root);
     let programs = bare_programs(checked);
     let bring = to_bring(
         &programs,
