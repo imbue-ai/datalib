@@ -14,6 +14,7 @@ use datalib_etl_chat_common::{
     RenderProfile, TextFormat,
 };
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
+use datalib_etl_github_render::render::PROFILE as GITHUB;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::section::{join, nodes, Node, Section, SpelledSection};
 use datalib_etl_slack_render::render::mrkdwn::{to_commonmark, Labels};
@@ -308,6 +309,9 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
         to_ref_key: "base_ref",
         number_sigil: '#',
         reviews: true,
+        hosts: GITHUB.hosts,
+        attachments: GITHUB.attachments,
+        remote_media: GITHUB.remote_media,
         render_version: 1,
     };
     let cr = ChangeRequest {
@@ -361,6 +365,7 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
         &profile,
         &parsed,
         "text-edges",
+        "github/ingest",
         &Progress::noop(),
         &mut |doc| {
             docs.push(doc.sections);

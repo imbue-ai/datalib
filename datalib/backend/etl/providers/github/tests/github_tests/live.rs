@@ -58,6 +58,7 @@ async fn github_live_single_pr_snapshot() {
     render_github(
         &parsed,
         stanza,
+        "github_live/ingest",
         &datalib_etl::progress::Progress::noop(),
         &mut |doc| {
             docs.push(doc);

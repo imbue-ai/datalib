@@ -957,7 +957,9 @@ all shared:
    `remote_media::list::<Edge>(tx, owner, &urls, whole)`. `urls` comes
    from `remote_media::urls(Text::Markdown | Text::Html, text)` for a
    text, or `list_json` for an owner stored as JSON records, whose
-   every string is read. `whole` says the list is everything the owner loads, so an
+   every string is read. Where a body's path from the root names a
+   file on the source's own site (GitLab's `/uploads/…`),
+   `Text::MarkdownUnder(base)` reads it as an address under `base`. `whole` says the list is everything the owner loads, so an
    edge it no longer names goes; a body Notion cut short passes false.
 3. **A rung** that adds the table to a store that has data and lists
    what it already holds: `remote_media::add_tables::<Edge>`, then the
@@ -977,6 +979,15 @@ the page shows a key nothing will fetch: Notion's render rewrites only
 the URLs `remote_urls` finds in the same stored body, and a chat
 source's sets `RenderProfile::remote_media`, which rewrites a message's
 markdown, every string of which the download read.
+
+An image the source's own service holds, uploaded to a body (GitHub's
+and GitLab's), is read the same way but is the source's own file: it
+goes on `<source>_attachments`, an edge of the same shape, and the
+download fetches every one it does not hold with
+`remote_media::fetch_own::<Edge>(options, files)`, with no allow row.
+`files` is the source's `OwnFiles`, which says how one is fetched as
+the source's account; the listing's split between the two edges is
+`datalib_etl_forge_ingest_common::media::Hosts`.
 
 ## Event store: order is part of the contract
 

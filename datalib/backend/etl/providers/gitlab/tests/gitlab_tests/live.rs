@@ -58,6 +58,7 @@ async fn gitlab_live_single_mr_snapshot() {
     render_gitlab(
         &parsed,
         stanza,
+        "gitlab_live/ingest",
         &datalib_etl::progress::Progress::noop(),
         &mut |doc| {
             docs.push(doc);

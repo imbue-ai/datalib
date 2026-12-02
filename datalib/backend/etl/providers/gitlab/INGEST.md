@@ -18,6 +18,8 @@ differs is below.
 | `discussions` | `/projects/{id}/merge_requests/{iid}/discussions` |
 | `listed_change_requests` | every MR a listing named, at the `updated_at` it gave |
 | `coverage` | the stretch of `updated_at` each listing scope has looked at |
+| `gitlab_attachments` | each image uploaded to an MR's bodies, and its copy in `blobs.sqlite` |
+| `gitlab_remote_media` | each image an MR's bodies load from another host |
 
 GitLab discussions are natively threaded — each discussion record
 already carries its full `notes[]` array — so the store keeps one row
@@ -35,6 +37,19 @@ nothing and stays owed, and a seal holds each MR whole or not at all:
 render starts on the first seal and runs again on each later one
 (`tests/gitlab_tests/streaming.rs`). `max_mrs` is GitHub's `max_prs`: it counts the
 MRs fetched, not the ones listed at a stamp the store already holds.
+
+An image an MR's description or notes load is listed as GitHub's are
+(`../github/INGEST.md` §"Images in a pull request's bodies"), owned by
+the MR, rung 2 listing them for a store that holds MRs already. A body
+names an upload by a path from the root, `/uploads/<secret>/<file>`,
+which GitLab reads under the MR's project, so it is keyed as
+`https://gitlab.com/<project>/uploads/<secret>/<file>` and goes on
+`gitlab_attachments`. That address answers only a signed-in browser,
+and latchkey signs only the API, so the download fetches the upload
+from the API's `GET /projects/<project>/uploads/<secret>/<file>`,
+signed in as the source's account (`src/ingest/uploads.rs`). The API
+sends every upload as `application/octet-stream`; its type is read from
+the file name, and only an image, audio or video is kept.
 
 ## Auth
 

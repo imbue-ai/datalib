@@ -118,10 +118,16 @@ fn render_once(
     let none = HashSet::new();
     let parsed = parse_api_dir(raw, "github", warm(cursor, &none)).unwrap();
     let mut docs = Vec::new();
-    render_github(&parsed, "github", &Progress::noop(), &mut |d| {
-        docs.push(d);
-        Ok(())
-    })
+    render_github(
+        &parsed,
+        "github",
+        "github/ingest",
+        &Progress::noop(),
+        &mut |d| {
+            docs.push(d);
+            Ok(())
+        },
+    )
     .unwrap();
     (docs, parsed.render.clone(), parsed.head.clone())
 }

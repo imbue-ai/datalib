@@ -1,14 +1,52 @@
 //! Raw-store schema for the GitLab provider.
 
+use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
-use datalib_etl_forge_ingest_common::{numeric_id, opt_str, rung_listed_minus_held, LISTED_DDL};
-use datalib_etl_macros::WirePayloadRow;
+use datalib_etl_forge_ingest_common::{
+    media, numeric_id, opt_str, rung_listed_minus_held, LISTED_DDL,
+};
+use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
+use datalib_sql::sql;
 use serde_json::Value;
 
 /// Names of the entity tables, in the order they should be iterated
 /// for full-table operations (truncate, full-DDL composition, etc.).
-pub const DATA_TABLES: &[&str] = &["self_identity", "merge_requests", "discussions"];
+pub const DATA_TABLES: &[&str] = &[
+    "self_identity",
+    "merge_requests",
+    "discussions",
+    ATTACHMENTS,
+    REMOTE_MEDIA,
+];
+
+pub const ATTACHMENTS: &str = "gitlab_attachments";
+pub const REMOTE_MEDIA: &str = "gitlab_remote_media";
+
+/// `gitlab_attachments` — an edge from a merge request to an image
+/// uploaded to its description or a note (`super::uploads`), keyed by the
+/// URL its project's `/uploads/…` path names. The download fetches each
+/// as the source's own account.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "gitlab_attachments")]
+pub struct GitlabAttachmentRow {
+    pub id: String,
+    pub merge_request_id: String,
+    pub url: String,
+    pub blake3: Option<String>,
+}
+
+/// `gitlab_remote_media` — an edge from a merge request to an image its
+/// bodies load from another host (`datalib_etl::remote_media`), fetched
+/// once a person lets it load.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "gitlab_remote_media")]
+pub struct GitlabRemoteMediaRow {
+    pub id: String,
+    pub merge_request_id: String,
+    pub url: String,
+    pub blake3: Option<String>,
+}
 
 /// Per-fetch volatile fields split out of the `self_identity` content
 /// payload into its sidecar (see
@@ -163,17 +201,38 @@ pub fn discussion_pk_recipe(project_full_path: &str, mr_iid: u32, discussion_id:
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "what is held is the sidecar's held_version; the listing cursors are coverage",
-    apply: |conn| {
-        Box::pin(rung_listed_minus_held(
-            conn,
-            MergeRequestRow::TABLE,
-            super::stamp,
-        ))
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "what is held is the sidecar's held_version; the listing cursors are coverage",
+        apply: |conn| {
+            Box::pin(rung_listed_minus_held(
+                conn,
+                MergeRequestRow::TABLE,
+                super::stamp,
+            ))
+        },
     },
-}];
+    Migration {
+        version: 2,
+        name: "the images each stored merge request's bodies load",
+        apply: |conn| {
+            Box::pin(media::add_and_list::<
+                GitlabAttachmentRow,
+                GitlabRemoteMediaRow,
+            >(
+                conn,
+                &super::uploads::HOSTS,
+                sql!(
+                    "gitlab.migrate.list_records_of_merge_requests",
+                    "SELECT id, json(payload) FROM merge_requests \
+                     UNION ALL SELECT project_full_path || '!' || mr_iid, json(payload) \
+                       FROM discussions"
+                ),
+            ))
+        },
+    },
+];
 
 /// Compose the full DDL list passed to
 /// [`datalib_etl::doltlite_raw::open`]: every entity table DDL,
@@ -190,6 +249,8 @@ pub fn full_ddl() -> Vec<String> {
         LISTED_DDL.to_string(),
         datalib_etl_web::coverage::DDL.to_string(),
     ];
+    out.extend(GitlabAttachmentRow::all_ddl());
+    out.extend(GitlabRemoteMediaRow::all_ddl());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }

@@ -3,13 +3,14 @@
 //! it left as skipped opens under this build holding what it held,
 //! owing what it had not fetched whole, listing on from where the
 //! cursors stood, and with the cap's rows gone: rung 1 of
-//! `schema_raw::LADDER`.
+//! `schema_raw::LADDER`. A store from before the images were listed opens
+//! with every image its merge requests load listed: rung 2.
 
 use datalib_etl::bulk::bulk_upsert;
 use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow as _};
 use datalib_etl_gitlab::ingest::schema_raw::{
-    mr_pk_recipe, DiscussionRow, MergeRequestRow, SelfIdentityRow, DATA_TABLES,
-    DISCUSSIONS_BY_MR_INDEX_DDL, MERGE_REQUESTS_BY_PROJ_INDEX_DDL,
+    full_ddl, mr_pk_recipe, DiscussionRow, MergeRequestRow, SelfIdentityRow, ATTACHMENTS,
+    DISCUSSIONS_BY_MR_INDEX_DDL, LADDER, MERGE_REQUESTS_BY_PROJ_INDEX_DDL, REMOTE_MEDIA,
 };
 use datalib_etl_gitlab::ingest::{db_path_for, RawDb};
 use datalib_etl_web::owed;
@@ -46,7 +47,11 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
         DiscussionRow::ddl(),
         DISCUSSIONS_BY_MR_INDEX_DDL.to_string(),
     ];
-    ddl.extend(DATA_TABLES.iter().map(|t| old_bookkeeping_ddl(t)));
+    ddl.extend(
+        ["self_identity", "merge_requests", "discussions"]
+            .iter()
+            .map(|t| old_bookkeeping_ddl(t)),
+    );
     let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
     let pool = dr::open(&path, &ddl).await.unwrap();
     let key = |n: u32| mr_pk_recipe(PROJECT, n);
@@ -201,7 +206,69 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
             test_sql!("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
         )
         .await,
-        ["1"]
+        [LADDER.len().to_string()]
+    );
+    db.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_store_opens_with_the_images_its_merge_requests_load_listed() {
+    let d = tempfile::tempdir().unwrap();
+    let path = db_path_for(d.path());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before: Vec<String> = full_ddl()
+        .into_iter()
+        .filter(|ddl| !ddl.contains(ATTACHMENTS) && !ddl.contains(REMOTE_MEDIA))
+        .collect();
+    let before: Vec<&str> = before.iter().map(String::as_str).collect();
+    let pool = dr::open_migrating(&path, &before, &LADDER[..1])
+        .await
+        .unwrap();
+    let secret = "0123456789abcdef0123456789abcdef";
+    let mr = serde_json::json!({
+        "iid": 1,
+        "description": format!("Warp field ![shot](/uploads/{secret}/core.png)"),
+    });
+    bulk_upsert(
+        &pool,
+        &[MergeRequestRow::from_payload(PROJECT, 1, &mr).unwrap()],
+    )
+    .await
+    .unwrap();
+    let discussion = serde_json::json!({
+        "id": "d1",
+        "notes": [{"id": 11, "body": "<img src=\"https://cdn.example/bridge.png\">"}],
+    });
+    bulk_upsert(
+        &pool,
+        &[DiscussionRow::from_payload(PROJECT, 1, &discussion).unwrap()],
+    )
+    .await
+    .unwrap();
+    dr::commit_run(&pool, "merge requests before their images")
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let db = RawDb::open(&path).await.unwrap();
+    let mr = mr_pk_recipe(PROJECT, 1);
+    assert_eq!(
+        strings(
+            db.pool(),
+            test_sql!("SELECT merge_request_id || ' ' || url FROM gitlab_attachments")
+        )
+        .await,
+        [format!(
+            "{mr} https://gitlab.com/{PROJECT}/uploads/{secret}/core.png"
+        )]
+    );
+    assert_eq!(
+        strings(
+            db.pool(),
+            test_sql!("SELECT merge_request_id || ' ' || url FROM gitlab_remote_media")
+        )
+        .await,
+        [format!("{mr} https://cdn.example/bridge.png")]
     );
     db.close().await;
 }

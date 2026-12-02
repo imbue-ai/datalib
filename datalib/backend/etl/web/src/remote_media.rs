@@ -9,6 +9,11 @@
 //! `app_schema::remote_media::covering`) is owed, and is fetched through
 //! `datalib_remote_fetch`, which reaches only public addresses and keeps
 //! only media. A reference nobody let load is listed and never fetched.
+//!
+//! A source's own files a body loads (an upload to a GitHub or GitLab
+//! body) are keyed the same way, on an edge of their own, and
+//! [`fetch_own`] fetches every one without bytes, as the source's own
+//! account: no allow row is asked.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
@@ -23,7 +28,7 @@ use datalib_etl::processor::RunCtx;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems;
 use datalib_problems::Reason;
-use datalib_remote_fetch::{fetch, host_key, Refusal, RemotePolicy, MAX_BYTES};
+use datalib_remote_fetch::{fetch, host_key, Fetched as Media, Refusal, RemotePolicy, MAX_BYTES};
 use datalib_sql::{sql_id, Sql};
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
@@ -78,11 +83,30 @@ pub struct Summary {
 
 impl Summary {
     pub fn line(&self) -> String {
+        self.line_of("remote_media")
+    }
+
+    /// The summary as a run's line names `what` was fetched.
+    pub fn line_of(&self, what: &str) -> String {
         format!(
-            "remote_media(owed={} fetched={} failed={})",
+            "{what}(owed={} fetched={} failed={})",
             self.owed, self.fetched, self.failed
         )
     }
+}
+
+/// How a source gets one of its own files: `url`, which a text of
+/// `owner` loads, as media of at most `max_bytes`. A refusal is judged as
+/// [`fetch_allowed`]'s are: a 404 or a 410 drops the edge.
+#[async_trait]
+pub trait OwnFiles: Sync {
+    async fn get(
+        &self,
+        owner: &str,
+        url: &str,
+        policy: &RemotePolicy,
+        max_bytes: usize,
+    ) -> std::result::Result<Media, Refusal>;
 }
 
 /// Fetches every edge of `E` an allow row covers that holds no bytes.
@@ -92,7 +116,27 @@ pub async fn fetch_allowed<E: CasEdgeRow>(
     o: Options<'_>,
     document_of: impl Fn(&str) -> Option<String>,
 ) -> Result<Summary> {
-    let owed = owed_urls::<E>(&o, &document_of).await?;
+    let owed = if o.allows.is_empty() {
+        BTreeMap::new()
+    } else {
+        allowed(&o, unheld::<E>(o.pool).await?, &document_of)
+    };
+    drain::<E>(&o, owed, None).await
+}
+
+/// Fetches every edge of `E` that holds no bytes through `files`, whatever
+/// the allow rows say: the source's own files, which its own account
+/// reaches.
+pub async fn fetch_own<E: CasEdgeRow>(o: Options<'_>, files: &dyn OwnFiles) -> Result<Summary> {
+    let owed = unheld::<E>(o.pool).await?;
+    drain::<E>(&o, owed, Some(files)).await
+}
+
+async fn drain<E: CasEdgeRow>(
+    o: &Options<'_>,
+    owed: BTreeMap<String, (String, String)>,
+    own: Option<&dyn OwnFiles>,
+) -> Result<Summary> {
     let mut s = Summary {
         owed: owed.len(),
         ..Summary::default()
@@ -105,13 +149,14 @@ pub async fn fetch_allowed<E: CasEdgeRow>(
         cas: o.cas,
         urls: owed
             .iter()
-            .map(|(id, url)| (id.clone(), url.clone()))
+            .map(|(id, edge)| (id.clone(), edge.clone()))
             .collect(),
         max_bytes: o
             .blob_size_limit_bytes
             .map_or(MAX_BYTES, |l| (l as usize).min(MAX_BYTES)),
         held: &held,
         policy: o.policy,
+        own,
         edge: std::marker::PhantomData,
     };
     let listed: Vec<Listed> = owed
@@ -124,7 +169,11 @@ pub async fn fetch_allowed<E: CasEdgeRow>(
             let the_loop = owed::Loop {
                 pool: o.pool,
                 table: E::TABLE,
-                phase: "remote media",
+                phase: if own.is_some() {
+                    "own files"
+                } else {
+                    "remote media"
+                },
                 stop: &o.control.stop,
                 found: &found,
                 sealer: o.sealer,
@@ -143,15 +192,9 @@ pub async fn fetch_allowed<E: CasEdgeRow>(
     Ok(s)
 }
 
-/// `edge id → URL` of each listed reference the store does not hold that
-/// an allow row covers.
-async fn owed_urls<E: CasEdgeRow>(
-    o: &Options<'_>,
-    document_of: &impl Fn(&str) -> Option<String>,
-) -> Result<BTreeMap<String, String>> {
-    if o.allows.is_empty() {
-        return Ok(BTreeMap::new());
-    }
+/// `edge id → (owner, URL)` of each listed reference the store does not
+/// hold.
+async fn unheld<E: CasEdgeRow>(pool: &SqlitePool) -> Result<BTreeMap<String, (String, String)>> {
     // Audited: the table and columns are `E`'s literals.
     let rows = Sql::dynamic(
         sql_id!("etl_web.remote_media.list_unheld"),
@@ -163,16 +206,25 @@ async fn owed_urls<E: CasEdgeRow>(
         ),
     )
     .query()
-    .fetch_all(o.pool)
+    .fetch_all(pool)
     .await
     .with_context(|| format!("list the references {} does not hold", E::TABLE))?;
+    rows.iter()
+        .map(|row| {
+            let id: String = row.try_get("id")?;
+            Ok((id, (row.try_get("owner")?, row.try_get("url")?)))
+        })
+        .collect()
+}
+
+/// Those of `unheld` an allow row covers.
+fn allowed(
+    o: &Options<'_>,
+    unheld: BTreeMap<String, (String, String)>,
+    document_of: &impl Fn(&str) -> Option<String>,
+) -> BTreeMap<String, (String, String)> {
     let mut out = BTreeMap::new();
-    for row in rows {
-        let (id, owner, url): (String, String, String) = (
-            row.try_get("id")?,
-            row.try_get("owner")?,
-            row.try_get("url")?,
-        );
+    for (id, (owner, url)) in unheld {
         let document = document_of(&owner);
         let host = url::Url::parse(&url)
             .map(|u| host_key(&u))
@@ -184,10 +236,10 @@ async fn owed_urls<E: CasEdgeRow>(
             source: Some(o.source_id),
         };
         if covering(o.allows, &what).is_some() {
-            out.insert(id, url);
+            out.insert(id, (owner, url));
         }
     }
-    Ok(out)
+    out
 }
 
 /// `URL → blake3` of every reference held, under any owner.
@@ -211,16 +263,19 @@ async fn held_urls<E: CasEdgeRow>(pool: &SqlitePool) -> Result<HashMap<String, S
 
 struct MediaFetcher<'a, E> {
     cas: &'a BlobCas,
-    urls: HashMap<String, String>,
+    /// `edge id → (owner, URL)`.
+    urls: HashMap<String, (String, String)>,
     max_bytes: usize,
     held: &'a HeldFiles,
     policy: RemotePolicy,
+    /// How a source's own file is fetched; `None` for remote media.
+    own: Option<&'a dyn OwnFiles>,
     edge: std::marker::PhantomData<fn() -> E>,
 }
 
 impl<E> MediaFetcher<'_, E> {
     async fn one(&self, id: &str, fresh: &mut HashSet<String>) -> Outcome<File> {
-        let Some(url) = self.urls.get(id) else {
+        let Some((owner, url)) = self.urls.get(id) else {
             return Outcome::Gone;
         };
         let file = |got| File {
@@ -233,7 +288,11 @@ impl<E> MediaFetcher<'_, E> {
         if fresh.contains(url) {
             return Outcome::Got(file(Got::FetchedAbove));
         }
-        match fetch(url, &self.policy, self.max_bytes).await {
+        let got = match self.own {
+            Some(own) => own.get(owner, url, &self.policy, self.max_bytes).await,
+            None => fetch(url, &self.policy, self.max_bytes).await,
+        };
+        match got {
             Ok(got) => {
                 fresh.insert(url.clone());
                 Outcome::Got(file(Got::Fetched {
