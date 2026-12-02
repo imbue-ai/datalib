@@ -248,7 +248,12 @@ Data  [area]
     Senior staff: the Dyson sphere  [Granola meeting] · document
 Applets  [area]
   Contacts  [applet]
-    Senior staff (Datalib)  [Contact label] · 7 contacts
+  Annotations  [applet]
+    Bookmarks  [Label] · 1 filed
+    Captain's orders (Datalib)  [Label] · 1 filed
+      First contact (Datalib)  [Label] · 1 filed
+    Real  [Label] · 1 filed
+    Senior staff (Datalib)  [Label] · 7 filed
   Time series  [applet]
 Home  [area]
   Away missions  [folder]
@@ -381,6 +386,11 @@ Manage  [area]
     unified_grid_and_search_index  [applet]
     Time series  [applet]
     Contacts  [applet]
-      Senior staff (Datalib)  [Contact label] · 7 contacts
+    Annotations  [applet]
+      Bookmarks  [Label] · 1 filed
+      Captain's orders (Datalib)  [Label] · 1 filed
+        First contact (Datalib)  [Label] · 1 filed
+      Real  [Label] · 1 filed
+      Senior staff (Datalib)  [Label] · 7 filed
   Packages  [area]
   config.toml  [area]

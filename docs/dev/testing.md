@@ -642,7 +642,7 @@ The test makes three pipeline runs, each asserting something different:
    ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)).
    It snapshots each store and what each reaches (`overlay.snap`), and
    the Library tree with every level opened as the app opens it, *Home*
-   and the contact labels included, each place's items counted by kind
+   and a person's labels included, each place's items counted by kind
    (`library_tree.snap`, from `datalib-applet tree --counted`; the TNG
    golden of the same tree names them).
 2. **Incremental** — re-runs against the now-populated `data_root` and

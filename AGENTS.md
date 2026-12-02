@@ -69,6 +69,7 @@ merge conflict waiting to happen.
 - [`docs/dev/search.md`](docs/dev/search.md) — how search works: what it reads, what it does, its SQL and which index answers it, how to measure it. **Start here** before adding a search key or an index, or chasing a slow search.
 - [`docs/dev/time_series.md`](docs/dev/time_series.md) — numbers over time: a source's time-series store, the chunk encoding, UCUM units, the index that points at the stores. **Start here** for anything about time series.
 - [`docs/dev/contacts.md`](docs/dev/contacts.md) — who a handle is: handles, each source's record of a person (`NormalizedContact`), the contacts app, and the chips that draw them. **Start here** for anything about a person; read before adding a handle kind.
+- [`datalib/backend/annotations/README.md`](datalib/backend/annotations/README.md) — what a person says about anything: labels they make and nest, filings, stars, picks, comments, an agent's suggestions, and how search reads them beside a source's own. **Start here** for anything about a label or a rating a person gives.
 - [`docs/dev/edges.md`](docs/dev/edges.md), [`docs/dev/entity_ids.md`](docs/dev/entity_ids.md) — cross-document edges; the one rule for minting a uuid (read before any `*_uuid` recipe).
 - [`docs/dev/doltlite.md`](docs/dev/doltlite.md) — what the engine does (branches, locks, reads, diffs, plans, write cost, gc), inspecting `.doltlite_db` files, exporting to plain SQLite; tutorial in [`doltlite_codelab.md`](docs/dev/doltlite_codelab.md).
 - [`docs/dev/app_stores.md`](docs/dev/app_stores.md) — the stores `datalib-http` owns and where every store lives under a data root.
@@ -415,6 +416,10 @@ datalib/
                    Only the shape.
     contacts/      the contacts app's store under `datalib_curated/`;
                    the `datalib_contacts` applet is its one writer.
+    annotations/   the Annotations app's store under `datalib_curated/`:
+                   labels a person makes and what a person or an agent
+                   says about things; the `datalib_annotations` applet is
+                   its one writer (annotations/README.md).
     problems/      `datalib_problems`: the `problems` table every store
                    carries, one row per thing a step could not fully do
                    to one record, and its vocabulary.
@@ -1009,6 +1014,8 @@ crate's `kinds.rs`.
 | which picture of a photo the applet serves | `Size` | `applets/src/photos/pictures.rs` |
 | what a call to a contacts-app route means | `RouteKind` | `applets/src/datalib_contacts/api.rs` |
 | who made a link or a label: a person, or an agent waiting for one | `DecidedHow` | `contacts/src/lib.rs` (`datalib_contacts`) |
+| what an annotation says: a filing, stars, a pick, a comment | `AnnotationKind` | `annotations/src/lib.rs` (`datalib_annotations`) |
+| what the Annotations app made a label for (`real`) | `Role` | `annotations/src/lib.rs` (`datalib_annotations`) |
 | what linking a handle another contact has does: refuse, share it, or move it | `WhenHeld` | `contacts/src/lib.rs` (`datalib_contacts`) |
 | who muted a problem row: a person, or an agent | `MutedHow` | `problem_mutes/src/lib.rs` (`datalib_problem_mutes`) |
 | what a contact's field says | `FieldKind` | `contacts/src/lib.rs` (`datalib_contacts`) |

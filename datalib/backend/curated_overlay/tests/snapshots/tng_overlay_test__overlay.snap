@@ -3,6 +3,40 @@ source: datalib/backend/curated_overlay/tests/tng.rs
 expression: overlay
 ---
 {
+  "annotations": {
+    "Bookmarks": [
+      "tng_email"
+    ],
+    "Captain's orders (Datalib)": [
+      "tng_email"
+    ],
+    "Captain's orders (Datalib) › First contact (Datalib)": [
+      "tng_email"
+    ],
+    "Real": {
+      "in": 1,
+      "out": 1
+    },
+    "Senior staff (Datalib)": [
+      "beeper",
+      "discord",
+      "github",
+      "gitlab",
+      "google-drive",
+      "google-takeout",
+      "granola",
+      "linkedin",
+      "notion",
+      "signal",
+      "slack",
+      "slack-diff",
+      "sms-backup-restore",
+      "tng_contacts",
+      "tng_contacts-diff",
+      "tng_email",
+      "whatsapp"
+    ]
+  },
   "contacts": {
     "Beverly Crusher": {
       "contact:Beverly Crusher": [
@@ -330,7 +364,7 @@ expression: overlay
     "Bridge Operations Handbook": "notion Notion Page Bridge Operations Handbook",
     "Contacts": "the applet datalib_contacts",
     "Missions": "tng_email Email Label Missions",
-    "Senior staff (Datalib)": "the contact label Senior staff (Datalib)",
+    "Senior staff (Datalib)": "the label Senior staff (Datalib)",
     "tng_email": "the source tng_email"
   },
   "me": {

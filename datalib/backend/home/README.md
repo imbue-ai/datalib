@@ -13,7 +13,7 @@ What it holds is kept like a directory:
   reads: a source's group (`datalib:group/<id>`), a step
   (`datalib:step/<id>`), an applet (`datalib:applet/<id>`), a node
   (`datalib:node/<uuid>`: a source's data, a place, an area of the tree,
-  a contact label, or a folder of *Home*), a
+  a label a person made in the Annotations app, or a folder of *Home*), a
   document (`datalib:doc/…`), a photo, a contact
   (`datalib:contact/<uuid>`) or a handle, by its chip's link
   (`mailto:…`, `tel:…`).

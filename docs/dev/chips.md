@@ -560,6 +560,14 @@ and no resolver.
 | **hover** | the tooltip: who, the identifier, what each source calls them, their other handles | the tooltip: name and id, its type, its status | the same |
 | **copy** | `Will Riker <riker@enterprise.org>` as text, a working `mailto:` link as HTML | `Work Slack (datalib:group/slack)`, and the link | the same |
 
+**Every chip's menu ends in *Annotate…*** where what it names can be
+annotated: a person, a contact, a contact's page, a group, a step, a
+document, a node (`chipActions.ts::annotationTarget`). It opens the
+Annotations card on the thing (`annotationsView({target, name})`): its
+labels, stars, thumbs up or down and comments, what is said of it
+drawn with ✊, and what its source said of it beside, without. A date
+and a label a source drew have none: a source's label is the source's.
+
 **A group or step chip's menu is its row of the Sources table.**
 `/api/entities` answers each with its `row`, and the menu is built as
 the right-click lands by the Sources table's own `rowMenu`
