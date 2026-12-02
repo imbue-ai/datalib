@@ -216,9 +216,9 @@ const GRID_INDEX: &str = "unified_grid_and_search_index/unified_grid_and_search_
 /// out of both libraries ([`drop_embeds`]).
 const INFERENCE_CACHE: &str = "unified_grid_and_search_index/search_index/inference_cache.sqlite";
 
-/// The wall-clock stamps of a problem row: when this run found it, and
-/// when what it says last changed.
-const PROBLEM_STAMPS: &[&str] = &["first_seen_at_utc", "changed_at_utc"];
+/// The wall-clock stamps of a problem row: when this run found it, when
+/// what it says last changed, and the offset of the clock that read them.
+const PROBLEM_STAMPS: &[&str] = &["first_seen_at_utc", "changed_at_utc", "tz_offset"];
 
 /// How the store at `rel` differs between the upgraded library and the
 /// fresh one. A carried raw store is the same file in both and is not
