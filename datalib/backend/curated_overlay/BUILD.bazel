@@ -32,6 +32,13 @@ rust_library(
     ],
 )
 
+rust_test(
+    name = "curated_overlay_unittests",
+    size = "small",
+    crate = ":datalib_curated_overlay",
+    edition = "2021",
+)
+
 # The TNG fixture's curated stores over the root `materialize_tng_root`
 # builds: those this build's routes make (//tests/fixtures/curated:tng),
 # and each set a release left (:shapes there), upgraded. `bazel run

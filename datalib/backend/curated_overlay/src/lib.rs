@@ -702,15 +702,19 @@ async fn annotation_labels(data_root: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Each store this build changed (a migration run, a table added), with
-/// the checked-in file it came from: `(the root's copy, the checked-in
-/// file)`.
+/// Each store this build changed (a migration run, a table added) or
+/// made (an app's first open copying from another's), with where it is
+/// checked in: `(the root's copy, the checked-in file)`.
 pub fn changed_by_this_build(data_root: &Path, src: &Path) -> Vec<(PathBuf, PathBuf)> {
     let curated = data_root.join(datalib_runtime::layout::CURATED_DIR);
     stores(data_root)
         .into_iter()
+        .filter(|path| path.is_file())
         .filter_map(|path| {
             let checked_in = src.join(path.strip_prefix(&curated).expect("under datalib_curated"));
+            if !checked_in.exists() {
+                return Some((path, checked_in));
+            }
             // Read a copy: an open leaves a lock file beside the store, and
             // the checked-in one may be a link into the source tree.
             let tmp = tempfile::tempdir().expect("tempdir");
@@ -906,4 +910,30 @@ fn uuids_in(s: &str) -> Vec<&str> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Annotations app made its store on its first open, from the
+    /// contacts store's labels, and the bake panicked on the checked-in
+    /// copy it does not have instead of writing the new store back.
+    #[test]
+    fn a_store_this_build_made_is_written_back_beside_the_others() {
+        let (root, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let made = datalib_annotations::store_path(root.path());
+        std::fs::create_dir_all(made.parent().unwrap()).unwrap();
+        std::fs::write(&made, b"a store").unwrap();
+
+        let curated = root.path().join(datalib_runtime::layout::CURATED_DIR);
+        assert_eq!(
+            changed_by_this_build(root.path(), src.path()),
+            [(
+                made.clone(),
+                src.path().join(made.strip_prefix(&curated).unwrap())
+            )],
+            "the new store, and none of those the root does not have"
+        );
+    }
 }

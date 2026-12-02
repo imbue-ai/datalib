@@ -719,6 +719,8 @@ fn manual_e2e_live_sync_golden() {
     for (ours, checked_in) in
         datalib_curated_overlay::changed_by_this_build(&data_root, &curated_src)
     {
+        std::fs::create_dir_all(checked_in.parent().expect("a store's folder"))
+            .expect("make the curated store's folder");
         std::fs::copy(&ours, &checked_in).expect("write a curated store back");
         eprintln!(
             "[test] this build changed {}; wrote it back",
