@@ -284,11 +284,19 @@ struct MediaFetcher<'a, E> {
 
 impl<E> MediaFetcher<'_, E> {
     /// The bytes the retired proxy kept for `url`, where it kept them. It
-    /// keyed each by the URL as `target` writes it.
+    /// keyed each by the URL as `target` writes it. A row whose file is
+    /// gone kept nothing.
     async fn kept_copy(&self, url: &str) -> Option<std::result::Result<Media, Refusal>> {
         let keyed = target(url).ok()?;
         let (path, content_type) = self.kept.of(keyed.as_str())?;
-        let body = tokio::fs::read(&path).await.ok()?;
+        let body = match tokio::fs::read(&path).await {
+            Ok(body) => body,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                let why = format!("read the kept copy {}: {e}", path.display());
+                return Some(Err(Refusal::Transport(why)));
+            }
+        };
         Some(if body.len() > self.max_bytes {
             Err(Refusal::TooLarge)
         } else {

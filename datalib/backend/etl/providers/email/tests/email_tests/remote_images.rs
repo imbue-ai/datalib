@@ -266,3 +266,40 @@ async fn an_image_the_retired_proxy_kept_is_taken_from_its_copy() {
         "the host is never asked"
     );
 }
+
+/// A kept copy that is there but cannot be read is the download's failure,
+/// owed again next run, rather than a reason to ask the host.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_copy_that_cannot_be_read_fails_without_asking_the_host() {
+    let (port, shield_hits, _) = stand_in_host().await;
+    let shield = format!("http://127.0.0.1:{port}/shield.png");
+    let pixel = format!("http://127.0.0.1:{port}/pixel.gif");
+    let dir = tempfile::tempdir().unwrap();
+    let (_tmp, db_path) = one_email(dir.path(), &shield, &pixel).await;
+    let kept_dir = tempfile::tempdir().unwrap();
+    let sha256 = "5e".repeat(32);
+    std::fs::create_dir(kept_dir.path().join(&sha256)).unwrap();
+    let kept = Kept {
+        dir: kept_dir.path().to_path_buf(),
+        by_url: [(
+            shield.clone(),
+            KeptRow {
+                url: shield.clone(),
+                sha256,
+                content_type: "image/png".into(),
+                byte_size: 26,
+                fetched_at_utc: "2369-04-12T00:00:00.000000+00:00".into(),
+                tz_offset: Some("+00:00".into()),
+            },
+        )]
+        .into(),
+    };
+
+    let allows = vec![allow(AllowScope::Url, &shield)];
+    assert_eq!(pass_keeping(&db_path, allows, kept).await, (1, 1, 0));
+    assert_eq!(
+        shield_hits.load(Ordering::SeqCst),
+        0,
+        "the host is not asked"
+    );
+}
