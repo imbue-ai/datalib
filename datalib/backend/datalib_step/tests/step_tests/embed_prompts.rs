@@ -2,15 +2,13 @@
 //! fixture's prompts: each comes back in order under its hash, and its
 //! vector is the one the fixture's embed put in the inference cache for
 //! that hash. The cache may have been made on another device (Metal on a
-//! mac, the CPU on CI), so the two are held to the devices' agreement,
-//! not to the bit.
+//! mac, the CPU on CI), and keeps each vector in half precision, so the
+//! two are held to a cosine, not to the bit.
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use datalib_sql::test_sql;
 use serde_json::Value;
-use sqlx::{Connection, Row};
 
 /// Enough prompts to fill more than one of the command's groups (64),
 /// and no more: each one is embedded on the CPU.
@@ -40,21 +38,6 @@ fn fixture_prompts() -> Vec<(String, String)> {
     prompts.sort_by_key(|(hash, prompt)| (prompt.len(), hash.clone()));
     prompts.truncate(PROMPTS);
     prompts
-}
-
-async fn cached_vector(cache: &mut sqlx::SqliteConnection, hash: &str) -> Vec<f32> {
-    let model = &datalib_runtime::models::EMBED_MODELS[0];
-    let key = format!("{}@{}", model.file, model.sha256);
-    let row = test_sql!("SELECT vector FROM vectors WHERE model = ? AND hash = ?")
-        .query()
-        .bind(key)
-        .bind(hash)
-        .fetch_one(cache)
-        .await
-        .unwrap_or_else(|e| panic!("no cached vector for {hash}: {e}"));
-    let bytes: Vec<u8> = row.get(0);
-    let (words, _) = bytes.as_chunks::<4>();
-    words.iter().map(|w| f32::from_le_bytes(*w)).collect()
 }
 
 #[tokio::test]
@@ -94,19 +77,26 @@ async fn embed_prompts_gives_the_vectors_the_embed_step_cached() {
 
     let td = tempfile::tempdir().unwrap();
     let copy = td.path().join("inference_cache.sqlite");
-    std::fs::copy(runfile("SEARCH_INDEX_CACHE"), &copy).unwrap();
-    let mut cache =
-        sqlx::SqliteConnection::connect(&format!("sqlite://{}?mode=ro", copy.display()))
-            .await
-            .unwrap();
+    datalib_search_index::vector_file::copy_cache(&runfile("SEARCH_INDEX_CACHE"), &copy).unwrap();
+    let cache = datalib_search_index::InferenceCache::open(&copy)
+        .await
+        .unwrap();
+    let hashes: Vec<String> = prompts.iter().map(|(hash, _)| hash.clone()).collect();
+    let cached = cache
+        .get(&datalib_search_index::model_key(), &hashes)
+        .await
+        .unwrap();
+    cache.close().await;
     for ((hash, _), line) in prompts.iter().zip(&got) {
         assert_eq!(line["hash"], hash.as_str());
         let vector: Vec<f32> = serde_json::from_value(line["vector"].clone()).unwrap();
         assert_eq!(vector.len(), 768);
-        let c = cosine(&vector, &cached_vector(&mut cache, hash).await);
+        let held = cached
+            .get(hash)
+            .unwrap_or_else(|| panic!("no cached vector for {hash}"));
+        let c = cosine(&vector, held);
         assert!(c > 0.999, "cosine {c} for {hash}");
     }
-    cache.close().await.unwrap();
 }
 
 #[test]

@@ -19,6 +19,7 @@ pub mod prompt;
 pub mod read;
 mod store;
 pub mod text;
+pub mod vector_file;
 
 pub use cache::InferenceCache;
 pub use chunked::{ChunkedDoc, FiledChunk};

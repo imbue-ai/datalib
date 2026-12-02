@@ -1,8 +1,9 @@
 //! Puts the vectors `embed_prompts` wrote into a copy of the inference
 //! cache `search_prompts` filed the fixture's chunks in, under the model
-//! the search looks them up by: the fixture's `inference_cache.sqlite`,
-//! rebuilt in seconds whenever the search index changes, while the
-//! embedding itself stays cached.
+//! the search looks them up by: the fixture's `inference_cache.sqlite`
+//! and the `vectors.1.f16` the cache writes beside it, rebuilt in seconds
+//! whenever the search index changes, while the embedding itself stays
+//! cached.
 //!
 //! Usage: cache_vectors <vectors> <chunks.sqlite> <inference_cache.sqlite>
 

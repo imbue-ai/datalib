@@ -782,9 +782,9 @@ under any plan. A real store is not:
   plan held no `SCAN`, so a test that refuses one would have passed it.
   It now asks only for the nodes the pass touched, by uuid.
 - **The vector sweep.** Deleting the vectors no chunk names read the
-  whole `vectors` table, every page of it holding a 3 KB vector: 150 s
-  cold on a 2.7 GB cache, though the narrow `vectors_keys` index beside
-  it answers the same question in a quarter of the time.
+  whole `vectors` table when every page of it held a 3 KB vector: 150 s
+  cold on a 2.7 GB cache. The vectors have since moved into a file of
+  their own, and the table holds only keys and slots.
 
 So:
 

@@ -50,10 +50,11 @@ pub fn materialize_root(dst: &Path) {
         "SEARCH_FIXTURE_GRID_RLOC",
         &datalib_runtime::layout::grid_index_db(dst),
     );
-    copy_writable(
-        "SEARCH_FIXTURE_VECTORS_RLOC",
+    datalib_search_index::vector_file::copy_cache(
+        &runfile_from_env("SEARCH_FIXTURE_VECTORS_RLOC"),
         &datalib_runtime::layout::inference_cache_db(dst),
-    );
+    )
+    .expect("copy the inference cache and its vectors file");
     let models = datalib_runtime::layout::unified_grid_and_search_index_dir(dst).join("models");
     std::fs::create_dir_all(&models).expect("mkdir models");
     std::os::unix::fs::symlink(

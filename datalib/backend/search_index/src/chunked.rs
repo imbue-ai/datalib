@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result};
-use sqlx::sqlite::SqlitePool;
+use sqlx::sqlite::SqliteConnection;
 
 use crate::chunk::Chunk;
 use crate::{IndexKey, InferenceCache};
@@ -47,8 +47,7 @@ pub(crate) const OWED_SQL: Sql = sql!(
         c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
    FROM search_chunks c JOIN search_chunked d ON d.doc_id = c.doc_id \
   WHERE d.source_id = ?1 \
-    AND NOT EXISTS (SELECT 1 FROM vectors v INDEXED BY vectors_keys \
-                     WHERE v.model = ?2 AND v.hash = c.hash) \
+    AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.model = ?2 AND v.hash = c.hash) \
   ORDER BY d.document_uuid, c.seq"
 );
 
@@ -201,7 +200,6 @@ impl InferenceCache {
     }
 
     /// Each filed chunk of `source_id` that `model` has no vector for,
-    /// asked of the cache's keys alone (`cache::KEYS`),
     /// with its document and the rendering it was cut from, in document
     /// order.
     pub async fn owed_chunks(
@@ -231,10 +229,11 @@ impl InferenceCache {
     }
 
     /// Deletes every vector of another model than `model`, and every one
-    /// of `model`'s whose hash no filed chunk names. Returns how many went.
-    /// Until any document is filed, every vector is kept: a cache this
-    /// build has not filled chunks into yet would otherwise lose all its
-    /// vectors.
+    /// of `model`'s whose hash no filed chunk names, then compacts the
+    /// vectors file when fewer than half its slots are still named
+    /// ([`InferenceCache::compact`]). Returns how many went. Until any
+    /// document is filed, every vector is kept: a cache this build has not
+    /// filled chunks into yet would otherwise lose all its vectors.
     pub async fn sweep(&self, model: &str) -> Result<u64> {
         let any: Option<i64> = sql!(
             "search_index.chunks.find_any_cut_document",
@@ -266,21 +265,16 @@ impl InferenceCache {
             .await
             .context("sweep the vectors no chunk names")?
             .rows_affected();
+        self.compact().await?;
         Ok(gone)
     }
 }
 
-/// The vectors of another model, and those no filed chunk names, found
-/// by reading the keys' index (`cache::KEYS`) rather than the table,
-/// whose every page holds a 3 KB vector: a whole read of a 2.7 GB cache
-/// took 150 s cold. Only the rows
-/// found are then read, by their key.
+/// The vectors of another model, and those no filed chunk names. Their
+/// slots in the vectors file go unused until it is compacted.
 pub(crate) const SWEEP_SQL: Sql = sql!(
     "search_index.chunks.delete_unnamed_vectors",
-    "\
-    DELETE FROM vectors WHERE (model, hash) IN ( \
-        SELECT model, hash FROM vectors INDEXED BY vectors_keys \
-         WHERE model <> ?1 OR hash NOT IN (SELECT hash FROM search_chunks))"
+    "DELETE FROM vectors WHERE model <> ?1 OR hash NOT IN (SELECT hash FROM search_chunks)"
 );
 
 pub(crate) fn filed(
@@ -303,13 +297,13 @@ pub(crate) fn filed(
 
 /// `document_uuid → key` of every document cut into chunks: the rendering
 /// and drawing each was cut from.
-pub(crate) async fn read_cut(cache: &SqlitePool) -> Result<HashMap<String, IndexKey>> {
+pub(crate) async fn read_cut(cache: &mut SqliteConnection) -> Result<HashMap<String, IndexKey>> {
     let rows: Vec<(String, String, u32)> = sql!(
         "search_index.chunks.list_cut_documents",
         "SELECT document_uuid, text_hash_blake3, text_version FROM search_chunked"
     )
     .query_as()
-    .fetch_all(cache)
+    .fetch_all(&mut *cache)
     .await
     .context("read the cut documents")?;
     Ok(rows.into_iter().map(keyed).collect())
@@ -330,7 +324,7 @@ fn keyed((uuid, text_hash_blake3, text_version): (String, String, u32)) -> (Stri
 /// What a reader finds filed in the cache: `document_uuid → (key, its
 /// chunks in order)`, of `uuids` (every document when `None`).
 pub(crate) async fn read_filed(
-    cache: &SqlitePool,
+    cache: &mut SqliteConnection,
     uuids: Option<&[String]>,
 ) -> Result<BTreeMap<String, (IndexKey, Vec<FiledChunk>)>> {
     let mut out: BTreeMap<String, (IndexKey, Vec<FiledChunk>)> = BTreeMap::new();
@@ -380,7 +374,7 @@ pub(crate) async fn read_filed(
     match uuids {
         None => add(all
             .query_as()
-            .fetch_all(cache)
+            .fetch_all(&mut *cache)
             .await
             .context("read the filed chunks")?)?,
         Some(uuids) => {
@@ -388,7 +382,7 @@ pub(crate) async fn read_filed(
                 add(asked
                     .query_as()
                     .bind(serde_json::to_string(batch)?)
-                    .fetch_all(cache)
+                    .fetch_all(&mut *cache)
                     .await
                     .context("read the filed chunks")?)?;
             }
@@ -450,7 +444,9 @@ mod tests {
     }
 
     async fn filed(cache: &InferenceCache) -> BTreeMap<String, (IndexKey, Vec<FiledChunk>)> {
-        read_filed(&cache.pool, None).await.unwrap()
+        read_filed(&mut cache.pool.acquire().await.unwrap(), None)
+            .await
+            .unwrap()
     }
 
     fn hashes(doc: &ChunkedDoc) -> Vec<String> {
@@ -613,11 +609,11 @@ mod tests {
         );
         assert!(cache.chunked("chat").await.unwrap().is_empty());
         assert_eq!(cache.sweep(MODEL).await.unwrap(), 3);
-        assert!(cache
-            .missing(MODEL, std::slice::from_ref(&named))
+        let kept = cache
+            .get(MODEL, std::slice::from_ref(&named))
             .await
-            .unwrap()
-            .is_empty());
+            .unwrap();
+        assert_eq!(kept[&named], [1.0], "moved to the compacted file");
         assert_eq!(
             cache
                 .missing(MODEL, std::slice::from_ref(&chats))
@@ -663,12 +659,11 @@ mod tests {
         let cache = InferenceCache::open(&path).await.unwrap();
         cache.put(MODEL, &[("a".into(), vec![1.0])]).await.unwrap();
         cache.file_chunks(&[cut(&thread("h1"))]).await.unwrap();
-        for sql in [
-            test_sql!("DROP INDEX vectors_keys"),
-            test_sql!("UPDATE _datalib_meta SET value = 'fewer' WHERE key = 'index_hash'"),
-        ] {
-            sql.query().execute(&cache.pool).await.unwrap();
-        }
+        test_sql!("UPDATE _datalib_meta SET value = 'fewer' WHERE key = 'index_hash'")
+            .query()
+            .execute(&cache.pool)
+            .await
+            .unwrap();
         cache.close().await;
         assert!(held(InferenceCache::open(&path).await.unwrap()).await);
 

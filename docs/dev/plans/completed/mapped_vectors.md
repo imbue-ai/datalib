@@ -1,7 +1,12 @@
 # Search's vectors in a mapped file, not in the applet's memory
 
-*Plan (2026-12-01). Nothing is built. Decided the same day: the cache
-drops its 32-bit copy of each vector (§"The 32-bit copy is dropped").*
+**Status: built (2026-12-02), kept as the record of what was decided
+and why.** Steps 2 to 5 of §"Order of work" landed together; the
+measurements, steps 1 and 6, were not taken: they need a large real
+library, and none was at hand. How it works now is
+[`search_index/README.md`](../../../../datalib/backend/search_index/README.md)
+§"The vectors file". Where the build differs from this plan is
+§"What was built differently", at the end.
 
 ## The problem
 
@@ -222,3 +227,32 @@ the slot column, write the file), and left the cache at about 6 GB.
    `docs/dev/search.md` (its paragraph on the inference cache), and
    `docs/dev/app_stores.md` (the new file under the data root).
 6. **Measure again**, the same numbers as step 1.
+
+## What was built differently
+
+1. **A search reads the file in slot order.** The plan kept the ranking
+   loop as it was, document by document, each chunk's vector read from
+   its slot. Instead `Held` keeps every embedded chunk sorted by slot,
+   and `Held::best_chunks` walks that list, keeping each document's best
+   chunk as it goes: the file is read front to back, each vector once,
+   which the operating system's read-ahead serves and which costs no
+   random reads when the pages have been dropped. Two chunks naming one
+   vector (the same text in two documents) share one comparison.
+2. **A reload no longer reuses vectors from the documents' earlier
+   versions.** A document that is built again reads its chunks' slots
+   from the cache, which costs a lookup of a key, not a 3 KB read.
+   `HeldDoc` keeps neither the vectors nor the hashes, only the slots.
+3. **The keys' index, `vectors_keys`, is gone.** It existed because
+   each row held a 3 KB vector; a row is now a key and a slot, so the
+   primary key answers every lookup. The conversion records the cache's
+   indexes as this build's when they were the shape before the file, so
+   dropping the index does not cost every source's chunks.
+4. **The conversion also runs when the cache is opened by its writer**,
+   not only in the `unified_grid_and_search_index` step's `--prepare`,
+   as the page-size rewrite already did: whichever writer opens an old
+   cache first moves it, and nothing empties it. It gives the table's
+   pages back with `PRAGMA incremental_vacuum` rather than `VACUUM`,
+   which would need every other connection closed.
+5. **A reader that finds its generation's file deleted reads again**
+   (`GenerationGone`): a compaction can commit and delete the old file
+   between a reader reading the generation and opening the file.

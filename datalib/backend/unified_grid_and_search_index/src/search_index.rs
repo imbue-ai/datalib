@@ -179,33 +179,25 @@ impl HeldVectors {
         let norm = norm2.sqrt();
         let sources: Option<HashSet<&str>> =
             sources.map(|s| s.iter().map(String::as_str).collect());
-        let mut ranked: Vec<(&HeldDoc, f32, usize)> = held
-            .embedded()
-            .filter(|d| {
-                sources
-                    .as_ref()
-                    .is_none_or(|s| s.contains(d.source_id.as_str()))
-            })
-            .filter_map(|d| {
-                let kept = match among {
-                    None => None,
-                    Some(a) => match a.get(&d.document_uuid)? {
-                        Kept::Whole => None,
-                        Kept::Sections(s) => Some(s),
-                    },
-                };
-                let best = (0..d.chunks.len())
-                    .filter(|&c| kept.is_none_or(|k| d.covered_rows(c).any(|u| k.contains(u))))
-                    .map(|c| {
-                        (
-                            datalib_search_index::half::dot(d.vector(c), query) / norm,
-                            c,
-                        )
-                    })
-                    .max_by(|a, b| a.0.total_cmp(&b.0))?;
-                Some((d, best.0, best.1))
-            })
-            .collect();
+        let mut ranked: Vec<(&HeldDoc, f32, usize)> = held.best_chunks(query, |d| {
+            if sources
+                .as_ref()
+                .is_some_and(|s| !s.contains(d.source_id.as_str()))
+            {
+                return None;
+            }
+            let kept = match among {
+                None => None,
+                Some(a) => match a.get(&d.document_uuid)? {
+                    Kept::Whole => None,
+                    Kept::Sections(s) => Some(s),
+                },
+            };
+            Some(move |c: usize| kept.is_none_or(|k| d.covered_rows(c).any(|u| k.contains(u))))
+        });
+        for (_, score, _) in &mut ranked {
+            *score /= norm;
+        }
         ranked.sort_by(|a, b| {
             b.1.total_cmp(&a.1)
                 .then_with(|| a.0.document_uuid.cmp(&b.0.document_uuid))

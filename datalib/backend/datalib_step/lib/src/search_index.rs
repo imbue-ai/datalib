@@ -1674,7 +1674,7 @@ mod tests {
         panic!("the local model was loaded for a run that owed it nothing")
     }
 
-    /// Each cached vector, by hash.
+    /// Each cached vector, by hash, as the cache keeps it.
     async fn cached(root: &Path) -> BTreeMap<String, Vec<f32>> {
         let opts = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(layout::inference_cache_db(root))
@@ -1686,23 +1686,19 @@ mod tests {
             .connect_with(opts)
             .await
             .unwrap();
-        let rows: Vec<(String, Vec<u8>)> = test_sql!("SELECT hash, vector FROM vectors")
-            .query_as()
+        let hashes: Vec<String> = test_sql!("SELECT hash FROM vectors")
+            .query_scalar()
             .fetch_all(&pool)
             .await
             .unwrap();
         pool.close().await;
-        rows.into_iter()
-            .map(|(hash, blob)| {
-                let floats = blob
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|w| f32::from_le_bytes(*w))
-                    .collect();
-                (hash, floats)
-            })
-            .collect()
+        let model = datalib_search_index::model_key();
+        let cache = InferenceCache::open(&layout::inference_cache_db(root))
+            .await
+            .unwrap();
+        let got = cache.get(&model, &hashes).await.unwrap();
+        cache.close().await;
+        got.into_iter().collect()
     }
 
     /// Over the threshold, every owed chunk goes to Modal: one Sandbox per
@@ -1732,10 +1728,16 @@ mod tests {
         assert_eq!(done.embedded, 5);
         assert!(done.prompt_bytes > 0);
         assert_eq!(unembedded(root, GROUP).await, 0);
-        // fake_embed_prompts answers [prompt length, 1].
+        // fake_embed_prompts answers [prompt length, 1], which the cache
+        // keeps at unit length.
         for (hash, vector) in cached(root).await {
             assert_eq!(vector.len(), 2, "{hash}");
-            assert_eq!(vector[1], 1.0, "{hash}");
+            assert!(
+                vector[0] > vector[1] && vector[1] > 0.0,
+                "{hash}: {vector:?}"
+            );
+            let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
+            assert!((norm - 1.0).abs() < 1e-3, "{hash}: {vector:?}");
         }
         let made = fake.sandboxes();
         assert_eq!(made.len(), 3, "5 prompts, 2 a slice: {made:?}");

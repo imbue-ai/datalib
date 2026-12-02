@@ -653,7 +653,7 @@ faster.
 ├── datalib_curated/                # what you made by hand: contacts, muted problems
 ├── unified_grid_and_search_index/                  # the shared indexes, rebuildable
 │   ├── unified_grid_and_search_index/db.sqlite  #   grid rows + documents + edges + the search index
-│   └── search_index/inference_cache.sqlite  #   each passage's vector, for search by meaning
+│   └── search_index/                #   each passage's vector, for search by meaning
 └── system/                         # everything that isn't a source
     ├── supervisor.sqlite           # syncs asked for, and which steps are up to date
     ├── api-token                   # the running server's bearer token
