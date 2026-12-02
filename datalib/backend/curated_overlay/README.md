@@ -1,7 +1,8 @@
 # A curated overlay: a person's own stores over synced data
 
 `datalib_curated/` holds what a person made and nothing can rebuild:
-their contacts (`datalib_contacts/contacts.doltlite_db`), the problem
+their contacts (`datalib_contacts/contacts.doltlite_db`), their labels
+and what they said about things (`datalib_annotations/annotations.doltlite_db`), the problem
 rows they muted (`datalib_problem_mutes/mutes.doltlite_db`) and their
 folders and links under *Home* (`datalib_home/home.doltlite_db`). Every sync
 rebuilds the rest of a root from upstream; these stores come through it
@@ -28,7 +29,7 @@ Both go through this crate, in this order:
 1. **`copy_in`** puts the checked-in stores into the root, and refuses a
    curated store it does not know, so a new one cannot go unchecked.
 2. **`open_as_owners`** opens each the way its one writer does at
-   launch: the contacts applet's `Store::open`, the index applet's opens
+   launch: the contacts and Annotations applets' `Store::open`, the index applet's opens
    of the mutes and of *Home*. That runs each store's migrations up to this build's
    shape, as an upgrade would.
 3. **`assert_every_table_has_a_row`**: a table with no row cannot show
@@ -41,13 +42,15 @@ Both go through this crate, in this order:
      fits: the person card shows that record.
    - a contact merged into another finds other rows than its survivor;
    - a group misses a member's rows;
+   - a label a person filed something under that `label:` finds
+     nothing for;
    - `from:me` misses a row that one of the "me" contact's handles
      finds;
    - a mute names no problem the root has, or the Manage counts still
      count it;
    - a link under *Home* names something the root does not have: a node
      or a photo the index holds, a source or step it holds rows of, an
-     applet the config runs, a label the contacts store places. A
+     applet the config runs, a label the Annotations store places. A
      place's uuid is minted from upstream ids, so this is the check that
      a link made on one render still finds its place on a root rendered
      afresh.
@@ -79,10 +82,11 @@ app's own routes, never by writing SQL into them:
    <dir>` for TNG; for the bake, `cp -cR` the root the last bake left
    (it prints `[test] data_root = …`).
 2. Copy the checked-in `datalib_curated/` into it.
-3. Serve the two applets that write it, without `datalib-http`'s sync
+3. Serve the three applets that write it, without `datalib-http`'s sync
    loop: `tests/fixtures/curated/serve_applets.sh <root> <state_dir>`.
 4. Call their routes. `tests/fixtures/curated/curated_client.py` holds
-   the calls; `curate_tng.py` beside it, and `curate_bake.py` in the
+   the calls; `curate_tng.py` and `curate_tng_annotations.py` beside
+   it, and `curate_bake.py` in the
    test-data repo, are the records of what made each store, and the
    way to make one again from nothing. `GET /` on the contacts applet
    lists every route.

@@ -17,14 +17,14 @@
 //!   group, its config and state, lives under *Manage › Sources*;
 //! - a node of a source's tree, in the index's `nodes`;
 //! - a folder or a link a person keeps under *Home* (`home.rs`);
-//! - a label a person gave contacts, which the contacts applet places
-//!   under its own node;
+//! - a label a person made, which the Annotations applet places under
+//!   its own node, a label inside a label under that one;
 //! - one of your contacts (`datalib:contact/<uuid>`), which lives in the
 //!   contacts applet; the tree lists places, so it shows none, as it
 //!   shows no thread.
 //!
 //! An area, a source's data, a node of a source's tree, a folder or link
-//! of *Home* and a contact label are each `datalib:node/<uuid>`. A link of *Home*
+//! of *Home* and a person's label are each `datalib:node/<uuid>`. A link of *Home*
 //! opens onto what lies under what it names, and its path is that
 //! thing's, as `realpath` follows a symlink. A handle (`mailto:…`) can be
 //! on several contacts and in every source, so it lives nowhere: a link
@@ -36,7 +36,8 @@ use std::path::Path;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use datalib_contacts::{ContactSummary, LabelCount};
+use datalib_annotations::Label;
+use datalib_contacts::ContactSummary;
 use datalib_home::Entry;
 use datalib_unified_grid_and_search_index::places::{Ancestor, Key, Parent, Place};
 use datalib_uri::library::{source_data_uuid, Area};
@@ -47,11 +48,10 @@ use super::columns::Sources;
 use super::Index;
 
 const CONTACTS_APPLET: &str = "datalib_contacts";
+const ANNOTATIONS_APPLET: &str = "datalib_annotations";
 
-/// The kind a contacts label shows in the tree. Labels are not the
-/// contacts app's for good (`docs/dev/plans/annotations.md`), so the
-/// tree names the kind it draws.
-pub const CONTACT_LABEL_KIND: &str = "Contact label";
+/// The kind a person's label shows as in the tree.
+pub const LABEL_KIND: &str = "Label";
 
 /// The kind a contact shows as.
 pub const CONTACT_KIND: &str = "Contact";
@@ -79,7 +79,7 @@ pub enum Node {
     Group(String),
     Step(String),
     Applet(String),
-    /// A node by its uuid: of a source's tree, of *Home*, or a contact
+    /// A node by its uuid: of a source's tree, of *Home*, or a person's
     /// label. Which one is read where it is kept.
     Uuid(String),
     /// One of your contacts, by its id in the contacts store.
@@ -100,7 +100,7 @@ impl Node {
             Name::Node { id } => Area::by_uuid(&id).map_or(Node::Uuid(id), Node::Area),
             Name::Doc { page, .. } => Node::Uuid(page),
             Name::Contact { id } => Node::Contact(id),
-            Name::Photo { .. } | Name::Handle(_) => return None,
+            Name::Photo { .. } | Name::Handle(_) | Name::Annotation { .. } => return None,
         })
     }
 }
@@ -114,7 +114,8 @@ pub struct Child {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// A word drawn after the label: how many contacts carry a label.
+    /// A word drawn after the label: how many things are filed under a
+    /// person's label.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub has_children: bool,
@@ -137,6 +138,10 @@ pub struct Child {
     /// A link whose target the library no longer has.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
+    /// A label a person made, in the Annotations app: drawn apart from a
+    /// source's own labels.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub annotation_label: bool,
 }
 
 fn node_name(uuid: &str) -> String {
@@ -235,6 +240,7 @@ pub fn target_node(target: &Name) -> Option<Node> {
         | Name::Doc { .. }
         | Name::Photo { .. }
         | Name::Contact { .. }
+        | Name::Annotation { .. }
         | Name::Handle(_) => None,
     }
 }
@@ -299,19 +305,20 @@ pub fn steps<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<Child> {
 /// `appletBrowseSource` in `ui/src/cards/cardSources.ts` names the card
 /// each opens. An applet that only serves other screens (the grid and
 /// search index) has none.
-const SCREENS: [(&str, &str); 2] = [
+const SCREENS: [(&str, &str); 3] = [
     (CONTACTS_APPLET, "Contacts"),
+    (ANNOTATIONS_APPLET, "Annotations"),
     ("unified_time_series_index", "Time series"),
 ];
 
 /// One applet as a level lists it: called what a person knows it as,
-/// opening on the nodes it places (the contacts applet's labels).
+/// opening on the nodes it places (the Annotations applet's labels).
 fn applet_child(id: &str, labels: usize) -> Child {
     let shown = SCREENS.iter().find(|(s, _)| *s == id).map(|(_, n)| *n);
     Child {
         name: applet_name(id),
         label: shown.unwrap_or(id).to_string(),
-        has_children: id == CONTACTS_APPLET && labels > 0,
+        has_children: id == ANNOTATIONS_APPLET && labels > 0,
         ..Default::default()
     }
 }
@@ -336,21 +343,29 @@ pub fn all_applets<'a>(ids: impl Iterator<Item = &'a str>, labels: usize) -> Vec
     ids.map(|id| applet_child(id, labels)).collect()
 }
 
-/// The labels the contacts applet places under its node, by name, each
-/// saying how many contacts carry it.
-pub fn labels(counts: &[LabelCount]) -> Vec<Child> {
-    let mut out: Vec<Child> = counts
+/// The labels a person made directly in `parent` (`None`: at the top,
+/// under the Annotations applet's node), by name, each saying how many
+/// things are filed directly under it and opening on the labels inside it.
+pub fn labels(all: &[Label], parent: Option<&str>) -> Vec<Child> {
+    let mut out: Vec<Child> = all
         .iter()
-        .map(|c| Child {
-            name: node_name(&datalib_contacts::label_node_uuid(&c.label)),
-            label: c.label.clone(),
-            kind: Some(CONTACT_LABEL_KIND.to_string()),
-            description: Some(c.contacts.to_string()),
-            ..Default::default()
-        })
+        .filter(|l| l.parent_uuid.as_deref() == parent)
+        .map(label_child)
         .collect();
     out.sort_by(|a, b| by_name(&a.label, &b.label));
     out
+}
+
+fn label_child(l: &Label) -> Child {
+    Child {
+        name: l.node.clone(),
+        label: l.name.clone(),
+        kind: Some(LABEL_KIND.to_string()),
+        description: Some(l.filed.to_string()),
+        has_children: l.has_labels,
+        annotation_label: true,
+        ..Default::default()
+    }
 }
 
 /// A level of places: in the source's own order, and by name where the
@@ -579,17 +594,17 @@ pub async fn path_handler(
 enum Kept {
     Home(Entry),
     Indexed(datalib_unified_grid_and_search_index::places::Node),
-    Label(LabelCount),
+    /// A person's label, with every label, to find those around it.
+    Label(Label, Vec<Label>),
 }
 
 /// What `uuid` is, asked of each place one is kept, in this order: a
 /// folder or link of *Home* (one row of a small store), a node of the
-/// index (one key), then a contact label, which reads every label and
-/// mints each one's uuid. The areas are told apart before (`Node::parse`).
-/// Their minting rules keep the kinds' uuids apart. A miss of the first
-/// two (a link whose target is gone among them) pays for the last; fine
-/// at any number of labels a person keeps, and worth a second look
-/// before another kind joins the chain.
+/// index (one key), then a person's label, which reads every label. The
+/// areas are told apart before (`Node::parse`). A miss of the first two
+/// (a link whose target is gone among them) pays for the last; fine at
+/// any number of labels a person keeps, and worth a second look before
+/// another kind joins the chain.
 async fn kept(s: &Index, uuid: &str) -> anyhow::Result<Option<Kept>> {
     if let Some(e) = s.home.entry(uuid).await? {
         return Ok(Some(Kept::Home(e)));
@@ -602,11 +617,12 @@ async fn kept(s: &Index, uuid: &str) -> anyhow::Result<Option<Kept>> {
     if let Some(n) = indexed {
         return Ok(Some(Kept::Indexed(n)));
     }
-    let labels = label_counts(&s.root).await?.unwrap_or_default();
-    Ok(labels
-        .into_iter()
-        .find(|l| datalib_contacts::label_node_uuid(&l.label) == uuid)
-        .map(Kept::Label))
+    let all = all_labels(&s.root).await?.unwrap_or_default();
+    Ok(all
+        .iter()
+        .find(|l| l.label_uuid == uuid)
+        .cloned()
+        .map(|l| Kept::Label(l, all)))
 }
 
 /// `node` as the level holding it lists it, or `None` when the library
@@ -653,9 +669,9 @@ async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Opti
                 only(home_level(&[e], |_| found.unwrap_or(Found::Leaf)))
                     .map(|c| naming_its_source(config, c))
             }
-            Some(Kept::Label(l)) => only(labels(&[l])).map(|c| Child {
+            Some(Kept::Label(l, _)) => Some(Child {
                 description: None,
-                ..c
+                ..label_child(&l)
             }),
             Some(Kept::Indexed(n)) => Some(Child {
                 name: node_name(&n.uuid),
@@ -720,9 +736,13 @@ async fn canonical(
                     _ => None,
                 }
             }
-            Some(Kept::Label(_)) => {
-                alone([applet_path(CONTACTS_APPLET), vec![node_name(&uuid)]].concat())
-            }
+            Some(Kept::Label(l, all)) => alone(
+                [
+                    applet_path(ANNOTATIONS_APPLET),
+                    label_path(&l, &all).iter().map(|u| node_name(u)).collect(),
+                ]
+                .concat(),
+            ),
             Some(Kept::Indexed(_)) => {
                 let ancestors = s
                     .repo
@@ -769,8 +789,8 @@ pub(super) async fn level_of(
     }
     let running: HashSet<&str> = config.applet_ids().collect();
     let label_count = || async {
-        anyhow::Ok(if running.contains(CONTACTS_APPLET) {
-            label_counts(&s.root).await?.map_or(0, |c| c.len())
+        anyhow::Ok(if running.contains(ANNOTATIONS_APPLET) {
+            all_labels(&s.root).await?.map_or(0, |l| l.len())
         } else {
             0
         })
@@ -797,8 +817,8 @@ pub(super) async fn level_of(
         Node::Area(Area::Indexes) => groups(&entries(s, config, config.index_ids()).await?),
         Node::Area(Area::AllApplets) => all_applets(config.applet_ids(), label_count().await?),
         Node::Area(Area::Packages | Area::Config) | Node::Step(_) | Node::Contact(_) => Vec::new(),
-        Node::Applet(id) if id == CONTACTS_APPLET && running.contains(id.as_str()) => {
-            labels(&label_counts(&s.root).await?.unwrap_or_default())
+        Node::Applet(id) if id == ANNOTATIONS_APPLET && running.contains(id.as_str()) => {
+            labels(&all_labels(&s.root).await?.unwrap_or_default(), None)
         }
         Node::Applet(_) => Vec::new(),
         Node::Group(id) => {
@@ -817,9 +837,17 @@ pub(super) async fn level_of(
                     _ => Vec::new(),
                 }
             }
-            // A contact label holds nothing, and the index has nothing
-            // under a uuid it does not hold.
-            None => places(level(s, &Parent::Node(uuid)).await?),
+            // The index has nothing under a uuid it does not hold, so a
+            // node it does not list is asked of the labels.
+            None => {
+                let held = places(level(s, &Parent::Node(uuid.clone())).await?);
+                if held.is_empty() {
+                    let all = all_labels(&s.root).await?.unwrap_or_default();
+                    labels(&all, Some(&uuid))
+                } else {
+                    held
+                }
+            }
         },
     })
 }
@@ -853,7 +881,7 @@ fn naming_its_source(config: &Sources, link: Child) -> Child {
 
 /// What the library has of `target`: a group, a step or an applet while
 /// the config names it; an area; a folder or link of *Home*, a node the
-/// index holds, a contact label; a document whose node the index holds; a
+/// index holds, a person's label; a document whose node the index holds; a
 /// contact the contacts store has. A photo or a handle is never called
 /// gone: neither is kept in one place to look in.
 async fn find(s: &Index, config: &Sources, target: &str) -> anyhow::Result<Found> {
@@ -868,9 +896,11 @@ async fn find(s: &Index, config: &Sources, target: &str) -> anyhow::Result<Found
         Some(Name::Step { id }) => return Ok(there(config.has_step(&id), false)),
         Some(Name::Applet { id }) => {
             let runs = config.applet_ids().any(|a| a == id);
-            return Ok(there(runs, id == CONTACTS_APPLET));
+            return Ok(there(runs, id == ANNOTATIONS_APPLET));
         }
-        Some(Name::Photo { .. } | Name::Handle(_)) => return Ok(Found::Leaf),
+        Some(Name::Photo { .. } | Name::Handle(_) | Name::Annotation { .. }) => {
+            return Ok(Found::Leaf)
+        }
         Some(Name::Contact { id }) => {
             return Ok(there(contact(&s.root, &id).await?.is_some(), false))
         }
@@ -891,7 +921,7 @@ async fn find(s: &Index, config: &Sources, target: &str) -> anyhow::Result<Found
         None => Found::Gone,
         Some(Kept::Home(e)) => there(true, !is_doc && e.is_folder() && e.holds),
         Some(Kept::Indexed(n)) => there(true, !is_doc && n.places_below),
-        Some(Kept::Label(_)) => there(!is_doc, false),
+        Some(Kept::Label(l, _)) => there(!is_doc, l.has_labels),
     })
 }
 
@@ -912,22 +942,37 @@ async fn entries<'a>(
     Ok(group_entries(config, ids, &holding))
 }
 
-/// The labels your contacts carry, read from the contacts store without
-/// being its writer; `None` on a library with no contacts store. The
-/// contacts applet places them, but no applet can ask another, so this
+/// Every label a person made, read from the Annotations store without
+/// being its writer; `None` on a library with no Annotations store. The
+/// Annotations applet places them, but no applet can ask another, so this
 /// one reads its store, as `datalib-http` reads the mutes: fine while we
-/// own both (docs/dev/plans/library_tree.md, step 7's cleanup).
-async fn label_counts(root: &Path) -> anyhow::Result<Option<Vec<LabelCount>>> {
-    let Some(reader) = datalib_contacts::read::ContactsReader::open(root).await? else {
+/// own both.
+async fn all_labels(root: &Path) -> anyhow::Result<Option<Vec<Label>>> {
+    let Some(reader) = datalib_annotations::read::AnnotationsReader::open(root).await? else {
         return Ok(None);
     };
-    let counts = reader.label_counts().await;
+    let labels = reader.labels().await;
     reader.close().await;
-    Ok(Some(counts?))
+    Ok(Some(labels?))
+}
+
+/// The uuids of the labels `l` is inside, from the top, then its own.
+fn label_path(l: &Label, all: &[Label]) -> Vec<String> {
+    let mut out = vec![l.label_uuid.clone()];
+    let mut up = l.parent_uuid.clone();
+    while let Some(p) = up.filter(|p| !out.contains(p)) {
+        up = all
+            .iter()
+            .find(|x| x.label_uuid == p)
+            .and_then(|x| x.parent_uuid.clone());
+        out.push(p);
+    }
+    out.reverse();
+    out
 }
 
 /// The contact `id` is now, read from the contacts store as the labels
-/// are (`label_counts`); `None` on a library with no contacts store.
+/// are read from theirs; `None` on a library with no contacts store.
 async fn contact(root: &Path, id: &str) -> anyhow::Result<Option<ContactSummary>> {
     let Some(reader) = datalib_contacts::read::ContactsReader::open(root).await? else {
         return Ok(None);
@@ -1068,12 +1113,25 @@ mod tests {
     /// Contacts opening on its labels; Manage › Applets lists every one.
     #[test]
     fn applets_are_the_screens_the_config_runs() {
-        let running: HashSet<&str> = ["unified_grid_and_search_index", "datalib_contacts"].into();
+        let running: HashSet<&str> = [
+            "unified_grid_and_search_index",
+            "datalib_contacts",
+            "datalib_annotations",
+        ]
+        .into();
         let got = screens(&running, 2);
-        assert_eq!(names(&got), ["datalib:applet/datalib_contacts"]);
+        assert_eq!(
+            names(&got),
+            [
+                "datalib:applet/datalib_contacts",
+                "datalib:applet/datalib_annotations"
+            ]
+        );
         assert_eq!(got[0].label, "Contacts");
-        assert!(got[0].has_children);
-        assert!(!screens(&running, 0)[0].has_children);
+        assert!(!got[0].has_children);
+        assert_eq!(got[1].label, "Annotations");
+        assert!(got[1].has_children);
+        assert!(!screens(&running, 0)[1].has_children);
         let running: HashSet<&str> = ["unified_time_series_index", "datalib_contacts"].into();
         let got = screens(&running, 0);
         assert_eq!(got[1].label, "Time series");
@@ -1149,33 +1207,34 @@ mod tests {
         assert_eq!(opens, [true, false]);
     }
 
-    /// A contact label is a node the contacts applet places, named by the
-    /// uuid minted from it, listed by name with how many carry it.
+    /// A person's label is a node the Annotations applet places: its own
+    /// level lists the labels directly in it, by name whatever their case,
+    /// each saying how much is filed under it and whether labels lie
+    /// inside it; its path runs through the labels it is in.
     #[test]
-    fn labels_are_nodes_by_name_whatever_their_case() {
-        let counts = [
-            LabelCount {
-                label: "senior-staff".into(),
-                contacts: 4,
-            },
-            LabelCount {
-                label: "Away team".into(),
-                contacts: 2,
-            },
+    fn labels_nest_under_the_annotations_applet() {
+        let label = |uuid: &str, name: &str, parent: Option<&str>, has_labels| Label {
+            label_uuid: uuid.into(),
+            node: format!("datalib:node/{uuid}"),
+            name: name.into(),
+            parent_uuid: parent.map(str::to_string),
+            role: None,
+            path: Vec::new(),
+            filed: 3,
+            has_labels,
+        };
+        let all = [
+            label("w", "work", None, true),
+            label("c", "Clients", Some("w"), false),
+            label("a", "Away team", None, false),
         ];
-        let got = labels(&counts);
-        assert_eq!(got[0].label, "Away team");
-        assert_eq!(
-            got[0].name,
-            format!(
-                "datalib:node/{}",
-                datalib_contacts::label_node_uuid("Away team")
-            )
-        );
-        assert_ne!(got[0].name, got[1].name);
-        assert_eq!(got[0].kind.as_deref(), Some(CONTACT_LABEL_KIND));
-        assert_eq!(got[1].description.as_deref(), Some("4"));
-        assert!(got.iter().all(|c| !c.has_children));
+        let top = labels(&all, None);
+        assert_eq!(names(&top), ["datalib:node/a", "datalib:node/w"]);
+        assert_eq!(top[1].kind.as_deref(), Some(LABEL_KIND));
+        assert_eq!(top[1].description.as_deref(), Some("3"));
+        assert!(top[1].has_children && top[1].annotation_label);
+        assert_eq!(names(&labels(&all, Some("w"))), ["datalib:node/c"]);
+        assert_eq!(label_path(&all[1], &all), ["w", "c"]);
     }
 
     fn place(uuid: &str, sort_key: &str, name: Option<&str>, preview: Option<&str>) -> Place {

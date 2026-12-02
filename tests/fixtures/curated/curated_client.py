@@ -1,6 +1,6 @@
 """Calls the applets `serve_applets.sh` serves, as the app's buttons and an
-agent call them: the contacts app's routes, and the index's mute and
-Library tree. The
+agent call them: the contacts app's and the Annotations app's routes, and
+the index's mute and Library tree. The
 curation scripts beside this file and in the live bake's data repo use it."""
 
 import json
@@ -42,6 +42,9 @@ class Applets:
 
     def contacts(self, method, path, body=None, **kw):
         return self.call("datalib_contacts", method, path, body, **kw)
+
+    def annotations(self, method, path, body=None):
+        return self.call("datalib_annotations", method, path, body)
 
     def make(self, name, handles, kind=None):
         body = {"name": name, "handles": handles}

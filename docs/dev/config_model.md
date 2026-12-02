@@ -812,6 +812,13 @@ the next would put the first back:
     `check` gets it, so a save and `datalib-pipeline check` run each of
     its steps' commands with `--check` appended to check its params. An entry with no `verbs` is left alone;
     one whose `verbs` spans lines is refused, naming it.
+18. The Annotations app (`upgrade_annotations_applet`,
+    `annotations_applet.rs`): a config with the contacts app
+    (`datalib_contacts`) and no Annotations app gets an `[[applets]]`
+    entry for `datalib_annotations` at its end, in the contacts app's
+    group. Labels on contacts and senders are the Annotations app's, so
+    a library that labels its contacts needs it. A config without the
+    contacts app is left alone.
 
 `datalib-migrate-config` is Datalib's own migration tool, and it may
 know `datalib-step`: most of its rewrites are about `datalib-step`'s

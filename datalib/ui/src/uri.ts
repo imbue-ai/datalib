@@ -165,6 +165,21 @@ export function parseContact(link: string): string | null {
   return isUuid(id) ? id : null;
 }
 
+const ANNOTATION = "datalib:annotation/";
+
+/** Something said about a thing, by its id in the Annotations store. */
+export function writeAnnotation(id: string): string {
+  return ANNOTATION + id;
+}
+
+/** The annotation's id, or `null` for anything that is not an
+ *  `annotation` name. */
+export function parseAnnotation(link: string): string | null {
+  if (!link.startsWith(ANNOTATION)) return null;
+  const id = link.slice(ANNOTATION.length);
+  return isUuid(id) ? id : null;
+}
+
 /** A way to reach someone, as it is stored (`email:…`, `slack:T/U`),
  *  written as its chip's link: `mailto:`, `tel:`, Slack's own link, a
  *  LinkedIn profile, else `datalib:handle/<kind>/<value>`. */

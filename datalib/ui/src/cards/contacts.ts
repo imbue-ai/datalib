@@ -702,35 +702,6 @@ export async function rejectReview(subjects: string[]): Promise<number> {
   return r.turned_down;
 }
 
-/** A label and how many of your contacts carry it. */
-export type LabelCount = { label: string; contacts: number };
-
-/** Every label your contacts carry but `real`, by label. */
-export async function labelCounts(): Promise<LabelCount[]> {
-  return (await call<{ labels: LabelCount[] }>("/labels")).labels;
-}
-
-/** One contact's labels but `real`. */
-export async function labelsOf(contactId: string): Promise<string[]> {
-  return (await call<{ labels: string[] }>(`/contact/${encodeURIComponent(contactId)}/labels`))
-    .labels;
-}
-
-/** Give a contact `label`, or take it off. */
-export async function labelContact(contactId: string, label: string, on: boolean): Promise<void> {
-  await setLabel([`contact:${contactId}`], label, on ? true : null);
-}
-
-/** Say `label` is in (`true`), out (`false`) or unknown (`null`). */
-export async function setLabel(
-  subjects: string[],
-  label: string,
-  applies: boolean | null,
-): Promise<number> {
-  const r = await post<{ changed: number }>("/label", { subjects, label, applies });
-  return r.changed;
-}
-
 // ── Editing a contact on its card ─────────────────────────────────────
 // The name, note and fields go through the contact's draft, which no
 // reader sees until a save publishes it; a photo changes at once.

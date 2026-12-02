@@ -838,6 +838,8 @@ const UNIFIED_GRID_AND_SEARCH_INDEX_APPLET: &str = "unified_grid_and_search_inde
 /// The contacts app's applet id: its mount prefix, and the row whose
 /// Browse opens its table.
 pub(crate) const CONTACTS_APPLET: &str = "datalib_contacts";
+/// The Annotations app, whose rows (labels and what is said) are its own.
+pub(crate) const ANNOTATIONS_APPLET: &str = "datalib_annotations";
 
 fn configured_source_count(ids: &[String]) -> usize {
     let prefix = format!(
@@ -2590,11 +2592,16 @@ mod tests {
         );
         // And it declares the applet without which the app has no
         // views at all — the thing `app_ready` reports on — and the
-        // contacts app, which a new root gets on by default.
+        // contacts and Annotations apps, which a new root gets on by
+        // default.
         let applets: Vec<&str> = checked.cfg.applets.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(
             applets,
-            [UNIFIED_GRID_AND_SEARCH_INDEX_APPLET, CONTACTS_APPLET]
+            [
+                UNIFIED_GRID_AND_SEARCH_INDEX_APPLET,
+                CONTACTS_APPLET,
+                ANNOTATIONS_APPLET
+            ]
         );
     }
 

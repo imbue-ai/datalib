@@ -1,6 +1,7 @@
 //! `datalib-applet` — the applet host, one subcommand per applet.
 #![allow(clippy::disallowed_macros)]
 
+mod datalib_annotations;
 mod datalib_contacts;
 mod gate;
 #[cfg(test)]
@@ -8,6 +9,7 @@ mod gate_tests;
 #[cfg(test)]
 mod hangup_tests;
 mod photos;
+mod route_list;
 mod slack;
 mod unified_grid_and_search_index;
 mod unified_time_series_index;
@@ -87,10 +89,14 @@ enum Which {
     /// a range, downsampled to a budget.
     #[command(name = "unified_time_series_index")]
     UnifiedTimeSeriesIndex,
-    /// The contacts app: who a handle is. Link handles to contacts, label
-    /// people and senders, and review what an agent proposed.
+    /// The contacts app: who a handle is. Link handles to contacts, and
+    /// review what an agent proposed.
     #[command(name = "datalib_contacts", after_help = datalib_contacts::routes_help())]
     DatalibContacts,
+    /// The Annotations app: labels a person makes and nests, and what a
+    /// person says about anything: filings, stars, thumbs, comments.
+    #[command(name = "datalib_annotations", after_help = datalib_annotations::routes_help())]
+    DatalibAnnotations,
     /// Photos and videos: a contact sheet, one photo's details, and its
     /// pictures from the source's own previews.
     Photos,
@@ -225,6 +231,11 @@ fn run(cli: Cli) -> Result<()> {
         Which::DatalibContacts => {
             let port = cli.port.context("-p <port> is required")?;
             datalib_contacts::serve(port)
+        }
+        // Builtins draw its chips and cards; nothing to write first.
+        Which::DatalibAnnotations => {
+            let port = cli.port.context("-p <port> is required")?;
+            datalib_annotations::serve(port)
         }
         Which::Photos => {
             if let Some(dir) = &cli.frontend_dir {

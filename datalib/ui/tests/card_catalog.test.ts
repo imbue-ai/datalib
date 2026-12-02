@@ -29,6 +29,7 @@ describe("the card catalog", () => {
   it("lists the developer tools apart from the views, each group by title", () => {
     const { views, devTools } = byAudience(galleryBuiltins());
     expect(views.map((e) => e.title)).toEqual([
+      "Annotations",
       "Contacts",
       "Embedding map",
       "Library",

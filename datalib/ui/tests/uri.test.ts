@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  parseAnnotation,
   parseApplet,
   parseContact,
   parseDoc,
@@ -7,6 +8,7 @@ import {
   parseGroup,
   parseNode,
   parseStep,
+  writeAnnotation,
   writeApplet,
   writeContact,
   writeGroup,
@@ -37,6 +39,7 @@ type Fixture = {
   step?: string;
   applet?: string;
   contact?: string;
+  annotation?: string;
   handle?: string;
   library?: string;
 };
@@ -62,6 +65,7 @@ describe("datalib names", () => {
     });
     it(`reads ${f.name} as a contact, a handle, or neither`, () => {
       expect(parseContact(name)).toEqual(f.contact ?? null);
+      expect(parseAnnotation(name)).toEqual(f.annotation ?? null);
       expect(parseHandle(name)).toEqual(f.handle ?? null);
     });
     for (const [id, write] of [
@@ -69,6 +73,7 @@ describe("datalib names", () => {
       [f.step, writeStep],
       [f.applet, writeApplet],
       [f.contact, writeContact],
+      [f.annotation, writeAnnotation],
       [f.handle, writeHandle],
     ] as const) {
       if (id) {
@@ -77,7 +82,17 @@ describe("datalib names", () => {
         });
       }
     }
-    if (f.doc || f.photo || f.node || f.group || f.step || f.applet || f.contact || f.handle) {
+    if (
+      f.doc ||
+      f.photo ||
+      f.node ||
+      f.group ||
+      f.step ||
+      f.applet ||
+      f.contact ||
+      f.annotation ||
+      f.handle
+    ) {
       it(`reads ${f.name}'s library`, () => {
         expect(split?.library ?? null).toEqual(f.library ?? null);
       });

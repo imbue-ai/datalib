@@ -17,5 +17,6 @@ pub mod repo;
 pub mod search;
 pub mod search_index;
 pub mod sort;
+pub mod source_said;
 pub mod terms_keys;
 pub mod view;

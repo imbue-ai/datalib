@@ -1,7 +1,29 @@
 # The Annotations applet: what a person says about anything
 
-*Proposal (2026-12-01). Step 1 is built (#2161); nothing else is. It
-follows the Library tree plan ([`library_tree.md`](library_tree.md)),
+*Proposal (2026-12-01). Step 1 is built (#2161). Steps 2, 4, 6 and 7
+are built (#2213), with step 3's chip menu, and steps 5 and 8 are not;
+where the build differs from what follows, this is what was built
+([`annotations/README.md`](../../../datalib/backend/annotations/README.md)
+is the reference):*
+
+- *Search reads what a person said when it runs, as terms of the shape
+  the index keeps for a source's labels and ratings, matched by the same
+  rules; a source's own stay in the index, and the grid applet's
+  `POST /said_by_sources` reads them for the Annotations card. Nothing is
+  copied either way.*
+- *The tree lists the labels directly under *Applets › Annotations*,
+  with no *Labels* node between, each drawn with ✊.*
+- *A chip's menu has one entry, *Annotate…*, which opens the
+  Annotations card on the thing: its labels, stars, thumbs, comments
+  and what its source said. A drop onto a link of a label in *Home*
+  does not file yet.*
+- *`comment:` finds a comment's words; free text does not. A reply is a
+  comment on an annotation's name; the card does not draw replies yet.*
+- *The first open also makes the label *Bookmarks*, an ordinary label.*
+- *A filing names its label by uuid, role or name; an annotation keeps
+  the name its target had (`shown_as`).*
+
+*It follows the Library tree plan ([`library_tree.md`](library_tree.md)),
 and replaces the labels plan of 2026-11-30, which put labels in
 *Home*, and where the contacts app keeps labels and `real`.*
 

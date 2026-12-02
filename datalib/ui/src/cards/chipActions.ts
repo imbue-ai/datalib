@@ -57,7 +57,8 @@ import {
 } from "./documentChip";
 import { nodeCardSource, nodeMenu } from "./nodeChip";
 import { outsideLink } from "@/outsideLink";
-import { parseNode, writeContact, writeDoc } from "@/uri";
+import { parseNode, writeContact, writeDoc, writeHandle } from "@/uri";
+import { annotationsSource } from "./annotations";
 import { CONTACT, type ChipRef } from "@/search/queryText";
 import { dateCopyText, dateMenu, dateWallText, dayQuery, parseStamp, sideQuery } from "./dates";
 import { labelMenu, labelQuery } from "./labelChip";
@@ -95,6 +96,7 @@ export const CHIP_ACTIONS = [
   "after",
   "browse",
   "add",
+  "annotate",
   "use-t0",
   "clear-t0",
 ] as const;
@@ -257,8 +259,40 @@ export function everythingWith(handle: string, mine: NormalizedContact[]): strin
   return mine.length === 1 ? contactQuery(mine[0]!.key) : searchQueryFor(handle);
 }
 
-/** A chip's right-click menu. */
+/** A chip's right-click menu, ending in *Annotate…* wherever what it
+ *  names can be annotated. */
 export function chipMenuOf(chip: Chip): ChipEntry[] {
+  return withAnnotate(chip.ref, ownMenuOf(chip));
+}
+
+/** The name an annotation about a chip's thing is about: a handle by its
+ *  link, a contact, a contact's page by its document, and anything else
+ *  with a `datalib:` name. Null for a date, and for a label a source drew,
+ *  which is the source's. */
+export function annotationTarget(ref: AnyChipRef): string | null {
+  switch (ref.kind) {
+    case "person":
+      return writeHandle(ref.handle);
+    case "contact":
+      return writeContact(ref.id);
+    case "page":
+      return writeDoc({ page: ref.page, section: null });
+    case "entity":
+    case "document":
+    case "node":
+      return ref.uri;
+    case "date":
+    case "label":
+      return null;
+  }
+}
+
+function withAnnotate(ref: AnyChipRef, entries: ChipEntry[]): ChipEntry[] {
+  if (entries.length === 0 || annotationTarget(ref) === null) return entries;
+  return [...entries, { id: "annotate", label: "Annotate\u2026", separator: true }];
+}
+
+function ownMenuOf(chip: Chip): ChipEntry[] {
   const { ref, shownAs } = chip;
   switch (ref.kind) {
     case "entity":
@@ -478,6 +512,11 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
     case "add":
       openChip(ref, host.seenIn ?? null, host.openCard, name);
       return;
+    case "annotate": {
+      const target = annotationTarget(ref);
+      if (target) host.openCard(annotationsSource({ target, name }));
+      return;
+    }
     case "log": {
       const source = ref.kind === "entity" ? entityLogSource(ref.uri) : null;
       if (source) host.openCard(source);

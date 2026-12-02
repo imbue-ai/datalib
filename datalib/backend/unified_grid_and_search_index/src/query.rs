@@ -48,6 +48,22 @@ pub struct FilterTerm<C: 'static> {
     /// For `at:`, what puts a row there, read when the search
     /// runs.
     pub arms: Arms,
+    /// On a key that finds what a person said ([`terms_keys::Said`]), the
+    /// rows of what their matching annotations are about, read when the
+    /// search runs; `None` finds none of theirs.
+    pub said: Option<SaidRows>,
+}
+
+/// The rows of what a person's annotations are about, by how each is
+/// found: a document's rows; a row itself (a message, a photo); what is
+/// directly in or filed under a place; every row with one of a person's
+/// handles in it, in any part.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SaidRows {
+    pub documents: Vec<String>,
+    pub rows: Vec<String>,
+    pub places: Vec<String>,
+    pub handles: Vec<String>,
 }
 
 /// Whether free text is searched by meaning too, and how near a document
@@ -160,6 +176,7 @@ impl<C: Column> ParsedQuery<C> {
                         quoted: t.quoted,
                         handles: None,
                         arms: Arms::UNREAD,
+                        said: None,
                     }),
                     Err(why) => {
                         refusal.get_or_insert(why);
@@ -218,6 +235,33 @@ impl<C: Column> ParsedQuery<C> {
         for t in &mut self.terms {
             if let Some(id) = contact_of(t).map(str::to_string) {
                 t.handles = Some(reached.get(&id).cloned().unwrap_or_default());
+            }
+        }
+        self
+    }
+
+    /// Each term on a key that finds what a person said: its place among
+    /// the terms, what kind of annotation, and how its value matches.
+    pub fn said_asked(&self) -> Vec<(usize, terms_keys::Said, TermsValue)> {
+        self.terms
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| match t.field {
+                Field::Terms(key) => key.said.map(|said| {
+                    let value = terms_keys::value_of(key, &t.value, t.quoted, ANY_VALUE);
+                    (i, said, value)
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The terms [`Self::said_asked`] named, each given the rows of what
+    /// the person said that it matches.
+    pub fn with_said_rows(mut self, rows: Vec<(usize, SaidRows)>) -> Self {
+        for (i, said) in rows {
+            if let Some(t) = self.terms.get_mut(i) {
+                t.said = Some(said);
             }
         }
         self
@@ -293,6 +337,7 @@ fn free_token<C>(raw: &str, terms: &mut Vec<FilterTerm<C>>, words: &mut Vec<Stri
         quoted,
         handles: None,
         arms: Arms::UNREAD,
+        said: None,
     };
     if !quoted && identifier(&text).is_some() {
         terms.push(filter(Field::Names, text));

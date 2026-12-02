@@ -20,6 +20,7 @@ rust_library(
         "//docs/dev:grid_rows.md",
         "//docs/dev:logging.md",
         "//docs/dev:step_protocol.md",
+        "//docs/user:annotations_app.md",
         "//docs/user:applets.md",
         "//docs/user:backing_up.md",
         "//docs/user:building_on_datalib.md",

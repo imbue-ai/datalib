@@ -63,6 +63,7 @@ import {
   type Shown,
   type TreeChip,
   type TreeNode,
+  ANNOTATIONS_NODE,
 } from "./library";
 
 // `root`: the `datalib:` name the tree is rooted at, for a pinned node;
@@ -336,6 +337,9 @@ function refreshHome(folder: TreeNode | null = null): Promise<void> {
     else await tree?.refresh();
     const open = folder && loaded.get(folder.id);
     if (open?.hasChildren) await tree?.expand(open);
+    // The labels a person makes are curated too, in the Annotations app.
+    const labels = loadedNamed(ANNOTATIONS_NODE);
+    if (labels) await tree?.refresh(labels);
   });
   return reading.catch((e) => console.warn("could not read Home again", e));
 }
@@ -521,7 +525,7 @@ watchEffect(() => {
   const el = titleEl.value;
   const opts = shown.value;
   if (!el || !opts) return;
-  if (opts.folder || opts.contactsLabel !== undefined) {
+  if (opts.folder || opts.annotationLabel !== undefined) {
     el.replaceChildren(paneTitle.value || opts.name || "");
     return;
   }
@@ -654,7 +658,8 @@ function refreshOpen(): Promise<void> {
 }
 const refreshOnFrame = oneAtATime(refreshOpen);
 
-// Another window's change to Home, or an agent's, reads it again here.
+// Another window's change to Home or to the labels, or an agent's, reads
+// it again here.
 let stopLive: (() => void) | null = null;
 onMounted(() => {
   stopLive = subscribeLive(

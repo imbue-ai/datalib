@@ -69,6 +69,15 @@ command = "datalib-applet unified_grid_and_search_index"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
+
+# The Annotations app: labels a person makes and nests, and the stars,
+# thumbs and comments they give anything, the contacts' labels among
+# them. Its store is `datalib_curated/datalib_annotations/`.
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
 "##;
 
 /// Write [`STARTER_CONFIG`] as `root`'s config, creating the root, unless

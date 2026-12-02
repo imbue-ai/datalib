@@ -86,6 +86,9 @@ pub enum SearchTermKind {
     /// above it, and its whole path: a photo's albums. What
     /// `collection:` finds it by.
     Collection = 21,
+    /// The row's thumbs up or down, `up` or `down`, where its source has
+    /// one: a Lightroom photo picked or rejected. What `pick:` finds it by.
+    Pick = 22,
 }
 
 impl SearchTermKind {
@@ -135,7 +138,8 @@ impl SearchTermKind {
             SearchTermKind::Author
             | SearchTermKind::Name
             | SearchTermKind::Participant
-            | SearchTermKind::Rating => 1,
+            | SearchTermKind::Rating
+            | SearchTermKind::Pick => 1,
         }
     }
 
@@ -162,6 +166,7 @@ impl SearchTermKind {
             | SearchTermKind::Keyword
             | SearchTermKind::Pictured
             | SearchTermKind::Rating
+            | SearchTermKind::Pick
             | SearchTermKind::Collection => false,
         }
     }

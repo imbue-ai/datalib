@@ -11,6 +11,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from curate_tng_annotations import annotate
 from curated_client import Applets, png
 
 a = Applets(sys.argv[1])
@@ -160,45 +161,18 @@ print(
                     "handles": ["gitlab:gitlab.com/worf-rozhenko"],
                     "reason": "GitLab's name for the account is Worf",
                     "confidence": 0.8,
-                    "labels": [],
                 },
                 {
                     "contact_id": data,
                     "handles": ["tel:+15551234001"],
                     "reason": "Beeper shows this number as Mr. Data",
                     "confidence": 0.6,
-                    "labels": [],
                 },
                 {
                     "contact_id": worf,
                     "handles": ["tel:+12025550153"],
                     "reason": "a security chief's number",
                     "confidence": 0.3,
-                    "labels": [],
-                },
-            ],
-            "handles": [
-                {
-                    "handle": "email:lcars@enterprise.starfleet",
-                    "labels": [
-                        {
-                            "label": "real",
-                            "applies": True,
-                            "reason": "the ship's own status mail",
-                            "confidence": 0.9,
-                        }
-                    ],
-                },
-                {
-                    "handle": "email:prizes@quarks.example",
-                    "labels": [
-                        {
-                            "label": "real",
-                            "applies": False,
-                            "reason": "a prize draw nobody entered",
-                            "confidence": 0.9,
-                        }
-                    ],
                 },
             ],
         },
@@ -207,31 +181,60 @@ print(
 a.contacts(
     "POST",
     "/review/confirm",
-    {
-        "subjects": [
-            "gitlab:gitlab.com/worf-rozhenko",
-            "email:lcars@enterprise.starfleet",
-            "email:prizes@quarks.example",
-        ]
-    },
+    {"subjects": ["gitlab:gitlab.com/worf-rozhenko"]},
 )
 a.contacts("POST", "/review/reject", {"subjects": ["tel:+12025550153"]})
 
-senior = [f"contact:{c}" for c in (picard, riker, data, troi, worf, geordi, beverly)]
-a.contacts(
+# Labels were the contacts app's when the checked-in stores were made, and
+# the Annotations app copied them when it first opened its store; from
+# nothing, they go to the Annotations app directly. The agent's `real`
+# on two senders, which Picard confirmed:
+said = a.annotations(
     "POST",
-    "/label",
-    {"subjects": senior, "label": "Senior staff (Datalib)", "applies": True},
-)
-a.contacts(
-    "POST",
-    "/label",
+    "/proposals",
     {
-        "subjects": ["tel:+12025550142"],
-        "label": "Senior staff (Datalib)",
-        "applies": False,
+        "agent": "tng-curator",
+        "run": "tng-seed",
+        "annotations": [
+            {
+                "target": "email:lcars@enterprise.starfleet",
+                "kind": "filing",
+                "role": "real",
+                "value": 1,
+                "reason": "the ship's own status mail",
+                "confidence": 0.9,
+            },
+            {
+                "target": "email:prizes@quarks.example",
+                "kind": "filing",
+                "role": "real",
+                "value": 0,
+                "reason": "a prize draw nobody entered",
+                "confidence": 0.9,
+            },
+        ],
     },
 )
+waiting = a.annotations("GET", "/suggestions")["suggestions"]
+a.annotations(
+    "POST",
+    "/review/confirm",
+    {"annotations": [w["annotation_uuid"] for w in waiting]},
+)
+senior = [
+    f"datalib:contact/{c}" for c in (picard, riker, data, troi, worf, geordi, beverly)
+]
+a.annotations(
+    "POST",
+    "/file",
+    {"targets": senior, "label": "Senior staff (Datalib)", "in": True},
+)
+a.annotations(
+    "POST",
+    "/file",
+    {"targets": ["tel:+12025550142"], "label": "Senior staff (Datalib)", "in": False},
+)
+annotate(a)
 
 # Minor problems, muted: two by Picard, one by an agent, and an info row.
 print(
@@ -259,9 +262,9 @@ for path, name in [
 a.link("datalib:group/tng_email", "tng_email", parent=away)
 ten_forward = a.place("Sources", "slack", "USS Enterprise NCC-1701-D", "#ten-forward")
 a.link(ten_forward, "#ten-forward")
-# An applet and a contact label under Home: links the tree resolves outside
-# the index, the applet from the config and the label from the contacts
+# An applet and a label under Home: links the tree resolves outside the
+# index, the applet from the config and the label from the Annotations
 # store.
 a.link("datalib:applet/datalib_contacts", "Contacts")
-senior_label = a.place("Applets", "Contacts", "Senior staff (Datalib)")
+senior_label = a.place("Applets", "Annotations", "Senior staff (Datalib)")
 a.link(senior_label, "Senior staff (Datalib)")

@@ -181,13 +181,8 @@ export function mergeInto(anchor: ContactRow, targets: ContactRow[]): ContactRow
   return targets.filter((r) => r.key !== anchor.key);
 }
 
-/** The rows whose name, address, number or note holds every word of
- *  `text`, ignoring case; every row for blank text. */
-/** The rows that carry `label`; every row for none. */
-export function withLabel(rows: ContactRow[], label: string | null): ContactRow[] {
-  return label === null ? rows : rows.filter((r) => r.labels.some((l) => l.text === label));
-}
-
+/** The rows whose name, address, number, note or labels hold every word
+ *  of `text`, ignoring case; every row for blank text. */
 export function filterContacts(rows: ContactRow[], text: string): ContactRow[] {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return rows;

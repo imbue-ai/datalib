@@ -26,12 +26,25 @@ export const CONTACTS_APP: BuiltinApplet = {
   group: "unified_grid_and_search_index",
   label: "Contacts app",
   blurb: "Your own record of who each email address, number and handle is.",
-  keywords: ["contacts", "people", "person", "handles", "link", "labels", "app"],
+  keywords: ["contacts", "people", "person", "handles", "link", "app"],
   icon: "contacts",
   about:
     "Links the addresses, numbers and handles your sources see to the people they belong to: " +
     "every chip then shows the person's name, and a search for them finds them under every " +
     "handle. Your links live in a store of their own; no source changes.",
+};
+
+export const ANNOTATIONS_APP: BuiltinApplet = {
+  id: "datalib_annotations",
+  group: "unified_grid_and_search_index",
+  label: "Annotations app",
+  blurb: "Your own labels, stars, thumbs up or down and comments on anything.",
+  keywords: ["annotations", "labels", "tags", "stars", "rating", "comments", "bookmarks", "app"],
+  icon: null,
+  about:
+    "Lets you file anything under labels of your own, nested as you like, and give it stars, a " +
+    "thumbs up or down, or a comment, from any chip's menu. Search finds them beside your " +
+    "sources' own labels and ratings. They live in a store of their own; no source changes.",
 };
 
 export const PHOTOS_APP: BuiltinApplet = {
@@ -46,7 +59,7 @@ export const PHOTOS_APP: BuiltinApplet = {
     "newest first, from Lightroom catalogs today. It reads what the sources have already synced.",
 };
 
-export const BUILTIN_APPLETS: BuiltinApplet[] = [CONTACTS_APP, PHOTOS_APP];
+export const BUILTIN_APPLETS: BuiltinApplet[] = [CONTACTS_APP, ANNOTATIONS_APP, PHOTOS_APP];
 
 export function builtinApplet(id: string): BuiltinApplet | undefined {
   return BUILTIN_APPLETS.find((a) => a.id === id);

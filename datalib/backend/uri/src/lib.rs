@@ -39,6 +39,10 @@ pub enum Name {
     /// One of your contacts, by its id in the contacts store; the
     /// contacts app is where it lives.
     Contact { id: String },
+    /// Something a person or an agent said about a thing (a filing under
+    /// a label, stars, a pick, a comment), by its id in the Annotations
+    /// store; the Annotations app is where it lives.
+    Annotation { id: String },
     /// A way to reach someone (docs/dev/contacts.md § "Handles"). It can
     /// be on several contacts and in any source, so it lives nowhere in
     /// the tree.
@@ -53,6 +57,7 @@ const GROUP: &str = "group/";
 const STEP: &str = "step/";
 const APPLET: &str = "applet/";
 const CONTACT: &str = "contact/";
+const ANNOTATION: &str = "annotation/";
 
 impl Name {
     /// A page, at `section` when it is not the page itself.
@@ -83,6 +88,7 @@ impl Name {
             Name::Step { id } => format!("{SCHEME}{STEP}{id}"),
             Name::Applet { id } => format!("{SCHEME}{APPLET}{id}"),
             Name::Contact { id } => format!("{SCHEME}{CONTACT}{id}"),
+            Name::Annotation { id } => format!("{SCHEME}{ANNOTATION}{id}"),
             Name::Handle(handle) => handle.to_uri(),
         }
     }
@@ -97,6 +103,10 @@ impl Name {
         let rest = s.strip_prefix(SCHEME)?;
         if let Some(id) = rest.strip_prefix(CONTACT) {
             return datalib_uuid_text::is_dashed(id).then(|| Name::Contact { id: id.to_string() });
+        }
+        if let Some(id) = rest.strip_prefix(ANNOTATION) {
+            return datalib_uuid_text::is_dashed(id)
+                .then(|| Name::Annotation { id: id.to_string() });
         }
         if let Some(id) = rest.strip_prefix(PHOTO) {
             return datalib_uuid_text::is_dashed(id).then(|| Name::photo(id));
@@ -242,6 +252,8 @@ mod tests {
         applet: Option<String>,
         #[serde(default)]
         contact: Option<String>,
+        #[serde(default)]
+        annotation: Option<String>,
         /// A handle as it is stored, `<kind>:<value>`.
         #[serde(default)]
         handle: Option<String>,
@@ -274,6 +286,7 @@ mod tests {
                 .or(f.step.map(|id| Name::Step { id }))
                 .or(f.applet.map(|id| Name::Applet { id }))
                 .or(f.contact.map(|id| Name::Contact { id }))
+                .or(f.annotation.map(|id| Name::Annotation { id }))
                 .or(f
                     .handle
                     .map(|h| Name::Handle(Handle::rebuild(&h).expect("a handle"))));

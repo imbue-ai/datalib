@@ -10,6 +10,7 @@
 // your contact or takes it off.
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { formatStamp } from "@/config/timeFormat";
+import { writeContact } from "@/uri";
 import { confirmAction } from "@/desktop";
 import { contactSubject, personSource, searchSource } from "./cardSources";
 import { isBrowserClick } from "./chatLink";
@@ -21,7 +22,6 @@ import EntityChip from "./EntityChip.ce.vue";
 import { contactPageCell, contactPages } from "./contactPages";
 import {
   chipCell,
-  confirmReview,
   contactCell,
   addedSummary,
   addPeople,
@@ -31,16 +31,12 @@ import {
   hasContactsApp,
   identifierCell,
   isMinted,
-  labelContact,
-  labelCounts,
-  labelsOf,
   linkHandle,
   mergeContacts,
   nameOf,
   NOBODY,
   notTheirs,
   people,
-  rejectReview,
   searchContacts,
   setMe,
   setStoppedWorking,
@@ -82,7 +78,13 @@ import {
   type PersonSection,
 } from "./person";
 import SuggestionItem from "./SuggestionItem.ce.vue";
-import { loadSuggestions, suggestionsAbout, type Suggestion } from "./suggestions";
+import {
+  answerSuggestions,
+  loadSuggestions,
+  suggestionsAbout,
+  type Suggestion,
+} from "./suggestions";
+import { file, labelsOn, labelText, type Annotation } from "./annotations";
 import type { CardCtx } from "./types";
 
 const props = defineProps<{ ctx: CardCtx; subject: string; seenIn: string | null }>();
@@ -148,8 +150,9 @@ async function ask() {
     await people.ask(shownHandles(now));
     await entities.ask(now.sections.map((x) => sourceUri(x.sourceId)));
     turnedDown.value = now.mine ? await notTheirs(now.mine.key) : new Set();
-    myLabels.value = now.mine ? await labelsOf(now.mine.key) : [];
-    knownLabels.value = now.mine ? (await labelCounts()).map((l) => l.label) : [];
+    const labelled = now.mine ? await labelsOn(writeContact(now.mine.key)) : null;
+    myLabels.value = labelled?.on ?? [];
+    knownLabels.value = (labelled?.known ?? []).map((l) => l.path.join(" \u203a "));
     waiting.value = await suggested;
   } catch (e) {
     error.value = (e as Error).message;
@@ -379,7 +382,7 @@ async function answerSuggestion(s: Suggestion, yes: boolean) {
   busy.value = true;
   error.value = null;
   try {
-    await (yes ? confirmReview : rejectReview)([s.subject]);
+    await answerSuggestions([s], yes);
     await ask();
   } catch (e) {
     error.value = (e as Error).message;
@@ -432,27 +435,32 @@ async function addAll(s: PersonSection) {
   });
 }
 
-/// Your contact's labels, and every label your contacts carry, which the
-/// box offers.
-const myLabels = ref<string[]>([]);
+/// Your contact's labels, in the Annotations app, and every label you
+/// made, which the box offers.
+const myLabels = ref<Annotation[]>([]);
 const knownLabels = ref<string[]>([]);
 const newLabel = ref("");
-const offeredLabels = computed(() => knownLabels.value.filter((l) => !myLabels.value.includes(l)));
+const offeredLabels = computed(() => {
+  const on = new Set(myLabels.value.map((a) => (a.label_path ?? []).join(" \u203a ")));
+  return knownLabels.value.filter((l) => !on.has(l));
+});
 
 async function giveLabel() {
   const mine = model.value.mine;
   const label = newLabel.value.trim();
   if (!mine || !label) return;
   await act(async () => {
-    await labelContact(mine.key, label, true);
+    await file([writeContact(mine.key)], { label }, true, nameOf(mine));
     newLabel.value = "";
     await ask();
   });
 }
 
-async function takeLabel(label: string) {
+async function takeLabel(a: Annotation) {
   const mine = model.value.mine;
-  if (mine) await act(() => labelContact(mine.key, label, false).then(ask));
+  if (!mine || !a.label_uuid) return;
+  const uuid = a.label_uuid;
+  await act(() => file([writeContact(mine.key)], { label_uuid: uuid }, null).then(ask));
 }
 
 // ── The page's menu, for your contact ─────────────────────────────────
@@ -866,12 +874,12 @@ const headPhoto = computed(() => {
     <section v-if="model.mine" class="person-section person-mine" aria-label="Your contact">
       <h2 class="person-source">Your contact</h2>
       <div class="person-labels" role="group" aria-label="Labels">
-        <span v-for="l in myLabels" :key="l" class="person-label">
-          {{ l }}
+        <span v-for="l in myLabels" :key="l.annotation_uuid" class="person-label">
+          {{ labelText(l.label_path ?? []) }}
           <button
             type="button"
             class="person-label-off"
-            :aria-label="`Take the label ${l} off`"
+            :aria-label="`Take the label ${(l.label_path ?? []).join(' \u203a ')} off`"
             :disabled="busy"
             @click.stop="takeLabel(l)"
           >

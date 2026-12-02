@@ -132,6 +132,10 @@ fn generate() -> String {
          # chips and search read. `datalib-step help contacts-app`.\n\
          [[applets]]\ngroup = \"{DOCUMENT_INDEX}\"\nid = \"datalib_contacts\"\n\
          command = \"datalib-applet datalib_contacts\"\n\n\
+         # The Annotations app: labels, stars, thumbs and comments on anything, the\n\
+         # contacts' labels among them. `datalib-step help annotations-app`.\n\
+         [[applets]]\ngroup = \"{DOCUMENT_INDEX}\"\nid = \"datalib_annotations\"\n\
+         command = \"datalib-applet datalib_annotations\"\n\n\
          # The time-series index reads every source's time series, without copying\n\
          # the points, for the charts.\n\
          [[groups]]\nid = \"{TIME_SERIES_INDEX}\"\nname = \"Time Series Index\"\n\n\

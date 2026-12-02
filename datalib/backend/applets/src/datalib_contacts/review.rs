@@ -1,17 +1,17 @@
-//! The contacts app's review routes: an agent proposes links, contacts
-//! and labels in one batch; a person says Yes or No to each suggestion,
-//! or labels a contact or a sender. `datalib_contacts::review` holds the
-//! rules.
+//! The contacts app's review routes: an agent proposes links and
+//! contacts in one batch; a person says Yes or No to each suggestion.
+//! `datalib_contacts::review` holds the rules.
 
 use axum::{extract::State, response::Json};
 use datalib_contacts::review::Proposals;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::api::{Api, RouteKind, Verb};
+use super::ContactsApi;
 use super::{refused, ApiError, AppState};
+use crate::route_list::{RouteKind, Verb};
 
-pub(super) fn add_routes(api: Api) -> Api {
+pub(super) fn add_routes(api: ContactsApi) -> ContactsApi {
     use RouteKind::{Person, Propose, Read};
     use Verb::{Get, Post};
     api.add(
@@ -19,17 +19,17 @@ pub(super) fn add_routes(api: Api) -> Api {
         "/proposals",
         Propose,
         "an agent's batch, one commit: `{agent, run?, contacts: [{contact_id?, name?, handles, \
-         reason?, confidence?, labels}], handles: [{handle, labels}]}`, each label `{label, \
-         applies?, reason?, confidence?}`, a confidence 0 to 1. Answers `{contacts_created, \
-         linked, labelled, skipped: [{what, why}]}`",
+         reason?, confidence?}]}`, a confidence 0 to 1. Answers `{contacts_created, linked, \
+         skipped: [{what, why}]}`. Labels are the Annotations app's: a batch carrying them is \
+         refused",
         propose,
     )
     .add(
         Get,
         "/review/items",
         Read,
-        "the review as plain records: every contact or handle with anything an agent proposed \
-         or a label, and who said so",
+        "the review as plain records: every contact with anything an agent proposed, and who \
+         said so",
         review_items,
     )
     .add(
@@ -37,9 +37,9 @@ pub(super) fn add_routes(api: Api) -> Api {
         "/suggestions",
         Read,
         "`{suggestions}`: what agents suggested that waits for the person, least sure first: \
-         each a new contact, handles for an existing one, or labels, with the `subject` that \
-         `/review/confirm` (Yes) and `/review/reject` (No) take. None of it is a contact, a \
-         link or a label anything else reads until Yes",
+         each a new contact or handles for an existing one, with the `subject` that \
+         `/review/confirm` (Yes) and `/review/reject` (No) take. None of it is a contact or a \
+         link anything else reads until Yes",
         suggestions,
     )
     .add(
@@ -55,13 +55,6 @@ pub(super) fn add_routes(api: Api) -> Api {
         Person,
         "`{subjects}`: turn down everything an agent proposed",
         reject,
-    )
-    .add(
-        Post,
-        "/label",
-        Person,
-        "`{subjects, label, applies}`: the person's in (`true`), out (`false`) or unknown (`null`)",
-        label,
     )
     .add(
         Get,
@@ -114,29 +107,4 @@ async fn reject(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let n = store.reject(&body.subjects).await.map_err(refused)?;
     Ok(Json(json!({ "turned_down": n })))
-}
-
-/// `applies` is in (`true`), out (`false`) or unknown again (`null`).
-#[derive(Deserialize)]
-struct LabelBody {
-    subjects: Vec<String>,
-    label: String,
-    applies: Option<bool>,
-}
-
-async fn label(
-    State(store): AppState,
-    Json(body): Json<LabelBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let mut changed = 0;
-    for s in &body.subjects {
-        if store
-            .set_label(s, &body.label, body.applies)
-            .await
-            .map_err(refused)?
-        {
-            changed += 1;
-        }
-    }
-    Ok(Json(json!({ "changed": changed })))
 }

@@ -1,7 +1,6 @@
-//! Every route of the contacts app, registered together with what it says
-//! about itself, so what `GET /` and `--help` list is what the router serves.
-
-use std::sync::Arc;
+//! Every route of an applet a person and an agent both call (the contacts
+//! app, the Annotations app), registered together with what it says about
+//! itself, so what `GET /` and `--help` list is what the router serves.
 
 use axum::{
     handler::Handler,
@@ -9,7 +8,6 @@ use axum::{
     routing::{get, on, MethodFilter},
     Router,
 };
-use datalib_contacts::Store;
 use serde::Serialize;
 use serde_json::json;
 use strum::{IntoStaticStr, VariantArray};
@@ -17,7 +15,7 @@ use strum::{IntoStaticStr, VariantArray};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, IntoStaticStr)]
 #[serde(rename_all = "UPPERCASE")]
 #[strum(serialize_all = "UPPERCASE")]
-pub(super) enum Verb {
+pub(crate) enum Verb {
     Get,
     Post,
     Put,
@@ -40,7 +38,7 @@ impl Verb {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
-pub(super) enum RouteKind {
+pub(crate) enum RouteKind {
     Read,
     Propose,
     Person,
@@ -64,33 +62,41 @@ impl RouteKind {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub(super) struct Route {
+pub(crate) struct Route {
     pub method: Verb,
     pub path: &'static str,
     pub kind: RouteKind,
     pub does: &'static str,
 }
 
-const ABOUT: &str = "The contacts app: a person's own record of who a handle is. A contact \
-                     holds handles (an email address, a number, a Slack id), and every chip \
-                     and `with:contact:<id>` search follows those links at once, with no \
-                     re-render. It also holds labels on people and senders (`real`: not spam), \
-                     and what a person turned down.";
-const MOUNT: &str = "/applet/datalib_contacts/";
 const AUTH: &str =
     "Through datalib-http, with `Authorization: Bearer <data_root>/system/api-token`.";
-const FOR_AGENTS: &str = "To link handles to contacts, send them to `POST /proposals`, not \
-                          `POST /link`. Read `GET /review/items` and `GET /not_linked` first.";
-const GUIDE: &str = "datalib-step help contacts-app";
 
-#[derive(Default)]
-pub(super) struct Api {
-    router: Router<Arc<Store>>,
-    routes: Vec<Route>,
+/// What an applet says about itself at the top of its route list.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct About {
+    pub about: &'static str,
+    pub mount: &'static str,
+    pub for_agents: &'static str,
+    pub guide: &'static str,
 }
 
-impl Api {
-    pub(super) fn add<H, T>(
+pub(crate) struct Api<S> {
+    router: Router<S>,
+    routes: Vec<Route>,
+    about: About,
+}
+
+impl<S: Clone + Send + Sync + 'static> Api<S> {
+    pub(crate) fn new(about: About) -> Self {
+        Api {
+            router: Router::new(),
+            routes: Vec::new(),
+            about,
+        }
+    }
+
+    pub(crate) fn add<H, T>(
         mut self,
         method: Verb,
         path: &'static str,
@@ -99,7 +105,7 @@ impl Api {
         handler: H,
     ) -> Self
     where
-        H: Handler<T, Arc<Store>>,
+        H: Handler<T, S>,
         T: 'static,
     {
         self.router = self.router.route(path, on(method.filter(), handler));
@@ -113,8 +119,8 @@ impl Api {
     }
 
     /// The router, with `GET /` answering the list of everything added.
-    pub(super) fn into_router(self) -> Router<Arc<Store>> {
-        let answer = about(&self.routes);
+    pub(crate) fn into_router(self) -> Router<S> {
+        let answer = about(self.about, &self.routes);
         self.router.route(
             "/",
             get(move || {
@@ -124,12 +130,19 @@ impl Api {
         )
     }
 
-    pub(super) fn routes(&self) -> &[Route] {
+    /// The same list as `GET /`, for `--help`, where there is no server
+    /// to ask.
+    pub(crate) fn help_text(&self) -> String {
+        help_text(self.about, &self.routes)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn routes(&self) -> &[Route] {
         &self.routes
     }
 }
 
-fn about(routes: &[Route]) -> serde_json::Value {
+fn about(a: About, routes: &[Route]) -> serde_json::Value {
     let kinds: serde_json::Map<String, serde_json::Value> = RouteKind::VARIANTS
         .iter()
         .map(|k| {
@@ -138,23 +151,26 @@ fn about(routes: &[Route]) -> serde_json::Value {
         })
         .collect();
     json!({
-        "about": ABOUT,
-        "mount": MOUNT,
+        "about": a.about,
+        "mount": a.mount,
         "auth": AUTH,
-        "for_agents": FOR_AGENTS,
+        "for_agents": a.for_agents,
         "handles": datalib_handle::SPELLING,
-        "guide": GUIDE,
+        "guide": a.guide,
         "kinds": kinds,
         "routes": routes,
     })
 }
 
-/// The same list as `GET /`, for `--help`, where there is no server to ask.
-pub(super) fn help_text(routes: &[Route]) -> String {
+fn help_text(a: About, routes: &[Route]) -> String {
     let mut out = format!(
-        "{ABOUT}\n\nServed under {MOUNT}\n{AUTH}\n{FOR_AGENTS}\nThe handles: {}.\nThe guide: \
-         `{GUIDE}`. `GET /` on the running applet answers this list as JSON.\n",
-        datalib_handle::SPELLING
+        "{}\n\nServed under {}\n{AUTH}\n{}\nThe handles: {}.\nThe guide: \
+         `{}`. `GET /` on the running applet answers this list as JSON.\n",
+        a.about,
+        a.mount,
+        a.for_agents,
+        datalib_handle::SPELLING,
+        a.guide
     );
     for &kind in RouteKind::VARIANTS {
         let name: &'static str = kind.into();

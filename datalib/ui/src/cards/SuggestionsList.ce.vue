@@ -1,14 +1,15 @@
 <script setup lang="ts">
 // The contacts card's suggestions: everything agents suggested that waits
 // for the person, least sure first, each with Yes and No, and Yes to all
-// for each run of an agent. Until Yes none of it is a contact, a link or
-// a label anything reads (docs/dev/contacts.md § "The contacts list").
+// for each run of an agent: the contacts app's links and the Annotations
+// app's labels on people (`suggestions.ts`). Until Yes none of it is a
+// contact, a link or a label anything reads (docs/dev/contacts.md § "The
+// contacts list").
 import { computed, ref } from "vue";
 import { pushToast } from "@/toasts";
 import { chipElAt, chipOf, runChipAction } from "./chipActions";
-import { confirmReview, rejectReview } from "./contacts";
 import SuggestionItem from "./SuggestionItem.ce.vue";
-import { runsOf, type Run, type Suggestion } from "./suggestions";
+import { answerSuggestions, runsOf, type Run, type Suggestion } from "./suggestions";
 import type { CardCtx } from "./types";
 
 const props = defineProps<{ ctx: CardCtx; suggestions: Suggestion[] }>();
@@ -22,7 +23,8 @@ async function answer(subjects: string[], yes: boolean) {
   busy.value = true;
   error.value = null;
   try {
-    const n = await (yes ? confirmReview(subjects) : rejectReview(subjects));
+    const asked = props.suggestions.filter((s) => subjects.includes(s.subject));
+    const n = await answerSuggestions(asked, yes);
     if (subjects.length > 1) pushToast(`Said yes to ${n} suggestions`, "info");
     emit("changed");
   } catch (e) {

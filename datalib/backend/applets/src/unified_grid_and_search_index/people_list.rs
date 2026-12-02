@@ -1,10 +1,11 @@
 //! The contacts list's counts and its Unfiled tab: how much each contact
 //! and each author on no contact wrote, from the grid's rows, which is
 //! what `from:` finds (docs/dev/contacts.md §"How much someone wrote").
-//! Who is filed is read from the contacts store, a detached read; the
-//! `datalib_contacts` applet stays its one writer.
+//! Who is filed is read from the contacts store, and who is spam from
+//! the Annotations store, each a detached read; each applet stays its
+//! store's one writer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -27,6 +28,26 @@ async fn filing(root: &std::path::Path) -> anyhow::Result<Filing> {
     let filing = reader.filing().await;
     reader.close().await;
     filing
+}
+
+/// The senders a person or an agent filed out of the label with the role
+/// `real` (spam), as handles are stored; a contact filed out is no
+/// sender. None on a root without an Annotations store.
+async fn not_real(root: &std::path::Path) -> anyhow::Result<BTreeSet<String>> {
+    use datalib_annotations::{read::AnnotationsReader, Role};
+    let Some(reader) = AnnotationsReader::open(root).await? else {
+        return Ok(BTreeSet::new());
+    };
+    let said = reader.said().await;
+    reader.close().await;
+    Ok(said?
+        .filed_out_of(Role::Real)
+        .iter()
+        .filter_map(|t| match datalib_uri::Name::parse(t) {
+            Some(datalib_uri::Name::Handle(h)) => Some(h.as_str().to_string()),
+            _ => None,
+        })
+        .collect())
 }
 
 fn failed(what: &str, e: impl std::fmt::Display) -> StatusCode {
@@ -87,10 +108,13 @@ pub(super) async fn unfiled(
         .await
         .map_err(|e| failed("could not read the account's handles", format!("{e:#}")))?
         .unwrap_or_default();
+    let not_real = not_real(&s.root)
+        .await
+        .map_err(|e| failed("could not read who is spam", format!("{e:#}")))?;
     let filed = Filed {
         held: filing.held,
         accounts: accounts.into_iter().collect(),
-        not_real: filing.not_real,
+        not_real,
     };
     let rows: Vec<Value> = authors::unfiled(&all, &filed, ask.not_real)
         .into_iter()

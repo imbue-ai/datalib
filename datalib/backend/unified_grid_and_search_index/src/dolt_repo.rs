@@ -1420,6 +1420,29 @@ impl IndexRepo for DoltRepo {
             .map_err(|e| RepoError::Internal(format!("read the nodes above {uuid}: {e}")))
     }
 
+    async fn said_by_sources(
+        &self,
+        documents: &[String],
+        rows: &[String],
+    ) -> Result<Vec<crate::source_said::SourceSaid>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(Vec::new());
+        };
+        let json = |v: &[String]| serde_json::Value::from(v.to_vec()).to_string();
+        let found: Vec<(i64, String, String)> = crate::source_said::SOURCE_SAID_SQL
+            .query_as()
+            .bind(json(documents))
+            .bind(json(rows))
+            .bind(crate::source_said::kind_codes())
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("read what the sources said: {e}")))?;
+        Ok(found
+            .into_iter()
+            .filter_map(|(kind, value, source)| crate::source_said::said_of(kind, value, source))
+            .collect())
+    }
+
     async fn sources_with_places(&self) -> Result<Vec<String>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());

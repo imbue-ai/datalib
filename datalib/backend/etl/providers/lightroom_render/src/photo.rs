@@ -30,7 +30,8 @@ use crate::xmp::{self, XmpFields};
 ///     ones too, a person keyword under People and a smart collection
 ///     among the collections; a photo is filed under each person in it,
 ///     and its document carries its own node alone.
-pub const RENDER_VERSION: u32 = 8;
+/// v9: a pick term, `up` for a picked photo and `down` for a rejected one.
+pub const RENDER_VERSION: u32 = 9;
 
 pub const SOURCE_LABEL: &str = "Lightroom";
 
@@ -232,7 +233,8 @@ fn grid_row(
 }
 
 /// What a photo answers to in search: its keywords and every keyword
-/// above them; the people in it; its rating; its collections, each by
+/// above them; the people in it; its rating and its pick flag; its
+/// collections, each by
 /// its name, the sets above it and its whole path; its place names; its
 /// caption, title and Lightroom's own id. Its location is the row's own
 /// column, which `place:<cell>` reads. Keywords, people and albums are
@@ -263,6 +265,12 @@ pub fn terms(photo: &NormalizedPhoto, image: &ImageRow) -> Vec<SearchTerm> {
             .filter(|r| (1..=5).contains(r))
             .map(|r| term(SearchTermKind::Rating, &r.to_string())),
     );
+    out.extend(
+        photo
+            .pick
+            .and_then(pick_word)
+            .map(|w| term(SearchTermKind::Pick, w)),
+    );
     out.extend(photo.place.names().map(place));
     out.extend(
         photo
@@ -281,6 +289,16 @@ pub fn terms(photo: &NormalizedPhoto, image: &ImageRow) -> Vec<SearchTerm> {
         &image.id_global,
     ));
     out
+}
+
+/// A pick flag as `pick:` reads it, the words a person's thumbs read as
+/// too: `up` for picked (1), `down` for rejected (-1); none for neither.
+fn pick_word(pick: i8) -> Option<&'static str> {
+    match pick {
+        1 => Some("up"),
+        -1 => Some("down"),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 fn stores(data_root: &Path) -> Vec<PathBuf> {
     vec![
         datalib_contacts::store_path(data_root),
+        datalib_annotations::store_path(data_root),
         datalib_problem_mutes::store_path(data_root),
         datalib_home::store_path(data_root),
     ]
@@ -82,8 +83,9 @@ pub fn copy_in(src: &Path, data_root: &Path) {
 }
 
 /// Each store opened as its one writer opens it at launch, which runs
-/// its migrations up to this build's shape: the contacts applet's
-/// `Store::open`, and the index applet's opens of the mutes
+/// its migrations up to this build's shape: the contacts applet's and
+/// the Annotations applet's `Store::open`, and the index applet's opens
+/// of the mutes
 /// (`applets/src/unified_grid_and_search_index/mutes.rs`) and of Home
 /// (`home.rs` there).
 pub fn open_as_owners(data_root: &Path) {
@@ -92,6 +94,10 @@ pub fn open_as_owners(data_root: &Path) {
             .await
             .expect("the contacts applet's open of the checked-in contacts store");
         contacts.close().await;
+        let annotations = datalib_annotations::Store::open(data_root)
+            .await
+            .expect("the Annotations applet's open of the checked-in Annotations store");
+        annotations.close().await;
         let mutes = datalib_etl::doltlite_raw::open_curated(
             &datalib_problem_mutes::store_path(data_root),
             datalib_problem_mutes::DDL,
@@ -247,14 +253,17 @@ fn sources(found: &[(String, String)]) -> Value {
 /// What the curated stores come to over this root's data, as the app's
 /// search answers: for each contact, the sources each of its handles and
 /// the contact itself reach; for `from:me`, the same per handle of the
-/// contact marked as you; for each mute, the problem it mutes; for each
-/// link under *Home*, what it names.
+/// contact marked as you; for each label a person filed something under,
+/// the sources `label:` reaches; for each mute, the problem it mutes; for
+/// each link under *Home*, what it names.
 ///
 /// Fails on a handle no document has, a merged-away contact that finds
 /// other rows than its survivor, a group that misses a member's rows, a
 /// `from:me` that misses a row from a handle of the contact marked as
-/// you, a mute that names no problem or that the counts still count, and
-/// a link to a node, a source or a contact this root does not have.
+/// you, a label with something filed under it that `label:` finds nothing
+/// for, a mute that names no problem or that the counts still count, and
+/// a link to a node, a source, a contact or a label this root does not
+/// have.
 pub fn overlay(applet: &Path, data_root: &Path) -> Value {
     let store = raw_dump(&datalib_contacts::store_path(data_root));
     let s = |row: &Value, k: &str| row[k].as_str().map(str::to_string);
@@ -341,6 +350,7 @@ pub fn overlay(applet: &Path, data_root: &Path) -> Value {
     }
     from_me.insert("from:me".to_string(), sources(&me));
 
+    let annotations = annotations_overlay(data_root, &find, &mut failures);
     let mutes = mutes_overlay(data_root, &mut failures);
     let home = home_overlay(data_root, &mut failures);
     assert!(
@@ -348,7 +358,63 @@ pub fn overlay(applet: &Path, data_root: &Path) -> Value {
         "the curated stores do not fit this root's data:\n  {}",
         failures.join("\n  ")
     );
-    json!({ "contacts": contacts, "me": from_me, "mutes": mutes, "home": home })
+    json!({
+        "contacts": contacts,
+        "me": from_me,
+        "annotations": annotations,
+        "mutes": mutes,
+        "home": home,
+    })
+}
+
+/// Each label a person filed something under finds it with `label:`, as
+/// the search answers: the sources it reaches, by the label's path. A
+/// label with a role (`real`) says something else, and is answered by how
+/// many it files in and out.
+fn annotations_overlay(
+    data_root: &Path,
+    find: &dyn Fn(&str) -> Vec<(String, String)>,
+    failures: &mut Vec<String>,
+) -> BTreeMap<String, Value> {
+    let labels = runtime().block_on(async {
+        let reader = datalib_annotations::read::AnnotationsReader::open(data_root)
+            .await
+            .expect("open the Annotations store to read")
+            .expect("the Annotations store is checked in");
+        let labels = reader.labels().await.expect("read the labels");
+        reader.close().await;
+        labels
+    });
+    let store = raw_dump(&datalib_annotations::store_path(data_root));
+    let mut out = BTreeMap::new();
+    for l in &labels {
+        let path = l.path.join(" \u{203a} ");
+        if l.role.is_some() {
+            let count = |v: i64| {
+                rows(&store, "annotations")
+                    .iter()
+                    .filter(|a| {
+                        a["label_uuid"].as_str() == Some(l.label_uuid.as_str())
+                            && a["value"].as_i64() == Some(v)
+                    })
+                    .count()
+            };
+            out.insert(path, json!({ "in": count(1), "out": count(0) }));
+            continue;
+        }
+        if l.filed == 0 {
+            continue;
+        }
+        let found = find(&format!("label:\"{}\"", l.name));
+        if found.is_empty() {
+            failures.push(format!(
+                "the label {path:?} has {} filed under it, and label: finds nothing",
+                l.filed
+            ));
+        }
+        out.insert(path, sources(&found));
+    }
+    out
 }
 
 /// The sources whose records of a person, in the grid index, hold `handle`.
@@ -429,8 +495,8 @@ fn mutes_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<Strin
 
 /// Each link under *Home* names what this root has: a node (a place, a
 /// document) or a photo the index holds by its uuid, a source (or a step
-/// of one) it holds rows of, an applet its config runs, or a contact or a
-/// label the contacts store holds. A handle is kept in no one place, so a
+/// of one) it holds rows of, an applet its config runs, a contact the
+/// contacts store holds, or a label the Annotations store holds. A handle is kept in no one place, so a
 /// link to one is taken as it is.
 /// A place's uuid is minted from upstream ids, so a link made on one
 /// render finds the place on every later one. Answers each link by its
@@ -447,7 +513,7 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
     let applets = config_applets(data_root);
     let mut out = BTreeMap::new();
     runtime().block_on(async {
-        let labels = contact_labels(data_root).await;
+        let labels = annotation_labels(data_root).await;
         let pool = datalib_store_dump::open_readonly(&db).await;
         for e in rows(&store, "entries") {
             let (Some(name), Some(target)) = (e["name"].as_str(), e["target"].as_str()) else {
@@ -487,8 +553,9 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                 Some(datalib_uri::Name::Handle(handle)) => {
                     Some(format!("the handle {}", handle.as_str()))
                 }
+                Some(datalib_uri::Name::Annotation { id }) => Some(format!("the annotation {id}")),
                 Some(datalib_uri::Name::Node { id }) if labels.contains_key(&id) => {
-                    Some(format!("the contact label {}", labels[&id]))
+                    Some(format!("the label {}", labels[&id]))
                 }
                 Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Doc { page: id, .. }) => {
                     datalib_sql::test_sql!(
@@ -531,22 +598,20 @@ fn config_applets(data_root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// Each label the contacts store places in the tree, by its node's uuid.
-async fn contact_labels(data_root: &Path) -> BTreeMap<String, String> {
-    let Some(reader) = datalib_contacts::read::ContactsReader::open(data_root)
+/// Each label the Annotations store places in the tree, by its uuid, as
+/// its path.
+async fn annotation_labels(data_root: &Path) -> BTreeMap<String, String> {
+    let Some(reader) = datalib_annotations::read::AnnotationsReader::open(data_root)
         .await
-        .expect("open the contacts store to read")
+        .expect("open the Annotations store to read")
     else {
         return BTreeMap::new();
     };
-    let counts = reader
-        .label_counts()
-        .await
-        .expect("read the contact labels");
+    let labels = reader.labels().await.expect("read the labels");
     reader.close().await;
-    counts
+    labels
         .into_iter()
-        .map(|c| (datalib_contacts::label_node_uuid(&c.label), c.label))
+        .map(|l| (l.label_uuid, l.path.join(" \u{203a} ")))
         .collect()
 }
 

@@ -10,6 +10,7 @@ import {
 import type { ManageRow } from "@/api";
 import {
   CHIP_ACTIONS,
+  annotationTarget,
   entityChipMenu,
   chipCardSource,
   chipDragQuery,
@@ -77,6 +78,22 @@ describe("chipMenuOf", () => {
       expect(order).toEqual([...order].sort((a, b) => a - b));
       expect(new Set(ids).size).toBe(ids.length);
     }
+  });
+
+  /** What a person can say something about ends its menu in Annotate…,
+   *  which opens the Annotations card on its name; a label a source drew is
+   *  the source's, and has none. */
+  it("offers Annotate… on what can be annotated", () => {
+    const last = (chip: Chip) => chipMenuOf(chip).at(-1)?.id;
+    for (const chip of [SLACK, INGEST, RIKER, LOG, BRIDGE]) expect(last(chip)).toBe("annotate");
+    expect(chipMenuOf(AWAY).some((e) => e.id === "annotate")).toBe(false);
+    expect(annotationTarget(RIKER.ref)).toMatch(/^mailto:/);
+    expect(annotationTarget(SLACK.ref)).toBe("datalib:group/slack");
+    const h = host();
+    void runChipAction("annotate", SLACK, h);
+    expect(h.openCard).toHaveBeenCalledWith(
+      'annotationsView({"target":"datalib:group/slack","name":"slack"})',
+    );
   });
 
   it("opens first wherever the chip has a card", () => {

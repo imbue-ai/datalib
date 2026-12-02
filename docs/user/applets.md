@@ -36,18 +36,19 @@ as `/applet/unified_grid_and_search_index/` does.
 | applet (`datalib-applet <name>`) | serves | a card in the app |
 |---|---|---|
 | `unified_grid_and_search_index` | search, the grid, the documents, what each source says about a handle | the grid and document view, built into the app |
-| `datalib_contacts` | your own contacts: which handles are one person, labels on people and senders | the person card and the contacts card, built into the app |
+| `datalib_contacts` | your own contacts: which handles are one person | the person card and the contacts card, built into the app |
+| `datalib_annotations` | what you say about anything: labels you make and nest, stars, thumbs up or down, comments | the Annotations card and every chip's *Annotate…*, built into the app |
 | `unified_time_series_index` | the time series, and their points over a range | the chart, built into the app |
 | `photos` | photos and videos | a contact sheet |
 | `slack` | one Slack mirror's channels and threads | a channel browser |
 
-The app's first-run screen writes the first two, and so does
+The app's first-run screen writes the first three, and so does
 `datalib-step examples <type> --append` into a config that has no grid
 and search index yet; it adds the time-series index when a source that
 has time series is the first.
 
-In the app, **Add data source** lists the contacts app and the photos
-applet under "Apps that read every source", each with a button that
+In the app, **Add data source** lists the contacts app, the Annotations
+app and the photos applet under "Apps that read every source", each with a button that
 turns it on or off; the Lightroom form offers the photos applet too,
 and editing a Lightroom source you already have is enough to turn it
 on. Turning one off takes its entry out of the config; anything it
@@ -58,6 +59,11 @@ stored stays on disk. From the command line, add the entry yourself:
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
 
 [[applets]]
 id = "photos"
@@ -94,6 +100,7 @@ has the parameters.
 | `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "open"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
 | `POST /library/folder`, `/link`, `/rename`, `/move`, `/remove` | change *Home*, your folders and the links in them ([below](#home)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
+| `POST /said_by_sources` | `{"targets": […]}`: `{said: {<target>: [{kind, value, source_id}]}}`, what the sources said of each document, message or photo that a person's annotations say too: its labels, keywords, stars and pick, read off the index's terms |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
 | `GET /people/unfiled` | everyone who wrote and is on no contact, most first, as a typed table; `?not_real=true` adds the senders marked not real |
 | `GET /problems?q=` | what a step could not fully do to a record; each row says whether a person muted it (`muted`), and `muted:no` leaves the muted ones out |
@@ -166,9 +173,10 @@ No `node` asks for the top. What each level holds:
   the same way;
 - a group: its steps, in the config's order; a comparison or an index,
   then the places at its top;
-- *Applets*: the applets you open that the config runs, *Contacts* and
-  *Time series*; *Contacts* holds the labels you gave contacts, by name,
-  which the contacts applet places there;
+- *Applets*: the applets you open that the config runs, *Contacts*,
+  *Annotations* and *Time series*; *Annotations* holds the labels you
+  made, by name, which the Annotations applet places there, and a label
+  the labels inside it;
 - *Manage*: *Sources* (each source's group, in the config's order; the
   app shows the Sources table when it is picked), *Comparisons* (each comparison of two of
   a source's commits, a `diff` group), *Indexes* (each group with no type
@@ -180,14 +188,14 @@ No `node` asks for the top. What each level holds:
   source's places, a group's steps, a place's places. A link to a link
   holds nothing.
 
-Every other node holds nothing: a step, a contact label, an applet with
-no nodes, and *Manage*'s *Packages* and *config.toml*.
-A label's contacts are the contacts app's to list.
+Every other node holds nothing: a step, a label with no labels inside
+it, an applet with no nodes, and *Manage*'s *Packages* and *config.toml*.
+What is filed under a label is the Annotations app's to list.
 
 Each child has its `name`, its `label` and `has_children`; a place also
-its `kind` and, when it is a document, its `doc`; a contact label its
-`kind` (`Contact label`) and its `description`, how many contacts carry
-it; a group its `mark`; a source's data its `mark` and its `source`, the
+its `kind` and, when it is a document, its `doc`; a label you made its
+`kind` (`Label`), `"annotation_label": true` and its `description`, how
+many things are filed directly under it; a group its `mark`; a source's data its `mark` and its `source`, the
 source's id, which a link to it carries too; a folder or a link of
 *Home* `"home": true`, and
 a link its `target`, and `"gone": true` once the library no longer has
@@ -203,8 +211,8 @@ as `path`, the names to open from the top down to the node: a source's
 data under *Data*, its group under *Manage* › *Sources* (a comparison
 or an index under *Manage*), a step under its group, a place under each
 place above it and the source's data, an applet under
-*Applets* (or *Manage* › *Applets* for one you do not open), a contact
-label under *Contacts*, a folder of *Home* under *Home* and the folders
+*Applets* (or *Manage* › *Applets* for one you do not open), a label
+under *Annotations* and the labels it is inside, a folder of *Home* under *Home* and the folders
 above it. A link of *Home* answers where what it names lives, as
 `realpath` follows a symlink, and a link to a link lives nowhere. What
 the tree does not list answers the path of where it lives and its own
@@ -415,6 +423,14 @@ Links handles to contacts, and the proposals and review around that.
 [The contacts app](contacts_app.md) is its own page. It lists its routes
 itself, at `GET /applet/datalib_contacts/` and in `datalib-applet
 datalib_contacts --help`.
+
+## `datalib_annotations`
+
+What you say about anything with a name: labels you make and nest, a
+thing filed under any number of them, stars, a thumbs up or down, and
+comments. [The Annotations app](annotations_app.md) is its own page. It
+lists its routes itself, at `GET /applet/datalib_annotations/` and in
+`datalib-applet datalib_annotations --help`.
 
 ## `unified_time_series_index`
 

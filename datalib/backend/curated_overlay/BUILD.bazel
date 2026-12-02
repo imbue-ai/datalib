@@ -12,6 +12,7 @@ rust_library(
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
     deps = [
+        "//datalib/backend/annotations:datalib_annotations",
         "//datalib/backend/contacts:datalib_contacts",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/home:datalib_home",

@@ -20,12 +20,13 @@ The chips that draw a name in the app are in
 | --- | --- | --- |
 | `datalib:doc/<page>` | a rendered page, by its uuid | the page's document card |
 | `datalib:doc/<page>#<section>` | a message or section of a page, by its `data-section-uuid` | the page, scrolled to the section |
-| `datalib:node/<uuid>` | a node of the Library tree, by its uuid: a node of a source's tree in `data_nodes` (a channel, a label, a folder, a page); a folder or a link a person keeps under *Home* (`datalib/backend/home/README.md`); a label a person gave contacts (`datalib_contacts::label_node_uuid`); an area of the tree Datalib makes (`library::Area`); a source's data under *Data*, minted from the source's id (`library::source_data_uuid`) | its node card: what is directly in it, led by its document when it is one. One the index does not hold opens as the Library rooted there |
+| `datalib:node/<uuid>` | a node of the Library tree, by its uuid: a node of a source's tree in `data_nodes` (a channel, a label, a folder, a page); a folder or a link a person keeps under *Home* (`datalib/backend/home/README.md`); a label a person made in the Annotations app (`datalib/backend/annotations/README.md`); an area of the tree Datalib makes (`library::Area`); a source's data under *Data*, minted from the source's id (`library::source_data_uuid`) | its node card: what is directly in it, led by its document when it is one. One the index does not hold opens as the Library rooted there |
 | `datalib:photo/<uuid>` | a photo or video, by its grid row's uuid | the card of whichever applet says it serves `photo` (`docs/dev/applets.md`) |
 | `datalib:group/<id>` | a `[[groups]]` entry of the config, with its state: a source's, a comparison, an index; it lives under *Manage* | the source's card |
 | `datalib:step/<group>/<function>` | a `[[steps]]` entry | its source's card, at the step |
 | `datalib:applet/<id>` | an `[[applets]]` entry | its screen, where it has one |
 | `datalib:contact/<uuid>` | one of your contacts, by its id in the contacts store; one merged into another reaches the one it was merged into | the person's card |
+| `datalib:annotation/<uuid>` | something a person or an agent said about a thing, by its id in the Annotations store: a filing, stars, a pick, a comment. What a reply is about | nothing of its own yet: it lives in the Annotations app, and the tree lists none |
 | a handle's link: `mailto:`, `tel:`, `slack://user?…`, a LinkedIn profile's address, else `datalib:handle/<kind>/<value>` | a way to reach someone (`docs/dev/contacts.md`), as `datalib_handle::Handle::to_uri` writes it | the person's card |
 
 The areas of the Library tree (*Data*, *Applets*, *Home*, *Manage*

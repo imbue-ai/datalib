@@ -8,7 +8,7 @@
 //! `docs/dev/contacts.md` is the reference; what is still to build is
 //! `docs/dev/plans/contact_linking.md` and `contact_editing.md`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -152,7 +152,7 @@ async fn groups_become_labels(conn: &mut sqlx::SqliteConnection) -> Result<()> {
         let Some(label) = labels::normalize_label(group) else {
             bail!("the group {group:?} is no label: rename it, then open the store again");
         };
-        let label = review::spelled_as_held(conn, &label).await?;
+        let label = labels::spelled_as_held(conn, &label).await?;
         sql!(
             "contacts_app.migrate.label_a_member",
             "INSERT OR IGNORE INTO labels (subject, label, applies, decided_how, decided_at_utc, \
@@ -442,30 +442,6 @@ impl DecidedHow {
     }
 }
 
-/// The one label agents curate, in when the person or sender is
-/// not spam: someone the person deals with, or a machine they want (a
-/// receipt, a notification). What the review shows a toggle for.
-pub const REAL: &str = "real";
-
-/// The uuid of the Library tree's node for a label a person gave
-/// contacts, minted from the label's text by the one rule
-/// (`docs/dev/entity_ids.md`): the contacts applet places it under its own
-/// node, named `datalib:node/<uuid>` like any other. The contacts store
-/// keeps a label as its text and nothing else, so for now its node is
-/// that text's; `docs/dev/plans/annotations.md` is where labels are
-/// going, with an id that is not their name.
-pub fn label_node_uuid(label: &str) -> String {
-    datalib_id::Identity::mint(
-        datalib_id::IdNamespace::Contacts,
-        "datalib_contacts",
-        None,
-        "label",
-        label.to_string(),
-        None,
-    )
-    .uuid
-}
-
 /// Who makes a link or a contact: a person, or an agent giving its
 /// reason, how sure it is and which of its runs this is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -516,7 +492,8 @@ impl Maker<'_> {
     }
 }
 
-/// The labels table's key for a contact; a handle's is the handle.
+/// What the review names a contact by (`POST /review/confirm`); a
+/// handle is named as itself.
 pub fn contact_subject(contact_id: &str) -> String {
     format!("contact:{contact_id}")
 }
@@ -843,19 +820,6 @@ impl Store {
             photo_set_at.as_deref(),
             me.is_some(),
         )))
-    }
-
-    /// Each contact's labels, by its id, sorted: those a person gave or
-    /// said Yes to, in, but `REAL`, which is about whether they are spam.
-    /// What the contacts list's *Labels* and the Library tree's labels read.
-    pub async fn contact_labels(&self) -> Result<BTreeMap<String, Vec<String>>> {
-        contact_labels_in(&self.pool).await
-    }
-
-    /// Every label a listed contact carries, by label, and how many carry
-    /// it: the Library tree's labels, and the contacts app's `/labels`.
-    pub async fn label_counts(&self) -> Result<Vec<LabelCount>> {
-        label_counts_in(&self.pool).await
     }
 
     /// Every contact, by name, as [`Store::contact`] answers each: what the
@@ -1208,8 +1172,8 @@ impl Store {
         Ok(done)
     }
 
-    /// Delete a contact: its row, its links, fields, photo, draft and
-    /// labels, and every contact merged into it, which
+    /// Delete a contact: its row, its links, fields, photo and draft, and
+    /// every contact merged into it, which
     /// were the same person. Its handles are nobody's afterwards. What a
     /// person turned down for it stays, as a record. The commit before it
     /// still holds all of it.
@@ -1246,10 +1210,6 @@ impl Store {
                     "DELETE FROM me WHERE contact_id = ?1"
                 ),
                 sql!(
-                    "contacts_app.delete.delete_labels",
-                    "DELETE FROM labels WHERE subject = 'contact:' || ?1"
-                ),
-                sql!(
                     "contacts_app.delete.delete_contacts",
                     "DELETE FROM contacts WHERE contact_id = ?1"
                 ),
@@ -1269,8 +1229,8 @@ impl Store {
         Ok(())
     }
 
-    /// Merge `from` into `into`, which survives: its links, fields,
-    /// labels and turned-down links move over, and so does
+    /// Merge `from` into `into`, which survives: its links, fields and
+    /// turned-down links move over, and so does
     /// its mark as me; its photo and note fill in where the survivor has
     /// none, and `from` is kept as a row pointing at `into` so an id saved
     /// anywhere (a `contact:` search) still reaches the person. A contact
@@ -1304,7 +1264,10 @@ impl Store {
                    copied_from_key FROM handles WHERE contact_id = ?1",
                 "move the links, the survivor's own winning",
             ),
-            ("DELETE FROM handles WHERE contact_id = ?1", "drop the old links"),
+            (
+                "DELETE FROM handles WHERE contact_id = ?1",
+                "drop the old links",
+            ),
             (
                 "UPDATE photos SET contact_id = ?2 WHERE contact_id = ?1 \
                   AND NOT EXISTS (SELECT 1 FROM photos WHERE contact_id = ?2)",
@@ -1329,23 +1292,12 @@ impl Store {
                 "drop the old turned-down links",
             ),
             (
-                "INSERT OR IGNORE INTO labels (subject, label, applies, decided_how, agent, reason, \
-                   decided_at_utc, reviewed_at_utc, tz_offset, confidence, run) \
-                 SELECT 'contact:' || ?2, label, applies, decided_how, agent, reason, \
-                   decided_at_utc, reviewed_at_utc, tz_offset, confidence, run \
-                   FROM labels WHERE subject = 'contact:' || ?1",
-                "move the labels, the survivor's own winning",
-            ),
-            (
-                "DELETE FROM labels WHERE subject = 'contact:' || ?1",
-                "drop the old labels",
-            ),
-            (
                 "UPDATE contacts SET merged_into = ?2 WHERE merged_into = ?1 OR contact_id = ?1",
                 "point the merged-away contacts at the survivor",
             ),
         ] {
-            Sql::dynamic(sql_id!("contacts_app.merge_move_rows"), sql).query()
+            Sql::dynamic(sql_id!("contacts_app.merge_move_rows"), sql)
+                .query()
                 .bind(from)
                 .bind(into)
                 .execute(&mut *tx)
@@ -1674,27 +1626,6 @@ async fn insert_handle(
     Ok(())
 }
 
-/// Each contact's labels, by its id ([`Store::contact_labels`]).
-async fn contact_labels_in(pool: &SqlitePool) -> Result<BTreeMap<String, Vec<String>>> {
-    let rows: Vec<(String, String)> = sql!(
-        "contacts_app.list_contact_labels",
-        "SELECT substr(subject, length('contact:') + 1), label FROM labels \
-          WHERE subject LIKE 'contact:%' AND applies = 1 AND label <> ? \
-            AND (decided_how = 'manual' OR reviewed_at_utc IS NOT NULL) \
-          ORDER BY 1, 2"
-    )
-    .query_as()
-    .bind(REAL)
-    .fetch_all(pool)
-    .await
-    .context("list the contacts' labels")?;
-    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (id, label) in rows {
-        out.entry(id).or_default().push(label);
-    }
-    Ok(out)
-}
-
 /// The contacts the contacts app lists, by name: every one not merged
 /// away and not an agent's suggestion nobody has said Yes to.
 async fn listed_rows_in(pool: &SqlitePool) -> Result<Vec<sqlx::sqlite::SqliteRow>> {
@@ -1717,48 +1648,9 @@ async fn listed_rows_in(pool: &SqlitePool) -> Result<Vec<sqlx::sqlite::SqliteRow
     Ok(rows)
 }
 
-/// [`Store::label_counts`], over any open of the store.
-pub async fn label_counts_in(pool: &SqlitePool) -> Result<Vec<LabelCount>> {
-    let listed: BTreeSet<String> = listed_rows_in(pool)
-        .await?
-        .iter()
-        .map(|r| r.get::<String, _>("contact_id"))
-        .collect();
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for (id, labels) in contact_labels_in(pool).await? {
-        if listed.contains(&id) {
-            for label in labels {
-                *counts.entry(label).or_default() += 1;
-            }
-        }
-    }
-    Ok(counts
-        .into_iter()
-        .map(|(label, contacts)| LabelCount { label, contacts })
-        .collect())
-}
-
-/// A label, and how many listed contacts carry it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct LabelCount {
-    pub label: String,
-    pub contacts: usize,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A label's node is minted from its text, as the store keeps it: the
-    /// same text is the same node every time, and another casing is
-    /// another node, so two casings that did coexist would be two rows of
-    /// the tree, never one id twice.
-    #[test]
-    fn a_labels_node_is_its_exact_text() {
-        assert_eq!(label_node_uuid("Away team"), label_node_uuid("Away team"));
-        assert_ne!(label_node_uuid("Away team"), label_node_uuid("away team"));
-        assert_ne!(label_node_uuid("Away team"), label_node_uuid("Away crew"));
-    }
 
     use datalib_sql::{test_sql, test_sql_id};
     fn email(s: &str) -> Handle {

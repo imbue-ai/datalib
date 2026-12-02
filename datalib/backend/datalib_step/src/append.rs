@@ -203,7 +203,9 @@ pub fn unified_index_block() -> String {
          [[groups]]\nid = \"{g}\"\nname = \"Grid and Search Index\"\n\n{}\n\
          [[applets]]\ngroup = \"{g}\"\nid = \"{g}\"\ncommand = \"datalib-applet {g}\"\n\n\
          [[applets]]\ngroup = \"{g}\"\nid = \"datalib_contacts\"\n\
-         command = \"datalib-applet datalib_contacts\"\n",
+         command = \"datalib-applet datalib_contacts\"\n\n\
+         [[applets]]\ngroup = \"{g}\"\nid = \"datalib_annotations\"\n\
+         command = \"datalib-applet datalib_annotations\"\n",
         step_entry::entry(
             g,
             Function::UnifiedGridAndSearchIndex,
@@ -662,7 +664,7 @@ mod tests {
         assert_eq!(cfg.programs[0].command, "datalib-step");
         let locks: Vec<&str> = cfg.locks.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(locks, ["index"]);
-        assert_eq!(cfg.applets.len(), 2);
+        assert_eq!(cfg.applets.len(), 3);
         let source_at = appended.text.find("[[groups]]\nid = \"slack\"").unwrap();
         let index_at = appended
             .text
