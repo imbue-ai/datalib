@@ -257,7 +257,7 @@ rust_test(
         "@datalib_crates//:axum",
         "@datalib_crates//:blake3",
         "@datalib_crates//:futures",
-        "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",

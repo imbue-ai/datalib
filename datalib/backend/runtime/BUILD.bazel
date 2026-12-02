@@ -44,7 +44,7 @@ rust_test(
     env = {"NODE_RLOC": "$(rlocationpath @nodejs_host//:node_bin)"},
     deps = [
         ":datalib_runtime",
-        "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:tempfile",
     ],

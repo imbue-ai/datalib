@@ -169,9 +169,12 @@ pub fn is_missing_table(e: &sqlx::Error, table: &str) -> bool {
 /// is killed before sqlx can say which store it was waiting on — which is
 /// the difference between a diagnosis and a silent hang.
 pub fn acquire_timeout() -> Duration {
+    acquire_timeout_from(std::env::var("DATALIB_POOL_ACQUIRE_SECS").ok().as_deref())
+}
+
+fn acquire_timeout_from(set: Option<&str>) -> Duration {
     const DEFAULT_SECS: u64 = 300;
-    let secs = std::env::var("DATALIB_POOL_ACQUIRE_SECS")
-        .ok()
+    let secs = set
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|s| *s > 0)
         .unwrap_or(DEFAULT_SECS);
@@ -274,28 +277,18 @@ mod tests {
 
     /// The env override exists so a caller with a deadline shorter than
     /// the default can make a pool wait fail by name instead of being
-    /// killed mid-wait. Serialised with the other env test: one process.
+    /// killed mid-wait.
     #[test]
     fn the_acquire_timeout_is_overridable_and_refuses_nonsense() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let restore = std::env::var("DATALIB_POOL_ACQUIRE_SECS").ok();
-        unsafe { std::env::remove_var("DATALIB_POOL_ACQUIRE_SECS") };
-        assert_eq!(acquire_timeout(), Duration::from_secs(300));
+        assert_eq!(acquire_timeout_from(None), Duration::from_secs(300));
         for (set, want) in [("45", 45), ("0", 300), ("", 300), ("soon", 300)] {
-            unsafe { std::env::set_var("DATALIB_POOL_ACQUIRE_SECS", set) };
             assert_eq!(
-                acquire_timeout(),
+                acquire_timeout_from(Some(set)),
                 Duration::from_secs(want),
                 "DATALIB_POOL_ACQUIRE_SECS={set:?}"
             );
         }
-        match restore {
-            Some(v) => unsafe { std::env::set_var("DATALIB_POOL_ACQUIRE_SECS", v) },
-            None => unsafe { std::env::remove_var("DATALIB_POOL_ACQUIRE_SECS") },
-        }
     }
-
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     async fn writer(db: &Path) -> SqlitePool {
         let opts = datalib_sqlite_open::file(db).create_if_missing(true);

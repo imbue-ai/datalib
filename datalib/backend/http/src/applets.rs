@@ -1508,8 +1508,10 @@ mod tests {
                     .ok()
                     .and_then(|p| p.trim().parse().ok())
                 {
-                    // Safety: plain kill(2) on the dd this test started.
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                    // The dd this test started.
+                    if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+                        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+                    }
                 }
             }
         }

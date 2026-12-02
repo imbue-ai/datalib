@@ -117,7 +117,7 @@ rusqlite = { version = "0.43", default-features = false, features = ["hooks", "l
 rust-embed = { version = "8", features = ["debug-embed", "interpolate-folder-path"] }
 # The syscalls std does not wrap (kill, statvfs, mkfifo, prctl), as
 # safe functions: what `libc` called through `unsafe`.
-rustix = { version = "1", features = ["fs", "process", "std", "thread"] }
+rustix = { version = "1", features = ["event", "fs", "process", "std", "stdio", "thread"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The config crates' params as JSON Schema: `datalib-step help <type>
 # <method>` prints each field from it, and a test holds every source's

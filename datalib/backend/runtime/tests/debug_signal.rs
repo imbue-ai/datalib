@@ -55,8 +55,11 @@ fn a_signal_does_not_open_the_debugger() {
     stdout.read_line(&mut line).unwrap();
     assert_eq!(line.trim(), "ready");
 
-    let pid = libc::pid_t::try_from(child.id()).unwrap();
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGUSR1) }, 0);
+    rustix::process::kill_process(
+        rustix::process::Pid::from_child(&child),
+        rustix::process::Signal::USR1,
+    )
+    .expect("SIGUSR1 the child");
 
     // A debugger the signal opens is listening within a turn or two of
     // the event loop; twenty round trips give it every chance to show.

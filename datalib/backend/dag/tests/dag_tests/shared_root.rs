@@ -113,8 +113,11 @@ fn stopping_the_second_sync_stops_its_request_and_leaves_the_first_alone() {
     let second = sync(root, "b/src");
     wait_for("b to start", || root.join("b/src/started").exists());
 
-    // Safety: kill(2) with SIGINT on a child we spawned.
-    unsafe { libc::kill(second.id() as libc::pid_t, libc::SIGINT) };
+    rustix::process::kill_process(
+        rustix::process::Pid::from_child(&second),
+        rustix::process::Signal::INT,
+    )
+    .expect("SIGINT the second sync");
     let (code, stderr) = finish(second);
     assert_eq!(code, 130, "a stopped request exits 130: {stderr}");
 

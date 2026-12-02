@@ -857,14 +857,12 @@ fn describe(e: &Event) -> String {
 
 /// Whether `pid` is a live process (a zombie counts: it is not reaped).
 fn alive(pid: i32) -> bool {
-    // SAFETY: signal 0 only checks whether the process exists.
-    unsafe { libc::kill(pid, 0) == 0 }
+    rustix::process::Pid::from_raw(pid)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
 }
 
 fn mkfifo(path: &Path) {
-    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-    // SAFETY: a NUL-terminated path and a mode.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "mkfifo");
+    rustix::fs::mkfifoat(rustix::fs::CWD, path, rustix::fs::Mode::from(0o600)).expect("mkfifo");
 }
 
 trait OpenNonblocking {
@@ -883,13 +881,8 @@ fn read_acks(acks: File, tx: mpsc::UnboundedSender<Seen>) {
     use std::io::Read;
     // Blocking from here on: the fd was opened non-blocking only so the
     // open did not wait for a writer.
-    // SAFETY: clears O_NONBLOCK on an fd this thread owns.
-    unsafe {
-        use std::os::fd::AsRawFd;
-        let fd = acks.as_raw_fd();
-        let flags = libc::fcntl(fd, libc::F_GETFL);
-        libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK);
-    }
+    let flags = rustix::fs::fcntl_getfl(&acks).expect("F_GETFL");
+    rustix::fs::fcntl_setfl(&acks, flags - rustix::fs::OFlags::NONBLOCK).expect("F_SETFL");
     let mut acks = acks;
     let mut partial = Vec::new();
     let mut buf = [0u8; 4096];

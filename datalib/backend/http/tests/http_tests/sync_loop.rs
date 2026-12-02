@@ -506,8 +506,8 @@ async fn a_source_added_on_disk_mid_sync_starts_beside_the_running_one() {
 /// Whether a pid still names a live process. Signal 0 checks without
 /// sending anything.
 fn alive(pid: i32) -> bool {
-    // Safety: plain kill(2) with the null signal.
-    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+    rustix::process::Pid::from_raw(pid)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
 }
 
 /// A step that will not stop: it ignores its SIGINT, spawns a child of
