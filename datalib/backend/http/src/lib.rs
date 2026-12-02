@@ -2590,11 +2590,16 @@ mod tests {
         );
         // And it declares the applet without which the app has no
         // views at all — the thing `app_ready` reports on — and the
-        // contacts app, which a new root gets on by default.
+        // contacts and Annotations apps, which a new root gets on by
+        // default.
         let applets: Vec<&str> = checked.cfg.applets.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(
             applets,
-            [UNIFIED_GRID_AND_SEARCH_INDEX_APPLET, CONTACTS_APPLET]
+            [
+                UNIFIED_GRID_AND_SEARCH_INDEX_APPLET,
+                CONTACTS_APPLET,
+                "datalib_annotations"
+            ]
         );
     }
 

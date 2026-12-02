@@ -281,11 +281,18 @@ fn contacts_are_counted_as_from_finds_and_unfiled_is_everyone_else() {
             .map(|h| datalib_handle::Handle::parse(h).unwrap())
             .collect();
         let riker = store.create("Will Riker", &handles).await.unwrap();
-        store
-            .set_label(quark, datalib_contacts::REAL, Some(false))
-            .await
-            .unwrap();
         store.close().await;
+        let annotations = datalib_annotations::Store::open(root.path()).await.unwrap();
+        let real = datalib_annotations::LabelRef {
+            role: Some(datalib_annotations::Role::Real),
+            ..Default::default()
+        };
+        annotations
+            .file(&[quark.to_string()], &real, Some(false))
+            .await
+            .unwrap()
+            .unwrap();
+        annotations.close().await;
         riker
     });
     let mut child = applet()
@@ -539,6 +546,11 @@ command = "datalib-applet unified_grid_and_search_index"
 group = "applets_only"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
+
+[[applets]]
+group = "applets_only"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
 "#,
     )
     .unwrap();
@@ -620,7 +632,8 @@ command = "datalib-applet datalib_contacts"
         names(&children(&area(Area::AllApplets))),
         [
             "datalib:applet/unified_grid_and_search_index",
-            "datalib:applet/datalib_contacts"
+            "datalib:applet/datalib_contacts",
+            "datalib:applet/datalib_annotations"
         ]
     );
     assert!(children(&area(Area::Config)).is_empty());
@@ -628,36 +641,64 @@ command = "datalib-applet datalib_contacts"
     let applets = children(&area(Area::Applets));
     assert_eq!(
         names(&applets),
-        ["datalib:applet/datalib_contacts"],
+        [
+            "datalib:applet/datalib_contacts",
+            "datalib:applet/datalib_annotations"
+        ],
         "the index serves no screen"
     );
     assert_eq!(applets[0]["label"], "Contacts");
-    assert_eq!(applets[0]["has_children"], false, "no contacts store yet");
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
+    assert_eq!(
+        applets[0]["has_children"], false,
+        "labels are not the contacts app's"
+    );
+    assert_eq!(
+        applets[1]["has_children"], false,
+        "no Annotations store yet"
+    );
+    let (away_uuid, clients_uuid) = tokio::runtime::Runtime::new().unwrap().block_on(async {
         let store = datalib_contacts::Store::open(&datalib_contacts::store_path(root.path()))
             .await
             .unwrap();
         let riker = store.create("Will Riker", &[]).await.unwrap();
-        store
-            .set_label(
-                &datalib_contacts::contact_subject(&riker),
-                "Away team",
-                Some(true),
-            )
-            .await
-            .unwrap();
         store.close().await;
+        let annotations = datalib_annotations::Store::open(root.path()).await.unwrap();
+        let away = annotations
+            .make_label("Away team", None)
+            .await
+            .unwrap()
+            .unwrap();
+        let clients = annotations
+            .make_label("Clients", Some(&away))
+            .await
+            .unwrap()
+            .unwrap();
+        let by = datalib_annotations::LabelRef {
+            label_uuid: Some(away.clone()),
+            ..Default::default()
+        };
+        annotations
+            .file(&[format!("datalib:contact/{riker}")], &by, Some(true))
+            .await
+            .unwrap()
+            .unwrap();
+        annotations.close().await;
+        (away, clients)
     });
-    assert_eq!(children(&area(Area::Applets))[0]["has_children"], true);
-    let labels = children("datalib:applet/datalib_contacts");
-    let away = format!(
-        "datalib:node/{}",
-        datalib_contacts::label_node_uuid("Away team")
-    );
-    assert_eq!(names(&labels), [away.as_str()]);
-    assert_eq!(labels[0]["label"], "Away team");
+    assert_eq!(children(&area(Area::Applets))[1]["has_children"], true);
+    let labels = children("datalib:applet/datalib_annotations");
+    let away = format!("datalib:node/{away_uuid}");
+    let clients = format!("datalib:node/{clients_uuid}");
+    let shown: Vec<&str> = labels
+        .iter()
+        .map(|l| l["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(shown, ["Away team", "Bookmarks", "Real"]);
+    assert_eq!(labels[0]["name"], away.as_str());
     assert_eq!(labels[0]["description"], "1");
-    assert!(children(&away).is_empty());
+    assert_eq!(labels[0]["annotation_label"], true);
+    assert_eq!(labels[0]["has_children"], true);
+    assert_eq!(names(&children(&away)), [clients.as_str()]);
 
     // A source's group holds its steps and nothing else.
     assert_eq!(
@@ -688,11 +729,12 @@ command = "datalib-applet datalib_contacts"
         serde_json::from_value(body["path"].clone()).unwrap()
     };
     assert_eq!(
-        path(&away),
+        path(&clients),
         [
             area(Area::Applets),
-            "datalib:applet/datalib_contacts".to_string(),
-            away.clone()
+            "datalib:applet/datalib_annotations".to_string(),
+            away.clone(),
+            clients.clone()
         ]
     );
     assert_eq!(

@@ -132,6 +132,10 @@ impl Role {
     }
 }
 
+/// What a person's own label, stars or comment is drawn with, so it is
+/// told from a source's own: `ui/src/cards/annotations.ts` draws the same.
+pub const MARK: &str = "\u{270a}";
+
 /// The label the store starts with, as any other: a person may rename or
 /// remove it, and it is not made again.
 pub const BOOKMARKS: &str = "Bookmarks";

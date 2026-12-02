@@ -49,12 +49,17 @@ for store in "$CURATED"/*/*.doltlite_db; do
   chmod u+w "$ROOT/datalib_curated/$rel"
 done
 
-# The contacts app, as the e2e suite's `contacts` project adds it.
+# The contacts and Annotations apps, as the e2e suite's `contacts` project
+# adds them.
 cat >> "$ROOT/config.toml" <<EOF
 
 [[applets]]
 id = "datalib_contacts"
 command = "'$APPLET_BIN' datalib_contacts"
+
+[[applets]]
+id = "datalib_annotations"
+command = "'$APPLET_BIN' datalib_annotations"
 EOF
 
 # Use serve_dev.sh (backend-only) rather than dev.sh (backend + vite).

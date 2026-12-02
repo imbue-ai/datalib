@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Serve the two applets that write `datalib_curated/` (the contacts app
-# and the grid and search index, which writes the mutes and Home) on a data root,
+# Serve the three applets that write `datalib_curated/` (the contacts app,
+# the Annotations app, and the grid and search index, which writes the
+# mutes and Home) on a data root,
 # as the gateway would, without datalib-http and so without its sync
 # loop. For curating a root by hand through the applets' routes; see
 # datalib/backend/curated_overlay/README.md.
@@ -26,7 +27,7 @@ mkdir -p "$state"
 umask 077
 head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$state/applet-secret"
 cd "$root"
-for id in datalib_contacts unified_grid_and_search_index; do
+for id in datalib_contacts datalib_annotations unified_grid_and_search_index; do
   TZ=UTC DATALIB_DAG_DATA_ROOT="$root" DATALIB_APPLET_ID="$id" DATALIB_APPLET_BASE="/applet/$id/" \
   DATALIB_APPLET_SECRET_FILE="$state/applet-secret" DATALIB_DAG_PARAMS='{}' \
     "$applet" "$id" --port 0 \

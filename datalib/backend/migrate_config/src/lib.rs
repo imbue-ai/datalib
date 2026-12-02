@@ -48,12 +48,15 @@
 //! 16. `backup_secrets.rs`: a WhatsApp or Signal ingest names the
 //!     variable holding its backup secret.
 //! 17. `check_verb.rs`: the `datalib-step` entry's `verbs` take `check`.
+//! 18. `annotations_applet.rs`: a config with the contacts app gets the
+//!     Annotations app beside it, which holds the contacts' labels.
 //!
 //! Every rewrite after `convert.rs` is also one `datalib-http` makes by
 //! itself ([`UNATTENDED`]), and every one before `explicit_steps.rs`
 //! reads the shape from before it.
 
 pub mod aggregator_drop;
+pub mod annotations_applet;
 pub mod backup_secrets;
 pub mod check_verb;
 pub mod conversation_settings;
@@ -321,6 +324,17 @@ pub fn upgrade_backup_secrets(text: &str) -> Result<Option<String>> {
 
 /// Add `check` to `datalib-step`'s verbs (`check_verb.rs`). Refused,
 /// naming the program, when its `verbs` spans lines.
+/// Add the Annotations app beside the contacts app, which no longer holds
+/// labels (`annotations_applet.rs`).
+pub fn upgrade_annotations_applet(text: &str) -> Result<Option<String>> {
+    if !annotations_applet::is_retired(text).unwrap_or(false) {
+        return Ok(None);
+    }
+    let out = annotations_applet::rewrite(text)?;
+    refuse_a_loss(text, &out, str::to_string)?;
+    Ok(Some(out))
+}
+
 pub fn upgrade_check_verb(text: &str) -> Result<Option<String>> {
     if !check_verb::is_retired(text).unwrap_or(false) {
         return Ok(None);
@@ -479,7 +493,7 @@ pub struct Rewrite {
 /// Every unattended rewrite, in the order they are made. `datalib-http`
 /// runs these on its config, and a config the repo ships or documents is
 /// tested to need none of them.
-pub const UNATTENDED: [Rewrite; 17] = [
+pub const UNATTENDED: [Rewrite; 18] = [
     Rewrite {
         why: "has an id with capitals in it",
         what: "every group, step and applet id, and every function, is lower case, \
@@ -589,6 +603,12 @@ pub const UNATTENDED: [Rewrite; 17] = [
         what: "datalib-step takes the `check` verb, so a save and `datalib-pipeline check` \
                ask each of its steps whether a sync would accept its params",
         run: upgrade_check_verb,
+    },
+    Rewrite {
+        why: "has the contacts app and no Annotations app",
+        what: "labels on contacts and senders are the Annotations app's, so it is turned on \
+               beside the contacts app, which no longer holds them",
+        run: upgrade_annotations_applet,
     },
 ];
 

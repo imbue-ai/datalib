@@ -51,9 +51,14 @@ pub const APPLETS: &[Applet] = &[
     },
     Applet {
         name: "datalib_contacts",
-        does: "the contacts app: link handles to contacts, label people and senders, and \
-               review what an agent proposed",
+        does: "the contacts app: link handles to contacts, and review what an agent proposed",
         topic: "contacts-app",
+    },
+    Applet {
+        name: "datalib_annotations",
+        does: "the Annotations app: labels, and stars, thumbs and comments on anything, a \
+               person's own or an agent's waiting for one",
+        topic: "annotations-app",
     },
     Applet {
         name: "unified_time_series_index",
@@ -149,8 +154,16 @@ pub const DOCS: &[Doc] = &[
         topic: "contacts-app",
         path: "docs/user/contacts_app.md",
         kind: Kind::Guide,
-        about: "who a handle is: finding handles, proposing links and labels to a person",
+        about: "who a handle is: finding handles, proposing links to a person",
         text: include_str!("../../../../docs/user/contacts_app.md"),
+    },
+    Doc {
+        topic: "annotations-app",
+        path: "docs/user/annotations_app.md",
+        kind: Kind::Guide,
+        about: "labels, stars, thumbs and comments on anything: reading them, proposing them \
+                to a person",
+        text: include_str!("../../../../docs/user/annotations_app.md"),
     },
     Doc {
         topic: "step-protocol",

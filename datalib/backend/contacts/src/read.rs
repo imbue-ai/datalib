@@ -3,7 +3,8 @@
 //! takes no lock the `datalib_contacts` applet needs. It answers a
 //! `contact:` value with the handles it reaches, the people suggestions
 //! with the contacts whose name holds what was typed, and the contacts
-//! list's counts and Unfiled tab with who is filed.
+//! list's counts and Unfiled tab with who is filed. The Annotations app
+//! reads it too, to follow a merge and to copy the labels this store kept.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
@@ -11,7 +12,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw;
 
-use crate::{label_counts_in, search_in, store_path, ContactSummary, LabelCount};
+use crate::{search_in, store_path, ContactSummary};
 use datalib_sql::sql;
 use sqlx::Row;
 
@@ -28,8 +29,6 @@ pub struct Filing {
     pub reach: BTreeMap<String, BTreeSet<String>>,
     /// Every handle on a contact, suggestions left out.
     pub held: BTreeSet<String>,
-    /// The handles a person or an agent said are not real (`REAL` out).
-    pub not_real: BTreeSet<String>,
 }
 
 impl ContactsReader {
@@ -62,13 +61,10 @@ impl ContactsReader {
         self.reader.close().await;
     }
 
-    /// Every handle `contact_id` reaches: its own, and those of the
-    /// contact it was merged into and of any merged into it, one person
-    /// either way. Each contact is read once. Stopped
-    /// handles count: they still name the person in what they sent. One
-    /// an agent suggested and nobody said Yes to does not.
-    /// `None` for a contact the store does not have.
-    pub async fn handles(&self, contact_id: &str) -> Result<Option<BTreeSet<String>>> {
+    /// Every contact that is one person with `contact_id`: itself, the
+    /// contact it was merged into and any merged into it, followed to the
+    /// end, each once. `None` for a contact the store does not have.
+    pub async fn same_person(&self, contact_id: &str) -> Result<Option<BTreeSet<String>>> {
         let pool = self.reader.pool();
         let known: Option<String> = sql!(
             "contacts_app.read.contact_exists",
@@ -83,23 +79,11 @@ impl ContactsReader {
             return Ok(None);
         }
         let mut seen: BTreeSet<String> = BTreeSet::new();
-        let mut handles: BTreeSet<String> = BTreeSet::new();
         let mut queue: VecDeque<String> = VecDeque::from([contact_id.to_string()]);
         while let Some(id) = queue.pop_front() {
             if !seen.insert(id.clone()) {
                 continue;
             }
-            let own: Vec<String> = sql!(
-                "contacts_app.read.list_handles_of_contact",
-                "SELECT handle FROM handles INDEXED BY handles_by_contact \
-                  WHERE contact_id = ? AND (linked_how = 'manual' OR reviewed_at_utc IS NOT NULL)"
-            )
-            .query_scalar()
-            .bind(&id)
-            .fetch_all(pool)
-            .await
-            .context("read a contact's handles")?;
-            handles.extend(own);
             let next: Vec<String> = sql!("contacts_app.read.list_related_contacts", "SELECT merged_into FROM contacts WHERE contact_id = ?1 AND merged_into IS NOT NULL \
                  UNION SELECT contact_id FROM contacts WHERE merged_into = ?1").query_scalar()
             .bind(&id)
@@ -107,6 +91,32 @@ impl ContactsReader {
             .await
             .context("read who a contact reaches")?;
             queue.extend(next);
+        }
+        Ok(Some(seen))
+    }
+
+    /// Every handle `contact_id` reaches: its own, and those of every
+    /// contact that is one person with it ([`Self::same_person`]). Stopped
+    /// handles count: they still name the person in what they sent. One
+    /// an agent suggested and nobody said Yes to does not.
+    /// `None` for a contact the store does not have.
+    pub async fn handles(&self, contact_id: &str) -> Result<Option<BTreeSet<String>>> {
+        let Some(ids) = self.same_person(contact_id).await? else {
+            return Ok(None);
+        };
+        let mut handles: BTreeSet<String> = BTreeSet::new();
+        for id in ids {
+            let own: Vec<String> = sql!(
+                "contacts_app.read.list_handles_of_contact",
+                "SELECT handle FROM handles INDEXED BY handles_by_contact \
+                  WHERE contact_id = ? AND (linked_how = 'manual' OR reviewed_at_utc IS NOT NULL)"
+            )
+            .query_scalar()
+            .bind(&id)
+            .fetch_all(self.reader.pool())
+            .await
+            .context("read a contact's handles")?;
+            handles.extend(own);
         }
         Ok(Some(handles))
     }
@@ -154,30 +164,10 @@ impl ContactsReader {
         .fetch_all(pool)
         .await
         .context("list the handles on contacts")?;
-        let not_real: Vec<String> = sql!(
-            "contacts_app.read.list_not_real_subjects",
-            "SELECT subject FROM labels INDEXED BY labels_by_label \
-              WHERE label = ? AND applies = 0"
-        )
-        .query_scalar()
-        .bind(crate::REAL)
-        .fetch_all(pool)
-        .await
-        .context("list the senders marked not real")?;
         Ok(Filing {
             reach,
             held: held.into_iter().collect(),
-            not_real: not_real
-                .into_iter()
-                .filter(|s| !s.starts_with(crate::contact_subject("").as_str()))
-                .collect(),
         })
-    }
-
-    /// Every label a listed contact carries, and how many carry it, as the
-    /// contacts app counts them ([`crate::Store::label_counts`]).
-    pub async fn label_counts(&self) -> Result<Vec<LabelCount>> {
-        label_counts_in(self.reader.pool()).await
     }
 
     /// The contact `contact_id` is now: itself, or the one it was merged
@@ -270,8 +260,7 @@ mod tests {
     }
 
     /// Who is filed: each contact not merged away with the handles it
-    /// reaches, every handle on one, and the senders marked not real —
-    /// a contact marked not real is no sender, and stays out of that.
+    /// reaches, and every handle on one.
     #[tokio::test]
     async fn the_filing_names_each_contact_and_every_handle_on_one() {
         let tmp = tempfile::tempdir().unwrap();
@@ -285,18 +274,6 @@ mod tests {
             .await
             .unwrap();
         store.merge(&old, &riker).await.unwrap();
-        store
-            .set_label("email:prizes@quarks.example", crate::REAL, Some(false))
-            .await
-            .unwrap();
-        store
-            .set_label(&crate::contact_subject(&riker), crate::REAL, Some(false))
-            .await
-            .unwrap();
-        store
-            .set_label("email:troi@enterprise.org", crate::REAL, Some(true))
-            .await
-            .unwrap();
         store.close().await;
 
         let reader = ContactsReader::open(tmp.path()).await.unwrap().unwrap();
@@ -310,7 +287,6 @@ mod tests {
             Filing {
                 reach: BTreeMap::from([(riker, both.clone())]),
                 held: both,
-                not_real: ["email:prizes@quarks.example".to_string()].into(),
             }
         );
     }

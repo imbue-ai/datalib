@@ -13,7 +13,7 @@ use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_uri::Name;
 
 use super::columns::Sources;
-use super::library::{level_of, Child, Node, CONTACT_LABEL_KIND};
+use super::library::{level_of, Child, Node};
 use super::Index;
 
 /// What each place's line is followed by.
@@ -62,7 +62,7 @@ async fn walk(
 }
 
 /// `label  [kind]`, then what else the tree draws of it: that it is a
-/// document, how many contacts carry a label, what a link names.
+/// document, how many things are filed under a label, what a link names.
 fn line(c: &Child) -> String {
     let kind = match (&c.kind, c.home, &c.target) {
         (_, true, Some(_)) => "link".to_string(),
@@ -82,7 +82,7 @@ fn line(c: &Child) -> String {
         l.push_str(" · document");
     }
     if let Some(n) = &c.description {
-        let _ = write!(l, " · {n} contacts");
+        let _ = write!(l, " · {n} filed");
     }
     if let Some(t) = &c.target {
         let _ = write!(l, " → {t}");
@@ -95,9 +95,9 @@ fn line(c: &Child) -> String {
 
 /// The uuid of a place of a source's tree; `None` for anything else the
 /// tree draws (an area, a source's data, a group, a step, an applet, a
-/// contact label, a folder or link of *Home*).
+/// person's label, a folder or link of *Home*).
 fn place_uuid(c: &Child) -> Option<String> {
-    let is_place = c.kind.as_deref().is_some_and(|k| k != CONTACT_LABEL_KIND) && !c.home;
+    let is_place = c.kind.is_some() && !c.annotation_label && !c.home;
     match Name::parse(&c.name)? {
         Name::Node { id } if is_place => Some(id),
         _ => None,
