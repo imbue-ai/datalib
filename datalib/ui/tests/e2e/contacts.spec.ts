@@ -441,11 +441,15 @@ test("a label given on a contact's page is a node of the Library tree listing wh
   await box.press("Enter");
   await expect(page.locator(".person-label", { hasText: label })).toContainText("\u270a");
 
-  await page.goto("/" + encodeURIComponent("libraryTreeView()"));
+  // The tree rooted at the Annotations applet, as the Contacts tab is at
+  // the contacts applet: from the top, the sources' rows push the labels
+  // out of the tree's view. Where a label lives is the applet's own test
+  // (`serve_tests.rs`).
+  const root = JSON.stringify({ root: "datalib:applet/datalib_annotations", name: "Annotations" });
+  await page.goto("/" + encodeURIComponent(`libraryTreeView(${root})`));
   const row = (text: string | RegExp) =>
     page.locator("vs-tree .monaco-list-row", { hasText: text }).first();
-  await row(/^Applets$/).click({ timeout: 15_000 });
-  await row(/^Annotations$/).click();
+  await expect(row(label)).toBeVisible({ timeout: 15_000 });
   await expect(row(label)).toContainText(`\u270a ${label}`);
   await row(label).click();
   const pane = page.locator("[data-testid=library-node]");
