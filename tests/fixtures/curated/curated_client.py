@@ -35,7 +35,12 @@ class Served:
     """The `WRITERS`, each serving `root` on a port the OS picks, which it
     writes to `<state_dir>/port.<id>`; the secret they take is in
     `<state_dir>/applet-secret`. They run in UTC, so a store's stamps say
-    nothing of where it was curated."""
+    nothing of where it was curated.
+
+    Each starts once the one before has said its port, which it does after
+    opening its store: the Annotations app's first open copies the contacts
+    store's labels as that store stands, so the contacts store is there
+    first, as in a library that had the contacts app before."""
 
     def __init__(self, root, state_dir, applet_bin):
         os.makedirs(state_dir, exist_ok=True)
@@ -54,26 +59,21 @@ class Served:
                 DATALIB_APPLET_SECRET_FILE=secret_file,
                 DATALIB_DAG_PARAMS="{}",
             )
-            with (
-                open(os.path.join(state_dir, f"port.{app}"), "w") as out,
-                open(os.path.join(state_dir, f"applet.{app}.log"), "w") as err,
-            ):
-                self.procs.append(
-                    subprocess.Popen(
-                        [applet_bin, app, "--port", "0"],
-                        cwd=root,
-                        env=env,
-                        stdout=out,
-                        stderr=err,
-                    )
-                )
-        deadline = time.monotonic() + STARTUP_SECONDS
-        for app, proc in zip(WRITERS, self.procs):
             port_file = os.path.join(state_dir, f"port.{app}")
+            log_file = os.path.join(state_dir, f"applet.{app}.log")
+            with open(port_file, "w") as out, open(log_file, "w") as err:
+                proc = subprocess.Popen(
+                    [applet_bin, app, "--port", "0"],
+                    cwd=root,
+                    env=env,
+                    stdout=out,
+                    stderr=err,
+                )
+            self.procs.append(proc)
+            deadline = time.monotonic() + STARTUP_SECONDS
             while "=" not in read(port_file):
                 if proc.poll() is not None or time.monotonic() > deadline:
-                    with open(os.path.join(state_dir, f"applet.{app}.log")) as f:
-                        log = f.read()[-4000:]
+                    log = read(log_file)[-4000:]
                     self.close()
                     raise SystemExit(f"{app} never said its port:\n{log}")
                 time.sleep(0.1)
