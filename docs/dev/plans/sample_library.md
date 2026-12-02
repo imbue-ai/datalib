@@ -1,10 +1,33 @@
 # A sample library with every release, and the upgrade tested against it
 
-*Proposal (2026-12-02). Nothing built.*
+*Proposal (2026-12-02). Steps 1–4 are built; step 5 waits for the next
+release. Where the build differs from what follows, this is what was
+built (`datalib/backend/store_diff/README.md`,
+`docs/user/sample_library.md` are the reference):*
+
+- *The fresh library is a new folder holding only the config, `inputs/`
+  and the raw stores it cannot remake, then synced: a reset empties only
+  a download and a render, and every other step rebuilds over what it
+  holds. The stores it cannot remake are the kept sources' and those a
+  diff group reads, whose `params.diff` names commits of their history.*
+- *Both libraries leave out their `embed` steps: the vectors are a
+  cache keyed by what they embed, and embedding afresh costs minutes.*
+- *A column holding another store's commit hash
+  (`volatile::COMMIT_COLUMNS`) and `render_cursor` are not content; a
+  store's `problems` are compared without their wall-clock stamps.*
+- *The grid index is read with its load-order numbers resolved
+  (`grid_index::view`).*
+- *A relative path in a config is relative to the library: `data_root`
+  to the config's folder, the rest to the data root
+  (`config_model.md` §"Paths: relative to the library").*
+- *The test's first run found a bug: an incremental calendar render
+  dropped what its calendars unit reads.*
+- *Pinning a release's sample is a step of the release skill, by hand;
+  `pin_release.py` could do it with the tarballs.*
 
 ## What a person gets
 
-Each release publishes `datalib-sample-library-<tag>.tar.gz` beside its
+Each release publishes `datalib-sample-library.tar.gz` beside its
 binaries: the TNG library (`tests/fixtures/README.md`), synced. A person
 installs the app, downloads the archive, unpacks it anywhere and opens
 the folder. Search, documents, the Library tree, contacts and
@@ -68,10 +91,10 @@ pinned by sha256 in `MODULE.bazel`), oldest first:
    render store's `document_sizes` by their ladders, the rest by running
    their steps again), then the sync re-reads what the file-reading
    sources read.
-2. **A fresh library to compare with.** Copy the result, `datalib-pipeline
-   reset` every step but the network sources' ingests (they keep what
-   their raw stores hold, `common.download = false`, and have nothing to
-   download from), and sync it. Every store in it is then made from
+2. **A fresh library to compare with.** A new folder holding the
+   config, `inputs/` and the network sources' raw stores (they keep what
+   their stores hold, `common.download = false`, and have nothing to
+   download from), synced. Every other store in it is then made from
    nothing by this build, from the same inputs.
 3. **Upgraded equals fresh.** Every raw store of a file-reading source,
    every render store and the grid index are compared with `store_diff`;
