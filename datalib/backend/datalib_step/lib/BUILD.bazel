@@ -42,7 +42,7 @@ rust_library(
         "@datalib_crates//:chrono",
         "@datalib_crates//:clap",
         "@datalib_crates//:futures",
-        "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:shlex",

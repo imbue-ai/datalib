@@ -155,6 +155,7 @@ rust_library(
         "@datalib_crates//:mime_guess",
         "@datalib_crates//:notify",
         "@datalib_crates//:reqwest",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:rust-embed",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",

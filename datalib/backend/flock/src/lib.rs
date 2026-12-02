@@ -190,32 +190,28 @@ impl FileLock {
     }
 }
 
+/// `flock(2)` with `LOCK_EX | LOCK_NB`, which is what std's `try_lock`
+/// takes on Linux and macOS: refused at once rather than waiting behind a
+/// process someone forgot about.
 #[cfg(unix)]
 fn take(file: &File) -> std::io::Result<()> {
-    use std::os::unix::io::AsRawFd;
     loop {
-        // LOCK_NB: refuse immediately rather than blocking behind a
-        // process someone forgot about.
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if rc == 0 {
-            return Ok(());
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            // `flock` is interruptible, and a signal arriving mid-call says
+            // nothing about who holds the lock. Retrying is the standard
+            // handling; without it a busy machine turns "interrupted" into
+            // "not held" at every call site.
+            Err(std::fs::TryLockError::Error(e)) if e.kind() == std::io::ErrorKind::Interrupted => {
+            }
+            Err(e) => return Err(e.into()),
         }
-        let err = std::io::Error::last_os_error();
-        // `flock` is interruptible, and a signal arriving mid-call says
-        // nothing about who holds the lock. Retrying is the standard
-        // handling; without it a busy machine turns "interrupted" into
-        // "not held" at every call site.
-        if err.kind() == std::io::ErrorKind::Interrupted {
-            continue;
-        }
-        return Err(err);
     }
 }
 
 #[cfg(unix)]
 fn release(file: &File) {
-    use std::os::unix::io::AsRawFd;
-    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+    let _ = file.unlock();
 }
 
 #[cfg(not(unix))]

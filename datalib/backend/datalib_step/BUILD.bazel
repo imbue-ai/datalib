@@ -149,7 +149,7 @@ rust_binary(
         "@datalib_crates//:anyhow",
         "@datalib_crates//:chrono",
         "@datalib_crates//:clap",
-        "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:schemars",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",

@@ -1129,9 +1129,7 @@ fn interrupt_own_group() {
     // runner, and `eprintln!` panics on the failed write — which would
     // leave this process running, one line from the exit that ends it.
     //
-    // Safety: plain getpgrp/getpid/kill(2). Group 0 is the caller's own
-    // group; racing a member that has already exited is benign (ESRCH).
-    let group_leader = unsafe { libc::getpgrp() == libc::getpid() };
+    let group_leader = rustix::process::getpgrp() == rustix::process::getpid();
     if !group_leader {
         // Only the runner sets the variable that got us here, and it
         // makes every step a leader. Signalling group 0 from anywhere
@@ -1140,7 +1138,8 @@ fn interrupt_own_group() {
         std::process::exit(130);
     }
     datalib_parent_watch::report("the runner is gone; stopping this step and what it spawned");
-    unsafe { libc::kill(0, libc::SIGINT) };
+    // A member that has already exited is not reported, so ESRCH is benign.
+    let _ = rustix::process::kill_current_process_group(rustix::process::Signal::INT);
 }
 
 fn parse_batching(s: &str) -> Result<datalib_embedder::Batching, String> {
