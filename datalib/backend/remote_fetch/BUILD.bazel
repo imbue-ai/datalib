@@ -3,8 +3,9 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 # One remote image or media file fetched from a URL somebody else
 # wrote, behind the guard that keeps it off the machine's own network.
 # Linked by a download that owes the remote images a person let load,
-# and by the app server for `host_key`, which names a host as an allow
-# row does.
+# and by the app server, which reads a URL and names its host as an
+# allow row does (`target`, `host_key`) and judges a served file's type
+# (`mime_essence`).
 rust_library(
     name = "datalib_remote_fetch",
     srcs = glob(["src/**/*.rs"]),
