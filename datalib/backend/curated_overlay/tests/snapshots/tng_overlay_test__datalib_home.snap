@@ -51,57 +51,57 @@ expression: dump
   "entries": [
     {
       "name": "#bridge",
-      "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
+      "parent_uuid": "[Home Away missions]",
       "target": "datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914",
-      "uuid": "4400edde-50bb-4c45-966a-499e074b1e73"
-    },
-    {
-      "name": "Senior staff folder",
-      "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
-      "target": null,
-      "uuid": "5036cc6d-b28b-4aa8-a364-a3c1fdf2cd19"
-    },
-    {
-      "name": "Missions",
-      "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
-      "target": "datalib:node/00000000-0000-8395-83d6-5ff519acb829",
-      "uuid": "51a98134-3661-4ebe-8626-d50ab11302b4"
-    },
-    {
-      "name": "tng_email",
-      "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
-      "target": "datalib:group/tng_email",
-      "uuid": "aba029e3-1d70-476c-b478-2d8a262aa96b"
-    },
-    {
-      "name": "Away missions",
-      "parent_uuid": null,
-      "target": null,
-      "uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8"
-    },
-    {
-      "name": "Senior staff (Datalib)",
-      "parent_uuid": null,
-      "target": "datalib:node/00000000-0000-823f-aca2-41b422502b24",
-      "uuid": "d9ba7fcc-15b1-4718-a37e-893eb9a1b7ed"
+      "uuid": "[Home Away missions › #bridge]"
     },
     {
       "name": "#ten-forward",
       "parent_uuid": null,
       "target": "datalib:node/00000000-0000-81e6-aaab-37bb9584a20e",
-      "uuid": "f2cc2483-43d8-4f73-8161-cb94685e9afa"
+      "uuid": "[Home #ten-forward]"
+    },
+    {
+      "name": "Away missions",
+      "parent_uuid": null,
+      "target": null,
+      "uuid": "[Home Away missions]"
     },
     {
       "name": "Bridge Operations Handbook",
-      "parent_uuid": "d6a27dba-eb52-4705-a1b4-7d90a4c1e4d8",
+      "parent_uuid": "[Home Away missions]",
       "target": "datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a",
-      "uuid": "f4335d7d-0eaa-489e-b5f5-76f357ea27e6"
+      "uuid": "[Home Away missions › Bridge Operations Handbook]"
     },
     {
       "name": "Contacts",
       "parent_uuid": null,
       "target": "datalib:applet/datalib_contacts",
-      "uuid": "ff6b988e-ff4f-493f-97af-7aba346378fd"
+      "uuid": "[Home Contacts]"
+    },
+    {
+      "name": "Missions",
+      "parent_uuid": "[Home Away missions]",
+      "target": "datalib:node/00000000-0000-8395-83d6-5ff519acb829",
+      "uuid": "[Home Away missions › Missions]"
+    },
+    {
+      "name": "Senior staff (Datalib)",
+      "parent_uuid": null,
+      "target": "datalib:node/[label Senior staff (Datalib)]",
+      "uuid": "[Home Senior staff (Datalib)]"
+    },
+    {
+      "name": "Senior staff folder",
+      "parent_uuid": "[Home Away missions]",
+      "target": null,
+      "uuid": "[Home Away missions › Senior staff folder]"
+    },
+    {
+      "name": "tng_email",
+      "parent_uuid": "[Home Away missions]",
+      "target": "datalib:group/tng_email",
+      "uuid": "[Home Away missions › tng_email]"
     }
   ]
 }

@@ -208,9 +208,13 @@ can cache apart, because embedding is the slow one:
 `:ingested_tng_search_index` (`search_index.sqlite`,
 `search_prompts.tsv`), `:ingested_tng_vectors` (`vectors.tsv`) and
 `:ingested_tng_inference_cache` (`inference_cache.sqlite`).
-[`materialize_tng_root.sh`](materialize_tng_root.sh) puts all of it
-together into a data root, and is the one script both `dev_tng` and the
-Playwright suite use.
+[`lay_tng_root.sh`](lay_tng_root.sh) puts all of it together into a
+data root. [`materialize_tng_root.sh`](materialize_tng_root.sh) runs it
+on the files in its runfiles, for `dev_tng`, the Playwright suite and
+the tests that take a TNG root; `//tests/fixtures/curated:tng` runs it on
+their exec paths, then makes Picard's curated stores over that root
+through the applets' routes (`curated/datalib_curated.tar`), which
+`dev_tng` and the demo lay over theirs.
 
 **Reading what it made.** `backend_index.sqlite` opens in any SQLite.
 The render stores in `rendered.tar` are doltlite files, which stock
@@ -243,7 +247,7 @@ can agree by luck.
 | `//datalib/backend/datalib_step:step_tests` | `index_text`, the text search draws from each fixture document, as one snapshot per source |
 | each provider's own tests | its parse and render snapshots, over its own fixture |
 | `//datalib/ui:e2e_test` | the Playwright suite, against a root from `materialize_tng_root` |
-| `//datalib/backend/curated_overlay:tng_overlay_test` | Picard's curated stores, checked in under [`curated/`](curated/) and carried forward by each change that moves their shape, laid over the root `materialize_tng_root` builds: each opens in this build, every contact, merge, `me`, label and mute fits the corpus, and a build that changes a store fails until its `.update` target writes it back ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)) |
+| `//datalib/backend/curated_overlay:tng_overlay_test` | Picard's curated stores laid over the root `materialize_tng_root` builds: those this build's routes make ([`curated/`](curated/)`:tng`), whose every contact, merge, `me`, label, star, thumb, comment, mute and *Home* link fits the corpus; and each set a release left (`curated/shapes/`), which this build must bring to the same shape ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)) |
 | `:sync_drivers_test` | both sync drivers fail at once, naming the floor, when the loop holds their steps for disk space |
 | `:tng_fuzz_test` (manual) | random clicks and killed steps, then a full sync compared with a sync from nothing |
 

@@ -1,6 +1,6 @@
 ---
 source: datalib/backend/curated_overlay/tests/tng.rs
-expression: tree
+expression: named.text(&tree)
 ---
 Data  [area]
   claude-api  [data]
@@ -249,9 +249,10 @@ Data  [area]
 Applets  [area]
   Contacts  [applet]
   Annotations  [applet]
-    Bookmarks  [Label] · 1 filed
+    Bookmarks  [Label] · 3 filed
     Captain's orders (Datalib)  [Label] · 1 filed
-      First contact (Datalib)  [Label] · 1 filed
+      First contact (Datalib)  [Label] · 2 filed
+    Engineering (Datalib)  [Label] · 2 filed
     Real  [Label] · 1 filed
     Senior staff (Datalib)  [Label] · 7 filed
   Time series  [applet]
@@ -264,7 +265,7 @@ Home  [area]
     tng_email  [link] → datalib:group/tng_email
   #ten-forward  [link] → datalib:node/00000000-0000-81e6-aaab-37bb9584a20e
   Contacts  [link] → datalib:applet/datalib_contacts
-  Senior staff (Datalib)  [link] → datalib:node/00000000-0000-823f-aca2-41b422502b24
+  Senior staff (Datalib)  [link] → datalib:node/[label Senior staff (Datalib)]
 Manage  [area]
   Sources  [area]
     claude-api  [group]
@@ -387,9 +388,10 @@ Manage  [area]
     Time series  [applet]
     Contacts  [applet]
     Annotations  [applet]
-      Bookmarks  [Label] · 1 filed
+      Bookmarks  [Label] · 3 filed
       Captain's orders (Datalib)  [Label] · 1 filed
-        First contact (Datalib)  [Label] · 1 filed
+        First contact (Datalib)  [Label] · 2 filed
+      Engineering (Datalib)  [Label] · 2 filed
       Real  [Label] · 1 filed
       Senior staff (Datalib)  [Label] · 7 filed
   Packages  [area]

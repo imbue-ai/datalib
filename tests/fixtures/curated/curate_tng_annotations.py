@@ -1,15 +1,8 @@
-"""What made the TNG corpus's checked-in Annotations store, through the
-Annotations app's routes (datalib/backend/curated_overlay/README.md).
-
-Its first open copied the contacts app's labels from the checked-in
-contacts store, which `curate_tng.py` made when labels were the contacts
-app's: "Senior staff (Datalib)" on Picard's senior staff, and `real` on
-two senders, which an agent proposed and Picard confirmed. Then this:
-
-    python3 tests/fixtures/curated/curate_tng_annotations.py <state_dir>
-
-Run from nothing, `curate_tng.py` calls `annotate` itself, after it files
-the senior staff.
+"""What Picard says about things in the TNG corpus, through the Annotations
+app's routes: bookmarks across sources, a label inside a label with a few
+things filed under it, stars, a thumbs up and down, comments with a reply,
+and an agent's suggestions that wait for him. `curate_tng.py` calls
+`annotate` after it files the senior staff.
 """
 
 import os
@@ -17,57 +10,56 @@ import sys
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from curated_client import Applets
 
 
-def first(a, q):
-    """The first row the search answers for `q`, as the app's search box."""
+def nth(a, q, n=0):
+    """The `datalib:doc/` name of the `n`th row the search answers for
+    `q`, newest first, as the app's search box answers it."""
     found = a.call(
         "unified_grid_and_search_index",
         "GET",
-        f"/search?q={urllib.parse.quote(q)}&limit=1",
+        f"/search?q={urllib.parse.quote(q)}&limit={n + 1}",
     )
-    return found["rows"][0]["uuid"]
+    return f"datalib:doc/{found['rows'][n]['uuid']}"
 
 
 def annotate(a):
-    # A label inside a label, a document filed under the inner one and a
-    # place under the outer: `label:"Captain's orders (Datalib)"` finds both.
+    thread = nth(a, "is:document source:tng_email")
+    reply_thread = nth(a, "is:document source:tng_email", 1)
+    slack_thread = nth(a, "is:document source:slack")
+    handbook = nth(a, "is:document source:notion")
+    issue = nth(a, "is:document source:github")
+    missions = a.place("Data", "tng_email", "picard@enterprise.starfleet", "Missions")
+    bridge = a.place("Data", "slack", "USS Enterprise NCC-1701-D", "#bridge")
+
+    def file(targets, by, shown=None):
+        a.annotations(
+            "POST", "/file", {"targets": targets, **by, "in": True, "shown_as": shown}
+        )
+
+    # Bookmarks, the label the app starts with, found by its name: a thread,
+    # a channel and a page, from three sources.
+    file([thread, bridge, handbook], {"label": "Bookmarks"})
+
+    # A label inside a label: `label:"Captain's orders (Datalib)"` finds what
+    # is filed under both.
     orders = a.annotations("POST", "/labels", {"name": "Captain's orders (Datalib)"})
     first_contact = a.annotations(
         "POST",
         "/labels",
         {"name": "First contact (Datalib)", "parent_uuid": orders["label_uuid"]},
     )
-    thread = f"datalib:doc/{first(a, 'is:document source:tng_email')}"
-    missions = a.place("Data", "tng_email", "picard@enterprise.starfleet", "Missions")
-    a.annotations(
-        "POST",
-        "/file",
-        {
-            "targets": [thread],
-            "label_uuid": first_contact["label_uuid"],
-            "in": True,
-            "shown_as": "a thread of Picard's",
-        },
-    )
-    a.annotations(
-        "POST",
-        "/file",
-        {
-            "targets": [missions],
-            "label_uuid": orders["label_uuid"],
-            "in": True,
-            "shown_as": "Missions",
-        },
-    )
-    # Bookmarks, the label the app starts with, found by its name.
-    a.annotations(
-        "POST", "/file", {"targets": [thread], "label": "Bookmarks", "in": True}
-    )
-    # Stars, a thumbs up and a comment with a reply.
-    a.annotations("POST", "/rate", {"targets": [thread], "stars": 5})
+    file([missions], {"label_uuid": orders["label_uuid"]}, "Missions")
+    file([thread, reply_thread], {"label_uuid": first_contact["label_uuid"]})
+    file([handbook, issue], {"label": "Engineering (Datalib)"})
+
+    # Stars on four things, a thumbs up and a thumbs down.
+    for target, stars in [(thread, 5), (handbook, 4), (slack_thread, 3), (issue, 2)]:
+        a.annotations("POST", "/rate", {"targets": [target], "stars": stars})
     a.annotations("POST", "/pick", {"targets": [thread], "pick": 1})
+    a.annotations("POST", "/pick", {"targets": [slack_thread], "pick": -1})
+
+    # Comments, one with a reply.
     said = a.annotations("POST", "/comments", {"target": thread, "text": "Make it so."})
     a.annotations(
         "POST",
@@ -77,7 +69,13 @@ def annotate(a):
             "text": "Aye, Captain.",
         },
     )
-    # An agent's thumbs down that waits for Picard.
+    a.annotations(
+        "POST",
+        "/comments",
+        {"target": handbook, "text": "Read before every shift."},
+    )
+
+    # An agent's suggestions, of three kinds, that wait for Picard.
     print(
         a.annotations(
             "POST",
@@ -92,12 +90,22 @@ def annotate(a):
                         "value": -1,
                         "reason": "a long list of standing orders",
                         "confidence": 0.4,
-                    }
+                    },
+                    {
+                        "target": slack_thread,
+                        "kind": "filing",
+                        "label_uuid": first_contact["label_uuid"],
+                        "reason": "the bridge discussed the first contact here",
+                        "confidence": 0.7,
+                    },
+                    {
+                        "target": reply_thread,
+                        "kind": "rating",
+                        "value": 4,
+                        "reason": "the reply that settled it",
+                        "confidence": 0.5,
+                    },
                 ],
             },
         )
     )
-
-
-if __name__ == "__main__":
-    annotate(Applets(sys.argv[1]))

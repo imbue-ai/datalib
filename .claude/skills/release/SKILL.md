@@ -61,7 +61,12 @@ published from a local machine — the tag is the trigger.
    `bazel run //datalib/backend/datalib_step:raw_shapes.update`, and if
    `datalib/backend/datalib_step/raw_shapes/current.json` differs from
    the newest `<version>.json` beside it, copy it to `X.Y.Z.json`
-   (`raw_shapes/README.md`).
+   (`raw_shapes/README.md`). Do the same for the curated stores:
+   `bazel run //tests/fixtures/curated:freeze -- X.Y.Z`, then
+   `bazel test //datalib/backend/curated_overlay:tng_overlay_test`; if
+   it says the new set is in the shape of the one before, delete
+   `tests/fixtures/curated/shapes/X.Y.Z/`
+   (`datalib/backend/curated_overlay/README.md` §"At a release").
 4. Run `tools/repin_cargo.sh` to refresh
    `datalib/backend/Cargo.lock`. Do **not** rely on
    `CARGO_BAZEL_REPIN=1 bazel test //...` for this — when every target

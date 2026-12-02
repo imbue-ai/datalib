@@ -14,8 +14,9 @@
 #
 #   scripts/release/stage_docker_context.sh <ctx> <arch> <triple> <assets dir> <library dir> [<cuda dir>]
 #
-# <library dir> holds the TNG library's `library.tar` and
-# `config_body.toml` (release.yml's `tng-library` job), which
+# <library dir> holds the TNG library's `library.tar`,
+# `config_body.toml` and `datalib_curated.tar` (release.yml's
+# `tng-library` job), which
 # datalib/docker/stage_demo.sh stages as the demo; `-` stages no demo,
 # for a build of the image without it (`--target app`).
 #
@@ -40,7 +41,7 @@ mkdir -p "$ctx/dist/$arch"
 cp "$repo_root/datalib/docker/Dockerfile" "$repo_root/datalib/docker/entrypoint.sh" "$ctx/"
 cp "$repo_root/third-party/embedding_models/NOTICE" "$ctx/gemma-NOTICE"
 if [[ "$library" != - ]]; then
-    "$repo_root/datalib/docker/stage_demo.sh" "$ctx" "$library"
+    "$repo_root/datalib/docker/stage_demo.sh" "$ctx" "$library" "$library/datalib_curated.tar"
 fi
 cp "$assets/datalib-$triple.tar.gz" \
    "$assets/runtime-$triple.tar.gz" \

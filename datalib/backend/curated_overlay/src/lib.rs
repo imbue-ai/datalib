@@ -1,6 +1,6 @@
-//! A checked-in `datalib_curated/` laid over a data root, and the checks
-//! that it fits: the TNG fixture's and the live bake's share every step
-//! (README.md beside this file).
+//! A `datalib_curated/` laid over a data root, and the checks that it
+//! fits: the TNG fixture's stores, made afresh or frozen at a release, and
+//! the live bake's share every step (README.md beside this file).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -20,9 +20,13 @@ fn stores(data_root: &Path) -> Vec<PathBuf> {
     ]
 }
 
-/// Tables a checked-in store may leave empty, and why: nothing the app
-/// offers can write a row there yet.
-const MAY_BE_EMPTY: &[(&str, &str)] = &[];
+/// Tables a store may leave empty, by its app's folder under
+/// `datalib_curated/`, and why: nothing the app offers writes a row there.
+const MAY_BE_EMPTY: &[(&str, &str, &str)] = &[(
+    "datalib_contacts",
+    "labels",
+    "labels are the Annotations app's; a later rung drops this table",
+)];
 
 /// The `_datalib_meta` keys naming the build that last opened a store,
 /// which move with every build and are no change to the store.
@@ -37,8 +41,9 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("build tokio runtime for the curated stores")
 }
 
-/// The checked-in folder's stores into the root, where a person's own
-/// `datalib_curated/` is when a new build first opens their library.
+/// The stores of a checked-in `datalib_curated/` into the root, where a
+/// person's own is when a new build first opens their library. A store an
+/// older build did not have is not there, as it would not be in theirs.
 pub fn copy_in(src: &Path, data_root: &Path) {
     assert!(
         src.is_dir(),
@@ -72,14 +77,22 @@ pub fn copy_in(src: &Path, data_root: &Path) {
         "curated stores this crate does not know: {unknown:?}. Add each to \
          `stores`, so it is opened and checked"
     );
-    for path in &known {
-        assert!(
-            path.is_file(),
-            "{} is not checked in; every curated store the app has must be, \
-             with a row in each table",
-            path.display()
-        );
-    }
+}
+
+/// Every curated store the app has is in the root. What makes a root's
+/// stores afresh (`curate_tng.py`) must make each, with a row in each
+/// table, so the set frozen at the next release has them.
+pub fn assert_every_store_is_there(data_root: &Path) {
+    let missing: Vec<String> = stores(data_root)
+        .into_iter()
+        .filter(|p| !p.is_file())
+        .map(|p| p.display().to_string())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "no store at {missing:?}: make one through its app's routes \
+         (tests/fixtures/curated/curate_tng.py)"
+    );
 }
 
 /// Each store opened as its one writer opens it at launch, which runs
@@ -126,13 +139,14 @@ fn rows<'a>(dump: &'a Value, table: &str) -> &'a [Value] {
 }
 
 /// A table with no row cannot show a missing rung: an open rebuilds an
-/// empty table whatever shape it is in.
+/// empty table whatever shape it is in. Checks the stores the root has.
 pub fn assert_every_table_has_a_row(data_root: &Path) {
     let mut empty = Vec::new();
-    for path in stores(data_root) {
+    for path in stores(data_root).into_iter().filter(|p| p.is_file()) {
+        let app = app_dir(&path);
         let dump = raw_dump(&path);
         for (table, table_rows) in dump.as_object().into_iter().flatten() {
-            let allowed = MAY_BE_EMPTY.iter().any(|(t, _)| t == table);
+            let allowed = MAY_BE_EMPTY.iter().any(|(a, t, _)| *a == app && t == table);
             if table_rows.as_array().is_some_and(Vec::is_empty) && !allowed {
                 empty.push(format!("{}#{table}", path.display()));
             }
@@ -140,10 +154,37 @@ pub fn assert_every_table_has_a_row(data_root: &Path) {
     }
     assert!(
         empty.is_empty(),
-        "checked-in curated tables with no row: {empty:?}. Make one through the \
-         app and copy the store back (datalib/backend/curated_overlay/README.md), \
-         or say in MAY_BE_EMPTY why nothing can yet"
+        "curated tables with no row: {empty:?}. Make one through the app's \
+         routes (tests/fixtures/curated/curate_tng.py), or say in MAY_BE_EMPTY \
+         why nothing can"
     );
+}
+
+/// The folder under `datalib_curated/` a store's app keeps it in.
+fn app_dir(store: &Path) -> &str {
+    store
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .expect("a curated store's app dir")
+}
+
+/// The shape each store the root has is in, as its `_datalib_meta` records
+/// it (the build that last opened it left out), by its app's folder.
+pub fn shapes(data_root: &Path) -> BTreeMap<String, BTreeMap<String, String>> {
+    stores(data_root)
+        .into_iter()
+        .filter(|p| p.is_file())
+        .map(|p| {
+            let meta = rows(&raw_dump(&p), "_datalib_meta")
+                .iter()
+                .filter_map(|r| Some((r["key"].as_str()?, r["value"].as_str()?)))
+                .filter(|(k, _)| !BUILD_KEYS.contains(k))
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            (app_dir(&p).to_string(), meta)
+        })
+        .collect()
 }
 
 /// A store's rows with the build that last opened it left out, keyed by
@@ -172,6 +213,7 @@ fn without_build(mut dump: Value, redact: bool) -> Value {
 
 /// Every curated store's rows, for a snapshot and for comparing one point
 /// of a run with another; the build that last opened each is redacted.
+/// Stores made afresh each run take `Named::dumps` instead.
 pub fn dumps(data_root: &Path) -> BTreeMap<String, Value> {
     let curated = data_root.join(datalib_runtime::layout::CURATED_DIR);
     stores(data_root)
@@ -351,6 +393,7 @@ pub fn overlay(applet: &Path, data_root: &Path) -> Value {
     from_me.insert("from:me".to_string(), sources(&me));
 
     let annotations = annotations_overlay(data_root, &find, &mut failures);
+    let said = said_overlay(data_root, &find, &mut failures);
     let mutes = mutes_overlay(data_root, &mut failures);
     let home = home_overlay(data_root, &mut failures);
     assert!(
@@ -362,6 +405,7 @@ pub fn overlay(applet: &Path, data_root: &Path) -> Value {
         "contacts": contacts,
         "me": from_me,
         "annotations": annotations,
+        "said": said,
         "mutes": mutes,
         "home": home,
     })
@@ -413,6 +457,49 @@ fn annotations_overlay(
             ));
         }
         out.insert(path, sources(&found));
+    }
+    out
+}
+
+/// Each rating, pick and comment a person made, or said Yes to, finds
+/// what it is about with the key a person types for it (`rating:5`,
+/// `pick:up`, `comment:"…"`), as the search answers: the sources it
+/// reaches, by that key. A reply is about a comment, which no search row
+/// is, and is left out.
+fn said_overlay(
+    data_root: &Path,
+    find: &dyn Fn(&str) -> Vec<(String, String)>,
+    failures: &mut Vec<String>,
+) -> BTreeMap<String, Value> {
+    let store = raw_dump(&datalib_annotations::store_path(data_root));
+    let keys: BTreeSet<String> = rows(&store, "annotations")
+        .iter()
+        .filter(|a| a["decided_how"] == "manual" || !a["reviewed_at_utc"].is_null())
+        .filter(|a| {
+            !a["target"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("datalib:annotation/")
+        })
+        .filter_map(|a| match (a["kind"].as_str()?, &a["value"], &a["text"]) {
+            ("rating", Value::Number(n), _) => Some(format!("rating:{n}")),
+            ("pick", Value::Number(n), _) => Some(format!(
+                "pick:{}",
+                if n.as_i64()? > 0 { "up" } else { "down" }
+            )),
+            ("comment", _, Value::String(t)) => Some(format!("comment:{t:?}")),
+            _ => None,
+        })
+        .collect();
+    let mut out = BTreeMap::new();
+    for key in keys {
+        let found = find(&key);
+        if found.is_empty() {
+            failures.push(format!(
+                "{key} finds nothing, and a person said it of something"
+            ));
+        }
+        out.insert(key, sources(&found));
     }
     out
 }
@@ -634,4 +721,189 @@ pub fn changed_by_this_build(data_root: &Path, src: &Path) -> Vec<(PathBuf, Path
             (!same).then_some((path, checked_in))
         })
         .collect()
+}
+
+/// What each uuid in a root's curated stores is, by name, so that every
+/// one a run mints at random (a v4) is named: a contact by its name, a label by its path, a link or a
+/// folder under *Home* by its path, an annotation by its kind and what it
+/// is about. Stores made afresh each run differ in nothing else but the
+/// times and commits they stamp, so a snapshot named through this moves
+/// only when what they hold does.
+pub struct Named(BTreeMap<String, String>);
+
+const STAMP_COLUMNS: &[&str] = &["tz_offset", "commit_hash"];
+
+impl Named {
+    pub fn of(data_root: &Path) -> Self {
+        let contacts = raw_dump(&datalib_contacts::store_path(data_root));
+        let annotations = raw_dump(&datalib_annotations::store_path(data_root));
+        let home = raw_dump(&datalib_home::store_path(data_root));
+        let s = |row: &Value, k: &str| row[k].as_str().unwrap_or_default().to_string();
+        let mut names = BTreeMap::new();
+        for c in rows(&contacts, "contacts") {
+            names.insert(s(c, "contact_id"), format!("contact {}", s(c, "name")));
+        }
+        let path_of = |table: &[Value], id_col: &str, parent_col: &str, mut id: String| {
+            let mut path = Vec::new();
+            while let Some(row) = table.iter().find(|r| r[id_col].as_str() == Some(&id)) {
+                path.push(s(row, "name"));
+                id = s(row, parent_col);
+            }
+            path.reverse();
+            path.join(" \u{203a} ")
+        };
+        let labels = rows(&annotations, "labels");
+        for l in labels {
+            let id = s(l, "label_uuid");
+            let path = path_of(labels, "label_uuid", "parent_uuid", id.clone());
+            names.insert(id, format!("label {path}"));
+        }
+        let entries = rows(&home, "entries");
+        for e in entries {
+            let id = s(e, "uuid");
+            let path = path_of(entries, "uuid", "parent_uuid", id.clone());
+            names.insert(id, format!("Home {path}"));
+        }
+        let mut named = Named(names);
+        // A reply is named after the comment it answers, so a comment is
+        // named first; each pass names what it can.
+        let mut left: Vec<&Value> = rows(&annotations, "annotations").iter().collect();
+        while !left.is_empty() {
+            let mut by_name: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+            let mut waiting = Vec::new();
+            for a in left {
+                let target = s(a, "target");
+                if !named.unnamed(&target).is_empty() {
+                    waiting.push(a);
+                    continue;
+                }
+                let label = match a["label_uuid"].as_str() {
+                    Some(l) => format!(" in {}", named.text(l)),
+                    None => String::new(),
+                };
+                let name = format!("{}{label} on {}", s(a, "kind"), named.text(&target));
+                let mut row = a.clone();
+                row["annotation_uuid"] = Value::Null;
+                let content = named.apply(&row).to_string();
+                by_name
+                    .entry(name)
+                    .or_default()
+                    .push((content, s(a, "annotation_uuid")));
+            }
+            assert!(
+                by_name.values().map(Vec::len).sum::<usize>() > 0,
+                "annotations about annotations that are not there: {waiting:?}"
+            );
+            for (name, mut same) in by_name {
+                same.sort();
+                let numbered = same.len() > 1;
+                for (i, (_, id)) in same.into_iter().enumerate() {
+                    let name = match numbered {
+                        true => format!("{name} #{}", i + 1),
+                        false => name.clone(),
+                    };
+                    named.0.insert(id, name);
+                }
+            }
+            left = waiting;
+        }
+        named
+    }
+
+    /// Every v4 uuid in `s` that has no name.
+    fn unnamed<'a>(&self, s: &'a str) -> Vec<&'a str> {
+        uuids_in(s)
+            .into_iter()
+            .filter(|u| is_v4(u) && !self.0.contains_key(*u))
+            .collect()
+    }
+
+    /// `s` with each uuid that has a name replaced by `[its name]`.
+    pub fn text(&self, s: &str) -> String {
+        let mut out = s.to_string();
+        for u in uuids_in(s) {
+            match self.0.get(u) {
+                Some(name) => out = out.replace(u, &format!("[{name}]")),
+                None => assert!(
+                    !is_v4(u),
+                    "{u}, in {s:?}, is a random uuid this crate cannot name: name what \
+                     it belongs to in `Named::of`"
+                ),
+            }
+        }
+        out
+    }
+
+    /// `v` with each v4 uuid named and each time or commit stamped redacted.
+    pub fn apply(&self, v: &Value) -> Value {
+        match v {
+            Value::String(s) => Value::String(self.text(s)),
+            Value::Array(a) => Value::Array(a.iter().map(|x| self.apply(x)).collect()),
+            Value::Object(o) => Value::Object(
+                o.iter()
+                    .map(|(k, x)| {
+                        let stamp = k.ends_with("_at_utc") || STAMP_COLUMNS.contains(&k.as_str());
+                        let x = match stamp && !x.is_null() {
+                            true => REDACTED.into(),
+                            false => self.apply(x),
+                        };
+                        (self.text(k), x)
+                    })
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// `dumps`, named, each table's rows in the order of their text.
+    pub fn dumps(&self, data_root: &Path) -> BTreeMap<String, Value> {
+        dumps(data_root)
+            .into_iter()
+            .map(|(store, dump)| {
+                let Value::Object(tables) = self.apply(&dump) else {
+                    panic!("a dump is an object of tables")
+                };
+                let tables = tables
+                    .into_iter()
+                    .map(|(t, mut table_rows)| {
+                        if let Value::Array(r) = &mut table_rows {
+                            r.sort_by_key(Value::to_string);
+                        }
+                        (t, table_rows)
+                    })
+                    .collect();
+                (store, Value::Object(tables))
+            })
+            .collect()
+    }
+}
+
+/// Version 4, the random kind.
+fn is_v4(uuid: &str) -> bool {
+    uuid.as_bytes()[14] == b'4'
+}
+
+/// Every uuid in `s`, written with dashes.
+fn uuids_in(s: &str) -> Vec<&str> {
+    const DASHES: [usize; 4] = [8, 13, 18, 23];
+    let b = s.as_bytes();
+    let is_uuid = |w: &[u8]| {
+        w.iter()
+            .enumerate()
+            .all(|(i, c)| match DASHES.contains(&i) {
+                true => *c == b'-',
+                false => c.is_ascii_hexdigit(),
+            })
+    };
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i + 36 <= b.len() {
+        if is_uuid(&b[i..i + 36]) {
+            found.push(&s[i..i + 36]);
+            i += 36;
+        } else {
+            i += 1;
+        }
+    }
+    found
 }

@@ -12,13 +12,16 @@ load(":tng_source.bzl", "tng_source")
 # those crates because `tests/fixtures` is one of the three
 # PYTHON_LINT_ROOTS (see scripts/lint_repo.py) — and because AGENTS.md
 # scopes Python in this repo to exactly this: fixture / test-pipeline
-# tooling.
+# tooling. `lay_tng_root.sh` and `quiet.sh` are exported for the genrule
+# that makes the curated stores, `//tests/fixtures/curated:tng`.
 exports_files([
+    "lay_tng_root.sh",
     "make_apple_mail_folder.py",
     "make_apple_messages_db.py",
     "make_apple_photos_library.py",
     "make_beeper_texts.py",
     "make_lightroom_catalog.py",
+    "quiet.sh",
 ])
 
 # This package's contribution to `//:python_sources` — glob can't cross a
@@ -39,6 +42,7 @@ sh_binary(
     name = "materialize_tng_root",
     srcs = ["materialize_tng_root.sh"],
     data = [
+        "lay_tng_root.sh",
         ":ingested_tng",
         ":ingested_tng_search_index",
         ":ingested_tng_inference_cache",

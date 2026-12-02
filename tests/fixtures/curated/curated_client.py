@@ -1,14 +1,98 @@
-"""Calls the applets `serve_applets.sh` serves, as the app's buttons and an
-agent call them: the contacts app's and the Annotations app's routes, and
-the index's mute and Library tree. The
-curation scripts beside this file and in the live bake's data repo use it."""
+"""Serves the applets that write `datalib_curated/` on a data root, as the
+gateway would but without `datalib-http` and its sync loop (`Served`), and
+calls them as the app's buttons and an agent call them (`Applets`): the
+contacts app's and the Annotations app's routes, and the index's mute and
+Library tree. `make_curated.py`, `serve_applets.sh` and the curation scripts
+beside this file and in the live bake's data repo use it.
+
+    python3 curated_client.py serve <data_root> <state_dir> <datalib-applet>
+
+serves until interrupted."""
 
 import json
+import os
+import secrets
+import signal
 import struct
+import subprocess
+import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
+
+# The applets that write `datalib_curated/`: the contacts app, the
+# Annotations app, and the grid and search index, which writes the mutes
+# and Home and answers the searches and the tree a curation reads.
+WRITERS = ("datalib_contacts", "datalib_annotations", "unified_grid_and_search_index")
+
+# How long an applet may take to say which port it serves on.
+STARTUP_SECONDS = 120
+
+
+class Served:
+    """The `WRITERS`, each serving `root` on a port the OS picks, which it
+    writes to `<state_dir>/port.<id>`; the secret they take is in
+    `<state_dir>/applet-secret`. They run in UTC, so a store's stamps say
+    nothing of where it was curated.
+
+    Each starts once the one before has said its port, which it does after
+    opening its store: the Annotations app's first open copies the contacts
+    store's labels as that store stands, so the contacts store is there
+    first, as in a library that had the contacts app before."""
+
+    def __init__(self, root, state_dir, applet_bin):
+        os.makedirs(state_dir, exist_ok=True)
+        secret_file = os.path.join(state_dir, "applet-secret")
+        with open(secret_file, "w") as f:
+            f.write(secrets.token_hex(24))
+        os.chmod(secret_file, 0o600)
+        self.procs = []
+        for app in WRITERS:
+            env = dict(
+                os.environ,
+                TZ="UTC",
+                DATALIB_DAG_DATA_ROOT=root,
+                DATALIB_APPLET_ID=app,
+                DATALIB_APPLET_BASE=f"/applet/{app}/",
+                DATALIB_APPLET_SECRET_FILE=secret_file,
+                DATALIB_DAG_PARAMS="{}",
+            )
+            port_file = os.path.join(state_dir, f"port.{app}")
+            log_file = os.path.join(state_dir, f"applet.{app}.log")
+            with open(port_file, "w") as out, open(log_file, "w") as err:
+                proc = subprocess.Popen(
+                    [applet_bin, app, "--port", "0"],
+                    cwd=root,
+                    env=env,
+                    stdout=out,
+                    stderr=err,
+                )
+            self.procs.append(proc)
+            deadline = time.monotonic() + STARTUP_SECONDS
+            while "=" not in read(port_file):
+                if proc.poll() is not None or time.monotonic() > deadline:
+                    log = read(log_file)[-4000:]
+                    self.close()
+                    raise SystemExit(f"{app} never said its port:\n{log}")
+                time.sleep(0.1)
+
+    def close(self):
+        for proc in self.procs:
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGTERM)
+        for proc in self.procs:
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
 
 
 class Applets:
@@ -106,7 +190,7 @@ class Applets:
 
 
 def png(w=8, h=8, rgb=(40, 90, 160)):
-    """A small solid square, so a checked-in photo is nobody's picture."""
+    """A small solid square, so a curated store's photo is nobody's picture."""
     raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
 
     def chunk(t, d):
@@ -123,3 +207,15 @@ def png(w=8, h=8, rgb=(40, 90, 160)):
         + chunk(b"IDAT", zlib.compress(raw))
         + chunk(b"IEND", b"")
     )
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["serve"]:
+    root, state, applet = sys.argv[2:5]
+    served = Served(os.path.abspath(root), os.path.abspath(state), applet)
+    print(f"serving {', '.join(WRITERS)}; ports and secret in {state}")
+    try:
+        signal.pause()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        served.close()

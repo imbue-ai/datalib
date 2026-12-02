@@ -29,7 +29,7 @@
 # roots them at /).
 #
 # plus `demo/` (the TNG library's archive, its config and the curated
-# stores, which datalib/docker/stage_demo.sh copies in), and
+# stores, which datalib/docker/stage_demo.sh stages), and
 # `gemma-NOTICE`, third-party/embedding_models/NOTICE, which goes beside
 # the embedding model.
 # `scripts/build_docker.sh` stages all of it locally; the docker-image job
