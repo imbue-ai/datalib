@@ -16,6 +16,7 @@
 //! `datalib_etl_web::owed` (docs/dev/data_architecture_ingestion.md, "What is left to fetch").
 
 pub mod client;
+pub mod media;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;

@@ -232,7 +232,7 @@ ingest run reads the rows read-only (`datalib_core::asked_for`): a
 source fetches a `record` file despite its limit, and email fetches the
 remote images its rows cover into its own blob store, where its
 documents then link them (`etl/providers/email/INGEST.md`), as Notion,
-Claude, ChatGPT, Claude Code and Codex do theirs
+Claude, ChatGPT, Claude Code, Codex, GitHub and GitLab do theirs
 (`datalib/backend/etl/README.md` §"A document's remote media"). The server
 asks it for every other source's remote media: the document view asks
 which of a

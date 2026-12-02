@@ -172,13 +172,19 @@ fn render_each_seal(
             stale: Some(&none),
         };
         let parsed = parse_api_dir(raw, "github", range).unwrap();
-        render_github(&parsed, "github", &Progress::noop(), &mut |doc| {
-            written.push((
-                doc.render_unit_key.clone().unwrap_or_default(),
-                join(&doc.sections),
-            ));
-            Ok(())
-        })
+        render_github(
+            &parsed,
+            "github",
+            "github/ingest",
+            &Progress::noop(),
+            &mut |doc| {
+                written.push((
+                    doc.render_unit_key.clone().unwrap_or_default(),
+                    join(&doc.sections),
+                ));
+                Ok(())
+            },
+        )
         .unwrap();
         *cursor = Some(commit.clone());
     }

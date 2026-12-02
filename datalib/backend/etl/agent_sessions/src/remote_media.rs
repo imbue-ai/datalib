@@ -32,7 +32,7 @@ impl TranscriptMedia {
     pub fn of<'a>(transcript_id: &str, records: impl IntoIterator<Item = &'a Value>) -> Self {
         Self {
             transcript_id: transcript_id.to_string(),
-            urls: remote_media::urls_in_json(records),
+            urls: remote_media::urls_in_json(remote_media::Text::Markdown, records),
         }
     }
 }

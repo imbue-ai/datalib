@@ -4106,6 +4106,32 @@ One row per inline comment on a pull request's diff, a reply in a thread include
 | `created_at` | when it was written |
 | `updated_at` | when it was last edited; equal to `created_at` if it never was |
 
+### `github_attachments`
+
+Each image uploaded to the pull request's bodies (its description, its comments, its reviews and its review comments; GitHub names one under `github.com/user-attachments/assets/`), and its copy in
+`blobs.sqlite`. The download fetches every one it does not hold, as the
+source's own file, with no one letting it load: GitHub's API answers the same bodies as HTML, which names a signed copy of each upload, and that copy is fetched by its URL alone.
+
+| column | what it holds |
+|---|---|
+| `id` | `<pull request key>#<url>` |
+| `pull_request_id` | the pull request whose description or comment shows it, keyed as `pull_requests.id` is |
+| `url` | the upload's address as the body names it, made absolute |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a run fetches it. A row the bodies no longer name is removed when the pull request is stored again |
+
+### `github_remote_media`
+
+Each image the pull request's bodies load from another host, and its copy in
+`blobs.sqlite` once a person let it load. An image nobody let load stays
+here without bytes and is never fetched.
+
+| column | what it holds |
+|---|---|
+| `id` | `<pull request key>#<url>` |
+| `pull_request_id` | the pull request that loads it, keyed as `pull_requests.id` is |
+| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
+
 ### `listed_change_requests`
 
 One row per pull request a search has named. Nothing was fetched to make it: it is what the search said. A row is removed when GitHub answers 404 or 410 for the pull request.
@@ -4269,6 +4295,32 @@ One row per discussion on a merge request: a thread of notes, or one standalone 
 | `discussion_id` | GitLab's id for the discussion |
 | `individual_note` | 1 for a standalone note that cannot be replied to as a thread, 0 for a thread |
 | `max_note_updated_at` | the newest `updated_at` among its notes |
+
+### `gitlab_attachments`
+
+Each image uploaded to the merge request's bodies (its description and its notes; GitLab names one as `/uploads/<secret>/<file>`, read under the project), and its copy in
+`blobs.sqlite`. The download fetches every one it does not hold, as the
+source's own file, with no one letting it load: from the API's `GET /projects/{id}/uploads/{secret}/{file}`, signed in as the source's account. Its type is read from its file name, and only an image, audio or video is kept.
+
+| column | what it holds |
+|---|---|
+| `id` | `<merge request key>#<url>` |
+| `merge_request_id` | the merge request whose description or comment shows it, keyed as `merge_requests.id` is |
+| `url` | the upload's address as the body names it, made absolute |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a run fetches it. A row the bodies no longer name is removed when the merge request is stored again |
+
+### `gitlab_remote_media`
+
+Each image the merge request's bodies load from another host, and its copy in
+`blobs.sqlite` once a person let it load. An image nobody let load stays
+here without bytes and is never fetched.
+
+| column | what it holds |
+|---|---|
+| `id` | `<merge request key>#<url>` |
+| `merge_request_id` | the merge request that loads it, keyed as `merge_requests.id` is |
+| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
 
 ### `listed_change_requests`
 

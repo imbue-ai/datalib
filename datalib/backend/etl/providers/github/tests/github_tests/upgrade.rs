@@ -3,14 +3,16 @@
 //! it left as skipped opens under this build holding what it held,
 //! owing what it had not fetched whole, searching on from where the
 //! cursors stood, and with the cap's rows gone: rung 1 of
-//! `schema_raw::LADDER`.
+//! `schema_raw::LADDER`. A store from before the images were listed opens
+//! with every image its pull requests load listed: rung 2.
 
 use datalib_etl::bulk::bulk_upsert;
 use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow as _};
 use datalib_etl_github::ingest::schema_raw::{
-    pr_pk, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow, SelfIdentityRow,
-    DATA_TABLES, ISSUE_COMMENTS_BY_PR_INDEX_DDL, PR_REVIEWS_BY_PR_INDEX_DDL,
-    PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL, PULL_REQUESTS_BY_REPO_INDEX_DDL,
+    full_ddl, pr_pk, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow,
+    SelfIdentityRow, ATTACHMENTS, ISSUE_COMMENTS_BY_PR_INDEX_DDL, LADDER,
+    PR_REVIEWS_BY_PR_INDEX_DDL, PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL,
+    PULL_REQUESTS_BY_REPO_INDEX_DDL, REMOTE_MEDIA,
 };
 use datalib_etl_github::ingest::{db_path_for, RawDb};
 use datalib_etl_web::owed;
@@ -52,7 +54,17 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
         PrReviewCommentRow::ddl(),
         PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL.to_string(),
     ];
-    ddl.extend(DATA_TABLES.iter().map(|t| old_bookkeeping_ddl(t)));
+    ddl.extend(
+        [
+            "self_identity",
+            "pull_requests",
+            "issue_comments",
+            "pr_reviews",
+            "pr_review_comments",
+        ]
+        .iter()
+        .map(|t| old_bookkeeping_ddl(t)),
+    );
     let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
     let pool = dr::open(&path, &ddl).await.unwrap();
     let key = |n: u32| pr_pk(REPO, n);
@@ -205,7 +217,64 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
             test_sql!("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
         )
         .await,
-        ["1"]
+        [LADDER.len().to_string()]
+    );
+    db.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_store_opens_with_the_images_its_pull_requests_load_listed() {
+    let d = tempfile::tempdir().unwrap();
+    let path = db_path_for(d.path());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before: Vec<String> = full_ddl()
+        .into_iter()
+        .filter(|ddl| !ddl.contains(ATTACHMENTS) && !ddl.contains(REMOTE_MEDIA))
+        .collect();
+    let before: Vec<&str> = before.iter().map(String::as_str).collect();
+    let pool = dr::open_migrating(&path, &before, &LADDER[..1])
+        .await
+        .unwrap();
+    let upload = "https://github.com/user-attachments/assets/0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e";
+    let pr = json!({"number": 1, "body": format!("Warp field ![shot]({upload})")});
+    bulk_upsert(
+        &pool,
+        &[PullRequestRow::from_payload(REPO, 1, &pr).unwrap()],
+    )
+    .await
+    .unwrap();
+    let comment = json!({
+        "id": 11,
+        "body": "<img src=\"https://cdn.example/bridge.png\"> `![x](https://cdn.example/code.png)`",
+    });
+    bulk_upsert(
+        &pool,
+        &[IssueCommentRow::from_payload(REPO, 1, &comment).unwrap()],
+    )
+    .await
+    .unwrap();
+    dr::commit_run(&pool, "pull requests before their images")
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let db = RawDb::open(&path).await.unwrap();
+    let pr = pr_pk(REPO, 1);
+    assert_eq!(
+        strings(
+            db.pool(),
+            test_sql!("SELECT pull_request_id || ' ' || url FROM github_attachments")
+        )
+        .await,
+        [format!("{pr} {upload}")]
+    );
+    assert_eq!(
+        strings(
+            db.pool(),
+            test_sql!("SELECT pull_request_id || ' ' || url FROM github_remote_media")
+        )
+        .await,
+        [format!("{pr} https://cdn.example/bridge.png")]
     );
     db.close().await;
 }

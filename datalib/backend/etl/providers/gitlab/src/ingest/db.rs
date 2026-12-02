@@ -1,6 +1,6 @@
 //! Doltlite-backed raw store for the GitLab provider.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -20,7 +20,7 @@ use datalib_sql::sql;
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
 impl RawDb {
     // ── self_identity ───────────────────────────────────────────────
@@ -157,6 +157,30 @@ impl RawDb {
             &keep,
         )
         .await
+    }
+
+    /// `merge request → its document's uuid`, for each whose bodies load
+    /// remote media the store does not hold.
+    pub async fn remote_media_documents(&self, source_id: &str) -> Result<HashMap<String, String>> {
+        let rows: Vec<(String, String, i64, Option<String>)> = sql!(
+            "gitlab.remote_media.list_unheld_merge_requests",
+            "SELECT DISTINCT m.id, m.project_full_path, m.mr_iid, \
+                    json_extract(json(m.payload), '$.created_at') \
+               FROM gitlab_remote_media r JOIN merge_requests m ON m.id = r.merge_request_id \
+              WHERE r.blake3 IS NULL"
+        )
+        .query_as()
+        .fetch_all(self.pool())
+        .await
+        .context("list the merge requests of the remote media not held")?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, proj, iid, created)| {
+                let uuid =
+                    crate::ids::merge_request(source_id, &proj, iid as u32, created.as_deref());
+                (id, uuid.uuid)
+            })
+            .collect())
     }
 
     pub async fn any_merge_requests(&self) -> Result<bool> {

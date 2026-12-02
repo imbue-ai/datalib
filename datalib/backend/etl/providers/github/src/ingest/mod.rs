@@ -8,6 +8,7 @@
 
 pub mod db;
 pub mod schema_raw;
+pub mod uploads;
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -18,7 +19,7 @@ use chrono::Utc;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl_forge_ingest_common::{
-    get_change_request, sync, walk_children, Answer, Bounds, Forge, ForgeClient, ForgeError,
+    get_change_request, media, sync, walk_children, Answer, Bounds, Forge, ForgeClient, ForgeError,
     Listed, Search, SyncOptions,
 };
 use datalib_etl_web::http::{
@@ -33,7 +34,7 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 pub use datalib_etl_forge_ingest_common::PER_PAGE;
 pub use db::{block_on_load_all, db_path_for, LoadedChild, LoadedPullRequest, LoadedRaw, RawDb};
 
-use schema_raw::{pr_pk, PullRequestRow};
+use schema_raw::{pr_pk, GithubAttachmentRow, GithubRemoteMediaRow, PullRequestRow};
 
 pub const BASE: &str = "https://api.github.com";
 
@@ -297,7 +298,17 @@ impl Forge for Github<'_> {
                 .prune_pr_children(tx, child.table, repo, num, &keep)
                 .await?;
         }
-        Ok(())
+        let records: Vec<Value> = std::iter::once(&pr.payload)
+            .chain(pr.children.iter().flat_map(|(_, listed)| listed))
+            .cloned()
+            .collect();
+        media::list::<GithubAttachmentRow, GithubRemoteMediaRow>(
+            tx,
+            &uploads::HOSTS,
+            &pr_pk(repo, num),
+            &records,
+        )
+        .await
     }
 
     fn record_unchanged(&self, summary: &mut FetchSummary, count: usize) {
@@ -407,6 +418,12 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
         },
     )
     .await
+}
+
+/// The client the uploads are found with: each body as HTML too.
+pub fn uploads_client(latchkey: &LatchkeySettings) -> ForgeClient {
+    ForgeClient::new(HttpService::Github, github_retryability, latchkey.clone())
+        .accepting(uploads::FULL_JSON)
 }
 
 /// Who the credential signs in as: `/user`, the one request a run cannot

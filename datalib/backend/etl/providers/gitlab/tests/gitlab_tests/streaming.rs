@@ -165,13 +165,19 @@ fn render_each_seal(
             stale: Some(&none),
         };
         let parsed = parse_api_dir(raw, "gitlab", range).unwrap();
-        render_gitlab(&parsed, "gitlab", &Progress::noop(), &mut |doc| {
-            written.push((
-                doc.render_unit_key.clone().unwrap_or_default(),
-                join(&doc.sections),
-            ));
-            Ok(())
-        })
+        render_gitlab(
+            &parsed,
+            "gitlab",
+            "gitlab/ingest",
+            &Progress::noop(),
+            &mut |doc| {
+                written.push((
+                    doc.render_unit_key.clone().unwrap_or_default(),
+                    join(&doc.sections),
+                ));
+                Ok(())
+            },
+        )
         .unwrap();
         *cursor = Some(commit.clone());
     }

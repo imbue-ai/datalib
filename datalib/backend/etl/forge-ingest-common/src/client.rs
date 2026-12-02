@@ -82,6 +82,9 @@ pub struct ForgeClient {
     /// The source's latchkey settings, forwarded onto every request this
     /// client issues (see `HttpRequest::latchkey`).
     latchkey: LatchkeySettings,
+    /// The `Accept` every request sends, where the forge's default is
+    /// not what is wanted (GitHub's bodies as HTML).
+    accept: Option<&'static str>,
 }
 
 impl ForgeClient {
@@ -96,17 +99,34 @@ impl ForgeClient {
             requests: AtomicU64::new(0),
             network_ms: AtomicU64::new(0),
             latchkey,
+            accept: None,
         }
+    }
+
+    /// This client, sending `accept` as every request's `Accept`.
+    pub fn accepting(mut self, accept: &'static str) -> Self {
+        self.accept = Some(accept);
+        self
     }
 
     pub fn request_count(&self) -> u64 {
         self.requests.load(Ordering::Relaxed)
     }
 
-    async fn request_once(&self, url: &str) -> Result<HttpResponse, ForgeError> {
-        let req = HttpRequest::get(self.service, url)
+    async fn request_once(
+        &self,
+        url: &str,
+        max_bytes: Option<u64>,
+    ) -> Result<HttpResponse, ForgeError> {
+        let mut req = HttpRequest::get(self.service, url)
             .latchkey(self.latchkey.clone())
             .timeout(LATCHKEY_TIMEOUT);
+        if let Some(accept) = self.accept {
+            req = req.header("Accept", accept);
+        }
+        if let Some(max_bytes) = max_bytes {
+            req = req.max_bytes(max_bytes);
+        }
         // A `GaveUp` from the shared loop is terminal: it has already
         // waited out every rate limit and transient it could.
         let resp = latchkey_curl_classified(&req, self.classify)
@@ -125,7 +145,7 @@ impl ForgeClient {
     /// the response headers, so callers can walk the `Link: rel=next`
     /// pagination chain.
     pub async fn get(&self, url: &str) -> Result<(Value, HashMap<String, String>), ForgeError> {
-        let resp = self.request_once(url).await?;
+        let resp = self.request_once(url, None).await?;
         let body = resp.body_str().into_owned();
         if (200..300).contains(&resp.status) {
             let value: Value = if body.trim().is_empty() {
@@ -148,6 +168,11 @@ impl ForgeClient {
             body: body.chars().take(300).collect(),
             upstream: Upstream::of_status(resp.status),
         })
+    }
+
+    /// GET a file of at most `max_bytes`, whatever the forge answers.
+    pub async fn get_file(&self, url: &str, max_bytes: u64) -> Result<HttpResponse, ForgeError> {
+        self.request_once(url, Some(max_bytes)).await
     }
 
     /// Walk `Link: rel=next` pagination until exhausted, accumulating

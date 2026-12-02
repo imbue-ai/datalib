@@ -35,6 +35,7 @@ use datalib_etl_chat_common::{
 };
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
+use datalib_etl_github_render::render::PROFILE as GITHUB;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
 use datalib_etl_render::inputs::Inputs;
@@ -547,6 +548,9 @@ fn forge() -> Result<Vec<Document>> {
         to_ref_key: "base_ref",
         number_sigil: '#',
         reviews: true,
+        hosts: GITHUB.hosts,
+        attachments: GITHUB.attachments,
+        remote_media: GITHUB.remote_media,
         render_version: 1,
     };
     let cr = ChangeRequest {
@@ -602,6 +606,7 @@ fn forge() -> Result<Vec<Document>> {
         &profile,
         &parsed,
         "hostile",
+        "github/ingest",
         &Progress::noop(),
         &mut |doc| {
             docs.push(doc);

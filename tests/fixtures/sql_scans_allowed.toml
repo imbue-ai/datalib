@@ -1073,6 +1073,16 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every attachment to work out what it owes (`datalib_etl_web::owed`)."
 
 [[scan]]
+statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, pull_request_id AS owner, url AS url FROM github_attachments WHERE blake3 IS NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, by design: the download reads every upload it does not hold, to fetch it (`datalib_etl_web::remote_media::fetch_own`). The table has a row per image in a stored change request's bodies, so it stays small."
+
+[[scan]]
+statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, merge_request_id AS owner, url AS url FROM gitlab_attachments WHERE blake3 IS NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, by design: the download reads every upload it does not hold, to fetch it (`datalib_etl_web::remote_media::fetch_own`). The table has a row per image in a stored change request's bodies, so it stays small."
+
+[[scan]]
 statement = "/* sql:whatsapp.list_cas_blake3s */ SELECT blake3 FROM cas_objects"
 files = ["*/ingest/blobs.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."

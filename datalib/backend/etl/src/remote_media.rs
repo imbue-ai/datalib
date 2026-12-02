@@ -44,16 +44,24 @@ static MD_IMAGE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A reference as it is fetched: absolute, `http` or `https`, its
 /// character references decoded and its fragment, which no request
-/// sends, gone. A protocol-relative one is `https`, as a page reads it.
+/// sends, gone. A protocol-relative one is `https`, as a page reads it,
+/// and a path from the root is under the text's `base`, if it has one.
 /// `None` for anything that loads nothing remote.
-fn absolute(raw: &str) -> Option<String> {
+fn absolute(raw: &str, kind: Text) -> Option<String> {
     let decoded = datalib_html_entities::decode(raw.trim());
     let value = decoded.split('#').next().unwrap_or("");
     let lower = value.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         Some(value.to_string())
+    } else if value.starts_with("//") {
+        Some(format!("https:{value}"))
     } else {
-        value.starts_with("//").then(|| format!("https:{value}"))
+        match kind {
+            Text::MarkdownUnder(base) if value.starts_with('/') => {
+                Some(format!("{}{value}", base.trim_end_matches('/')))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -85,9 +93,12 @@ fn candidates<'v>(name: &str, value: &'v str) -> Vec<(usize, &'v str)> {
 
 /// What a text is written in, which decides what in it loads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Text {
+pub enum Text<'a> {
     Html,
     Markdown,
+    /// Markdown whose host reads a path from the root under `base`, as
+    /// GitLab reads `/uploads/…` under the project the text is in.
+    MarkdownUnder(&'a str),
 }
 
 /// Every reference's position in `text`, and the URL it fetches, in order.
@@ -97,7 +108,7 @@ fn found(kind: Text, text: &str) -> Vec<(Range<usize>, String)> {
         for c in ATTR.captures_iter(tag.as_str()) {
             let value = c.get(2).or_else(|| c.get(3)).or_else(|| c.get(4)).unwrap();
             for (offset, raw) in candidates(&c[1], value.as_str()) {
-                if let Some(url) = absolute(raw) {
+                if let Some(url) = absolute(raw, kind) {
                     let start = tag.start() + value.start() + offset;
                     out.push((start..start + raw.len(), url));
                 }
@@ -109,7 +120,7 @@ fn found(kind: Text, text: &str) -> Vec<(Range<usize>, String)> {
     }
     for c in MD_IMAGE.captures_iter(text) {
         let dest = c.get(1).or_else(|| c.get(2)).unwrap();
-        if let Some(url) = absolute(dest.as_str()) {
+        if let Some(url) = absolute(dest.as_str(), kind) {
             out.push((dest.range(), url));
         }
     }
@@ -151,28 +162,35 @@ pub fn rewrite(kind: Text, text: &str, address: impl Fn(&str) -> Option<String>)
     out
 }
 
-/// What any string in `records` loads, each read as markdown, each URL
+/// What any string in `records` loads, each read as `kind`, each URL
 /// once: everything a render can show of records made of their strings,
 /// and perhaps more.
-pub fn urls_in_json<'a>(records: impl IntoIterator<Item = &'a serde_json::Value>) -> Vec<String> {
+pub fn urls_in_json<'a>(
+    kind: Text,
+    records: impl IntoIterator<Item = &'a serde_json::Value>,
+) -> Vec<String> {
     let mut out = Vec::new();
     for record in records {
-        push_json(record, &mut out);
+        push_json(kind, record, &mut out);
     }
     out
 }
 
-fn push_json(value: &serde_json::Value, out: &mut Vec<String>) {
+fn push_json(kind: Text, value: &serde_json::Value, out: &mut Vec<String>) {
+    let may_load = |text: &str| match kind {
+        Text::MarkdownUnder(_) => text.contains('/'),
+        Text::Html | Text::Markdown => text.contains("//"),
+    };
     match value {
-        serde_json::Value::String(text) if text.contains("//") => {
-            for url in urls(Text::Markdown, text) {
+        serde_json::Value::String(text) if may_load(text) => {
+            for url in urls(kind, text) {
                 if !out.contains(&url) {
                     out.push(url);
                 }
             }
         }
-        serde_json::Value::Array(items) => items.iter().for_each(|v| push_json(v, out)),
-        serde_json::Value::Object(fields) => fields.values().for_each(|v| push_json(v, out)),
+        serde_json::Value::Array(items) => items.iter().for_each(|v| push_json(kind, v, out)),
+        serde_json::Value::Object(fields) => fields.values().for_each(|v| push_json(kind, v, out)),
         _ => {}
     }
 }
@@ -225,7 +243,7 @@ pub async fn list_json<E: CasEdgeRow>(
     for record in records {
         let record: serde_json::Value = serde_json::from_str(record)
             .with_context(|| format!("a record of {owner} is not JSON"))?;
-        push_json(&record, &mut urls);
+        push_json(Text::Markdown, &record, &mut urls);
     }
     list::<E>(tx, owner, &urls, whole).await
 }
@@ -247,7 +265,7 @@ pub async fn add_and_list_stored<E: CasEdgeRow>(
             let Some(payload) = payload else { continue };
             let record: serde_json::Value = serde_json::from_str(&payload)
                 .with_context(|| format!("a record of {owner} is not JSON"))?;
-            push_json(&record, by_owner.entry(owner).or_default());
+            push_json(Text::Markdown, &record, by_owner.entry(owner).or_default());
         }
     }
     let mut tx = sqlx::Connection::begin(&mut *conn).await?;
@@ -362,7 +380,7 @@ mod tests {
             "again": ["![a](https://cdn.example/a.png)", 3, null],
         });
         assert_eq!(
-            urls_in_json([&record]),
+            urls_in_json(Text::Markdown, [&record]),
             ["https://cdn.example/a.png", "https://cdn.example/b.png"]
         );
     }
@@ -375,5 +393,26 @@ mod tests {
 <p>![b](https://cdn.example/b.png)</p>"#;
         assert_eq!(urls(Text::Html, html), ["https://cdn.example/a.png"]);
         assert_eq!(urls(Text::Markdown, html), ["https://cdn.example/b.png"]);
+    }
+
+    /// A path from the root loads nothing in plain markdown, and loads
+    /// from under the base in markdown that has one, in a record's
+    /// strings too; a relative path and a link still load nothing.
+    #[test]
+    fn a_path_from_the_root_is_under_the_base_alone() {
+        let text = "![shot](/uploads/0123/a.png) ![rel](b.png) [f](/uploads/4567/f.pdf) \
+                    <img src=\"/uploads/89ab/c.png\">";
+        let base = Text::MarkdownUnder("https://forge.example/starfleet/enterprise/");
+        assert!(urls(Text::Markdown, text).is_empty());
+        let under = [
+            "https://forge.example/starfleet/enterprise/uploads/0123/a.png",
+            "https://forge.example/starfleet/enterprise/uploads/89ab/c.png",
+        ];
+        assert_eq!(urls(base, text), under);
+        assert_eq!(
+            urls_in_json(base, [&serde_json::json!({"notes": [text]})]),
+            under
+        );
+        assert!(rewrite(base, text, |_| Some("/key".into())).starts_with("![shot](/key)"));
     }
 }

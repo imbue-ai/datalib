@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::Result;
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::progress::Progress;
+use datalib_etl_forge_ingest_common::media::Hosts;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::processor::{Containers, RenderCtx};
@@ -46,6 +47,12 @@ pub struct ForgeProfile {
     pub number_sigil: char,
     /// Whether the document has a Reviews section.
     pub reviews: bool,
+    /// What the forge's bodies mean by a URL, and the edges an image is
+    /// keyed on: the forge's uploads, and remote media
+    /// (`datalib_etl_forge_ingest_common::media`).
+    pub hosts: &'static Hosts,
+    pub attachments: &'static str,
+    pub remote_media: &'static str,
     pub render_version: u32,
 }
 
@@ -254,10 +261,12 @@ fn account_contact(
     })
 }
 
+/// `blob_step` is the step whose blob store holds the bodies' images.
 pub fn render_all(
     profile: &ForgeProfile,
     parsed: &Parsed,
     stanza: &str,
+    blob_step: &str,
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
@@ -276,7 +285,7 @@ pub fn render_all(
     progress.set_length(Some(parsed.change_requests.len() as u64));
     for cr in &parsed.change_requests {
         let comments = by_parent.remove(cr.row_id.as_str()).unwrap_or_default();
-        let sections = markdown::render(profile, cr, &comments);
+        let sections = markdown::render(profile, cr, &comments, blob_step);
         let mut problems: Vec<ProblemRow> = Vec::new();
         let tree = tree::of(profile, cr, stanza);
         let rows = grid_rows::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
@@ -448,6 +457,9 @@ mod tests {
             to_ref_key: "base_ref",
             number_sigil: '#',
             reviews: true,
+            hosts: &markdown::tests::HOSTS,
+            attachments: "test_attachments",
+            remote_media: "test_remote_media",
             render_version: 1,
         };
         let cr = ChangeRequest {
@@ -491,10 +503,17 @@ mod tests {
             ..Parsed::default()
         };
         let mut docs = Vec::new();
-        render_all(&profile, &parsed, "gh", &Progress::noop(), &mut |d| {
-            docs.push(d);
-            Ok(())
-        })
+        render_all(
+            &profile,
+            &parsed,
+            "gh",
+            "gh/ingest",
+            &Progress::noop(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+        )
         .unwrap();
         let doc = &docs[0];
         let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = doc

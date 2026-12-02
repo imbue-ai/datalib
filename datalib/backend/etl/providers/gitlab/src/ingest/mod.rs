@@ -9,6 +9,7 @@
 pub mod canonicalize;
 pub mod db;
 pub mod schema_raw;
+pub mod uploads;
 
 use std::time::Duration;
 
@@ -18,8 +19,8 @@ use chrono::Utc;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl_forge_ingest_common::{
-    get_change_request, sync, walk_children, Answer, Bounds, Forge, ForgeClient, Listed, Search,
-    SyncOptions,
+    get_change_request, media, sync, walk_children, Answer, Bounds, Forge, ForgeClient, Listed,
+    Search, SyncOptions,
 };
 use datalib_etl_web::http::{default_retryability, HttpService, LatchkeySettings};
 use datalib_time::IsoOffsetTimestamp;
@@ -32,7 +33,7 @@ pub use db::{
     block_on_load_all, db_path_for, LoadedDiscussion, LoadedMergeRequest, LoadedRaw, RawDb,
 };
 
-use schema_raw::{mr_pk_recipe, MergeRequestRow};
+use schema_raw::{mr_pk_recipe, GitlabAttachmentRow, GitlabRemoteMediaRow, MergeRequestRow};
 
 pub const BASE: &str = "https://gitlab.com/api/v4";
 
@@ -249,7 +250,17 @@ impl Forge for Gitlab<'_> {
             .db
             .prune_mr_discussions(tx, proj, iid, &mr.discussions)
             .await?;
-        Ok(())
+        let records: Vec<Value> = std::iter::once(&mr.payload)
+            .chain(&mr.discussions)
+            .cloned()
+            .collect();
+        media::list::<GitlabAttachmentRow, GitlabRemoteMediaRow>(
+            tx,
+            &uploads::HOSTS,
+            &mr_pk_recipe(proj, iid),
+            &records,
+        )
+        .await
     }
 
     fn record_unchanged(&self, summary: &mut FetchSummary, count: usize) {
@@ -288,6 +299,11 @@ pub fn stamp(at: &IsoOffsetTimestamp) -> String {
         .with_timezone(&Utc)
         .format("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()
+}
+
+/// The client the uploads are fetched with.
+pub fn uploads_client(latchkey: &LatchkeySettings) -> ForgeClient {
+    ForgeClient::new(HttpService::Gitlab, default_retryability, latchkey.clone())
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {

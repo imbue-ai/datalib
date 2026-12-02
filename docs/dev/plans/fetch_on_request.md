@@ -42,10 +42,14 @@ row per path under `Media/`, where it had been one row per hash.
 Phase C's rest is #2201: Notion, Claude, ChatGPT, Claude Code and
 Codex name a remote image by its key on `<source>_remote_media`, and
 one reader, one listing and one fetch serve them all and email
-(`datalib/backend/etl/README.md` §"A document's remote media"). GitHub's
-and GitLab's still go through the proxy: their images are mostly on
-their own hosts, which the download should fetch as its own files,
-signed in through latchkey, with no allow row (#2206).*
+(`datalib/backend/etl/README.md` §"A document's remote media"). GitHub
+and GitLab are #2206: an image uploaded to a body is the source's own
+file, on `<source>_attachments`, fetched in the download with no allow
+row; an image on another host is on `<source>_remote_media`. GitLab's
+upload is fetched from the API through latchkey. latchkey signs no
+request to `github.com`, so GitHub's is fetched from the signed copy
+the API's HTML of the same body names, with nothing but its URL. What
+is left is phase E, and phase D if wanted.*
 
 ## The problem
 
@@ -119,8 +123,8 @@ indirection, so **the rendered bytes do not change when a fetch lands.**
    address. So the placeholder is decided when the page is drawn, and
    nothing about it is written into the document.
 5. **Fetching is the download's.** A file on the source's own service
-   (Slack's files, Notion's uploads, GitHub's attachments) is fetched at
-   ingest through latchkey, as every attachment is, held to the size
+   (Slack's files, Notion's uploads, a forge's uploads) is fetched at
+   ingest as the source's own account, as every attachment is, held to the size
    limit, which a `record` row lifts for one file. A third party's image
    (an email sender's, a page's embed) can tell its host who read it, so
    the download fetches it only once an allow row covers it, through
