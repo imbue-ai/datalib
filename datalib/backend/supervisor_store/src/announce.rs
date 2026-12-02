@@ -282,8 +282,11 @@ impl Fifo {
         let making = dir.join(format!("{name}.making"));
         let path = dir.join(format!("{name}.fifo"));
         let _ = std::fs::remove_file(&making);
-        rustix::fs::mkfifoat(rustix::fs::CWD, &making, rustix::fs::Mode::from(0o600))
-            .with_context(|| format!("mkfifo {}", making.display()))?;
+        nix::unistd::mkfifo(
+            &making,
+            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+        )
+        .with_context(|| format!("mkfifo {}", making.display()))?;
         let read = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
@@ -379,7 +382,11 @@ mod tests {
         let dir = listeners_dir(td.path());
         std::fs::create_dir_all(&dir).unwrap();
         let orphan = dir.join("1-0.fifo");
-        rustix::fs::mkfifoat(rustix::fs::CWD, &orphan, rustix::fs::Mode::from(0o600)).unwrap();
+        nix::unistd::mkfifo(
+            &orphan,
+            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+        )
+        .unwrap();
         announce(&dir, FROM_SERVER, "anything");
         assert!(!orphan.exists());
     }
