@@ -23,6 +23,7 @@ def header_check_test(
         bindings = False,
         c_names = {},
         skip = {},
+        copts = [],
         **kwargs):
     """Compiles `rust`'s C declarations against `headers`.
 
@@ -36,6 +37,7 @@ def header_check_test(
         aliases, as bindgen writes them.
       c_names: Rust type name to the C name of the same type.
       skip: declaration name to the reason it is not checked.
+      copts: more flags for the C compile.
       **kwargs: passed to the `cc_test`.
     """
     path = "$(execpath %s)" % rust
@@ -65,7 +67,7 @@ def header_check_test(
         srcs = [name + ".c"],
         # The address of a deprecated function is still a declaration to
         # check.
-        copts = ["-Wno-deprecated-declarations"],
+        copts = ["-Wno-deprecated-declarations"] + copts,
         deps = deps,
         **kwargs
     )

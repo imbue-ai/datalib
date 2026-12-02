@@ -194,11 +194,14 @@ BINDINGS_WRONG_FOR_DOLTLITE = {
 # not match fails the build (datalib/backend/header_check/README.md).
 #
 # Defining the session and pre-update hook options makes the header
-# declare that API too, as it did for bindgen. Doltlite is built without
-# them, so a Rust call to one fails to link rather than misbehaving.
+# declare that API too, as it did for bindgen, and so does leaving
+# NDEBUG undefined in an optimised build, for `sqlite3_mutex_held` and
+# `sqlite3_mutex_notheld`. Doltlite is built without them, so a Rust call
+# to one fails to link rather than misbehaving.
 header_check_test(
     name = "bindings_match_header",
     bindings = True,
+    copts = ["-UNDEBUG"],
     headers = ["sqlite3.h"],
     local_defines = [
         "SQLITE_ENABLE_PREUPDATE_HOOK",
