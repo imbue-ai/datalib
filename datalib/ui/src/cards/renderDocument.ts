@@ -36,7 +36,7 @@ const md = new MarkdownIt({
 });
 md.use(chipLinks);
 
-export type RenderOptions = Pick<SanitizeOptions, "accept" | "context" | "held">;
+export type RenderOptions = Pick<SanitizeOptions, "accept" | "held">;
 
 type Signed = SanitizeOptions & { chipMark: string };
 

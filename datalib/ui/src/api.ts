@@ -339,29 +339,13 @@ export type RemoteAllow = {
   tz_offset: string | null;
 };
 
-/// The two tables as typed tables, for `tableView({ url })`.
+/// The allow rows as a typed table, for `tableView({ url })`.
 export const REMOTE_ALLOW_TABLE = "/api/remote_media/allow";
-export const REMOTE_FETCHED_TABLE = "/api/remote_media/fetched";
 
 /// What a document is, for the rows that name it or its source; sent
-/// with every ask and every fetch, since a `document` or `source` row
-/// covers only what is loaded for it.
+/// with every ask, since a `document` or `source` row covers only what is
+/// loaded for it.
 export type RemoteContext = { document: string | null; source: string | null };
-
-function remoteContextParams(ctx: RemoteContext): string {
-  const p = new URLSearchParams();
-  if (ctx.document) p.set("document", ctx.document);
-  if (ctx.source) p.set("source", ctx.source);
-  const s = p.toString();
-  return s ? `&${s}` : "";
-}
-
-/// A remote image or media file, fetched by the server on the page's
-/// behalf — and only when a row lets it: the app's CSP lets the page
-/// reach no remote host itself (`cards/remoteMedia.ts`).
-export function remoteMediaUrl(url: string, ctx: RemoteContext): string {
-  return `/api/remote_media?url=${encodeURIComponent(url)}${remoteContextParams(ctx)}`;
-}
 
 /// Which of the file keys a body names hold bytes in their source's blob
 /// store, by address (`datalib/backend/blob_store/README.md`).

@@ -1202,9 +1202,10 @@ a content address, a file name, an id recipe, a cookie name, a cache key.
 SHA-256 stays only where a format or an upstream fixes it: a backup
 format's crypto (Signal, WhatsApp), and a checksum someone else publishes
 for what we fetch (a model pin, a release asset, a package pin, a Docker
-digest, Bazel's and pip's hashes). The remote media CAS
-(`system/remote_media/<sha256>`) is SHA-256 too; it is due to be replaced
-by the email source's own blob store rather than migrated.
+digest, Bazel's and pip's hashes). The files the retired remote-media
+proxy kept (`system/remote_media/<sha256>`) are named by SHA-256 too;
+nothing writes them, a download reads them, and a later release deletes
+them.
 
 `clippy.toml` refuses `sha2::Sha256`; each place above allows it with
 `#[allow(clippy::disallowed_types)]` and a line saying which. A new one

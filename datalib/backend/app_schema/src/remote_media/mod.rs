@@ -4,10 +4,10 @@
 // two kinds of row: an allow row records a decision to load —
 // one URL, everything in one document, everything on one host,
 // everything from one source, or one file a source skipped — and a
-// media row records a URL fetched into the download CAS beside it, so
-// opening the document again never reaches the host a second time. Both
-// are committed per write, so `dolt log` is the history of who was let
-// in. One table per file.
+// media row records a URL the server's retired proxy fetched into the
+// folder beside it ([`Kept`]), which nothing writes any more. Each write
+// is committed, so `dolt log` is the history of who was let in. One
+// table per file.
 
 pub mod allow {
     include!("allow.rs");
@@ -110,6 +110,27 @@ pub fn files_asked_for(
         .filter(|(source, _)| *source == source_id)
         .map(|(_, ref_id)| ref_id.to_string())
         .collect()
+}
+
+/// What the app server's remote-media proxy kept before a source's
+/// download fetched remote media itself: each URL's media row, the bytes
+/// at `dir/<sha256>`. A download takes a URL it owes from here rather
+/// than from its host, which may no longer have it. Read only until a
+/// later release deletes the folder and the table.
+#[derive(Debug, Clone, Default)]
+pub struct Kept {
+    pub dir: std::path::PathBuf,
+    pub by_url: std::collections::HashMap<String, media::RemoteMediaRow>,
+}
+
+impl Kept {
+    /// Where the bytes kept for `url` are, and the type they were sent as.
+    pub fn of(&self, url: &str) -> Option<(std::path::PathBuf, &str)> {
+        let row = self.by_url.get(url)?;
+        let name = &row.sha256;
+        let plain = name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit());
+        plain.then(|| (self.dir.join(name), row.content_type.as_str()))
+    }
 }
 
 /// Every table of the store, for its DDL and its schema hash.

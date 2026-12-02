@@ -96,5 +96,5 @@ only when it is one type a browser shows rather than runs (an image,
 audio, video, PDF, JSON, HTML or plain text); anything else, a comma
 list included, is sent as `application/octet-stream`, which no page
 loads as script. For a part, the part's own type decides this. The
-rule is `set_data_headers` in `http/src/embed.rs`; the applet proxy and
-`/api/remote_media` answer the same way.
+rule is `set_data_headers` in `http/src/embed.rs`; the applet proxy
+answers the same way.

@@ -1,5 +1,6 @@
-// One URL fetched into the download CAS: the bytes are at
+// One URL the server's retired proxy fetched: the bytes are at
 // `system/remote_media/<sha256>`, and this row is what they are.
+// Nothing writes it; a download reads it (`Kept`).
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};

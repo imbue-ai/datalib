@@ -78,8 +78,10 @@
                                                   the disk, over time (plain SQLite;
                                                   any sqlite3 opens it)
 <data_root>/system/remote_media.doltlite_db       what remote media a person let a document
-                                                  load, and the URLs fetched for it
-<data_root>/system/remote_media/<sha256>          the download CAS those URLs' bytes land in
+                                                  load, and the URLs the server's retired
+                                                  proxy fetched
+<data_root>/system/remote_media/<sha256>          the bytes that proxy kept, read by a
+                                                  source's download; on most roots absent
 <data_root>/system/runs/runs.sqlite               every run's step states, log lines and
                                                   metrics, plus the app server's own log;
                                                   every process — runner, step attempt,
@@ -200,9 +202,9 @@ Who writes which line of it, how to add one, and how to read it is
 ## The two stores `datalib-http` owns
 
 Remote media (`system/remote_media.doltlite_db`) is doltlite; disk
-stats (`system/disk_stats.sqlite`) is plain SQLite. The bytes of a
-fetched remote image are files under `system/remote_media/`, named by
-their sha256, and are not a store. `datalib-http` opens each through `sqlx::sqlite::SqlitePool` and wraps
+stats (`system/disk_stats.sqlite`) is plain SQLite. The files under
+`system/remote_media/`, named by their sha256, are what the server's
+retired proxy fetched, and are not a store. `datalib-http` opens each through `sqlx::sqlite::SqlitePool` and wraps
 them in `AppStore` (`datalib/backend/core/src/app_store.rs`), the
 implementation of the `AppRepo` trait in `repo.rs`. The same pool serves
 reads and writes.
@@ -245,29 +247,26 @@ source fetches a `record` file despite its limit, and email fetches the
 remote images its rows cover into its own blob store, where its
 documents then link them (`etl/providers/email/INGEST.md`), as Notion,
 Claude, ChatGPT, Claude Code, Codex, GitHub and GitLab do theirs
-(`datalib/backend/etl/README.md` §"A document's remote media"). The server
-asks it for every other source's remote media: the document view asks
-which of a
-document's references may load (`POST /api/remote_media/check`, with
-the document's `document_uuid` and source id, since a `document` or
-`source` row covers only what is loaded for it) and renders under the
-answer; and `GET /api/remote_media?url=…&document=…&source=…` refuses
-a URL no row covers before it fetches or serves anything. The server
-cannot check which document a URL is in: it does not read render stores,
-and a document's references exist only once the page has parsed its
-markdown. So `document` and `source` are believed from the page's own
-loads and from a client with no fetch metadata, never from a link
-someone wrote, which a `url` or `host` row still covers. A link on
-another site reaches no part of this route (`http/src/auth.rs`). A covered
-URL is fetched once (no cookie or referrer, media types only, a size
-cap, redirects re-judged per hop, private and loopback targets
-refused), its bytes kept at `system/remote_media/<sha256>` and a
-`remote_media` row saying so; every later request is answered from
-there, so the host hears of it once. Both tables are committed per
-write, are served as typed tables at
-`/api/remote_media/allow` and `/api/remote_media/fetched`, and an allow
-row is deleted through `DELETE /api/remote_media/allow/{uuid}` — the
-document banner offers that for the rows in effect.
+(`datalib/backend/etl/README.md` §"A document's remote media"). The
+document view asks the server which of a document's keyed references
+the rows let load (`POST /api/remote_media/check`, with the document's
+`document_uuid` and source id, since a `document` or `source` row
+covers only what is loaded for it), and shows those as waiting for the
+source's next download. The server fetches nothing: a remote image a
+document names only by its URL is one no source keeps, and the page
+never loads it.
+
+The `remote_media` table and the files beside it are what the server's
+proxy fetched before a source's download did. Nothing writes them now.
+A download reads them read-only (`datalib_core::asked_for::kept`) and
+takes a URL it owes from there before asking its host, so what the
+proxy kept survives its host deleting it. A later release deletes the
+table and the folder.
+
+The allow rows are committed per write, are served as a typed table at
+`/api/remote_media/allow`, and a row is deleted through `DELETE
+/api/remote_media/allow/{uuid}` — the document banner offers that for
+the rows in effect.
 
 ## Inspecting a store
 

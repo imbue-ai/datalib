@@ -9,6 +9,8 @@
 //! `app_schema::remote_media::covering`) is owed, and is fetched through
 //! `datalib_remote_fetch`, which reaches only public addresses and keeps
 //! only media. A reference nobody let load is listed and never fetched.
+//! A URL the server's retired proxy kept a copy of (`Options::kept`) is
+//! taken from that copy instead, since its host may no longer have it.
 //!
 //! A source's own files a body loads (an upload to a GitHub or GitLab
 //! body) are keyed the same way, on an edge of their own, and
@@ -16,11 +18,11 @@
 //! account: no allow row is asked.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use app_schema::remote_media::allow::RemoteMediaAllowRow;
-use app_schema::remote_media::{covering, Loading};
+use app_schema::remote_media::{covering, Kept, Loading};
 use async_trait::async_trait;
 use datalib_etl::blob_cas::{BlobCas, CasEdgeRow};
 use datalib_etl::control::DownloadControl;
@@ -48,6 +50,8 @@ pub struct Options<'a> {
     pub policy: RemotePolicy,
     pub control: &'a DownloadControl,
     pub sealer: Option<&'a Sealer>,
+    /// What the server's retired proxy kept, taken before a host is asked.
+    pub kept: Arc<Kept>,
 }
 
 impl<'a> Options<'a> {
@@ -69,6 +73,7 @@ impl<'a> Options<'a> {
             policy: RemotePolicy::current(),
             control: ctx.control,
             sealer,
+            kept: ctx.kept(),
         }
     }
 }
@@ -156,6 +161,7 @@ async fn drain<E: CasEdgeRow>(
             .map_or(MAX_BYTES, |l| (l as usize).min(MAX_BYTES)),
         held: &held,
         policy: o.policy,
+        kept: &o.kept,
         own,
         edge: std::marker::PhantomData,
     };
@@ -268,12 +274,27 @@ struct MediaFetcher<'a, E> {
     max_bytes: usize,
     held: &'a HeldFiles,
     policy: RemotePolicy,
+    kept: &'a Kept,
     /// How a source's own file is fetched; `None` for remote media.
     own: Option<&'a dyn OwnFiles>,
     edge: std::marker::PhantomData<fn() -> E>,
 }
 
 impl<E> MediaFetcher<'_, E> {
+    /// The bytes the retired proxy kept for `url`, where it kept them.
+    async fn kept_copy(&self, url: &str) -> Option<std::result::Result<Media, Refusal>> {
+        let (path, content_type) = self.kept.of(url)?;
+        let body = tokio::fs::read(&path).await.ok()?;
+        Some(if body.len() > self.max_bytes {
+            Err(Refusal::TooLarge)
+        } else {
+            Ok(Media {
+                content_type: content_type.to_string(),
+                body,
+            })
+        })
+    }
+
     async fn one(&self, id: &str, fresh: &mut HashSet<String>) -> Outcome<File> {
         let Some((owner, url)) = self.urls.get(id) else {
             return Outcome::Gone;
@@ -288,9 +309,10 @@ impl<E> MediaFetcher<'_, E> {
         if fresh.contains(url) {
             return Outcome::Got(file(Got::FetchedAbove));
         }
-        let got = match self.own {
-            Some(own) => own.get(owner, url, &self.policy, self.max_bytes).await,
-            None => fetch(url, &self.policy, self.max_bytes).await,
+        let got = match (self.kept_copy(url).await, self.own) {
+            (Some(kept), _) => kept,
+            (None, Some(own)) => own.get(owner, url, &self.policy, self.max_bytes).await,
+            (None, None) => fetch(url, &self.policy, self.max_bytes).await,
         };
         match got {
             Ok(got) => {

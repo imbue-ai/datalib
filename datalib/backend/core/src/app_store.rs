@@ -7,7 +7,6 @@ use crate::store::{open_plain_pool, open_pool};
 use app_schema::disk_free::DiskFreeRow;
 use app_schema::disk_usage::DiskUsageRow;
 use app_schema::remote_media::allow::RemoteMediaAllowRow;
-use app_schema::remote_media::media::RemoteMediaRow;
 use app_schema::remote_media::{AllowScope, DDL as REMOTE_MEDIA_DDL};
 use app_schema::{DISK_STATS_DDL, DISK_STATS_INDEXES};
 use async_trait::async_trait;
@@ -418,48 +417,21 @@ impl AppRepo for AppStore {
         self.commit_version(&mut conn, &msg).await?;
         Ok(true)
     }
+}
 
-    async fn get_remote_media(&self, url: &str) -> Result<Option<RemoteMediaRow>, RepoError> {
-        let row = sql!(
-            "core.read_remote_media",
-            "SELECT url, sha256, content_type, byte_size, fetched_at_utc, tz_offset \
-             FROM remote_media WHERE url = ?"
-        )
-        .query()
-        .bind(url)
-        .fetch_optional(&self.remote_media_pool)
-        .await
-        .map_err(|e| RepoError::Internal(e.to_string()))?;
-        row.as_ref()
-            .map(media_row)
-            .transpose()
-            .map_err(decode_error)
-    }
-
-    async fn list_remote_media(&self) -> Result<Vec<RemoteMediaRow>, RepoError> {
-        let rows = sql!(
-            "core.list_remote_media",
-            "SELECT url, sha256, content_type, byte_size, fetched_at_utc, tz_offset \
-             FROM remote_media ORDER BY fetched_at_utc DESC"
-        )
-        .query()
-        .fetch_all(&self.remote_media_pool)
-        .await
-        .map_err(|e| RepoError::Internal(e.to_string()))?;
-        rows.iter()
-            .map(media_row)
-            .collect::<Result<_, _>>()
-            .map_err(decode_error)
-    }
-
-    async fn record_remote_media(&self, row: RemoteMediaRow) -> Result<(), RepoError> {
+#[cfg(test)]
+impl AppStore {
+    /// A row as the retired proxy wrote one, for a test of what reads it.
+    pub(crate) async fn record_kept(
+        &self,
+        row: app_schema::remote_media::media::RemoteMediaRow,
+    ) -> Result<(), RepoError> {
         let mut conn = self
             .remote_media_pool
             .acquire()
             .await
             .map_err(|e| RepoError::Internal(format!("acquire: {e}")))?;
-        sql!(
-            "core.upsert_remote_media",
+        datalib_sql::test_sql!(
             "INSERT OR REPLACE INTO remote_media \
              (url, sha256, content_type, byte_size, fetched_at_utc, tz_offset) \
              VALUES (?, ?, ?, ?, ?, ?)"
@@ -512,17 +484,6 @@ fn allow_row(r: &sqlx::sqlite::SqliteRow) -> Result<RemoteMediaAllowRow, sqlx::E
     })
 }
 
-fn media_row(r: &sqlx::sqlite::SqliteRow) -> Result<RemoteMediaRow, sqlx::Error> {
-    Ok(RemoteMediaRow {
-        url: r.try_get("url")?,
-        sha256: r.try_get("sha256")?,
-        content_type: r.try_get("content_type")?,
-        byte_size: r.try_get("byte_size")?,
-        fetched_at_utc: r.try_get("fetched_at_utc")?,
-        tz_offset: r.try_get("tz_offset")?,
-    })
-}
-
 /// Ask the linked libsqlite3 whether `dolt_commit` is a registered
 /// scalar function. `pragma_function_list` is a SQLite built-in
 /// table-valued pragma that's been there since 3.30; doltlite inherits
@@ -554,9 +515,8 @@ mod tests {
         }
     }
 
-    /// An allow is one row however often it is asked for, comes back
-    /// in the list until deleted, and a fetched URL is one row that a
-    /// second fetch replaces.
+    /// An allow is one row however often it is asked for, and comes back
+    /// in the list until deleted.
     #[tokio::test]
     async fn remote_media_allows_are_unique_and_deletable() {
         let td = tempfile::tempdir().unwrap();
@@ -582,29 +542,6 @@ mod tests {
         let listed = store.list_remote_allows().await.unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].allow_uuid, other.allow_uuid);
-
-        let fetched = |sha: &str| RemoteMediaRow {
-            url: "https://cdn.example/a.png".into(),
-            sha256: sha.into(),
-            content_type: "image/png".into(),
-            byte_size: 3,
-            fetched_at_utc: "2026-09-22T00:00:00.000000Z".into(),
-            tz_offset: Some("+00:00".into()),
-        };
-        assert!(store
-            .get_remote_media("https://cdn.example/a.png")
-            .await
-            .unwrap()
-            .is_none());
-        store.record_remote_media(fetched("aaa")).await.unwrap();
-        store.record_remote_media(fetched("bbb")).await.unwrap();
-        let got = store
-            .get_remote_media("https://cdn.example/a.png")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(got.sha256, "bbb");
-        assert_eq!(store.list_remote_media().await.unwrap().len(), 1);
     }
 
     /// The free-space series sits in disk stats beside disk usage,
