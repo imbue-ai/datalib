@@ -1,3 +1,4 @@
+load("@rules_python//python:defs.bzl", "py_binary")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
 # The TNG corpus's curated stores: what Picard and an agent say about the
@@ -16,6 +17,17 @@ filegroup(
     name = "shapes",
     srcs = glob(["shapes/*/datalib_curated/*/*.doltlite_db"]),
     visibility = ["//datalib:__subpackages__"],
+)
+
+py_binary(
+    name = "make_curated",
+    srcs = [
+        "curate_tng.py",
+        "curate_tng_annotations.py",
+        "curated_client.py",
+        "make_curated.py",
+    ],
+    main = "make_curated.py",
 )
 
 # `datalib_curated.tar`: the stores, under `datalib_curated/`. The
@@ -38,15 +50,12 @@ genrule(
     ],
     outs = ["datalib_curated.tar"],
     tools = [
-        "curate_tng.py",
-        "curate_tng_annotations.py",
-        "curated_client.py",
-        "make_curated.py",
+        ":make_curated",
         "//tests/fixtures:quiet.sh",
     ],
     cmd = " ".join([
         "$(execpath //tests/fixtures:quiet.sh) $(RULEDIR)/curated_tng.log",
-        "python3 $(execpath make_curated.py)",
+        "$(execpath :make_curated)",
         "$@",
         "$(execpath //tests/fixtures:lay_tng_root.sh)",
         "$(execpath //datalib/backend/applets:datalib_applet)",

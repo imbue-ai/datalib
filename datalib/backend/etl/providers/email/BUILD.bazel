@@ -27,9 +27,9 @@ filegroup(
 # since Mail's paths are not paths a Bazel output may have.
 genrule(
     name = "tng_apple_mail",
-    srcs = ["//tests/fixtures:make_apple_mail_folder.py"],
     outs = ["tng_apple_mail.tar"],
-    cmd = "python3 $(execpath //tests/fixtures:make_apple_mail_folder.py) $@",
+    cmd = "$(execpath //tests/fixtures:make_apple_mail_folder) $@",
+    tools = ["//tests/fixtures:make_apple_mail_folder"],
 )
 
 rust_library(

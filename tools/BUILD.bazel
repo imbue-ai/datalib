@@ -13,7 +13,6 @@ filegroup(
 exports_files([
     "check_cargo_lock_versions.sh",
     "check_version_consistency.sh",
-    "fetch_pinned.py",
     "insta_update.sh",
     "live_run.sh",
     "repin_cargo.sh",
@@ -237,6 +236,14 @@ py_test(
         "//third-party/vscode-tree:package.json",
     ],
     main = "check_version_pins.py",
+)
+
+# Downloads a URL and checks its sha256; the embedding models' genrules.
+py_binary(
+    name = "fetch_pinned",
+    srcs = ["fetch_pinned.py"],
+    main = "fetch_pinned.py",
+    visibility = ["//third-party/embedding_models:__pkg__"],
 )
 
 # The rule behind CI's "No crate built a second time for a tool" step.

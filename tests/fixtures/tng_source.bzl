@@ -17,12 +17,11 @@ def tng_source(name, source_id, type, ingest_params, inputs, **kwargs):
         outs = [name + "/index.sqlite"],
         tools = [
             "//tests/fixtures:quiet.sh",
-            "//tests/fixtures:sync_drivers.py",
-            "//tests/fixtures:sync_one_source.py",
+            "//tests/fixtures:sync_one_source",
         ],
         cmd = " ".join([
             "$(execpath //tests/fixtures:quiet.sh) $(RULEDIR)/" + name + ".log",
-            "python3 $(execpath //tests/fixtures:sync_one_source.py)",
+            "$(execpath //tests/fixtures:sync_one_source)",
             "--pipeline $(execpath //datalib/backend/dag:datalib_pipeline_bin)",
             "--step $(execpath //datalib/backend/datalib_step:datalib_step)",
             "--now '2369-04-15T00:00:00+00:00'",

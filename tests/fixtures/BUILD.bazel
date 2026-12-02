@@ -1,28 +1,52 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load("@py_pip//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load(":tng_source.bzl", "tng_source")
 
-# The `make_*.py` generators are exported so the SQLite-mirror
-# fixture genrules (`//datalib/backend/etl/sqlite_mirror:tng_catalog`,
-# `//datalib/backend/etl/providers/apple_photos:tng_library`) can reach
-# them across the package boundary. They live here rather than beside
-# those crates because `tests/fixtures` is one of the three
-# PYTHON_LINT_ROOTS (see scripts/lint_repo.py) — and because AGENTS.md
-# scopes Python in this repo to exactly this: fixture / test-pipeline
-# tooling. `lay_tng_root.sh` and `quiet.sh` are exported for the genrule
-# that makes the curated stores, `//tests/fixtures/curated:tng`.
+# `lay_tng_root.sh` and `quiet.sh` are exported for the genrule that
+# makes the curated stores, `//tests/fixtures/curated:tng`.
 exports_files([
     "lay_tng_root.sh",
-    "make_apple_mail_folder.py",
-    "make_apple_messages_db.py",
-    "make_apple_photos_library.py",
-    "make_beeper_texts.py",
-    "make_lightroom_catalog.py",
     "quiet.sh",
 ])
+
+# Every Python script a genrule runs is a py_binary, so it runs under the
+# interpreter MODULE.bazel pins, never the host's `python3`. The `make_*`
+# generators are reached from the packages whose fixtures they make
+# (`//datalib/backend/etl/sqlite_mirror:tng_catalog`, …). They live here
+# rather than beside those crates because `tests/fixtures` is one of the
+# three PYTHON_LINT_ROOTS (see scripts/lint_repo.py), and because
+# AGENTS.md scopes Python in this repo to exactly this: fixture and
+# test-pipeline tooling. The second element lists the scripts each one
+# imports.
+[
+    py_binary(
+        name = script,
+        srcs = [script + ".py"] + imported,
+        main = script + ".py",
+        visibility = ["//visibility:public"],
+    )
+    for script, imported in [
+        ("build_search_index", []),
+        ("check_ingested", []),
+        ("grid_alone", []),
+        ("make_apple_mail_folder", []),
+        ("make_apple_messages_db", []),
+        ("make_apple_photos_library", []),
+        ("make_beeper_texts", []),
+        ("make_lightroom_catalog", []),
+        ("make_sample_library", []),
+        ("run_sync_pipeline", [
+            "make_beeper_texts.py",
+            "sync_drivers.py",
+        ]),
+        ("sql_scans", []),
+        ("sync_one_source", ["sync_drivers.py"]),
+        ("tar_rendered", []),
+    ]
+]
 
 # This package's contribution to `//:python_sources` — glob can't cross a
 # package boundary, so the root filegroup can't reach these itself. See
@@ -169,21 +193,19 @@ genrule(
         "ingested/sql_scans.jsonl",
     ],
     tools = [
-        "check_ingested.py",
-        "grid_alone.py",
-        "make_beeper_texts.py",
+        ":check_ingested",
+        ":grid_alone",
+        ":run_sync_pipeline",
+        ":sql_scans",
+        ":tar_rendered",
         "quiet.sh",
-        "run_sync_pipeline.py",
-        "sql_scans.py",
-        "sync_drivers.py",
-        "tar_rendered.py",
     ],
     cmd = " && ".join([
         " ".join([
             # The sync's event stream goes to a log, printed only on
             # failure; see quiet.sh.
             "$(execpath quiet.sh) $(RULEDIR)/sync.log",
-            "python3 $(execpath run_sync_pipeline.py)",
+            "$(execpath :run_sync_pipeline)",
             "$(execpath //datalib/backend/dag:datalib_pipeline_bin)",
             "$(execpath //datalib/backend/datalib_step:datalib_step)",
             "$(execpath //datalib/backend/signal-backup:signal_make_fixture)",
@@ -263,14 +285,14 @@ genrule(
         "cp $(RULEDIR)/sync_workspace/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite $(execpath ingested/backend_index.sqlite)",
         # The grid alone: the sync's `unified_grid_and_search_index` step wrote the search index's
         # tables beside it, which `:ingested_tng_search_index` makes again.
-        "python3 $(execpath grid_alone.py) $(execpath ingested/backend_index.sqlite)",
+        "$(execpath :grid_alone) $(execpath ingested/backend_index.sqlite)",
         # The library's config, for materialize_tng_root.sh to finish.
         "cp $(RULEDIR)/sync_workspace/config_body.toml $(execpath ingested/config_body.toml)",
-        "python3 $(execpath sql_scans.py) $(execpath //third-party/doltlite:doltlite) $(RULEDIR)/sync_workspace/sql_census $(RULEDIR)/sync_workspace $(execpath ingested/sql_scans.jsonl)",
+        "$(execpath :sql_scans) $(execpath //third-party/doltlite:doltlite) $(RULEDIR)/sync_workspace/sql_census $(RULEDIR)/sync_workspace $(execpath ingested/sql_scans.jsonl)",
         # A sync can end without error and leave a source out of the
         # index; such a fixture must not build, or it is cached.
         " ".join([
-            "python3 $(execpath check_ingested.py)",
+            "$(execpath :check_ingested)",
             "$(execpath //third-party/doltlite:doltlite)",
             "$(execpath ingested/backend_index.sqlite)",
             "$(execpath ingested/config_body.toml)",
@@ -289,7 +311,7 @@ genrule(
         # the exported markdown into rendered_md.tar. See tar_rendered.py
         # for why markdown alone gets its own archive.
         " ".join([
-            "python3 $(execpath tar_rendered.py)",
+            "$(execpath :tar_rendered)",
             "$(RULEDIR)/sync_workspace",
             "$(execpath ingested/rendered.tar)",
             "$(execpath ingested/rendered_md.tar)",
@@ -534,12 +556,12 @@ genrule(
         "ingested/search_chunks.sqlite",
     ],
     tools = [
-        "build_search_index.py",
+        ":build_search_index",
         "quiet.sh",
     ],
     cmd = " ".join([
         "$(execpath quiet.sh) $(RULEDIR)/search_index.log",
-        "python3 $(execpath build_search_index.py)",
+        "$(execpath :build_search_index)",
         "$(execpath //datalib/backend/datalib_step:datalib_step)",
         "$(execpath //datalib/backend/search_index:search_prompts)",
         "$(execpath //third-party/embedding_models:embeddinggemma)",
@@ -623,9 +645,9 @@ genrule(
         "//third-party/embedding_models:embeddinggemma",
     ],
     outs = ["sample/datalib-sample-library.tar.gz"],
-    tools = ["make_sample_library.py"],
+    tools = [":make_sample_library"],
     cmd = " ".join([
-        "python3 $(execpath make_sample_library.py)",
+        "$(execpath :make_sample_library)",
         "$@",
         "$(execpath //tests/fixtures/curated:tng)",
         "$(execpath //datalib/docker:demo/applets.toml)",
