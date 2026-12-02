@@ -30,8 +30,8 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
-    clamp, details, fenced, item, json_block, parent_session_node, project_node, project_of,
-    render_paged, str_of, with_images, PagedOutcome, ReadClock, SessionRender,
+    clamp, details, fenced, harness_details, item, json_block, parent_session_node, project_node,
+    project_of, render_paged, str_of, with_images, PagedOutcome, ReadClock, SessionRender,
     TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
@@ -421,7 +421,7 @@ fn response_item(
             // is cut like a tool output: the store keeps it, the page
             // keeps this much.
             if aside {
-                text = clamp(&text, max_bytes);
+                text = harness_details(&clamp(&text, max_bytes));
             }
             Some(with_images(
                 NormalizedChatItem {

@@ -164,7 +164,8 @@ One document per thread, through chat-common. In line order:
   injected (a leading tag, or the `# AGENTS.md instructions` heading)
   — and otherwise a **Harness Message** aside, as is anything under the `developer` role, cut at
   `max_tool_result_bytes` like a tool output (a permissions primer is
-  4 KB, a model-switch note 9 KB);
+  4 KB, a model-switch note 9 KB) and folded into a collapsed block
+  titled by the tag it opens with or its first line;
 - `reasoning` with a summary is an **LLM Thinking** aside; an
   encrypted one with no summary adds nothing, which on 0.155 is every
   one of them — the thinking is ciphertext and the summary is empty;
