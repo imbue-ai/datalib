@@ -90,6 +90,31 @@ describe("sanitizeRenderedHtml and remote references", () => {
     expect(covered.remote.every((r) => !r.loaded)).toBe(true);
   });
 
+  /** A bare background hid its whole element, text and all, and a bare
+   *  poster hid a video of the source's own file. Neither reference ever
+   *  loads, so what the element shows stayed hidden for good. */
+  it("keeps an element shown whose bare reference is a background, or beside its own file", () => {
+    const { html, remote } = sanitizeRenderedHtml(
+      `<p style="color: red; background-image: url('${HERO}')">still here</p>` +
+        `<video src="${own("e5")}" poster="${PIXEL}"></video>`,
+    );
+    const root = dom(html);
+    decorateRemoteMedia(root);
+    const p = root.querySelector("p")!;
+    expect(p.textContent).toBe("still here");
+    expect(p.classList.contains("remote-blocked")).toBe(false);
+    const video = root.querySelector("video")!;
+    expect(video.getAttribute("src")).toBe(own("e5"));
+    expect(video.getAttribute("data-remote-poster")).toBe(PIXEL);
+    expect(video.classList.contains("remote-blocked")).toBe(false);
+    expect(video.classList.contains("remote-not-kept")).toBe(false);
+    expect(root.querySelector(".remote-media")).toBeNull();
+    expect(remote.map((r) => [r.url, r.loaded])).toEqual([
+      [HERO, false],
+      [PIXEL, false],
+    ]);
+  });
+
   it("does not show a reference the source itself claimed to have held", () => {
     const { html, remote } = sanitizeRenderedHtml(`<img data-remote-src="${HERO}" alt="x">`);
     expect(dom(html).querySelector("img")!.getAttribute("data-remote-src")).toBeNull();

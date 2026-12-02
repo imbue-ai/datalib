@@ -262,11 +262,13 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   // link to a file key is still a key the body names.
   const href = el.getAttribute("href");
   if (href !== null && blobAddress(href) === href && keyAt(href)) foundKeys.push(href);
-  // A bare reference never loads. The element is hidden for it only when
-  // nothing keyed loads in its place, and is then not kept unless a keyed
-  // one held back here waits for a click.
+  // A bare reference never loads. A bare src, poster or srcset hides its
+  // element, marked not kept, only when nothing else the element names
+  // loads; a bare url() in its style is a background, and the element
+  // shows without it. A keyed one held back here waits for a click.
   let bare = false;
-  let keyedHeld = false;
+  let bareBackground = false;
+  let shows = false;
   let keyedHeldBack = false;
   for (const attr of LOADING_ATTRIBUTES) {
     const raw = el.getAttribute(attr);
@@ -281,7 +283,7 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
       const all = remoteKeys.every((k) => held?.(k) ?? false);
       for (const k of remoteKeys) record(keyAt(k)!.ref, node, attr, all, k);
       if (all) {
-        keyedHeld = true;
+        shows = true;
         continue;
       }
       if (remoteKeys.some((k) => accept(keyAt(k)!.ref))) el.classList.add(WAITING_CLASS);
@@ -291,7 +293,10 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
       keyedHeldBack = true;
     } else if (attr === "srcset") {
       const { remote } = rewriteSrcset(value, (u) => u);
-      if (remote.length === 0) continue;
+      if (remote.length === 0) {
+        shows = true;
+        continue;
+      }
       for (const u of remote) record(u, node, attr, false);
       blockAttribute(el, attr, null);
       bare = true;
@@ -300,17 +305,18 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
       if (remote.length === 0) continue;
       for (const u of remote) record(u, node, attr, false);
       blockAttribute(el, attr, stripped);
-      bare = true;
+      bareBackground = true;
     } else if (isRemoteUrl(value)) {
       record(value, node, attr, false);
       blockAttribute(el, attr, null);
       bare = true;
+    } else {
+      shows = true;
     }
   }
-  if (bare && !keyedHeldBack) {
-    if (keyedHeld) el.classList.remove(BLOCKED_CLASS);
-    else el.classList.add(NOT_KEPT_CLASS);
-  }
+  if (keyedHeldBack) return;
+  if (bare && !shows) el.classList.add(NOT_KEPT_CLASS);
+  else if (bare || bareBackground) el.classList.remove(BLOCKED_CLASS);
 });
 
 /** The style as the browser's own CSS parser reads it, so a shorthand
