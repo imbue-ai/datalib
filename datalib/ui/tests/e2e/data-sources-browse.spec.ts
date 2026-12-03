@@ -126,13 +126,14 @@ test("a source's row opens that source, with its type's columns", async ({ page 
   await expect(name).toHaveText(/ documents$/);
 
   // Every row came from this source, and every row is a document: one
-  // per thread, not the messages inside them. Both facts leave one
-  // value in their column — Source, Kind — and the adaptive rule drops
-  // a column with one value, so neither is on screen; the subject is,
-  // and every one of them is a Slack channel or DM. The storage rows sit
-  // in this source's directory but are filed under datalib, so a browse
-  // of the source is the source's data — see docs/dev/grid_rows.md. A
-  // channel reads as its name; a DM, named by its people, as their chips.
+  // per thread, not the messages inside them, and a card for each
+  // person under the workspace's People. The first fact leaves one value
+  // in its column — Source — and the adaptive rule drops a column with
+  // one value, so it is not on screen; Kind is, with a thread's kind and
+  // a card's. The storage rows sit in this source's directory but are
+  // filed under datalib, so a browse of the source is the source's data
+  // — see docs/dev/grid_rows.md. A channel reads as its name; a DM,
+  // named by its people, and a person's card, as their chips.
   await expect
     .poll(async () => {
       const subjects = await page
@@ -151,7 +152,10 @@ test("a source's row opens that source, with its type's columns", async ({ page 
       );
     })
     .toBe(true);
-  await expect(searchHeader(page, "kind")).toHaveCount(0);
+  await expect(searchHeader(page, "source_ref")).toHaveCount(0);
+  await expect
+    .poll(async () => [...new Set(await columnValues(page, "kind"))].sort())
+    .toEqual(["Contact", "Slack Thread"]);
 
   // The messages are one chip-delete away: drop `is:document` and the
   // Kind column earns its place back, with the thread's rows under it.
