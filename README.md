@@ -54,6 +54,13 @@ and open the folder in the app to try search, the documents, contacts
 and annotations without handing Datalib anything of yours; syncing it
 reaches nothing outside the folder.
 
+The sample library also shows that a library is nothing but its files.
+A release's build machine syncs it and zips the folder; you unzip it on
+another computer, at whatever path you like, and it opens with nothing
+to rebuild. Backing up, moving and restoring your own library is the
+same copy, made while the app is quit
+([Backing up a library](docs/user/backing_up.md)).
+
 Cautious? The [Docker image](docs/user/docker.md) keeps the binaries
 and your credentials inside a container that sees only the folders
 you mount, and it comes with a demo library already loaded, so you can
@@ -278,6 +285,10 @@ Near term, we want to be able to ingest and understand many data sources:
   one's schema rather than forcing it into ours.
 - **Local-first** — file-based storage; views and processing work
   offline.
+- **Portable** — a library is one folder, so copying the folder backs
+  it up, moves it to another machine, or restores it. Every release's
+  sample library is such a copy, made on the build machine and opened
+  on yours.
 - **Incremental** — cheap to keep up to date.
 - **Stable identity** — a message keeps its id through content edits, so
   links to it survive.

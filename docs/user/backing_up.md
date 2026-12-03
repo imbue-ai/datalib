@@ -73,5 +73,15 @@ Datalib's tests (`copy_restore.rs`) sync a small library and
 copies it each way above: whole to a new path, an older copy put back,
 only what nothing rebuilds, and through a tool that skips caches. Each
 restored copy has to answer the same searches, `from:me` and contacts
-as the original. Two things are not tested: a copy taken while a sync
-runs, and a copy moved to another machine.
+as the original.
+
+A second test (`sample_upgrade_test`) takes the sample library as a
+release zips it, unzips it into another folder and syncs it there. The
+sync has to succeed, a second sync has to redo nothing, and every store
+has to match one this build makes from nothing.
+
+Both tests run on one machine, so no test moves a copy to another
+machine. The closest is the sample library itself: a release syncs it
+on its build machine and you open it on yours
+([Trying Datalib on a sample library](sample_library.md)). A copy taken
+while a sync runs is not tested either.
