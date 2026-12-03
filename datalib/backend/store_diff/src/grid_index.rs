@@ -19,6 +19,7 @@ const BOOKKEEPING: &[&str] = &[
     "contact_cursors",
     "search_sources",
     "search_state",
+    "step_problem_reads",
     // SQLite's planner statistics, which `ANALYZE` writes.
     "sqlite_stat1",
 ];
@@ -41,6 +42,7 @@ const AS_THEY_STAND: &[&str] = &[
     "names",
     "problems",
     "source_photos",
+    "step_problems",
     "term_kinds",
 ];
 

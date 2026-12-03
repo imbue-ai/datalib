@@ -54,7 +54,7 @@ use datalib_schema::providers::Provider;
 /// v17: the tables no feed reads are a note, not a warning.
 /// v18: a connection has no photo: the ones earlier builds fetched are
 ///      no longer read.
-pub const RENDER_VERSION: u32 = 18;
+pub const RENDER_VERSION: u32 = 19;
 
 fn profile() -> RenderProfile {
     RenderProfile {
@@ -165,6 +165,7 @@ pub(crate) fn narrow_docs<T>(
     let render = range.narrow(forward.as_ref());
     let outcome = FeedOutcome {
         new_head: Some(new_head),
+        lists_people: false,
         render_units: render
             .iter()
             .flatten()

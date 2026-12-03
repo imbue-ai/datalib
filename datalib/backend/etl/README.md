@@ -93,7 +93,8 @@ Every store a step owns holds a `problems` table (`datalib_problems`,
 in every raw store's `SHARED_DDL`): one row per thing the step could
 not fully do to one record, with a severity, a deterministic id and a
 sweep key. The owner sweeps it — per document in a render store, per
-entity in a raw store — and nothing copies it. Raw and render stores
+entity in a raw store — and only the grid index copies it (reader 2
+below). Raw and render stores
 index it as `problems_by_scope` (`scope_kind, scope_key`), and a lookup
 for one record's rows names that index. A reader finds a step's
 problems in the stores directly in its folder, each read as its `main`
@@ -115,8 +116,8 @@ Render knows that row: for each record the download's problems name,
 it asks its processors which row the record is or belongs to
 (`RenderProcessor::item_of_entity`, else `upstream_of_entity` and the
 row with that upstream key) and, where its store holds that row, keeps
-the pair in its store's `entity_items`. A reader fills in a download
-problem's `item_uuid` from its source's `entity_items`
+the pair in its store's `entity_items`. The grid index's copy fills in
+a download problem's `item_uuid` from its source's `entity_items`
 (`datalib_step_problems::link`), so the problem opens the row's
 document and that document's banner lists it. Until render has run,
 the problem shows unlinked.
@@ -131,39 +132,37 @@ on each run, so its rows replace the store's whole
 unchanged. `unified_grid_and_search_index` keeps only its own rows, about a render store
 it could not read, and drops a source's when it reads that store again.
 
-Three readers read problems, and each reads what its answer needs:
+Two readers read problems:
 
-1. **A document's banner** (`datalib_step_problems::of_document`)
-   opens only the stores of the document's own source's steps. In each
-   it looks up by `problems_by_scope` the rows about the document, then
-   the download rows of the raw records its rows were rendered from,
-   whose keys come from the render store's `entity_items`, looked up by
-   `entity_items_by_item`. A step's own `problems.sqlite` has no index, and only it
-   can hold an entity row that names its item (a `problem` line may
-   carry one), so it is read in one statement over the file.
-2. **The Manage counts** (`datalib_step_problems::counts_of_steps_but_writing`)
+1. **The Manage counts** (`datalib_step_problems::counts_of_steps_but_writing`)
    count each store's error and warning rows with one `COUNT … GROUP BY`,
    less the ones a person muted; no row is read. Which step a row
    counts toward, and why a count opens exactly the rows it counted, is
-   [`problem_mutes/README.md`](../problem_mutes/README.md).
-3. **The problems grid** keeps every step's rows on the
-   `unified_grid_and_search_index` applet's connection, a source at a
-   time, and reads a source's stores again only when one of them has
-   moved (`DoltRepo::pinned_problems`).
-
-The counts and the grid keep what they read of each file until the file
-changes, so a refresh reopens only what moved. No reader opens a
-`.doltlite_db` whose step is running (`steps.state` in
-`system/supervisor.sqlite`): such a store changes at every seal, so each
-refresh would reopen it, and reopening a large store during a sync has
-taken seconds ([`doltlite.md`](/docs/dev/doltlite.md#not-yet-measured)).
-What stands in for it is what that process last read of it; a banner
-whose source's render is running shows the rows the grid last read, and
-none if the grid has not read them. A step reports whole-store counts of
-the rows it found itself as `problems{severity=…}` metrics — a download
-at each seal, a render at each checkpoint, every step at its end — and
-those are what a running step's count is, and what a step that writes
-no rows (a package's own program) is drawn from, in grey.
+   [`problem_mutes/README.md`](../problem_mutes/README.md). A count
+   keeps what it read of each file until the file changes, so a refresh
+   reopens only what moved. It opens no `.doltlite_db` whose step is
+   running (`steps.state` in `system/supervisor.sqlite`): such a store
+   changes at every seal, so each refresh would reopen it, and reopening
+   a large store during a sync has taken seconds
+   ([`doltlite.md`](/docs/dev/doltlite.md#not-yet-measured)). A step
+   reports whole-store counts of the rows it found itself as
+   `problems{severity=…}` metrics — a download at each seal, a render at
+   each checkpoint, every step at its end — and those are what a running
+   step's count is, and what a step that writes no rows (a package's own
+   program) is drawn from, in grey.
+2. **The grid index** copies every step's rows into its `step_problems`
+   table, each with the group it came from, at the end of each
+   `unified_grid_and_search_index` run
+   (`datalib_etl_render::grid_index::step_problems::copy`). It opens a
+   group's stores again only when one of them has moved since the copy
+   last read them (their modification times and sizes, kept in
+   `step_problem_reads`), and replaces that group's rows with what it
+   read, linked. The problems grid and a document's banner read this
+   copy, by index, and open no store. So they show every step's problems
+   as of the index's last run: a step the index does not read as an
+   input (a source's `render_time_series`, `render_occurrences` or
+   `embed`, a package's step) shows a new problem in them only after the
+   index next runs, while its Manage count shows it at once.
 
 A test of any of these reads seeds problems the request has no business
 with and checks the request's statements against a
@@ -518,7 +517,7 @@ What that means here:
 - **Commit cadence is free until something runs `dolt_gc()`.** A sync
   runs it only in `sqlite_mirror` and `file_inventory`; every other store
   keeps every transaction's pages until a person frees disk
-  (`datalib-pipeline free-disk-space`, which hands each step `--collect`,
+  (`datalib-pipeline compact`, which hands each step `--collect`,
   `doltlite_raw::collect_garbage`, or `--compact`:
   [`step_protocol.md`](../../../docs/dev/step_protocol.md) §"Compact and
   collect").

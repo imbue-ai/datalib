@@ -23,6 +23,7 @@ pub const KIND_POST_VERSION: &str = "post_version";
 pub const KIND_COMMENT_VERSION: &str = "comment_version";
 pub const KIND_REACTION: &str = "reaction";
 pub const KIND_FRIEND: &str = "friend";
+pub const KIND_PEOPLE: &str = "people";
 pub const KIND_CONVERSATION: &str = "conversation";
 pub const KIND_MESSAGE: &str = "message";
 pub const KIND_MESSAGE_REACTION: &str = "message_reaction";
@@ -93,6 +94,11 @@ pub fn reaction(source_id: &str, row_ids: &[&str], date_ms: Option<i64>) -> Iden
 /// out so a friend row does not move when the export re-states it.
 pub fn friend(source_id: &str, row_id: &str) -> Identity {
     IDS.mint(source_id, KIND_FRIEND, row_id.to_string(), None)
+}
+
+/// The place every friend is filed under, one per source.
+pub fn people(source_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_PEOPLE, KIND_PEOPLE.to_string(), None)
 }
 
 /// A Messenger conversation, by the id its directory ends in.

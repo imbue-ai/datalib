@@ -30,7 +30,7 @@ def annotate(a):
     handbook = nth(a, "is:document source:notion")
     issue = nth(a, "is:document source:github")
     missions = a.place("Data", "tng_email", "picard@enterprise.starfleet", "Missions")
-    bridge = a.place("Data", "slack", "USS Enterprise NCC-1701-D", "#bridge")
+    bridge = a.place("Data", "slack", "USS Enterprise NCC-1701-D", "bridge")
 
     def file(targets, by, shown=None):
         a.annotations(

@@ -3,31 +3,31 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: source.render()
 ---
 00000000-0000-819c-b1ff-c803bc741e44  Discord Channel
-  title: #bridge
+  title: bridge
 00000000-0000-81bb-81fc-63a1154b4681  Discord Channel
-  title: #visual-logs
+  title: visual-logs
 00000000-0000-81e0-b4bc-5a3a38b5927f  Discord Channel
-  title: #grounds
+  title: grounds
 00000000-0000-836d-bc09-137f879e24d3  Discord Channel
-  title: #Holodeck 3
+  title: Holodeck 3
 00000000-0000-848a-a7cf-75ddb7c55e78  Discord Channel
-  title: #bridge
+  title: bridge
 00000000-0000-8500-9f37-600f9b8de27d  Discord Channel
-  title: #ten-forward
+  title: ten-forward
 00000000-0000-8509-8206-12be4a449ee7  Discord Channel
-  title: #captains-log
+  title: captains-log
 00000000-0000-87c1-930b-35556fa77550  Discord Server
   title: Starfleet Academy
 00000000-0000-8970-b283-84a8b5db3092  Discord Channel
-  title: #senior-staff
+  title: senior-staff
 00000000-0000-8be3-bd27-d8ce5e3dfc58  Discord Channel
-  title: #proposals
+  title: proposals
 00000000-0000-8cf9-80ef-fb9ccd97feef  Discord Channel
-  title: #main-engineering
+  title: main-engineering
 00000000-0000-8f36-b9e1-cbb51e2df421  Discord Server
   title: USS Enterprise
 00000000-0000-8fa7-9a2c-89efca38679c  Discord Channel
-  title: #Theater
+  title: Theater
 00000000-0000-8024-aee0-35567749fc78  Discord Chat
   title: Shift rota
   name: picard@enterprise.starfleet
@@ -60,7 +60,7 @@ expression: source.render()
   mention: discord:170100000000000006
   author: Jean-Luc Picard
 00000000-0000-82dc-95aa-b8d918b45636  Discord Chat
-  title: @William T. Riker
+  title: William T. Riker
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
   participant: discord:170100000000000002
@@ -138,7 +138,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: William T. Riker
 00000000-0000-841f-941a-22c8572d7a71  Discord Chat
-  title: @Deanna Troi, Beverly Crusher
+  title: Deanna Troi, Beverly Crusher
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
   participant: discord:170100000000000004
@@ -158,7 +158,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 00000000-0000-84bc-80b9-a67d23ddcb74  Discord Chat
-  title: @deleted_user_47988
+  title: deleted_user_47988
   name: picard@enterprise.starfleet
   participant: discord:170100000000000015
   subject: discord:170100000000000015
@@ -167,7 +167,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: deleted_user_47988
 00000000-0000-870e-abe4-247f6190bf94  Discord Chat
-  title: #ten-forward
+  title: ten-forward
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
   participant: discord:170100000000000002
@@ -255,7 +255,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Wesley Crusher
 00000000-0000-882f-8e1b-4f2c65dd2cfe  Discord Chat
-  title: @Ship's Computer
+  title: Ship's Computer
   name: picard@enterprise.starfleet
   participant: discord:170100000000000012
   subject: discord:170100000000000012
@@ -264,7 +264,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Ship's Computer
 00000000-0000-88dc-9673-98f058735e2a  Discord Chat
-  title: #bridge
+  title: bridge
   name: picard@enterprise.starfleet
   participant: Sensor Relay 7
   participant: discord:170100000000000001
@@ -390,7 +390,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Q *the* <b>Omnipotent</b>
 00000000-0000-8907-97e7-9af627f4eb3d  Discord Chat
-  title: #bridge
+  title: bridge
   name: picard@enterprise.starfleet
   participant: discord:170100000000000009
   participant: discord:170100000000000013
@@ -447,7 +447,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Wesley Crusher
 00000000-0000-899d-bf1b-325112d123ec  Discord Chat
-  title: #captains-log
+  title: captains-log
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
 018f35f5-0080-8869-b3b9-22def8a5f73b  Discord Reaction
@@ -461,7 +461,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 00000000-0000-89bb-b2a4-7601eda1cc26  Discord Chat
-  title: #main-engineering
+  title: main-engineering
   name: picard@enterprise.starfleet
   participant: discord:170100000000000003
   participant: discord:170100000000000006
@@ -492,7 +492,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Wesley Crusher
 00000000-0000-8a10-8ec5-822eef1c98c2  Discord Chat
-  title: #Theater
+  title: Theater
   name: picard@enterprise.starfleet
   participant: discord:170100000000000002
 018f3fd3-db80-82d4-9a64-ff55e463ba3d  Discord Message
@@ -516,7 +516,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Data
 00000000-0000-8ab9-aecb-bacd8a8fb87a  Discord Chat
-  title: #grounds
+  title: grounds
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
   participant: discord:170100000000000016
@@ -544,7 +544,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Geordi La Forge
 00000000-0000-8bba-b3b7-86f74408e81f  Discord Chat
-  title: #senior-staff
+  title: senior-staff
   name: picard@enterprise.starfleet
   participant: discord:170100000000000002
   participant: discord:170100000000000004
@@ -572,7 +572,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Deanna Troi
 00000000-0000-8c9b-8eba-a14693148f5b  Discord Chat
-  title: #Holodeck 3
+  title: Holodeck 3
   name: picard@enterprise.starfleet
   participant: discord:170100000000000006
   participant: discord:170100000000000010
@@ -623,7 +623,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Guinan
 00000000-0000-8ea0-b5c0-7f964ea8cc6c  Discord Chat
-  title: @Guinan
+  title: Guinan
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
   participant: discord:170100000000000008

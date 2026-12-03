@@ -177,13 +177,13 @@ struct Run {
     /// (`step_protocol.md` § Verbs).
     #[arg(long, conflicts_with_all = ["compact", "collect", "check"])]
     prepare: bool,
-    /// Appended by `datalib-pipeline free-disk-space
+    /// Appended by `datalib-pipeline compact
     /// --drop-old-versions-on-derived-data`: fold the history of a store
     /// nothing reads the history of into one commit, collect any other,
     /// and give back the disk (`step_protocol.md` § Compact and collect).
     #[arg(long, conflicts_with_all = ["collect", "check"])]
     compact: bool,
-    /// Appended by `datalib-pipeline free-disk-space`: delete what no commit of the
+    /// Appended by `datalib-pipeline compact`: delete what no commit of the
     /// step's store reaches, keeping every commit.
     #[arg(long, conflicts_with = "check")]
     collect: bool,

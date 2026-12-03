@@ -18,8 +18,14 @@ pub const KIND_COMMENT: &str = "comment";
 pub const KIND_POST_ORIGIN: &str = "post_origin";
 pub const KIND_SKILLS: &str = "skills";
 pub const KIND_SKILL: &str = "skill";
+pub const KIND_PEOPLE: &str = "people";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
+
+/// The place every connection is filed under, one per source.
+pub fn people(source_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_PEOPLE, KIND_PEOPLE.to_string(), None)
+}
 
 /// No stamp: a connection's `created_at` is the day it was made, but a
 /// "Connected On" of `16 Jun 2026` is a date the export gives without

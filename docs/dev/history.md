@@ -60,7 +60,8 @@ moves the folder at boot.
 
 The runner's binary was called `datalib-dag` until 2026-11, when it was
 renamed `datalib-pipeline` and every action became a verb (`sync`,
-`check`, `reset`, `free-disk-space`, `serve`). The crate kept its name,
+`check`, `reset`, `free-disk-space`, `serve`; `free-disk-space` became
+`compact` in 2026-12, with the app's route and button). The crate kept its name,
 `datalib_dag`, and its directory, `datalib/backend/dag/`, because "DAG"
 still describes the code; only what a person types changed. The step
 protocol's variables keep the old prefix too (`DATALIB_DAG_NOW`,

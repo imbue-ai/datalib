@@ -127,16 +127,29 @@ The keys for what a row is and where it lives are `source:` (a
 source by its id in the config; also `source_id:`), `kind:` (`Email`,
 `Slack Message`, …), `subject:` (also `conversation:`), `channel:`,
 `account:`, `project:`, `id:` (a row by the id its source gave it),
-`datalib_document_id:` (a document by Datalib's id for it, and every
-row in it), `at:` (what is directly in a place, below), and the id of any
-other column the grid shows (`org_name:`, `created_at:`, …) but a contact
-card's name, email and phone: `with:` finds a card by any of those (below). These match the whole value as stored, case and all: `kind:Email`,
-not `kind:email`. A uuid is the one exception: 32 hex digits, with or
-without the four dashes, match the same uuid however it is written and
-however its source stored it, dashed or not, in capitals or not.
-`datalib_document_id:` and `notion_page:` also take their uuid at the
-end of a slug or a link, so a Notion page's link can follow
-`notion_page:` as it is.
+`datalib_node_id:` (anything in the Library by Datalib's id for it, and
+everything under it; also `datalib_document_id:`), `at:` (what is
+directly in a place, below), and the id of any other column the grid
+shows (`created_at:`, …), `org:` (an organization: a Claude org, a
+Slack workspace, a Discord server; also `org_name:`) but a contact card's name, email
+and phone: `with:` finds a card by any of those (below). These match the
+whole value as stored, case and all: `kind:Email`, not `kind:email`. A
+uuid is the one exception: 32 hex digits, with or without the four
+dashes, match the same uuid however it is written and however its
+source stored it, dashed or not, in capitals or not.
+`datalib_node_id:` and `notion_page:` also take their uuid at the end of
+a slug or a link, so a Notion page's link can follow `notion_page:` as
+it is.
+
+`channel:` and `subject:` find things by name and keep everything under
+them, however deep. `channel:bridge` keeps every Slack or Discord
+channel named `bridge` (written without its `#`), its threads, their
+messages and their reactions; a calendar or an address book of that
+name is no channel. `subject:` keeps a document of that name and every
+row in it: a thread, a conversation, a page and its comments. A Slack
+thread, and a Notion comment thread, is named for its first line.
+`channel:*` keeps everything under any channel, and `-channel:*`
+everything under none.
 
 `id:` takes the id as the source spells it: an email's id in Gmail or
 on a JMAP server (not its `Message-ID` header), a Notion page's id, a
@@ -154,11 +167,10 @@ Slack message is `<channel>#<ts>`, a GitHub comment
 `id:` is the exact match, unlike an id pasted as free text (above):
 the rows whose source id is that value, and nothing else.
 
-`datalib_document_id:` takes the id Datalib gave a document (a thread,
-a conversation, a page) and keeps that document and every row in it,
-over every month of a chat; Keep only on a Subject cell writes it. A
-message's own id finds nothing, since a message is a row inside a
-document.
+`datalib_node_id:` takes the id Datalib gave anything in the Library (a
+channel, a thread, a conversation, a page) and keeps it and everything
+under it, over every month of a chat; Keep only on a Subject cell writes
+it. A message's own id keeps that message alone.
 
 `at:` takes a **place** (a channel, a label, a folder, a page with pages
 in it) by its id, or the link its chip copies, and keeps what is
@@ -218,6 +230,7 @@ A person is found by the part they played:
 | `rating:` | (not a person) a photo's stars, and the stars you gave anything, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
 | `pick:` | (not a person) `pick:up` or `pick:down`: a Lightroom photo picked or rejected, and what you gave a thumbs up or down |
 | `comment:` | (not a person) what you wrote a comment on whose words hold the value: `comment:"warp nine"` |
+| `time_zone:` | (not a person) `time_zone:unknown`: a photo whose camera recorded no time zone, in a source that names none (Lightroom's `capture_time_zone`), so its time was read as UTC. The one value it takes |
 | `collection:` (also `album:`) | (not a person) the collections a photo is in: in Lightroom its collections, the Quick Collection, a saved book, slideshow, print or web gallery, and a publish service's collections (Flickr, Hard Drive, …). A collection inside a set answers to its own name, each set's name above it, and its whole path, `"Trips › Japan"`. A smart collection is a saved search, not a list of photos, and is not one |
 
 The value can be:

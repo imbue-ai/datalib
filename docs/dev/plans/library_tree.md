@@ -10,7 +10,7 @@ steps and the Manage area) and 5 (§3's folders and links under
 *Manage*), and 8 (§2 revised 2026-11-30: a source's data under
 *Sources*, its group and steps under *Manage › Sources*). Step 7's
 first part is built; how a search reads everything under a node is
-decided (2026-12-03), a walk of the tree, and not on `main` yet.
+decided (2026-12-03): a walk of the tree, built in #2241.
 What the screens did was seen by using the TNG demo
 (`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
@@ -586,8 +586,9 @@ Each step is one PR and is useful alone.
    `in:<folder>` is everything under each node the folder's links
    resolve to, never a refiling, as a symlink is resolved rather than
    copied. How a search reads everything under a node is below; a path
-   on every row, decided on 2026-11-30, waits on a measurement. `in:` is already the search's
-   other spelling of `label:` (Gmail's `in:sent`), so a folder's scope
+   on every row, decided on 2026-11-30, waits on a measurement. `in:`
+   is already the search's other spelling of `label:` (Gmail's
+   `in:sent`), so a folder's scope
    joins that key rather than taking it over; how is
    [`annotations.md`](annotations.md) § "Searching". A
    source's own filings (an
@@ -620,8 +621,23 @@ Each step is one PR and is useful alone.
       Every node is a grid row and every other row's parent is a node,
       so step 3 misses nothing. `in:<folder>` starts from every node
       its links name; a link to a source adds that `source_id`. The
-      walk is written as `unified_grid_and_search_index/src/under_node.rs`
-      on the branch of #2241; none of it is on `main` yet.
+      search keys `channel:`, `subject:` and `datalib_node_id:` are
+      built this way (`unified_grid_and_search_index/src/under_node.rs`,
+      #2241):
+
+      ```sql
+      WITH RECURSIVE below(uuid) AS (
+        SELECT uuid FROM data_nodes WHERE name = ? AND search_key = 'channel'
+        UNION
+        SELECT c.uuid FROM data_nodes c JOIN below ON c.parent_uuid = below.uuid
+      )
+      -- the rows under it: the starting nodes' own rows, and every row
+      -- whose parent is one of the nodes found
+      ```
+
+      `UNION`, over the uuid alone, also makes the walk end on a cycle
+      of parents: each node comes out of it once. `UNION ALL`, or a
+      `depth` column beside the uuid, would loop forever on one.
    2. **Why not store a path on every row first.** Lightroom's catalog
       keeps on each keyword the ids of the keywords above it, so
       everything under one is a prefix of a text column, one range of
@@ -666,8 +682,8 @@ Each step is one PR and is useful alone.
       | email mailbox, 2 rows a node | 1.8 s | 3.0 s | 0.46 s | 2.8 s | 0.32 s |
       | photo folder, 1 row a node | 1.5 s | 3.5 s | 0.85 s | 2.6 s | 0.25 s |
 
-      The walk's columns are for the walk run once (below); the path's,
-      for a stored path over the same rows. Timings moved by up to a
+      The walk's columns are for the walk as `under_node.rs` runs it;
+      the path's, for a stored path over the same rows. Timings moved by up to a
       third from one run to the next. What they show:
       - **Listing every row under a large node is slow however the rows
         are found.** `ordered_uuids` sorts and returns all 300,000
@@ -678,13 +694,14 @@ Each step is one PR and is useful alone.
       - **The path wins on counts where nodes hold one row each**:
         0.25 s against 0.85 s for the photo folder. Where nodes hold
         fifteen, the walk is as fast or faster.
-      - **The walk as #2241 writes it runs twice**: its clause is
-        `uuid IN (walk) OR parent_uuid IN (walk)`, and SQLite builds
-        the walk once for each side. Every node below the start has its
+      - **The walk must be built once.** A first version's clause was
+        `uuid IN (walk) OR parent_uuid IN (walk)`, and SQLite built the
+        walk once for each side. Every node below the start has its
         parent in the walk, so `uuid IN (the starting nodes) OR
-        parent_uuid IN (walk)` finds the same rows with one walk. That
-        halved the count for email and photos (0.84 s to 0.46 s, 1.71 s
-        to 0.85 s) and cut the listing by up to a fifth.
+        parent_uuid IN (walk)` finds the same rows with one walk, which
+        is how `under_node.rs` writes it. That halved the count for
+        email and photos (0.84 s to 0.46 s, 1.71 s to 0.85 s) and cut
+        the listing by up to a fifth.
 
       **The bar**, on a large real library as `search.md`
       §"Measuring" measures it: listing everything under the largest

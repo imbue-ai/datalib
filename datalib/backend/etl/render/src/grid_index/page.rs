@@ -79,6 +79,7 @@ pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) 
             .iter()
             .map(|n| {
                 super::nodes::node_row(&n.node, n.provider, n.source_label.clone())
+                    .map(|row| super::nodes::differing(row, n.diff_status))
                     .with_context(|| format!("node {} makes no grid row", n.uuid()))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -89,8 +90,9 @@ pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) 
         conn,
         sql_id!("etl.render.grid.insert_rendered_nodes"),
         "INSERT INTO rendered_nodes \
-         (uuid, source_id, provider, source_label, renderer_version, render_unit_key)",
-        6,
+         (uuid, source_id, provider, source_label, renderer_version, render_unit_key, \
+          diff_status)",
+        7,
         "",
         &rows,
         |q, r| {
@@ -100,6 +102,7 @@ pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) 
                 .bind(&r.source_label)
                 .bind(&r.renderer_version)
                 .bind(&r.render_unit_key)
+                .bind(&r.diff_status)
         },
     )
     .await
@@ -468,9 +471,10 @@ async fn insert_data_nodes(
         conn,
         sql_id!("etl.render.grid.insert_data_nodes"),
         "INSERT INTO data_nodes \
-         (owner_uuid, uuid, source_id, kind, name, parent_uuid, sort_key, read_together, \
-          is_place, read_uuid, place_uuid, upstream_entity_kind, upstream_id, upstream_account)",
-        14,
+         (owner_uuid, uuid, source_id, kind, name, search_key, parent_uuid, sort_key, \
+          read_together, is_place, read_uuid, place_uuid, upstream_entity_kind, upstream_id, \
+          upstream_account)",
+        15,
         "",
         nodes,
         |q, n| {
@@ -479,6 +483,7 @@ async fn insert_data_nodes(
                 .bind(&n.source_id)
                 .bind(&n.kind)
                 .bind(&n.name)
+                .bind(&n.search_key)
                 .bind(&n.parent_uuid)
                 .bind(&n.sort_key)
                 .bind(n.read_together)
@@ -814,6 +819,7 @@ mod tests {
             source_id: "src".into(),
             kind: "Channel".into(),
             name: Some(format!("#{uuid}")),
+            search_key: None,
             parent_uuid: None,
             sort_key: String::new(),
             read_together: true,

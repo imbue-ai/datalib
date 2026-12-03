@@ -7,10 +7,11 @@ projection of its records into one table, **`grid_rows`**, and the
 `unified_grid_and_search_index` applet reads it with one query and no
 per-provider branches.
 
-The same file, the grid index, also holds `problems`, which the grid
-does not read: the index step's own rows about a render store it could
-not read. The applet serves every step's problems at `/problems`, each
-read where its step keeps it, filtered, sorted, grouped
+The same file, the grid index, also holds `problems`, the index step's
+own rows about a render store it could not read, and `step_problems`,
+a copy of every step's problems that the step makes at the end of each
+run (`etl/README.md` §"Problems stay in the step that found them"). The
+applet serves `step_problems` at `/problems`, filtered, sorted, grouped
 (`/problems/groups`) and paged the way `/search` is, through the keys
 declared on `ProblemRow`.
 
@@ -83,7 +84,7 @@ newest first: `touched_at_utc` descending, a document row ahead of the
 rows inside it at the same moment.
 
 The keys the search bar takes are declared on `GridRow`'s own columns
-(`#[col(…, search = "datalib_document_id", uuid)]`, and `search(order =
+(`#[col(…, search = "source", alias = "source_id")]`, and `search(order =
 …, range = …, ranked)` on the struct; `datalib/backend/etl/macros/README.md`
 §"Searched tables" in the repo). The derive turns them into a
 `SearchTable` (`datalib_query::table`) that the `WHERE`, the order and
@@ -279,7 +280,7 @@ resolve against". A source with no login at all (a PDF folder, a
 `.vcf` file, YoLink) leaves it null; the source's id is on
 `source_id`, not here. `org_uuid` / `org_name` are the organization a
 login lives inside, where the provider has one (Claude's org, Slack's
-workspace).
+workspace), searched as `org:` (`org_name:` still reads).
 
 ### `contact`, `email`, `phone`
 
@@ -301,10 +302,13 @@ too, and `channel` holds the address book or list it is filed in.
 thread, page, event or card the row belongs to, carried onto every row
 in it, and on a document's own row its own title. The grid shows it as
 the Subject column (`subject_ref`: on a contact's row the card's chip,
-in a conversation named after its people a chip for each). `subject:`
-(or `conversation:`) finds it by its whole name; `datalib_document_id:`
-finds the conversation by its `conversation_uuid`, and is what the
-cell's Keep only writes. `id:` is the row's `upstream_id`.
+in a conversation named after its people a chip for each). Neither
+column is a search key: `subject:` finds the document node of that
+name, `channel:` a node whose kind that key finds, and
+`datalib_node_id:` a node by its uuid, each with every row under it
+(`unified_grid_and_search_index/src/under_node.rs`). Keep only on a
+Subject cell writes `datalib_node_id:` with the row's
+`conversation_uuid`. `id:` is the row's `upstream_id`.
 
 `channel` is where a row is filed when that is *not* its subject: a
 card's address book, an event's calendar, a sensor's device, LinkedIn's
@@ -328,8 +332,9 @@ under its **owner** in `owner_uuid`:
    (`RenderCtx::emit_containers`, `emit_node`): a folder, a label, an
    account, a Notion database. Its owner record is its `rendered_nodes`
    row, as a document's is its `documents` row: which source and render
-   unit made it, under which version; and the provider and label its grid
-   row takes, which a document takes from its own row. Only the render
+   unit made it, under which version; and the provider, label and, on a
+   diff group's container, `diff_status` its grid row takes, which a
+   document takes from its own row. Only the render
    store keeps it: the index writes the node's grid row from it when it
    applies the node, and keeps nothing else of it. Its render unit removes
    it by not emitting it again, as a thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
@@ -500,7 +505,10 @@ modified row `diff_changed_columns` names the columns that differ,
 sorted and `|`-joined. A non-NULL `diff_status` is the one thing that
 says a row came from a diff tree; nothing else about the row changes —
 `provider` is still the source's, so its icon and CSS apply. A
-`removed` row is the earlier render's row as it was. The search key
+`removed` row is the earlier render's row as it was. A diff group's
+containers carry it too: the row of each container above a change says
+how what lies under it differs, `added` or `removed` when every document
+under it was, `modified` otherwise. The search key
 `change:` reads `diff_status`; its negation keeps NULL, so
 `-change:unchanged` over the whole grid keeps every real source's row,
 and a diff group's Browse opens on `source:<group> -change:unchanged`

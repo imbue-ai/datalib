@@ -59,11 +59,11 @@ pub struct Upgrade {
     pub steps: Vec<PassRow>,
 }
 
-/// The newest "Free up disk space" this server has seen asked for, as
+/// The newest "Compact the library" this server has seen asked for, as
 /// `/api/config` reports it: the same rows as the prepare pass, each with
 /// what its store gave back.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct FreeSpace {
+pub struct Compaction {
     pub id: String,
     /// `collect`, or `compact` when old versions of derived data go.
     pub kind: JobKind,
@@ -163,7 +163,7 @@ impl SyncControl {
 
     /// The newest compaction or collection opened since this server
     /// started, with how each of its steps stands.
-    pub async fn free_space(&self) -> anyhow::Result<Option<FreeSpace>> {
+    pub async fn compaction(&self) -> anyhow::Result<Option<Compaction>> {
         let store = self.supervisor_store().await?;
         let Some(wipe) = store.latest_shrink_since(&self.started_at_utc).await? else {
             return Ok(None);
@@ -171,7 +171,7 @@ impl SyncControl {
         let Some(kind) = wipe.kind else {
             return Ok(None);
         };
-        Ok(Some(FreeSpace {
+        Ok(Some(Compaction {
             steps: store.job_steps(&wipe.id).await?,
             id: wipe.id,
             kind,
@@ -207,11 +207,11 @@ impl SyncControl {
     }
 
     /// Give back the disk no commit reaches in the stores of `targets`, or
-    /// of every step that takes the verb when it names none; with
-    /// `drop_old_versions_on_derived_data`, fold each render store's
-    /// history first. The loop starts none of them, nor what reads them,
+    /// of every step that takes the verb when it names none, writing each
+    /// back in order; with `drop_old_versions_on_derived_data`, fold each
+    /// render store's history first. The loop starts none of them, nor what reads them,
     /// meanwhile.
-    pub async fn free_disk_space(
+    pub async fn compact(
         &self,
         targets: &[String],
         drop_old_versions_on_derived_data: bool,

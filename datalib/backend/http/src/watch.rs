@@ -170,7 +170,7 @@ pub enum RootEvent {
     TimeSeriesIndexChanged,
     /// The loop's store moved, which the prepare pass, a compaction or
     /// collection (freeing disk space) and the steps left to re-run are
-    /// all read from: `/api/config`'s `upgrade` or `free_space` may be new.
+    /// all read from: `/api/config`'s `upgrade` or `compaction` may be new.
     PassChanged,
     /// Nothing changed; the stream is open. See [`HEARTBEAT`].
     Heartbeat,

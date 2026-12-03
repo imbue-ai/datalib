@@ -283,7 +283,9 @@ mod tests {
 
     /// A source file whose time series could not be read is a warning row
     /// in the step's own store, where a reader finds it as the step's
-    /// (`datalib_step_problems::of_step`); the `unified_grid_and_search_index` step copies none of it.
+    /// (`datalib_step_problems::of_step`). The `unified_grid_and_search_index`
+    /// step copies it into the grid's list of every step's problems, and
+    /// not into its own.
     /// The TNG account's ride holds no FIT file the reader can parse.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_unreadable_file_is_a_warning_row_of_the_steps_own() {
@@ -374,6 +376,18 @@ mod tests {
         let index =
             datalib_step_problems::of_step(root, &crate::unified_grid_and_search_index::out_rel())
                 .await;
-        assert!(index.rows.is_empty(), "the index copied {:?}", index.rows);
+        assert!(index.rows.is_empty(), "the index took {:?}", index.rows);
+        let pool = datalib_pin::open_reader(&datalib_core::layout::grid_index_db(root))
+            .await
+            .unwrap();
+        let copied: Vec<(String, String)> = datalib_sql::test_sql!(
+            "SELECT group_id, scope_key FROM step_problems ORDER BY problem_uuid"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        assert_eq!(copied, [("riker".to_string(), "17010414002".to_string())]);
     }
 }

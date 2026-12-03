@@ -12,6 +12,7 @@ mod final_message;
 mod index_text;
 mod interrupt;
 mod item_table;
+mod lightroom_time_zone;
 mod lost_listing;
 mod markdown_command;
 mod no_op_ingest;

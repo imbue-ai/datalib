@@ -52,12 +52,12 @@ pub const EXAMPLES: &[Example] = &[
         command: "datalib-pipeline reset ~/datalib slack/ingest",
     },
     Example {
-        what: "free up disk space, losing nothing",
-        command: "datalib-pipeline free-disk-space ~/datalib",
+        what: "compact the library: give back disk space and write each store back in order, losing nothing",
+        command: "datalib-pipeline compact ~/datalib",
     },
     Example {
         what: "free up more, keeping only the latest version of each source's rendered documents",
-        command: "datalib-pipeline free-disk-space ~/datalib --drop-old-versions-on-derived-data",
+        command: "datalib-pipeline compact ~/datalib --drop-old-versions-on-derived-data",
     },
     Example {
         what: "hold the loop on a root until stopped, serving every sync asked for, the way the app does",
@@ -153,7 +153,7 @@ pub enum Verb {
         by: String,
         #[command(flatten)]
         run: StepArgs,
-        /// Give the request (for a reset or a freeing of disk space, the
+        /// Give the request (for a reset or a compaction, the
         /// job) this id rather than a fresh one; its invocations are listed
         /// under it. `--run-id` is the old spelling.
         #[arg(long = "request-id", alias = "run-id", value_name = "ID")]
@@ -173,16 +173,17 @@ pub enum Verb {
         steps: Vec<String>,
         #[command(flatten)]
         run: StepArgs,
-        /// Give the request (for a reset or a freeing of disk space, the
+        /// Give the request (for a reset or a compaction, the
         /// job) this id rather than a fresh one; its invocations are listed
         /// under it. `--run-id` is the old spelling.
         #[arg(long = "request-id", alias = "run-id", value_name = "ID")]
         request_id: Option<String>,
     },
-    /// Give back the disk every store holds that no commit reaches. Every
-    /// commit stays readable, so nothing is lost and nothing runs again.
-    /// Done by whichever loop runs on the root, the app's included.
-    FreeDiskSpace {
+    /// Compact the library: give back the disk every store holds that no
+    /// commit reaches, and write each store back in order. Every commit
+    /// stays readable, so nothing is lost and nothing runs again. Done by
+    /// whichever loop runs on the root, the app's included.
+    Compact {
         /// The data root, or its config.toml.
         root: PathBuf,
         /// Also keep only the latest version of the derived data: what
@@ -193,7 +194,7 @@ pub enum Verb {
         drop_old_versions_on_derived_data: bool,
         #[command(flatten)]
         run: StepArgs,
-        /// Give the request (for a reset or a freeing of disk space, the
+        /// Give the request (for a reset or a compaction, the
         /// job) this id rather than a fresh one; its invocations are listed
         /// under it. `--run-id` is the old spelling.
         #[arg(long = "request-id", alias = "run-id", value_name = "ID")]
