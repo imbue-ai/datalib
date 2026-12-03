@@ -17,8 +17,9 @@ pub const BY_RENDER_UNIT_INDEX: &str = "CREATE INDEX IF NOT EXISTS rendered_node
 
 /// One data node that owns itself, and what a document's `documents` row
 /// says of its document: which source and render unit made it, under which
-/// version; and the provider and label its grid row is written with, which
-/// a document takes from its own row.
+/// version; and the provider, label and, on a diff group's container,
+/// `diff_status` its grid row is written with, which a document takes from
+/// its own row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "rendered_nodes", primary_key = "uuid")]
 pub struct RenderedNodeRow {
@@ -39,4 +40,9 @@ pub struct RenderedNodeRow {
     pub renderer_version: String,
     #[col(sql = "VARCHAR(256)")]
     pub render_unit_key: String,
+    /// As `grid_rows.diff_status`, for what lies under the node: a diff
+    /// group's container says how the documents below it differ. NULL on
+    /// every real source's node.
+    #[col(sql = "VARCHAR(16)")]
+    pub diff_status: Option<String>,
 }

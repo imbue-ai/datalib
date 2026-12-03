@@ -518,7 +518,7 @@ What that means here:
 - **Commit cadence is free until something runs `dolt_gc()`.** A sync
   runs it only in `sqlite_mirror` and `file_inventory`; every other store
   keeps every transaction's pages until a person frees disk
-  (`datalib-pipeline free-disk-space`, which hands each step `--collect`,
+  (`datalib-pipeline compact`, which hands each step `--collect`,
   `doltlite_raw::collect_garbage`, or `--compact`:
   [`step_protocol.md`](../../../docs/dev/step_protocol.md) §"Compact and
   collect").

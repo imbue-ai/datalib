@@ -8,12 +8,12 @@
 // request. The free space is `GET /api/pipeline/disk`, looked at every
 // ten seconds; while it is under the config's `[disk_space]` floor, so
 // the loop starts no step, it turns red and a toast says syncs are
-// paused. A right-click on the size offers to free up disk space
-// (`FreeSpaceDialog.vue`); the toolbar's free-space pill says how it
+// paused. A right-click on the size offers to compact the library
+// (`CompactDialog.vue`); the toolbar's compaction pill says how it
 // goes, and the size drops when the walk at the end of that run says so.
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ChipMenu from "@/cards/ChipMenu.ce.vue";
-import FreeSpaceDialog from "@/components/FreeSpaceDialog.vue";
+import CompactDialog from "@/components/CompactDialog.vue";
 import { adoptStyles } from "@/cards/documentStyles";
 import { type DiskFree, type PipelineStorage } from "@/api";
 import { useApi } from "@/cards/cardApi";
@@ -29,7 +29,7 @@ import { dismissToast, pushToast } from "@/toasts";
 import { CLEARED_MESSAGE, diskCrossing, diskTitle, lowDiskMessage } from "@/config/diskFree";
 import { PATH_GLYPHS } from "@/config/glyphs";
 
-const { fetchPipelineStorage, fetchPipelineDisk, freeDiskSpace } = useApi();
+const { fetchPipelineStorage, fetchPipelineDisk, compactLibrary } = useApi();
 adoptStyles(ChipMenu);
 
 const storage = ref<PipelineStorage | null>(null);
@@ -126,7 +126,7 @@ async function copyPath() {
 }
 
 const menuAt = ref<{ x: number; y: number } | null>(null);
-const MENU = [{ id: "free", label: "Free up disk space…" }];
+const MENU = [{ id: "compact", label: "Compact the library…" }];
 const asking = ref(false);
 
 function openDialog() {
@@ -138,11 +138,11 @@ async function onAnswer(a: { ok: boolean; dropOldVersions: boolean }) {
   asking.value = false;
   if (!a.ok) return;
   // How far it has got, and what it gave back, is the toolbar's
-  // free-space pill's to say (`pass.ts`); only a refusal is said here.
+  // compaction pill's to say (`pass.ts`); only a refusal is said here.
   try {
-    await freeDiskSpace(a.dropOldVersions);
+    await compactLibrary(a.dropOldVersions);
   } catch (e) {
-    pushToast(`Could not free up disk space: ${e instanceof Error ? e.message : e}`, "error");
+    pushToast(`Could not compact the library: ${e instanceof Error ? e.message : e}`, "error");
   }
 }
 
@@ -210,7 +210,7 @@ onBeforeUnmount(() => unsubscribe?.());
       @close="menuAt = null"
     />
     <Teleport to="body">
-      <FreeSpaceDialog v-if="asking" @answer="onAnswer" />
+      <CompactDialog v-if="asking" @answer="onAnswer" />
     </Teleport>
     <span
       class="root-bar-spark root-bar-free"
