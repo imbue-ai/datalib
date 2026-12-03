@@ -739,7 +739,10 @@ page of a search that sorts many rows with no index to help, by size, author or
 title, say. It asks each of the eval set's `orderings` from a freshly started
 applet, times its first page, its next page and the first page again, checks
 the rows come in that order with blanks last and no row repeated, and exits 1
-when one is wrong or takes over a second. It uses no search by meaning, so it
+when one is wrong or takes over a second. Like `run`, it keeps what each
+request's SQL statements did, and the report names each search's costliest
+statement on its first page and the loop that walked the most rows, which
+says whether it read the table or an index. It uses no search by meaning, so it
 takes a minute, not half an hour, and needs no models. Build with `-c opt` first:
 a plain build's SQLite sorts far slower than a release's.
 Times on a busy machine move several times over between runs, so compare
