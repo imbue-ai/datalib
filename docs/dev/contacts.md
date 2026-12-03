@@ -880,9 +880,10 @@ A person is searched by the role they had on a row: `from:`, `to:`,
 `mention:`, `with:` and the rest; which key finds which role, and what
 a value matches, is [`searching.md`](../user/searching.md) §"People".
 The keys read the search terms, which hold each row's people by handle
-([`grid_rows.md`](grid_rows.md) §"`supplied_terms`"). A name also
+([`grid_rows.md`](grid_rows.md) §"`people`"). A name also
 reaches every handle a source ever showed under it, through the search
-terms' `names` table, filled from the rows' authors and from
+terms' `names` table, filled from the names rows showed beside a handle
+(`row_people`: authors, recipients, a conversation's members) and from
 `contact_records`. A chip's "Everything with <name>" writes
 `with:contact:<id>` when the handle is linked to one of your contacts,
 else `with:<handle>` (`chipActions.ts::everythingWith`). Typing `@` at
@@ -899,8 +900,10 @@ What a document's own row answers to:
   row each; without `is:document` it also finds each of his messages.
 - **Who an untitled conversation is named after.** The provider fills
   `NormalizedChat::named_after` (a DM's other party, an untitled
-  group's members) and chat-common writes each as a `subject` term,
-  which the Subject cell draws as chips and `with:` reads, so
+  group's members) and chat-common writes each as a `member` of the
+  document row's `people`, which gives it a `subject` term. The Subject
+  cell draws them as chips under the name the conversation showed, and
+  `with:` reads the term, so
   `with:riker` finds a DM with him where only you wrote. LinkedIn, Slack
   DMs, Messenger, Signal and WhatsApp one-to-one chats, Messages, Google
   Chat and SMS backups fill it.

@@ -339,6 +339,14 @@ pub struct GridRow {
     /// terms are its indexed form, one row per term.
     #[col(sql = "TEXT")]
     pub supplied_terms: Option<String>,
+    /// Who the row names besides its author, with the name shown beside
+    /// each: who it was addressed to, who it mentions, and on a
+    /// document's own row who the conversation is with.
+    /// [`crate::row_people::encode_people`]'s JSON, NULL for nobody. The
+    /// row's person search terms are derived from it, and the index keeps
+    /// it as `row_people`, one line per person.
+    #[col(sql = "TEXT")]
+    pub people: Option<String>,
     /// The picture this row shows, as a name (`datalib:photo/<uuid>`):
     /// what the grid draws a thumbnail from. Which server hands out the
     /// bytes is decided when it is drawn, so moving them moves no row.

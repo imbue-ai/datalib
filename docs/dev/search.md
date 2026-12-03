@@ -35,6 +35,8 @@ the `unified_grid_and_search_index` step alone:
 - `rows`: the same rows, narrow: each one's row id, uuid and document.
 - `terms`, `vals`, `names` and their full-text tables: who and what each
   row names, for `from:`, `label:` and an id or address typed as it is.
+- `row_people`: each person a row names, its author included, with the
+  name it showed beside them; what `names` is filled from.
   `term_kinds` gives the word for each number in `terms.kind`
   (`SearchTermKind`), and `edge_kinds` the word for each in
   `edges.kind`.

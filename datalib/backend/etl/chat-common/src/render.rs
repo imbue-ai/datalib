@@ -97,6 +97,7 @@ use datalib_etl_render::title::Title;
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
+use datalib_schema::row_people::{PersonRole, RowPerson};
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
 use crate::types::{
@@ -418,7 +419,7 @@ fn render_one(
 
     let mut problems: Vec<ProblemRow> = Vec::new();
     let mut rows = build_grid_rows(profile, chat, doc, &chat_title, source_id, &mut problems);
-    put_supplied_terms(chat, doc, &mut rows);
+    put_people_and_terms(chat, doc, &mut rows);
     let tree = tree_of(profile, chat, doc, source_id);
     place_rows(&mut rows, &doc.document_uuid, &tree);
     let edges = reply_edges(doc);
@@ -1285,12 +1286,11 @@ fn build_grid_rows(
     rows
 }
 
-/// Who each message was addressed to, who it mentions and where it is
-/// filed, as search terms on its own row: the people by handle (one with
-/// no handle has nothing to match exactly), every one of them however
-/// many. The document's own row names who took part and who it is named
-/// after.
-fn put_supplied_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [GridRow]) {
+/// Who each message was addressed to and who it mentions, with the name
+/// it showed beside each, as its row's `people`, and where it is filed as
+/// its search terms. The document's own row names who the conversation is
+/// with as its people, and who took part as its terms.
+fn put_people_and_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [GridRow]) {
     let participants = {
         let kept: std::collections::HashSet<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
         participants(doc, &kept)
@@ -1302,41 +1302,60 @@ fn put_supplied_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [Gr
         .collect();
     for row in rows.iter_mut() {
         if row.uuid == doc.document_uuid {
-            let took_part = participants
-                .iter()
-                .map(|value| SearchTerm::new(SearchTermKind::Participant, value.clone()));
-            let named_after = chat
-                .named_after
-                .iter()
-                .filter_map(|p| person_term(p.handle.as_ref(), &p.shown))
-                .map(|value| SearchTerm::new(SearchTermKind::Subject, value));
-            row.set_supplied_terms(took_part.chain(named_after));
+            row.set_supplied_terms(
+                participants
+                    .iter()
+                    .map(|value| SearchTerm::new(SearchTermKind::Participant, value.clone())),
+            );
+            row.set_people(chat.named_after.iter().filter_map(|p| {
+                RowPerson::new(
+                    PersonRole::Member,
+                    handle_text(p.handle.as_ref()),
+                    shown_name(p.handle.as_ref(), &p.shown),
+                )
+            }));
         } else if let Some(item) = items.get(row.uuid.as_str()) {
-            row.set_supplied_terms(message_terms(item));
+            row.set_supplied_terms(
+                item.labels
+                    .iter()
+                    .map(|l| l.trim())
+                    .filter(|l| !l.is_empty())
+                    .map(|l| SearchTerm::new(SearchTermKind::Label, l)),
+            );
+            row.set_people(message_people(item));
         }
     }
 }
 
-fn message_terms(item: &NormalizedChatItem) -> impl Iterator<Item = SearchTerm> + '_ {
-    let people = item.recipients.iter().filter_map(|r| {
-        let kind = match r.role {
-            crate::types::RecipientRole::To => SearchTermKind::To,
-            crate::types::RecipientRole::Cc => SearchTermKind::Cc,
-            crate::types::RecipientRole::Bcc => SearchTermKind::Bcc,
+fn message_people(item: &NormalizedChatItem) -> impl Iterator<Item = RowPerson> + '_ {
+    let recipients = item.recipients.iter().filter_map(|r| {
+        let role = match r.role {
+            crate::types::RecipientRole::To => PersonRole::To,
+            crate::types::RecipientRole::Cc => PersonRole::Cc,
+            crate::types::RecipientRole::Bcc => PersonRole::Bcc,
         };
-        r.handle.as_ref().map(|h| SearchTerm::new(kind, h.as_str()))
+        RowPerson::new(
+            role,
+            handle_text(r.handle.as_ref()),
+            shown_name(r.handle.as_ref(), &r.display),
+        )
     });
     let mentions = item
         .mentions
         .iter()
-        .map(|h| SearchTerm::new(SearchTermKind::Mention, h.as_str()));
-    let labels = item
-        .labels
-        .iter()
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty())
-        .map(|l| SearchTerm::new(SearchTermKind::Label, l));
-    people.chain(mentions).chain(labels)
+        .filter_map(|h| RowPerson::new(PersonRole::Mentioned, Some(h.as_str().to_string()), None));
+    recipients.chain(mentions)
+}
+
+fn handle_text(handle: Option<&datalib_handle::Handle>) -> Option<String> {
+    handle.map(|h| h.as_str().to_string())
+}
+
+/// The name shown beside a person, unless it is only their own address or
+/// number written out, which a source shows where it has no name.
+fn shown_name<'a>(handle: Option<&datalib_handle::Handle>, shown: &'a str) -> Option<&'a str> {
+    let own = handle.is_some_and(|h| datalib_handle::Handle::spelled_by(shown).as_ref() == Some(h));
+    (!own).then_some(shown)
 }
 
 /// A person as a term's value: their handle, else the name shown.
@@ -1517,15 +1536,28 @@ mod tests {
 
     /// `(row uuid, kind, value)` for every term the render puts on `chat`'s
     /// rows, in row order and each row's terms sorted.
-    fn supplied_terms_of(chat: &NormalizedChat) -> Vec<(String, SearchTermKind, String)> {
+    fn row_terms_of(chat: &NormalizedChat) -> Vec<(String, SearchTermKind, String)> {
         let mut rows = rows_of(&test_profile(), chat);
-        put_supplied_terms(chat, &chat.render_units[0], &mut rows);
+        put_people_and_terms(chat, &chat.render_units[0], &mut rows);
         rows.iter()
             .flat_map(|r| {
-                r.supplied_terms()
+                let people: Vec<SearchTerm> = r
+                    .people()
+                    .unwrap()
+                    .iter()
+                    .filter_map(RowPerson::term)
+                    .collect();
+                let mut terms: Vec<SearchTerm> = r
+                    .supplied_terms()
                     .unwrap()
                     .into_iter()
+                    .chain(people)
+                    .collect();
+                terms.sort_by(|a, b| (a.kind.as_str(), &a.value).cmp(&(b.kind.as_str(), &b.value)));
+                terms
+                    .into_iter()
                     .map(|t| (r.uuid.clone(), t.kind, t.value))
+                    .collect::<Vec<_>>()
             })
             .collect()
     }
@@ -1997,7 +2029,7 @@ mod tests {
             },
         ];
         item.labels = vec!["Inbox".into(), " ".into(), "Away team".into()];
-        let supplied = supplied_terms_of(&chat);
+        let supplied = row_terms_of(&chat);
         let terms: Vec<(&str, &str, &str)> = supplied
             .iter()
             .map(|(uuid, kind, value)| (uuid.as_str(), kind.as_str(), value.as_str()))
@@ -2020,6 +2052,52 @@ mod tests {
                 (message, "label", "Inbox"),
                 (message, "to", "email:troi@enterprise.org"),
             ]
+        );
+        // The row keeps each recipient with the name the message showed,
+        // one without a handle too, though it gives no term.
+        let mut rows = rows_of(&test_profile(), &chat);
+        put_people_and_terms(&chat, &chat.render_units[0], &mut rows);
+        let shown: Vec<(PersonRole, Option<String>, Option<String>)> = rows
+            .iter()
+            .find(|r| r.uuid == message)
+            .unwrap()
+            .people()
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.role, p.handle, p.name))
+            .collect();
+        let person = |role, handle: Option<&str>, name: &str| {
+            (role, handle.map(str::to_string), Some(name.to_string()))
+        };
+        assert_eq!(
+            shown,
+            [
+                person(
+                    PersonRole::To,
+                    Some("email:troi@enterprise.org"),
+                    "Deanna Troi"
+                ),
+                person(PersonRole::Cc, None, "Ship's counsel"),
+                person(PersonRole::Cc, Some("email:worf@enterprise.org"), "Worf"),
+            ]
+        );
+    }
+
+    /// A source that has no name shows the address or number instead,
+    /// which is no name for that person; any other name stays, even one
+    /// that spells someone else's address, for the index to refuse.
+    #[test]
+    fn a_persons_own_address_shown_is_no_name() {
+        let riker = datalib_handle::Handle::email("Riker@Enterprise.org");
+        assert_eq!(shown_name(riker.as_ref(), " riker@enterprise.org"), None);
+        assert_eq!(shown_name(riker.as_ref(), "Will Riker"), Some("Will Riker"));
+        assert_eq!(
+            shown_name(riker.as_ref(), "picard@enterprise.org"),
+            Some("picard@enterprise.org")
+        );
+        assert_eq!(
+            shown_name(None, "riker@enterprise.org"),
+            Some("riker@enterprise.org")
         );
     }
 
@@ -2048,7 +2126,7 @@ mod tests {
         me_by_handle.author_handle = datalib_handle::Handle::tel("+15550100001");
         me_by_handle.reactions.clear();
         chat.render_units[0].items = vec![picard, tool, me, me_by_handle];
-        let participants: Vec<String> = supplied_terms_of(&chat)
+        let participants: Vec<String> = row_terms_of(&chat)
             .into_iter()
             .filter(|(_, kind, _)| *kind == SearchTermKind::Participant)
             .map(|(_, _, value)| value)
@@ -2100,7 +2178,7 @@ mod tests {
     fn a_chat_named_by_its_people_names_them_on_its_document_row() {
         use crate::types::NamedPerson;
         let subject_terms = |chat: &NormalizedChat| -> Vec<(String, String)> {
-            supplied_terms_of(chat)
+            row_terms_of(chat)
                 .into_iter()
                 .filter(|(_, kind, _)| *kind == SearchTermKind::Subject)
                 .map(|(uuid, _, value)| (uuid, value))
@@ -3560,7 +3638,7 @@ mod tests {
             "Test",
         ));
         assert!(!md.contains("msg-recipients"), "{md}");
-        let terms: Vec<(String, String)> = supplied_terms_of(&chat)
+        let terms: Vec<(String, String)> = row_terms_of(&chat)
             .into_iter()
             .map(|(_, kind, value)| (kind.as_str().to_string(), value))
             .collect();
@@ -3582,7 +3660,7 @@ mod tests {
             "Test",
         ));
         assert!(!md.contains("msg-recipients"), "{md}");
-        let terms: Vec<(String, String)> = supplied_terms_of(&chat)
+        let terms: Vec<(String, String)> = row_terms_of(&chat)
             .into_iter()
             .map(|(_, kind, value)| (kind.as_str().to_string(), value))
             .collect();

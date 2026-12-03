@@ -98,6 +98,17 @@ impl GridRow {
             .as_deref()
             .map_or(Ok(Vec::new()), crate::search_terms::decode_supplied)
     }
+
+    pub fn set_people(&mut self, people: impl IntoIterator<Item = crate::row_people::RowPerson>) {
+        self.people = crate::row_people::encode_people(people);
+    }
+
+    /// `Err` for a column this build cannot read: a role it does not know.
+    pub fn people(&self) -> Result<Vec<crate::row_people::RowPerson>, String> {
+        self.people
+            .as_deref()
+            .map_or(Ok(Vec::new()), crate::row_people::decode_people)
+    }
 }
 
 impl GridRow {
@@ -420,6 +431,7 @@ impl GridRowBuilder {
             diff_status: None,
             diff_changed_columns: None,
             supplied_terms: None,
+            people: None,
             image: self.image,
             latitude: self.geo.map(|(lat, _)| lat),
             longitude: self.geo.map(|(_, lng)| lng),

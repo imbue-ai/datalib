@@ -16,6 +16,7 @@ rust_library(
         "src/document_sizes.rs",
         "src/folds.rs",
         "src/search_terms.rs",
+        "src/row_people.rs",
         "src/documents.rs",
         "src/providers.rs",
         "src/source_cursors.rs",

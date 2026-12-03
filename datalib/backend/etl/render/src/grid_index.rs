@@ -713,6 +713,7 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
         .chain(SOURCE_CURSORS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(std::iter::once(datalib_etl::pin::GENERATION_DDL))
         .chain(TERMS_DDL.iter().copied())
+        .chain(datalib_schema::row_people::ROW_PEOPLE_DDL.iter().copied())
 }
 
 /// Create whatever of the index is missing: on a new file, all of it;
@@ -1963,7 +1964,7 @@ async fn refresh_people(write_lock: &WriteLock) -> Result<()> {
             let write_ms = laps.lap();
             write_lock.commit_transaction().await?;
             tracing::debug!(
-                authors_ms = people.authors_ms,
+                shown_ms = people.shown_ms,
                 contacts_ms = people.contacts_ms,
                 names = people.names,
                 write_ms,
@@ -3235,7 +3236,8 @@ mod insert_round_trip_tests {
             item_count: Some(17),
             diff_status: Some("modified".into()),
             diff_changed_columns: Some("text|author".into()),
-            supplied_terms: Some(r#"[["to","email:troi@enterprise.org"]]"#.into()),
+            supplied_terms: Some(r#"[["label","Inbox"]]"#.into()),
+            people: Some(r#"[{"role":"to","handle":"email:troi@enterprise.org"}]"#.into()),
             image: Some("datalib:photo/u-1".into()),
             latitude: Some(37.8),
             longitude: Some(-122.4),
@@ -3373,6 +3375,7 @@ mod write_lock_tests {
             diff_status: None,
             diff_changed_columns: None,
             supplied_terms: None,
+            people: None,
             image: None,
             latitude: None,
             longitude: None,
