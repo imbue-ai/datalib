@@ -78,9 +78,9 @@ http_archive(
 # (third-party/fake-services/README.md).
 http_archive(
     name = "fake_services",
-    urls = ["https://github.com/imbue-ai/fake-services/archive/c8f29daabe3553ced5226dc056003552dfab8ae4.tar.gz"],
-    sha256 = "5376149b2d67937546f7cb1c7043e5b7b232fa4cc24d5fe6ff610779b4fa5734",
-    strip_prefix = "fake-services-c8f29daabe3553ced5226dc056003552dfab8ae4",
+    urls = ["https://github.com/imbue-ai/fake-services/archive/bb13814eff6aa1b77d7f6805e5a15a48634a4dc6.tar.gz"],
+    sha256 = "5f9e52a23412c7807ce2f7d3002e000183b25f8121f9ed8cde700a2a3c450923",
+    strip_prefix = "fake-services-bb13814eff6aa1b77d7f6805e5a15a48634a4dc6",
     build_file = "//third-party/fake-services:fake_services.BUILD.bazel",
 )
 
@@ -184,7 +184,7 @@ http_archive(
 # `gh attestation verify` before its sum was written here.
 # .github/workflows/curl-shims.yml checks the pinned release daily for
 # known vulnerabilities in what it bundles.
-LATCHKEY_CURL_SHIMS_RELEASE = "v0.2.1"
+LATCHKEY_CURL_SHIMS_RELEASE = "v0.8.0"
 
 [
     http_archive(
@@ -209,12 +209,12 @@ filegroup(
 """,
     )
     for triple, sha in [
-        ("aarch64-apple-darwin", "d309479b0d96ebe192fbc9ed5cb685923462af6eb939c0f1aa0358b6a0e39db1"),
-        ("x86_64-apple-darwin", "9bd9eb94e9588ce4d093e3472e711c68f02af601d8875f85127d9301a9c82d2f"),
-        ("x86_64-unknown-linux-gnu", "0f50df271b06bab4dd6c7c2cfbd1259cc527150d5b0beebb3e0e9dec0d6a41dd"),
-        ("aarch64-unknown-linux-gnu", "54025b77c407a821f870eaad6f76ad4578e174a936ed6758b92148d9d38a315d"),
-        ("x86_64-unknown-linux-musl", "c7cd5e7710d3f1e79f4b7116175afead3eb61cf1c674605f64e9fe910701c0e4"),
-        ("aarch64-unknown-linux-musl", "260093c5b7df73a89690101c822924fb8337234f629277e241bcfb8f24d198e3"),
+        ("aarch64-apple-darwin", "9844ebb7780a434a350d636b366713922dae9a59273bf4ab1b0b739c262a1b59"),
+        ("x86_64-apple-darwin", "5dbcab5397f3b6e917aef0f5b376c32ec418166302f6f7471a22d2ef31e3d4a9"),
+        ("x86_64-unknown-linux-gnu", "5ba3b35a17b755dc69781e3237a7dc8f2d17084e756d83da9e1110284f12b7eb"),
+        ("aarch64-unknown-linux-gnu", "079550f6431546931788fb0de10c6fef58df68465231e37ae23cecc8f165506b"),
+        ("x86_64-unknown-linux-musl", "e267922e8b085e81daa587e5d4fae69e185c45742dfc0aecb3ea138851439ee0"),
+        ("aarch64-unknown-linux-musl", "c644320a055e95cfbfb178823a04ac133ea585ac4adc16f41d3d08e014a5a08f"),
     ]
 ]
 

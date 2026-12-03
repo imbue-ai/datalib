@@ -88,9 +88,7 @@ fn chat_row_at(uuid: &str, source: &str, created_at: &str) -> GridRow {
         .source_label("Claude")
         .is_document(true)
         .created_at(Some(created_at.to_string()))
-        .account(Some("acct-a".to_string()))
-        .conversation_name(Some("Test conv".to_string()))
-        .conversation_uuid(uuid)
+        .name(Some("Test conv".to_string()))
         .body("summary")
         .source_url(Some(format!("https://claude.ai/chat/{uuid}")))
         .document_uuid(Some(uuid.to_string()))
@@ -209,8 +207,6 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
     let writer = writer(&root).await;
 
     commit(&writer, "schema").await;
-    // For Anthropic chats the rendered file is 1:1 with the
-    // conversation, so document_uuid == conversation_uuid here.
     let message = GridRow::builder()
         .uuid("m-1")
         .provider(Provider::Claude)
@@ -218,9 +214,6 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
         .source_label("Claude")
         .created_at(Some("2026-04-01T10:01:00+00:00".to_string()))
         .author(Some("acct-a".to_string()))
-        .account(Some("acct-a".to_string()))
-        .conversation_name(Some("Test conv".to_string()))
-        .conversation_uuid("c-1")
         .message_index(Some(0))
         .body("hello there")
         .document_uuid(Some("c-1".to_string()))
@@ -268,8 +261,8 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
     );
     // NULL columns are `None`, not `Some("")`: the sqlite driver decodes a
     // NULL into an empty string when asked for a bare `String` (#13).
-    assert_eq!(meta.project, None, "project was NULL");
-    assert_eq!(meta.channel, None, "channel was NULL");
+    assert_eq!(meta.image, None, "image was NULL");
+    assert!(meta.above.is_empty(), "the index holds no node above it");
 
     // Where a document is kept is its source's render store at the commit
     // the index read: none before the index has read the source, and a
@@ -409,9 +402,9 @@ async fn a_key_suggests_its_values_most_rows_first() {
     let db_path = unique_db_path();
     let root = Arc::new(db_path.parent().unwrap().to_path_buf());
     let writer = writer(&root).await;
-    let in_channel = |uuid: &str, source: &str, channel: &str| {
+    let in_channel = |uuid: &str, source: &str, author: &str| {
         let mut row = chat_row(uuid, source);
-        row.channel = Some(channel.to_string());
+        row.author = Some(author.to_string());
         row
     };
     insert_rows(
@@ -431,7 +424,7 @@ async fn a_key_suggests_its_values_most_rows_first() {
     let values = |q: &'static str, typed: &'static str| {
         let repo = &repo;
         async move {
-            repo.value_counts(&parse_query(q), GridRowColumn::Channel, typed)
+            repo.value_counts(&parse_query(q), GridRowColumn::Author, typed)
                 .await
                 .unwrap()
         }
@@ -559,13 +552,7 @@ async fn every_wire_field_survives_the_round_trip() {
         .contact(Some("Jean-Luc Picard".to_string()))
         .email(Some("picard@enterprise.org".to_string()))
         .phone(Some("+1 202 555 0101".to_string()))
-        .account(Some("acct-1701".to_string()))
-        .project(Some("proj-1701".to_string()))
-        .org_uuid(Some("org-1701".to_string()))
-        .org_name(Some("Starfleet".to_string()))
-        .channel(Some("bridge".to_string()))
-        .conversation_name(Some("Captain's Log".to_string()))
-        .conversation_uuid("row-1")
+        .name(Some("Captain's Log".to_string()))
         .message_index(Some(0))
         .body("Stardate 47988.1")
         .source_url(Some("https://claude.ai/chat/row-1".to_string()))
@@ -590,10 +577,30 @@ async fn every_wire_field_survives_the_round_trip() {
         ..row
     };
     insert_rows(&writer, &[row]).await;
+    // The chat under an organization, so the nodes above it are read too.
+    test_sql!(
+        "INSERT INTO data_nodes (owner_uuid, uuid, source_id, kind, name, search_key, \
+         parent_uuid, sort_key, read_together, is_place) VALUES \
+         ('row-1', 'row-1', 'claude-api', 'Chat', 'Warp field theory', NULL, 'org-1701', '', 0, 0), \
+         ('org-1701', 'org-1701', 'claude-api', 'Claude Organization', 'Starfleet', 'org', NULL, '', 0, 1)"
+    )
+    .query()
+    .execute(&writer)
+    .await
+    .expect("insert the nodes");
     commit(&writer, "rows").await;
 
     let rows = repo.search(&parse_query(""), 10).await.unwrap();
     assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].above,
+        [datalib_unified_grid_and_search_index::search::AboveNode {
+            uuid: "org-1701".to_string(),
+            name: Some("Starfleet".to_string()),
+            kind: "Claude Organization".to_string(),
+            search_key: Some("org".to_string()),
+        }]
+    );
     let wire = serde_json::to_value(&rows[0]).unwrap();
     // Filled by the applet from the config, or only by a free-text
     // search: absent from a repo's own answer by design.
@@ -747,7 +754,7 @@ async fn every_filter_key_is_served_by_an_index() {
     // A key that walks the tree reads the rows under each node off their
     // parent's index; they come out by node and are sorted after. `at:`
     // reads a node's own rows and what is filed there off the
-    // conversation's index.
+    // document's index.
     let node = "00000000-0000-4000-8000-000000000001";
     for q in [
         "channel:x".to_string(),
@@ -757,7 +764,7 @@ async fn every_filter_key_is_served_by_an_index() {
     ] {
         let plan = plan_of(&writer, &q).await;
         let index = if q.starts_with("at:") {
-            "grid_rows_by_conversation"
+            "grid_rows_in_document"
         } else {
             "grid_rows_by_parent"
         };
@@ -812,8 +819,8 @@ const AT_ARMS: &[(Arms, Option<&str>)] = {
     }
     &[
         (arms(true, false, false), Some("grid_rows_by_place")),
-        (arms(false, true, false), Some("grid_rows_by_conversation")),
-        (arms(false, false, true), Some("grid_rows_by_conversation")),
+        (arms(false, true, false), Some("grid_rows_in_document")),
+        (arms(false, false, true), Some("grid_rows_in_document")),
         (arms(true, true, false), None),
         (arms(true, false, true), None),
         (arms(false, true, true), None),
@@ -1022,7 +1029,7 @@ fn searched_index(plan: &[String]) -> Option<&str> {
     plan.iter()
         .filter(|d| d.starts_with("SEARCH grid_rows USING"))
         .find_map(|d| d.split("INDEX ").nth(1)?.split_whitespace().next())
-        .filter(|name| name.starts_with("grid_rows_by_"))
+        .filter(|name| name.starts_with("grid_rows_"))
 }
 
 /// A search narrowed to documents, alone or within sources, reads the
@@ -1082,13 +1089,7 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
             );
         }
     }
-    for q in [
-        "source:x",
-        "kind:x",
-        "project:x",
-        "id:x",
-        "from:riker source:x",
-    ] {
+    for q in ["source:x", "kind:x", "id:x", "from:riker source:x"] {
         let (sql, params) = matching_sql("grid_rows", KEPT_ROWS, &parse_query(q));
         let plan = plan_of(sql, params).await;
         let reads_the_table = plan
@@ -1126,7 +1127,7 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     .await
     .expect("insert a documents row");
     let document = GridRow {
-        conversation_name: Some("Away team".to_string()),
+        name: Some("Away team".to_string()),
         ..chat_row("md-1", "slack")
     };
     insert_rows(&writer, &[document]).await;
@@ -1202,7 +1203,6 @@ async fn an_entity_problem_is_located_at_its_items_document() {
         .provider(Provider::Slack)
         .kind(datalib_schema::kinds::Kind::new("Slack Message"))
         .source_label("Slack")
-        .conversation_uuid("md-2")
         .body("a file")
         .document_uuid(Some("md-2".to_string()))
         .build()

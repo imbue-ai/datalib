@@ -312,8 +312,6 @@ fn chat_common() -> Result<Vec<Document>> {
         external_id: Some(f.hostile("chat external id")),
         upstream_account: None,
         source_url: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             document_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
             source_ref: None,
@@ -500,7 +498,6 @@ fn contacts() -> Result<Vec<Document>> {
         source_label: "Contacts".into(),
         contact_kind: datalib_schema::kinds::Kind::new("Contact"),
         contact_entity_kind: "contact",
-        account: None,
         render_version: 1,
     };
     let mut docs = Vec::new();
@@ -541,6 +538,7 @@ fn forge() -> Result<Vec<Document>> {
         source_label: "GitHub",
         doc_kind: crate::kinds::GITHUB_PR,
         doc_entity_kind: "pull_request",
+        user_entity_kind: "user",
         table: "pull_requests",
         container_key: "repo",
         number_key: "pr_number",

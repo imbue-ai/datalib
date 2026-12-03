@@ -92,7 +92,6 @@ pub fn people_profile() -> ContactRenderProfile {
         source_label: SOURCE_LABEL.to_string(),
         contact_kind: datalib_etl_contact_common::kinds::CONTACT,
         contact_entity_kind: ids::KIND_USER,
-        account: None,
         render_version: RENDER_VERSION,
     }
 }

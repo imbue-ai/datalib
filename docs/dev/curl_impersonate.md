@@ -24,18 +24,21 @@ on the two names.
 
 | | |
 |---|---|
-| `latchkey-curl-router` | The `curl` that `LATCHKEY_CURL` points at. An invocation carrying the private `X-Imbue-Impersonate` header is rewritten — that header and any `User-Agent` dropped, `--compressed --noproxy '*' --impersonate <profile>` put in front — and handed to the impersonating curl; anything else goes to the system curl untouched. `--noproxy '*'` keeps the proxy environment variables (`HTTPS_PROXY`, `ALL_PROXY` and the rest) away from a request that carries credentials. It can also send a request out through the latchkey gateway on the user's own computer, chosen by URL from the file `LATCHKEY_DESKTOP_PROXY_CONFIG` names; Datalib plays no part in that decision. |
+| `latchkey-curl-router` | The `curl` that `LATCHKEY_CURL` points at. An invocation carrying the private `X-Imbue-Impersonate` header is rewritten — that header and the caller's browser-identity headers dropped (`User-Agent`, `Accept-Encoding`, `Accept-Language`, the `sec-ch-ua*` client hints, `Sec-Fetch-*`, `Upgrade-Insecure-Requests`, `Priority`), `--impersonate <profile>` put in front — and handed to the impersonating curl; anything else goes to the system curl untouched. latchkey hands it its arguments in a config file, `[-q] --config /dev/fd/3` ([`latchkey.md`](latchkey.md) §"Credentials stay off command lines"), and the router reads that file back, routes by it, and hands the curl it picks a config file of its own the same way. It honours `HTTP(S)_PROXY` on an impersonated request as on any other. It can also send a request out through the latchkey gateway on the user's own computer, chosen by service from the file `LATCHKEY_DESKTOP_PROXY_CONFIG` names; Datalib plays no part in that decision. |
 | `curl-impersonate` | Upstream `curl-impersonate`, unmodified. It ships next to the router in every release tarball and in the app bundle, and the router finds it only as a sibling of that exact name. **On its own it does not impersonate**: without `--impersonate` it is a plain curl 8.x and gets the same `403` as one. |
-| `DATALIB_IMPERSONATE_PROFILE` | The `--impersonate` target, default `chrome150`. The marker's value plays no part: Datalib sends `1`, and `X-Imbue-Impersonate: chrome131` still gets `chrome150`. Passed through as-is; a name curl-impersonate does not know fails the request with exit 43 and a message naming a valid one. The router reads it from the environment it is started with, which under a sync holds it only when the config's `[env]` or the step's own `env` sets it, or `DATALIB_CHILD_ENV` names it. |
+| `DATALIB_IMPERSONATE_PROFILE` | The `--impersonate` target, default `chrome150`. A profile named in the marker (`X-Imbue-Impersonate: chrome131`) wins over it; Datalib sends `1`, which means the default. Passed through as-is; a name curl-impersonate does not know fails the request with exit 43 and a message naming a valid one. The router reads it from the environment it is started with, which under a sync holds it only when the config's `[env]` or the step's own `env` sets it, or `DATALIB_CHILD_ENV` names it. |
 
 This table describes the router this tree pins (`LATCHKEY_CURL_SHIMS_RELEASE`,
 below), which is the one the desktop app and a local run use. A request
 sent through a latchkey gateway (`LATCHKEY_GATEWAY` set) meets the router
-on the gateway's machine instead. This tree does not pin that one, so it
-can be a later release, and from v0.7.1 a router hands the reply on as the
-server sent it and leaves the decoding to its caller. That is why Datalib
-passes `--compressed` beside the marker on every impersonated request.
-With the pinned router the flag is simply given twice.
+on the gateway's machine instead, which this tree does not pin. The router
+hands the reply on as the server sent it and leaves the decoding to its
+caller, so Datalib passes `--compressed` beside the marker on every
+impersonated request.
+
+A router older than v0.8.0 reads only the command line. Behind latchkey
+3.28 or later it finds no marker there, so a marked request goes to the
+system curl with the marker still on it, and Cloudflare answers `403`.
 
 Only the router understands the marker header, so **point
 `LATCHKEY_CURL` at the router, never at the impersonator directly.**
@@ -123,27 +126,12 @@ profile, a router change:
 5. Read the router's source at the new tag against §"The three pieces"
    and correct that section, which says what the pinned release does.
 
-**Skip v0.8.0.** It builds upstream curl-impersonate v2.2.2, the same
-as the pinned v0.2.1, which bundles curl 8.21.0 (33 published CVEs,
-CVE-2026-92392 among them) and brotli 1.2.0 (CVE-2026-111497, reachable
-before the server's certificate is checked). v0.8.1 builds v2.3.3, with
-curl 8.23.0 and brotli 1.2.1.
-
-Moving from v0.2.1 to v0.7.1 or later changes what the router does, not
-only which build you get:
-
-- **It honours proxy settings on an impersonated request.** v0.2.1 refuses
-  them on purpose, because the request carries credentials, so decide this
-  one rather than inheriting it.
-- It drops the caller's browser-identity headers as well as `User-Agent`:
-  `Accept-Encoding`, `Accept-Language`, client hints and `Sec-Fetch-*`.
-- It leaves the decoding to its caller, which Datalib already handles.
-- A profile named in the marker selects that profile, and `1` means the
-  default.
-- `LATCHKEY_DESKTOP_PROXY_CONFIG` is keyed by latchkey service name, not
-  by base URL.
-
-Moving to v0.8.1 or later also changes:
+**The pinned v0.8.0 has known vulnerabilities; move to v0.8.1.** v0.8.0
+builds upstream curl-impersonate v2.2.2, which bundles curl 8.21.0 (33
+published CVEs, CVE-2026-92392 among them) and brotli 1.2.0
+(CVE-2026-111497, reachable before the server's certificate is
+checked). v0.8.1 builds v2.3.3, with curl 8.23.0 and brotli 1.2.1.
+Moving to it also changes:
 
 - **Names are resolved by c-ares**, not the system resolver, from
   upstream v2.3.0 on. A host only the system resolver can find (mDNS, a
@@ -154,11 +142,6 @@ Moving to v0.8.1 or later also changes:
 - The tarball carries `LICENSE-c-ares`, which the `licenses` glob in
   `MODULE.bazel` picks up; its comment listing the notices should name
   c-ares too.
-- The router can read the arguments of a `--config` file, which latchkey
-  3.28 and later use to keep credentials off the command line. Move the
-  router before moving latchkey past 3.27: an older router cannot see
-  the marker inside such a file, so it sends the request to the system
-  curl with `X-Imbue-Impersonate` still on it, and Cloudflare refuses it.
 
 The names are the contract. If a release ever renames a binary, the
 sibling lookups in `datalib/backend/etl/web/src/latchkey.rs` and the copy

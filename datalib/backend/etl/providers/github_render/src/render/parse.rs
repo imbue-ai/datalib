@@ -15,18 +15,17 @@ use serde_json::Value;
 use datalib_etl_github::ingest::db::{db_path_for, LoadedChild, LoadedRaw, RawDb};
 
 use datalib_etl_forge_render_common::{
-    opt_str, str_field, ChangeRequest, Comment, Container, Parsed, Section, ACCOUNT_TABLE,
+    opt_str, str_field, Account, ChangeRequest, Comment, Container, Parsed, Section,
 };
 
 use super::ids::{KIND_ISSUE_COMMENT, KIND_PR_REVIEW, KIND_PR_REVIEW_COMMENT};
 
 /// Every table a PR's document reads; the forward scan diffs each.
-const TABLES: [&str; 5] = [
+const TABLES: [&str; 4] = [
     "pull_requests",
     "issue_comments",
     "pr_reviews",
     "pr_review_comments",
-    ACCOUNT_TABLE,
 ];
 
 /// Read raw payloads out of the doltlite DB. `path` may be either a
@@ -108,12 +107,12 @@ fn pr_pk(repo: &str, num: u32) -> String {
 
 pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
     let mut out = Parsed {
-        account: raw
-            .self_identity
-            .as_ref()
-            .and_then(|me| opt_str(me, "login"))
-            .as_deref()
-            .and_then(Handle::github),
+        account: raw.self_identity.as_ref().and_then(|me| {
+            Some(Account {
+                handle: Handle::github(&opt_str(me, "login")?)?,
+                name: opt_str(me, "name"),
+            })
+        }),
         ..Parsed::default()
     };
 

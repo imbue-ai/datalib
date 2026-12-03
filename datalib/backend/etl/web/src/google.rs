@@ -66,8 +66,8 @@ impl GoogleApi {
             Some(Upstream::CredentialRefused) => format!(
                 "{said}. {}.",
                 crate::latchkey::sign_in_advice(&format!(
-                    "Log in with `latchkey auth browser {}` and approve every scope it asks for",
-                    self.latchkey_service
+                    "Log in with `{}` and approve every scope it asks for",
+                    datalib_runtime::latchkey_login::browser_login_command(self.latchkey_service)
                 ))
             ),
             _ => said,

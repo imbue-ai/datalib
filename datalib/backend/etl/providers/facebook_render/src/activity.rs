@@ -371,8 +371,6 @@ fn feed_chat(
         external_id: Some(feed.natural_key),
         source_url: None,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: feed.uuid,

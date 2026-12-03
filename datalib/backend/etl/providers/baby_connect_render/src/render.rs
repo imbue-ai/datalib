@@ -140,8 +140,6 @@ pub fn build(
     let mut out = Out {
         source_id,
         doc: &id,
-        title: &title,
-        kid_name: &kid_name,
         in_kid,
         sections: vec![Section::unkeyed(head(&front, &id, &title, zone))],
         rows: Vec::new(),
@@ -191,9 +189,7 @@ pub fn build(
         .item_count(Some(items))
         .created_at(created)
         .modified_at(modified)
-        .channel(Some(kid_name.clone()))
-        .conversation_name(Some(title.clone()))
-        .conversation_uuid(id.uuid.clone())
+        .name(Some(title.clone()))
         .body(title.clone())
         .upstream_id(Some(id.natural_key.clone()))
         .upstream_entity_kind(Some(id.entity_kind.to_string()))
@@ -270,8 +266,6 @@ fn assumed_utc(source_id: &str, uuid: &str) -> ProblemRow {
 struct Out<'a> {
     source_id: &'a str,
     doc: &'a Identity,
-    title: &'a str,
-    kid_name: &'a str,
     in_kid: Lineage,
     sections: Vec<Section>,
     rows: Vec<GridRow>,
@@ -337,9 +331,6 @@ impl Out<'_> {
             .created_at(at)
             .author(who.as_ref().map(|p| p.name.clone()))
             .author_handle(who.and_then(|p| p.handle).map(|h| h.as_str().to_string()))
-            .channel(Some(self.kid_name.to_string()))
-            .conversation_name(Some(self.title.to_string()))
-            .conversation_uuid(self.doc.uuid.clone())
             .message_index(Some(index))
             .body(body)
             .upstream_id(Some(id.natural_key.clone()))

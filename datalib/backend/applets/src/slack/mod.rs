@@ -149,10 +149,11 @@ fn scan(tree: &Path) -> (Channels, Vec<String>) {
     let mut by_channel: Channels = BTreeMap::new();
     let mut warnings: Vec<String> = Vec::new();
 
-    // One query: the renderer writes its rows into the source's
-    // `indexed_markdown.doltlite_db`, so the six columns this card needs
-    // are a `SELECT`. A message's `preview` is already one line and
-    // capped, which is what a thread's label wants.
+    // One query: the renderer writes its rows and its nodes into the
+    // source's `indexed_markdown.doltlite_db`, so each row's thread and
+    // the channel above the thread are a `SELECT`. A message's `preview`
+    // is already one line and capped, which is what a thread's label
+    // wants.
     let store_path = datalib_etl_render::indexed_markdown::path_for(tree);
     if !store_path.is_file() {
         // No store: either nothing has rendered yet (the card shows its
@@ -220,10 +221,12 @@ fn read_rows(
         let pool = reader.pool();
         let rows = sql!(
             "applets.slack.list_message_rows",
-            "SELECT channel, document_uuid, message_index, \
-                        IFNULL(created_at, ''), IFNULL(author, ''), preview \
-                 FROM grid_rows \
-                 WHERE channel IS NOT NULL AND document_uuid IS NOT NULL"
+            "SELECT c.name, g.document_uuid, g.message_index, \
+                        IFNULL(g.created_at, ''), IFNULL(g.author, ''), g.preview \
+                 FROM grid_rows g \
+                 JOIN data_nodes d ON d.uuid = g.document_uuid \
+                 JOIN data_nodes c ON c.uuid = d.parent_uuid \
+                 WHERE c.search_key = 'channel' AND c.name IS NOT NULL"
         )
         .query()
         .fetch_all(pool)
@@ -479,11 +482,38 @@ mod tests {
     use super::*;
     use datalib_schema::providers::Provider;
 
-    fn put_thread(dir: &Path, md: &str, rows: Vec<datalib_schema::grid_rows::GridRow>) {
-        use datalib_etl_render::grid_index::RenderedDocument;
+    /// `rows` as the thread `md`, under the channel `channel` names.
+    fn put_thread(
+        dir: &Path,
+        md: &str,
+        channel: &str,
+        rows: Vec<datalib_schema::grid_rows::GridRow>,
+    ) {
+        use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
         use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
+        use datalib_schema::data_nodes::DataNodeRow;
+        use datalib_schema::kinds::{Kind, NodeKey};
 
+        let channel_uuid = format!("channel-{channel}");
+        let channel_node = DataNodeRow::new(
+            "",
+            channel_uuid.as_str(),
+            "slack",
+            Kind::new("Slack Channel").found_by(NodeKey::Channel),
+        )
+        .named(Some(channel.to_string()));
+        let mut thread = DataNodeRow::new(md, md, "slack", Kind::new("Slack Thread"));
+        thread.parent_uuid = Some(channel_uuid);
         let store = IndexedMarkdownStore::open(dir).unwrap();
+        store
+            .put_nodes(&[RenderedNode::new(
+                channel_node,
+                Provider::Slack,
+                "Slack",
+                "channels",
+                1,
+            )])
+            .unwrap();
         store
             .put_document(&RenderedDocument {
                 text_hash_blake3: None,
@@ -497,7 +527,7 @@ mod tests {
                 front: Default::default(),
                 edges: Vec::new(),
                 contacts: Vec::new(),
-                data_nodes: Vec::new(),
+                data_nodes: vec![thread],
                 filings: Vec::new(),
                 photos: Vec::new(),
                 problems: Vec::new(),
@@ -523,11 +553,9 @@ mod tests {
                 .source_label("Slack")
                 .is_document(index.is_none())
                 .item_count(Some(1))
-                .channel(Some(channel.to_string()))
                 .created_at(Some(when.to_string()))
                 .author((!author.is_empty()).then(|| author.to_string()))
                 .message_index(index)
-                .conversation_uuid(md)
                 .body(text)
                 .document_uuid(Some(md.to_string()))
                 .build()
@@ -539,7 +567,7 @@ mod tests {
             rows.push(row(&format!("{md}-m{i}"), Some(i as i64), author, text));
         }
 
-        put_thread(dir, md, rows);
+        put_thread(dir, md, channel, rows);
     }
 
     /// Like [`write_thread`], but the caller supplies each message's
@@ -556,9 +584,7 @@ mod tests {
             .source_label("Slack")
             .is_document(true)
             .item_count(Some(msgs.len() as i64))
-            .channel(Some(channel.to_string()))
             .created_at(msgs.first().map(|m| m.3.to_string()))
-            .conversation_uuid(md)
             .body("")
             .document_uuid(Some(md.to_string()))
             .build()
@@ -570,11 +596,9 @@ mod tests {
                     .provider(Provider::Slack)
                     .kind(datalib_schema::kinds::Kind::new("Slack Message"))
                     .source_label("Slack")
-                    .channel(Some(channel.to_string()))
                     .created_at(Some((*when).to_string()))
                     .author(Some((*author).to_string()))
                     .message_index(Some(*index))
-                    .conversation_uuid(md)
                     .body(*text)
                     .document_uuid(Some(md.to_string()))
                     .build()
@@ -582,7 +606,7 @@ mod tests {
             }))
             .collect();
 
-        put_thread(dir, md, rows);
+        put_thread(dir, md, channel, rows);
     }
 
     /// The namespace is read off the directory, and it lands in

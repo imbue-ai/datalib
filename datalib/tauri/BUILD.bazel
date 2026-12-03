@@ -94,6 +94,21 @@ rust_test(
     deps = ["@datalib_crates//:tempfile"],
 )
 
+# Same arrangement for `src/encrypted.rs`: what `hdiutil` is run with for
+# an encrypted library, what its answers mean, the recovery key and the
+# unlock file. Nothing in it may reference `tauri`.
+rust_test(
+    name = "encrypted_test",
+    size = "small",
+    srcs = ["src/encrypted.rs"],
+    crate_root = "src/encrypted.rs",
+    edition = "2021",
+    deps = [
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tempfile",
+    ],
+)
+
 # Same arrangement for `src/navigation.rs`: which pages a window of the
 # app may show, and which links go to the OS. Nothing in it may
 # reference `tauri`.

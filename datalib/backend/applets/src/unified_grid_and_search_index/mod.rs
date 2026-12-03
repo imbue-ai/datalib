@@ -392,9 +392,9 @@ impl SearchResponse {
 pub struct DocumentResponse {
     pub document_uuid: String,
     pub name: Option<String>,
-    pub account: Option<String>,
-    pub project: Option<String>,
-    pub channel: Option<String>,
+    /// The nodes above the document, top first: its channel and
+    /// workspace, its project and organization, its folders.
+    pub above: Vec<datalib_unified_grid_and_search_index::search::AboveNode>,
     pub created_at: Option<String>,
     pub source_label: Option<String>,
     pub source_url: Option<String>,
@@ -2039,9 +2039,8 @@ async fn document(
     };
     // Synthesize page-level URLs for providers that don't carry one in
     // `source_url`. Claude/ChatGPT use the conversation UUID directly
-    // in their public URL scheme — and for those providers
-    // document_uuid == conversation_uuid (one document per chat),
-    // so we can drop it straight in.
+    // in their public URL scheme, and for those providers the document
+    // is the chat, so its uuid drops straight in.
     let source_url = meta
         .source_url
         .or_else(|| match meta.source_label.as_deref() {
@@ -2092,9 +2091,7 @@ async fn document(
     Ok(Json(DocumentResponse {
         document_uuid,
         name: meta.name,
-        account: meta.account,
-        project: meta.project,
-        channel: meta.channel,
+        above: meta.above,
         created_at: meta.created_at,
         source_label: meta.source_label,
         source_url,
@@ -2184,7 +2181,6 @@ mod tests {
             .source_label("Claude")
             .is_document(true)
             .created_at(Some(created_at.to_string()))
-            .conversation_uuid(uuid)
             .body("")
             .document_uuid(Some(uuid.to_string()))
             .item_count(Some(1))
@@ -2605,7 +2601,6 @@ mod tests {
         for m in [m1, m2, m3] {
             let mut message = document_row(m, "2026-01-01T00:00:00Z", "Message")
                 .document_uuid(Some(uuid.to_string()))
-                .conversation_uuid(uuid)
                 .build()
                 .unwrap();
             message.is_document = false;
@@ -2663,7 +2658,7 @@ mod tests {
         source: &str,
     ) -> datalib_schema::grid_rows::GridRow {
         let mut row = document_row(uuid, at, kind)
-            .conversation_name(Some("Holodeck safety review".to_string()))
+            .name(Some("Holodeck safety review".to_string()))
             .build()
             .unwrap();
         row.source_id = Some(source.to_string());
@@ -2823,7 +2818,6 @@ mod tests {
             );
             message.is_document = false;
             message.document_uuid = Some(long.to_string());
-            message.conversation_uuid = long.to_string();
             chat.rows.push(message);
         }
         let email = own_document(holodeck_row(

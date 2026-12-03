@@ -18,9 +18,9 @@ pub struct ChatMeta {
     /// document view keys its per-source settings on.
     pub source_id: Option<String>,
     pub name: Option<String>,
-    pub account: Option<String>,
-    pub project: Option<String>,
-    pub channel: Option<String>,
+    /// The nodes above the document, top first: its channel and
+    /// workspace, its folders.
+    pub above: Vec<crate::search::AboveNode>,
     pub created_at: Option<String>,
     pub source_label: Option<String>,
     /// Canonical web URL back to the provider, used for the page-level
@@ -354,7 +354,7 @@ fn said_clause(set: &str, rows: &SaidRows) -> (String, Vec<String>) {
     let mut arms: Vec<String> = Vec::new();
     let mut bound: Vec<String> = Vec::new();
     if !rows.documents.is_empty() {
-        arms.push("conversation_uuid IN (SELECT value FROM json_each(?))".to_string());
+        arms.push("document_uuid IN (SELECT value FROM json_each(?))".to_string());
         bound.push(json(&rows.documents));
     }
     if !rows.rows.is_empty() {
@@ -363,7 +363,7 @@ fn said_clause(set: &str, rows: &SaidRows) -> (String, Vec<String>) {
     }
     if !rows.places.is_empty() {
         arms.push(
-            "(place_uuid IN (SELECT value FROM json_each(?)) OR conversation_uuid IN \
+            "(place_uuid IN (SELECT value FROM json_each(?)) OR document_uuid IN \
              (SELECT node_uuid FROM filings INDEXED BY filings_by_under \
               WHERE under_uuid IN (SELECT value FROM json_each(?))))"
                 .to_string(),
@@ -632,10 +632,10 @@ mod tests {
     /// with none, an empty one included; nothing is bound.
     #[test]
     fn a_star_is_any_value_and_its_negation_none() {
-        let (sql, params) = build_where(&parse_query("project:* -account:*"));
+        let (sql, params) = build_where(&parse_query("kind:* -diff_changed_columns:*"));
         assert_eq!(
             sql,
-            " WHERE (project IS NOT NULL AND project != '') AND (account IS NULL OR account = '')"
+            " WHERE (kind IS NOT NULL AND kind != '') AND (diff_changed_columns IS NULL OR diff_changed_columns = '')"
         );
         assert!(params.is_empty(), "{params:?}");
     }
@@ -723,8 +723,8 @@ mod tests {
 
     #[test]
     fn negated_filter_keeps_nulls() {
-        let (sql, _) = build_where(&parse_query("-project:announce"));
-        assert!(sql.contains("(project IS NULL OR project != ?)"));
+        let (sql, _) = build_where(&parse_query("-kind:Note"));
+        assert!(sql.contains("(kind IS NULL OR kind != ?)"), "{sql}");
     }
 
     /// `change:` is `diff_status`; negated it keeps NULL, so
@@ -747,8 +747,9 @@ mod tests {
     /// since the column keeps the source's spelling. Any other id as typed.
     #[test]
     fn a_uuid_value_is_compared_as_it_is_stored() {
-        let (sql, params) = build_where(&parse_query("account:1701D000abcd4e00A0000000000000ef"));
-        assert_eq!(sql, " WHERE account = ?");
+        let (sql, params) =
+            build_where(&parse_query("notion_page:1701D000abcd4e00A0000000000000ef"));
+        assert_eq!(sql, " WHERE notion_page_uuid = ?");
         assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"]);
         let (sql, params) = build_where(&parse_query("id:1701D000abcd4e00A0000000000000ef"));
         assert_eq!(

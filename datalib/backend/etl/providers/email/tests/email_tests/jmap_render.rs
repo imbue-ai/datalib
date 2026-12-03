@@ -241,14 +241,11 @@ fn render_smoke_produces_one_page_and_its_rows() {
     assert_eq!(rows[2].kind, "Email");
     assert_eq!(rows[0].provider, "email");
     assert_eq!(rows[0].source_label, "Mail");
-    // The JMAP account id (`A1`) resolves to the address in the account
-    // object's `name`; the object itself carries no `id`, so this has to
-    // come from the row's key.
-    assert!(
-        rows.iter()
-            .all(|r| r.account.as_deref() == Some("thad@example.com")),
-        "every row names the mailbox's address: {:?}",
-        rows.iter().map(|r| r.account.clone()).collect::<Vec<_>>()
+    let thread = doc.data_nodes.iter().find(|n| n.uuid == tuid).unwrap();
+    assert_eq!(
+        thread.parent_uuid,
+        Some(ids::account("fastmail", "A1").uuid),
+        "the thread sits under its account"
     );
 }
 

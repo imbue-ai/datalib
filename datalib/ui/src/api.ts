@@ -23,9 +23,17 @@ export type { ChipKind, ColumnType, ConnectPhase, ConnectState, DagRunState, Pas
 // `DiffStatus` in datalib_schema, hand-kept in step.
 export type DiffStatus = "added" | "removed" | "modified" | "unchanged";
 
+/// A node above a row: its name, its kind, and the key that finds it
+/// (`channel`, `project`, `org`, `account`) where its kind has one.
+export type AboveNode = {
+  uuid: string;
+  name: string | null;
+  kind: string;
+  search_key: string | null;
+};
+
 export type SearchRow = {
   uuid: string;
-  conversation_uuid: string;
   // FK into the documents table: the rendered document the row is part
   // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{document_uuid}` is
   // asked for when the user clicks a row in the preview pane.
@@ -49,14 +57,15 @@ export type SearchRow = {
   // (the thread, the PR, the page); false on every row inside one.
   // `is:document` in the search bar.
   is_document: boolean;
-  conversation_name: string;
-  project: string;
-  account: string;
-  // Anthropic-only. Stable owning-org UUID; pair with org_name for display.
-  // Empty for non-Anthropic rows.
-  org_uuid: string;
-  // Human-readable org name (from /api/organizations). Empty when missing.
-  org_name: string;
+  // The row's own name, where it is a named thing: a document, a
+  // channel, a folder. Null on a row inside a document.
+  name: string | null;
+  // The nodes above the row's document, top first: a message's channel
+  // and workspace, a file's folders. `above_uuid` is the nearest, what the
+  // In cell's Keep only keeps; `above_ref` is the In cell, one chip each.
+  above: AboveNode[];
+  above_uuid: string | null;
+  above_ref?: Identity[];
   // The provider's human label ("Slack") — a property of the source
   // *type*. Two Slack workspaces both say "Slack"; source_id is what
   // separates them.
@@ -91,9 +100,9 @@ export type SearchRow = {
   // The Subject cell the applet resolves: a contact's own row's Contact
   // chip, else the conversation's name.
   subject_ref?: Identity[];
-  // Where the row is filed when that is not its subject: an address
-  // book, a calendar, a device. Empty on a chat.
-  channel: string;
+  // The Document cell: the document the row is in, as its chip, by its
+  // title.
+  document_ref?: Identity | null;
   // Public URL for the row's source artifact (Slack permalink, LinkedIn
   // post, …); empty when none.
   source_url: string;
@@ -277,9 +286,9 @@ export type BodyNode = BodyPiece | BodyFold;
 export type DocumentResponse = {
   document_uuid: string;
   name: string | null;
-  account: string | null;
-  project: string | null;
-  channel: string | null;
+  /// The nodes above the document, top first: its channel and
+  /// workspace, its project and organization, its folders.
+  above: AboveNode[];
   created_at: string | null;
   source_label: string | null;
   source_url: string | null;
@@ -565,8 +574,6 @@ export type MapPoint = {
   source_id: string;
   kind: string;
   created_at: string | null;
-  account: string;
-  channel: string;
 };
 
 export type EmbeddingMapResponse = {

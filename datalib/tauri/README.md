@@ -154,7 +154,10 @@ libraries it lists, whether a directory is a data library at all,
 where a new one goes and what is already there — and is
 written **free of `tauri` and of every dependency but `serde_json`** on
 purpose: it is compiled a second time, as its own crate, by
-`//datalib/tauri:launcher_test`. `src/raw_store.rs` (what Browse does
+`//datalib/tauri:launcher_test`. `src/encrypted.rs` (what `hdiutil` is
+run with for an encrypted library, below, and its unlock file) is kept
+free of `tauri` the same way, for `//datalib/tauri:encrypted_test`;
+`src/raw_store.rs` (what Browse does
 with a raw store: open it read-only in DB Browser for SQLite or the
 bundled doltlite shell) is kept free of `tauri` the same way, for
 `//datalib/tauri:raw_store_test`, `src/protected.rs` (the protected
@@ -322,6 +325,55 @@ Terminal without Full Disk Access: one that holds it got in with no
 prompt (macOS 26.7.2), so it proves nothing. A person can list what they have
 granted with the query in `docs/user/first_time_user.md`, "Which apps
 have you let in?".
+
+## An encrypted library
+
+On macOS, "New library" can make the library encrypted. Its folder then
+holds an encrypted disk image and the file that unlocks it:
+
+```
+<library>/
+  library.sparsebundle/   the encrypted volume (APFS, AES-256)
+  unlock.json             the Secure Enclave key and the sealed passphrase
+  data/                   while open, the volume is attached here, and this
+                          is the data root the server runs against
+```
+
+The plan it follows, with what was measured and what is not yet:
+[`docs/dev/plans/encrypted_library.md`](../../docs/dev/plans/encrypted_library.md).
+
+- **Making one** (`make_encrypted`): 20 random bytes, written as a
+  32-letter recovery key (`encrypted::recovery_key`), are the volume's
+  passphrase. The Mac's Secure Enclave makes a key that it uses only after
+  Touch ID or the login password (`.userPresence`), and the passphrase is
+  sealed to that key (`secure_enclave::seal_with_new_key`). `hdiutil`
+  makes the volume with the passphrase on its stdin, and attaches it. The
+  libraries screen shows the recovery key once, and opens the library only
+  once the person says they saved it (`launcher_open_new`).
+- **The key is in `unlock.json` and nowhere else.** What the Secure Enclave
+  hands back is the key encrypted by the chip itself, usable on this Mac
+  only; nothing goes in the keychain. The file holds no secret in the clear.
+- **Opening one** (`unlock_encrypted`): macOS's prompt names the app and
+  says "open the library “<name>”". With a fingerprint or the password the
+  passphrase comes back, `hdiutil` attaches the volume at `data/`, hidden
+  from Finder (`-nobrowse`), and the server starts there. Cancel leaves the
+  libraries screen up, saying the library is still locked. A volume already
+  attached (a crash left it so) is used as it is.
+- **Closing one** (`lock_encrypted`): the server is stopped, the shell waits
+  until nothing holds the library's `system/lock` and `system/runner-lock`,
+  then detaches the volume, retrying while `hdiutil` says a file on it is
+  still open, for up to a minute. It never forces a detach, which could cut
+  off a store's write. If something still holds a file, the volume stays
+  attached and the app says so. Quitting closes it the same way.
+- **On another Mac, or when Touch ID cannot open it,** the recovery key
+  does: double-click `library.sparsebundle` in Finder and type it. Datalib
+  has no field for it yet.
+- **Deleting one** moves its folder to the Trash, which is safe: what goes
+  there is encrypted. It is refused while the volume is attached.
+- **A library is protected or encrypted, not both**, for now: what macOS
+  does with a volume attached inside the protected folder is not measured.
+- **What it does not protect:** the library while it is open. The attached
+  volume is an ordinary folder to every program running as you.
 
 ## Behaviour worth knowing
 

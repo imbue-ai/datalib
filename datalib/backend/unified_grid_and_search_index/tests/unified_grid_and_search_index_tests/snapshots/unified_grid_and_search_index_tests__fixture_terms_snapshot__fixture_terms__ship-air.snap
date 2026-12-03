@@ -5,6 +5,4 @@ expression: source.render()
 00000000-0000-88da-b36e-289718ab00fd  Sensor Timeseries
   title: AirVisual monitors — ship-air
 00000000-0000-88c0-b6ee-3210db9c4ed5  Sensor Device
-  name: Sickbay
 00000000-0000-8e1d-8ce6-ca9fcdd15aaf  Sensor Device
-  name: Ten Forward

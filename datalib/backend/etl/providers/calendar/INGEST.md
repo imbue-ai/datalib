@@ -132,8 +132,9 @@ way to list one, apart from the window's `calendar-query` above.
 
 ## Google Calendar — measured against a live account
 
-latchkey's `google-calendar` service holds the OAuth token
-(`latchkey auth browser google-calendar`). A sync makes two kinds of
+latchkey's `google-calendar` service holds the OAuth token, signed in
+for `calendar.readonly` only (`docs/dev/latchkey.md` §"Read-only
+sign-ins"). A sync makes two kinds of
 call, both `GET` under `https://www.googleapis.com/calendar/v3`, and a
 latchkey permission (or a gateway's) has to allow both:
 
