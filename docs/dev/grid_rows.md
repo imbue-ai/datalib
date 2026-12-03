@@ -7,10 +7,11 @@ projection of its records into one table, **`grid_rows`**, and the
 `unified_grid_and_search_index` applet reads it with one query and no
 per-provider branches.
 
-The same file, the grid index, also holds `problems`, which the grid
-does not read: the index step's own rows about a render store it could
-not read. The applet serves every step's problems at `/problems`, each
-read where its step keeps it, filtered, sorted, grouped
+The same file, the grid index, also holds `problems`, the index step's
+own rows about a render store it could not read, and `step_problems`,
+a copy of every step's problems that the step makes at the end of each
+run (`etl/README.md` §"Problems stay in the step that found them"). The
+applet serves `step_problems` at `/problems`, filtered, sorted, grouped
 (`/problems/groups`) and paged the way `/search` is, through the keys
 declared on `ProblemRow`.
 

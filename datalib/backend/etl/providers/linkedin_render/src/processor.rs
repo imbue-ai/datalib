@@ -4,12 +4,14 @@
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
+use datalib_etl_contact_common::{people_node, PEOPLE_RENDER_UNIT};
 use datalib_etl_linkedin_config::LinkedinRenderConfig;
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnits};
 use datalib_etl_render::not_read::{self, tables_not_read, tables_not_read_row};
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
 /// One render processor, always (it renders whatever is in the raw store).
@@ -48,6 +50,8 @@ pub struct Source<'a> {
 pub struct FeedOutcome {
     pub render_units: RenderUnits,
     pub new_head: Option<String>,
+    /// The store holds a connection, so the source has a `People` place.
+    pub lists_people: bool,
 }
 
 /// LinkedIn's render processor — renders the four feeds (messages,
@@ -88,6 +92,22 @@ impl SourceRender for LinkedinRender {
         let connections =
             crate::connections::render_connections(&source, ctx.progress, &mut on_doc)
                 .context("linkedin connections render")?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: PEOPLE_RENDER_UNIT,
+                reads: &["connections"],
+                provider: Provider::Linkedin,
+                source_label: "LinkedIn",
+                render_version: crate::render::RENDER_VERSION,
+            },
+            || {
+                Ok(connections
+                    .lists_people
+                    .then(|| people_node(ctx.name, crate::ids::people(ctx.name).uuid))
+                    .into_iter()
+                    .collect())
+            },
+        )?;
         // Your own posts (Shares) and the comments you left, grouped one
         // chat-style thread per post, with linkouts back to linkedin.com.
         let posts = crate::posts::render_posts(&source, ctx.progress, &mut on_doc)

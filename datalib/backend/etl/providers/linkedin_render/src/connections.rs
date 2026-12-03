@@ -4,7 +4,7 @@
 use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, Detail, NormalizedContact};
 use datalib_etl::progress::Progress;
-use datalib_etl_contact_common::{render_all, ContactDoc, ContactRenderProfile};
+use datalib_etl_contact_common::{people_node, render_all, ContactDoc, ContactRenderProfile};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Input, Inputs};
 use datalib_handle::Handle;
@@ -65,6 +65,7 @@ fn render_open(
         anyhow::Ok((rows, changed))
     })?;
 
+    let lists_people = !rows.is_empty();
     let mut contacts: Vec<ContactDoc> = rows
         .iter()
         .map(|(row_id, p)| {
@@ -97,6 +98,7 @@ fn render_open(
     };
     let summary = render_all(&profile, &contacts, source_id, progress, on_doc_complete)?;
     outcome.render_units.extend(summary.render_units);
+    outcome.lists_people = lists_people;
     Ok(outcome)
 }
 
@@ -143,7 +145,7 @@ fn to_contact(source_id: &str, p: &Value) -> ContactDoc {
         contact: person,
         doc_uuid: id.uuid,
         group_label: GROUP_LABEL.to_string(),
-        address_book: None,
+        address_book: Some(people_node(source_id, ids::people(source_id).uuid)),
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,

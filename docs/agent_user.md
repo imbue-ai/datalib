@@ -200,7 +200,7 @@ step's `PATH`, so a bare `command` like `datalib-step` resolves there;
 defaults to the config's `binary_dir`, else the directory
 `datalib-pipeline` itself is in). The other verbs that run steps are
 `reset <data_root> <step-id>…` (see **Resetting** below) and
-`free-disk-space` (see **Giving back disk** below); like a sync, each
+`compact` (see **Compacting the library** below); like a sync, each
 is done by the app's loop when the app is up, and otherwise by one it
 runs itself. A sync that fails with "has a shape this build's
 DDL cannot be reached from by adding columns" is a raw store an older
@@ -326,42 +326,43 @@ app up: it waits until the store is emptied and what reads it has run.
 `datalib-pipeline sync <data_root> slack/ingest` then downloads it
 again.
 
-**Giving back disk.** A doltlite store never edits in place, so every
+**Compacting the library.** A doltlite store never edits in place, so every
 sync leaves chunks behind that no commit reaches; a store that refills
 whole tables each run (Lightroom, Apple Photos, Apple Messages) can carry
-several times what it holds. Freeing disk space gives it back:
+several times what it holds. Compacting the library gives it back:
 
 | | what goes | what stays |
 |---|---|---|
-| free disk space | chunks no commit reaches, in every store | every commit of every store |
+| compact | chunks no commit reaches, in every store | every commit of every store |
 | … and drop old versions on derived data | the same, and the older commits of each render store | every commit of every download store; the latest of each render store |
 
 The first loses nothing. Derived data is what Datalib rebuilds from the
 downloads: each source's rendered documents. Dropping its old versions
 loses their history, which nothing but the History card reads. The grid
-index is plain SQLite and is not touched.
+index is plain SQLite with no history: either way it is copied with its
+pages back in order, which keeps searches sorted by a column fast.
 
 ```sh
-datalib-pipeline free-disk-space ~/datalib
-datalib-pipeline free-disk-space ~/datalib --drop-old-versions-on-derived-data
+datalib-pipeline compact ~/datalib
+datalib-pipeline compact ~/datalib --drop-old-versions-on-derived-data
 ```
 
 It prints each step's tree before and after. With the app up, `POST
-/api/free_disk_space {"by": "claude"}`, adding
+/api/compact {"by": "claude"}`, adding
 `"drop_old_versions_on_derived_data": true` for the second, and
 `"targets": ["lightroom/ingest"]` for one step only. It answers 204 when done, or 202 while it runs on; the steps it
 touches, and what reads them, wait meanwhile. Each store needs about its
 own size free on disk while it is rewritten, and takes minutes per ten
-gigabytes. `GET /api/config`'s `free_space` says how far it has got:
+gigabytes. `GET /api/config`'s `compaction` says how far it has got:
 each step it asks, `waiting`, `running`, `done` with its store's
 `store_bytes` before and after, or `failed` with why; `running` turns
-false when it is over. The status bar's "Free up disk space…" (a
+false when it is over. The status bar's "Compact the library…" (a
 right-click on the data root's size) asks the same, and a pill in the
 toolbar shows that progress.
 
 **Logs.** The run store is where to read what happened.
 `GET /api/runs` lists runs: a run is one request (a sync someone asked
-for) or one job (a reset, freeing disk, the prepare pass at a start),
+for) or one job (a reset, a compaction, the prepare pass at a start),
 with the invocations started for it — one invocation is one process of
 one step. `/api/runs/{run}/invocations` lists those,
 `/api/runs/{run}/steps` gives each step's newest invocation in it with

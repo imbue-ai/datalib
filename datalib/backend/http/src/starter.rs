@@ -3,10 +3,9 @@
 //! app needs. `datalib-http --init` and the first-run screen write it.
 //! `datalib-pipeline init` writes a config with no steps instead.
 
-use std::io::Write;
 use std::path::Path;
 
-use datalib_config::{owner_only_options, root_config_path};
+use datalib_config::root_config_path;
 
 /// Non-empty on purpose: the index step is source-independent and belongs
 /// in every pipeline. It reads every source by pattern, so adding a source
@@ -83,20 +82,9 @@ command = "datalib-applet datalib_annotations"
 /// Write [`STARTER_CONFIG`] as `root`'s config, creating the root, unless
 /// a config is already there. True when this call wrote it. Nothing else
 /// under the root is touched.
-///
-/// `create_new` makes the existence check and the write one syscall, so
-/// this never overwrites a config that arrived between them.
+/// A config that arrived meanwhile is kept, and a loop watching for one
+/// never reads this one half-written.
 pub fn write_starter_config(root: &Path) -> std::io::Result<bool> {
     datalib_runtime::layout::create_data_root(root)?;
-    match owner_only_options()
-        .create_new(true)
-        .open(root_config_path(root))
-    {
-        Ok(mut f) => {
-            f.write_all(STARTER_CONFIG.as_bytes())?;
-            Ok(true)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-        Err(e) => Err(e),
-    }
+    datalib_runtime::atomic::create_owner_only(&root_config_path(root), STARTER_CONFIG.as_bytes())
 }

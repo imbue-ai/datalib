@@ -412,12 +412,14 @@ struct AfterUpgrade {
     /// The roots of a sync of what reads the re-runs (an `embed`, say),
     /// which the upgrade did not wait for.
     sync: Vec<String>,
-    /// The re-runs that take `--compact`: a full rewrite leaves the
-    /// store's old version beside the new, and one library's render stores
-    /// held 12.5 GB of them, which slowed every later read until a person
-    /// freed the space. Only those nothing in `sync` reads, since a
-    /// compaction keeps a step's readers from running; a store rebuilt
-    /// whole has nothing to give back anyway.
+    /// The re-runs that take `--compact`. A full rewrite leaves a render
+    /// store's old version beside the new: one library's held 12.5 GB of
+    /// them, which slowed every later read until a person freed the space.
+    /// A grid index filled anew has little to give back, but its tables'
+    /// pages are interleaved through the file, and a sort over 1.3 million
+    /// rows read it five times slower than once rewritten in order. The
+    /// compaction keeps the steps in `sync` from starting until it is done,
+    /// a minute or two.
     compact: Vec<String>,
 }
 
@@ -436,16 +438,12 @@ fn after_upgrade(graph: &Graph, closed: &Open, outcome: RequestOutcome) -> After
         .collect();
     let compact = match crate::subprocess::Shrink::for_job(JobKind::Compact) {
         None => Vec::new(),
-        Some(how) => closed
-            .roots
+        Some(how) => graph
+            .topo
             .iter()
-            .filter(|r| {
-                graph.by_id.get(*r).is_some_and(|&i| {
-                    graph.steps[i].takes(how.verb())
-                        && !graph.dependents[i].iter().any(|&d| outside(d))
-                })
-            })
-            .cloned()
+            .copied()
+            .filter(|&i| span[i] && graph.steps[i].takes(how.verb()))
+            .map(|i| graph.steps[i].id.to_string())
             .collect(),
     };
     AfterUpgrade { sync, compact }
@@ -1057,12 +1055,15 @@ impl Runner {
                     failed_step: step,
                     steps: rows,
                 });
-                if !after.sync.is_empty() {
-                    store.open_request(&after.sync, LOOP_OPENER).await?;
-                }
+                // The job first: the loop then sees it no later than the
+                // sync, and carries it out before the sync starts a reader
+                // it would otherwise wait for.
                 if !after.compact.is_empty() {
                     let by = super::serve::UPGRADE_REQUESTER;
                     store.open_job(JobKind::Compact, &after.compact, by).await?;
+                }
+                if !after.sync.is_empty() {
+                    store.open_request(&after.sync, LOOP_OPENER).await?;
                 }
                 if after != AfterUpgrade::default() {
                     // This loop's own write moves no data_version it sees.
@@ -2692,9 +2693,11 @@ mod tests {
     }
 
     /// Once the upgrade's re-runs are done, what reads them is a sync of
-    /// its own, and the re-runs it would read are not compacted under it.
+    /// its own, and every re-run is compacted, the grid index included
+    /// though an `embed` reads it: an index filled anew is left with its
+    /// tables' pages interleaved, and every later scan reads it slower.
     #[test]
-    fn a_finished_upgrade_syncs_what_reads_its_re_runs_and_compacts_the_rest() {
+    fn a_finished_upgrade_syncs_what_reads_its_re_runs_and_compacts_them_all() {
         let spec = |id: &str, inputs: &[&str]| {
             let s = StepSpec::new(
                 id,
@@ -2726,7 +2729,7 @@ mod tests {
             after_upgrade(&graph, &upgrade, RequestOutcome::Done),
             AfterUpgrade {
                 sync: vec!["a/embed".into()],
-                compact: vec!["a/render".into()],
+                compact: vec!["a/render".into(), "idx/grid".into()],
             }
         );
         assert_eq!(

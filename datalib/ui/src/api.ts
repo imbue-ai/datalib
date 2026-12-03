@@ -1009,9 +1009,9 @@ export type ConfigResponse = {
   // The launch's upgrade (dag/README.md §"Upgrading a root"): the raw
   // stores being migrated, then what is offered for a re-render.
   upgrade: Upgrade;
-  // The newest "Free up disk space" since the server started, while it
+  // The newest "Compact the library" since the server started, while it
   // runs and after; null when there has been none.
-  free_space: FreeSpace | null;
+  compaction: Compaction | null;
 };
 
 /// How a pass over the steps stands with one of them. A step that shrank
@@ -1045,8 +1045,8 @@ export type Upgrade = {
   request: string | null;
 };
 
-/// Mirrors `supervisor::FreeSpace` (dag/README.md §"Resets and purges").
-export type FreeSpace = {
+/// Mirrors `supervisor::Compaction` (dag/README.md §"Resets and purges").
+export type Compaction = {
   id: string;
   // `compact` when old versions of rendered documents go too.
   kind: JobKind;
@@ -1793,11 +1793,12 @@ export async function resetSteps(targets: string[]): Promise<"done" | "queued"> 
   return r.status === 202 ? "queued" : "done";
 }
 
-/// Give back the disk no commit of any store reaches; with
+/// Give back the disk no commit of any store reaches and write each store
+/// back in order; with
 /// `dropOldVersions`, also fold the history of every rendered document
 /// store into one commit (`step_protocol.md` § Compact and collect). "queued" when it is still going after the server's wait.
-export async function freeDiskSpace(dropOldVersions: boolean): Promise<"done" | "queued"> {
-  const r = await post("/api/free_disk_space", {
+export async function compactLibrary(dropOldVersions: boolean): Promise<"done" | "queued"> {
+  const r = await post("/api/compact", {
     drop_old_versions_on_derived_data: dropOldVersions,
   });
   return r.status === 202 ? "queued" : "done";

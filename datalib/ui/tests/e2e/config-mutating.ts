@@ -19,7 +19,7 @@ export const CONFIG_MUTATING = [
   // Writes the library's saved layout (system/ui-state/layout.json).
   "containers",
   // Collects every store, then folds the render stores' history.
-  "free-disk-space",
+  "compact-library",
   // Links handles to contacts in the contacts app's store, on a root
   // that has the app (`contactsRoot` in playwright.config.ts).
   "contacts",

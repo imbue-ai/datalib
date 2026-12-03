@@ -438,59 +438,6 @@ fn what_could_not_be_read_is_said_once_while_it_lasts() {
     assert_eq!(newly(&pass3, &pass1), [one("locked", false)], "back again");
 }
 
-/// A Manage refresh while a step writes its doltlite store reopened it
-/// every time, and each reopen of a large store took seconds. While the
-/// step is writing, its store is not opened, and what the last read
-/// found stands in for it; its plain `problems.sqlite` is still read.
-#[tokio::test]
-async fn a_store_its_step_is_writing_is_not_opened() {
-    let dir = tempfile::tempdir().unwrap();
-    let step = "riker/ingest";
-    configure(dir.path(), &[step]);
-    let store = dir.path().join(step).join("entities.doltlite_db");
-    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
-    let pool = datalib_etl::doltlite_raw::open(&store, &[]).await.unwrap();
-    insert(&pool, &row_of(found("messages:1", "404"), "riker")).await;
-    datalib_etl::doltlite_raw::commit_run(&pool, "seal")
-        .await
-        .unwrap();
-
-    let at_rest = of_steps(dir.path()).await;
-    assert_eq!(keys(&at_rest[0].rows), ["messages:1"]);
-    assert!(!at_rest[0].held_back);
-    assert_eq!(times_opened(&store), 1);
-
-    insert(&pool, &row_of(found("messages:2", "404"), "riker")).await;
-    datalib_etl::doltlite_raw::commit_run(&pool, "seal again")
-        .await
-        .unwrap();
-    let mut file = StepFile::open(dir.path(), step, at(1)).await.unwrap();
-    file.record(vec![row("listing:channels")]).await.unwrap();
-
-    let writing = std::collections::BTreeSet::from([step.to_string()]);
-    let running = of_steps_but_writing(dir.path(), &writing).await;
-    assert_eq!(
-        times_opened(&store),
-        1,
-        "the store moved, and was still not opened"
-    );
-    assert!(running[0].held_back);
-    assert_eq!(keys(&running[0].as_last_read), ["messages:1"]);
-    assert_eq!(
-        keys(&running[0].rows),
-        ["listing:channels"],
-        "the plain file is read as it is written"
-    );
-
-    file.finish(&[], Ended::Succeeded).await.unwrap();
-    let ended = of_steps(dir.path()).await;
-    pool.close().await;
-    assert_eq!(times_opened(&store), 2, "read again once the step ends");
-    let mut rows = keys(&ended[0].rows);
-    rows.sort();
-    assert_eq!(rows, ["listing:channels", "messages:1", "messages:2"]);
-}
-
 /// A folder renamed by hand beside a step's (`ingest.delete_me`) was read
 /// as a step of its own: its old store was refused on every Manage
 /// refresh, and its problems would have counted. The steps are the
@@ -508,7 +455,6 @@ async fn a_folder_the_config_does_not_name_is_not_a_step() {
     }
 
     assert_eq!(step_ids(dir.path()), ["yolink/ingest"]);
-    assert_eq!(steps_of_group(dir.path(), "yolink"), ["yolink/ingest"]);
     let steps = of_steps(dir.path()).await;
     let ids: Vec<&str> = steps.iter().map(|s| s.step_id.as_str()).collect();
     assert_eq!(ids, ["yolink/ingest"]);
