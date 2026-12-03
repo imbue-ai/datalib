@@ -514,8 +514,6 @@ async fn parse_async(
             source_url: None,
             upstream_account: None,
             title: None,
-            org_uuid: None,
-            org_name: None,
             render_units: vec![whole],
         });
     }

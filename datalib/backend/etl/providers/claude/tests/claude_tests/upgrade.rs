@@ -406,5 +406,10 @@ async fn a_store_from_before_the_project_index_lists_its_projects_once_opened() 
         datalib_etl_render::inputs::RawRange::cold(),
     )
     .unwrap();
-    assert_eq!(parsed.conversation_projects, ["p-bridge", "p-counsel"]);
+    let projects: Vec<&str> = parsed
+        .conversation_projects
+        .iter()
+        .map(|(p, _)| p.as_str())
+        .collect();
+    assert_eq!(projects, ["p-bridge", "p-counsel"]);
 }

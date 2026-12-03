@@ -606,10 +606,6 @@ mod tests {
         assert!(text.contains("- Data\n"), "{text}");
 
         let riker = named(&docs, "William Riker");
-        assert_eq!(
-            riker.rows[0].account.as_deref(),
-            Some("picard@enterprise.test")
-        );
         let groups = &riker.contacts[0].groups;
         assert_eq!(*groups, ["Bridge crew", "Starred"]);
         let filed: Vec<&str> = riker

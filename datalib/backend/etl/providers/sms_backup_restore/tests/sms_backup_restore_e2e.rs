@@ -142,11 +142,7 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         // that person finds both.
         let doc_of = |name: &str| {
             docs.iter()
-                .find(|d| {
-                    d.rows
-                        .iter()
-                        .any(|r| r.conversation_name.as_deref() == Some(name))
-                })
+                .find(|d| d.rows.iter().any(|r| r.name.as_deref() == Some(name)))
                 .unwrap_or_else(|| panic!("no document for {name}"))
         };
         let troi_handles: Vec<Option<&str>> = doc_of("Deanna Troi")
@@ -1059,7 +1055,7 @@ fn unread_in(doc: &RenderedDocument) -> Vec<String> {
 fn conversation_of(doc: &RenderedDocument) -> &str {
     doc.rows
         .iter()
-        .find_map(|r| r.conversation_name.as_deref())
+        .find_map(|r| r.name.as_deref())
         .unwrap_or_default()
 }
 

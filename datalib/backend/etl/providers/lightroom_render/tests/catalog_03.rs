@@ -143,10 +143,7 @@ async fn the_golden_gate_photo_says_what_the_catalog_holds() {
     assert!(b.problems.is_empty(), "{:?}", b.problems);
 
     let row = b.row.as_ref().unwrap();
-    assert_eq!(
-        row.conversation_name.as_deref(),
-        Some("Golden Gate Bridge 001")
-    );
+    assert_eq!(row.name.as_deref(), Some("Golden Gate Bridge 001"));
     assert_eq!(row.created_at, p.captured_at);
     assert_eq!(
         row.touched_at, p.captured_at,

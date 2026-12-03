@@ -418,17 +418,17 @@ pub struct NormalizedChat {
     /// all when it owns itself, as above.
     pub filed_under: Vec<Vec<datalib_schema::data_nodes::DataNodeRow>>,
     /// Human-readable label that goes into the chat-level grid_row's
-    /// `conversation_name` (and the page title when `title` is unset).
+    /// `name` (and the page title when `title` is unset).
     /// E.g. "Will Riker" or "Bridge Crew".
     pub display: String,
     /// Optional first-class page title (the `<h1>`). When set, it
     /// replaces the derived `"{source_label} · {display}"` heading —
-    /// e.g. Slack's "#channel: <root snippet>". `conversation_name`
+    /// e.g. Slack's "#channel: <root snippet>". `name`
     /// still comes from `display`. `None` falls back to the derived
     /// heading — the default for anything that doesn't set it.
     pub title: Option<String>,
-    /// Whose mirror this is, surfaced in the chat-level grid_row's
-    /// `account` column: the login's email where the raw store has it
+    /// Whose mirror this is, written as `account` in each document's
+    /// front matter: the login's email where the raw store has it
     /// (see [`crate::account_label`]), never who wrote the thing — a
     /// page someone else created still belongs to the account that
     /// downloaded it. `None` for a source with no login at all.
@@ -457,13 +457,6 @@ pub struct NormalizedChat {
     /// `None` for backup-based providers with no public per-chat URL —
     /// the default for anything that doesn't set it.
     pub source_url: Option<String>,
-    /// Optional owning-org identity, surfaced in every grid_row's
-    /// `org_uuid` / `org_name` columns: the organization a login lives
-    /// inside — Claude's Anthropic org (a personal plan or a Team
-    /// workspace), Slack's workspace. `None` for everything else — the
-    /// default.
-    pub org_uuid: Option<String>,
-    pub org_name: Option<String>,
     /// Its documents: one for most chats.
     pub render_units: Vec<NormalizedDoc>,
     /// Who `display` names, when the chat has no title of its own and is

@@ -14,36 +14,42 @@
 // Without it, autoresolve never fires and `rows.author` stays a bare string.
 
 // Facet columns we re-normalize into their own id-keyed entity datasets.
-// `field` is the grid_rows column; `dataset` is the DACTAL dataset name a
-// row's value will autoresolve into when you follow that property.
+// `field` is the row's field; `dataset` is the DACTAL dataset name a
+// row's value will autoresolve into when you follow that property;
+// `name`, where given, reads the entity's label off the row.
 const FACETS = [
   { field: "author", dataset: "author" },
-  { field: "channel", dataset: "channel" },
   { field: "source", dataset: "source" },
-  { field: "account", dataset: "account" },
-  { field: "project", dataset: "project" },
-  { field: "org_name", dataset: "org" },
-  // conversation: id is the uuid, label is the human name.
-  { field: "conversation_uuid", dataset: "conversation", nameField: "conversation_name" },
+  // conversation: id is the document's uuid, label is its title.
+  { field: "document_uuid", dataset: "conversation", name: (r) => r.document_ref?.label },
 ];
+
+// The nodes above a row's document that a search key finds (`channel`,
+// `project`, `org`, `account`) become a dataset per key, keyed by the
+// node's uuid and labelled by its name, and the row gets a property of
+// that key naming the node.
+function placesOf(r) {
+  return (r.above || []).filter((n) => n.search_key);
+}
 
 // Turn one SearchRow into a DACTAL item. DACTAL keys items by `id` and
 // labels them by `name`; everything else is a followable/filterable/
 // groupable property. We map Datalib's `uuid` -> id and pick a sensible
 // display name. Empty strings are dropped so DACTAL doesn't create a bogus
-// "" entity for every row missing a channel.
+// "" entity for every row missing an author.
 function rowToItem(r) {
   const item = { id: r.uuid };
-  const name = r.snippet || r.conversation_name || r.uuid;
+  const name = r.snippet || r.name || r.document_ref?.label || r.uuid;
   if (name) item.name = name;
   for (const [k, v] of Object.entries(r)) {
-    if (k === "uuid") continue;
+    if (k === "uuid" || k === "name") continue;
     if (v === "" || v === null || v === undefined) continue;
     item[k] = v;
   }
   // Give conversation a stable, followable handle that matches the
   // `conversation` entity dataset id (uuid), not the display name.
-  if (r.conversation_uuid) item.conversation = r.conversation_uuid;
+  if (r.document_uuid) item.conversation = r.document_uuid;
+  for (const n of placesOf(r)) item[n.search_key] = n.uuid;
   return item;
 }
 
@@ -53,23 +59,25 @@ function rowToItem(r) {
 // etc. resolve to.
 function deriveEntities(rows) {
   const out = {};
+  const add = (dataset, id, name) => {
+    const byId = (out[dataset] ??= new Map());
+    let e = byId.get(id);
+    if (!e) {
+      e = { id, count: 0 };
+      if (name) e.name = name;
+      byId.set(id, e);
+    }
+    e.count += 1;
+  };
   for (const f of FACETS) {
-    const byId = new Map();
+    out[f.dataset] ??= new Map();
     for (const r of rows) {
       const id = r[f.field];
-      if (!id) continue;
-      let e = byId.get(id);
-      if (!e) {
-        e = { id, count: 0 };
-        const nm = f.nameField ? r[f.nameField] : id;
-        if (nm) e.name = nm;
-        byId.set(id, e);
-      }
-      e.count += 1;
+      if (id) add(f.dataset, id, f.name ? f.name(r) : id);
     }
-    out[f.dataset] = [...byId.values()];
   }
-  return out;
+  for (const r of rows) for (const n of placesOf(r)) add(n.search_key, n.uuid, n.name);
+  return Object.fromEntries(Object.entries(out).map(([k, byId]) => [k, [...byId.values()]]));
 }
 
 // Load a SearchResponse (or a bare rows array) into a DACTAL instance and

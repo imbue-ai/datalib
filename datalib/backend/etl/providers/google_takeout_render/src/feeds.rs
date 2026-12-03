@@ -270,7 +270,10 @@ pub fn feed_chat(
         account_handles: Vec::new(),
         inputs: inputs.declared(),
         id: chat_id.to_string(),
-        containers: Vec::new(),
+        containers: vec![crate::render::product_node(
+            source_id,
+            &profile(chat_id).source_label,
+        )],
         filed_under: Vec::new(),
         chat_uuid: feed.uuid.clone(),
         display: display.to_string(),
@@ -281,8 +284,6 @@ pub fn feed_chat(
         external_id: Some(feed.natural_key),
         source_url: None,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: feed.uuid,

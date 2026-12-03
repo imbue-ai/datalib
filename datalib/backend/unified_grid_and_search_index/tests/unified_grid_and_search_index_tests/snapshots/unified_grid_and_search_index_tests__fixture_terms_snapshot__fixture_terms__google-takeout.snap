@@ -2,6 +2,20 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-83a2-93ac-5ffa5d0a6517  Google Product
+  title: Google Maps
+00000000-0000-879f-be1b-506b3721eefe  Google Product
+  title: YouTube
+00000000-0000-88d5-a111-c25fbb2476b5  Google Product
+  title: Google Chat
+00000000-0000-8aa4-95a1-d195f9da4f12  Google Product
+  title: My Maps
+00000000-0000-8c29-87ec-7f4986b06e12  Google Product
+  title: Google Voice
+00000000-0000-8eb9-9585-5981e7bd8726  Google Product
+  title: Gemini
+00000000-0000-8f21-b6be-b4c9ed605b1b  Google Product
+  title: Play Books
 00000000-0000-811b-999e-be378270a4c8  Google Voice Conversation
   title: Jean-Luc Picard
   participant: tel:+12025550101

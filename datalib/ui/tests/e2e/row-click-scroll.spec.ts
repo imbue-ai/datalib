@@ -10,7 +10,7 @@ import { EVERY_ROW, openRowByUuid, inDocFrame } from "./grid-helpers";
 
 type Row = {
   uuid: string;
-  conversation_uuid: string;
+  document_uuid: string | null;
   kind: string;
   message_index: number | null;
 };
@@ -46,10 +46,10 @@ test("opening rows highlights and scrolls to the right message", async ({ page, 
     // per-message rows here. (An exact `=== "Chat"` would miss
     // `WhatsApp Chat`: the kinds are genuinely prefixed.)
     if (/(Chat|Thread|Reaction)$/.test(r.kind)) continue;
-    if (r.message_index == null) continue;
-    const list = byConv.get(r.conversation_uuid) ?? [];
+    if (r.message_index == null || r.document_uuid == null) continue;
+    const list = byConv.get(r.document_uuid) ?? [];
     list.push(r);
-    byConv.set(r.conversation_uuid, list);
+    byConv.set(r.document_uuid, list);
   }
   // Pick the conversation with the most message rows; use its first
   // and last (by message_index).

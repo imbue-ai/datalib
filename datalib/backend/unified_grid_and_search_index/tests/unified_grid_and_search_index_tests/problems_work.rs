@@ -60,7 +60,6 @@ fn message(uuid: &str, document: &str, source: &str) -> GridRow {
         .provider(Provider::Test)
         .kind(datalib_schema::kinds::Kind::new("Test"))
         .source_label("Test")
-        .conversation_uuid(document)
         .body("hello")
         .document_uuid(Some(document.to_string()))
         .build()

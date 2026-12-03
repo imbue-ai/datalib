@@ -16,7 +16,7 @@ use datalib_handle::{Handle, HandleKind};
 use datalib_query::table::{Column, FreeText, SearchTable};
 use datalib_schema::grid_rows::{GridRow, GridRowColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
-use datalib_unified_grid_and_search_index::search::{SearchRow, SubjectPerson};
+use datalib_unified_grid_and_search_index::search::{AboveNode, SearchRow, SubjectPerson};
 use datalib_unified_grid_and_search_index::terms_keys::TERMS_KEYS;
 use datalib_unified_grid_and_search_index::under_node;
 use datalib_unified_grid_and_search_index::view::{self, View};
@@ -324,26 +324,29 @@ fn declared() -> Vec<ColumnSpec> {
         ),
         // Second, so what a row says is on screen at any width.
         ColumnSpec::new("snippet", "Contents", ColumnType::Text),
-        ColumnSpec::new("document_ref", "Document", ColumnType::Identity).describe(
-            "The document the row is in, by its title: the page a message, a thread or a \
-             file opens in. Double-click it to open the document; right-click to copy its \
-             title or its datalib:doc link.",
-        ),
+        ColumnSpec::new("document_ref", "Document", ColumnType::Identity)
+            .describe(
+                "The document the row is in, by its title: the page a message, a thread or a \
+                 file opens in. Double-click it to open the document; right-click to copy its \
+                 title or its datalib:doc link.",
+            )
+            .unsorted(),
         ColumnSpec::new("kind", "Type", ColumnType::Text),
         ColumnSpec::new("subject_ref", "Subject", ColumnType::Identities).describe(
             "What the row belongs to: its conversation, thread, page or event, by name; \
-             a conversation with no title of its own, the people it is named after, as \
-             chips; a contact's own row, the contact, as a chip. `subject:` finds it by \
-             name.",
+                 a conversation with no title of its own, the people it is named after, as \
+                 chips; a contact's own row, the contact, as a chip. `subject:` finds it by \
+                 name. Sorting by it orders the documents by name, and the rows inside them \
+                 after.",
         ),
-        ColumnSpec::new("conversation_name", "Conversation", ColumnType::Text).hidden(),
-        ColumnSpec::new("project", "Project", ColumnType::Text)
+        ColumnSpec::new("above_ref", "In", ColumnType::Identities)
             .describe(
-                "What the source calls a grouping above the conversation: a Claude project, \
-                 a GitHub repo, a GitLab project path.",
+                "Where the row's document sits, top first: a channel and its workspace, a \
+                 project and its organization, a file's folders. Keep only keeps the rows \
+                 under the nearest; `channel:`, `project:`, `org:` and `account:` find one \
+                 by name.",
             )
-            .hidden(),
-        ColumnSpec::new("channel", "Channel", ColumnType::Text),
+            .unsorted(),
         ColumnSpec::new("touched_at", "Touched", ColumnType::Datetime).describe(
             "When it last changed at its source: Modified where the row has one, else \
              Created. The grid's newest-first order sorts on it.",
@@ -385,8 +388,6 @@ fn declared() -> Vec<ColumnSpec> {
         ColumnSpec::new("phone", "Phone", ColumnType::Text)
             .describe("A contact's first phone number, as the address book wrote it.")
             .hidden(),
-        ColumnSpec::new("account", "Account", ColumnType::Text).hidden(),
-        ColumnSpec::new("org_name", "Org", ColumnType::Text).hidden(),
         ColumnSpec::new("byte_size", "Size", ColumnType::Bytes).hidden(),
         ColumnSpec::new("item_count", "Items", ColumnType::Count)
             .describe(
@@ -426,6 +427,24 @@ pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Iden
         icon: source.icon.clone(),
         detail: Some(source.label.clone()),
         entity: Some(datalib_uri::Name::doc(document_uuid, None).write()),
+    }
+}
+
+/// A node above a row as its chip: its name, else its kind, led by its
+/// source's mark, named by its `datalib:node` URI.
+pub fn node_identity(node: &AboveNode, source: &Identity) -> Identity {
+    Identity {
+        id: node.uuid.clone(),
+        label: node
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or(&node.kind)
+            .to_string(),
+        icon: source.icon.clone(),
+        detail: Some(node.kind.clone()),
+        entity: Some(datalib_uri::Name::node(&node.uuid).write()),
     }
 }
 
@@ -610,8 +629,13 @@ impl Sources {
         row.subject_ref = subject_identities(
             row.contact_ref.as_ref(),
             &row.subject_people,
-            &row.conversation_name,
+            row.document_title.as_deref().unwrap_or_default(),
         );
+        row.above_ref = row
+            .above
+            .iter()
+            .map(|node| node_identity(node, &source))
+            .collect();
         row.author_term = row
             .author_handle
             .clone()
@@ -830,8 +854,12 @@ mod tests {
             ValueSource::Words(w) if w == ["document"]
         ));
         assert!(matches!(
+            value_source::<GridRow>("kind"),
+            ValueSource::Column(GridRowColumn::Kind)
+        ));
+        assert!(matches!(
             value_source::<GridRow>("project"),
-            ValueSource::Column(GridRowColumn::Project)
+            ValueSource::Nothing
         ));
         assert!(matches!(
             value_source::<GridRow>("before"),
@@ -863,13 +891,11 @@ mod tests {
         let row = serde_json::to_value(row).unwrap();
         for c in columns() {
             match (&c.search, c.field.as_str()) {
-                // No key names a document in the search grid, and what a
-                // Channel cell shows (a calendar, an address book) is no
-                // channel `channel:` finds.
+                // No key names a document in the search grid.
                 (
                     None,
                     "score" | "snippet" | "image" | "document_ref" | "contact_ref" | "email"
-                    | "phone" | "channel",
+                    | "phone",
                 ) => {}
                 (None, field) => panic!("{field} has no search key"),
                 (Some(s), field) => assert!(
@@ -900,7 +926,6 @@ mod tests {
     fn every_column_names_a_wire_field_of_the_type_it_declares() {
         let mut row = SearchRow {
             uuid: "u".into(),
-            conversation_uuid: "c".into(),
             document_uuid: Some("m".into()),
             message_index: Some(0),
             snippet: "s".into(),
@@ -909,11 +934,15 @@ mod tests {
             modified_at: Some("2026-06-03T09:30:00-07:00".into()),
             touched_at: Some("2026-06-03T09:30:00-07:00".into()),
             is_document: true,
-            conversation_name: "n".into(),
-            project: "p".into(),
-            account: "a".into(),
-            org_uuid: "o".into(),
-            org_name: "Org".into(),
+            name: Some("n".into()),
+            above: vec![AboveNode {
+                uuid: "c-1".into(),
+                name: Some("bridge".into()),
+                kind: "Slack Channel".into(),
+                search_key: Some("channel".into()),
+            }],
+            above_uuid: Some("c-1".into()),
+            above_ref: Vec::new(),
             source: "Slack".into(),
             provider: "slack".into(),
             source_ref: None,
@@ -933,7 +962,6 @@ mod tests {
             document_title: None,
             document_ref: None,
             author_term: None,
-            channel: "#c".into(),
             source_url: "https://x".into(),
             notion_page_uuid: "n".into(),
             upstream_id: "1".into(),
@@ -954,8 +982,10 @@ mod tests {
         // column of their own.
         const NOT_A_COLUMN: &[&str] = &[
             "uuid",
-            "conversation_uuid",
             "document_uuid",
+            "name",
+            "above",
+            "above_uuid",
             "message_index",
             "sender",
             "author",
@@ -965,7 +995,6 @@ mod tests {
             "source",
             "provider",
             "source_id",
-            "org_uuid",
             "source_url",
             "notion_page_uuid",
             "upstream_id",

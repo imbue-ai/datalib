@@ -243,13 +243,7 @@ pub fn rows_for_document(
         contact: None,
         email: None,
         phone: None,
-        account: None,
-        project: None,
-        org_uuid: None,
-        org_name: None,
-        channel: None,
-        conversation_name: Some(title.clone()),
-        conversation_uuid: doc_uuid.clone(),
+        name: Some(title.clone()),
         parent_uuid: at.parent_uuid.clone(),
         sort_key: when
             .and_then(datalib_time::record_stamp_utc)
@@ -303,13 +297,7 @@ pub fn rows_for_document(
             contact: None,
             email: None,
             phone: None,
-            account: None,
-            project: None,
-            org_uuid: None,
-            org_name: None,
-            channel: None,
-            conversation_name: Some(title.clone()),
-            conversation_uuid: doc_uuid.clone(),
+            name: None,
             // A page is read with its document, in the PDF's order.
             parent_uuid: Some(doc_uuid.clone()),
             sort_key: format!("{number:010}"),
@@ -425,11 +413,13 @@ mod tests {
     }
 
     #[test]
-    fn every_page_row_shares_the_document_conversation_uuid() {
+    fn every_page_row_shares_the_document_uuid() {
         let pages = vec![(1, "one".into()), (2, "two".into())];
         let rows = rows_for_document("pdf", &meta(None, "a/b.pdf"), &pages, &Lineage::top());
         let doc = rows[0].uuid.clone();
-        assert!(rows.iter().all(|r| r.conversation_uuid == doc));
+        assert!(rows
+            .iter()
+            .all(|r| r.document_uuid.as_deref() == Some(doc.as_str())));
     }
 
     /// A page sits in its document, which is read together, and sorts

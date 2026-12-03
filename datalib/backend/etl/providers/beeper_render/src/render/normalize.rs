@@ -189,8 +189,6 @@ fn to_chat(
         external_id: Some(room.native_room_id.clone()),
         upstream_account: None,
         source_url: room.source_url.clone(),
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             document_uuid: ids::room(source_id, &room.native_room_id).uuid,
             source_ref: None,

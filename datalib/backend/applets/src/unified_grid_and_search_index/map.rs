@@ -64,8 +64,6 @@ pub struct PointOut {
     pub source_id: String,
     pub kind: String,
     pub created_at: Option<String>,
-    pub account: String,
-    pub channel: String,
 }
 
 pub async fn handler(State(s): State<Index>) -> Json<MapResponse> {
@@ -197,8 +195,6 @@ pub fn join(
             source_id: doc.source_id,
             kind: doc.kind,
             created_at: doc.created_at,
-            account: doc.account,
-            channel: doc.channel,
         });
     }
     (out, unplaced)
@@ -218,8 +214,6 @@ mod tests {
             source_id: "work".into(),
             kind: "Slack Thread".into(),
             created_at: None,
-            account: String::new(),
-            channel: String::new(),
         }
     }
 

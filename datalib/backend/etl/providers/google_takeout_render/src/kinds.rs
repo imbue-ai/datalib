@@ -1,7 +1,10 @@
 //! The kinds of row and data node this crate writes
 //! (`datalib_schema::kinds`).
 
-use datalib_schema::kinds::Kind;
+use datalib_schema::kinds::{Kind, NodeKey};
+
+/// One of Google's products the export has a folder for: Gemini, YouTube.
+pub const GOOGLE_PRODUCT: Kind = Kind::new("Google Product").found_by(NodeKey::Project);
 
 pub const GOOGLE_CHAT: Kind = Kind::new("Google Chat");
 pub const GOOGLE_CHAT_MESSAGE: Kind = Kind::new("Google Chat Message");

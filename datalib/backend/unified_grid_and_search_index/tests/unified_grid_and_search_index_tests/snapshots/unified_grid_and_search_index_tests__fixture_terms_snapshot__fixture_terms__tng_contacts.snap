@@ -10,70 +10,58 @@ expression: source.render()
   title: Bridge
 00000000-0000-8139-9794-990c3029c5e1  Contact
   title: Sonya Gomez
-  name: Engineering
   about: 2025550147
   about: Sonya Gomez
 00000000-0000-8140-88d9-42badf1b195b  Contact
   title: drone.4.of.12@unimatrix01.borg
-  name: Borg
   about: drone.4.of.12@unimatrix01.borg
   about: email:drone.4.of.12@unimatrix01.borg
 00000000-0000-81e2-8596-1ee8f9640d13  Contact
   title: Jean-Luc Picard
-  name: Bridge
   about: Jean-Luc Picard
   about: email:jlpicard@enterprise.starfleet
   about: email:picard@enterprise.starfleet
   about: tel:+12025550101
 00000000-0000-81ee-8094-7b4bb677da36  Contact
   title: Marie Picard
-  name: Engineering
   about: Marie Picard
   about: email:marie@labarre.earth
   about: email:vineyard@labarre.earth
 00000000-0000-829a-bb9d-4c1b203d3251  Contact group
   title: Senior Staff
-  name: Bridge
   about: Senior Staff
 00000000-0000-85d8-ac4b-9c4472cee5ea  Contact
   title: Worf
-  name: Bridge
   about: Worf
   about: email:worf@enterprise.starfleet
   about: tel:+12025550102
 00000000-0000-8acb-9e72-ef58e1a96813  Contact
   title: Seven of Nine
-  name: Borg
   about: Seven of Nine
   about: email:annika.hansen@raven.fed
   about: email:seven.of.nine@unimatrix01.borg
 00000000-0000-8b00-b38c-a2a290dad572  Contact
   title: William T. Riker
-  name: Bridge
   about: William T. Riker
   about: email:riker@enterprise.starfleet
   about: email:will.riker@alaska.earth
   about: email:wriker@enterprise.starfleet
 00000000-0000-8c26-8d0c-160812e0272d  Contact
   title: Robert Picard
-  name: Engineering
   about: Robert Picard
   about: email:vineyard@labarre.earth
   about: tel:+33380550101
 00000000-0000-8c51-a4b4-dde335468f6c  Contact
   title: Hugh
-  name: Borg
   about: Hugh
   about: email:third.of.five@unimatrix01.borg
 00000000-0000-8d78-9232-e6b0deeebfb7  Contact
   title: Geordi La Forge
-  name: Engineering
   about: 2025550153
   about: Geordi La Forge
   about: email:glaforge@enterprise.starfleet
   about: email:laforge@enterprise.starfleet
 00000000-0000-8f5b-ab9b-f6b9fbf217b5  Contact
   title: Locutus of Borg
-  name: Borg
   about: Locutus of Borg
   about: email:locutus@unicomplex.borg

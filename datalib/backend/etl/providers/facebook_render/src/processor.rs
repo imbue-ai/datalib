@@ -29,6 +29,7 @@ use datalib_etl_render::processor::{
     plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_handle::Handle;
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
@@ -51,9 +52,9 @@ pub fn plan_render(
 }
 
 /// Whose export this is: the configured source it renders under, the
-/// name every item is written under, the `account` label every row
-/// carries, and the profile rows both came from, which every document
-/// therefore declares.
+/// name every item is written under, the `account` its documents' front
+/// matter names, and the profile rows both came from, which every
+/// document therefore declares.
 #[derive(Debug, Clone, Default)]
 pub struct Owner {
     /// The source's group id — a component of every id minted here.
@@ -137,6 +138,8 @@ pub struct Outcome {
     pub not_read: Vec<(String, i64)>,
     /// The store holds a friend, so the source has a `People` place.
     pub lists_people: bool,
+    /// Every inbox a conversation is in and every group a post is in.
+    pub places: Vec<DataNodeRow>,
 }
 
 /// The bundle key a chat's media is looked up under.
@@ -169,7 +172,6 @@ const ALL_TABLES: &[&str] = &[
 /// Everything one render run reads off the store, built and narrowed. Media
 /// bytes are not among it: render reads those a batch at a time.
 struct Loaded {
-    owner: Owner,
     posts: Vec<NormalizedChat>,
     albums: Vec<NormalizedChat>,
     comments: Vec<NormalizedChat>,
@@ -177,9 +179,26 @@ struct Loaded {
     conversations: Vec<NormalizedChat>,
     friends: Vec<ContactDoc>,
     lists_people: bool,
+    places: Vec<DataNodeRow>,
     render_units: RenderUnits,
     head: String,
 }
+
+/// Every inbox and group above a post or a conversation, once, over every
+/// row the store holds, whichever this pass renders.
+fn places(posts: &[NormalizedChat], conversations: &[NormalizedChat]) -> Vec<DataNodeRow> {
+    let mut places: Vec<DataNodeRow> = posts
+        .iter()
+        .chain(conversations)
+        .flat_map(|chat| chat.containers.iter().cloned())
+        .collect();
+    places.sort_by(|a, b| a.uuid.cmp(&b.uuid));
+    places.dedup_by(|a, b| a.uuid == b.uuid);
+    places
+}
+
+/// The render unit the inboxes and groups are emitted under.
+const PLACES_RENDER_UNIT: &str = "inboxes and groups";
 
 pub fn render_source(
     source: &Source<'_>,
@@ -250,6 +269,7 @@ async fn load(db: &RawDb, source: &Source<'_>) -> Result<Loaded> {
     );
     let mut friends = build_friends(rows(FRIENDS_TABLE), &owner);
     let lists_people = !friends.is_empty();
+    let places = places(&posts, &conversations);
 
     let mut render_units = RenderUnits::new();
     // Which post an edit is of is decided over every post and every
@@ -281,7 +301,6 @@ async fn load(db: &RawDb, source: &Source<'_>) -> Result<Loaded> {
     }
     render_units.extend(narrow_contacts(&mut friends, changed.as_ref(), range));
     Ok(Loaded {
-        owner,
         posts,
         albums,
         comments,
@@ -289,6 +308,7 @@ async fn load(db: &RawDb, source: &Source<'_>) -> Result<Loaded> {
         conversations,
         friends,
         lists_people,
+        places,
         render_units,
         head: pin.commit().to_string(),
     })
@@ -306,6 +326,7 @@ fn render_loaded(
         new_head: Some(loaded.head),
         not_read: Vec::new(),
         lists_people: loaded.lists_people,
+        places: loaded.places,
     };
     let projection = |_: &NormalizedChat| MEDIA_PROJECTION;
     let blobs = ChatBlobs::new(db.pool(), db.cas(), &projection);
@@ -330,7 +351,7 @@ fn render_loaded(
         outcome.render_units.extend(renderer.finish().render_units);
     }
     let s = contact_render_all(
-        &friends_profile(&loaded.owner),
+        &friends_profile(),
         &loaded.friends,
         source.name,
         progress,
@@ -449,6 +470,20 @@ impl SourceRender for FacebookRender {
                     .into_iter()
                     .collect())
             },
+        )?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: PLACES_RENDER_UNIT,
+                reads: &[
+                    MESSENGER_THREADS_TABLE,
+                    GROUP_POSTS_TABLE,
+                    GROUPS_JOINED_TABLE,
+                ],
+                provider: Provider::Facebook,
+                source_label: crate::common::SOURCE_LABEL,
+                render_version: RENDER_VERSION,
+            },
+            || Ok(outcome.places.clone()),
         )?;
         // Every render unit looked at, named first with nothing and then, for
         // the rendered ones, with what they read — in that order, so a

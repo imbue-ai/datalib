@@ -12,6 +12,7 @@ use datalib_etl_facebook::ingest::schema_raw::{
     MESSENGER_THREADS_TABLE, POSTS_TABLE, POST_EDITS_TABLE, PROFILE_TABLE, REACTIONS_TABLE,
 };
 use datalib_etl_facebook::ingest::{self, db_path_for, FetchOptions, RawDb};
+use datalib_etl_facebook_render::ids;
 use datalib_etl_facebook_render::processor::{render_source, Source};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
@@ -147,12 +148,6 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         // + the edit of a post deleted since + 3 group posts.
         assert_eq!(docs.len(), 5 + 1 + 1 + 1 + 3 + 7 + 1 + 3, "documents rendered");
         let all_rows: Vec<_> = docs.iter().flat_map(|d| d.rows.iter()).collect();
-        assert!(
-            all_rows
-                .iter()
-                .all(|r| r.account.as_deref() == Some("picard@enterprise.starfleet")),
-            "every row names the export's owner as its account"
-        );
         assert!(all_rows.iter().all(|r| r.provider == "facebook"));
 
         // The check-in post: text, the place with its page link, and the
@@ -209,7 +204,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             panic!("two months of comments are one document: {uuids:?}")
         };
         assert!(
-            comments_doc.rows.iter().all(|r| r.conversation_uuid == comments_doc.document_uuid),
+            comments_doc.rows.iter().all(|r| r.document_uuid.as_deref() == Some(comments_doc.document_uuid.as_str())),
             "the document is the feed's own"
         );
         let md = join(&comments_doc.sections);
@@ -233,16 +228,12 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         assert!(reaction_rows.iter().any(|r| r.source_url.as_deref()
             == Some("https://www.facebook.com/will.riker/posts/pfbid0RIKER")));
 
-        // Friends: three contacts, filed under one channel.
+        // Friends: three contacts.
         let friends: Vec<_> = docs
             .iter()
             .filter(|d| d.rows.iter().any(|r| r.kind == "Contact"))
             .collect();
         assert_eq!(friends.len(), 3);
-        assert!(friends.iter().all(|d| d
-            .rows
-            .iter()
-            .all(|r| r.channel.as_deref() == Some("Friends"))));
         // A friend is their chip, by name; the handle's spelling is not
         // in their Contents.
         for r in friends.iter().flat_map(|d| &d.rows) {
@@ -256,7 +247,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
                 .find(|d| {
                     d.rows.iter().any(|r| {
                         r.kind == "Facebook Conversation"
-                            && r.conversation_name.as_deref() == Some(name)
+                            && r.name.as_deref() == Some(name)
                     })
                 })
                 .unwrap_or_else(|| panic!("conversation {name} rendered"));
@@ -274,7 +265,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         assert!(md.find("Engage.") < md.find("Now."), "the older first: {md}");
         assert!(riker.rows.iter().any(|r| r.kind == "Facebook Reaction"));
         assert!(
-            riker.rows.iter().all(|r| r.conversation_uuid == riker.document_uuid),
+            riker.rows.iter().all(|r| r.document_uuid.as_deref() == Some(riker.document_uuid.as_str())),
             "the document is the conversation's own"
         );
 
@@ -336,15 +327,18 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             md.contains("(datalib:handle/facebook/name/Wesley%20Crusher"),
             "one who left is still named: {md}"
         );
-        assert!(ten_forward
-            .rows
-            .iter()
-            .all(|r| r.project.as_deref() == Some("Messenger")));
+        let parent = |d: &RenderedDocument| {
+            d.data_nodes
+                .iter()
+                .find(|n| n.uuid == d.document_uuid)
+                .and_then(|n| n.parent_uuid.clone())
+        };
+        assert_eq!(parent(ten_forward), Some(ids::inbox("facebook", "inbox").uuid));
         let (requests, _) = conversation("Lwaxana Troi");
-        assert!(requests
-            .rows
-            .iter()
-            .all(|r| r.project.as_deref() == Some("Messenger · requests")));
+        assert_eq!(
+            parent(requests),
+            Some(ids::inbox("facebook", "message_requests").uuid)
+        );
 
         // Every field render leaves unread is a problem, by its shape
         // alone, so a run over a real export says what it left out.
@@ -423,19 +417,22 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         // Groups: a group post is a post, its group the project; a group
         // left since is not named, and says so. A group comment is a
         // comment.
-        let project_of = |needle: &str| {
+        let group_of = |needle: &str| {
             docs.iter()
-                .flat_map(|d| &d.rows)
-                .find(|r| r.kind == "Facebook Post" && r.preview.contains(needle))
-                .and_then(|r| r.project.clone())
+                .find(|d| {
+                    d.rows
+                        .iter()
+                        .any(|r| r.kind == "Facebook Post" && r.preview.contains(needle))
+                })
+                .and_then(parent)
         };
         assert_eq!(
-            project_of("reunion at Boothby").as_deref(),
-            Some("Starfleet Academy Alumni")
+            group_of("reunion at Boothby"),
+            Some(ids::group("facebook", "Starfleet Academy Alumni").uuid)
         );
         assert_eq!(
-            project_of("Saurian brandy").as_deref(),
-            Some("Ten Forward Regulars")
+            group_of("Saurian brandy"),
+            Some(ids::group("facebook", "Ten Forward Regulars").uuid)
         );
         let comments_md = join(&comments_doc.sections);
         assert!(comments_md.contains("Proud of you, Ensign."), "{comments_md}");

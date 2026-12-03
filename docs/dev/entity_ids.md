@@ -5,7 +5,7 @@ doing more jobs than it looks like:
 
 - the **primary key** of `grid_rows`;
 - for chat/thread/page rows, the **`document_uuid`** of the rendered
-  document, and its **`conversation_uuid`**;
+  document;
 - the **`data-section-uuid` anchor** the renderer bakes into the
   markdown body, which the UI scrolls to and highlights;
 - half of a **`datalib:doc/…` name** that has been handed out;
@@ -185,7 +185,7 @@ from:
 |---|---|
 | `upstream_id` | The key the uuid was minted from: the upstream's own id where it has one, Datalib's key for a row it composes |
 | `upstream_entity_kind` | The `entity_kind` component — the upstream's vocabulary |
-| `upstream_account` | The account the record itself names; NULL when it names none. Not `account`, which is the login the mirror was fetched under |
+| `upstream_account` | The account the record itself names; NULL when it names none |
 
 Together with `provider` (its own column), `documents.source_id` (the
 source) and `created_at_utc` (the stamp) that is the entire recipe, so

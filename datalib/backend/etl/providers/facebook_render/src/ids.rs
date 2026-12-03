@@ -24,6 +24,8 @@ pub const KIND_COMMENT_VERSION: &str = "comment_version";
 pub const KIND_REACTION: &str = "reaction";
 pub const KIND_FRIEND: &str = "friend";
 pub const KIND_PEOPLE: &str = "people";
+pub const KIND_INBOX: &str = "inbox";
+pub const KIND_GROUP: &str = "group";
 pub const KIND_CONVERSATION: &str = "conversation";
 pub const KIND_MESSAGE: &str = "message";
 pub const KIND_MESSAGE_REACTION: &str = "message_reaction";
@@ -99,6 +101,18 @@ pub fn friend(source_id: &str, row_id: &str) -> Identity {
 /// The place every friend is filed under, one per source.
 pub fn people(source_id: &str) -> Identity {
     IDS.mint(source_id, KIND_PEOPLE, KIND_PEOPLE.to_string(), None)
+}
+
+/// A Messenger inbox, by the folder the export files its conversations
+/// in (`inbox`, `message_requests`).
+pub fn inbox(source_id: &str, folder: &str) -> Identity {
+    IDS.mint(source_id, KIND_INBOX, folder.to_string(), None)
+}
+
+/// A group, by its name: the export names a group post's group by name
+/// alone.
+pub fn group(source_id: &str, name: &str) -> Identity {
+    IDS.mint(source_id, KIND_GROUP, name.to_string(), None)
 }
 
 /// A Messenger conversation, by the id its directory ends in.

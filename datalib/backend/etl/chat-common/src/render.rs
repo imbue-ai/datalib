@@ -336,8 +336,6 @@ fn chat_names_shown(chat: &NormalizedChat) -> NormalizedChat {
         external_id: chat.external_id.clone(),
         upstream_account: chat.upstream_account.clone(),
         source_url: chat.source_url.clone(),
-        org_uuid: chat.org_uuid.clone(),
-        org_name: shown(&chat.org_name),
         render_units: Vec::new(),
         named_after: chat
             .named_after
@@ -988,7 +986,9 @@ fn tree_of(
     let mut chat_node = DataNodeRow::new(md, &chat.chat_uuid, source_id, profile.chat_kind)
         .named(Some(chat.display.clone()))
         .read_together();
-    if !chat.containers.iter().any(|c| c.is_place) {
+    // A chat is a place when nothing above it is one, and when a key finds
+    // its kind by name: a Claude project's page, in its organization.
+    if profile.chat_kind.key().is_some() || !chat.containers.iter().any(|c| c.is_place) {
         chat_node = chat_node.place();
     }
     // As the document row's backpointer: a document that is the whole chat
@@ -1136,7 +1136,7 @@ fn build_grid_rows(
             )
             .max_by_key(|(ms, _)| *ms),
     );
-    let conversation_name = Some(chat.display.clone());
+    let name = Some(chat.display.clone());
     let bodies: Vec<String> = doc.items.iter().map(message_body).collect();
 
     rows.extend(
@@ -1151,12 +1151,7 @@ fn build_grid_rows(
             .byte_size(Some(bodies.iter().map(|b| b.len() as i64).sum()))
             .item_count(Some(message_count(doc)))
             .author(chat.author.clone())
-            .account(chat.account.clone())
-            .org_uuid(chat.org_uuid.clone())
-            .org_name(chat.org_name.clone())
-            .project(chat.project.clone())
-            .conversation_name(conversation_name.clone())
-            .conversation_uuid(chat.chat_uuid.clone())
+            .name(name.clone())
             // What was said: no system events, none of the asides — a
             // tool call, a harness's injected preamble — and no version of
             // the conversation the account left; the page folds those away.
@@ -1230,12 +1225,6 @@ fn build_grid_rows(
                 .item_count(item.is_message().then_some(1))
                 .author(row_author(&item.author_display, item.author_kind))
                 .author_handle(item.author_handle.as_ref().map(|h| h.as_str().to_string()))
-                .account(chat.account.clone())
-                .org_uuid(chat.org_uuid.clone())
-                .org_name(chat.org_name.clone())
-                .project(chat.project.clone())
-                .conversation_name(conversation_name.clone())
-                .conversation_uuid(chat.chat_uuid.clone())
                 .message_index(Some(idx as i64))
                 .body(text)
                 // Per-message linkout wins; fall back to an attachment's URL.
@@ -1253,28 +1242,12 @@ fn build_grid_rows(
                 ),
         );
         for r in &item.reactions {
-            rows.extend(reaction_row(
-                profile,
-                chat,
-                doc,
-                r,
-                &conversation_name,
-                source_id,
-                problems,
-            ));
+            rows.extend(reaction_row(profile, chat, doc, r, source_id, problems));
         }
     }
     for group in &doc.orphan_reactions {
         for r in &group.reactions {
-            rows.extend(reaction_row(
-                profile,
-                chat,
-                doc,
-                r,
-                &conversation_name,
-                source_id,
-                problems,
-            ));
+            rows.extend(reaction_row(profile, chat, doc, r, source_id, problems));
         }
     }
     rows
@@ -1444,7 +1417,6 @@ fn reaction_row(
     chat: &NormalizedChat,
     doc: &NormalizedDoc,
     r: &crate::types::NormalizedReaction,
-    conversation_name: &Option<String>,
     source_id: &str,
     problems: &mut Vec<ProblemRow>,
 ) -> Option<GridRow> {
@@ -1465,12 +1437,6 @@ fn reaction_row(
         .author(row_author(&r.reactor_display, r.reactor_kind))
         .author_handle(r.reactor_handle.as_ref().map(|h| h.as_str().to_string()))
         .item_count((r.reactor_kind == AuthorKind::NoAuthor).then_some(i64::from(r.count)))
-        .account(chat.account.clone())
-        .org_uuid(chat.org_uuid.clone())
-        .org_name(chat.org_name.clone())
-        .project(chat.project.clone())
-        .conversation_name(conversation_name.clone())
-        .conversation_uuid(chat.chat_uuid.clone())
         .body(r.emoji.clone())
         .document_uuid(Some(doc.document_uuid.clone()))
         .build_or_record(
@@ -1608,8 +1574,6 @@ mod tests {
             source_url: None,
             upstream_account: None,
             title: None,
-            org_uuid: None,
-            org_name: None,
             render_units: vec![NormalizedDoc {
                 document_uuid: "22222222-2222-2222-2222-222222222222".to_string(),
                 source_ref: None,
@@ -3593,34 +3557,6 @@ mod tests {
         ));
         assert!(md.contains("(no timestamp)"), "{md}");
         assert!(!md.contains("1970"), "{md}");
-    }
-
-    #[test]
-    fn org_columns_populate_every_grid_row() {
-        let profile = RenderProfile {
-            provider: Provider::Test,
-            source_label: "Test".to_string(),
-            chat_kind: Kind::new("Test Chat"),
-            message_kind: Kind::new("Test Message"),
-            reaction_kind: Kind::new("Test Reaction"),
-            chat_entity_kind: ENTITY_KIND_CONVERSATION,
-            stamp_precision: RecordStampPrecision::Seconds,
-            render_version: 1,
-            text_format: TextFormat::Markdown,
-            layout: Layout::Conversation,
-            remote_media: None,
-        };
-        let mut chat = mk_chat();
-        chat.org_uuid = Some("org-123".to_string());
-        chat.org_name = Some("Starfleet".to_string());
-
-        let rows = rows_of(&profile, &chat);
-        // chat, message, and reaction rows all carry org_uuid/org_name.
-        assert!(rows.len() >= 3);
-        for r in &rows {
-            assert_eq!(r.org_uuid.as_deref(), Some("org-123"));
-            assert_eq!(r.org_name.as_deref(), Some("Starfleet"));
-        }
     }
 
     /// A reactor with a handle resolves to a contact as an author does,

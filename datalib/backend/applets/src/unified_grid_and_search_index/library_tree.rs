@@ -146,7 +146,7 @@ async fn items_at(
     let rows = s.repo.rows_by_uuids(&found).await.map_err(lookup)?;
     let conversations: Vec<String> = rows
         .iter()
-        .map(|r| r.conversation_uuid.clone())
+        .map(|r| r.document_uuid.clone().unwrap_or_else(|| r.uuid.clone()))
         .filter(|c| c != place && !below.contains(c))
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -156,11 +156,10 @@ async fn items_at(
     let mut out: BTreeSet<(String, String)> = items
         .into_iter()
         .map(|r| {
-            let name = if r.conversation_name.is_empty() {
-                "(no name)".to_string()
-            } else {
-                r.conversation_name
-            };
+            let name = r
+                .name
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "(no name)".to_string());
             (r.kind, name)
         })
         .collect();

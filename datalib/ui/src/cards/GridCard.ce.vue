@@ -840,12 +840,7 @@ function buildFilterCtx(colId: string, data: Row): FilterCtx | null {
   // conversation's from its own cell.
   const shown = row[colId];
   const label =
-    colId !== "author_ref" &&
-    colId !== "account" &&
-    spec.search.field !== colId &&
-    typeof shown === "string"
-      ? shown
-      : "";
+    colId !== "author_ref" && spec.search.field !== colId && typeof shown === "string" ? shown : "";
   return {
     key: spec.search.key,
     header: spec.header,
@@ -1323,12 +1318,11 @@ const ADAPTIVE_FIELDS: Record<string, keyof SearchRow> = {
   image: "image",
   score: "score",
   kind: "kind",
-  channel: "channel",
-  subject_ref: "conversation_name",
+  subject_ref: "document_uuid",
+  above_ref: "above_uuid",
   touched_at: "touched_at",
   author_ref: "author",
   contact_ref: "contact",
-  account: "account",
 };
 
 /// The preset's columns, or null when this card has none — or when the
@@ -1525,11 +1519,6 @@ function openInNewTab(row: Row) {
   window.open(href, "_blank", "noopener");
 }
 
-/// A cell's text, never its markup.
-const textFormatter: Formatter<Row> = (_r, _c, value) => ({
-  text: typeof value === "string" ? value : "",
-});
-
 /// The Author cell: a chip where the author has a handle, drawn from
 /// what `people` has answered so far; otherwise the name as shown.
 const authorFormatter: Formatter<Row> = (_r, _c, _v, _col, row) => {
@@ -1545,8 +1534,7 @@ const authorFormatter: Formatter<Row> = (_r, _c, _v, _col, row) => {
 const columnOverrides: Record<string, Partial<Column<Row>>> = {
   source_ref: { width: 150 },
   kind: { width: 110 },
-  conversation_name: { width: 200 },
-  channel: { width: 130 },
+  above_ref: { width: 130 },
   contact_ref: { width: 180 },
   email: { width: 200 },
   phone: { width: 130 },
@@ -1572,24 +1560,6 @@ const columnOverrides: Record<string, Partial<Column<Row>>> = {
       formatter: groupTitle("Author"),
       collapsed: false,
     },
-  },
-  account: {
-    formatter: textFormatter,
-    grouping: {
-      getter: (row: Row) => row.account ?? "",
-      formatter: groupTitle("Account"),
-      collapsed: false,
-    },
-  },
-  // Cell renders the human-readable org_name; the row also carries
-  // org_uuid (shown on hover) so filtering / scripts can target the
-  // stable opaque key.
-  org_name: {
-    width: 130,
-    formatter: (_r, _c, value, _col, row) => ({
-      text: value == null ? "" : String(value),
-      toolTip: row?.org_uuid ?? "",
-    }),
   },
 };
 
@@ -1782,15 +1752,15 @@ function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
   // Optional "Filter by Notion Page" entries, populated when the right-
   // clicked row has a non-empty `notion_page_uuid`. Lets users zoom into
   // all rows on a single Notion page from any cell of any row on that
-  // page — useful because the page UUID isn't always the same as
-  // conversation_uuid (e.g. comment threads use the discussion UUID).
+  // page — useful because the page UUID isn't always the row's
+  // document's (e.g. comment threads use the discussion UUID).
   const page = anchor?.notion_page_uuid;
   const notionCtx: FilterCtx | null = page
     ? {
         key: "notion_page",
         header: "Notion Page",
         value: formatSlugUuid(
-          anchor?.conversation_uuid === page ? (anchor?.conversation_name ?? "") : "",
+          anchor?.document_uuid === page ? (anchor?.document_ref?.label ?? "") : "",
           page,
         ),
       }
