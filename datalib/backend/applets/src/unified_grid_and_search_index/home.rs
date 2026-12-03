@@ -72,6 +72,14 @@ impl Home {
             .flatten())
     }
 
+    /// The folders above `uuid`, nearest first (`Store::folders_above`).
+    pub async fn folders_above(&self, uuid: &str) -> Result<Vec<String>> {
+        Ok(self
+            .with(false, async |s| s.folders_above(uuid).await)
+            .await?
+            .unwrap_or_default())
+    }
+
     async fn change<T>(
         &self,
         f: impl AsyncFnOnce(&Store) -> Result<Result<T, Refused>>,

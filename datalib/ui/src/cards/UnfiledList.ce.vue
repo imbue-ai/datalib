@@ -15,7 +15,7 @@ import { personSource, searchSource } from "./cardSources";
 import {
   addedSummary,
   addPeople,
-  chipLook,
+  personName,
   contactsById,
   movesPeople,
   NOBODY,
@@ -113,7 +113,7 @@ function openPerson(row: UnfiledRow) {
 function menu(row: UnfiledRow, targets: UnfiledRow[]): MenuEntry[] {
   // The name the row's chip shows, not the index's: "Slack user" where
   // the index has only the id.
-  const name = chipLook(row.handle, row.person.label, people.get(row.handle) ?? NOBODY).text;
+  const name = personName(row.handle, row.person.label, people.get(row.handle) ?? NOBODY);
   return [
     {
       name: targets.length === 1 ? "Add to contacts" : `Add ${targets.length} to contacts`,
