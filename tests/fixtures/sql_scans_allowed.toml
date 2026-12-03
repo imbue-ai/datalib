@@ -1536,3 +1536,28 @@ why = "A full render pages through every meeting, by design; a narrowed pass nam
 statement = "/* sql:granola_render.list_meeting_ids */ SELECT id FROM meetings ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE. The render lists every meeting it holds once a pass, so a meeting gone from the store has its document taken away; one id per meeting."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"call_log\" (\"_id\", \"jid_row_id\", \"from_me\", \"call_id\", \"transaction_id\", \"timestamp\", \"video_call\", \"duration\", \"call_result\", \"is_dnd_mode_on\", \"bytes_transferred\", \"group_jid_row_id\", \"is_joinable_group_call\", \"call_creator_device_jid_row_id\", \"call_random_id\", \"call_link_row_id\", \"call_type\", \"offer_silence_reason\", \"scheduled_id\", \"telecom_uuid\", \"terminated_by_device_switch\") SELECT \"_id\", \"jid_row_id\", \"from_me\", \"call_id\", \"transaction_id\", \"timestamp\", \"video_call\", \"duration\", \"call_result\", \"is_dnd_mode_on\", \"bytes_transferred\", \"group_jid_row_id\", \"is_joinable_group_call\", \"call_creator_device_jid_row_id\", \"call_random_id\", \"call_link_row_id\", \"call_type\", \"offer_silence_reason\", \"scheduled_id\", \"telecom_uuid\", \"terminated_by_device_switch\" FROM \"datalib_mirror_src\".\"call_log\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"message_call_log\" (\"message_row_id\", \"call_log_row_id\") SELECT \"message_row_id\", \"call_log_row_id\" FROM \"datalib_mirror_src\".\"message_call_log\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"message_location\" (\"message_row_id\", \"chat_row_id\", \"latitude\", \"longitude\", \"place_name\", \"place_address\", \"url\", \"live_location_share_duration\", \"live_location_sequence_number\", \"live_location_final_latitude\", \"live_location_final_longitude\", \"live_location_final_timestamp\", \"map_download_status\") SELECT \"message_row_id\", \"chat_row_id\", \"latitude\", \"longitude\", \"place_name\", \"place_address\", \"url\", \"live_location_share_duration\", \"live_location_sequence_number\", \"live_location_final_latitude\", \"live_location_final_longitude\", \"live_location_final_timestamp\", \"map_download_status\" FROM \"datalib_mirror_src\".\"message_location\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:whatsapp_render.list_calls */ SELECT m.message_row_id, c._id AS call_id, coalesce(j.raw_string, j.user || '@' || j.server) AS peer_jid, c.jid_row_id, c.video_call, c.duration, c.group_jid_row_id FROM message_call_log m JOIN call_log c ON c._id = m.call_log_row_id LEFT JOIN jid j ON j._id = c.jid_row_id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:whatsapp_render.list_locations */ SELECT message_row_id, latitude, longitude, live_location_final_latitude, live_location_final_longitude, place_name, place_address, url FROM message_location"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."

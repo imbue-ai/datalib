@@ -229,6 +229,23 @@ WHATSAPP_PHOTO_NOT_IN_BACKUP = (
     "|attachment|fetch_failed|Media/WhatsApp Images/holodeck-poker-night.jpg"
     " is not among the media files the backup holds"
 )
+# Worf's message of a type the render does not know, with no text: a
+# system line in the chat, and this row.
+WHATSAPP_TYPE_NOT_DRAWN = (
+    "ae76f3d0-fc3d-5122-8a45-66261f6f58a6"
+    "|warning|parse|markdown"
+    "|00000000-0000-8b1c-9241-3a10a9e8b6d0"
+    "|0b50e820-4c40-8003-9028-7c0d756b4da2"  # message TNG0024
+    "|message_type|uncovered_type"
+    "|message_type 87 with no text, which render does not know how to draw"
+)
+# A system notice in a chat the backup no longer has (TNG0027): nowhere
+# to show it, so it is dropped, and this info row says so.
+WHATSAPP_NOTICE_WITHOUT_CHAT = (
+    "789d712d-d134-586e-90dc-c64a7db41665"
+    "|info|parse|entity|message:27|||deliberate_loss"
+    "|a system notice in chat_row_id 999, which the backup no longer has"
+)
 # The parts of Slack messages the fixture holds that the render does not
 # draw: the away team's call, the roster's input box and Worf's
 # attachment of buttons alone. Each one's document says so.
@@ -395,7 +412,11 @@ EXPECTED_PROBLEMS = {
         ]
     ),
     "tng_pdfs": [PDFS_WITH_NO_TEXT, PDF_THAT_WILL_NOT_IDENTIFY],
-    "whatsapp": [WHATSAPP_PHOTO_NOT_IN_BACKUP],
+    "whatsapp": [
+        WHATSAPP_PHOTO_NOT_IN_BACKUP,
+        WHATSAPP_NOTICE_WITHOUT_CHAT,
+        WHATSAPP_TYPE_NOT_DRAWN,
+    ],
     "slack": sorted(
         [SLACK_CALL_NOT_SHOWN, SLACK_INPUT_NOT_SHOWN, SLACK_BUTTONS_NOT_SHOWN]
     ),
