@@ -2,10 +2,9 @@
 //! steps, and comments saying what an entry is. A program that sets up
 //! roots of its own (datalib's app) writes its own starter instead.
 
-use std::io::Write;
 use std::path::Path;
 
-use crate::config::{owner_only_options, root_config_path};
+use datalib_config::root_config_path;
 
 /// `data_root` is left out: it defaults to the file's own directory,
 /// keeping the root self-contained.
@@ -27,22 +26,11 @@ pub const STARTER_CONFIG: &str = r##"# A datalib-pipeline config: the steps to r
 /// Write [`STARTER_CONFIG`] as `root`'s config, creating the root, unless
 /// a config is already there. True when this call wrote it. Nothing else
 /// under the root is touched.
-///
-/// `create_new` makes the existence check and the write one syscall, so
-/// this never overwrites a config that arrived between them.
+/// A config that arrived meanwhile is kept, and a loop watching for one
+/// never reads this one half-written.
 pub fn write_starter_config(root: &Path) -> std::io::Result<bool> {
     datalib_runtime::layout::create_data_root(root)?;
-    match owner_only_options()
-        .create_new(true)
-        .open(root_config_path(root))
-    {
-        Ok(mut f) => {
-            f.write_all(STARTER_CONFIG.as_bytes())?;
-            Ok(true)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-        Err(e) => Err(e),
-    }
+    datalib_runtime::atomic::create_owner_only(&root_config_path(root), STARTER_CONFIG.as_bytes())
 }
 
 #[cfg(test)]

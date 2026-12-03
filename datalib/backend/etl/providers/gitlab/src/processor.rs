@@ -1,7 +1,7 @@
 //! The download `DataProcessor` for the `gitlab` source, planned when
 //! `api` is present; the render one is in `gitlab_render`. The source
-//! owns its raw store (open/commit/checkpoint); the orchestrator only
-//! drives `run`.
+//! owns its raw store (open/commit/checkpoint); the step's ingest driver
+//! (`datalib_step/lib/src/ingest.rs`) only calls `run`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -12,8 +12,10 @@ use async_trait::async_trait;
 use datalib_etl::processor::{DataProcessor, PlanContext, RunCtx};
 use datalib_etl_gitlab_config::{GitlabApiSync, GitlabConfig};
 use datalib_etl_web::http::LatchkeySettings;
+use datalib_etl_web::remote_media::{self, Options};
 
 use crate::ingest;
+use crate::ingest::schema_raw::{GitlabAttachmentRow, GitlabRemoteMediaRow};
 
 pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
     let db = ingest::RawDb::open(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
@@ -64,8 +66,8 @@ impl DataProcessor for GitlabIngest {
             .with_context(|| format!("gitlab: run stamp {:?}", ctx.now))?;
         let entity_db = ingest::db_path_for(&self.raw_path);
         let db = ingest::RawDb::open(&entity_db).await?;
-        let pool = db.pool().clone();
-        ctx.run_store(pool, None, |sealer| async {
+        let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
+        ctx.run_store(pool, Some(cas_pool), |sealer| async move {
             let targets = self
                 .sync
                 .merge_requests
@@ -85,13 +87,36 @@ impl DataProcessor for GitlabIngest {
                 sleep_between: Duration::ZERO,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
-                sealer: Some(sealer),
-                ..ingest::FetchOptions::new(db, now)
+                sealer: Some(sealer.clone()),
+                ..ingest::FetchOptions::new(db.clone(), now)
             })
             .await?;
+            let client = ingest::uploads_client(&self.latchkey);
+            let uploads = remote_media::fetch_own::<GitlabAttachmentRow>(
+                Options::of_run(db.pool(), db.cas(), ctx, &[], Some(&sealer)),
+                &ingest::uploads::Uploads { client: &client },
+            )
+            .await?;
+            let allows = ctx.allows();
+            let documents = if allows.is_empty() {
+                Default::default()
+            } else {
+                db.remote_media_documents(ctx.name).await?
+            };
+            let media = remote_media::fetch_allowed::<GitlabRemoteMediaRow>(
+                Options::of_run(db.pool(), db.cas(), ctx, &allows, Some(&sealer)),
+                |mr: &str| documents.get(mr).cloned(),
+            )
+            .await?;
             Ok(format!(
-                "mrs(new={} skipped_unchanged={}) discussions(new={}) pruned={} requests={}",
-                s.new_mrs, s.skipped_unchanged_mrs, s.new_discussions, s.pruned, s.requests,
+                "mrs(new={} skipped_unchanged={}) discussions(new={}) pruned={} requests={} {} {}",
+                s.new_mrs,
+                s.skipped_unchanged_mrs,
+                s.new_discussions,
+                s.pruned,
+                s.requests,
+                uploads.line_of("uploads"),
+                media.line(),
             ))
         })
         .await

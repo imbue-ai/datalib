@@ -1,0 +1,67 @@
+---
+source: datalib/backend/applets/src/unified_grid_and_search_index/serve_tests.rs
+expression: tree
+---
+Data  [area]
+  tng_lightroom  [data]
+    Lightroom catalog  [Lightroom catalog]
+      Collections  [Lightroom section]
+        Away missions  [Lightroom collection]
+          Risa  [Lightroom collection]
+            - troi_ten_forward.jpg  (Photo)
+          Shore leave  [Lightroom collection]
+        Crew portraits  [Lightroom collection]
+          - data_at_ops.dng  (Photo)
+          - picard_ready_room.dng  (Photo)
+          - worf_tactical.dng  (Photo)
+        Five stars  [Lightroom smart collection]
+        Hard Drive  [Lightroom published collection]
+          Ship's newsletter  [Lightroom published collection]
+            - picard_ready_room.dng  (Photo)
+        Quick Collection  [Lightroom collection]
+          - picard_ready_room.dng  (Photo)
+      Folders  [Lightroom section]
+        Pictures  [Lightroom folder]
+          Enterprise  [Lightroom folder]
+            Bridge  [Lightroom folder]
+              - data_at_ops.dng  (Photo)
+              - picard_ready_room.dng  (Photo)
+              - worf_tactical.dng  (Photo)
+            Holodeck  [Lightroom folder]
+            TenForward  [Lightroom folder]
+              - troi_ten_forward.jpg  (Photo)
+      Keywords  [Lightroom section]
+        Crew  [Lightroom keyword]
+          - data_at_ops.dng  (Photo)
+          - picard_ready_room.dng  (Photo)
+          - troi_ten_forward.jpg  (Photo)
+        Places  [Lightroom keyword]
+          Bridge  [Lightroom keyword]
+            - picard_ready_room.dng  (Photo)
+          Starbase  [Lightroom keyword]
+        Species  [Lightroom keyword]
+          Android  [Lightroom keyword]
+            - data_at_ops.dng  (Photo)
+      People  [Lightroom section]
+        Data  [Lightroom person]
+          - data_at_ops.dng  (Photo)
+        Deanna Troi  [Lightroom person]
+          - troi_ten_forward.jpg  (Photo)
+        Guinan  [Lightroom person]
+          - troi_ten_forward.jpg  (Photo)
+        Jean-Luc Picard  [Lightroom person]
+          - picard_ready_room.dng  (Photo)
+        Worf  [Lightroom person]
+          - worf_tactical.dng  (Photo)
+Applets  [area]
+Home  [area]
+Manage  [area]
+  Sources  [area]
+    tng_lightroom  [group]
+      ingest  [step]
+      render_markdown  [step]
+  Comparisons  [area]
+  Indexes  [area]
+  Applets  [area]
+  Packages  [area]
+  config.toml  [area]

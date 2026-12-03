@@ -24,17 +24,12 @@ const CROSS = "❌";
 test("the applet reports the fixture's documents indexed and embedded", async ({ request }) => {
   const search = await request.get("/applet/unified_grid_and_search_index/search?q=&limit=200");
   expect(search.ok(), `search API: HTTP ${search.status()}`).toBeTruthy();
-  const rows = ((await search.json()) as { rows: { markdown_uuid: string | null; kind: string }[] })
+  const rows = ((await search.json()) as { rows: { document_uuid: string | null; kind: string }[] })
     .rows;
-  const uuids = [...new Set(rows.map((r) => r.markdown_uuid).filter(Boolean))];
-  expect(uuids.length, "fixture rows must carry markdown_uuids").toBeGreaterThan(0);
-  // Filed for the grid alone, so the search index is meant not to have it.
-  const gridOnly = rows
-    .filter((r) => r.kind === "Notion Table of Contents")
-    .map((r) => r.markdown_uuid as string);
-
+  const uuids = [...new Set(rows.map((r) => r.document_uuid).filter(Boolean))];
+  expect(uuids.length, "fixture rows must carry document_uuids").toBeGreaterThan(0);
   const resp = await request.post("/applet/unified_grid_and_search_index/index_state", {
-    data: { markdown_uuids: uuids },
+    data: { document_uuids: uuids },
   });
   expect(resp.ok(), `index_state: HTTP ${resp.status()}`).toBeTruthy();
   const state = (await resp.json()) as {
@@ -52,19 +47,11 @@ test("the applet reports the fixture's documents indexed and embedded", async ({
   // Every uuid we asked about comes back — no silent omissions.
   expect(Object.keys(state.docs).sort()).toEqual([...uuids].sort());
 
-  const docs = Object.entries(state.docs).filter(([uuid]) => !gridOnly.includes(uuid));
+  const docs = Object.entries(state.docs);
   const notIndexed = docs.filter(([, v]) => v.indexed !== true);
   expect(notIndexed, "every fixture document should be in the search index").toEqual([]);
   const notEmbedded = docs.filter(([, v]) => v.embedded !== true);
   expect(notEmbedded, "every fixture document should be embedded").toEqual([]);
-
-  expect(gridOnly.length, "the fixture's Notion source has a table of contents").toBeGreaterThan(0);
-  for (const uuid of gridOnly) {
-    expect(state.docs[uuid], "left out of the search index").toEqual({
-      indexed: false,
-      embedded: false,
-    });
-  }
 });
 
 test("the columns are off by default and render check marks once shown", async ({ page }) => {

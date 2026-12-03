@@ -4,8 +4,8 @@
 use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, Detail, NormalizedContact};
 use datalib_etl::progress::Progress;
-use datalib_etl_contact_common::{render_all, ContactDoc, ContactRenderProfile};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_contact_common::{people_node, render_all, ContactDoc, ContactRenderProfile};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Input, Inputs};
 use datalib_handle::Handle;
 use serde_json::Value;
@@ -24,7 +24,7 @@ const GROUP_LABEL: &str = "Connections";
 pub fn render_connections(
     source: &Source<'_>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<FeedOutcome> {
     let db_path = db_path_for(source.raw_dir);
     if !db_path.exists() {
@@ -46,7 +46,7 @@ fn render_open(
     db: &RawDb,
     source: &Source<'_>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<FeedOutcome> {
     let Source {
         name: source_id,
@@ -65,6 +65,7 @@ fn render_open(
         anyhow::Ok((rows, changed))
     })?;
 
+    let lists_people = !rows.is_empty();
     let mut contacts: Vec<ContactDoc> = rows
         .iter()
         .map(|(row_id, p)| {
@@ -90,13 +91,14 @@ fn render_open(
     let profile = ContactRenderProfile {
         provider: Provider::Linkedin,
         source_label: "LinkedIn".to_string(),
-        contact_kind: "Contact".to_string(),
+        contact_kind: datalib_etl_contact_common::kinds::CONTACT,
         contact_entity_kind: ids::KIND_CONNECTION,
         account: account.map(str::to_string),
         render_version: RENDER_VERSION,
     };
     let summary = render_all(&profile, &contacts, source_id, progress, on_doc_complete)?;
     outcome.render_units.extend(summary.render_units);
+    outcome.lists_people = lists_people;
     Ok(outcome)
 }
 
@@ -143,7 +145,7 @@ fn to_contact(source_id: &str, p: &Value) -> ContactDoc {
         contact: person,
         doc_uuid: id.uuid,
         group_label: GROUP_LABEL.to_string(),
-        address_book: None,
+        address_book: Some(people_node(source_id, ids::people(source_id).uuid)),
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
@@ -155,7 +157,7 @@ fn to_contact(source_id: &str, p: &Value) -> ContactDoc {
 /// LinkedIn's `Connected On` is a bare `DD Mon YYYY` date (e.g.
 /// `16 Jun 2026`) — no time, no zone. The grid's `created_at` must be RFC
 /// 3339 with an explicit offset (the load step derives the sortable
-/// `created_at_utc` column from it via `split_record_stamp`), so we fabricate
+/// `created_at_utc` column from it via `record_stamp_utc`), so we fabricate
 /// midnight UTC for that day. The fabrication is deliberate and mirrors
 /// `datalib_time::parse_yyyy_mm_dd_assumed_utc`'s policy for
 /// date-only inputs: the day stays correct for sorting and the invented
@@ -289,14 +291,13 @@ mod tests {
     fn connected_on_normalizes_to_offset_bearing_midnight_utc() {
         // A bare `DD Mon YYYY` date must become a valid
         // offset-bearing created_at, and the result must round-trip through
-        // the same `split_record_stamp` the load step uses to build the
+        // the same `record_stamp_utc` the load step uses to build the
         // sortable `created_at_utc` column.
         let ts = connected_on_to_stamp("26 Oct 2020").unwrap();
         assert_eq!(ts, "2020-10-26T00:00:00+00:00");
-        let (utc, offset) = datalib_time::split_record_stamp(&ts)
+        let utc = datalib_time::record_stamp_utc(&ts)
             .expect("normalized created_at is parseable by the load step");
         assert_eq!(utc, "2020-10-26T00:00:00.000000Z");
-        assert_eq!(offset, "+00:00");
 
         // Empty / unparseable → no fabricated day.
         assert_eq!(connected_on_to_stamp(""), None);

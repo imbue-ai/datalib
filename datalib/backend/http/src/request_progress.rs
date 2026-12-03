@@ -6,9 +6,9 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
-use datalib_dag::supervisor::record::{LoopState, StepRow};
-use datalib_dag::supervisor::store::RequestRow;
-use datalib_dag::supervisor::tick::{StateKind, WaitKind};
+use datalib_supervisor_store::record::{LoopState, StepRow};
+use datalib_supervisor_store::state::{StateKind, WaitKind};
+use datalib_supervisor_store::store::RequestRow;
 use serde::Serialize;
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
@@ -48,8 +48,8 @@ pub struct RequestStep {
     pub state: Option<&'static str>,
     pub state_detail: Option<String>,
     /// What a `waiting` step waits for (`WaitKind`): `upstream`, `reader`,
-    /// `lock`, `disk_space`, `config` or `prepare`; null in any other
-    /// state.
+    /// `lock`, `disk_space`, `config`, `prepare`, `upgrade` or `backoff`;
+    /// null in any other state.
     pub waiting_for: Option<&'static str>,
     /// Its newest run. A step done without running for this request keeps
     /// an older one.
@@ -119,12 +119,7 @@ pub async fn get(
     };
     let checked = supervisor::load_config(&s.root).map_err(|e| (StatusCode::CONFLICT, e))?;
     let record = store.load_state().await.map_err(internal)?;
-    let mut progress = live_progress(
-        &s.root,
-        record.current_run.as_ref().map(|r| r.run_id.as_str()),
-    )
-    .await
-    .map_err(crate::unread)?;
+    let mut progress = live_progress(&s.root).await.map_err(crate::unread)?;
     let steps = scope(&checked.graph, &request.roots)
         .into_iter()
         .map(|(step, root)| {
@@ -135,7 +130,9 @@ pub async fn get(
                 state: rec.and_then(|r| r.state).map(StateKind::as_str),
                 state_detail: rec.and_then(|r| r.state_detail.clone()),
                 waiting_for: rec.and_then(|r| r.waiting_for).map(WaitKind::as_str),
-                last_run: rec.and_then(|r| r.last_run.as_ref()).map(DagStepRun::from),
+                last_run: rec
+                    .and_then(|r| r.last_invocation.as_ref())
+                    .map(DagStepRun::from),
                 progress: progress.remove(&step),
                 id: step,
             }
@@ -150,13 +147,15 @@ pub async fn get(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_dag::supervisor::store::RequestOutcome;
+    use datalib_supervisor_store::store::RequestOutcome;
 
     fn request(closed: Option<Option<RequestOutcome>>) -> RequestRow {
         RequestRow {
             id: "r".into(),
             roots: vec!["a/ingest".into()],
             opened_by: "ui".into(),
+            opened_at: "2026-09-01T10:00:00+00:00".into(),
+            closed_at: closed.map(|_| "2026-09-01T10:01:00+00:00".into()),
             stop_requested_by: None,
             closed,
             failed_step: None,
@@ -177,7 +176,6 @@ mod tests {
                 .iter()
                 .map(|(id, s)| (id.to_string(), s.clone()))
                 .collect(),
-            current_run: None,
         }
     }
 

@@ -42,8 +42,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser, Subcommand};
 use datalib_cli_help::Example;
-use datalib_dag::subprocess::{ENV_DATA_ROOT, ENV_NOW, ENV_STEP};
-use datalib_dag::FailureKind;
+use datalib_step_protocol::env::{DATALIB_DAG_DATA_ROOT, DATALIB_DAG_NOW, DATALIB_DAG_STEP};
+use datalib_step_protocol::FailureKind;
 
 use crate::events::Emitter;
 use crate::function::Function;
@@ -144,7 +144,7 @@ struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
     /// Fixed "now" timestamp (RFC 3339), stamped wherever this step
-    /// type records times (raw bookkeeping, `markdowns.rendered_at_utc`).
+    /// type records times (raw bookkeeping, problem rows).
     /// Falls back to `$DATALIB_DAG_NOW` (the runner exports one
     /// value so the whole run agrees), then the local clock.
     #[arg(long, global = true)]
@@ -177,13 +177,13 @@ struct Run {
     /// (`step_protocol.md` § Verbs).
     #[arg(long, conflicts_with_all = ["compact", "collect", "check"])]
     prepare: bool,
-    /// Appended by `datalib-pipeline free-disk-space
+    /// Appended by `datalib-pipeline compact
     /// --drop-old-versions-on-derived-data`: fold the history of a store
     /// nothing reads the history of into one commit, collect any other,
     /// and give back the disk (`step_protocol.md` § Compact and collect).
     #[arg(long, conflicts_with_all = ["collect", "check"])]
     compact: bool,
-    /// Appended by `datalib-pipeline free-disk-space`: delete what no commit of the
+    /// Appended by `datalib-pipeline compact`: delete what no commit of the
     /// step's store reaches, keeping every commit.
     #[arg(long, conflicts_with = "check")]
     collect: bool,
@@ -628,8 +628,8 @@ async fn main() {
         std::process::exit(topo_sort_config::run_cli(path, *check));
     }
 
-    let step_id = std::env::var(ENV_STEP).unwrap_or_else(|_| "step".to_string());
-    let data_root = std::env::var_os(ENV_DATA_ROOT)
+    let step_id = std::env::var(DATALIB_DAG_STEP).unwrap_or_else(|_| "step".to_string());
+    let data_root = std::env::var_os(DATALIB_DAG_DATA_ROOT)
         .map(PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
         .expect("no data root: set DATALIB_DAG_DATA_ROOT or run inside one");
@@ -695,12 +695,14 @@ async fn main() {
     let now = cli
         .now
         .clone()
-        .or_else(|| std::env::var(ENV_NOW).ok())
+        .or_else(|| std::env::var(DATALIB_DAG_NOW).ok())
         .unwrap_or_else(|| datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_secs());
     // Every stamp a step writes is split off this one string, so a
     // shape it cannot split is refused here rather than stored as-is.
     if let Err(e) = datalib_time::validate_iso_offset(&now) {
-        datalib_obs::status_line!("--now / ${ENV_NOW} must be RFC 3339 with an offset: {e}");
+        datalib_obs::status_line!(
+            "--now / ${DATALIB_DAG_NOW} must be RFC 3339 with an offset: {e}"
+        );
         std::process::exit(2);
     }
     let control = datalib_etl::control::DownloadControl {
@@ -879,7 +881,7 @@ async fn run_function(
                 data_root.join(&env.step),
                 params,
             )?;
-            let res = ingest::run(&planned, &env.step, now, control, emitter).await;
+            let res = ingest::run(&planned, data_root, &env.step, now, control, emitter).await;
             hints::emit_hint_on_failure(emitter, planned.source_type, &res);
             res
         }
@@ -1127,9 +1129,7 @@ fn interrupt_own_group() {
     // runner, and `eprintln!` panics on the failed write — which would
     // leave this process running, one line from the exit that ends it.
     //
-    // Safety: plain getpgrp/getpid/kill(2). Group 0 is the caller's own
-    // group; racing a member that has already exited is benign (ESRCH).
-    let group_leader = unsafe { libc::getpgrp() == libc::getpid() };
+    let group_leader = rustix::process::getpgrp() == rustix::process::getpid();
     if !group_leader {
         // Only the runner sets the variable that got us here, and it
         // makes every step a leader. Signalling group 0 from anywhere
@@ -1138,7 +1138,8 @@ fn interrupt_own_group() {
         std::process::exit(130);
     }
     datalib_parent_watch::report("the runner is gone; stopping this step and what it spawned");
-    unsafe { libc::kill(0, libc::SIGINT) };
+    // A member that has already exited is not reported, so ESRCH is benign.
+    let _ = rustix::process::kill_current_process_group(rustix::process::Signal::INT);
 }
 
 fn parse_batching(s: &str) -> Result<datalib_embedder::Batching, String> {

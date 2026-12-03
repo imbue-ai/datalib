@@ -9,10 +9,10 @@ use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "source_contacts", primary_key = "markdown_uuid, contact_key")]
+#[portable_table(table = "source_contacts", primary_key = "document_uuid, contact_key")]
 pub struct SourceContactRow {
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// The source's own id for the person: `NormalizedContact::key`.
     #[col(sql = "VARCHAR(256)")]
     pub contact_key: String,

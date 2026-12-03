@@ -16,6 +16,7 @@
 //! `datalib_etl_web::owed` (docs/dev/data_architecture_ingestion.md, "What is left to fetch").
 
 pub mod client;
+pub mod media;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -218,7 +219,6 @@ async fn sync_collecting<F: Forge>(
     opts: SyncOptions<'_>,
     found: RunProblems,
 ) -> Result<F::Summary> {
-    let _ = datalib_etl_web::latchkey::ensure_curl_router();
     let run = DownloadRun::start(&found, forge.pool(), &opts.run_config).await?;
     let fetcher = ChangeRequests {
         forge,

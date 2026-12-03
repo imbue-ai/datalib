@@ -9,7 +9,9 @@ use std::sync::Arc;
 use datalib_core::app_store::AppStore;
 use datalib_core::repo::DynAppRepo;
 
-use crate::{auth::ApiToken, embed::FrameAncestors, supervisor, usage, AppState};
+use crate::{
+    allowed_hosts::AllowedHosts, auth::ApiToken, embed::FrameAncestors, supervisor, usage, AppState,
+};
 
 /// Empties `system/tmp`, where the desktop app points a protected library's
 /// `TMPDIR` (`datalib/tauri/src/protected.rs`). Call it holding the root's
@@ -44,7 +46,8 @@ pub fn clear_protected_temp(root: &Path) {
 /// `binary_dir` goes first on every step's `PATH`, ahead of the config's
 /// own `binary_dir`; `now`, when given, stands in for the clock in every
 /// sync the loop runs (`--now`); `frame_ancestors` names who may frame the
-/// app page (`crate::embed`). Presentation
+/// app page (`crate::embed`), and `allowed_hosts` the `Host` names besides
+/// loopback the server answers to (`crate::allowed_hosts`). Presentation
 /// concerns (browser opening, telling a parent the URL) live in the
 /// binary's main, not here.
 pub async fn build_state(
@@ -53,6 +56,7 @@ pub async fn build_state(
     now: Option<String>,
     api_token: ApiToken,
     frame_ancestors: FrameAncestors,
+    allowed_hosts: AllowedHosts,
 ) -> anyhow::Result<AppState> {
     datalib_core::layout::create_data_root(&root)
         .map_err(|e| anyhow::anyhow!("create data root {}: {e}", root.display()))?;
@@ -98,6 +102,7 @@ pub async fn build_state(
             )),
             api_token,
             frame_ancestors: frame_ancestors.clone(),
+            allowed_hosts: allowed_hosts.clone(),
             usage: Arc::new(usage::UsageMonitor::new()),
             newer_root,
             shutting_down: Default::default(),
@@ -121,6 +126,7 @@ pub async fn build_state(
     let data_root = (*root).clone();
     let bin_override = binary_dir.clone();
     tokio::task::spawn_blocking(move || {
+        crate::frontend::rekey_by_blake3(&data_root);
         crate::config_upgrade::upgrade(&data_root);
         if let Ok(checked) = supervisor::load_config(&data_root) {
             crate::library_bin::bring_forward(&data_root, &checked, bin_override.as_deref());
@@ -216,6 +222,7 @@ pub async fn build_state(
         applets,
         api_token,
         frame_ancestors,
+        allowed_hosts,
         usage: monitor,
         newer_root: Vec::new(),
         shutting_down: Default::default(),
@@ -268,6 +275,7 @@ mod tests {
             None,
             token,
             Default::default(),
+            Default::default(),
         )
         .await
         .unwrap();
@@ -297,6 +305,7 @@ mod tests {
                 None,
                 token.clone(),
                 Default::default(),
+                Default::default(),
             )
             .await
             .unwrap(),
@@ -317,6 +326,7 @@ mod tests {
             None,
             None,
             token.clone(),
+            Default::default(),
             Default::default(),
         )
         .await
@@ -376,6 +386,7 @@ mod tests {
             None,
             token,
             Default::default(),
+            Default::default(),
         )
         .await
         .unwrap();
@@ -398,6 +409,7 @@ mod tests {
             None,
             None,
             token,
+            Default::default(),
             Default::default(),
         )
         .await
@@ -425,6 +437,7 @@ mod tests {
             None,
             None,
             token,
+            Default::default(),
             Default::default(),
         )
         .await

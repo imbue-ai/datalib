@@ -1,4 +1,4 @@
-"""lint_repo.py's checks on what can be misspelled: checks 11, 20, 23, 24 and 25."""
+"""lint_repo.py's checks on what can be misspelled: checks 11, 19, 20, 23, 24, 25, 26 and 27."""
 
 from __future__ import annotations
 
@@ -9,12 +9,16 @@ from lint_repo import (
     duplicate_sql_names,
     floating_images,
     floating_npx,
+    interned_outside_kinds_rs,
     reader_grant_problems,
     release_grant_problems,
     release_key_problems,
     server_step_program_problems,
+    sqlite_bypasses,
     step_program_mentions,
+    ui_code_sinks,
     unliteral_opens,
+    wrong_for_doltlite,
 )
 
 
@@ -495,6 +499,131 @@ class SqlNamesTest(unittest.TestCase):
             "b.rs": 'test_sql!("SELECT 1"); test_sql!("SELECT 1");\n',
         }
         self.assertEqual(duplicate_sql_names(files), {})
+
+
+class UiCodeSinkTest(unittest.TestCase):
+    UI = "datalib/ui/src/cards/x.ts"
+    CHAT_BODY = "datalib/ui/src/cards/ChatBody.ce.vue"
+
+    def test_every_spelling_of_a_sink_is_refused(self) -> None:
+        for line in [
+            "el.innerHTML = body;",
+            'el["innerHTML"] = body;',
+            "el['outerHTML'] = body;",
+            "el[`innerHTML`] += body;",
+            'Reflect.set(el, "innerHTML", body);',
+            'Object.defineProperty(el, "innerHTML", { value: body });',
+            'document.execCommand("insertHTML", false, body);',
+            "new Function(body);",
+            "Function(body)();",
+            "globalThis.Function(body)();",
+            "window.Function(body)();",
+            'self["Function"](body)();',
+            "eval(body);",
+            'setTimeout("run()", 1);',
+        ]:
+            with self.subTest(line=line):
+                hits, _ = ui_code_sinks(self.UI, f"  {line}\n")
+                self.assertEqual(hits, [f"  {self.UI}:1: {line}"])
+
+    def test_what_only_names_one_passes(self) -> None:
+        for line in [
+            "el.textContent = body;",
+            "const f: Function = g;",
+            "if (el.innerHTML === before) return;",
+            "// el.innerHTML = body;",
+        ]:
+            with self.subTest(line=line):
+                self.assertEqual(ui_code_sinks(self.UI, line), ([], set()))
+
+    def test_an_allowed_line_passes_and_no_other_line_of_its_file(self) -> None:
+        text = "    el.innerHTML = s.html;\n    el.innerHTML = other;\n"
+        hits, seen = ui_code_sinks(self.CHAT_BODY, text)
+        self.assertEqual(hits, [f"  {self.CHAT_BODY}:2: el.innerHTML = other;"])
+        self.assertEqual(seen, {(self.CHAT_BODY, "el.innerHTML = s.html;")})
+
+    def test_an_allowed_line_is_allowed_in_its_own_file_alone(self) -> None:
+        hits, _ = ui_code_sinks(self.UI, "el.innerHTML = s.html;\n")
+        self.assertEqual(len(hits), 1, hits)
+
+
+class InternedKindTest(unittest.TestCase):
+    """Check 26: a kind is composed only in a crate's `kinds.rs`."""
+
+    def test_a_call_outside_kinds_rs_is_refused_and_one_inside_is_not(self):
+        call = 'let k = Kind::interned(format!("{n} Chat"));\n'
+        files = {
+            "datalib/backend/etl/providers/x_render/src/kinds.rs": call,
+            "datalib/backend/etl/providers/x_render/src/render.rs": "fn f() {\n    "
+            + call,
+            "datalib/backend/applets/src/y_tests.rs": "datalib_schema::kinds::Kind::interned (s);\n",
+        }
+        self.assertEqual(
+            interned_outside_kinds_rs(files),
+            [
+                "datalib/backend/applets/src/y_tests.rs:1",
+                "datalib/backend/etl/providers/x_render/src/render.rs:2",
+            ],
+        )
+
+    def test_a_comment_naming_it_is_not_a_call(self):
+        files = {"a.rs": "/// Only a crate's kinds.rs calls `Kind::interned(..)`.\n"}
+        self.assertEqual(interned_outside_kinds_rs(files), [])
+
+
+class SqliteBindingsTest(unittest.TestCase):
+    """Check 27: SQLite's C API comes from the checked bindings."""
+
+    def test_a_hand_written_declaration_or_number_is_refused(self):
+        files = {
+            "datalib/backend/a/src/lib.rs": (
+                'extern "C" {\n'
+                "    fn sqlite3_db_config(db: *mut c_void, op: c_int, ...) -> c_int;\n"
+                "    pub fn sqlite3_create_function_v2(\n"
+                "        db: *mut c_void,\n"
+                "    ) -> c_int;\n"
+                "    static mut sqlite3_temp_directory: *mut c_char;\n"
+                "}\n"
+                "fn f() {\n    const SQLITE_BUSY: i32 = 5;\n}\n"
+            ),
+        }
+        self.assertEqual(
+            sqlite_bypasses(files, []),
+            [
+                "datalib/backend/a/src/lib.rs:2: declares sqlite3_db_config",
+                "datalib/backend/a/src/lib.rs:3: declares sqlite3_create_function_v2",
+                "datalib/backend/a/src/lib.rs:6: declares sqlite3_temp_directory",
+                "datalib/backend/a/src/lib.rs:9: copies the number of SQLITE_BUSY",
+            ],
+        )
+
+    def test_the_bindings_a_definition_and_a_comment_are_not(self):
+        files = {
+            "datalib/backend/a/src/lib.rs": (
+                "// fn sqlite3_free(p: *mut c_void);\n"
+                "use libsqlite3_sys::{sqlite3_db_config, SQLITE_BUSY};\n"
+                "unsafe { ffi::sqlite3_free(p.cast()); }\n"
+                "pub const SQLITE_MAX_VARIABLES: usize = datalib_sql::values::MAX_VARIABLES;\n"
+                "fn sqlite3_like(x: i32) -> i32 { x }\n"
+            ),
+            "datalib/backend/header_check/src/lib.rs": 'r"fn sqlite3_free(p: *mut c_void);"\n',
+        }
+        self.assertEqual(sqlite_bypasses(files, []), [])
+
+    def test_a_constant_the_bindings_have_wrong_is_refused(self):
+        build = (
+            "BINDINGS_WRONG_FOR_DOLTLITE = {\n"
+            '    "SQLITE_DBCONFIG_MAX": "the largest op number",\n'
+            '    "SQLITE_VERSION_NUMBER": "the bindings\' version",\n'
+            "}\n"
+        )
+        wrong = wrong_for_doltlite(build)
+        self.assertEqual(wrong, ["SQLITE_DBCONFIG_MAX", "SQLITE_VERSION_NUMBER"])
+        files = {"a.rs": "let v = libsqlite3_sys::SQLITE_VERSION_NUMBER;\n"}
+        self.assertEqual(
+            sqlite_bypasses(files, wrong),
+            ["a.rs:1: names SQLITE_VERSION_NUMBER, which the bindings have wrong"],
+        )
 
 
 if __name__ == "__main__":

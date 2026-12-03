@@ -1,0 +1,52 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# The Annotations app's store (`datalib_curated/datalib_annotations/`):
+# labels a person made and what a person or an agent said about things.
+# The `datalib_annotations` applet is its one writer; the grid applet
+# reads it. See README.md.
+rust_library(
+    name = "datalib_annotations",
+    srcs = [
+        "src/copy.rs",
+        "src/lib.rs",
+        "src/read.rs",
+        "src/rules.rs",
+        "src/schema.rs",
+        "src/tests.rs",
+    ],
+    crate_name = "datalib_annotations",
+    edition = "2021",
+    proc_macro_deps = ["//datalib/backend/etl/macros:datalib_etl_macros"],
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/contacts:datalib_contacts",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/handle:datalib_handle",
+        "//datalib/backend/id:datalib_id",
+        "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/store_meta:datalib_store_meta",
+        # For the `BulkUpsertable` impl `PortableTable` generates.
+        "//datalib/backend/table:datalib_table",
+        "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uri:datalib_uri",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:serde",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:strum",
+        "@datalib_crates//:tracing",
+        "@datalib_crates//:uuid",
+    ],
+)
+
+rust_test(
+    name = "annotations_unittests",
+    size = "small",
+    crate = ":datalib_annotations",
+    edition = "2021",
+    deps = [
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)

@@ -95,7 +95,7 @@ pub async fn record(
 ) -> Response {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
-    let query = req.uri().query().and_then(crate::auth::query_without_token);
+    let query = logged_query(req.uri().query());
     let page = header_text(&req, crate::ui_events::PAGE_HEADER);
     let card = header_text(&req, crate::ui_events::CARD_HEADER);
     let card_type = header_text(&req, crate::ui_events::CARD_TYPE_HEADER);
@@ -198,6 +198,11 @@ fn cost(ms: u64, rows_read: Option<u64>, bytes: Option<u64>) -> String {
     parts.join(", ")
 }
 
+/// The query as the line keeps it: without the token.
+fn logged_query(query: Option<&str>) -> Option<String> {
+    query.and_then(crate::auth::query_without_token)
+}
+
 fn header_text(req: &Request<Body>, name: &str) -> Option<String> {
     req.headers()
         .get(name)
@@ -283,6 +288,12 @@ mod tests {
         );
         assert_eq!(cost(3, Some(0), None), "3ms, 0 rows read");
         assert_eq!(cost(3, None, None), "3ms");
+    }
+
+    #[test]
+    fn a_query_is_logged_without_its_token() {
+        assert_eq!(logged_query(Some("token=t&x=1")), Some("x=1".to_string()));
+        assert_eq!(logged_query(None), None);
     }
 
     #[test]

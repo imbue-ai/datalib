@@ -42,7 +42,11 @@ every search key a photo has (`//tests/fixtures:ingested_lightroom`):
     collection (a saved search, so no member rows), and a publish
     service's collection,
   * a caption, a creator, a city and country, and GPS on one photo only,
-  * ratings 5, 4 and 3, and one photo unrated (NULL).
+  * ratings 5, 4 and 3, and one photo unrated (NULL),
+  * two photos (Troi's and Worf's) whose camera recorded no time zone:
+    `captureTime` is a bare clock reading, as in most real catalogs, and
+    no XMP packet here holds a date, so with no `capture_time_zone` the
+    render reads both as UTC.
 
 Content is TNG-themed, per this repo's fixture convention.
 """
@@ -277,6 +281,9 @@ ROOT_FOLDERS = [
 FOLDERS = [
     (1, "FOLDER-0001-ENTERPRISE", None, "Enterprise/Bridge/", 1),
     (2, "FOLDER-0002-TENFORWARD", 1, "Enterprise/TenForward/", 1),
+    # No photo is in it: an empty folder, which Lightroom's Folders panel
+    # lists all the same.
+    (3, "FOLDER-0003-HOLODECK", None, "Enterprise/Holodeck/", 1),
 ]
 
 # (id_local, id_global, baseName, extension, folder, originalFilename)
@@ -291,8 +298,8 @@ FILES = [
 IMAGES = [
     (101, "IMAGE-0101-PICARD", "2364-03-12T09:15:00-07:00", "RAW", 6000, 4000, 5, 11),
     (102, "IMAGE-0102-DATA", "2364-03-12T09:41:30-07:00", "RAW", 6000, 4000, 4, 12),
-    (103, "IMAGE-0103-TROI", "2364-03-13T20:02:11-07:00", "JPG", 4032, 3024, 3, 13),
-    (104, "IMAGE-0104-WORF", "2364-03-14T06:00:00-07:00", "RAW", 6000, 4000, None, 14),
+    (103, "IMAGE-0103-TROI", "2364-03-13T20:02:11", "JPG", 4032, 3024, 3, 13),
+    (104, "IMAGE-0104-WORF", "2364-03-14T06:00:00", "RAW", 6000, 4000, None, 14),
 ]
 
 # (id_local, id_global, keywordType, lc_name, name, parent). Lightroom roots
@@ -304,6 +311,8 @@ KEYWORDS = [
     (203, "KW-0203-ANDROID", None, "android", "Android", 206),
     (204, "KW-0204-PLACES", None, "places", "Places", 200),
     (206, "KW-0206-SPECIES", None, "species", "Species", 200),
+    # Applied to no photo.
+    (212, "KW-0212-STARBASE", None, "starbase", "Starbase", 204),
     (207, "KW-0207-PICARD", "person", "jean-luc picard", "Jean-Luc Picard", 200),
     (208, "KW-0208-DATA", "person", "data", "Data", 200),
     (209, "KW-0209-TROI", "person", "deanna troi", "Deanna Troi", 200),
@@ -353,6 +362,8 @@ COLLECTIONS = [
     (603, "com.adobe.ag.library.collection", "quick collection", None, 1),
     (604, "com.adobe.ag.library.smart_collection", "Five stars", None, 0),
     (605, "com.adobe.ag.library.collection", "Crew portraits", None, 0),
+    # Holds no photo.
+    (606, "com.adobe.ag.library.collection", "Shore leave", 601, 0),
 ]
 
 # (id_local, collection, image). The smart collection has none.

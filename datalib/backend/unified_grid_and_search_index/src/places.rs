@@ -1,6 +1,6 @@
 //! A library's tree, a level at a time: the places directly in a place, or
 //! at a source's top, in `(sort_key, uuid)` order, a page past a cursor.
-//! Every read is off `nodes_places`. What else is in a place is searched,
+//! Every read is off `data_nodes_places`. What else is in a place is searched,
 //! by [`crate::at_node`].
 
 use datalib_sql::{sql, Sql};
@@ -24,14 +24,6 @@ pub enum Parent {
 }
 
 impl Parent {
-    /// `source:<id>` names a source's top; anything else is a uuid.
-    pub fn parse(spelled: &str) -> Self {
-        match spelled.strip_prefix("source:") {
-            Some(id) => Parent::SourceTop(id.to_string()),
-            None => Parent::Node(spelled.to_string()),
-        }
-    }
-
     /// What [`level_sql`] binds as `?1`.
     pub fn bound(&self) -> &str {
         match self {
@@ -51,7 +43,7 @@ pub struct Place {
     /// The start of its own text: a Notion page has some, a channel none.
     pub preview: Option<String>,
     /// The document it is; `None` for a place that is none.
-    pub markdown_uuid: Option<String>,
+    pub document_uuid: Option<String>,
     /// Whether places lie below it.
     pub places_below: bool,
 }
@@ -94,10 +86,10 @@ pub fn level_sql(parent: &Parent) -> String {
         Parent::SourceTop(_) => "n.parent_uuid IS NULL AND n.source_id = ?1",
     };
     format!(
-        "SELECT n.uuid, n.sort_key, n.kind, n.name, g.preview, g.markdown_uuid, \
-             EXISTS (SELECT 1 FROM nodes b INDEXED BY nodes_places \
+        "SELECT n.uuid, n.sort_key, n.kind, n.name, g.preview, g.document_uuid, \
+             EXISTS (SELECT 1 FROM data_nodes b INDEXED BY data_nodes_places \
                      WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
-         FROM nodes n INDEXED BY nodes_places \
+         FROM data_nodes n INDEXED BY data_nodes_places \
          LEFT JOIN grid_rows g ON g.uuid = n.uuid \
          WHERE {level} AND n.is_place = 1 AND (n.sort_key, n.uuid) > (?2, ?3) \
          ORDER BY n.sort_key, n.uuid LIMIT ?4"
@@ -112,23 +104,77 @@ pub struct Node {
     pub source_id: String,
     pub kind: String,
     pub name: Option<String>,
+    /// The start of its own text, as on [`Place`].
+    pub preview: Option<String>,
     /// The document it is; `None` for a node that is none.
-    pub markdown_uuid: Option<String>,
+    pub document_uuid: Option<String>,
+    /// Whether places lie below it.
+    pub places_below: bool,
+}
+
+impl Node {
+    /// What it is called, as [`label`] says.
+    pub fn label(&self) -> String {
+        label(self.name.as_deref(), self.preview.as_deref(), &self.kind)
+    }
+}
+
+impl Place {
+    /// What it is called, as [`label`] says.
+    pub fn label(&self) -> String {
+        label(self.name.as_deref(), self.preview.as_deref(), &self.kind)
+    }
+}
+
+/// What a node is called wherever it is shown: its name, else the first
+/// line of its own text (an untitled Notion discussion), else its kind.
+pub fn label(name: Option<&str>, preview: Option<&str>, kind: &str) -> String {
+    let named = name.map(str::trim).filter(|n| !n.is_empty());
+    let text = preview
+        .map(str::trim)
+        .and_then(|t| t.lines().next())
+        .filter(|t| !t.is_empty());
+    named.or(text).unwrap_or(kind).to_string()
 }
 
 /// The node `?1` names.
 pub const NODE_SQL: Sql = sql!(
     "unified_grid_and_search_index.read_node",
-    "SELECT n.uuid, n.source_id, n.kind, n.name, g.markdown_uuid \
-     FROM nodes n INDEXED BY sqlite_autoindex_nodes_1 \
+    "SELECT n.uuid, n.source_id, n.kind, n.name, g.preview, g.document_uuid, \
+         EXISTS (SELECT 1 FROM data_nodes b INDEXED BY data_nodes_places \
+                 WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
+     FROM data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 \
      LEFT JOIN grid_rows g ON g.uuid = n.uuid \
      WHERE n.uuid = ?1"
 );
+
+/// One node and every node above it, its own first, then its parent, up to
+/// the top of its source: each by uuid, whether it is a place, and its
+/// source. Each step up is one read of the table's key.
+pub const ANCESTORS_SQL: Sql = sql!(
+    "unified_grid_and_search_index.read_node_ancestors",
+    "WITH RECURSIVE up(uuid, parent_uuid, is_place, source_id, depth) AS ( \
+         SELECT uuid, parent_uuid, is_place, source_id, 0 \
+         FROM data_nodes INDEXED BY sqlite_autoindex_data_nodes_1 WHERE uuid = ?1 \
+         UNION ALL \
+         SELECT n.uuid, n.parent_uuid, n.is_place, n.source_id, up.depth + 1 \
+         FROM data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 JOIN up ON n.uuid = up.parent_uuid \
+         WHERE up.depth < 64) \
+     SELECT uuid, is_place, source_id FROM up ORDER BY depth"
+);
+
+/// A node and the nodes above it, its own first ([`ANCESTORS_SQL`]).
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct Ancestor {
+    pub uuid: String,
+    pub is_place: bool,
+    pub source_id: String,
+}
 
 /// The sources that hold places at their top.
 pub const SOURCES_WITH_PLACES_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_sources_with_places",
     "SELECT DISTINCT source_id \
-     FROM nodes INDEXED BY nodes_places WHERE parent_uuid IS NULL AND is_place = 1 \
+     FROM data_nodes INDEXED BY data_nodes_places WHERE parent_uuid IS NULL AND is_place = 1 \
      ORDER BY source_id"
 );

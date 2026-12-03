@@ -3,16 +3,25 @@
 //! becomes, the folded block a run of tool traffic becomes, and the text
 //! helpers both read their JSON with.
 
+pub mod kinds;
 mod paged;
 
 pub use paged::{render_paged, titles, PagedOutcome, ReadClock, SessionRender};
 
+use datalib_etl::blob_cas::extension_for_content_type;
+use datalib_etl_agent_sessions::blobs::RecordBlobRow;
 use datalib_etl_chat_common::normalize::json_pretty_sorted;
-use datalib_etl_chat_common::types::{AuthorKind, ItemKind, NormalizedChatItem, UpstreamRef};
+use datalib_etl_chat_common::render::RenderProfile;
+use datalib_etl_chat_common::types::{
+    AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
+};
 use datalib_etl_render::html::{escape_text, md_code_block};
+use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_id::Identity;
-use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::kinds::Kind;
 use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
 
 /// The `render_unit_query` of an agent-session render's diff scan: the
 /// transcripts the diff since `?1` touched, by `transcripts.id`, over
@@ -30,13 +39,64 @@ pub const TRANSCRIPT_RENDER_UNITS_SQL: &str = "
     WHERE render_unit IS NOT NULL
 ";
 
+/// [`TRANSCRIPT_RENDER_UNITS_SQL`] for a store that keeps its records'
+/// images in the blob store: an edge in `record_blobs` that changed
+/// re-renders its transcript too.
+pub const TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL: &str = "
+    SELECT DISTINCT render_unit FROM (
+        SELECT coalesce(to_transcript_id, from_transcript_id) AS render_unit
+          FROM dolt_diff_records
+         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
+        UNION
+        SELECT coalesce(to_id, from_id)
+          FROM dolt_diff_transcripts
+         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
+        UNION
+        SELECT coalesce(to_transcript_id, from_transcript_id)
+          FROM dolt_diff_record_blobs
+         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
+    )
+    WHERE render_unit IS NOT NULL
+";
+
+/// `it`, with `images` attached: each a `(ref, media type)` the download
+/// filed an image's bytes under in the blob store, linked by its key.
+pub fn with_images<'a>(
+    mut it: NormalizedChatItem,
+    images: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+) -> NormalizedChatItem {
+    it.attachments = images
+        .into_iter()
+        .map(|(ref_id, mime_type)| {
+            let stem = ref_id.rsplit('/').next().unwrap_or(ref_id);
+            let file_name = match extension_for_content_type(mime_type) {
+                Some(ext) => format!("{stem}.{ext}"),
+                None => stem.to_string(),
+            };
+            NormalizedAttachment {
+                href: None,
+                file_name: Some(file_name),
+                mime_type: mime_type.map(str::to_string),
+                byte_len: None,
+                source_url: None,
+                ref_id: Some(ref_id.to_string()),
+                key: Some(FileKey::of::<RecordBlobRow>(ref_id)),
+            }
+        })
+        .collect();
+    if !it.attachments.is_empty() {
+        it.kind = ItemKind::Attachment;
+    }
+    it
+}
+
 /// One item of a transcript, as chat-common renders it.
 pub fn item(
     id: Identity,
     author_display: String,
     date_ms: Option<i64>,
     text: String,
-    kind_label: &str,
+    kind_label: Kind,
     is_aside: bool,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
@@ -54,7 +114,7 @@ pub fn item(
         labels: Vec::new(),
         system_note: None,
         source_url: None,
-        kind_label: Some(kind_label.to_string()),
+        kind_label: Some(kind_label),
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside,
         branch: Vec::new(),
@@ -74,6 +134,50 @@ pub fn details(summary: &str, body: &str) -> String {
         format!("<details><summary>{summary}</summary>\n\n</details>")
     } else {
         format!("<details><summary>{summary}</summary>\n\n{body}\n\n</details>")
+    }
+}
+
+/// Text the harness put into a session in the person's place (a
+/// skill's instructions, a hook's note, a reminder), folded like a tool
+/// step so its own headings stay shut until someone opens it.
+pub fn harness_details(text: &str) -> String {
+    details(&harness_summary(text), text)
+}
+
+/// What a harness message's fold says: the tag it opens with, the skill
+/// it loaded, or its first line.
+fn harness_summary(text: &str) -> String {
+    const SKILL: &str = "Base directory for this skill:";
+    const MAX_CHARS: usize = 80;
+    let text = text.trim_start();
+    if let Some(tag) = text
+        .strip_prefix('<')
+        .and_then(|rest| rest.split_once('>'))
+        .map(|(tag, _)| tag)
+        .filter(|tag| {
+            !tag.is_empty()
+                && tag.len() <= 40
+                && tag
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' '))
+        })
+    {
+        return tag.to_string();
+    }
+    let first = text.lines().next().unwrap_or_default();
+    if let Some(dir) = first.strip_prefix(SKILL) {
+        let name = dir.trim().trim_end_matches('/').rsplit('/').next();
+        if let Some(name) = name.filter(|n| !n.is_empty()) {
+            return format!("Skill: {name}");
+        }
+    }
+    let line = first.trim_start_matches('#').trim();
+    if line.is_empty() {
+        return "(no text)".to_string();
+    }
+    match line.char_indices().nth(MAX_CHARS) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line.to_string(),
     }
 }
 
@@ -115,19 +219,22 @@ pub fn project_of(cwd: &str) -> String {
 /// The project a session ran in: its working directory, a place. Upstream
 /// keeps no record of a project, so the directory is its key, and a
 /// project moved or renamed on disk is a new node.
-pub fn project_node(source_id: &str, kind: &str, id: Identity) -> DataNodeRow {
+pub fn project_node(source_id: &str, kind: Kind, id: Identity) -> DataNodeRow {
     let name = project_of(&id.natural_key);
     DataNodeRow::new("", id.uuid, source_id, kind)
         .named(Some(name))
         .upstream(id.entity_kind, id.natural_key, None)
         .place()
+        .owning_itself()
 }
 
 /// The session a sub-agent's transcript ran in, as that session's own
-/// document describes itself: read together, under the same project.
+/// document describes itself: read together, under the same project. It
+/// owns itself: the session is its own document, or, with no transcript
+/// of its own, emitted once ([`containers`]).
 pub fn parent_session_node(
     source_id: &str,
-    kind: &str,
+    kind: Kind,
     id: Identity,
     name: Option<&str>,
 ) -> DataNodeRow {
@@ -135,6 +242,53 @@ pub fn parent_session_node(
         .named(name.map(str::to_string))
         .upstream(id.entity_kind, id.natural_key, None)
         .read_together()
+        .owning_itself()
+}
+
+/// The render unit every project, and every parent session with no
+/// transcript of its own, is emitted under.
+pub const CONTAINERS_RENDER_UNIT: &str = "projects";
+pub const CONTAINERS_READ: &[&str] = &["transcripts"];
+
+/// `nodes`, emitted under [`CONTAINERS_RENDER_UNIT`] when it is stale.
+pub fn emit_containers(
+    ctx: &RenderCtx<'_>,
+    profile: &RenderProfile,
+    nodes: Vec<DataNodeRow>,
+) -> anyhow::Result<()> {
+    ctx.emit_containers(
+        &Containers {
+            render_unit_key: CONTAINERS_RENDER_UNIT,
+            reads: CONTAINERS_READ,
+            provider: profile.provider,
+            source_label: &profile.source_label,
+            render_version: profile.render_version,
+        },
+        || Ok(nodes),
+    )?;
+    Ok(())
+}
+
+/// Each container a transcript's chat names (`chains`, each top first: its
+/// project, then for a sub-agent its session), once, under the one above
+/// it; less a session that is a document of its own (`documents`, by
+/// uuid), which owns its node there.
+pub fn containers(
+    chains: impl IntoIterator<Item = Vec<DataNodeRow>>,
+    documents: &HashSet<String>,
+) -> Vec<DataNodeRow> {
+    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
+    for chain in chains {
+        let mut at = Lineage::top();
+        for node in chain {
+            let node = node.under(&at);
+            at = at.below(&node);
+            if !documents.contains(&node.uuid) {
+                out.entry(node.uuid.clone()).or_insert(node);
+            }
+        }
+    }
+    out.into_values().collect()
 }
 
 pub fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -191,6 +345,51 @@ mod tests {
         let f = fenced("a\n```\nb");
         assert!(f.starts_with("````\n"), "{f}");
         assert!(f.ends_with("\n````"), "{f}");
+    }
+
+    /// A loaded skill's instructions showed in full, headings and all,
+    /// in an opened tool group, where every tool step shows one line.
+    #[test]
+    fn a_harness_message_folds_under_what_it_is() {
+        let summary = |t: &str| {
+            let out = harness_details(t);
+            assert!(out.starts_with("<details><summary>"), "{out}");
+            assert!(out.contains(t.trim()), "the whole text opens: {out}");
+            out.split("</summary>").next().unwrap()["<details><summary>".len()..].to_string()
+        };
+        assert_eq!(
+            summary(
+                "Base directory for this skill: /a/skills/built-in-browser\n\n# Built-in browser"
+            ),
+            "Skill: built-in-browser"
+        );
+        assert_eq!(
+            summary("<task-notification>\n<task-id>b1</task-id>"),
+            "task-notification"
+        );
+        assert_eq!(
+            summary("<permissions instructions>\nSandbox"),
+            "permissions instructions"
+        );
+        assert_eq!(
+            summary("<collaboration_mode># Collaboration Mode"),
+            "collaboration_mode"
+        );
+        assert_eq!(
+            summary("# AGENTS.md instructions for /src\n\nRules"),
+            "AGENTS.md instructions for /src"
+        );
+        assert_eq!(
+            summary("You are operating in a git worktree.\nPath: /x"),
+            "You are operating in a git worktree."
+        );
+        let long = "x".repeat(100);
+        assert_eq!(summary(&long), format!("{}…", "x".repeat(80)));
+        assert_eq!(summary("<b>bold</b> text"), "b");
+        assert_eq!(
+            summary("<a href=\"x\">link</a>"),
+            "&lt;a href=\"x\"&gt;link&lt;/a&gt;"
+        );
     }
 
     #[test]

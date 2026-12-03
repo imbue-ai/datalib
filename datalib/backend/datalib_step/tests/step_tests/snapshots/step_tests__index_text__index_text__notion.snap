@@ -2,9 +2,9 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
-=== notion 00000000-0000-83c9-9b62-3a0c19713d6c Bridge Operations Handbook
+=== notion 00000000-0000-83c9-9b62-3a0c19713d6c Recommend we lower sensor gain to avoid tipping off the Romulans.
 --- chunk 0
-title: Bridge Operations Handbook | text: Source: Notion
+title: Recommend we lower sensor gain to avoid tipping off the Romulans. | text: Source: Notion
 
 > The USS Enterprise-D is on a deep-space survey near the Romulan Neutral Zone. Coordinate any sensor sweeps with Data before adjusting sensor gain.
 ## Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid> Tue Apr 15th, 2369 at 01:00
@@ -14,37 +14,13 @@ Recommend we lower sensor gain to avoid tipping off the Romulans.
 
 Concur, Commander. Reducing gain by 30%.
 
-=== notion 00000000-0000-86d5-851e-a6d36ec0864a Bridge Operations Handbook
+=== notion 00000000-0000-86d5-851e-a6d36ec0864a Make it so.
 --- chunk 0
-title: Bridge Operations Handbook | text: Source: Notion
+title: Make it so. | text: Source: Notion
 
 ## Beverly Crusher <beverly.crusher@enterprise.starfleet.invalid> Tue Apr 15th, 2369 at 01:10
 
 Make it so.
-
-=== notion 00000000-0000-8770-8cbd-edbb96f9dca9 notion storage
---- chunk 0
-title: notion storage | text: Source: notion
-
-# notion — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `notion/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `notion/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `notion/ingest/blobs.sqlite#cas_objects` |  | 0 rows | `00000000` |
-| Store | ingest | `notion/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#comment_anchors` |  | 1 row | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#comments` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#coverage` |  | 1 row | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#listed_pages` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#notion_attachments` |  | 0 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#page_comments` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#page_markdown` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#pages` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#tree` |  | 3 rows | `00000000` |
-| Table | ingest | `notion/ingest/entities.doltlite_db#users` |  | 4 rows | `00000000` |
 
 === notion 0b75b842-ba60-80f0-ab79-7448df7f2124 Incident Log: Stardate 47988.1
 --- chunk 0

@@ -27,9 +27,9 @@ filegroup(
 # since Mail's paths are not paths a Bazel output may have.
 genrule(
     name = "tng_apple_mail",
-    srcs = ["//tests/fixtures:make_apple_mail_folder.py"],
     outs = ["tng_apple_mail.tar"],
-    cmd = "python3 $(execpath //tests/fixtures:make_apple_mail_folder.py) $@",
+    cmd = "$(execpath //tests/fixtures:make_apple_mail_folder) $@",
+    tools = ["//tests/fixtures:make_apple_mail_folder"],
 )
 
 rust_library(
@@ -46,6 +46,7 @@ rust_library(
     ],
     visibility = ["//datalib:__subpackages__"],
     deps = [
+        "//datalib/backend/id:datalib_id",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/files:datalib_etl_files",
         "//datalib/backend/etl/sqlite_mirror:datalib_etl_sqlite_mirror",
@@ -57,6 +58,7 @@ rust_library(
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:base64",
+        "@datalib_crates//:blake3",
         "@datalib_crates//:chrono",
         "@datalib_crates//:mail-parser",
         "@datalib_crates//:serde",
@@ -114,6 +116,8 @@ rust_test(
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/app_schema:app_schema",
+        "//datalib/backend/remote_fetch:datalib_remote_fetch",
         ":datalib_etl_email",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:mail-parser",

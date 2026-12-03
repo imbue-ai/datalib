@@ -25,7 +25,7 @@ pub fn build_history(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
             let mut item = feeds::own_item(
                 ids::feed_item(source_id, ids::KIND_YOUTUBE_WATCH, &row.id, date_ms),
                 date_ms,
-                "YouTube Watch",
+                crate::kinds::YOUTUBE_WATCH,
                 problems,
             );
             let video = link(&row.payload, "/videoTitle", "/videoUrl");
@@ -60,7 +60,7 @@ pub fn build_subscriptions(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat>
             let mut item = feeds::own_item(
                 ids::feed_item(source_id, ids::KIND_YOUTUBE_SUBSCRIPTION, &row.id, None),
                 None,
-                "YouTube Subscription",
+                crate::kinds::YOUTUBE_SUBSCRIPTION,
                 Vec::new(),
             );
             item.text = link(&row.payload, "/channelTitle", "/channelUrl");
@@ -106,7 +106,7 @@ mod tests {
         }];
         let chats = build_history("gt", &rows);
         let item = &chats[0].render_units[0].items[0];
-        assert_eq!(chats[0].render_units[0].markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(chats[0].render_units[0].document_uuid, chats[0].chat_uuid);
         assert_eq!(
             item.text.as_deref(),
             Some(
@@ -127,7 +127,7 @@ mod tests {
         let [doc] = chats[0].render_units.as_slice() else {
             panic!("one document")
         };
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         let titles: Vec<_> = doc.items.iter().map(|i| i.text.as_deref()).collect();
         assert_eq!(titles, [Some("Data"), Some("Riker")]);
     }

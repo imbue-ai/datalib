@@ -25,14 +25,13 @@ use axum::{
 use datalib_photo_schema::{NormalizedPhoto, Pictures};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 use sqlx::Row;
 
 use datalib_sql::sql;
 use pictures::{Level, Size};
 
-const DATA_ROOT_ENV: &str = datalib_env::DATALIB_DAG_DATA_ROOT;
+const DATA_ROOT_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT;
 const COMPONENT_JS: &str = include_str!("component.js");
 const COMPONENT_NAME: &str = "photos";
 /// Which of a header's values says where a picture came from.
@@ -58,7 +57,7 @@ pub fn write_frontend(dir: &Path) -> Result<()> {
         .context("--frontend-dir needs a path whose last segment is the namespace")?
         .to_string();
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-    let hash = sha256_hex(COMPONENT_JS.as_bytes());
+    let hash = blake3_hex(COMPONENT_JS.as_bytes());
     let js = dir.join(format!("{hash}.js"));
     if !js.exists() {
         datalib_runtime::atomic::write(&js, COMPONENT_JS.as_bytes())
@@ -78,11 +77,8 @@ pub fn write_frontend(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+fn blake3_hex(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
 }
 
 pub fn serve(port: u16) -> Result<()> {
@@ -107,7 +103,7 @@ pub fn serve(port: u16) -> Result<()> {
         let gate = Arc::new(crate::gate::Gate::from_env(bound.port())?);
         let app = routes(Arc::new(root)).layer(middleware::from_fn_with_state(
             gate,
-            crate::unified_grid_and_search_index::require_gateway,
+            crate::gate::require_gateway,
         ));
         tracing::info!(address = %bound, "listening");
         crate::print_port(bound.port());
@@ -429,7 +425,7 @@ async fn image(
                 .await
                 .with_context(|| format!("read {}", path.display()))
                 .map_err(ours)?;
-            let etag = format!("\"{}\"", sha256_hex(&bytes));
+            let etag = format!("\"{}\"", blake3_hex(&bytes));
             Ok(picture(bytes, "original", &etag, &headers))
         }
         Some((path, ct)) => Err(not_found(format!(
@@ -629,8 +625,8 @@ mod tests {
             .unwrap();
         test_sql!(
             "INSERT INTO grid_rows (uuid, provider, kind, source_label, conversation_uuid, \
-     sort_key, entire_chat, preview, content_hash, is_document, touched_at_utc) \
-     VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, ?1, '', '', '', 0, ?2)"
+     sort_key, preview, body_hash_blake3, is_document, touched_at_utc) \
+     VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, ?1, '', '', 0, ?2)"
         )
         .query()
         .bind(uuid)

@@ -39,12 +39,16 @@ Worst hour: 03:00, at 0.44 degrees of drift.
 --- chunk 0
 title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it. | text: Codex — Sat 11 Apr 2364 10:00
 
+permissions instructions
+
 <permissions instructions>
 Filesystem sandboxing: `workspace-write`. Network access is off.
 
 
 --- chunk 1
 title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it. | text: Codex — Sat 11 Apr 2364 10:00
+
+AGENTS.md instructions for /Users/picard/src/enterprise
 
 # AGENTS.md instructions for /Users/picard/src/enterprise
 
@@ -62,6 +66,8 @@ Run `diag` before touching any deflector setting, and never lower a threshold be
 
 --- chunk 2
 title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it. | text: Codex — Sat 11 Apr 2364 10:00
+
+collaboration_mode
 
 <collaboration_mode># Collaboration Mode: Default
 
@@ -197,6 +203,8 @@ Thinking
 --- chunk 15
 title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it. | text: Codex — Sat 11 Apr 2364 10:03
 
+turn_aborted
+
 <turn_aborted>
 The user interrupted the previous turn on purpose.
 </turn_aborted>
@@ -208,7 +216,7 @@ title: Why does the replicator return cold Earl Grey? Screenshot attached. | tex
 
 Why does the replicator return cold Earl Grey? Screenshot attached.
 
-*[1 image(s) not shown]*
+image0.png
 
 
 --- chunk 1
@@ -254,6 +262,8 @@ Pattern buffer 7 is offline, so the replicator falls back to the cold profile. B
 --- chunk 0
 title: Audit the warp core containment logs and tell me what you find. | text: Codex — Mon 13 Apr 2364 09:15
 
+permissions instructions
+
 <permissions instructions>
 Filesystem sandboxing: `workspace-write`.
 
@@ -266,6 +276,8 @@ Audit the warp core containment logs and tell me what you find.
 
 --- chunk 2
 title: Audit the warp core containment logs and tell me what you find. | text: Codex — Mon 13 Apr 2364 09:15
+
+AGENTS.md instructions for /Users/picard/src/enterprise
 
 # AGENTS.md instructions for /Users/picard/src/enterprise
 
@@ -334,32 +346,36 @@ Output:
 --- chunk 8
 title: Audit the warp core containment logs and tell me what you find. | text: gpt-5.6-terra — Mon 13 Apr 2364 09:16
 
-Two events crossed 0.9, both at 02:14-02:15. That is the window to look at; everything else sits under 0.6.
+Tool call: view_image
+
+```json
+{
+  "path": "/Users/picard/src/enterprise/containment_plot.gif"
+}
+```
 
 
 --- chunk 9
-title: Audit the warp core containment logs and tell me what you find. | text: Me — Mon 13 Apr 2364 09:17
+title: Audit the warp core containment logs and tell me what you find. | text: Codex — Mon 13 Apr 2364 09:17
+
+Tool result: view_image
+
+image0.gif
+
+
+--- chunk 10
+title: Audit the warp core containment logs and tell me what you find. | text: gpt-5.6-terra — Mon 13 Apr 2364 09:17
+
+Two events crossed 0.9, both at 02:14-02:15. That is the window to look at; everything else sits under 0.6.
+
+
+--- chunk 11
+title: Audit the warp core containment logs and tell me what you find. | text: Me — Mon 13 Apr 2364 09:18
 
 <containment> readings look wrong to me. Check the sensor calibration?
 
 
---- chunk 10
+--- chunk 12
 title: Audit the warp core containment logs and tell me what you find. | text: gpt-5.6-terra — Mon 13 Apr 2364 09:18
 
 The sensor last calibrated stardate 41153.7; that is overdue.
-
-
-=== codex 00000000-0000-8cc7-9f7d-ce77bdd13483 codex storage
---- chunk 0
-title: codex storage | text: Source: codex
-
-# codex — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `codex/ingest` | <size> | 2 files | `00000000` |
-| Store | ingest | `codex/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `codex/ingest/entities.doltlite_db#ingested_files` |  | 4 rows | `00000000` |
-| Table | ingest | `codex/ingest/entities.doltlite_db#records` |  | 88 rows | `00000000` |
-| Table | ingest | `codex/ingest/entities.doltlite_db#transcripts` |  | 4 rows | `00000000` |

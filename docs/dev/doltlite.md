@@ -182,11 +182,11 @@ needs, and what it leaves behind:
 - **A Python that loads SQLite as a shared library**: Homebrew, the
   system Python, pyenv or Conda. The python-build-standalone builds that
   `uv python install`, mise and Rye fetch compile SQLite in, and the
-  package cannot replace it there. It does not say so clearly. On macOS
-  the import fails with `AttributeError: module '_sqlite3' has no
-  attribute '__file__'`. On Linux the import succeeds and the first read
-  fails with `file is not a database`. To use it with uv, name the
-  interpreter: `uv venv --python /opt/homebrew/bin/python3.13`.
+  package cannot replace it there. On Linux the import fails with
+  `DoltliteLoadError: Could not activate DoltLite as Python's sqlite3
+  engine`. On macOS it fails with `AttributeError: module '_sqlite3' has
+  no attribute '__file__'`. To use it with uv, name the interpreter:
+  `uv venv --python /opt/homebrew/bin/python3.13`.
 - **On macOS, a script to restart.** The import restarts the interpreter
   with doltlite preloaded, so whatever ran before it runs twice. It works
   for `python script.py` and `python -m pkg`, and fails under `python
@@ -195,12 +195,13 @@ needs, and what it leaves behind:
   `$TMPDIR/doltlite-shim-*`, and later starts reuse it
   (dolthub/doltlite-python#2). On Linux the import loads doltlite in
   place, so `python -c` works there.
-- **Clean up before starting a child process.** The import leaves
-  `_DOLTLITE_BOOTSTRAPPED` in the environment, and on macOS
-  `DYLD_INSERT_LIBRARIES` too, so every child process inherits them. A
-  child `python` that has the first without the preload skips its own
-  bootstrap and cannot read a store. Remove both from the child's
-  environment.
+- **On macOS, clean up before starting a child process.** The restart
+  leaves `DYLD_INSERT_LIBRARIES` in the environment, so every child
+  process inherits doltlite preloaded; remove it from the child's
+  environment. On Linux the import leaves nothing there. A child
+  `python` started with `_DOLTLITE_BOOTSTRAPPED=1` and no preload skips
+  loading doltlite, and its `import doltlite` fails with the same
+  `DoltliteLoadError`.
 
 `//datalib/backend/doltlite_facts:python_package_test` checks each of
 these, with the pinned wheel against a store the pinned CLI wrote. It
@@ -463,7 +464,7 @@ The common-use subset:
 
 ## How doltlite behaves
 
-Checked on the pinned doltlite (0.51.13) by the tests named at the top
+Checked on the pinned doltlite (0.51.16) by the tests named at the top
 of this page; a number measured on an older release names it. The
 two-process facts are measured with a writer that seals through the
 real `commit_run`, since a shell probe has been wrong about contention
@@ -523,23 +524,29 @@ doltlite repo, at the pinned tag.
   A commit that loses a race for its branch's HEAD
   fails with `cannot commit: database is busy or branch HEAD changed.
   Please retry your transaction.`
-- **A commit waits out every open in progress, read-only ones
-  included.** An open holds SQLite's SHARED lock on the store file until
-  it has loaded the store: it reads the chunk index saved at the last
-  checkpoint and replays everything written since. A commit publishes
-  under EXCLUSIVE on that file, so it waits for every such open to
-  finish and fails with `database is locked` once its busy timeout runs
-  out. A small store opens in milliseconds; a large one does not. A
-  6.8 GB raw store took 7 to 19 s to open, longer than sqlx's 5 s
-  default, and a migration of it failed with `database is locked` while
-  the server re-read the store's problems for each Manage refresh. Once
-  open, a connection takes the lock again only to catch up with a file
-  that has grown since.
-  `locks::a_commit_waits_out_a_read_only_open_and_fails_past_its_timeout`
-  checks it, with a reader in a second process frozen mid-open. Doltlite
-  has fixed this upstream (dolthub/doltlite#5257, after 0.51.15): a
-  read-only open takes the lock only to note where the log ends, and
-  replays without it. When the pin moves past it, this fact changes.
+- **A read-only open holds the store's read lock only to find where
+  the log ends.** It takes SQLite's SHARED lock on the store file, reads
+  the header and the last record written, and releases the lock before
+  it loads the chunk index saved at the last checkpoint and replays
+  everything written since (dolthub/doltlite#5257). A commit publishes
+  under EXCLUSIVE on that file, so it still waits for that first step,
+  but no longer for the replay. If a commit lands while it replays, the
+  open starts again under the lock and reads the new commit. Once open,
+  a connection takes the lock again only to catch up with a file that
+  has grown since.
+  `locks::a_read_only_open_replays_without_the_lock_and_a_commit_goes_through`
+  checks it, with a reader in a second process stopped between the two
+  at doltlite's own hook, `DOLTLITE_PAUSE_READONLY_OPEN_REPLAY`. Before
+  0.51.16 the open held the lock for the whole replay, so a writer
+  waited for every open in progress and failed with `database is
+  locked` once its busy timeout ran out: a 6.8 GB raw store took 7 to
+  19 s to open, and a migration of it failed while the server re-read
+  the store's problems for each Manage refresh. On a 490 MB log with no
+  checkpoint in it (the CLI built with the checkpoint threshold raised,
+  so the replay is long), an open took 1.7 s on 0.51.13 and held the
+  lock all that time, and a writer's `COMMIT` waited 1.75 s; on 0.51.16
+  the open took 1.3 s, held the lock for under 0.1 ms, and the `COMMIT`
+  took 2 ms.
 - **Doltlite does not refuse a second writer**; it only takes turns.
   Refusing one is our job, done by the per-file lock in `doltlite_raw`
   (`etl/README.md` § "One writer per file, by construction").
@@ -793,6 +800,14 @@ is the recipe in code.
   keys have an index.
 - **A `VIRTUAL` generated column with an index plans as an ordinary
   index search, not a covering one**; an expression index is covering.
+- **An expression index over a payload field lists that field's values
+  by seeks, reading no payload.** `CREATE INDEX … ON t
+  (json_extract(payload, '$.f'))`, made on a table that already holds
+  rows, serves a recursive `min()` past the value before, `INDEXED BY`
+  it, as one `SEARCH … USING COVERING INDEX` per value
+  (`plans::an_expression_index_lists_a_payload_fields_values_by_seeks`).
+  ChatGPT's and Claude's renders list the projects their conversations
+  are in this way.
 - **`rowid` on a table keyed by text is a hash of the key** and carries
   no order; a keyless table's rowids count up from 1. The rows
   themselves are stored in key order ([What a write costs](#what-a-write-costs)).
@@ -917,7 +932,7 @@ Creating and dropping a table in one open still appends chunks, though
   needs about the store's size again in free disk (upstream
   `doc/doltlite/dolt_gc.md`; not measured here).
 - `sqlite_mirror` and `file_inventory` run gc, and so does `datalib-pipeline
-  free-disk-space` on every step's doltlite store
+  compact` on every step's doltlite store
   (`doltlite_raw::collect_garbage`). With `--drop-old-versions-on-derived-data` it folds
   the render stores' history into one commit first
   (`doltlite_raw::fold_history`).
@@ -1150,10 +1165,11 @@ What each pin was taken for, newest first:
 
 | version | what it brought us |
 |---|---|
+| 0.51.16 | a read-only open replays the store without holding its read lock (dolthub/doltlite#5257), so a writer's commit no longer waits for a reader to finish opening a large store. Its PyPI wheel's `import doltlite` checks that it took over the `sqlite3` module and raises `DoltliteLoadError` where it did not, and leaves no marker in the environment on Linux. Three facts moved ([Locks and writers](#locks-and-writers), [Making the `sqlite3` module run on doltlite](#making-the-sqlite3-module-run-on-doltlite)). |
 | 0.51.13 | the amalgamation compiles BLAKE3's SIMD kernels itself (dolthub/doltlite#4956), so ours are gone. No fact moved. |
 | 0.51.12 | a plain SQLite file in WAL mode is checkpointed by itself (dolthub/doltlite#4402), and a writer waiting on one gets in between another process's transactions; under 0.51.3 the grid index's `-wal` reached 4 GB and a second writer could not open the file. Seven facts moved (each named in its section). |
 | 0.51.3 | upstream fixes to concurrent writes, merges and recovery; a `<store>@<commit>` open that finds the store busy waits under the busy timeout. None of our tables has a `DESC` key, so 0.51.0's change to how one is encoded touched no store of ours. Five facts moved. |
-| 0.50.16 | upstream fixes to concurrent writes and to recovery after an interrupted `VACUUM` or `dolt_gc()`; a plain SQLite file honours `journal_mode` (dolthub/doltlite#3740). Three facts moved. It does not reuse chunks 0.50.14 or earlier wrote: refilling such a table with the same rows appends about a copy of it once, which `datalib-pipeline free-disk-space` takes back. (0.50.17 was passed over: its read lock on a `<store>@<commit>` open gives up after about 100 ms, and our readers open that way.) |
+| 0.50.16 | upstream fixes to concurrent writes and to recovery after an interrupted `VACUUM` or `dolt_gc()`; a plain SQLite file honours `journal_mode` (dolthub/doltlite#3740). Three facts moved. It does not reuse chunks 0.50.14 or earlier wrote: refilling such a table with the same rows appends about a copy of it once, which `datalib-pipeline compact` takes back. (0.50.17 was passed over: its read lock on a `<store>@<commit>` open gives up after about 100 ms, and our readers open that way.) |
 | 0.50.14 | a detached open runs `IN` and `DISTINCT` (dolthub/doltlite#3392), so readers open `<store>@<commit>` directly |
 | 0.50.13 | a revision opened by path works on any file name (dolthub/doltlite#3231); an unindexed filter plans as scan + sort |
 | 0.50.12 | per-table modules registered on first use; `dolt_at_` and `dolt_history_` seek a text primary key; a ref-moving reader no longer refuses the writer's seals |
@@ -1233,8 +1249,20 @@ probe, and that nothing in the tree checks:
   open read-only connection stay on the pre-gc state for good, even
   across transactions. Nothing runs gc on a store a reader holds open,
   but confirm through sqlx before relying on either answer.
+- **How long a large store takes to open while it is being written.**
+  On a real library during a sync, with a 1–5 GB render store, the
+  first statement on each reopen took 1.1–2.8 s on 0.51.13, when the
+  open held the read lock through its replay, so the reopens and the
+  writer's commits waited on each other; how much of the time was
+  waiting is not known. On 0.51.16 the open holds the lock only to find
+  where the log ends, and a synthetic 2.6 GB store opens in about 2 ms. The
+  Manage counts skip a running step's stores on the strength of the
+  first number (`datalib/backend/problem_mutes/README.md`).
 - **Full-size numbers.** The 1.3 GB read-transaction measurement and
   the multi-GB open time were taken on 0.50.3 and earlier against real
   stores, and re-checked only on synthetic ones since. A 197 MB store
-  opens in 0.01 s on the shipped build; whether open time still grows
-  with the store is not known.
+  opens in 0.01 s on the shipped build, and a synthetic 2.6 GB one (one
+  table, 15 million rows in 300 commits, its writer still open) in
+  about 2 ms on 0.51.13 and 0.51.16 alike: a writer saves a checkpoint
+  every 8 MB of log, which keeps the replay short. Whether a real
+  store's open grows with its size is not known.

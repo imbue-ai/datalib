@@ -191,11 +191,10 @@ pub mod labels {
     use super::*;
 
     /// A label on a subject, which is a handle (`email:…`) or a contact
-    /// (`contact:<id>`), such as `REAL` (not spam). A row says
-    /// the label is in or out; no row says nobody knows. An agent's row
-    /// waits for a person (`reviewed_at_utc`); one the person overrode is
-    /// theirs (`manual`) and still names the agent, which said the
-    /// opposite.
+    /// (`contact:<id>`), such as `real` (not spam), in or out, and who
+    /// said so. Labels are the Annotations app's now: it copies these rows
+    /// once, and nothing else reads or writes the table but the ladder's
+    /// rung 4. A later rung drops it.
     #[derive(Debug, Clone, PortableTable)]
     #[portable_table(
         table = "labels",

@@ -8,7 +8,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import { lookupPackage, type PackageLookup } from "@/api";
 import { formatBytes } from "@/config/bytes";
 import { GALLERY, type GalleryEntry } from "@/config/packageGallery";
-import { packagesState } from "@/config/packages";
+import { homepageLink, packagesState } from "@/config/packages";
 
 const props = defineProps<{
   /// Does the add (or the update) once the person agrees. Throws with
@@ -92,6 +92,8 @@ const host = computed(() => {
   const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(url);
   return m ? `github.com/${m[1]}` : url.replace(/^https:\/\//, "").replace(/\/[^/]*$/, "");
 });
+
+const homepage = computed(() => homepageLink(found.value?.manifest.homepage));
 
 /// Gallery entries, each marked when this library already has it.
 const gallery = computed(() => {
@@ -207,7 +209,7 @@ onMounted(() => {
         <dd>{{ found.manifest.version }}</dd>
         <dt>From</dt>
         <dd>
-          <a v-if="found.manifest.homepage" :href="found.manifest.homepage" target="_blank">{{
+          <a v-if="homepage" :href="homepage" target="_blank" rel="noopener noreferrer">{{
             host
           }}</a>
           <template v-else>{{ host }}</template>

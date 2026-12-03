@@ -141,10 +141,12 @@ named in `MirrorOptions::sidecar_tables`.
 `wa_media_files.relative_path` is anchored at the backup root, with the
 `Media/` prefix, because that is exactly how `message_media.file_path`
 spells it and the join is the only thing linking a message to its bytes.
-A backup pulled without `Media/` mirrors fine and renders every
-attachment as a placeholder; copying `Media/` in later and re-running
-fills them in — render's diff scan follows a changed registry row back
-to its message.
+The table is an edge of the blob store's, one row per path (rung 1 of
+`schema_raw::LADDER` gave it the shape, keeping every row), so a
+document links each attachment by its key, the path, whether or not the
+file is held. A backup pulled without `Media/` mirrors fine and every
+attachment is drawn as not downloaded; copying `Media/` in later and
+re-running fills them in, under the links the documents already have.
 
 ## When part of a backup will not read
 
@@ -159,6 +161,16 @@ and every run tries them again:
 | part of `Media/` will not list | `listing:media` | the whole registry: it is not dropped and refilled that run, since a file the walk could not see is not gone |
 | a media file will not open to be hashed | `record:media:<path under Media/>` | its registry row; the refill goes on for every other file |
 | a media file's bytes will not read | `record:wa_media_files:<relative_path>` | its registry row, so the message names the file and says it is not fetched |
+
+A backup folder can be made by anyone (`etl/files/README.md` § "An
+export can be made by anyone"), so no symbolic link below the folder a
+person chose is followed. A link under `Media/` is a walk error, so a
+`listing:media` row naming it, and the registry is kept whole that run.
+`Media`, `Backups/wa.db.crypt15` and `Databases/msgstore.db.crypt15`
+are fixed names, checked part by part (`export_files::refuse_links_below`)
+before anything is read: a link at `Media` is that `listing:media` row
+with `Media/` not walked, one at `wa.db` is `phase:wa.db contacts`, and
+one at msgstore fails the step.
 
 A run reads again every file whose bytes the CAS lacks, so the
 `record:` rows are replaced whole each run that walks `Media/`; a run

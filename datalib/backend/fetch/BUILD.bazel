@@ -18,7 +18,6 @@ rust_library(
         "//datalib/backend/runtime:datalib_runtime",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:flate2",
-        "@datalib_crates//:libc",
         "@datalib_crates//:reqwest",
         "@datalib_crates//:rustls",
         "@datalib_crates//:sha2",

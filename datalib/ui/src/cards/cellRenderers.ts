@@ -18,6 +18,7 @@ import { ownRange, sparkline, windowDelta, type Sample } from "@/config/sparklin
 import { formatDuration, formatRelative, formatStamp } from "@/config/timeFormat";
 import { formatBytes } from "@/config/bytes";
 import { formatMicroUsd } from "./dashboardCharts";
+import { statusTone } from "./dashboard";
 import { fittingDateCell, parseStamp } from "./dates";
 
 /// The fields of one type among the specs. A `timestamp` cell reads "5
@@ -202,7 +203,7 @@ export function renderStatus(s: StatusView | null | undefined): HTMLElement {
   const wrap = document.createElement("span");
   if (!s) return wrap;
   const { key, label } = s;
-  wrap.className = `tg-status tg-status-${key.replace(/[\s_]+/g, "-")}`;
+  wrap.className = `tg-status tg-status-${key.replace(/[\s_]+/g, "-")} tone-${statusTone(key)}`;
   // The word, and then why it is that word. The glyph stands for the
   // word, so this is the only place either appears.
   wrap.title = s.detail ? `${label} — ${s.detail}` : label;
@@ -295,7 +296,9 @@ export function renderTimeseries(v: Timeseries | null | undefined): HTMLElement 
 /// A quantity's figure as the cell shows it.
 export function quantityText(q: Quantity | null | undefined): string {
   if (!q || q.value == null) return q?.note ?? "";
-  return q.unit === "seconds" ? formatDuration(q.value) : q.value.toLocaleString();
+  if (q.unit === "seconds") return formatDuration(q.value);
+  if (q.unit === "bytes") return formatBytes(q.value);
+  return q.value.toLocaleString();
 }
 
 export function renderQuantity(q: Quantity | null | undefined): HTMLElement {

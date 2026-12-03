@@ -10,10 +10,11 @@ use datalib_etl_google_drive::ingest::{db_path_for, RawDb};
 use datalib_etl_google_drive_config::GoogleDriveRenderConfig;
 use datalib_etl_render::inputs::{Inputs, RenderUnit};
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
+use datalib_schema::providers::Provider;
 
-use crate::render::{render_doc, DocInput, RENDER_VERSION};
+use crate::render::{render_doc, DocInput, RENDER_VERSION, SOURCE_LABEL};
 use crate::{ids, store};
 
 pub fn plan_render(
@@ -53,14 +54,15 @@ impl SourceRender for GoogleDriveRender {
             return Ok("no store yet".to_string());
         }
         // On this thread rather than as part of the `Send` future
-        // `async_trait` builds: the blob loader's future is not one rustc
-        // can prove `Send` for every lifetime.
+        // `async_trait` builds: the store's loader's future is not one
+        // rustc can prove `Send` for every lifetime.
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async {
                 let Some(db) = RawDb::open_reader(&db_path, ctx.raw_range().pin).await? else {
                     return Ok("nothing committed yet".to_string());
                 };
-                let result = render_all(&db, ctx).await;
+                let blob_step = datalib_etl::blob_cas::step_of_tree(raw_path);
+                let result = render_all(&db, ctx, &blob_step).await;
                 db.close().await;
                 result
             })
@@ -68,7 +70,12 @@ impl SourceRender for GoogleDriveRender {
     }
 }
 
-async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
+/// The render unit every folder and drive is emitted under. Which folders
+/// a Doc is in comes from all of these, so a change to any names it.
+const FOLDERS_RENDER_UNIT: &str = "folders";
+const FOLDERS_READ: &[&str] = &["folders", "drives", "file_parents", "files", "captures"];
+
+async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<String> {
     let head = db.pin().map(|p| p.commit().to_string());
     let listing = store::load(db, ctx.raw_range()).await?;
     let mut work: Vec<(String, store::Capture)> = listing
@@ -80,10 +87,19 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
     ctx.progress.set_length(Some(listing.docs.len() as u64));
 
     let mut render_units: Vec<RenderUnit> = Vec::new();
+    ctx.emit_containers(
+        &Containers {
+            render_unit_key: FOLDERS_RENDER_UNIT,
+            reads: FOLDERS_READ,
+            provider: Provider::GoogleDrive,
+            source_label: SOURCE_LABEL,
+            render_version: RENDER_VERSION,
+        },
+        || Ok(listing.places.containers(ctx.name, &listing.rendered_docs)),
+    )?;
     for (file_id, capture) in work {
         ctx.progress.inc(1);
         let native = store::native(db, &capture).await?;
-        let images = store::images(db, &capture).await?;
         let inputs = Inputs::default();
         let comments: &[(String, serde_json::Value)] = match listing.comments.get(&file_id) {
             Some(c) => c,
@@ -96,7 +112,7 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
                 entry: &listing.docs[&file_id],
                 capture: &capture,
                 native: native.as_ref(),
-                images: &images,
+                blob_step,
                 comments,
                 places: &listing.places,
             },

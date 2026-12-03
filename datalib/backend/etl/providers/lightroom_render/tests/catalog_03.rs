@@ -106,7 +106,7 @@ async fn every_photo_becomes_a_document_row() {
         assert!(row.is_document);
         assert_eq!(row.kind, "Photo");
         assert_eq!(row.item_count, Some(1));
-        assert_eq!(row.markdown_uuid.as_deref(), Some(row.uuid.as_str()));
+        assert_eq!(row.document_uuid.as_deref(), Some(row.uuid.as_str()));
         assert_eq!(row.image, Some(format!("datalib:photo/{}", row.uuid)));
         assert_eq!(b.photo.kind, MediaKind::Photo);
     }
@@ -249,14 +249,19 @@ async fn faces_keyword_trees_and_albums() {
     assert_eq!(terms(king, SearchTermKind::Rating), ["5"]);
 }
 
-/// A photo whose metadata records no offset is read as UTC and carries a
-/// warning, until the source names a zone.
+/// A photo whose metadata records no offset is read as UTC and answers to
+/// `time_zone:unknown`, until the source names a zone. The warning that
+/// counts such photos is the source's, not the photo's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
     let assumed = photos(None).await;
     let hesse = &assumed["Hermann_Hesse_2.jpg"];
     assert_eq!(hesse.photo.offset_from, Some(OffsetFrom::AssumedUtc));
-    assert_eq!(hesse.problems.len(), 1, "{:?}", hesse.problems);
+    assert!(hesse.problems.is_empty(), "{:?}", hesse.problems);
+    assert_eq!(
+        terms(hesse, SearchTermKind::TimeZone),
+        [photo::UNKNOWN_TIME_ZONE]
+    );
 
     let configured = photos(Some("Europe/Berlin")).await;
     let hesse = &configured["Hermann_Hesse_2.jpg"];
@@ -266,32 +271,35 @@ async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
         Some("2020-06-01T01:49:28+02:00")
     );
     assert!(hesse.problems.is_empty());
+    assert!(terms(hesse, SearchTermKind::TimeZone).is_empty());
 }
 
-/// Every folder a photo sits in is keyed by the catalog's id for it, which
-/// a rename keeps. Catalog 03 keeps its photos in their root folders, so
-/// this checks the roots; a level below one is read in `read.rs`'s tests.
+/// Every folder the catalog lists is keyed by the catalog's id for it,
+/// which a rename keeps, and every photo sits in one of them. Catalog 03
+/// keeps its photos in their root folders, so this checks the roots; a
+/// level below one is read in `tree.rs`'s tests.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_folder_is_keyed_by_its_catalog_id() {
     let catalog = load().await;
-    let mut levels = 0;
-    for image in catalog.images.values() {
-        let folders: Vec<_> = tree::of("lr", image, None)
-            .data_nodes
-            .into_iter()
-            .filter(|n| n.kind == "Lightroom folder")
-            .collect();
-        assert!(!folders.is_empty(), "{} sits in no folder", image.base_name);
-        for f in folders {
-            let table = f.upstream_entity_kind.as_deref();
-            assert!(
-                matches!(table, Some(tree::ROOT_FOLDER_TABLE | tree::FOLDER_TABLE)),
-                "{:?} in {:?} is keyed by its path",
-                f.name,
-                image.folder
-            );
-            levels += 1;
-        }
+    let folders: Vec<_> = tree::containers("lr", &catalog.containers, None)
+        .into_iter()
+        .filter(|n| n.kind == "Lightroom folder")
+        .collect();
+    assert!(!folders.is_empty(), "the catalog lists folders");
+    for f in &folders {
+        let table = f.upstream_entity_kind.as_deref();
+        assert!(
+            matches!(table, Some(tree::ROOT_FOLDER_TABLE | tree::FOLDER_TABLE)),
+            "{:?} is keyed by its path",
+            f.name,
+        );
     }
-    assert_eq!(levels, catalog.images.len(), "each photo sits in its root");
+    for image in catalog.images.values() {
+        let at = tree::of("lr", image, None).photo.parent_uuid;
+        assert!(
+            folders.iter().any(|f| Some(&f.uuid) == at.as_ref()),
+            "{} sits in no listed folder",
+            image.base_name
+        );
+    }
 }

@@ -1,5 +1,4 @@
-//! `POST /api/free_disk_space`, and `POST /api/compact`, its old spelling
-//! with `drop_old_versions_on_derived_data`: the loop the server runs
+//! `POST /api/compact`: the loop the server runs
 //! runs each step that takes the verbs with `--collect` appended, or
 //! `--compact` when old versions go, all of them when no target is named,
 //! and refuses a step that does not take them.
@@ -66,6 +65,7 @@ async fn boot(root: &Path, bin: &Path) -> AppState {
         None,
         ApiToken::from_value(TOKEN, root),
         Default::default(),
+        Default::default(),
     )
     .await
     .expect("the server boots");
@@ -109,34 +109,11 @@ async fn until_invoked_with(root: &Path, verb: &str, want: &[&str]) {
     }
 }
 
-/// With no targets, every built-in step is run with the verb, and not a
-/// step with a command of its own, which has never heard of the verb.
+/// Dropping old versions runs only a named step, with `--compact`; one the
+/// config lacks, or one that does not take the verb, is refused with the
+/// reason.
 #[tokio::test]
-async fn compact_with_no_targets_runs_every_step_that_takes_the_verb() {
-    let td = tempfile::tempdir().unwrap();
-    let root = td.path().join("root");
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("config.toml"), CONFIG).unwrap();
-    let state = boot(&root, &bin_dir_with_fake_step(td.path())).await;
-
-    let (status, body) = post(&state, "/api/compact", serde_json::json!({})).await;
-    assert!(
-        status == StatusCode::NO_CONTENT || status == StatusCode::ACCEPTED,
-        "{status}: {body}"
-    );
-    until_invoked_with(
-        &root,
-        "compact",
-        &["enterprise/ingest", "enterprise/render_markdown"],
-    )
-    .await;
-    assert!(state.sync.shutdown(Duration::from_secs(10)).await);
-}
-
-/// Only a named step is run; one the config lacks, or one that does not
-/// take the verb, is refused with the reason.
-#[tokio::test]
-async fn compact_runs_the_named_step_and_refuses_one_it_cannot() {
+async fn dropping_old_versions_runs_the_named_step_and_refuses_one_it_cannot() {
     let td = tempfile::tempdir().unwrap();
     let root = td.path().join("root");
     std::fs::create_dir_all(&root).unwrap();
@@ -146,7 +123,7 @@ async fn compact_runs_the_named_step_and_refuses_one_it_cannot() {
     let (status, body) = post(
         &state,
         "/api/compact",
-        serde_json::json!({"targets": ["enterprise/render_markdown"]}),
+        serde_json::json!({"drop_old_versions_on_derived_data": true, "targets": ["enterprise/render_markdown"]}),
     )
     .await;
     assert!(
@@ -158,7 +135,7 @@ async fn compact_runs_the_named_step_and_refuses_one_it_cannot() {
     let (status, body) = post(
         &state,
         "/api/compact",
-        serde_json::json!({"targets": ["borg/ingest"]}),
+        serde_json::json!({"drop_old_versions_on_derived_data": true, "targets": ["borg/ingest"]}),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -166,7 +143,7 @@ async fn compact_runs_the_named_step_and_refuses_one_it_cannot() {
     let (status, body) = post(
         &state,
         "/api/compact",
-        serde_json::json!({"targets": ["enterprise/captains_log"]}),
+        serde_json::json!({"drop_old_versions_on_derived_data": true, "targets": ["enterprise/captains_log"]}),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -174,18 +151,19 @@ async fn compact_runs_the_named_step_and_refuses_one_it_cannot() {
     assert!(state.sync.shutdown(Duration::from_secs(10)).await);
 }
 
-/// Freeing disk space without dropping old versions runs the same steps
-/// with `--collect`, and refuses a step that does not take it by that
-/// verb's name.
+/// With no targets and without dropping old versions, every built-in step
+/// is run with `--collect`, and not a step with a command of its own,
+/// which has never heard of the verb; a step that does not take it is
+/// refused by that verb's name.
 #[tokio::test]
-async fn free_disk_space_collects_every_step_that_takes_the_verb() {
+async fn compact_collects_every_step_that_takes_the_verb() {
     let td = tempfile::tempdir().unwrap();
     let root = td.path().join("root");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("config.toml"), CONFIG).unwrap();
     let state = boot(&root, &bin_dir_with_fake_step(td.path())).await;
 
-    let (status, body) = post(&state, "/api/free_disk_space", serde_json::json!({})).await;
+    let (status, body) = post(&state, "/api/compact", serde_json::json!({})).await;
     assert!(
         status == StatusCode::NO_CONTENT || status == StatusCode::ACCEPTED,
         "{status}: {body}"
@@ -203,7 +181,7 @@ async fn free_disk_space_collects_every_step_that_takes_the_verb() {
 
     let (status, body) = post(
         &state,
-        "/api/free_disk_space",
+        "/api/compact",
         serde_json::json!({"targets": ["enterprise/captains_log"]}),
     )
     .await;
@@ -214,7 +192,7 @@ async fn free_disk_space_collects_every_step_that_takes_the_verb() {
 
 /// `drop_old_versions_on_derived_data` runs them with `--compact`.
 #[tokio::test]
-async fn free_disk_space_dropping_old_versions_compacts() {
+async fn compact_dropping_old_versions_runs_compact() {
     let td = tempfile::tempdir().unwrap();
     let root = td.path().join("root");
     std::fs::create_dir_all(&root).unwrap();
@@ -223,7 +201,7 @@ async fn free_disk_space_dropping_old_versions_compacts() {
 
     let (status, body) = post(
         &state,
-        "/api/free_disk_space",
+        "/api/compact",
         serde_json::json!({"drop_old_versions_on_derived_data": true, "targets": ["enterprise/render_markdown"]}),
     )
     .await;
@@ -270,9 +248,9 @@ async fn config(state: &AppState) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-/// The `free_space` rows as (step, state, bytes freed).
-fn rows(free_space: &serde_json::Value) -> Vec<(String, String, Option<u64>)> {
-    free_space["steps"]
+/// The `compaction` rows as (step, state, bytes freed).
+fn rows(compaction: &serde_json::Value) -> Vec<(String, String, Option<u64>)> {
+    compaction["steps"]
         .as_array()
         .map(|steps| {
             steps
@@ -292,18 +270,18 @@ fn rows(free_space: &serde_json::Value) -> Vec<(String, String, Option<u64>)> {
         .unwrap_or_default()
 }
 
-async fn until_free_space(
+async fn until_compaction(
     state: &AppState,
     what: &str,
     done: impl Fn(&serde_json::Value) -> bool,
 ) -> serde_json::Value {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let free_space = config(state).await["free_space"].clone();
-        if done(&free_space) {
-            return free_space;
+        let compaction = config(state).await["compaction"].clone();
+        if done(&compaction) {
+            return compaction;
         }
-        assert!(Instant::now() < deadline, "never {what}: {free_space}");
+        assert!(Instant::now() < deadline, "never {what}: {compaction}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
@@ -312,7 +290,7 @@ async fn until_free_space(
 /// how each step it runs stands while it runs, with what each store
 /// gave back, and that it is over once it is.
 #[tokio::test]
-async fn free_disk_space_reports_each_step_as_it_goes() {
+async fn compact_reports_each_step_as_it_goes() {
     use std::os::unix::fs::PermissionsExt;
     let td = tempfile::tempdir().unwrap();
     let root = td.path().join("root");
@@ -328,18 +306,16 @@ async fn free_disk_space_reports_each_step_as_it_goes() {
     .unwrap();
     let state = boot(&root, &bin).await;
     assert_eq!(
-        config(&state).await["free_space"],
+        config(&state).await["compaction"],
         serde_json::Value::Null,
         "nothing asked yet"
     );
 
     let asking = {
         let state = state.clone();
-        tokio::spawn(
-            async move { post(&state, "/api/free_disk_space", serde_json::json!({})).await },
-        )
+        tokio::spawn(async move { post(&state, "/api/compact", serde_json::json!({})).await })
     };
-    let midway = until_free_space(&state, "reached the render", |f| {
+    let midway = until_compaction(&state, "reached the render", |f| {
         rows(f).get(1).is_some_and(|r| r.1 == "running")
     })
     .await;
@@ -362,7 +338,7 @@ async fn free_disk_space_reports_each_step_as_it_goes() {
     );
 
     std::fs::write(root.join("go"), "").unwrap();
-    let over = until_free_space(&state, "ended", |f| f["running"] == false).await;
+    let over = until_compaction(&state, "ended", |f| f["running"] == false).await;
     assert_eq!(over["error"], serde_json::Value::Null);
     assert_eq!(
         rows(&over),

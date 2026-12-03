@@ -2,7 +2,8 @@
 //! download walks the Takeout at `export.path`, unpacked or zipped, and lands the
 //! opted-in feeds into a provider-owned doltlite raw store, which
 //! `datalib_etl_google_takeout_render` renders. The source owns its raw
-//! store (open/commit/checkpoint); the orchestrator only drives `run`.
+//! store (open/commit/checkpoint); the step's ingest driver
+//! (`datalib_step/lib/src/ingest.rs`) only calls `run`.
 
 use datalib_etl_files::fingerprint_cache::{self, FingerprintCache};
 use std::path::PathBuf;

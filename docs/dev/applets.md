@@ -77,7 +77,7 @@ or digit-leading id would fail to parse at render time rather than at
 config load.
 
 The config loader checks this, id uniqueness and the reserved `user`
-id (`accept_applets` in `datalib/backend/dag/src/config.rs`). A bad
+id (`accept_applets` in `datalib/backend/config/src/lib.rs`). A bad
 entry is dropped and costs only its own applet: the gateway starts the
 rest, logs the diagnostic, and a request for the dropped one answers
 with it. Search is itself an applet, so one bad entry must not cost the
@@ -178,7 +178,7 @@ directory per **namespace**:
 ```
 system/frontend/
   user/                    components a person or an agent wrote
-    9f2a1c….js             a component, named by the sha256 of its bytes
+    9f2a1c….js             a component, named by the blake3 of its bytes
     tetris.json            metadata: what `comp.user.tetris` is
   slack_work/              written by the slack_work applet
     7ae808….js
@@ -189,7 +189,7 @@ Two kinds of file, and that is all:
 
 | File | Meaning |
 | --- | --- |
-| `<sha256>.js` | An ES module whose default export is the component factory. The server re-hashes it and skips the file if the name does not match its contents. |
+| `<blake3>.js` | An ES module whose default export is the component factory, named by the lowercase hex blake3 of its bytes. The server re-hashes it and skips the file if the name does not match its contents. Builds before blake3 named it by its sha256; `datalib-http` renames such a file at boot and rewrites each `<name>.json` that names it (`frontend::rekey_by_blake3`). |
 | `<name>.json` | Either `{title, description, component_hash, component_args, icon?, dev_tool?, serves?}` or `{renamed_to}`. |
 
 Each component document does two things: it defines
@@ -251,7 +251,7 @@ window where the gallery could scan a namespace that is missing.
 
 `user` is never touched, because nothing regenerates it — which is
 exactly why an applet may not take that id. The config loader rejects
-it (`datalib_dag::config::RESERVED_APPLET_ID`); an applet allowed to
+it (`datalib_config::RESERVED_APPLET_ID`); an applet allowed to
 claim `user` would have the user's own work deleted on the next
 reload.
 
@@ -422,7 +422,8 @@ writes the indexes, and by `datalib-applet`, which serves them.
 
 `datalib/backend/applets` — `datalib-applet`, one subcommand per
 applet (`slack`, `unified_grid_and_search_index`, `unified_time_series_index`,
-`datalib_contacts` and `photos`), the same shape as `datalib-step`.
+`datalib_contacts`, `datalib_annotations` and `photos`), the same shape
+as `datalib-step`.
 Each one's routes are in [`docs/user/applets.md`](../user/applets.md).
 It ships beside `datalib-step`, so a config names it bare. One binary
 rather than one per applet keeps the shared machinery in one place;
@@ -435,11 +436,11 @@ adding an applet is a subcommand plus a module.
   `datalib:photo/…` name with.
 - `unified_time_series_index` reads the points from each source's own
   store, at the commit the index recorded for it.
-- `datalib_contacts` is the one that writes: it is the only writer of
-  the contacts store under `datalib_curated/`, and like
-  `unified_grid_and_search_index` it contributes endpoints only. Its
-  routes are registered with what each says about itself, and `GET /`
-  and `--help` list them.
+- `datalib_contacts` and `datalib_annotations` write: each is the only
+  writer of its store under `datalib_curated/`, and like
+  `unified_grid_and_search_index` each contributes endpoints only.
+  Their routes are registered with what each says about itself
+  (`route_list.rs`), and `GET /` and `--help` list them.
 - `search` is not an applet: it answers one `/search` with no server,
   through the same function the route calls, so the command and the
   search box cannot drift apart.
@@ -454,7 +455,7 @@ crates, which keeps an applet a small program.
 
 Its three-level shape mirrors the Slack app, and follows from how the
 data is rendered: one document per *thread*, with every message in it
-carrying that thread's `markdown_uuid` and a `message_index`.
+carrying that thread's `document_uuid` and a `message_index`.
 
 | Level | Where it lives | What it shows |
 | --- | --- | --- |
@@ -470,5 +471,5 @@ costs more than one column until you open a thread.
 
 Going straight from a channel to "its" document would pick one
 arbitrary thread and make a 45-message channel look like it held a
-single message. Check what a `markdown_uuid` actually identifies before
+single message. Check what a `document_uuid` actually identifies before
 treating it as "the document for this thing".

@@ -147,17 +147,27 @@ pub fn dm_display_name(
     channel_id: &str,
     labels: &std::collections::BTreeMap<String, String>,
 ) -> String {
-    if !counterparts.is_empty() {
-        let names: Vec<&str> = counterparts
-            .iter()
-            .map(|u| labels.get(u).map(String::as_str).unwrap_or(u.as_str()))
-            .collect();
-        return format!("@{}", names.join(", "));
-    }
-    match name {
+    match dm_name(counterparts, name, labels) {
         Some(n) => format!("@{n}"),
         None => channel_id.to_string(),
     }
+}
+
+/// Who a DM is with, without the `@`: the names of the other people in
+/// it, else the DM's own name.
+pub fn dm_name(
+    counterparts: &[String],
+    name: Option<&str>,
+    labels: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    if counterparts.is_empty() {
+        return name.map(str::to_string);
+    }
+    let names: Vec<&str> = counterparts
+        .iter()
+        .map(|u| labels.get(u).map(String::as_str).unwrap_or(u.as_str()))
+        .collect();
+    Some(names.join(", "))
 }
 
 /// Per-fetch volatile fields split out of the `channels` content

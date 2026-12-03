@@ -12,6 +12,7 @@ use std::process::Stdio;
 
 use anyhow::{bail, Context, Result};
 use datalib_etl::progress::Progress;
+use rustix::process::{Pid, Signal};
 use serde::Deserialize;
 
 /// The step's one parameter, as a person writes it.
@@ -90,9 +91,8 @@ pub(crate) fn not_signed_in(group: &str, owed: usize, threshold: u64, detail: &s
     format!(
         "`{group}/embed` owes {owed} chunks, at least its `{PARAM}` of {threshold}, so they go \
          to Modal, and {detail}. Sign in with Modal's own CLI (`pip install modal`, then \
-         `modal setup`, which writes ~/.modal.toml), or give the step MODAL_TOKEN_ID and \
-         MODAL_TOKEN_SECRET (under a sync, also name them in DATALIB_CHILD_ENV); or raise \
-         `{PARAM}`, or take it out, to embed this source here"
+         `modal setup`, which writes ~/.modal.toml); or raise `{PARAM}`, or take it out, \
+         to embed this source here"
     )
 }
 
@@ -421,9 +421,14 @@ pub(crate) fn report(progress: &Progress, usage: &Usage, options: &Options) {
 /// Sends SIGTERM to the driver, which ends the Sandboxes it started and
 /// exits.
 pub(crate) fn interrupt(child: &tokio::process::Child) {
-    if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
-        // SAFETY: a pid this process spawned and has not reaped.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
+    // A pid this process spawned and has not reaped, so it is still the
+    // driver's.
+    if let Some(pid) = child
+        .id()
+        .and_then(|p| i32::try_from(p).ok())
+        .and_then(Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(pid, Signal::TERM);
     }
 }
 
@@ -509,16 +514,12 @@ mod tests {
             5000,
             "this machine is not signed in to Modal",
         );
-        for want in [
-            "gmail/embed",
-            "7000",
-            "5000",
-            "modal setup",
-            "MODAL_TOKEN_ID",
-            PARAM,
-        ] {
+        for want in ["gmail/embed", "7000", "5000", "modal setup", PARAM] {
             assert!(said.contains(want), "{want}: {said}");
         }
+        // Named there, a token reaches every child of the sync: custom and
+        // package steps, applets and latchkey.
+        assert!(!said.contains("DATALIB_CHILD_ENV"), "{said}");
     }
 
     #[test]

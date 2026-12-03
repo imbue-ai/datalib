@@ -108,7 +108,7 @@ impl Harness {
         &self,
     ) -> Result<(
         render::RenderSummary,
-        Vec<datalib_etl_render::grid_index::RenderedMarkdown>,
+        Vec<datalib_etl_render::grid_index::RenderedDocument>,
     )> {
         let mut emitted = Vec::new();
         let mut sink = |md| {
@@ -167,11 +167,11 @@ async fn scan_dedups_by_content_and_records_scanned_docs() -> Result<()> {
     let h = Harness::new();
     let s = h.scan().await?;
 
-    // 8 .pdf files in the tree; readme.txt must not be among them.
-    assert_eq!(s.pdfs_seen, 8, "walker should find exactly the .pdf files");
+    // 9 .pdf files in the tree; readme.txt must not be among them.
+    assert_eq!(s.pdfs_seen, 9, "walker should find exactly the .pdf files");
 
-    // captains_log.pdf and archive/captains_log_copy.pdf are byte-identical,
-    // so the 8 paths collapse to 7 distinct contents — minus the corrupt
+    // captains_log.pdf and its two copies under archive/ are byte-identical,
+    // so the 9 paths collapse to 7 distinct contents — minus the corrupt
     // one, which fails to identify. 6 real documents, 4 of them
     // convertible (neither scanned blueprint is; the mixed hull survey
     // is, for its one text page).
@@ -200,7 +200,7 @@ async fn scan_dedups_by_content_and_records_scanned_docs() -> Result<()> {
     .fetch_one(db.pool())
     .await?
     .get("c");
-    assert_eq!(dupes, 2, "both copies should resolve to the same document");
+    assert_eq!(dupes, 3, "every copy should resolve to the same document");
 
     // The image-only pages are recorded, not silently dropped. Three
     // documents carry one: the blueprint, its retitled twin, and the
@@ -541,12 +541,12 @@ async fn render_emits_markdown_with_page_anchors_matching_grid_rows() -> Result<
                 body.contains(&format!(r#"data-section-uuid="{}""#, r.uuid)),
                 "page row {} has no anchor in {}",
                 r.uuid,
-                m.markdown_uuid
+                m.document_uuid
             );
         }
         // What the `unified_grid_and_search_index` step consumes rides on the emitted
         // document itself.
-        assert!(!m.rows.is_empty(), "{} projected no rows", m.markdown_uuid);
+        assert!(!m.rows.is_empty(), "{} projected no rows", m.document_uuid);
     }
 
     // The two-page v2 log specifically: it is the revision, so it has
@@ -593,8 +593,8 @@ async fn every_row_names_the_document_it_rides_on() -> Result<()> {
         assert!(!m.rows.is_empty(), "a rendered doc must emit rows");
         for r in &m.rows {
             assert_eq!(
-                r.markdown_uuid.as_deref(),
-                Some(m.markdown_uuid.as_str()),
+                r.document_uuid.as_deref(),
+                Some(m.document_uuid.as_str()),
                 "{} row {} names a different document",
                 r.kind,
                 r.uuid
@@ -909,6 +909,38 @@ async fn a_document_no_path_names_goes() -> Result<()> {
         "archive/ still holds a copy of the log"
     );
     assert_eq!(after.len(), before.len() - 1);
+    Ok(())
+}
+
+/// The source's folders are the ones a PDF is in, at any depth: one that
+/// holds only PDFs that never render is one, one that holds no PDF or
+/// nothing at all is not, and one emptied of its PDFs goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_is_one_a_pdf_is_in() -> Result<()> {
+    let h = Harness::on_a_copy();
+    std::fs::create_dir_all(h.root.join("holodeck/programs/empty"))?;
+    std::fs::create_dir_all(h.root.join("sickbay"))?;
+    std::fs::write(h.root.join("sickbay/notes.txt"), b"not a PDF")?;
+    h.scan().await?;
+    let folders = || async {
+        let db = h.db().await;
+        let folders = db.folders().await;
+        db.close().await;
+        folders
+    };
+    assert_eq!(
+        folders().await?,
+        [
+            "archive",
+            "archive/2364",
+            "archive/2364/stardate_41153",
+            "engineering",
+            "holodeck",
+        ]
+    );
+    std::fs::remove_dir_all(h.root.join("engineering"))?;
+    h.scan().await?;
+    assert!(!folders().await?.contains(&"engineering".to_string()));
     Ok(())
 }
 

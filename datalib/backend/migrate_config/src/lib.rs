@@ -48,12 +48,15 @@
 //! 16. `backup_secrets.rs`: a WhatsApp or Signal ingest names the
 //!     variable holding its backup secret.
 //! 17. `check_verb.rs`: the `datalib-step` entry's `verbs` take `check`.
+//! 18. `annotations_applet.rs`: a config with the contacts app gets the
+//!     Annotations app beside it, which holds the contacts' labels.
 //!
 //! Every rewrite after `convert.rs` is also one `datalib-http` makes by
 //! itself ([`UNATTENDED`]), and every one before `explicit_steps.rs`
 //! reads the shape from before it.
 
 pub mod aggregator_drop;
+pub mod annotations_applet;
 pub mod backup_secrets;
 pub mod check_verb;
 pub mod conversation_settings;
@@ -83,7 +86,7 @@ pub use convert::Retired as LegacyFormat;
 /// both errors rather than silent no-ops: running the tool on the wrong
 /// file is the likeliest mistake, and the message should say so.
 pub fn detect(text: &str) -> Result<LegacyFormat> {
-    if text.trim().is_empty() || !datalib_dag::config::is_toml(text) {
+    if text.trim().is_empty() || !datalib_config::is_toml(text) {
         bail!(
             "this is not a TOML config. Pre-TOML `config.yaml` roots are no longer \
              convertible — set the root up again from the app, then delete the old file."
@@ -321,6 +324,17 @@ pub fn upgrade_backup_secrets(text: &str) -> Result<Option<String>> {
 
 /// Add `check` to `datalib-step`'s verbs (`check_verb.rs`). Refused,
 /// naming the program, when its `verbs` spans lines.
+/// Add the Annotations app beside the contacts app, which no longer holds
+/// labels (`annotations_applet.rs`).
+pub fn upgrade_annotations_applet(text: &str) -> Result<Option<String>> {
+    if !annotations_applet::is_retired(text).unwrap_or(false) {
+        return Ok(None);
+    }
+    let out = annotations_applet::rewrite(text)?;
+    refuse_a_loss(text, &out, str::to_string)?;
+    Ok(Some(out))
+}
+
 pub fn upgrade_check_verb(text: &str) -> Result<Option<String>> {
     if !check_verb::is_retired(text).unwrap_or(false) {
         return Ok(None);
@@ -342,8 +356,8 @@ pub fn upgrade_explicit_steps(text: &str) -> Result<Option<String>> {
     }
     let out = explicit_steps::rewrite(text)?;
     refuse_a_loss_between(
-        datalib_dag::config::check_text(text),
-        datalib_dag::config::check_text(&out),
+        datalib_dag::config_check::check_text(text),
+        datalib_dag::config_check::check_text(&out),
         str::to_string,
         &[],
     )?;
@@ -353,13 +367,13 @@ pub fn upgrade_explicit_steps(text: &str) -> Result<Option<String>> {
 /// What the loader makes of `text` once [`folded`] and then
 /// `explicit_steps.rs` have brought it to the shape the runner reads,
 /// which every other rewrite's text is a step or more short of.
-pub(crate) fn check_as_current(text: &str) -> datalib_dag::config::ConfigCheck {
+pub(crate) fn check_as_current(text: &str) -> datalib_dag::config_check::ConfigCheck {
     let folded = folded(text);
     let current = match explicit_steps::is_retired(&folded) {
         Ok(true) => explicit_steps::rewrite(&folded).ok(),
         _ => None,
     };
-    datalib_dag::config::check_text(current.as_deref().unwrap_or(&folded))
+    datalib_dag::config_check::check_text(current.as_deref().unwrap_or(&folded))
 }
 
 /// Fold each source's `keyword_index` into `grid_index`
@@ -479,7 +493,7 @@ pub struct Rewrite {
 /// Every unattended rewrite, in the order they are made. `datalib-http`
 /// runs these on its config, and a config the repo ships or documents is
 /// tested to need none of them.
-pub const UNATTENDED: [Rewrite; 17] = [
+pub const UNATTENDED: [Rewrite; 18] = [
     Rewrite {
         why: "has an id with capitals in it",
         what: "every group, step and applet id, and every function, is lower case, \
@@ -590,6 +604,12 @@ pub const UNATTENDED: [Rewrite; 17] = [
                ask each of its steps whether a sync would accept its params",
         run: upgrade_check_verb,
     },
+    Rewrite {
+        why: "has the contacts app and no Annotations app",
+        what: "labels on contacts and senders are the Annotations app's, so it is turned on \
+               beside the contacts app, which no longer holds them",
+        run: upgrade_annotations_applet,
+    },
 ];
 
 /// What [`upgrade_unattended`] made of a config.
@@ -634,8 +654,8 @@ fn refuse_a_loss_but(
 }
 
 fn refuse_a_loss_between(
-    before: datalib_dag::config::ConfigCheck,
-    after: datalib_dag::config::ConfigCheck,
+    before: datalib_dag::config_check::ConfigCheck,
+    after: datalib_dag::config_check::ConfigCheck,
     follow: impl Fn(&str) -> String,
     meant: &[String],
 ) -> Result<()> {
@@ -660,14 +680,14 @@ fn refuse_a_loss_between(
             } else {
                 format!(" ({})", lost.join(", "))
             },
-            after.render(std::path::Path::new(datalib_dag::config::CONFIG_FILE_NAME))
+            after.render(std::path::Path::new(datalib_config::CONFIG_FILE_NAME))
         );
     }
     Ok(())
 }
 
 /// Every entry that reached the graph, by kind and id.
-fn loaded(cfg: &datalib_dag::config::DagConfig) -> Vec<String> {
+fn loaded(cfg: &datalib_config::DagConfig) -> Vec<String> {
     let groups = cfg.groups.iter().map(|g| format!("group {}", g.id));
     let steps = cfg.steps.iter().map(|s| format!("step {}", s.id));
     let applets = cfg.applets.iter().map(|a| format!("applet {}", a.id));
@@ -676,22 +696,22 @@ fn loaded(cfg: &datalib_dag::config::DagConfig) -> Vec<String> {
 }
 
 fn verify(toml_text: &str) -> Result<()> {
-    let cfg = datalib_dag::config::parse(toml_text)?;
-    let specs = datalib_dag::config::to_specs(&cfg)?;
+    let cfg = datalib_config::parse(toml_text)?;
+    let specs = datalib_dag::config_check::to_specs(&cfg)?;
     datalib_dag::Graph::build(specs)?;
     Ok(())
 }
 
 pub fn resolve_input(arg: &Path) -> PathBuf {
     if arg.is_dir() {
-        arg.join(datalib_dag::config::CONFIG_FILE_NAME)
+        arg.join(datalib_config::CONFIG_FILE_NAME)
     } else {
         arg.to_path_buf()
     }
 }
 
 pub fn default_output(input: &Path) -> PathBuf {
-    input.with_file_name(datalib_dag::config::CONFIG_FILE_NAME)
+    input.with_file_name(datalib_config::CONFIG_FILE_NAME)
 }
 
 #[cfg(test)]
@@ -910,13 +930,13 @@ inputs = ["slack/render_markdown"]
             "{UNGROUPED}\n[checkpoint_cadence]\nat_most_every_secs = 30.0\n\n[run_history]\nmax_runs = 7\nmax_age_days = 3\n"
         );
         let out = convert(&text).unwrap();
-        let cfg: datalib_dag::config::DagConfig = toml::from_str(&out).unwrap();
+        let cfg: datalib_config::DagConfig = toml::from_str(&out).unwrap();
         assert_eq!(
             cfg.run_history,
-            Some(datalib_dag::config::RunHistory {
+            Some(datalib_config::RunHistory {
                 max_runs: 7,
                 max_age_days: 3,
-                ..datalib_dag::config::RunHistory::default()
+                ..datalib_config::RunHistory::default()
             })
         );
         assert_eq!(
@@ -998,7 +1018,7 @@ inputs = ["slack/render_markdown"]
             out.contains("[steps.params.fswalk]\npath = \"~/Documents\""),
             "{out}"
         );
-        let (cfg, diags) = datalib_dag::config::parse_graded(&out);
+        let (cfg, diags) = datalib_config::parse_graded(&out);
         assert!(diags.is_empty(), "{diags:?}\n{out}");
         assert!(!out.contains("gmail_api"), "{out}");
         assert!(
@@ -1102,7 +1122,7 @@ inputs = ["slack/render_markdown"]
         assert!(out.contains("id = \"exports/csv\""), "{out}");
         assert!(out.contains("command = \"my-exporter --flag\""), "{out}");
         // Applets are filed under the group their tree or id names.
-        let (cfg, diags) = datalib_dag::config::parse_graded(&out);
+        let (cfg, diags) = datalib_config::parse_graded(&out);
         assert!(diags.is_empty(), "{diags:?}\n{out}");
         let by_id = |id: &str| cfg.applets.iter().find(|a| a.id == id).unwrap().clone();
         assert_eq!(
@@ -1131,7 +1151,7 @@ inputs = ["slack/render_markdown"]
         assert!(!out.contains("qmd_aggregator"), "{out}");
         assert!(out.contains("\"*/render_markdown\""), "{out}");
         assert!(!out.contains("keyword_index"), "{out}");
-        let (cfg, diags) = datalib_dag::config::parse_graded(&out);
+        let (cfg, diags) = datalib_config::parse_graded(&out);
         assert!(diags.is_empty(), "{diags:?}\n{out}");
         assert_eq!(cfg.groups.len(), 2);
         assert_eq!(cfg.groups[0].name.as_deref(), Some("Work Slack"));
@@ -1321,7 +1341,10 @@ inputs = ["mail/render_markdown"]
         assert_eq!(upgrade_index_name("not [ toml").unwrap(), None);
         let out = upgrade_explicit_steps(&out).unwrap().unwrap();
         assert_eq!(upgrade_explicit_steps(&out).unwrap(), None);
-        assert!(datalib_dag::config::check_text(&out).is_clean(), "{out}");
+        assert!(
+            datalib_dag::config_check::check_text(&out).is_clean(),
+            "{out}"
+        );
         assert_eq!(convert(SHARED_QMD_INDEX).unwrap(), out);
     }
 

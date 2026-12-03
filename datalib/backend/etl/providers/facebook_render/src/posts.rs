@@ -26,8 +26,8 @@ use crate::processor::Owner;
 
 pub fn posts_profile() -> RenderProfile {
     profile(
-        "Facebook Post",
-        "Facebook Post Message",
+        crate::kinds::FACEBOOK_POST,
+        crate::kinds::FACEBOOK_POST_MESSAGE,
         ids::KIND_POST,
         TextFormat::Markdown,
     )
@@ -163,7 +163,12 @@ pub fn build_posts(rows: &PostRows<'_>, owner: &Owner) -> Vec<NormalizedChat> {
         match history.target {
             Some(i) => {
                 let earlier: Vec<&Version> = history.earlier(&texts[i].0).collect();
-                let items = version_items(&earlier, ids::KIND_POST_VERSION, POST_VERSION, owner);
+                let items = version_items(
+                    &earlier,
+                    ids::KIND_POST_VERSION,
+                    crate::kinds::FACEBOOK_POST_VERSION,
+                    owner,
+                );
                 let post = &mut chats[i].render_units[0].items;
                 if let Some(item) = post.last_mut() {
                     item.problems.extend(history.unshown_problems(&texts[i].0));
@@ -179,8 +184,6 @@ pub fn build_posts(rows: &PostRows<'_>, owner: &Owner) -> Vec<NormalizedChat> {
     }
     chats
 }
-
-const POST_VERSION: &str = "Facebook Post Version";
 
 /// The raw rows the posts feed reads, as `(row id, record)`.
 #[derive(Clone, Copy, Default)]
@@ -265,14 +268,19 @@ fn edited_post_not_in_export(
         "an edit of a post the export no longer has; rendered as a post of its own",
     ));
     let item = NormalizedChatItem {
-        kind_label: Some(POST_VERSION.to_string()),
+        kind_label: Some(crate::kinds::FACEBOOK_POST_VERSION),
         problems,
         ..chat_item(id, owner.author(), shown.date_ms, Some(text), Vec::new())
     };
     let display = display_for(None, Some(&shown.text), "Edited Facebook post");
     let mut chat = one_item_chat(&shown.row_id, inputs, display, None, item, owner);
     let earlier: Vec<&Version> = earlier.iter().collect();
-    let items = version_items(&earlier, ids::KIND_POST_VERSION, POST_VERSION, owner);
+    let items = version_items(
+        &earlier,
+        ids::KIND_POST_VERSION,
+        crate::kinds::FACEBOOK_POST_VERSION,
+        owner,
+    );
     chat.render_units[0].items.splice(0..0, items);
     chat
 }
@@ -519,7 +527,7 @@ fn one_item_chat(
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: post.uuid,
+            document_uuid: post.uuid,
             source_ref: None,
             items: vec![item],
         }],

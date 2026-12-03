@@ -8,14 +8,13 @@ import FirstRunView from "@/views/FirstRunView.vue";
 import ConfigErrorView from "@/views/ConfigErrorView.vue";
 import NewerRootView from "@/views/NewerRootView.vue";
 import PassIndicator from "@/components/PassIndicator.vue";
-import UpgradingView from "@/views/UpgradingView.vue";
 import { fetchConfig, openRequest, type ConfigResponse } from "@/api";
 import { newestAnswer, subscribeLive } from "@/live";
 import CommandBox from "@/components/CommandBox.vue";
 import LibraryCrumb from "@/components/LibraryCrumb.vue";
 import { isDesktopApp } from "@/desktop";
-import { freeSpaceView, upgradeView, upgrading } from "@/pass";
-import { showDataSources } from "@/surface";
+import { compactionView, missingData, upgradeView } from "@/pass";
+import { useUpgradeRows } from "@/upgradeRows";
 
 // The app window has no browser chrome, so it draws the two buttons a
 // tab would have; the browser keeps its own.
@@ -30,11 +29,7 @@ const underTitleBar = desktop && /Mac/.test(navigator.platform);
 const config = ref<ConfigResponse | null>(null);
 const checked = ref(false);
 
-// Lifted for this page by "Open Sources" on the upgrade screen, so a
-// source whose re-run fails can be fixed or turned off.
-const upgradeLifted = ref(false);
-
-const gate = computed<"first-run" | "newer-root" | "config-error" | "upgrading" | null>(() => {
+const gate = computed<"first-run" | "newer-root" | "config-error" | null>(() => {
   const c = config.value;
   if (!c) return null;
   // A refused root comes first: with no store open, "no config" and
@@ -42,15 +37,11 @@ const gate = computed<"first-run" | "newer-root" | "config-error" | "upgrading" 
   if (c.newer_root) return "newer-root";
   if (!c.exists) return "first-run";
   if (!c.app_ready) return "config-error";
-  // Nothing reads a store in another shape, so until the upgrade is done
-  // the cards would show refusals; the server re-runs what it needs.
-  return upgrading(c.upgrade) && !upgradeLifted.value ? "upgrading" : null;
+  // An upgrade does not close the library: while it runs, what the app
+  // shows may be incomplete, and the chip says so (AGENTS.md §"While an
+  // upgrade runs, the app may show less").
+  return null;
 });
-
-function openSourcesThroughTheUpgrade() {
-  upgradeLifted.value = true;
-  showDataSources();
-}
 
 /// Set once the cards have been shown. From then on the gate hides
 /// them rather than unmounting them: a config broken for a moment (an
@@ -89,13 +80,16 @@ function onInitialized() {
 
 // The toolbar's pills. A failed upgrade, or steps the launch found in a
 // shape this version does not read, come back on the next page load;
-// a finished "Free up disk space" stays dismissed, by its id, in this
+// a finished "Compact the library" stays dismissed, by its id, in this
 // browser, or it would greet every reload until the server restarts.
 const upgradeDismissed = ref(false);
+const upgradeRows = useUpgradeRows(() => config.value?.upgrade.request ?? null);
 const upgradePill = computed(() =>
-  config.value ? upgradeView(config.value.upgrade, upgradeDismissed.value) : null,
+  config.value
+    ? upgradeView(config.value.upgrade, upgradeRows.value, upgradeDismissed.value)
+    : null,
 );
-const DISMISSED_KEY = "datalib.dismissedFreeSpace";
+const DISMISSED_KEY = "datalib.dismissedCompaction";
 function readDismissed(): string[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]");
@@ -104,17 +98,17 @@ function readDismissed(): string[] {
     return [];
   }
 }
-const freeSpaceDismissed = ref<string[]>(readDismissed());
-const freeSpacePill = computed(() => {
-  const pass = config.value?.free_space ?? null;
-  return freeSpaceView(pass, !!pass && freeSpaceDismissed.value.includes(pass.id));
+const compactionDismissed = ref<string[]>(readDismissed());
+const compactionPill = computed(() => {
+  const pass = config.value?.compaction ?? null;
+  return compactionView(pass, !!pass && compactionDismissed.value.includes(pass.id));
 });
-function dismissFreeSpace() {
-  const id = config.value?.free_space?.id;
+function dismissCompaction() {
+  const id = config.value?.compaction?.id;
   if (!id) return;
-  freeSpaceDismissed.value = [...freeSpaceDismissed.value, id].slice(-20);
+  compactionDismissed.value = [...compactionDismissed.value, id].slice(-20);
   try {
-    localStorage.setItem(DISMISSED_KEY, JSON.stringify(freeSpaceDismissed.value));
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify(compactionDismissed.value));
   } catch {
     // Private windows and blocked storage: dismissed for this page only.
   }
@@ -139,7 +133,7 @@ onUnmounted(() => stop?.());
          first-run screen keeps the names, which are the way back to the
          other libraries; there is nothing yet to sync or search. -->
     <nav
-      v-if="!gate || gate === 'first-run' || gate === 'upgrading'"
+      v-if="!gate || gate === 'first-run'"
       class="datalib-toolbar"
       :class="{ 'datalib-toolbar--titlebar': underTitleBar }"
       aria-label="App"
@@ -157,15 +151,24 @@ onUnmounted(() => stop?.());
             @act="(steps) => openRequest(steps, 'upgrade')"
           />
           <PassIndicator
-            :view="freeSpacePill"
-            testid="free-space-pill"
-            @dismiss="dismissFreeSpace"
+            :view="compactionPill"
+            testid="compaction-pill"
+            @dismiss="dismissCompaction"
           />
           <SyncProgressChrome />
         </div>
         <div class="datalib-toolbar-search"><CommandBox /></div>
       </template>
     </nav>
+    <p
+      v-if="!gate && config && missingData(config.upgrade)"
+      class="datalib-upgrade-strip"
+      role="status"
+      data-testid="upgrade-strip"
+    >
+      Datalib is updating your library for this version. Until it is done, results in the app may be
+      incomplete or broken.
+    </p>
 
     <!-- The cards go edge to edge; the gates keep the shell's
          padding, set here. -->
@@ -180,11 +183,6 @@ onUnmounted(() => stop?.());
         v-else-if="gate === 'config-error' && config"
         :config="config"
         @saved="refresh"
-      />
-      <UpgradingView
-        v-else-if="gate === 'upgrading' && config"
-        :upgrade="config.upgrade"
-        @open-sources="openSourcesThroughTheUpgrade"
       />
     </div>
     <div v-if="cardsShown" v-show="!gate" class="datalib-cards">
@@ -213,6 +211,15 @@ onUnmounted(() => stop?.());
   flex-direction: column;
   min-height: 100vh;
   box-sizing: border-box;
+}
+.datalib-upgrade-strip {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 3px 14px;
+  border-bottom: 1px solid var(--datalib-warn-border);
+  background: var(--datalib-warn-bg);
+  color: var(--datalib-warn-fg);
+  font-size: var(--datalib-font-size-small);
 }
 .datalib-gate {
   flex: 1 1 auto;

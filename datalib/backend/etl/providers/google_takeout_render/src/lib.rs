@@ -5,6 +5,7 @@ pub mod chat;
 pub mod feeds;
 pub mod gemini;
 pub mod ids;
+pub mod kinds;
 pub mod maps;
 pub mod pages;
 pub mod processor;

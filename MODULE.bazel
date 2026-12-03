@@ -57,7 +57,7 @@ bazel_dep(name = "platforms", version = "1.1.0")
 # what the root module can *see*, not what the build uses.
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 
-# doltlite v0.51.13: the amalgamation, a single-file `doltlite.c` with the
+# doltlite v0.51.16: the amalgamation, a single-file `doltlite.c` with the
 # SQLite core, the prolly-tree engine and the `dolt_*` SQL surface, built
 # by `//third-party/doltlite:sqlite3` into every binary.
 #
@@ -66,9 +66,9 @@ bazel_dep(name = "bazel_skylib", version = "1.9.2")
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 http_archive(
     name = "doltlite_amalgamation",
-    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.13/doltlite-amalgamation-0.51.13.zip"],
-    sha256 = "5fc1cec33198b93214c54f8c16ca0d4d048677b6951a6be2a3db982fafc6e824",
-    strip_prefix = "doltlite-amalgamation-0.51.13",
+    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.16/doltlite-amalgamation-0.51.16.zip"],
+    sha256 = "974c2ce2924b7d99031f380cc2554130c284f6cd6407bb3a5926d1da122ccb36",
+    strip_prefix = "doltlite-amalgamation-0.51.16",
     build_file = "//third-party/doltlite:amalgamation.BUILD",
 )
 
@@ -165,9 +165,9 @@ http_archive(
 # `//tools:version_pins_test` fails if the two pins drift.
 http_archive(
     name = "doltlite_autoconf",
-    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.13/doltlite-autoconf-0.51.13.tar.gz"],
-    sha256 = "fe14167bbf61035f4111e676c7cc4f150c2cab7daade82bba8064703dd79009b",
-    strip_prefix = "doltlite-autoconf-0.51.13",
+    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.16/doltlite-autoconf-0.51.16.tar.gz"],
+    sha256 = "3b2bfdb51df7c4bf519f8361c674d7f70290997102104b262ee0394aa30e0559",
+    strip_prefix = "doltlite-autoconf-0.51.16",
     build_file = "//third-party/doltlite:autoconf.BUILD",
 )
 
@@ -293,6 +293,24 @@ LIGHTROOM_DB_DIFF_COMMIT = "733187a5216ccf631a92969a8fc147a4885353df"
             "0882371980749f84f00d471dbc01bfdfb5ca23d98e3c995409f798e04a787088",
         ),
     ]
+]
+
+# The sample library each release published (docs/user/sample_library.md),
+# as `(version, sha256)`, the sha256 the release's `.sha256` sidecar holds
+# once its attestation is checked (.claude/skills/release/SKILL.md step
+# 12). //datalib/backend/dag:sample_upgrade_test upgrades each, and its
+# `SAMPLES` names each `@sample_library_<X_Y_Z>//file`. Releases before
+# the first to publish one have none.
+SAMPLE_LIBRARIES = []
+
+[
+    http_file(
+        name = "sample_library_%s" % version.replace(".", "_"),
+        urls = ["https://github.com/imbue-ai/datalib/releases/download/v%s/star_trek_tng_demo_library.zip" % version],
+        sha256 = sha,
+        downloaded_file_path = "star_trek_tng_demo_library.zip",
+    )
+    for version, sha in SAMPLE_LIBRARIES
 ]
 
 # Catalog 03 again, from the later commit that added its previews and
@@ -706,8 +724,10 @@ npm.npm_translate_lock(
 )
 use_repo(npm, "npm_lint")
 
-# The latchkey CLI's 7-package tree, from a checked-in lockfile where
-# every tarball carries a sha512, with lifecycle hooks disabled. It
+# The latchkey CLI's tree (latchkey and nine packages under it, plus
+# `@napi-rs/keyring`'s prebuilt binary for each platform), from a
+# checked-in lockfile where every tarball carries a sha512, with
+# lifecycle hooks disabled. It
 # replaces the `npm install
 # latchkey@<v>` that `datalib/tauri/stage-runtime.sh` ran against the
 # live registry — with no lockfile, no integrity checking, and
@@ -794,4 +814,12 @@ crate.from_cargo(
         "x86_64-unknown-nixos-gnu",
     ],
 )
-use_repo(crate, "datalib_crates")
+use_repo(
+    crate,
+    "datalib_crates",
+    # The libsqlite3-sys build script's output directory holds the
+    # bindings the crate compiles, which
+    # //datalib/backend/header_check:sqlite compiles against doltlite's
+    # `sqlite3.h`. The version is libsqlite3-sys's, moved with it.
+    "datalib_crates__libsqlite3-sys-0.40.0",
+)

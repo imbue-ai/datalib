@@ -9,10 +9,11 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
 use datalib_etl_render::pages::PageSize;
-use datalib_etl_render::processor::{Input, ReadScope, RenderCtx, RenderProcessor, RenderUnitEnd};
-use datalib_schema::problems::{ProblemRow, Severity, Stage, METRIC};
+use datalib_etl_render::processor::{
+    Emitted, Input, ReadScope, RenderCtx, RenderProcessor, RenderUnitEnd,
+};
+use datalib_schema::problems::{metric_label, ProblemRow, Severity, Stage, METRIC};
 use datalib_schema::render_cursor::RenderCursorRow;
 
 use crate::events::{Emitter, OutputClaim};
@@ -66,19 +67,17 @@ async fn run_unboxed(
     // The providers write under `render_markdown_root(data_root, name)`;
     // `StepEnv::from_env` checked that this is the same tree as the id.
     let rendered_root = data_root.join(&env.step);
-    // What the source's mirror weighs. Measured out here because the
-    // scan is async and `blocking()` cannot drive a future from inside
-    // the `spawn_blocking` thread below.
-    let measured = crate::introspect::scan(data_root, raw_rel)
-        .await
-        .with_context(|| format!("measure {}", name))?;
-    let item_table = source_type
-        .item_table()
-        .map(|t| (t, crate::introspect::table_rows(&measured, t)));
-    // Every source gets a storage report, including the ones that
-    // render no documents of their own — for `file_inventory` and `media` it
-    // is the only thing they put in the grid.
-    let storage = crate::introspect::plan(&name, measured, now)?;
+    // Counted out here because the count is async and `blocking()`
+    // cannot drive a future from inside the `spawn_blocking` thread below.
+    let item_table = match source_type.item_table() {
+        Some(t) => Some((
+            t,
+            crate::items::count(data_root, raw_rel, t)
+                .await
+                .with_context(|| format!("count {name}'s {t}"))?,
+        )),
+        None => None,
+    };
     let raw_db = datalib_etl::doltlite_raw::db_path_for(&raw_path);
 
     let source = RenderSource {
@@ -91,7 +90,6 @@ async fn run_unboxed(
         now: now.to_string(),
         cadence: control.checkpoint_cadence.unwrap_or_default(),
         page_size: page_size(),
-        storage,
         raw_db: Some(raw_db),
         progress: progress.clone(),
     };
@@ -144,14 +142,7 @@ async fn run_unboxed(
     // Manage row's errors/warnings cell reads, so they are reported
     // every run, zero included: a missing series means "never counted",
     // not "clean".
-    let errors = report.problems.get(&Severity::Error).copied().unwrap_or(0);
-    let warnings = report
-        .problems
-        .get(&Severity::Warning)
-        .copied()
-        .unwrap_or(0);
-    progress.metric(METRIC, &[Severity::Error.metric_label()], errors);
-    progress.metric(METRIC, &[Severity::Warning.metric_label()], warnings);
+    let (errors, warnings) = report_problems(&progress, &report.problems);
     if errors + warnings > 0 {
         tracing::debug!(
             source = %name,
@@ -165,6 +156,18 @@ async fn run_unboxed(
         ));
     }
     Ok(claims(&env.step, &report))
+}
+
+/// Render's whole-store errors and warnings as its `problems` metric,
+/// zero included. Sent at each checkpoint and at the end: while the step
+/// runs, the Manage row counts this rather than opening the store its
+/// writer holds (`problem_mutes/README.md`).
+fn report_problems(progress: &Progress, counts: &HashMap<Severity, i64>) -> (i64, i64) {
+    let of = |s| counts.get(&s).copied().unwrap_or(0);
+    let (errors, warnings) = (of(Severity::Error), of(Severity::Warning));
+    progress.metric(METRIC, &[metric_label(Severity::Error)], errors);
+    progress.metric(METRIC, &[metric_label(Severity::Warning)], warnings);
+    (errors, warnings)
 }
 
 /// The Manage screen's Documents and Items, as one pair so they never
@@ -236,9 +239,6 @@ pub struct RenderSource {
     pub cadence: datalib_etl::checkpointer::Cadence,
     /// How much of the raw store each processor reads at once.
     pub page_size: PageSize,
-    /// The storage report to write beside the documents, if the source
-    /// has one.
-    pub storage: Option<crate::introspect::Measured>,
     /// The raw doltlite store the source renders from, if it has one:
     /// what the driver diffs for the reverse lookup in `render_inputs`.
     pub raw_db: Option<PathBuf>,
@@ -250,8 +250,8 @@ pub struct RenderReport {
     /// Documents written.
     pub docs: usize,
     pub removed: usize,
-    /// What the store holds afterwards, storage report excluded — what
-    /// the source has, not what this run did.
+    /// What the store holds afterwards: what the source has, not what
+    /// this run did.
     pub holdings: Holdings,
     /// Whole-store counts by severity of the problems render found,
     /// the download's copied rows left out.
@@ -279,7 +279,6 @@ pub fn render_source(
         now,
         cadence,
         page_size,
-        storage,
         raw_db,
         progress,
     } = source;
@@ -300,11 +299,30 @@ pub fn render_source(
     // the commit `unified_grid_and_search_index` last consumed — is kept, so a re-keyed
     // document reaches the index as a deletion plus an addition rather
     // than as an old row nobody ever removes.
-    let plan = RenderPlan::decide(
+    // The diff runs from the stored cursor even on a full walk: the
+    // walk renders everything, but what left since the cursor is still
+    // the only evidence that a render unit declared with nothing is gone.
+    let ReverseLookup {
+        pin: raw_pin,
+        stale,
+        removed: removed_rows,
+        bookkeeping_only,
+        cursor_gone,
+    } = reverse_lookup(
+        &store,
+        raw_db.as_deref(),
+        stored_cursor.as_ref().map(|c| c.raw_commit.as_str()),
+    )?;
+    let plan = match RenderPlan::decide(
         stored_cursor.as_ref(),
         &declared_params,
         tree_is_from_an_older_renderer(&on_disk, declared.as_ref()),
-    );
+    ) {
+        RenderPlan::FromCursor(Some(_)) if cursor_gone => {
+            RenderPlan::Everything("the raw store no longer holds the commit the last render read")
+        }
+        plan => plan,
+    };
     if let RenderPlan::Everything(why) = &plan {
         progress.set_message(&format!("{why}; re-rendering this source in full"));
         let changed = stored_cursor
@@ -323,29 +341,11 @@ pub fn render_source(
         cursor = raw_cursor.as_deref().unwrap_or("none"),
         "starting the render"
     );
-    // The diff runs from the stored cursor even on a full walk: the
-    // walk renders everything, but what left since the cursor is still
-    // the only evidence that a render unit declared with nothing is gone.
-    let ReverseLookup {
-        pin: raw_pin,
-        stale,
-        removed: removed_rows,
-        bookkeeping_only,
-    } = reverse_lookup(
-        &store,
-        raw_db.as_deref(),
-        stored_cursor.as_ref().map(|c| c.raw_commit.as_str()),
-    )?;
     let stale_render_units = stale.filter(|_| !render_everything);
 
     let mut checkpointer = datalib_etl::checkpointer::Checkpointer::new(cadence);
     let mut docs = 0usize;
     let mut removed = 0usize;
-    // The storage report is datalib writing *about* the source, not a
-    // document out of it, so it is left out of every count of what the
-    // source holds. Taken now because `storage` itself moves into the
-    // seal below.
-    let storage_uuid = storage.as_ref().map(|m| m.doc.markdown_uuid.clone());
     // Every document this run emitted. On a full render it is what the
     // walk produced, and the sweep below keeps exactly this.
     let mut emitted: BTreeSet<String> = BTreeSet::new();
@@ -354,23 +354,30 @@ pub fn render_source(
     // (the batch), and each is written whole inside it — rows, edges,
     // markdown and problems together — so a commit landing between
     // two documents never publishes a fraction of one. The providers
-    // hand us a `RenderedMarkdown` through `ctx.emit_doc`, the same
+    // hand us a `RenderedDocument` through `ctx.emit_doc`, the same
     // value `grid_index::apply_one` consumes.
     store.begin_batch()?;
-    let mut on_doc = |md: RenderedMarkdown| -> Result<()> {
+    let mut on_doc = |out: Emitted| -> Result<()> {
         let write_started = std::time::Instant::now();
-        // Every emitted document is written. One that came out the same
+        // Everything emitted is written. One that came out the same
         // writes the same rows, and doltlite's content-addressed tables
         // then carry no diff for it — nothing here decides "unchanged".
-        store
-            .put_document(&md)
-            .with_context(|| format!("store document {}", md.markdown_uuid))?;
-        emitted.insert(md.markdown_uuid);
-        if let Some(render_unit) = md.render_unit_key {
-            emitted_under.insert(render_unit);
+        emitted.insert(out.owner().to_string());
+        if let Some(render_unit) = out.render_unit_key() {
+            emitted_under.insert(render_unit.to_string());
         }
-        docs += 1;
-        progress.metric("documents_rendered_total", &[], docs as i64);
+        match &out {
+            Emitted::Document(md) => {
+                store
+                    .put_document(md)
+                    .with_context(|| format!("store document {}", md.document_uuid))?;
+                docs += 1;
+                progress.metric("documents_rendered_total", &[], docs as i64);
+            }
+            Emitted::Node(node) => store
+                .put_nodes(std::slice::from_ref(node))
+                .with_context(|| format!("store node {}", node.uuid()))?,
+        }
         // What a consumer reading a checkpoint may see is a document
         // this run is about to sweep. That is stale, not torn: the
         // sweep's deletions reach the consumer through the same diff
@@ -393,7 +400,8 @@ pub fn render_source(
             // reading a torn batch. This is what keeps the Manage
             // screen's Documents column moving while a render runs;
             // between seals it stands still, which is honest.
-            report_holdings(&progress, store.holdings(storage_uuid.as_deref())?);
+            report_holdings(&progress, store.holdings()?);
+            report_problems(&progress, &store.own_problem_counts()?);
             store.begin_batch()?;
         }
         writing_micros.fetch_add(
@@ -443,9 +451,9 @@ pub fn render_source(
             ReadScope::Partial => store
                 .put_entity_problems(&[], rows)
                 .context("record the parse's entity problems"),
-            ReadScope::Document(markdown_uuid) => store
-                .put_document_problems(markdown_uuid, rows)
-                .with_context(|| format!("record problems of document {markdown_uuid}")),
+            ReadScope::Document(document_uuid) => store
+                .put_document_problems(document_uuid, rows)
+                .with_context(|| format!("record problems of document {document_uuid}")),
         }
     };
     // The raw commit each processor rendered from, or `None` for one
@@ -497,13 +505,7 @@ pub fn render_source(
     let full_walk =
         render_everything && !consumed.is_empty() && consumed.iter().all(Option::is_some);
     let rendered_any = !emitted.is_empty();
-    let mut keep = emitted;
-    // The storage report's id goes in `keep`: the provider's processors
-    // know nothing about it, and the sweep would otherwise drop it on
-    // any run where no number moved.
-    if let Some(m) = storage.as_ref() {
-        keep.insert(m.doc.markdown_uuid.clone());
-    }
+    let keep = emitted;
     // Read before the seal clears any of them: what a render unit declared
     // with nothing was last built from.
     let silent: Vec<&str> = ends
@@ -566,7 +568,6 @@ pub fn render_source(
             sweep: full_walk,
             keep: &keep,
             render_units: &endings,
-            storage,
             // The cursor is rewritten only when it moves: its row carries
             // a per-run stamp, and rewriting it unchanged would give
             // every steady-state run a commit. A run that rendered nothing
@@ -629,17 +630,10 @@ pub fn render_source(
     // put thousands of entries in `dolt_log` per run; committing
     // once is also what makes `dolt_diff` over this store answer
     // "what did this render change?".
-    // The provider's documents, then the driver's own storage report
-    // when its counts moved, so the number reads as what the provider
-    // rendered.
     let mut msg = format!("render {name}: {docs} document(s)");
     if removed > 0 {
         msg.push_str(&format!(", {removed} removed upstream"));
     }
-    if sealed.stored > 0 {
-        msg.push_str(", storage report");
-    }
-    docs += sealed.stored;
     store
         .commit(&msg)
         .with_context(|| format!("commit render store for {}", name))?;
@@ -647,7 +641,7 @@ pub fn render_source(
     // consumes it.
     let versions = store.render_versions()?;
     let problems = store.own_problem_counts()?;
-    let holdings = store.holdings(storage_uuid.as_deref())?;
+    let holdings = store.holdings()?;
     let head = store.content_version()?;
     store.close();
     every_stored_version_must_be_declared(&name, &rendered_root, &versions, declared.as_ref())?;
@@ -775,8 +769,7 @@ pub(crate) struct Ending {
     pub(crate) render_version: Option<u32>,
 }
 
-/// What closes a run: the sweeps, the storage report, and the cursor to
-/// record.
+/// What closes a run: the sweeps and the cursor to record.
 pub(crate) struct RunEnd<'a> {
     pub(crate) source_id: &'a str,
     /// Whether the run walked everything, so a document not in `keep`
@@ -786,12 +779,10 @@ pub(crate) struct RunEnd<'a> {
     pub(crate) keep: &'a BTreeSet<String>,
     /// Every render unit the run looked at, and what becomes of it.
     pub(crate) render_units: &'a BTreeMap<String, Ending>,
-    pub(crate) storage: Option<crate::introspect::Measured>,
     pub(crate) cursor: Option<RenderCursorRow>,
 }
 
 pub(crate) struct Sealed {
-    pub(crate) stored: usize,
     pub(crate) removed: usize,
     /// Render units whose documents stayed though the run produced none. A
     /// kept render unit that holds no document is not one.
@@ -801,7 +792,7 @@ pub(crate) struct Sealed {
 /// The problem a document of a kept render unit carries. Scoped to the
 /// document, so it reaches the document's banner, and it clears when
 /// the render unit next renders it, or removes it.
-fn kept_problem(source_id: &str, markdown_uuid: &str, ending: &Ending) -> Option<ProblemRow> {
+fn kept_problem(source_id: &str, document_uuid: &str, ending: &Ending) -> Option<ProblemRow> {
     use datalib_schema::problems::{Outcome, Problem, Reason, Scope};
     let Fate::Kept(why) = &ending.fate else {
         return None;
@@ -809,14 +800,14 @@ fn kept_problem(source_id: &str, markdown_uuid: &str, ending: &Ending) -> Option
     Some(match why {
         Kept::Failed(why) => datalib_etl_render::processor::document_failed(
             source_id,
-            markdown_uuid,
+            document_uuid,
             why,
             ending.render_version,
         ),
         Kept::Unexplained => ProblemRow::new(
             source_id,
             Stage::Render,
-            Scope::Markdown(markdown_uuid),
+            Scope::Markdown(document_uuid),
             None,
             Outcome::Ok,
             Problem::explained(
@@ -831,12 +822,11 @@ fn kept_problem(source_id: &str, markdown_uuid: &str, ending: &Ending) -> Option
     })
 }
 
-/// The sweep, the storage report and the cursor land as one transaction,
+/// The sweep and the cursor land as one transaction,
 /// so the cursor can never claim a range the store's rows do not reflect.
 pub(crate) fn seal_run(store: &IndexedMarkdownStore, end: RunEnd<'_>) -> Result<Sealed> {
     store.transaction(|| {
         let mut sealed = Sealed {
-            stored: 0,
             removed: 0,
             kept: 0,
         };
@@ -867,7 +857,7 @@ pub(crate) fn seal_run(store: &IndexedMarkdownStore, end: RunEnd<'_>) -> Result<
             held_by_kept.iter().map(|(_, uuid)| uuid.as_str()).collect();
         if end.sweep {
             let gone: Vec<String> = store
-                .all_document_uuids()?
+                .all_owners()?
                 .into_iter()
                 .filter(|uuid| !end.keep.contains(uuid) && !kept_documents.contains(uuid.as_str()))
                 .collect();
@@ -930,26 +920,6 @@ pub(crate) fn seal_run(store: &IndexedMarkdownStore, end: RunEnd<'_>) -> Result<
                 "dropped this render unit's documents"
             );
         }
-        // The report is skipped whole when no count moved: its byte
-        // sizes wobble from run to run, so a rewrite would be a diff for
-        // the index to re-read and a sample saying "still the same" for
-        // the series to grow by. The counts it measured last time are
-        // the store's own `source_measurements`.
-        if let Some(m) = end.storage {
-            let same_version =
-                store.document_version(&m.doc.markdown_uuid)? == Some(m.doc.render_version);
-            let same_counts =
-                crate::introspect::counts_unchanged(&store.latest_items()?, &m.samples);
-            if same_version && same_counts {
-                tracing::debug!("storage unchanged since the last run");
-            } else {
-                store.put_document(&m.doc).context("store storage report")?;
-                store
-                    .put_measurements(&m.samples)
-                    .context("append measurements")?;
-                sealed.stored += 1;
-            }
-        }
         if let Some(cursor) = &end.cursor {
             store.write_cursor(cursor)?;
         }
@@ -974,6 +944,10 @@ pub(crate) struct ReverseLookup {
     /// the sidecars, the other shared tables. Every download commits a
     /// `sync_runs` row, so this is a sync that fetched nothing new.
     pub(crate) bookkeeping_only: bool,
+    /// The raw store no longer holds the commit the cursor names: the
+    /// file was replaced since the last render, and there is no range to
+    /// diff. The run has to render everything and sweep.
+    pub(crate) cursor_gone: bool,
 }
 
 /// One table's changed keys between two commits: `changed_keys`, or a
@@ -1013,10 +987,6 @@ pub(crate) fn reverse_lookup_with(
     if !raw_db.exists() {
         return Ok(ReverseLookup::default());
     }
-    let tables = store.input_tables()?;
-    if tables.is_empty() {
-        return Ok(ReverseLookup::default());
-    }
     let Some(reader) = blocking(datalib_etl::doltlite_raw::open_reader(raw_db, None))
         .with_context(|| format!("open {} for the reverse lookup", raw_db.display()))?
     else {
@@ -1025,6 +995,23 @@ pub(crate) fn reverse_lookup_with(
     let pool = reader.pool().clone();
     let result = (|| -> Result<_> {
         let to = reader.pin().commit().to_string();
+        // A raw store is never folded, so a commit it does not hold means
+        // the file was replaced.
+        if blocking(datalib_etl::doltlite_raw::resolve_commit(&pool, from, None))?.is_none() {
+            tracing::warn!(
+                from,
+                "the raw store no longer holds the commit the last render read"
+            );
+            return Ok(ReverseLookup {
+                pin: Some(to),
+                cursor_gone: true,
+                ..ReverseLookup::default()
+            });
+        }
+        let tables = store.input_tables()?;
+        if tables.is_empty() {
+            return Ok(ReverseLookup::default());
+        }
         let mut changed: Vec<Input> = Vec::new();
         let mut removed: HashSet<Input> = HashSet::new();
         let mut stale: HashSet<String> = HashSet::new();
@@ -1047,9 +1034,8 @@ pub(crate) fn reverse_lookup_with(
                         changed.push(input);
                     }
                 }
-                // A cursor this store cannot resolve — the file was
-                // replaced by hand — or a table a schema change dropped.
-                // Either way the range is gone; the provider cold-starts.
+                // A table a schema change dropped: the range is gone
+                // for it, and the provider cold-starts.
                 Err(e) => {
                     tracing::warn!(
                         table,
@@ -1081,6 +1067,7 @@ pub(crate) fn reverse_lookup_with(
             stale: Some(stale),
             removed: Some(removed),
             bookkeeping_only,
+            cursor_gone: false,
         })
     })();
     blocking(pool.close());
@@ -1415,7 +1402,7 @@ pub(crate) fn every_stored_version_must_be_declared(
                 "renderer must: it is what lets the next run tell a tree this build produced ",
                 "from one an older build left behind, and a tree whose ids were re-keyed cannot ",
                 "be merged into, only replaced. Return the same constant the render path passes ",
-                "into each `RenderedMarkdown`."
+                "into each `RenderedDocument`."
             ),
             source = source,
             on_disk = on_disk,
@@ -1475,6 +1462,7 @@ mod render_pages_tests {
 #[cfg(test)]
 mod plan_tests {
     use super::*;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use serde_json::json;
 
     fn cursor(raw_commit: &str, params: serde_json::Value) -> RenderCursorRow {
@@ -1554,21 +1542,19 @@ mod plan_tests {
         let row = datalib_schema::grid_rows::GridRow::builder()
             .uuid(uuid)
             .provider(datalib_schema::providers::Provider::Test)
-            .kind("Test")
+            .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
             .conversation_uuid(uuid)
-            .entire_chat(format!("/chat/{uuid}"))
             .body("body")
-            .markdown_uuid(Some(uuid.to_string()))
+            .document_uuid(Some(uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
             .build()
             .unwrap();
         store
-            .put_document(&RenderedMarkdown {
-                searchable: true,
-                content_hash: None,
-                markdown_uuid: uuid.to_string(),
+            .put_document(&RenderedDocument {
+                text_hash_blake3: None,
+                document_uuid: uuid.to_string(),
                 source_id: "src".into(),
                 upstream_cursor: None,
                 render_unit_key: render_unit_key.map(String::from),
@@ -1624,7 +1610,6 @@ mod plan_tests {
                 sweep: true,
                 keep: &keep,
                 render_units: &BTreeMap::new(),
-                storage: None,
                 cursor: None,
             },
         )
@@ -1671,7 +1656,6 @@ mod plan_tests {
                 sweep: true,
                 keep: &keep,
                 render_units: &BTreeMap::new(),
-                storage: None,
                 cursor: Some(cursor("raw-head", json!({}))),
             },
         )
@@ -1717,7 +1701,6 @@ mod plan_tests {
                 sweep: false,
                 keep: &BTreeSet::new(),
                 render_units: &render_units,
-                storage: None,
                 cursor: None,
             },
         )
@@ -1744,7 +1727,6 @@ mod plan_tests {
                 sweep: false,
                 keep: &BTreeSet::new(),
                 render_units: &BTreeMap::new(),
-                storage: None,
                 cursor: None,
             },
         )
@@ -1832,7 +1814,7 @@ mod stale_tree_tests {
     use std::path::Path;
 
     use anyhow::Result;
-    use datalib_etl_render::grid_index::RenderedMarkdown;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
     use datalib_etl_render::processor::{RenderCtx, RenderProcessor};
     use datalib_schema::grid_rows::GridRow;
@@ -1849,21 +1831,19 @@ mod stale_tree_tests {
         let row = GridRow::builder()
             .uuid(chat_uuid)
             .provider(Provider::Test)
-            .kind("Test")
+            .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
             .conversation_uuid(chat_uuid)
-            .entire_chat(format!("/chat/{chat_uuid}"))
             .body("body")
-            .markdown_uuid(Some(chat_uuid.to_string()))
+            .document_uuid(Some(chat_uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
             .build()
             .unwrap();
         store
-            .put_document(&RenderedMarkdown {
-                searchable: true,
-                content_hash: None,
-                markdown_uuid: chat_uuid.to_string(),
+            .put_document(&RenderedDocument {
+                text_hash_blake3: None,
+                document_uuid: chat_uuid.to_string(),
                 source_id: "claude_web".into(),
                 upstream_cursor: None,
                 render_unit_key: None,

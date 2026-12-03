@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{
     escape_md_block, escape_md_inline, escape_name_inline, md_code_span, md_link_dest,
 };
@@ -17,6 +17,7 @@ use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::grid_rows::GridRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 
@@ -35,11 +36,6 @@ pub struct CalendarRenderProfile {
     pub render_version: u32,
 }
 
-/// The grid's Kind column for each shape.
-pub const KIND_EVENT: &str = "Event";
-pub const KIND_SERIES: &str = "Recurring Event";
-pub const KIND_OCCURRENCE: &str = "Changed Occurrence";
-
 /// `edges.label` is `VARCHAR(64)`.
 const EDGE_LABEL_CHARS: usize = 64;
 
@@ -56,7 +52,7 @@ pub fn render_all(
     events: &[NormalizedEvent],
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
     progress.set_length(Some(events.len() as u64));
@@ -78,7 +74,7 @@ fn render_one(
     profile: &CalendarRenderProfile,
     event: &NormalizedEvent,
     source_id: &str,
-) -> Result<RenderedMarkdown> {
+) -> Result<RenderedDocument> {
     let uuid = &event.event_uuid;
     let mut problems: Vec<ProblemRow> = event
         .problems
@@ -89,19 +85,26 @@ fn render_one(
 
     let front = front(profile, event, source_id, start.as_deref());
     let sections = render_markdown(profile, event, source_id, start.as_deref());
-    let data_nodes = tree(profile, event, source_id);
+    let in_calendar = Lineage::top().below(&calendar_node(
+        source_id,
+        &event.calendar_uuid,
+        &event.calendar_label,
+        event.calendar_entity_kind,
+        &event.calendar_upstream_id,
+        profile.account.clone(),
+    ));
+    let data_nodes = vec![own_node(profile, event, source_id).under(&in_calendar)];
     let row = build_grid_row(
         profile,
         event,
         source_id,
         start,
-        &Lineage::top().below(&data_nodes[0]),
+        &in_calendar,
         &mut problems,
     );
-    Ok(RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
-        markdown_uuid: uuid.clone(),
+    Ok(RenderedDocument {
+        text_hash_blake3: None,
+        document_uuid: uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: event.modified_at.clone(),
         render_unit_key: Some(uuid.clone()),
@@ -185,11 +188,11 @@ fn title_of(event: &NormalizedEvent) -> &str {
     event.title.as_deref().unwrap_or("(untitled event)")
 }
 
-fn kind_of(event: &NormalizedEvent) -> &'static str {
+fn kind_of(event: &NormalizedEvent) -> Kind {
     match event.shape {
-        EventShape::Single => KIND_EVENT,
-        EventShape::Series { .. } => KIND_SERIES,
-        EventShape::Occurrence { .. } => KIND_OCCURRENCE,
+        EventShape::Single => crate::kinds::EVENT,
+        EventShape::Series { .. } => crate::kinds::RECURRING_EVENT,
+        EventShape::Occurrence { .. } => crate::kinds::CHANGED_OCCURRENCE,
     }
 }
 
@@ -258,10 +261,10 @@ fn front(
     start_instant: Option<&str>,
 ) -> Front {
     let mut front = Front::new()
-        .plain("markdown_uuid", &event.event_uuid)
+        .plain("document_uuid", &event.event_uuid)
         .plain("source_id", source_id)
         .plain("provider", profile.provider)
-        .plain("kind", kind_of(event))
+        .plain("kind", kind_of(event).label())
         .text("calendar", &event.calendar_label)
         .name("title", title_of(event))
         .text("external_id", &event.upstream_id);
@@ -287,7 +290,7 @@ fn render_markdown(
         &Title {
             suffix: None,
             text: title_of(event),
-            markdown_uuid: Some(uuid),
+            document_uuid: Some(uuid),
             source_url: event.source_url.as_deref(),
         }
         .render(),
@@ -490,7 +493,7 @@ fn build_grid_row(
     GridRow::builder()
         .uuid(event.event_uuid.clone())
         .provider(profile.provider)
-        .kind(kind_of(event).to_string())
+        .kind(kind_of(event))
         .source_label(profile.source_label.clone())
         .is_document(true)
         .item_count(Some(1))
@@ -520,12 +523,11 @@ fn build_grid_row(
         .channel(Some(event.calendar_label.clone()))
         .conversation_name(Some(title))
         .conversation_uuid(event.event_uuid.clone())
-        .entire_chat(format!("/chat/{}", event.event_uuid))
         .body(text.join("\n"))
         .source_url(event.source_url.clone())
         .upstream_id(Some(event.upstream_id.clone()))
         .upstream_entity_kind(Some(event.upstream_entity_kind.to_string()))
-        .markdown_uuid(Some(event.event_uuid.clone()))
+        .document_uuid(Some(event.event_uuid.clone()))
         .lineage(at)
         .build_or_record(
             source_id,
@@ -535,24 +537,33 @@ fn build_grid_row(
         )
 }
 
-/// The calendar, a place, and the event in it, read on its own. A
-/// changed occurrence sits in the calendar beside its series, which it
-/// links.
-fn tree(
+/// A calendar, a place keyed by upstream's id for it. It owns itself: a
+/// source emits each of its calendars once, and an event only says it
+/// sits there.
+pub fn calendar_node(
+    source_id: &str,
+    uuid: &str,
+    label: &str,
+    entity_kind: &'static str,
+    upstream_id: &str,
+    account: Option<String>,
+) -> DataNodeRow {
+    DataNodeRow::new("", uuid, source_id, crate::kinds::CALENDAR)
+        .named(Some(label.to_string()))
+        .upstream(entity_kind, upstream_id.to_string(), account)
+        .place()
+        .owning_itself()
+}
+
+/// The event, read on its own. A changed occurrence sits in the calendar
+/// beside its series, which it links.
+fn own_node(
     profile: &CalendarRenderProfile,
     event: &NormalizedEvent,
     source_id: &str,
-) -> Vec<DataNodeRow> {
+) -> DataNodeRow {
     let md = &event.event_uuid;
-    let calendar = DataNodeRow::new(md, &event.calendar_uuid, source_id, "Calendar")
-        .named(Some(event.calendar_label.clone()))
-        .upstream(
-            event.calendar_entity_kind,
-            event.calendar_upstream_id.clone(),
-            profile.account.clone(),
-        )
-        .place();
-    let own = DataNodeRow::new(md, md, source_id, kind_of(event))
+    DataNodeRow::new(md, md, source_id, kind_of(event))
         .named(Some(title_of(event).to_string()))
         .upstream(
             event.upstream_entity_kind,
@@ -560,8 +571,6 @@ fn tree(
             profile.account.clone(),
         )
         .read_together()
-        .under(&Lineage::top().below(&calendar));
-    vec![calendar, own]
 }
 
 /// A series points at each of its changed occurrences, and an occurrence
@@ -573,9 +582,9 @@ fn edges(event: &NormalizedEvent) -> Vec<EdgeRow> {
         EdgeRow {
             kind: datalib_schema::edges::EdgeKind::Link.as_i64(),
             edge_uuid: datalib_id::edge_id(src, None, dst, None, Some(&label)),
-            src_markdown_uuid: src.clone(),
+            src_document_uuid: src.clone(),
             src_anchor_uuid: None,
-            dst_markdown_uuid: dst.to_string(),
+            dst_document_uuid: dst.to_string(),
             dst_anchor_uuid: None,
             label: Some(label),
         }
@@ -804,10 +813,8 @@ mod tests {
         let cal = "33333333-3333-8333-8333-333333333333";
         assert_eq!(
             data_nodes,
-            vec![
-                (cal, None, true, false, Some("bridge")),
-                (SERIES, Some(cal), false, true, Some("bridge#staff")),
-            ]
+            vec![(SERIES, Some(cal), false, true, Some("bridge#staff"))],
+            "the event carries its own node alone; its calendar is emitted once"
         );
         let row = &doc.rows[0];
         assert_eq!(row.parent_uuid.as_deref(), Some(cal));
@@ -1005,7 +1012,7 @@ mod tests {
         )
         .expect("valid row");
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(row.kind, KIND_SERIES);
+        assert_eq!(row.kind, crate::kinds::RECURRING_EVENT);
         assert_eq!(row.created_at.as_deref(), Some("2026-01-05T09:00:00-08:00"));
         assert_eq!(
             row.modified_at, None,
@@ -1084,7 +1091,7 @@ mod tests {
     fn a_series_and_its_changed_occurrence_link_both_ways() {
         let out = edges(&series());
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].dst_markdown_uuid, MOVED);
+        assert_eq!(out[0].dst_document_uuid, MOVED);
         assert_eq!(out[0].label.as_deref(), Some("Changed: Thu 12 Mar 2026"));
         let moved = base(
             MOVED,
@@ -1097,7 +1104,7 @@ mod tests {
             },
         );
         let back = edges(&moved);
-        assert_eq!(back[0].dst_markdown_uuid, SERIES);
+        assert_eq!(back[0].dst_document_uuid, SERIES);
         assert_eq!(
             back[0].label.as_deref(),
             Some("Series: Senior staff briefing")
@@ -1127,7 +1134,7 @@ mod tests {
     /// A sink that returns an error for a document fails the render.
     #[test]
     fn a_sink_that_refuses_fails_the_render() {
-        let mut refuse = |_: RenderedMarkdown| -> Result<()> { anyhow::bail!("no room") };
+        let mut refuse = |_: RenderedDocument| -> Result<()> { anyhow::bail!("no room") };
         let err = render_all(
             &profile(),
             &[series()],

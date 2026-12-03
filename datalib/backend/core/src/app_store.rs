@@ -1,5 +1,5 @@
 //! `AppStore` — the two stores this server owns: remote media (the
-//! allow-list and the download CAS's index), doltlite, and the disk
+//! allow-list, and what the retired proxy kept), doltlite, and the disk
 //! timeseries, plain SQLite.
 
 use crate::repo::{AppRepo, RepoError};
@@ -7,7 +7,6 @@ use crate::store::{open_plain_pool, open_pool};
 use app_schema::disk_free::DiskFreeRow;
 use app_schema::disk_usage::DiskUsageRow;
 use app_schema::remote_media::allow::RemoteMediaAllowRow;
-use app_schema::remote_media::media::RemoteMediaRow;
 use app_schema::remote_media::{AllowScope, DDL as REMOTE_MEDIA_DDL};
 use app_schema::{DISK_STATS_DDL, DISK_STATS_INDEXES};
 use async_trait::async_trait;
@@ -16,15 +15,34 @@ use datalib_store_meta::StoreKind;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
+/// The shape the remote-media store is written in, which every reader of
+/// it requires.
+pub fn remote_media_shape() -> datalib_store_meta::Shape {
+    shape_of(REMOTE_MEDIA_DDL, &[])
+}
+
+fn shape_of(
+    ddl: &[(&'static str, &'static str)],
+    indexes: &[(&'static str, &'static str)],
+) -> datalib_store_meta::Shape {
+    let hash = |ddl: &[(&'static str, &'static str)]| {
+        datalib_store_meta::schema_hash(ddl.iter().map(|(_t, d)| *d))
+    };
+    datalib_store_meta::Shape {
+        indexes: (!indexes.is_empty()).then(|| hash(indexes)),
+        ..datalib_store_meta::Shape::of_tables(hash(ddl))
+    }
+}
+
 /// The two application stores: the disk timeseries and remote media.
 pub struct AppStore {
     /// The disk timeseries (`disk_usage`, `disk_free`): plain SQLite,
     /// written every few seconds while the server is up. The rows are the
     /// history; there is nothing to commit.
     disk_stats_pool: SqlitePool,
-    /// What remote media a person let a document load, and the URLs
-    /// fetched into the download CAS. Committed per write, so the
-    /// decisions have a history.
+    /// What remote media a person let a document load, and the URLs the
+    /// retired proxy kept, which nothing writes now. Committed per write,
+    /// so the decisions have a history.
     remote_media_pool: SqlitePool,
     /// Whether the linked libsqlite3 is doltlite (exposes `dolt_commit`).
     /// Probed once at connect time via `pragma_function_list`. When
@@ -78,27 +96,18 @@ impl AppStore {
         // is committed per row with `-Am`, so a changed meta row is
         // committed here rather than left to go out with the next row's
         // commit; disk stats is plain SQLite and has no commits.
-        for (pool, kind, ddl, indexes) in [
+        for (pool, kind, shape) in [
             (
                 &store.disk_stats_pool,
                 StoreKind::DiskStats,
-                DISK_STATS_DDL,
-                DISK_STATS_INDEXES,
+                shape_of(DISK_STATS_DDL, DISK_STATS_INDEXES),
             ),
             (
                 &store.remote_media_pool,
                 StoreKind::RemoteMedia,
-                REMOTE_MEDIA_DDL,
-                &[],
+                remote_media_shape(),
             ),
         ] {
-            let hash = |ddl: &[(&'static str, &'static str)]| {
-                datalib_store_meta::schema_hash(ddl.iter().map(|(_t, d)| *d))
-            };
-            let shape = datalib_store_meta::Shape {
-                indexes: (!indexes.is_empty()).then(|| hash(indexes)),
-                ..datalib_store_meta::Shape::of_tables(hash(ddl))
-            };
             let changed = datalib_store_meta::write(pool, kind, &shape)
                 .await
                 .map_err(internal)?;
@@ -408,48 +417,21 @@ impl AppRepo for AppStore {
         self.commit_version(&mut conn, &msg).await?;
         Ok(true)
     }
+}
 
-    async fn get_remote_media(&self, url: &str) -> Result<Option<RemoteMediaRow>, RepoError> {
-        let row = sql!(
-            "core.read_remote_media",
-            "SELECT url, sha256, content_type, byte_size, fetched_at_utc, tz_offset \
-             FROM remote_media WHERE url = ?"
-        )
-        .query()
-        .bind(url)
-        .fetch_optional(&self.remote_media_pool)
-        .await
-        .map_err(|e| RepoError::Internal(e.to_string()))?;
-        row.as_ref()
-            .map(media_row)
-            .transpose()
-            .map_err(decode_error)
-    }
-
-    async fn list_remote_media(&self) -> Result<Vec<RemoteMediaRow>, RepoError> {
-        let rows = sql!(
-            "core.list_remote_media",
-            "SELECT url, sha256, content_type, byte_size, fetched_at_utc, tz_offset \
-             FROM remote_media ORDER BY fetched_at_utc DESC"
-        )
-        .query()
-        .fetch_all(&self.remote_media_pool)
-        .await
-        .map_err(|e| RepoError::Internal(e.to_string()))?;
-        rows.iter()
-            .map(media_row)
-            .collect::<Result<_, _>>()
-            .map_err(decode_error)
-    }
-
-    async fn record_remote_media(&self, row: RemoteMediaRow) -> Result<(), RepoError> {
+#[cfg(test)]
+impl AppStore {
+    /// A row as the retired proxy wrote one, for a test of what reads it.
+    pub(crate) async fn record_kept(
+        &self,
+        row: app_schema::remote_media::media::RemoteMediaRow,
+    ) -> Result<(), RepoError> {
         let mut conn = self
             .remote_media_pool
             .acquire()
             .await
             .map_err(|e| RepoError::Internal(format!("acquire: {e}")))?;
-        sql!(
-            "core.upsert_remote_media",
+        datalib_sql::test_sql!(
             "INSERT OR REPLACE INTO remote_media \
              (url, sha256, content_type, byte_size, fetched_at_utc, tz_offset) \
              VALUES (?, ?, ?, ?, ?, ?)"
@@ -502,17 +484,6 @@ fn allow_row(r: &sqlx::sqlite::SqliteRow) -> Result<RemoteMediaAllowRow, sqlx::E
     })
 }
 
-fn media_row(r: &sqlx::sqlite::SqliteRow) -> Result<RemoteMediaRow, sqlx::Error> {
-    Ok(RemoteMediaRow {
-        url: r.try_get("url")?,
-        sha256: r.try_get("sha256")?,
-        content_type: r.try_get("content_type")?,
-        byte_size: r.try_get("byte_size")?,
-        fetched_at_utc: r.try_get("fetched_at_utc")?,
-        tz_offset: r.try_get("tz_offset")?,
-    })
-}
-
 /// Ask the linked libsqlite3 whether `dolt_commit` is a registered
 /// scalar function. `pragma_function_list` is a SQLite built-in
 /// table-valued pragma that's been there since 3.30; doltlite inherits
@@ -544,9 +515,8 @@ mod tests {
         }
     }
 
-    /// An allow is one row however often it is asked for, comes back
-    /// in the list until deleted, and a fetched URL is one row that a
-    /// second fetch replaces.
+    /// An allow is one row however often it is asked for, and comes back
+    /// in the list until deleted.
     #[tokio::test]
     async fn remote_media_allows_are_unique_and_deletable() {
         let td = tempfile::tempdir().unwrap();
@@ -572,29 +542,6 @@ mod tests {
         let listed = store.list_remote_allows().await.unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].allow_uuid, other.allow_uuid);
-
-        let fetched = |sha: &str| RemoteMediaRow {
-            url: "https://cdn.example/a.png".into(),
-            sha256: sha.into(),
-            content_type: "image/png".into(),
-            byte_size: 3,
-            fetched_at_utc: "2026-09-22T00:00:00.000000Z".into(),
-            tz_offset: Some("+00:00".into()),
-        };
-        assert!(store
-            .get_remote_media("https://cdn.example/a.png")
-            .await
-            .unwrap()
-            .is_none());
-        store.record_remote_media(fetched("aaa")).await.unwrap();
-        store.record_remote_media(fetched("bbb")).await.unwrap();
-        let got = store
-            .get_remote_media("https://cdn.example/a.png")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(got.sha256, "bbb");
-        assert_eq!(store.list_remote_media().await.unwrap().len(), 1);
     }
 
     /// The free-space series sits in disk stats beside disk usage,

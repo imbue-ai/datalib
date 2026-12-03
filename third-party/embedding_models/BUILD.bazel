@@ -46,7 +46,13 @@
 # key is the URL and the digest — and the script retries a 429 with
 # backoff, which is the failure that made these bazel inputs in the first
 # place.
-exports_files(["BUILD.bazel"])  # read by //tools:model_pins_test
+exports_files([
+    "BUILD.bazel",  # read by //tools:model_pins_test
+    # The text the Gemma Terms of Use require beside every copy of
+    # embeddinggemma passed on: the docker image puts it beside the
+    # model, and //third-party:bundled_licenses into every `licenses/`.
+    "NOTICE",
+])
 
 MODELS = [
     (
@@ -76,13 +82,13 @@ MODELS = [
     genrule(
         name = short,
         outs = ["hf_%s_%s" % (repo.split("/")[0], basename)],
-        cmd = "python3 $(execpath //tools:fetch_pinned.py) " +
+        cmd = "$(execpath //tools:fetch_pinned) " +
               "'https://huggingface.co/%s/resolve/%s/%s' %s $@" % (repo, rev, basename, sha),
         tags = [
             "no-remote-exec",
             "requires-network",
         ],
-        tools = ["//tools:fetch_pinned.py"],
+        tools = ["//tools:fetch_pinned"],
         visibility = ["//visibility:public"],
     )
     for short, repo, rev, basename, sha in MODELS

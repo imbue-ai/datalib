@@ -14,9 +14,10 @@
                                                   a calendar's occurrences in a window of
                                                   days, one row each, replaced whole by each
                                                   run (`calendar_render/src/occurrences/`)
-<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   grid_rows / markdowns / edges / problems /
+<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   grid_rows / documents / edges / problems /
+                                                  step_problems (every step's problems, copied) /
                                                   nodes and filings (the tree the rows sit in;
-                                                  data_nodes is what each document says of it) /
+                                                  data_nodes is what each node's one owner says of it) /
                                                   contact_records, their handles and numbers, and
                                                   document_contacts
                                                   (who each handle is, per source, and how much
@@ -36,9 +37,14 @@
                                                   each embedded document's chunks, their
                                                   places and prompt hashes, which the
                                                   sources' `embed` steps cut, and each
-                                                  chunk's vector under its model and
-                                                  prompt hash (plain SQLite); a file of its
-                                                  own so a reset of the grid index keeps it
+                                                  chunk's slot in the vectors file under its
+                                                  model and prompt hash (plain SQLite); a file
+                                                  of its own so a reset of the grid index keeps it
+<data_root>/unified_grid_and_search_index/search_index/vectors.<n>.f16
+                                                  every embedded chunk's unit vector in half
+                                                  precision, end to end; `<n>` the generation
+                                                  the cache names. Written by the cache's
+                                                  writers, mapped read-only by search
 <data_root>/unified_grid_and_search_index/embedding_map/embedding_map.json
                                                   every embedded document's place on
                                                   the map card; replaced whole by
@@ -52,17 +58,31 @@
                                                   linked to them and the photo they put
                                                   on one; written only by the
                                                   `datalib_contacts` applet
+<data_root>/datalib_curated/datalib_annotations/annotations.doltlite_db
+                                                  the labels a person made and what a
+                                                  person or an agent said about things:
+                                                  filings, stars, picks, comments; written
+                                                  only by the `datalib_annotations`
+                                                  applet, read by the contacts applet
+                                                  and the grid applet
 <data_root>/datalib_curated/datalib_problem_mutes/mutes.doltlite_db
                                                   the problem rows a person muted; written
                                                   only by the `unified_grid_and_search_index`
                                                   applet, read by `datalib-http`, which
                                                   leaves them out of the Manage counts
+<data_root>/datalib_curated/datalib_home/home.doltlite_db
+                                                  the folders a person made under Home in
+                                                  the Library tree and the links in them;
+                                                  written and read only by the
+                                                  `unified_grid_and_search_index` applet
 <data_root>/system/disk_stats.sqlite              bytes on disk, and free space on
                                                   the disk, over time (plain SQLite;
                                                   any sqlite3 opens it)
 <data_root>/system/remote_media.doltlite_db       what remote media a person let a document
-                                                  load, and the URLs fetched for it
-<data_root>/system/remote_media/<sha256>          the download CAS those URLs' bytes land in
+                                                  load, and the URLs the server's retired
+                                                  proxy fetched
+<data_root>/system/remote_media/<sha256>          the bytes that proxy kept, read by a
+                                                  source's download; on most roots absent
 <data_root>/system/runs/runs.sqlite               every run's step states, log lines and
                                                   metrics, plus the app server's own log;
                                                   every process — runner, step attempt,
@@ -76,8 +96,8 @@
                                                   or a torn file made it start over
 <data_root>/system/supervisor.sqlite              requests (every sync anyone asked for,
                                                   and how it ended), steps turned off and
-                                                  jobs (a reset, a purge, freeing disk
-                                                  space; the loop's own prepare pass is
+                                                  jobs (a reset, a purge, a compaction;
+                                                  the loop's own prepare pass is
                                                   one too): the tables anyone may write and
                                                   the loop reads; and the loop's own
                                                   tables — each step's state now, its
@@ -142,7 +162,7 @@ per app, so each can be managed or deleted on its own. Nothing can
 rebuild it: no reset or source deletion touches it, and its store
 refuses a schema it cannot reach rather than rebuilding
 (`doltlite_raw::open_curated`). No group or step may claim the name
-(`datalib_dag::config::CURATED_DIR`). An app built outside Datalib may
+(`datalib_config::CURATED_DIR`). An app built outside Datalib may
 keep a directory of its own here too, so a store found here need not be
 ours.
 
@@ -183,9 +203,9 @@ Who writes which line of it, how to add one, and how to read it is
 ## The two stores `datalib-http` owns
 
 Remote media (`system/remote_media.doltlite_db`) is doltlite; disk
-stats (`system/disk_stats.sqlite`) is plain SQLite. The bytes of a
-fetched remote image are files under `system/remote_media/`, named by
-their sha256, and are not a store. `datalib-http` opens each through `sqlx::sqlite::SqlitePool` and wraps
+stats (`system/disk_stats.sqlite`) is plain SQLite. The files under
+`system/remote_media/`, named by their sha256, are what the server's
+retired proxy fetched, and are not a store. `datalib-http` opens each through `sqlx::sqlite::SqlitePool` and wraps
 them in `AppStore` (`datalib/backend/core/src/app_store.rs`), the
 implementation of the `AppRepo` trait in `repo.rs`. The same pool serves
 reads and writes.
@@ -219,29 +239,35 @@ window is full.
 hosts are not loaded by the UI until a person lets them load, because
 loading one tells its host who opened the document and when. A
 decision is a row in `remote_media_allow` — its `scope` is `url`,
-`document`, `host` or `source` and its `key` the thing named. The
-server is the one judge of what a row covers
-(`http/src/remote_media.rs`): the document view asks it which of a
-document's references may load (`POST /api/remote_media/check`, with
-the document's `markdown_uuid` and source id, since a `document` or
-`source` row covers only what is loaded for it) and renders under the
-answer; and `GET /api/remote_media?url=…&document=…&source=…` refuses
-a URL no row covers before it fetches or serves anything. The server
-cannot check which document a URL is in: it does not read render stores,
-and a document's references exist only once the page has parsed its
-markdown. So `document` and `source` are believed from the page's own
-loads and from a client with no fetch metadata, never from a link
-someone wrote, which a `url` or `host` row still covers. A link on
-another site reaches no part of this route (`http/src/auth.rs`). A covered
-URL is fetched once (no cookie or referrer, media types only, a size
-cap, redirects re-judged per hop, private and loopback targets
-refused), its bytes kept at `system/remote_media/<sha256>` and a
-`remote_media` row saying so; every later request is answered from
-there, so the host hears of it once. Both tables are committed per
-write, are served as typed tables at
-`/api/remote_media/allow` and `/api/remote_media/fetched`, and an allow
-row is deleted through `DELETE /api/remote_media/allow/{uuid}` — the
-document banner offers that for the rows in effect.
+`document`, `host` or `source` and its `key` the thing named, or
+`record` and `<source id>/<file id>` for one file a source skipped for
+its size. One function judges what a row covers,
+`app_schema::remote_media::covering`, and two readers ask it. Every
+ingest run reads the rows read-only (`datalib_core::asked_for`): a
+source fetches a `record` file despite its limit, and email fetches the
+remote images its rows cover into its own blob store, where its
+documents then link them (`etl/providers/email/INGEST.md`), as Notion,
+Claude, ChatGPT, Claude Code, Codex, GitHub and GitLab do theirs
+(`datalib/backend/etl/README.md` §"A document's remote media"). The
+document view asks the server which of a document's keyed references
+the rows let load (`POST /api/remote_media/check`, with the document's
+`document_uuid` and source id, since a `document` or `source` row
+covers only what is loaded for it), and shows those as waiting for the
+source's next download. The server fetches nothing: a remote image a
+document names only by its URL is one no source keeps, and the page
+never loads it.
+
+The `remote_media` table and the files beside it are what the server's
+proxy fetched before a source's download did. Nothing writes them now.
+A download reads them read-only (`datalib_core::asked_for::kept`) and
+takes a URL it owes from there before asking its host, so what the
+proxy kept survives its host deleting it. A later release deletes the
+table and the folder.
+
+The allow rows are committed per write, are served as a typed table at
+`/api/remote_media/allow`, and a row is deleted through `DELETE
+/api/remote_media/allow/{uuid}` — the document banner offers that for
+the rows in effect.
 
 ## Inspecting a store
 

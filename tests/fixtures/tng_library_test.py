@@ -1,6 +1,7 @@
 """The TNG library syncs: what `materialize_tng_root.sh` lays down for
-`dev_tng` and the Playwright suite is a library a person could press
-Sync on.
+`dev_tng` and the Playwright suite, and the sample library a release
+publishes (`:sample_library`, unpacked as a person unpacks it), are each
+a library a person could press Sync on.
 
 Each source that reads files reads the library's own copy of them under
 `inputs/`; every other source keeps what its raw store holds
@@ -20,13 +21,39 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import zipfile
 from pathlib import Path
 
 # The fixture's own clock (tests/fixtures/README.md §"Conventions").
 NOW = "2369-04-15T00:00:00+00:00"
 
-MATERIALIZE: Path
+# `materialize_tng_root`, or the sample library's archive.
+LIBRARY: Path
 BIN_DIR: Path
+
+
+def lay_down(library: Path, into: Path) -> Path:
+    """The library at a path under `into`: the archive unpacked, its one
+    top folder the root, or the root `materialize_tng_root` lays down."""
+    if library.name.endswith(".zip"):
+        with zipfile.ZipFile(library) as zf:
+            zf.extractall(into)
+        (top,) = into.iterdir()
+        return top
+    root = into / "library"
+    subprocess.run([str(library), str(root)], check=True, stdout=subprocess.DEVNULL)
+    return root
+
+
+def strings(value: object) -> list[str]:
+    """Every string in a config value, at any depth."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in strings(v)]
+    return []
 
 
 def outcomes_of(stdout: str) -> dict[str, str]:
@@ -43,11 +70,10 @@ class TngLibraryTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.tmp = tempfile.TemporaryDirectory()
-        cls.root = Path(cls.tmp.name) / "library"
+        laid = Path(cls.tmp.name) / "laid"
+        laid.mkdir()
+        cls.root = lay_down(LIBRARY, laid)
         cls.cache = Path(cls.tmp.name) / "fingerprint_cache"
-        subprocess.run(
-            [str(MATERIALIZE), str(cls.root)], check=True, stdout=subprocess.DEVNULL
-        )
         cls.config = tomllib.loads((cls.root / "config.toml").read_text())
         cls.stores_before = cls.raw_stores()
         cls.rows_before = cls.grid_rows()
@@ -133,11 +159,17 @@ class TngLibraryTest(unittest.TestCase):
         synced = sorted(set(params) - set(self.kept()))
         self.assertTrue(self.kept(), "no source in the library is kept")
         self.assertTrue(synced, "no source in the library downloads")
-        inputs = str(self.root / "inputs")
         for group in synced:
-            self.assertIn(
-                inputs, repr(params[group]), f"{group} reads nothing under inputs/"
-            )
+            paths = [Path(p) for p in strings(params[group]) if "inputs/" in p]
+            self.assertTrue(paths, f"{group} reads nothing under inputs/")
+            for path in paths:
+                # A relative path is the library's own: a step runs with
+                # the data root as its working directory.
+                where = (self.root / path).resolve()
+                self.assertTrue(
+                    where.is_relative_to(self.root.resolve() / "inputs"),
+                    f"{group} reads {path}, not under the library's inputs/",
+                )
         groups = {g["id"] for g in self.config["groups"] if g.get("type") != "diff"}
         groups -= {"unified_grid_and_search_index", "unified_time_series_index"}
         self.assertEqual(sorted(groups), sorted(params), "a source has no download")
@@ -145,7 +177,7 @@ class TngLibraryTest(unittest.TestCase):
     def test_the_first_sync_runs_every_step(self) -> None:
         steps = {s["id"] for s in self.config["steps"]}
         self.assertEqual(sorted(steps), sorted(self.first), "a step did not run")
-        failed = {s: o for s, o in self.first.items() if not o.startswith("Succeeded")}
+        failed = {s: o for s, o in self.first.items() if not o.startswith("succeeded")}
         self.assertEqual(failed, {}, "a step of the first sync did not succeed")
 
     def test_a_kept_source_keeps_its_store_as_it_was(self) -> None:
@@ -167,15 +199,17 @@ class TngLibraryTest(unittest.TestCase):
         redone = {
             step: outcome
             for step, outcome in self.second.items()
-            if outcome != "SkippedUpToDate"
-            and not (step.endswith("/ingest") and outcome == "Succeeded { changed: 0 }")
+            if outcome != "skipped_up_to_date"
+            and not (
+                step.endswith("/ingest") and outcome == "succeeded, output unchanged"
+            )
         }
         self.assertTrue(self.second, "the second sync named no steps")
         self.assertEqual(redone, {}, "the second sync redid work")
 
 
 if __name__ == "__main__":
-    MATERIALIZE = Path(sys.argv[1]).resolve()
+    LIBRARY = Path(sys.argv[1]).resolve()
     BIN_DIR = Path(sys.argv[2]).resolve()
     del sys.argv[1:3]
     unittest.main()

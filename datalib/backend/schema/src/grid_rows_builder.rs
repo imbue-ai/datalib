@@ -27,7 +27,7 @@ pub fn preview(body: &str) -> String {
     out
 }
 
-pub fn content_hash(body: &str) -> String {
+pub fn body_hash_blake3(body: &str) -> String {
     blake3::hash(body.as_bytes()).to_hex().to_string()
 }
 
@@ -68,38 +68,24 @@ impl std::fmt::Display for GridRowError {
 
 impl std::error::Error for GridRowError {}
 
-/// The `_utc` / `_offset` twins of a record stamp: the instant in UTC
-/// at one width, so text order is time order, and the offset the
-/// source wrote it in (`+05:30`, `-07:00`) so the UI can show the
-/// wall-clock it was recorded at. Both come from one parse and are
-/// always both present or both absent.
-fn split(stamp: Option<&str>) -> Option<(String, String)> {
-    stamp.and_then(datalib_time::split_record_stamp)
+/// The `_utc` twin of a record stamp: the instant in UTC at one width, so
+/// text order is time order. The offset the source wrote stays in the
+/// stamp itself.
+fn utc(stamp: Option<&str>) -> Option<String> {
+    stamp.and_then(datalib_time::record_stamp_utc)
 }
 
 impl GridRow {
     pub fn derived_created_at_utc(&self) -> Option<String> {
-        split(self.created_at.as_deref()).map(|(utc, _)| utc)
-    }
-
-    pub fn derived_created_offset(&self) -> Option<String> {
-        split(self.created_at.as_deref()).map(|(_, offset)| offset)
+        utc(self.created_at.as_deref())
     }
 
     pub fn derived_modified_at_utc(&self) -> Option<String> {
-        split(self.modified_at.as_deref()).map(|(utc, _)| utc)
-    }
-
-    pub fn derived_modified_offset(&self) -> Option<String> {
-        split(self.modified_at.as_deref()).map(|(_, offset)| offset)
+        utc(self.modified_at.as_deref())
     }
 
     pub fn derived_touched_at_utc(&self) -> Option<String> {
-        split(self.touched_at.as_deref()).map(|(utc, _)| utc)
-    }
-
-    pub fn derived_touched_offset(&self) -> Option<String> {
-        split(self.touched_at.as_deref()).map(|(_, offset)| offset)
+        utc(self.touched_at.as_deref())
     }
 
     pub fn set_supplied_terms(&mut self, terms: impl IntoIterator<Item = SearchTerm>) {
@@ -112,18 +98,16 @@ impl GridRow {
             .as_deref()
             .map_or(Ok(Vec::new()), crate::search_terms::decode_supplied)
     }
-}
 
-/// The source a row of `source_id`'s render store is filed under: that
-/// source, except a storage row. Each source's measurements are written
-/// into its own render store, the one its render step may write, but a
-/// measurement is datalib describing the mirror rather than part of it,
-/// so it is filed under datalib, which its `provider` tag already says.
-pub fn filed_under(provider: &str, source_id: &str) -> String {
-    if provider == Provider::Datalib.as_str() {
-        Provider::Datalib.as_str().to_string()
-    } else {
-        source_id.to_string()
+    pub fn set_people(&mut self, people: impl IntoIterator<Item = crate::row_people::RowPerson>) {
+        self.people = crate::row_people::encode_people(people);
+    }
+
+    /// `Err` for a column this build cannot read: a role it does not know.
+    pub fn people(&self) -> Result<Vec<crate::row_people::RowPerson>, String> {
+        self.people
+            .as_deref()
+            .map_or(Ok(Vec::new()), crate::row_people::decode_people)
     }
 }
 
@@ -162,7 +146,6 @@ pub struct GridRowBuilder {
     conversation_name: Option<String>,
     conversation_uuid: String,
     message_index: Option<i64>,
-    entire_chat: String,
     body: String,
     source_url: Option<String>,
     git_sha: Option<String>,
@@ -171,7 +154,7 @@ pub struct GridRowBuilder {
     upstream_account: Option<String>,
     notion_page_uuid: Option<String>,
     notion_block_uuid: Option<String>,
-    markdown_uuid: Option<String>,
+    document_uuid: Option<String>,
     parent_uuid: Option<String>,
     sort_key: Option<String>,
     read_uuid: Option<String>,
@@ -208,10 +191,21 @@ macro_rules! opt_setter {
 
 impl GridRowBuilder {
     req_setter!(uuid);
-    req_setter!(kind);
+    /// What the row is ([`crate::kinds`]).
+    pub fn kind(mut self, kind: crate::kinds::Kind) -> Self {
+        self.kind = kind.label().to_string();
+        self
+    }
+
+    /// The kind a node's row is written with when the index rebuilds it
+    /// from the label its `nodes` row stored, which a [`crate::kinds::Kind`]
+    /// gave it when its source rendered.
+    pub fn stored_kind(mut self, label: impl Into<String>) -> Self {
+        self.kind = label.into();
+        self
+    }
     req_setter!(source_label);
     req_setter!(conversation_uuid);
-    req_setter!(entire_chat);
     // The row's whole text. Not stored: `build` keeps its preview and hash.
     req_setter!(body);
 
@@ -246,7 +240,7 @@ impl GridRowBuilder {
     opt_setter!(upstream_account);
     opt_setter!(notion_page_uuid);
     opt_setter!(notion_block_uuid);
-    opt_setter!(markdown_uuid);
+    opt_setter!(document_uuid);
     opt_setter!(parent_uuid);
     opt_setter!(read_uuid);
     opt_setter!(place_uuid);
@@ -388,7 +382,7 @@ impl GridRowBuilder {
         }
         let sort_key = self
             .sort_key
-            .or_else(|| split(self.created_at.as_deref()).map(|(utc, _)| utc))
+            .or_else(|| utc(self.created_at.as_deref()))
             .unwrap_or_default();
         let touched_at = self
             .touched_at
@@ -420,9 +414,8 @@ impl GridRowBuilder {
             read_uuid: self.read_uuid,
             place_uuid: self.place_uuid,
             message_index: self.message_index,
-            entire_chat: self.entire_chat,
             preview: preview(&self.body),
-            content_hash: content_hash(&self.body),
+            body_hash_blake3: body_hash_blake3(&self.body),
             source_id: None,
             source_url: self.source_url,
             git_sha: self.git_sha,
@@ -431,13 +424,14 @@ impl GridRowBuilder {
             upstream_account: self.upstream_account,
             notion_page_uuid: self.notion_page_uuid,
             notion_block_uuid: self.notion_block_uuid,
-            markdown_uuid: self.markdown_uuid,
+            document_uuid: self.document_uuid,
             byte_size: self.byte_size,
             item_count: self.item_count,
             // A renderer never sets these: a diff marks a finished row.
             diff_status: None,
             diff_changed_columns: None,
             supplied_terms: None,
+            people: None,
             image: self.image,
             latitude: self.geo.map(|(lat, _)| lat),
             longitude: self.geo.map(|(_, lng)| lng),
@@ -457,10 +451,9 @@ mod builder_tests {
         GridRow::builder()
             .uuid("u-1")
             .provider(Provider::Linkedin)
-            .kind("Contact")
+            .kind(crate::kinds::Kind::new("Contact"))
             .source_label("LinkedIn")
             .conversation_uuid("c-1")
-            .entire_chat("/contact/u-1")
             .body("Jean-Luc Picard")
     }
 
@@ -507,18 +500,6 @@ mod builder_tests {
         assert_eq!(problems[0].field.as_deref(), Some("touched_at"));
     }
 
-    /// A row is filed under the source whose store holds it, and a
-    /// storage row under datalib, so the grid never shows a measurement
-    /// in the same render unit as the data it describes.
-    #[test]
-    fn a_row_is_filed_under_its_source_and_a_measurement_under_datalib() {
-        assert_eq!(filed_under(Provider::Slack.as_str(), "slack"), "slack");
-        assert_eq!(
-            filed_under(Provider::Datalib.as_str(), "claude-api"),
-            "datalib"
-        );
-    }
-
     /// The column that replaced a stored whole body: it must keep the
     /// start, say when it cut, stay one line, and count characters, not
     /// bytes, so a multi-byte body is never split inside a character.
@@ -543,7 +524,7 @@ mod builder_tests {
         let a = ok_builder().body(format!("{head} one")).build().unwrap();
         let b = ok_builder().body(format!("{head} two")).build().unwrap();
         assert_eq!(a.preview, b.preview);
-        assert_ne!(a.content_hash, b.content_hash);
+        assert_ne!(a.body_hash_blake3, b.body_hash_blake3);
     }
 
     #[test]

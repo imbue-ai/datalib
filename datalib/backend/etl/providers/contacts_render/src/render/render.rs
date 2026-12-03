@@ -1,7 +1,7 @@
 //! Map parsed cards into `NormalizedContact`s and hand them to the shared
 //! [`datalib_etl_contact_common`] renderer.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
 
@@ -10,16 +10,16 @@ use datalib_etl::progress::Progress;
 use datalib_etl_contact_common::{
     card_node, chip_handle, render_all as cc_render_all, ContactDoc, ContactRenderProfile,
 };
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{keys_reading, RawRange, RenderUnit, RenderUnits};
 use datalib_handle::Handle;
-use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::problems::{Problem, Reason};
 
 use datalib_etl_contacts::ingest::schema_raw::member_uid;
 
 use super::ids;
-use super::parse::{ParsedContact, ParsedContacts};
+use super::parse::{HeldPhotos, ParsedContact, ParsedContacts};
 use datalib_schema::providers::Provider;
 
 /// Bump when the rendered layout changes enough that every existing
@@ -47,7 +47,10 @@ use datalib_schema::providers::Provider;
 /// 19: a card whose only name is a `tel:` number is titled by the number.
 /// 20: a person with no handle is headed by a chip naming their page, and
 /// a number with no country code is a term by its digits.
-pub const RENDER_VERSION: u32 = 20;
+/// 21: each address book and category is emitted once, empty books too,
+/// and a card carries none of them, nor its groups' own cards.
+/// 22: a Google contact's photo is linked by its key.
+pub const RENDER_VERSION: u32 = 22;
 
 /// Every card by `(addressbook, UID)`, for a group to name its members.
 type Cards<'a> = HashMap<(&'a str, &'a str), &'a ParsedContact>;
@@ -80,12 +83,12 @@ pub fn render_all(
     source_id: &str,
     progress: &Progress,
     range: RawRange<'_>,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderUnits> {
-    let profile = |contact_kind: &str| ContactRenderProfile {
+    let profile = |contact_kind: datalib_schema::kinds::Kind| ContactRenderProfile {
         provider: Provider::Contacts,
         source_label: humanize_source_label(source_id),
-        contact_kind: contact_kind.to_string(),
+        contact_kind,
         contact_entity_kind: ids::KIND_CONTACT,
         // Only a Google source says whose contacts these are.
         account: parsed.login.clone(),
@@ -107,7 +110,7 @@ pub fn render_all(
             )
         })
         .collect();
-    let group_profile = profile("Contact group");
+    let group_profile = profile(crate::kinds::CONTACT_GROUP);
     let group_nodes: HashMap<(&str, &str), DataNodeRow> = parsed
         .contacts
         .iter()
@@ -148,7 +151,10 @@ pub fn render_all(
         contacts.retain(|(_, c)| render.contains(&c.doc_uuid));
     }
     let (groups, people): (Vec<_>, Vec<_>) = contacts.into_iter().partition(|(g, _)| *g);
-    for (kind, cards) in [("Contact", people), ("Contact group", groups)] {
+    for (kind, cards) in [
+        (datalib_etl_contact_common::kinds::CONTACT, people),
+        (crate::kinds::CONTACT_GROUP, groups),
+    ] {
         let cards: Vec<ContactDoc> = cards.into_iter().map(|(_, c)| c).collect();
         let summary = cc_render_all(&profile(kind), &cards, source_id, progress, on_doc_complete)?;
         render_units.extend(summary.render_units);
@@ -181,14 +187,76 @@ fn filed_under(
         if out.iter().any(|n| n.uuid == id.uuid) {
             continue;
         }
-        out.push(
-            DataNodeRow::new("", id.uuid, source_id, "Contact group")
-                .named(Some(name))
-                .upstream(id.entity_kind, id.natural_key, None)
-                .place(),
-        );
+        out.push(category_node(source_id, book, name));
     }
     out
+}
+
+/// An address book, a place. It owns itself: each is emitted once
+/// ([`containers`]), and a card only says it is there.
+fn book_node(source_id: &str, book: &str, label: &str) -> DataNodeRow {
+    DataNodeRow::new(
+        "",
+        ids::addressbook(source_id, book).uuid,
+        source_id,
+        crate::kinds::ADDRESS_BOOK,
+    )
+    .named(Some(label.to_string()))
+    .upstream(ids::KIND_ADDRESSBOOK, book, None)
+    .place()
+    .owning_itself()
+}
+
+/// A category a card names, a group with no card of its own: a place in
+/// its address book. It owns itself, as an address book does.
+fn category_node(source_id: &str, book: &str, name: String) -> DataNodeRow {
+    let id = ids::category(source_id, book, &name);
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::CONTACT_GROUP)
+        .named(Some(name))
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+        .owning_itself()
+}
+
+/// The render unit every address book and category is emitted under. A
+/// category is read off the cards, so their tables are read too.
+pub const CONTAINERS_RENDER_UNIT: &str = "address books and categories";
+pub const CONTAINERS_READ: &[&str] = &[
+    "addressbooks",
+    "contacts",
+    "google_people",
+    "google_contact_groups",
+];
+
+/// Every address book the store lists, empty or not, as a contacts app
+/// lists them, and each category a card names, in its address book. A
+/// group with a card of its own is that card's document, and owns its
+/// node there.
+pub fn containers(parsed: &ParsedContacts, source_id: &str) -> Vec<DataNodeRow> {
+    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
+    let mut add = |node: DataNodeRow| {
+        out.entry(node.uuid.clone()).or_insert(node);
+    };
+    for c in &parsed.contacts {
+        let book = c
+            .addressbook_id
+            .as_deref()
+            .map(|b| book_node(source_id, b, &c.addressbook));
+        let at = book
+            .as_ref()
+            .map_or_else(Lineage::top, |b| Lineage::top().below(b));
+        let in_book = c.addressbook_id.as_deref().unwrap_or(&c.addressbook);
+        for name in c.categories.iter().filter_map(|c| category_name(c)) {
+            add(category_node(source_id, in_book, name).under(&at));
+        }
+        if let Some(book) = book {
+            add(book);
+        }
+    }
+    for (id, label) in &parsed.addressbooks {
+        add(book_node(source_id, id, label));
+    }
+    out.into_values().collect()
 }
 
 fn normalize(
@@ -196,7 +264,7 @@ fn normalize(
     source_id: &str,
     cards: &Cards,
     groups: &Groups,
-    held_photos: &HashMap<String, Photo>,
+    held_photos: &HeldPhotos,
 ) -> ContactDoc {
     let id = ids::contact(source_id, &contact.addressbook, &contact.uid);
     let kind = if contact.is_group {
@@ -266,7 +334,7 @@ fn normalize(
     let mut problems = Vec::new();
     person.photo = match (&contact.photo, &contact.photo_url) {
         (Some(hash), _) => {
-            let held = held_photos.get(hash).cloned();
+            let held = held_photos.photo(hash, contact.photo_source.as_deref());
             if held.is_none() {
                 problems.push(Problem::field("photo", Reason::BlobMissing, hash));
             }
@@ -279,17 +347,10 @@ fn normalize(
         contact: person,
         doc_uuid: id.uuid,
         group_label: contact.addressbook.clone(),
-        address_book: contact.addressbook_id.as_deref().map(|book| {
-            DataNodeRow::new(
-                "",
-                ids::addressbook(source_id, book).uuid,
-                source_id,
-                "Address book",
-            )
-            .named(Some(contact.addressbook.clone()))
-            .upstream(ids::KIND_ADDRESSBOOK, book, None)
-            .place()
-        }),
+        address_book: contact
+            .addressbook_id
+            .as_deref()
+            .map(|book| book_node(source_id, book, &contact.addressbook)),
         // The groups are known once every card is: `render_all` files it.
         groups: Vec::new(),
         member_handles,
@@ -328,7 +389,7 @@ fn member_handle(card: &ParsedContact) -> Option<Handle> {
 /// …). Surface a human label on grid rows by stripping the `_contacts`
 /// suffix + casing. Keeps the row's Source column from looking like a
 /// slug.
-fn humanize_source_label(source_id: &str) -> String {
+pub fn humanize_source_label(source_id: &str) -> String {
     let base = source_id
         .strip_suffix("_contacts")
         .or_else(|| source_id.strip_suffix("-contacts"))
@@ -384,8 +445,56 @@ mod tests {
             note: Some("Make it so.".to_string()),
             photo: None,
             photo_url: None,
+            photo_source: None,
             source_url: None,
         }
+    }
+
+    /// Every address book the store lists is emitted, an empty one too, and
+    /// each category a card names sits in the card's book; a card carries
+    /// neither.
+    #[test]
+    fn every_address_book_and_category_is_emitted_once() {
+        let mut card = sample();
+        card.categories = vec!["Senior staff".into(), "myContacts".into()];
+        let parsed = ParsedContacts {
+            contacts: vec![card.clone(), sample()],
+            addressbooks: vec![
+                ("acct!/books/bridge/".into(), "Bridge".into()),
+                ("acct!/books/ten-forward/".into(), "Ten Forward".into()),
+            ],
+            ..ParsedContacts::default()
+        };
+        let bridge = ids::addressbook("tng", "acct!/books/bridge/").uuid;
+        let ten_forward = ids::addressbook("tng", "acct!/books/ten-forward/").uuid;
+        let staff = ids::category("tng", "acct!/books/bridge/", "Senior staff").uuid;
+        let mut got: Vec<_> = containers(&parsed, "tng")
+            .into_iter()
+            .map(|n| {
+                (
+                    n.uuid.clone(),
+                    n.parent_uuid.clone(),
+                    n.name.clone(),
+                    n.owns_itself(),
+                )
+            })
+            .collect();
+        got.sort();
+        let mut want = vec![
+            (bridge.clone(), None, Some("Bridge".to_string()), true),
+            (ten_forward, None, Some("Ten Forward".to_string()), true),
+            (staff, Some(bridge), Some("Senior staff".to_string()), true),
+        ];
+        want.sort();
+        assert_eq!(got, want);
+        let doc = normalize(
+            &card,
+            "tng",
+            &Cards::new(),
+            &Groups::new(),
+            &HeldPhotos::default(),
+        );
+        assert!(doc.address_book.as_ref().is_some_and(|b| b.owns_itself()));
     }
 
     /// A card's photo the blob store holds is that stored photo; one it
@@ -401,17 +510,47 @@ mod tests {
             blake3: hash.clone(),
             content_type: "image/png".into(),
         };
-        let held = HashMap::from([(hash.clone(), stored.clone())]);
+        let held = HeldPhotos {
+            step: "tng_contacts/ingest".into(),
+            by_hash: HashMap::from([(
+                hash.clone(),
+                datalib_etl::blob_cas::Described {
+                    blake3: hash.clone(),
+                    byte_len: 3,
+                    content_type: Some("image/png".into()),
+                },
+            )]),
+        };
         let n = normalize(&card, "tng_contacts", &Cards::new(), &Groups::new(), &held);
         assert_eq!(n.contact.photo, Some(stored));
         assert!(n.problems.is_empty());
+
+        // A Google contact's photo is linked by its key on `google_photos`.
+        let mut google = card.clone();
+        google.photo_source = Some("PROFILE/1c1".into());
+        let n = normalize(
+            &google,
+            "tng_contacts",
+            &Cards::new(),
+            &Groups::new(),
+            &held,
+        );
+        assert_eq!(
+            n.contact.photo,
+            Some(Photo::Keyed {
+                step: "tng_contacts/ingest".into(),
+                edge: "google_photos".into(),
+                file: "PROFILE/1c1".into(),
+                content_type: "image/png".into(),
+            })
+        );
 
         let n = normalize(
             &card,
             "tng_contacts",
             &Cards::new(),
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(n.contact.photo, None);
         let reasons: Vec<Reason> = n.problems.iter().map(|p| p.reason).collect();
@@ -425,7 +564,7 @@ mod tests {
             "tng_contacts",
             &Cards::new(),
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(
             n.doc_uuid,
@@ -471,7 +610,7 @@ mod tests {
             "tng_contacts",
             &Cards::new(),
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(
             n.contact.note.as_deref(),
@@ -493,7 +632,7 @@ mod tests {
             "fastmail_contacts",
             &Cards::new(),
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(
             n.contact.modified_at.as_deref(),
@@ -538,7 +677,7 @@ mod tests {
             "tng_contacts",
             &cards,
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(n.contact.members, ["Jean-Luc Picard", "urn:uuid:tng-q"]);
         let handles: Vec<Option<&str>> = n
@@ -583,7 +722,7 @@ mod tests {
             "tng_contacts",
             &Cards::new(),
             &groups,
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         assert_eq!(n.contact.groups, vec!["Away Team", "Senior Staff"]);
         let rows: Vec<&str> = n.inputs.iter().map(|i| i.id.as_str()).collect();
@@ -617,7 +756,7 @@ mod tests {
             "tng_contacts",
             &Cards::new(),
             &groups,
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         let listed: Vec<&str> = n.contact.groups.iter().map(String::as_str).collect();
         assert_eq!(listed, vec!["Away Team", "Starred", "Bridge crew"]);
@@ -663,7 +802,7 @@ mod tests {
             "tng_contacts",
             &Cards::new(),
             &Groups::new(),
-            &HashMap::new(),
+            &HeldPhotos::default(),
         );
         let book = n.address_book.expect("the card is in an address book");
         assert_eq!(

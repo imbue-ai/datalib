@@ -110,6 +110,24 @@ whole on every sync, and an unchanged row is no change;
   (its order). Everything else is `payload->>'$.type'` and
   `payload->>'$.payload.type'`.
 
+**An image's bytes are in the blob store**, `blobs.sqlite` beside the
+entities store, not in its line. Codex writes an image as a
+`data:<type>;base64,…` URL: the `image_url` of an `input_image` item,
+in a prompt or in a tool's output (`view_image`), and again in the
+`images` list of the prompt's `user_message` event. The download
+decodes each one and writes `{"datalib_ref": …, "media_type": …}` in
+the URL's place, the ref being `<line id>/image<n>`; `record_blobs`
+maps each ref to its bytes' hash, filed under the thread. This is the
+same table and the same order of writes as `claude_code`'s (its
+INGEST.md, "An image's bytes are in the blob store"), from
+`datalib_etl_agent_sessions::blobs`; `ingest/images.rs` is the one
+place that knows where Codex puts an image. A URL that is not base64
+data, or whose base64 does not decode, stays as written. A store
+written before this is converted by the ladder's rung 1 at its next
+start. The base64 it removes stays in the commits before the rung,
+and a raw store keeps every commit (`docs/user/raw_stores.md`), so the
+conversion makes the store's file no smaller.
+
 The **title** is a sub-agent's nickname, else the first typed prompt
 (from the tags or the events, above), cut to a line of at most 100
 characters. Codex's own
@@ -146,7 +164,8 @@ One document per thread, through chat-common. In line order:
   injected (a leading tag, or the `# AGENTS.md instructions` heading)
   — and otherwise a **Harness Message** aside, as is anything under the `developer` role, cut at
   `max_tool_result_bytes` like a tool output (a permissions primer is
-  4 KB, a model-switch note 9 KB);
+  4 KB, a model-switch note 9 KB) and folded into a collapsed block
+  titled by the tag it opens with or its first line;
 - `reasoning` with a summary is an **LLM Thinking** aside; an
   encrypted one with no summary adds nothing, which on 0.155 is every
   one of them — the thinking is ciphertext and the summary is empty;
@@ -155,6 +174,10 @@ One document per thread, through chat-common. In line order:
   Result** asides named after the call they answer (`(error)` when an
   older Codex's wrapped shell output carries a non-zero exit code),
   cut at `max_tool_result_bytes`;
+- an image the download moved to the blob store is an attachment of
+  its prompt or tool output, linked where the blob store holds it
+  (`/data/<group>/<function>/blob/<hash>`); any other is counted as
+  "image(s) not shown";
 - `compacted` is a System note;
 - `event_msg`, `world_state` and `token_usage_record` lines render
   nothing.
@@ -167,5 +190,5 @@ Ids are minted through `datalib_id` under `IdNamespace::Codex`, with
 no account — a rollout names none — and each item's own stamp in the
 id's leading bits, to the second the row stores it. A thread's
 document carries no stamp: its row's is derived from its items, and an
-older line arriving would re-key its `/chat/` URL.
+older line arriving would re-key its `datalib:doc/…` name.
 `docs/dev/entity_ids.md` is the reference.

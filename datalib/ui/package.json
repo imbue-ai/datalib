@@ -46,9 +46,12 @@
     "vue-tsc": "3.3.14"
   },
   "pnpm": {
-    "//": "Declares which transitive deps may run postinstall lifecycle scripts under aspect_rules_js. Required by npm_translate_lock to parse the v9 lockfile. (Modern pnpm 10+ reads this from pnpm-workspace.yaml#allowBuilds instead and ignores this field — we keep it here for aspect_rules_js to find.)",
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
+    "//": "Empty on purpose: no package in this tree runs an install script. Required by npm_translate_lock to parse the v9 lockfile. (pnpm 10+ reads this and `overrides` from pnpm-workspace.yaml instead and ignores this field; we keep both here for aspect_rules_js to find, and pnpm-workspace.yaml says why each override is there.)",
+    "onlyBuiltDependencies": [],
+    "overrides": {
+      "esbuild": "-",
+      "glob": "14.0.6",
+      "minimatch": "11.0.9"
+    }
   }
 }

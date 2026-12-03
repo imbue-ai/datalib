@@ -1,7 +1,9 @@
 //! A relative data root reaches every step absolute. A step runs with the
 //! root as its working directory, so one handed the relative path resolves
 //! it a second time and writes into `<root>/<relative path>/…`, where no
-//! reader looks, while the run reports success.
+//! reader looks, while the run reports success. A relative `data_root` is
+//! relative to the config's folder (`config_model.md` §"Paths: relative to
+//! the library"), whatever directory the runner was started in.
 
 use std::path::Path;
 use std::process::Command;
@@ -26,15 +28,14 @@ fn a_relative_data_root_in_the_config_reaches_each_step_absolute() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("data/lib");
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(
-        root.join("config.toml"),
-        format!("data_root = \"data/lib\"\n{STEP}"),
-    )
-    .unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, format!("data_root = \"data/lib\"\n{STEP}")).unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
 
     let out = Command::new(dag_bin())
-        .current_dir(dir.path())
-        .args(["sync", "data/lib/config.toml"])
+        .current_dir(elsewhere.path())
+        .arg("sync")
+        .arg(&config)
         .output()
         .expect("run datalib-pipeline");
     assert!(

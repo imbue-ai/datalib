@@ -135,6 +135,8 @@ pub struct Shared {
     /// id is the key it sits under in the session's `accounts` map.
     pub accounts: Vec<(String, Value)>,
     pub mailboxes: Vec<Value>,
+    /// Each mailbox's account, by mailbox id, as the download filed it.
+    pub mailbox_accounts: BTreeMap<String, String>,
 }
 
 /// The raw store and its blob CAS, open for one render: what every
@@ -144,6 +146,8 @@ pub struct Shared {
 pub struct EmailStore {
     reader: Reader,
     cas: Option<blob_cas::BlobCas>,
+    /// The step whose tree this store is in, which holds its files.
+    pub blob_step: String,
     pub shared: Shared,
     pub scan: ScanResult,
     selection: Selection,
@@ -345,6 +349,7 @@ async fn open_async(
     let mut unparsed: Vec<Unparsed> = Vec::new();
     let accounts = load_accounts(&pool, &mut unparsed).await?;
     let mailboxes = load_payloads(&pool, "mailboxes", &mut unparsed).await?;
+    let mailbox_accounts = load_mailbox_accounts(&pool).await?;
     let allowed = (!only_labels.is_empty()).then(|| resolve_labels(&mailboxes, only_labels).ids);
     let scan = scan_diff(&pool, source_id, range, &pin, allowed.is_some()).await?;
     let marks = read_marks::load(&pool).await?;
@@ -360,9 +365,11 @@ async fn open_async(
     Ok(Some(EmailStore {
         reader,
         cas,
+        blob_step: blob_cas::step_of_store(db_path),
         shared: Shared {
             accounts,
             mailboxes,
+            mailbox_accounts,
         },
         scan,
         selection,
@@ -710,6 +717,19 @@ async fn load_accounts(
         }
     }
     Ok(out)
+}
+
+async fn load_mailbox_accounts(pool: &SqlitePool) -> Result<BTreeMap<String, String>> {
+    Ok(sql!(
+        "email_render.list_mailbox_accounts",
+        "SELECT id, account_id FROM mailboxes WHERE payload IS NOT NULL"
+    )
+    .query_as::<(String, String)>()
+    .fetch_all(pool)
+    .await
+    .context("list each mailbox's account")?
+    .into_iter()
+    .collect())
 }
 
 async fn load_payloads(

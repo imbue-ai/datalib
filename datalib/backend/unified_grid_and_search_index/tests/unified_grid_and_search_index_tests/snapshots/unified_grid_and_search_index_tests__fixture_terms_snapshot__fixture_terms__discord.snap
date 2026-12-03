@@ -3,31 +3,31 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: source.render()
 ---
 00000000-0000-819c-b1ff-c803bc741e44  Discord Channel
-  title: #bridge
+  title: bridge
 00000000-0000-81bb-81fc-63a1154b4681  Discord Channel
-  title: #visual-logs
+  title: visual-logs
 00000000-0000-81e0-b4bc-5a3a38b5927f  Discord Channel
-  title: #grounds
+  title: grounds
 00000000-0000-836d-bc09-137f879e24d3  Discord Channel
-  title: #Holodeck 3
+  title: Holodeck 3
 00000000-0000-848a-a7cf-75ddb7c55e78  Discord Channel
-  title: #bridge
+  title: bridge
 00000000-0000-8500-9f37-600f9b8de27d  Discord Channel
-  title: #ten-forward
+  title: ten-forward
 00000000-0000-8509-8206-12be4a449ee7  Discord Channel
-  title: #captains-log
+  title: captains-log
 00000000-0000-87c1-930b-35556fa77550  Discord Server
   title: Starfleet Academy
 00000000-0000-8970-b283-84a8b5db3092  Discord Channel
-  title: #senior-staff
+  title: senior-staff
 00000000-0000-8be3-bd27-d8ce5e3dfc58  Discord Channel
-  title: #proposals
+  title: proposals
 00000000-0000-8cf9-80ef-fb9ccd97feef  Discord Channel
-  title: #main-engineering
+  title: main-engineering
 00000000-0000-8f36-b9e1-cbb51e2df421  Discord Server
   title: USS Enterprise
 00000000-0000-8fa7-9a2c-89efca38679c  Discord Channel
-  title: #Theater
+  title: Theater
 00000000-0000-8024-aee0-35567749fc78  Discord Chat
   title: Shift rota
   name: picard@enterprise.starfleet
@@ -60,14 +60,13 @@ expression: source.render()
   mention: discord:170100000000000006
   author: Jean-Luc Picard
 00000000-0000-82dc-95aa-b8d918b45636  Discord Chat
-  title: @William T. Riker
+  title: William T. Riker
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
   participant: discord:170100000000000002
   subject: discord:170100000000000002
 018f332b-ce60-8e3d-b81b-3300f76d2461  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 1 person
 018f332a-e400-8572-846f-003fe4ba7fc8  Discord Message
   from: discord:170100000000000002
   name: picard@enterprise.starfleet
@@ -105,10 +104,8 @@ expression: source.render()
   participant: discord:170100000000000005
 018f343d-8c80-8353-989f-eec719469b40  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 9 people
 018f343d-8c80-87c0-82e9-e761bc9b22a9  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 11 others
 018f343d-8c80-8acf-aac3-6c13ad299bdf  Discord Reaction
   from: discord:170100000000000001
   name: picard@enterprise.starfleet
@@ -132,7 +129,6 @@ expression: source.render()
   participant: discord:170100000000000009
 018ee137-94e0-8862-a953-cefaa0f06aa6  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 4 people
 018ee133-0100-885f-a443-398bb7a63a1b  Discord Message
   from: discord:170100000000000009
   name: picard@enterprise.starfleet
@@ -142,7 +138,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: William T. Riker
 00000000-0000-841f-941a-22c8572d7a71  Discord Chat
-  title: @Deanna Troi, Beverly Crusher
+  title: Deanna Troi, Beverly Crusher
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
   participant: discord:170100000000000004
@@ -162,7 +158,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 00000000-0000-84bc-80b9-a67d23ddcb74  Discord Chat
-  title: @deleted_user_47988
+  title: deleted_user_47988
   name: picard@enterprise.starfleet
   participant: discord:170100000000000015
   subject: discord:170100000000000015
@@ -171,7 +167,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: deleted_user_47988
 00000000-0000-870e-abe4-247f6190bf94  Discord Chat
-  title: #ten-forward
+  title: ten-forward
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
   participant: discord:170100000000000002
@@ -191,10 +187,8 @@ expression: source.render()
   author: Jean-Luc Picard
 018f3587-2380-8904-876e-a584c78ed79c  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 3 others
 018f3a76-9100-82c1-a8a4-2fd78df06400  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 8 people
 018f3587-2380-8b7b-96a3-52dacd22bbfe  Discord Message
   from: discord:170100000000000002
   name: picard@enterprise.starfleet
@@ -261,7 +255,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Wesley Crusher
 00000000-0000-882f-8e1b-4f2c65dd2cfe  Discord Chat
-  title: @Ship's Computer
+  title: Ship's Computer
   name: picard@enterprise.starfleet
   participant: discord:170100000000000012
   subject: discord:170100000000000012
@@ -270,7 +264,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Ship's Computer
 00000000-0000-88dc-9673-98f058735e2a  Discord Chat
-  title: #bridge
+  title: bridge
   name: picard@enterprise.starfleet
   participant: Sensor Relay 7
   participant: discord:170100000000000001
@@ -283,30 +277,24 @@ expression: source.render()
   participant: discord:170100000000000013
 018f3361-d280-836d-bbd8-d46708eeefa9  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 6 people
 018f3361-d280-8851-a833-8aea8c14a65b  Discord Reaction
   from: discord:170100000000000001
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 018f3361-d280-8e40-8aee-c0c535a5081f  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 2 others
 018f3369-2580-8e5f-86b5-9d1ff59bdedb  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 2 people
 018f336a-fa40-84f4-9465-285aaa8a4c69  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 1 person
 018f336a-fa40-8bcf-83a3-f7b96962b149  Discord Reaction
   from: discord:170100000000000001
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 018f336a-fa40-8fe0-b34e-b17629b407d7  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 4 others
 018f38d6-0060-8383-aad8-44ec952984b7  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 6 others
 018f38d6-0060-88b4-9239-02ea7374944c  Discord Reaction
   from: discord:170100000000000001
   name: picard@enterprise.starfleet
@@ -402,7 +390,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Q *the* <b>Omnipotent</b>
 00000000-0000-8907-97e7-9af627f4eb3d  Discord Chat
-  title: #bridge
+  title: bridge
   name: picard@enterprise.starfleet
   participant: discord:170100000000000009
   participant: discord:170100000000000013
@@ -459,12 +447,11 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Wesley Crusher
 00000000-0000-899d-bf1b-325112d123ec  Discord Chat
-  title: #captains-log
+  title: captains-log
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
 018f35f5-0080-8869-b3b9-22def8a5f73b  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 4 people
 018f35f5-0080-8136-8af4-bf4c2607cd57  Discord Message
   from: discord:170100000000000001
   name: picard@enterprise.starfleet
@@ -474,7 +461,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 00000000-0000-89bb-b2a4-7601eda1cc26  Discord Chat
-  title: #main-engineering
+  title: main-engineering
   name: picard@enterprise.starfleet
   participant: discord:170100000000000003
   participant: discord:170100000000000006
@@ -505,7 +492,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Wesley Crusher
 00000000-0000-8a10-8ec5-822eef1c98c2  Discord Chat
-  title: #Theater
+  title: Theater
   name: picard@enterprise.starfleet
   participant: discord:170100000000000002
 018f3fd3-db80-82d4-9a64-ff55e463ba3d  Discord Message
@@ -529,13 +516,12 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Data
 00000000-0000-8ab9-aecb-bacd8a8fb87a  Discord Chat
-  title: #grounds
+  title: grounds
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
   participant: discord:170100000000000016
 018ecc10-3cc0-80be-b345-4901f67a361e  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 1 person
 018ecbf4-c580-8b62-8d38-29d59ed6abfa  Discord Message
   from: discord:170100000000000016
   name: picard@enterprise.starfleet
@@ -558,14 +544,13 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Geordi La Forge
 00000000-0000-8bba-b3b7-86f74408e81f  Discord Chat
-  title: #senior-staff
+  title: senior-staff
   name: picard@enterprise.starfleet
   participant: discord:170100000000000002
   participant: discord:170100000000000004
   participant: discord:170100000000000007
 018f362b-ef00-8d75-882d-d35ac272c59c  Discord Reaction
   name: picard@enterprise.starfleet
-  author: 3 people
 018f362b-ef00-8e8c-82be-c8a2a10c7282  Discord Message
   from: discord:170100000000000007
   name: picard@enterprise.starfleet
@@ -587,7 +572,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Deanna Troi
 00000000-0000-8c9b-8eba-a14693148f5b  Discord Chat
-  title: #Holodeck 3
+  title: Holodeck 3
   name: picard@enterprise.starfleet
   participant: discord:170100000000000006
   participant: discord:170100000000000010
@@ -638,7 +623,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Guinan
 00000000-0000-8ea0-b5c0-7f964ea8cc6c  Discord Chat
-  title: @Guinan
+  title: Guinan
   name: picard@enterprise.starfleet
   participant: discord:170100000000000001
   participant: discord:170100000000000008

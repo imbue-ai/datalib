@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw::{self, StoreKind};
 use datalib_etl_time_series::{index, store, Summary};
-use datalib_schema::problems::{Severity, METRIC};
+use datalib_schema::problems::{metric_label, Severity, METRIC};
 use datalib_time_series_schema::TimeSeries;
 
 use crate::events::{Emitter, OutputClaim};
@@ -72,7 +72,7 @@ pub async fn run_render(
     let problems = datalib_etl_time_series::unreadable_problems(&env.group, &unreadable);
     let progress = emitter.progress();
     for (severity, n) in [(Severity::Error, 0), (Severity::Warning, problems.len())] {
-        progress.metric(METRIC, &[severity.metric_label()], n as i64);
+        progress.metric(METRIC, &[metric_label(severity)], n as i64);
     }
     let db = datalib_etl::layout::render_time_series_db(data_root, &env.group);
     let pool = store::open(&db, StoreKind::TimeSeries).await?;
@@ -283,7 +283,9 @@ mod tests {
 
     /// A source file whose time series could not be read is a warning row
     /// in the step's own store, where a reader finds it as the step's
-    /// (`datalib_step_problems::of_step`); the `unified_grid_and_search_index` step copies none of it.
+    /// (`datalib_step_problems::of_step`). The `unified_grid_and_search_index`
+    /// step copies it into the grid's list of every step's problems, and
+    /// not into its own.
     /// The TNG account's ride holds no FIT file the reader can parse.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_unreadable_file_is_a_warning_row_of_the_steps_own() {
@@ -374,6 +376,18 @@ mod tests {
         let index =
             datalib_step_problems::of_step(root, &crate::unified_grid_and_search_index::out_rel())
                 .await;
-        assert!(index.rows.is_empty(), "the index copied {:?}", index.rows);
+        assert!(index.rows.is_empty(), "the index took {:?}", index.rows);
+        let pool = datalib_pin::open_reader(&datalib_core::layout::grid_index_db(root))
+            .await
+            .unwrap();
+        let copied: Vec<(String, String)> = datalib_sql::test_sql!(
+            "SELECT group_id, scope_key FROM step_problems ORDER BY problem_uuid"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        assert_eq!(copied, [("riker".to_string(), "17010414002".to_string())]);
     }
 }

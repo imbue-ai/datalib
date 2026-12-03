@@ -164,8 +164,8 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
         names,
         vec![
             "export.odt",
-            "image:/tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/\
-             embeddedObject/imageProperties/contentUri",
+            "image:1PicardLogSupplemental/tabs/0/documentTab/inlineObjects/kix.enterprise/\
+             inlineObjectProperties/embeddedObject/imageProperties/contentUri",
             "native.json.gz",
         ]
     );
@@ -192,7 +192,11 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
             .unwrap();
     let volatile: serde_json::Value = serde_json::from_str(&volatile).unwrap();
     assert_eq!(
-        volatile["image_links"][parts[1].0.trim_start_matches("image:")],
+        volatile["image_links"][datalib_etl_google_drive::ingest::schema_raw::image_pointer(
+            &parts[1].0,
+            DOC
+        )
+        .unwrap()],
         link
     );
     assert_eq!(
@@ -557,6 +561,52 @@ async fn a_download_past_the_size_cap_is_left_out_with_a_warning() {
     let (severity, detail) = warning(format!("revision_exports:{DOC}#1#export.odt")).await;
     assert_eq!(severity, "warning");
     assert!(detail.contains("MiB"), "{detail}");
+    db.close().await;
+}
+
+/// An image link in the native JSON went out to plain curl whatever host
+/// it named. One on any host but Google's content hosts is not asked
+/// for: the Doc is kept without that image, and a warning names it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_image_link_off_googles_hosts_is_not_fetched() {
+    let d = tempfile::tempdir().unwrap();
+    let t = tape::tape(d.path(), Edition::Before);
+    let elsewhere = "https://holodeck.example/docs-images-rt/enterprise-d";
+    let mut native = tape::doc_native(Edition::Before);
+    *native
+        .pointer_mut(
+            "/tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties\
+             /embeddedObject/imageProperties/contentUri",
+        )
+        .expect("the tape's Doc has an image") = elsewhere.into();
+    tape::put(
+        &t,
+        api::req_bytes(&api::native_url(FileKind::Document, DOC, true)),
+        datalib_etl_web::synthesize::json_response(&native),
+    );
+    // It answers, so a request for it would store it.
+    tape::put(
+        &t,
+        api::req_signed(elsewhere),
+        tape::bytes(200, tape::ENTERPRISE_PNG),
+    );
+    let store = d.path().join("store");
+    let s = run(&t, &store).await;
+    assert_eq!((s.captured, s.failed), (3, 0), "{s:?}");
+
+    let db = open(&store).await;
+    let doc = parts_of(&db, &format!("{DOC}#12")).await;
+    let image = doc.iter().find(|(p, _)| p.starts_with("image:")).unwrap();
+    assert_eq!(image.1, None, "{doc:?}");
+    let (severity, detail): (String, String) =
+        test_sql!("SELECT severity, sample FROM problems WHERE scope_key = ?")
+            .query_as()
+            .bind(format!("files:{DOC}"))
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(severity, "warning");
+    assert!(detail.contains("holodeck.example"), "{detail}");
     db.close().await;
 }
 

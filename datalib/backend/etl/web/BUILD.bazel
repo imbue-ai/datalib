@@ -12,16 +12,18 @@ rust_library(
     # The router curl and the impersonator it fronts travel with the
     # library, so any binary that can sign in gets both in runfiles, side
     # by side (the router finds the impersonator as a sibling);
-    # `latchkey::ensure_curl_router` resolves the router through them.
+    # `latchkey::curl_router` resolves the router through them.
     data = ["//third-party/latchkey-curl-shims"],
     proc_macro_deps = [
         "@datalib_crates//:async-trait",
     ],
     deps = [
+        "//datalib/backend/app_schema:app_schema",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/env:datalib_env",
         "//datalib/backend/log_filter:datalib_log_filter",
         "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/source_common:datalib_source_common",
         "//datalib/backend/sql:datalib_sql",
@@ -33,7 +35,7 @@ rust_library(
         "@datalib_crates//:runfiles",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
-        "@datalib_crates//:sha2",
+        "@datalib_crates//:blake3",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:strum",
         "@datalib_crates//:tempfile",
@@ -49,5 +51,9 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_web",
     edition = "2021",
-    deps = ["@datalib_crates//:tracing-subscriber"],
+    deps = [
+        "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
+        "@datalib_crates//:tracing-subscriber",
+    ],
 )

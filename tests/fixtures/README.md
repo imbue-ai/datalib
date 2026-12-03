@@ -27,10 +27,11 @@ driver, the generators, and the tests over the result.
 | build the synced corpus | `bazelisk build //tests/fixtures:ingested_tng` |
 | sync it from scratch and check it | `bazelisk test //tests/fixtures:ingested_tng_test` |
 | sync the library `dev_tng` opens | `bazelisk test //tests/fixtures:tng_library_test` |
+| build the sample library a release publishes | `bazelisk build //tests/fixtures:sample_library` ([`sample_library.md`](../../docs/user/sample_library.md)) |
 
 `dev_tng` lays the corpus down as a library in a temporary directory
-and opens the app on it, with Picard's curated contacts and mutes
-([`curated/`](curated/)) in its contacts app. Browsing, search,
+and opens the app on it, with Picard's curated contacts, annotations and
+mutes ([`curated/`](curated/)) in its contacts and Annotations apps. Browsing, search,
 curating and syncing all work. The library is the synced corpus with
 every source's raw stores, in two kinds:
 
@@ -129,6 +130,7 @@ table is in `:ingested_tng`.
 | `garmin` | `P/garmin/tests/fixtures/garmin_tng/tng.json` | spec → recorded API answers |
 | `google_drive` | `P/google_drive/tests/fixtures/google_drive_tng/tng.json` | spec → recorded API answers |
 | `discord` | `P/discord/tests/fixtures/discord_tng/`, written by [`make_discord_fixtures.py`](make_discord_fixtures.py) and [`draw_discord_files.py`](draw_discord_files.py) | recorded API answers, from what the account can see; the crew are in 2024, the latest century a Discord id can name |
+| `granola` | `P/granola/tests/fixtures/granola_tng/` | recorded API answers: the account, four meetings and their transcript pages |
 | `contacts` | `P/contacts/tests/fixtures/carddav_tng/`, then `carddav_tng_v2/` | files; `v2` is the address books one sync later |
 | `email` | `P/email/tests/fixtures/mbox/star_trek.mbox` | files (a Google Takeout mbox) |
 | `google_takeout` | `P/google_takeout/tests/fixtures/Takeout/` | files |
@@ -207,9 +209,13 @@ can cache apart, because embedding is the slow one:
 `:ingested_tng_search_index` (`search_index.sqlite`,
 `search_prompts.tsv`), `:ingested_tng_vectors` (`vectors.tsv`) and
 `:ingested_tng_inference_cache` (`inference_cache.sqlite`).
-[`materialize_tng_root.sh`](materialize_tng_root.sh) puts all of it
-together into a data root, and is the one script both `dev_tng` and the
-Playwright suite use.
+[`lay_tng_root.sh`](lay_tng_root.sh) puts all of it together into a
+data root. [`materialize_tng_root.sh`](materialize_tng_root.sh) runs it
+on the files in its runfiles, for `dev_tng`, the Playwright suite and
+the tests that take a TNG root; `//tests/fixtures/curated:tng` runs it on
+their exec paths, then makes Picard's curated stores over that root
+through the applets' routes (`curated/datalib_curated.tar`), which
+`dev_tng` and the demo lay over theirs.
 
 **Reading what it made.** `backend_index.sqlite` opens in any SQLite.
 The render stores in `rendered.tar` are doltlite files, which stock
@@ -218,7 +224,7 @@ The render stores in `rendered.tar` are doltlite files, which stock
 ([`doltlite.md`](../../docs/dev/doltlite.md#getting-the-data-out-export-to-plain-sqlite)).
 
 **What is stable from build to build.** The rows are; the files are
-not. Dump `grid_rows`, `markdowns` and `edges` from two clean builds and
+not. Dump `grid_rows`, `documents` and `edges` from two clean builds and
 they match byte for byte. The files differ: the index gives itself a
 random id (`store_generation`) so a reader can tell a rebuilt index
 from the one it read, and doltlite stamps two of its own commits with
@@ -242,7 +248,9 @@ can agree by luck.
 | `//datalib/backend/datalib_step:step_tests` | `index_text`, the text search draws from each fixture document, as one snapshot per source |
 | each provider's own tests | its parse and render snapshots, over its own fixture |
 | `//datalib/ui:e2e_test` | the Playwright suite, against a root from `materialize_tng_root` |
-| `//datalib/backend/curated_overlay:tng_overlay_test` | Picard's curated stores, checked in under [`curated/`](curated/) and carried forward by each change that moves their shape, laid over the root `materialize_tng_root` builds: each opens in this build, every contact, merge, `me` and mute fits the corpus, and a build that changes a store fails until its `.update` target writes it back ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)) |
+| `//datalib/backend/curated_overlay:tng_overlay_test` | Picard's curated stores laid over the root `materialize_tng_root` builds: those this build's routes make ([`curated/`](curated/)`:tng`), whose every contact, merge, `me`, label, star, thumb, comment, mute and *Home* link fits the corpus; and each set a release left (`curated/shapes/`), which this build must bring to the same shape ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)) |
+| `:sample_library_test` | the same as `:tng_library_test`, over the sample library a release publishes, unpacked as a person unpacks it: its config's paths are relative to the library ([`make_sample_library.py`](make_sample_library.py)) |
+| `//datalib/backend/dag:sample_upgrade_test` | each sample library, this build's and each release's, synced by this build, holds what this build makes from the same inputs from nothing, compared store by store ([`store_diff/README.md`](../../datalib/backend/store_diff/README.md)) |
 | `:sync_drivers_test` | both sync drivers fail at once, naming the floor, when the loop holds their steps for disk space |
 | `:tng_fuzz_test` (manual) | random clicks and killed steps, then a full sync compared with a sync from nothing |
 

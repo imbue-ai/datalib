@@ -24,6 +24,9 @@ expression: source.render()
   from: github:jlpicard
   title: Add holodeck safety interlock for live phaser fire
   author: jlpicard
+00000000-0000-86d4-a7a0-de5b2dcd8d79  GitHub Review
+  from: github:jlpicard
+  author: jlpicard
 0b75bb42-db00-8e46-8fa7-79619e17107e  GitHub Review
   from: github:data-soong
   author: data-soong

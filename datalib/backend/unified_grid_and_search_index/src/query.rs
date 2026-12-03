@@ -9,6 +9,7 @@ use datalib_schema::grid_rows::GridRowColumn;
 use crate::at_node::Arms;
 use crate::db::ANY_VALUE;
 use crate::terms_keys::{self, TermsKey, TermsValue, TERMS_KEYS};
+use crate::under_node::{self, Under};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Field<C: 'static> {
@@ -32,6 +33,8 @@ pub enum Field<C: 'static> {
     /// `at:<node>`: the rows directly under a node of the tree, by its uuid
     /// (`crate::at_node`).
     At,
+    /// A node and every row under it, however deep (`crate::under_node`).
+    Under(Under),
 }
 
 /// One filter occurrence from the query string.
@@ -48,6 +51,22 @@ pub struct FilterTerm<C: 'static> {
     /// For `at:`, what puts a row there, read when the search
     /// runs.
     pub arms: Arms,
+    /// On a key that finds what a person said ([`terms_keys::Said`]), the
+    /// rows of what their matching annotations are about, read when the
+    /// search runs; `None` finds none of theirs.
+    pub said: Option<SaidRows>,
+}
+
+/// The rows of what a person's annotations are about, by how each is
+/// found: a document's rows; a row itself (a message, a photo); what is
+/// directly in or filed under a place; every row with one of a person's
+/// handles in it, in any part.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SaidRows {
+    pub documents: Vec<String>,
+    pub rows: Vec<String>,
+    pub places: Vec<String>,
+    pub handles: Vec<String>,
 }
 
 /// Whether free text is searched by meaning too, and how near a document
@@ -152,7 +171,9 @@ impl<C: Column> ParsedQuery<C> {
                         // A node is named one way however its uuid, or the
                         // link to it, was written.
                         value: match field {
-                            Field::At => datalib_uuid_text::at_end(&t.value).unwrap_or(t.value),
+                            Field::At | Field::Under(Under::Id) => {
+                                datalib_uuid_text::at_end(&t.value).unwrap_or(t.value)
+                            }
                             _ => t.value,
                         },
                         field,
@@ -160,6 +181,7 @@ impl<C: Column> ParsedQuery<C> {
                         quoted: t.quoted,
                         handles: None,
                         arms: Arms::UNREAD,
+                        said: None,
                     }),
                     Err(why) => {
                         refusal.get_or_insert(why);
@@ -218,6 +240,33 @@ impl<C: Column> ParsedQuery<C> {
         for t in &mut self.terms {
             if let Some(id) = contact_of(t).map(str::to_string) {
                 t.handles = Some(reached.get(&id).cloned().unwrap_or_default());
+            }
+        }
+        self
+    }
+
+    /// Each term on a key that finds what a person said: its place among
+    /// the terms, what kind of annotation, and how its value matches.
+    pub fn said_asked(&self) -> Vec<(usize, terms_keys::Said, TermsValue)> {
+        self.terms
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| match t.field {
+                Field::Terms(key) => key.said.map(|said| {
+                    let value = terms_keys::value_of(key, &t.value, t.quoted, ANY_VALUE);
+                    (i, said, value)
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The terms [`Self::said_asked`] named, each given the rows of what
+    /// the person said that it matches.
+    pub fn with_said_rows(mut self, rows: Vec<(usize, SaidRows)>) -> Self {
+        for (i, said) in rows {
+            if let Some(t) = self.terms.get_mut(i) {
+                t.said = Some(said);
             }
         }
         self
@@ -293,6 +342,7 @@ fn free_token<C>(raw: &str, terms: &mut Vec<FilterTerm<C>>, words: &mut Vec<Stri
         quoted,
         handles: None,
         arms: Arms::UNREAD,
+        said: None,
     };
     if !quoted && identifier(&text).is_some() {
         terms.push(filter(Field::Names, text));
@@ -360,6 +410,9 @@ fn field<C: Column>(
             )),
         };
     }
+    if let Some(under) = under_node::key(key).filter(|_| !terms.is_empty()) {
+        return Ok(Field::Under(under));
+    }
     let t = || <C::Table as SearchTable>::FLAGS;
     let ranged = <C::Table as SearchTable>::RANGE.is_some();
     match key {
@@ -405,6 +458,7 @@ fn field<C: Column>(
                 known.extend(terms.iter().map(|k| k.key));
                 if !terms.is_empty() {
                     known.push(AT);
+                    known.extend(under_node::names());
                 }
                 Err(format!(
                     "`{key}:` is not something the search can filter on; try one of {}",
@@ -507,7 +561,13 @@ mod tests {
     fn structured_filters_collected() {
         let q = parse_query("before:2025-01-01 channel:bridge hello");
         assert_eq!(q.bound(Field::Before), Some("2025-01-01"));
-        assert_eq!(kept(&q, col("channel")), ["bridge"]);
+        assert_eq!(
+            kept(
+                &q,
+                Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+            ),
+            ["bridge"]
+        );
         assert_eq!(q.free_text, "hello");
     }
 
@@ -574,7 +634,13 @@ mod tests {
     #[test]
     fn duplicate_filters_accumulate() {
         let q = parse_query("channel:a channel:b");
-        assert_eq!(kept(&q, col("channel")), ["a", "b"]);
+        assert_eq!(
+            kept(
+                &q,
+                Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+            ),
+            ["a", "b"]
+        );
         assert_eq!(q.terms.len(), 2);
         assert!(q.terms.iter().all(|t| !t.negate));
     }
@@ -584,31 +650,41 @@ mod tests {
         let q = parse_query("-channel:announce");
         assert_eq!(q.terms.len(), 1);
         assert!(q.terms[0].negate);
-        assert_eq!(q.terms[0].field, col("channel"));
+        assert_eq!(
+            q.terms[0].field,
+            Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+        );
         assert_eq!(q.terms[0].value, "announce");
-        assert!(kept(&q, col("channel")).is_empty());
+        assert!(kept(
+            &q,
+            Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+        )
+        .is_empty());
     }
 
     #[test]
     fn quoted_value_with_special_chars() {
         let q = parse_query("channel:\"#dev:ops\"");
         let chan = &q.terms[0];
-        assert_eq!(chan.field, col("channel"));
+        assert_eq!(
+            chan.field,
+            Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+        );
         assert_eq!(chan.value, "#dev:ops");
         assert!(!chan.negate);
     }
 
     #[test]
     fn quoted_value_with_escapes() {
-        let q = parse_query(r#"datalib_document_id:"a\"b\\c""#);
+        let q = parse_query(r#"subject:"a\"b\\c""#);
         assert_eq!(q.terms[0].value, "a\"b\\c");
     }
 
     #[test]
     fn negated_quoted_value() {
-        let q = parse_query(r#"-datalib_document_id:"hello world""#);
+        let q = parse_query(r#"-subject:"hello world""#);
         assert!(q.terms[0].negate);
-        assert_eq!(q.terms[0].field, col("datalib_document_id"));
+        assert_eq!(q.terms[0].field, Field::Under(Under::Subject));
         assert_eq!(q.terms[0].value, "hello world");
     }
 
@@ -660,7 +736,13 @@ mod tests {
                 ("red alert", true)
             ]
         );
-        assert_eq!(kept(&q, col("channel")), ["bridge"]);
+        assert_eq!(
+            kept(
+                &q,
+                Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+            ),
+            ["bridge"]
+        );
         assert_eq!(parse_query("-breach").free_text, "", "nothing to rank");
     }
 

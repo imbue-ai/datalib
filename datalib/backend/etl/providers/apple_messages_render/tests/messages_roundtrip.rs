@@ -15,7 +15,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl_apple_messages::processor::mirror_options;
 use datalib_etl_apple_messages_config::AppleMessagesConfig;
 use datalib_etl_apple_messages_render::render::{chat_uuid, render, Dropped, Rendered};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_etl_sqlite_mirror::mirror;
@@ -82,7 +82,7 @@ impl Fixture {
 
     /// One render pass: the documents it emitted, the chats it named
     /// with nothing (gone), and what it consumed and dropped.
-    async fn render(&self, cursor: Option<&str>) -> (Vec<RenderedMarkdown>, Vec<String>, Rendered) {
+    async fn render(&self, cursor: Option<&str>) -> (Vec<RenderedDocument>, Vec<String>, Rendered) {
         let (raw, cursor) = (self.raw.clone(), cursor.map(str::to_string));
         tokio::task::spawn_blocking(move || {
             let stale = HashSet::new();
@@ -92,7 +92,7 @@ impl Fixture {
                 stale: Some(&stale),
             };
             let mut docs = Vec::new();
-            let mut on_doc = |md: RenderedMarkdown| {
+            let mut on_doc = |md: RenderedDocument| {
                 docs.push(md);
                 Ok(())
             };
@@ -144,7 +144,7 @@ fn fixture_db() -> PathBuf {
 }
 
 /// Every page rendered for one chat, concatenated.
-fn pages(docs: &[RenderedMarkdown], chat_guid: &str) -> String {
+fn pages(docs: &[RenderedDocument], chat_guid: &str) -> String {
     let uuid = chat_uuid("messages", chat_guid);
     let mut out = String::new();
     for doc in docs
@@ -175,7 +175,7 @@ async fn bodies_tapbacks_and_attachments_render() -> Result<()> {
         docs.len(),
         2,
         "{:?}",
-        docs.iter().map(|d| &d.markdown_uuid).collect::<Vec<_>>()
+        docs.iter().map(|d| &d.document_uuid).collect::<Vec<_>>()
     );
 
     let riker = pages(&docs, RIKER);
@@ -231,10 +231,10 @@ async fn bodies_tapbacks_and_attachments_render() -> Result<()> {
     let mut mine_and_theirs = (0, 0);
     for row in &items {
         let to_me = row
-            .supplied_terms()
+            .people()
             .unwrap()
             .iter()
-            .any(|t| t.kind.as_str() == "to" && t.value == "me:self");
+            .any(|p| p.role.as_str() == "to" && p.handle.as_deref() == Some("me:self"));
         let sent_by_me = row.author.as_deref() == Some("Me");
         assert_eq!(to_me, !sent_by_me, "{:?}", row.upstream_id);
         match sent_by_me {
@@ -345,7 +345,7 @@ async fn a_second_run_renders_only_what_moved() -> Result<()> {
         docs.len(),
         1,
         "{:?}",
-        docs.iter().map(|d| &d.markdown_uuid).collect::<Vec<_>>()
+        docs.iter().map(|d| &d.document_uuid).collect::<Vec<_>>()
     );
     assert_eq!(
         docs[0].render_unit_key.as_deref(),
@@ -465,7 +465,7 @@ async fn a_chat_spanning_two_months_is_one_document() -> Result<()> {
         .filter(|d| d.render_unit_key.as_deref() == Some(riker.as_str()))
         .collect();
     assert_eq!(riker_docs.len(), 1);
-    assert_eq!(riker_docs[0].markdown_uuid, riker);
+    assert_eq!(riker_docs[0].document_uuid, riker);
     let page = join(&riker_docs[0].sections);
     assert!(page.contains("Make it so."), "April's message: {page}");
     assert!(
@@ -491,7 +491,7 @@ async fn an_inline_reply_is_a_reply_edge_to_its_threads_first_message() -> Resul
     let riker = chat_uuid("messages", RIKER);
     let doc = docs
         .iter()
-        .find(|d| d.markdown_uuid == riker)
+        .find(|d| d.document_uuid == riker)
         .expect("Riker's chat");
     let uuid_of = |guid: &str| {
         doc.rows

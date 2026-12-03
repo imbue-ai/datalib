@@ -4,8 +4,13 @@
 //! thousands of unchanged rows each time would churn the store for
 //! nothing (the same call `claude_code` made).
 
-use datalib_etl::doltlite_raw::{WirePayload, WirePayloadRow};
+use datalib_etl::blob_cas::CasEdgeRow as _;
+use datalib_etl::doltlite_raw::{Migration, WirePayload, WirePayloadRow};
+use datalib_etl_agent_sessions::{move_stored_images, ImageRung, RecordBlobRow};
 use datalib_etl_macros::WirePayloadRow;
+use datalib_sql::sql;
+
+use super::images;
 
 pub use datalib_etl_agent_sessions::DATA_TABLES;
 
@@ -57,24 +62,62 @@ pub struct RecordRow {
 }
 
 pub fn full_ddl() -> Vec<String> {
-    datalib_etl_agent_sessions::raw_ddl(
+    let mut ddl = datalib_etl_agent_sessions::raw_ddl(
         TranscriptRow::ddl(),
         RecordRow::ddl(),
         vec![datalib_etl_agent_sessions::RECORDS_BY_TRANSCRIPT.to_string()],
-    )
+    );
+    ddl.extend(RecordBlobRow::all_ddl());
+    ddl
 }
+
+/// The store's rungs (`datalib/backend/etl/README.md` § "The migration
+/// ladder").
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "a line's images move to the blob store",
+        apply: |conn| Box::pin(move_stored_images(conn, &IMAGE_RUNG)),
+    },
+    Migration {
+        version: 2,
+        name: "the remote media each thread's lines load",
+        apply: |conn| Box::pin(datalib_etl_agent_sessions::remote_media::list_stored(conn)),
+    },
+];
+
+/// Where a line's images are, for rung 1: every `data:` URL Codex writes
+/// an image as says `;base64,`.
+static IMAGE_RUNG: ImageRung = ImageRung {
+    marker: ";base64,",
+    load_records: sql!(
+        "codex.rung_images.load_records_by_id",
+        "SELECT transcript_id, id, json(payload) FROM records
+          WHERE id IN (SELECT value FROM json_each(?))"
+    ),
+    rewrite_record: sql!(
+        "codex.rung_images.rewrite_record",
+        "UPDATE records SET payload = jsonb(?) WHERE id = ?"
+    ),
+    move_out: images::move_out,
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn full_ddl_covers_every_table_and_no_sidecar() {
+    fn full_ddl_covers_every_table_and_a_sidecar_only_for_remote_media() {
         let blob = full_ddl().join("\n");
         for t in DATA_TABLES {
             assert!(blob.contains(t), "missing DDL for {t}");
         }
-        assert!(!blob.contains("_bookkeeping"));
+        assert!(
+            !blob
+                .replace("record_remote_media_bookkeeping", "")
+                .contains("_bookkeeping"),
+            "a local file keeps no sidecar; a remote image fetched does"
+        );
         assert!(blob.contains("ingested_files"));
     }
 }

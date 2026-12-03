@@ -9,7 +9,7 @@
 // unit-tested; only `decorateHandles` touches a DOM.
 
 import { iconUrl } from "@/config/icons";
-import { STEP_GLYPHS, glyphSvg } from "@/config/glyphs";
+import { STATUS_GLYPHS, STEP_GLYPHS, glyphSvg } from "@/config/glyphs";
 import { filterToken } from "@/grid/query";
 import { handleNamedBy, uriFromHandle } from "./chipLinks";
 import { Resolver } from "./resolver";
@@ -235,6 +235,11 @@ export type ChipLook = {
    *  than it needs: the right, unless its end is what tells it apart (a
    *  log's stamp, a distance from T0). */
   elide?: "left" | "right";
+  /** A source's or step's status after the name: the Status column's
+   *  mark for `key` (the spinner for running) in `tone`'s colour. */
+  status?: { key: string; label: string; tone: string };
+  /** Its problem counts after that, as the Sources card's pills. */
+  counts?: { kind: string; text: string }[];
 };
 
 /** The photo to lead with: your contact's, else the first source's. None
@@ -697,35 +702,6 @@ export async function rejectReview(subjects: string[]): Promise<number> {
   return r.turned_down;
 }
 
-/** A label and how many of your contacts carry it. */
-export type LabelCount = { label: string; contacts: number };
-
-/** Every label your contacts carry but `real`, by label. */
-export async function labelCounts(): Promise<LabelCount[]> {
-  return (await call<{ labels: LabelCount[] }>("/labels")).labels;
-}
-
-/** One contact's labels but `real`. */
-export async function labelsOf(contactId: string): Promise<string[]> {
-  return (await call<{ labels: string[] }>(`/contact/${encodeURIComponent(contactId)}/labels`))
-    .labels;
-}
-
-/** Give a contact `label`, or take it off. */
-export async function labelContact(contactId: string, label: string, on: boolean): Promise<void> {
-  await setLabel([`contact:${contactId}`], label, on ? true : null);
-}
-
-/** Say `label` is in (`true`), out (`false`) or unknown (`null`). */
-export async function setLabel(
-  subjects: string[],
-  label: string,
-  applies: boolean | null,
-): Promise<number> {
-  const r = await post<{ changed: number }>("/label", { subjects, label, applies });
-  return r.changed;
-}
-
 // ── Editing a contact on its card ─────────────────────────────────────
 // The name, note and fields go through the contact's draft, which no
 // reader sees until a save publishes it; a photo changes at once.
@@ -1030,7 +1006,34 @@ export function drawChip(el: HTMLElement, look: ChipLook): void {
     me.textContent = "me";
     parts.push(me);
   }
+  if (look.status) parts.push(statusMark(el.ownerDocument, look.status));
+  for (const count of look.counts ?? []) {
+    const pill = el.ownerDocument.createElement("span");
+    pill.className = `chip-count chip-count-${count.kind}`;
+    pill.setAttribute("aria-hidden", "true");
+    pill.textContent = count.text;
+    parts.push(pill);
+  }
   el.replaceChildren(...parts);
+}
+
+/// The Status column's mark, at chip size. Decoration: the chip's
+/// `aria-label` and hover say the word.
+function statusMark(doc: Document, status: NonNullable<ChipLook["status"]>): Element {
+  const mark = doc.createElement("span");
+  mark.className = `chip-status tone-${status.tone}`;
+  mark.setAttribute("aria-hidden", "true");
+  const glyph = STATUS_GLYPHS[status.key];
+  if (status.key === "running") {
+    const spin = doc.createElement("span");
+    spin.className = "chip-spinner";
+    mark.append(spin);
+  } else if (glyph) {
+    mark.append(glyphSvg(glyph, status.label, 12));
+  } else {
+    mark.textContent = status.label;
+  }
+  return mark;
 }
 
 /// The chip's lead: the photo, else the initial in a disc, else the

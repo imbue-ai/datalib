@@ -53,11 +53,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:runs.read_latest_run */ SELECT run_id, started_at_utc, finished_at_utc, tz_offset, kind, reason FROM runs INDEXED BY runs_by_start ORDER BY started_at_utc DESC, run_id DESC LIMIT 1"
-files = ["*/runs/runs.sqlite"]
-why = "Reads one row: it walks `runs_by_start` from its newest end and stops at LIMIT 1. SQLite marks any walk that starts at one end of an index as a full scan, which is what this check reads."
-
-[[scan]]
 statement = "/* sql:etl.render.grid.delete_uncarried_contact_records */ DELETE FROM contact_record_handles WHERE NOT EXISTS (SELECT 1 FROM document_contacts d INDEXED BY document_contacts_by_record WHERE d.record_id = contact_record_handles.record_id)"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per pass that changed anything: records no document carries any more, in tables of one row per distinct record, or per handle of one."
@@ -93,9 +88,24 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once per render pass, clearing one stage's rows. A render store's problems are one row per record its render could not fully do, a few beside the documents the pass reads."
 
 [[scan]]
-statement = "/* sql:runs.delete_runs_past_max */ DELETE FROM runs INDEXED BY runs_by_start WHERE run_id != ?1 AND (started_at_utc, run_id) < (SELECT started_at_utc, run_id FROM runs INDEXED BY runs_by_start WHERE run_id != ?1 ORDER BY started_at_utc DESC, run_id DESC LIMIT 1 OFFSET ?2) RETURNING run_id"
+statement = "/* sql:runs.delete_runs_past_max */ DELETE FROM runs INDEXED BY runs_by_start WHERE (started_at_utc, run_id) < (SELECT started_at_utc, run_id FROM runs INDEXED BY runs_by_start ORDER BY started_at_utc DESC, run_id DESC LIMIT 1 OFFSET ?) RETURNING run_id"
 files = ["*/runs/runs.sqlite"]
-why = "Retention, once per run. It walks `runs_by_start` from its newest end to the `max_runs`-th run (100 by default), then deletes below that through the same index. SQLite marks any walk that starts at one end of an index as a full scan, which is what this check reads."
+why = "Retention of an older build's runs, as a writer opens and hourly. It walks `runs_by_start` from its newest end to the `max_runs`-th run (100 by default), then deletes below that through the same index. SQLite marks any walk that starts at one end of an index as a full scan, which is what this check reads."
+
+[[scan]]
+statement = "/* sql:runs.delete_invocations_past_max */ DELETE FROM invocations /* walks by design */ WHERE finished_at_utc IS NOT NULL AND invocation_id NOT IN ( SELECT q.invocation_id FROM invocation_requests q WHERE q.request_id IN ( SELECT k.request_id FROM invocation_requests k JOIN invocations i ON i.invocation_id = k.invocation_id GROUP BY k.request_id ORDER BY MAX(i.started_at_utc) DESC LIMIT ?)) RETURNING invocation_id"
+files = ["*/runs/runs.sqlite"]
+why = "Retention of invocations by count, as a writer opens and hourly: it ranks every request by its newest invocation to keep the newest `max_runs`, which reads every link. The store's retention bounds what it reads."
+
+[[scan]]
+statement = "/* sql:runs.close_abandoned_invocations */ UPDATE invocations SET state = ?1, finished_at_utc = coalesce(finished_at_utc, max(?2, started_at_utc)), error = coalesce(error, ?3), updated_at_utc = ?2, tz_offset = coalesce(tz_offset, ?4) WHERE state IN (SELECT value FROM json_each(?5))"
+files = ["*/runs/runs.sqlite"]
+why = "Once per process that takes `runner-lock`, closing what a dead loop left: it reads every invocation retention keeps for the few still marked live."
+
+[[scan]]
+statement = "/* sql:runs.list_newest_invocation_per_step */ SELECT invocation_id FROM ( SELECT invocation_id, ROW_NUMBER() OVER (PARTITION BY step ORDER BY started_at_utc DESC, invocation_id DESC) AS rn FROM invocations INDEXED BY invocations_by_step) WHERE rn = 1"
+files = ["*/runs/runs.sqlite"]
+why = "Each step's newest invocation, for the Manage screen: it walks `invocations_by_step` once, in step order, and keeps the first of each step. The store's retention bounds the walk."
 
 [[scan]]
 statement = "/* sql:search_index.store.delete_passes_of_dropped_sources */ DELETE FROM search_sources WHERE source_id NOT IN (SELECT value FROM json_each(?))"
@@ -193,7 +203,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_markdowns_rows */ SELECT * FROM markdowns ORDER BY markdown_uuid"
+statement = "/* sql:etl.render.store.list_documents_rows */ SELECT * FROM documents ORDER BY document_uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -223,9 +233,9 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: the readings that failed, for the page's banner; it reads every reading's sidecar."
 
 [[scan]]
-statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(item_count), 0) FROM markdowns WHERE ? IS NULL OR markdown_uuid <> ?"
+statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_document ON g.document_uuid = d.document_uuid AND g.is_document = 1"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Suspect: every seal of a render counts the whole store (`holdings`), so a full render of a large source reads all of `markdowns` once per checkpoint. The totals could be kept as documents are written."
+why = "Suspect: every seal of a render counts the whole store (`holdings`), so a full render of a large source reads all of `documents`, and each document's row by its index, once per checkpoint. The totals could be kept as documents are written."
 
 [[scan]]
 statement = "/* sql:slack_render.count_threads */ SELECT COUNT(DISTINCT thread_root_uuid) FROM messages WHERE payload IS NOT NULL"
@@ -248,9 +258,9 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM markdowns WHERE renderer_version IS NOT NULL AND kind <> ? AND markdown_uuid NOT IN ( SELECT scope_key FROM problems WHERE scope_kind = ? AND stage = ? AND reason IN (?…))"
+statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM documents WHERE renderer_version IS NOT NULL AND document_uuid NOT IN ( SELECT scope_key FROM problems WHERE scope_kind = ? AND stage = ? AND reason IN (?…)) UNION SELECT renderer_version FROM rendered_nodes"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Twice per render pass: which versions every document carries, so it reads every row of markdowns, which holds no text. The problems it leaves out are read once, as a set."
+why = "Twice per render pass: which versions every document and every node that owns itself carries, so it reads every row of documents and rendered_nodes, which hold no text. The problems it leaves out are read once, as a set."
 
 [[scan]]
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_id FROM emails WHERE thread_id IS NOT NULL ORDER BY thread_id LIMIT ?1"
@@ -598,6 +608,16 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per mailbox, few beside the documents."
 
 [[scan]]
+statement = "/* sql:email_render.list_mailbox_accounts */ SELECT id, account_id FROM mailboxes WHERE payload IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A render reads it whole on every pass, beside the mailboxes themselves: each mailbox's account, for the accounts and mailboxes it emits. One row per mailbox, few beside the documents."
+
+[[scan]]
+statement = "/* sql:pdf.list_path_ids */ SELECT id FROM pdf_paths"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A render reads every path to list the folders a PDF is in; the folders are emitted again only when a path changed. One row per file, read once a pass."
+
+[[scan]]
 statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM messages WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
@@ -748,6 +768,16 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per workspace member, few beside the documents."
 
 [[scan]]
+statement = "/* sql:slack_render.list_conversations */ WITH RECURSIVE c(id) AS ( SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel_ts UNION ALL SELECT (SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel_ts WHERE channel_id > c.id) FROM c WHERE c.id IS NOT NULL) SELECT (SELECT team_id FROM messages INDEXED BY messages_by_channel_ts WHERE channel_id = c.id LIMIT 1), id FROM c WHERE id IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "What is walked is the recursion's own rows, one per channel; each is found by a seek past the one before it, and its team by a seek into it. Runs when the workspaces-and-channels render unit is stale."
+
+[[scan]]
+statement = "/* sql:contacts.list_addressbooks_with_label */ SELECT id, COALESCE(display_name, href) FROM addressbooks ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: every address book is a place in the tree, empty or not. One row per address book, a handful per account."
+
+[[scan]]
 statement = "/* sql:slack_render.load_channels */ SELECT id, name, is_dm, dm_user_ids FROM channels"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -883,12 +913,12 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_document_uuids */ SELECT markdown_uuid FROM markdowns"
+statement = "/* sql:etl.render.store.list_owners */ SELECT document_uuid FROM documents UNION SELECT uuid FROM rendered_nodes UNION SELECT owner_uuid FROM data_nodes INDEXED BY data_nodes_by_owner UNION SELECT owner_uuid FROM filings"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
+why = "Reads every row by design: the statement has no WHERE. A sweep after a full walk compares every owner the store holds, documents, nodes and whatever a node or a filing is filed under, with what the walk produced; the last two read their owner index alone."
 
 [[scan]]
-statement = "/* sql:search_index.store.list_documents_of_dropped_sources */ SELECT markdown_uuid FROM search_documents WHERE source_id NOT IN (SELECT value FROM json_each(?))"
+statement = "/* sql:search_index.store.list_documents_of_dropped_sources */ SELECT document_uuid FROM search_documents WHERE source_id NOT IN (SELECT value FROM json_each(?))"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Suspect: once per index pass this reads every searched document to find those of sources no longer configured; a read by the sources that went would seek."
 
@@ -918,9 +948,9 @@ files = ["*/supervisor.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:beeper_render.list_media_files */ SELECT rel_path, blake3 FROM beeper_media_files"
+statement = "/* sql:beeper_render.list_media_files */ SELECT id, blake3 FROM beeper_media_files WHERE blake3 IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
+why = "Reads every held row by design: the render reads the whole media index once."
 
 [[scan]]
 statement = "/* sql:airvisual_render.list_ingested_files */ SELECT rel_path, size_bytes FROM ingested_files ORDER BY rel_path"
@@ -928,7 +958,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.scope_state.list_last_seen */ SELECT scope, last_seen_at_utc FROM sync_scope_state"
+statement = "/* sql:etl.scope_state.list_last_seen */ SELECT scope, COALESCE(token, last_seen_at_utc) FROM sync_scope_state"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -948,9 +978,9 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once per render pass: the render store's own problems by severity, a few rows beside the documents."
 
 [[scan]]
-statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, markdown_uuid FROM markdowns"
+statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, document_uuid FROM documents UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM data_nodes n WHERE n.owner_uuid = n.uuid AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.document_uuid = n.uuid)"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Reads every row by design: the statement has no WHERE."
+why = "Reads every row by design: the statement has no WHERE that an index answers. Once a pass, every document and every node that owns itself the index holds, by source: all of `documents`, and all of `data_nodes` with a lookup in `documents` for each node that owns itself."
 
 [[scan]]
 statement = "/* sql:etl.time_series.list_sources */ SELECT source_id, store, commit_hash FROM time_series_sources ORDER BY source_id"
@@ -968,14 +998,24 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
+statement = "/* sql:etl.render.grid.list_step_problem_reads */ SELECT group_id, fingerprint FROM step_problem_reads"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads every row by design: one row per source, read once an index pass to learn which sources' stores moved."
+
+[[scan]]
+statement = "/* sql:step_problems.list_problems */ SELECT * FROM problems ORDER BY scope_key, problem_uuid"
+files = ["*/ingest/entities.doltlite_db", "*/render_markdown/indexed_markdown.doltlite_db", "*/render_time_series/time_series.doltlite_db", "*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads every row by design: the index step copies all of a source's problems into the grid index once one of that source's stores moved, and no other pass reads them."
+
+[[scan]]
+statement = "/* sql:step_problems.list_entity_items */ SELECT entity_key, item_uuid FROM entity_items ORDER BY entity_key"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Reads every row by design: with its source's problems, the index step links each download problem to its grid row, once one of that source's stores moved."
+
+[[scan]]
 statement = "/* sql:etl.time_series.list_series */ SELECT source_id, ts_key, time_series_id, about_uuid, about_name, name, human_name, unit, value_type, time_kind, point_count, first_t, last_t FROM time_series ORDER BY source_id, ts_key"
 files = ["*/render_time_series/time_series.doltlite_db", "*/time_series_index/time_series.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.render.store.read_latest_item_counts */ SELECT subject, items FROM source_measurements m WHERE measured_at_utc = (SELECT MAX(measured_at_utc) FROM source_measurements WHERE subject = m.subject)"
-files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Once per render pass: the latest measurement of each subject, one row per subject per pass."
 
 [[scan]]
 statement = "SELECT tbl,idx,stat FROM 'main'.sqlite_stat1"
@@ -1043,9 +1083,19 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
 
 [[scan]]
-statement = "/* sql:google_takeout.list_chat_attachments_unfetched */ SELECT a.message_id, a.export_name, m.group_id FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id WHERE a.blake3 IS NULL"
+statement = "/* sql:google_takeout.list_chat_attachments_unfetched */ SELECT a.message_id, a.attachment, m.group_id FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id WHERE a.blake3 IS NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every attachment to work out what it owes (`datalib_etl_web::owed`)."
+
+[[scan]]
+statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, pull_request_id AS owner, url AS url FROM github_attachments WHERE blake3 IS NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, by design: the download reads every upload it does not hold, to fetch it (`datalib_etl_web::remote_media::fetch_own`). The table has a row per image in a stored change request's bodies, so it stays small."
+
+[[scan]]
+statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, merge_request_id AS owner, url AS url FROM gitlab_attachments WHERE blake3 IS NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, by design: the download reads every upload it does not hold, to fetch it (`datalib_etl_web::remote_media::fetch_own`). The table has a row per image in a stored change request's bodies, so it stays small."
 
 [[scan]]
 statement = "/* sql:whatsapp.list_cas_blake3s */ SELECT blake3 FROM cas_objects"
@@ -1308,11 +1358,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:notion.load_attachments */ SELECT id, page_id, ref_id, blake3 FROM notion_attachments ORDER BY page_id, ref_id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:notion.load_comment_anchors */ SELECT id, plain_text FROM comment_anchors WHERE plain_text IS NOT NULL AND plain_text <> ''"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per comment anchor, few beside the documents."
@@ -1365,11 +1410,6 @@ why = "Walks the index from its newest end and stops at the LIMIT, once per star
 [[scan]]
 statement = "/* sql:beeper.list_media_paths */ SELECT rel_path FROM beeper_media_files"
 files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:dag.supervisor.read_latest_run */ SELECT run_id, started_at_utc, finished_at_utc, tz_offset FROM runs ORDER BY rowid DESC LIMIT 1"
-files = ["*/supervisor.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
@@ -1448,6 +1488,41 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "One row, or two as another account signs in."
 
 [[scan]]
+statement = "/* sql:chatgpt_render.list_gizmos */ WITH RECURSIVE g(id) AS ( SELECT min(json_extract(payload, '$.gizmo_id')) FROM conversations INDEXED BY conversations_by_gizmo UNION ALL SELECT (SELECT min(json_extract(payload, '$.gizmo_id')) FROM conversations INDEXED BY conversations_by_gizmo WHERE json_extract(payload, '$.gizmo_id') > g.id) FROM g WHERE g.id IS NOT NULL) SELECT id FROM g WHERE id IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "What is walked is the recursion's own rows, one per project; each is found by a seek past the one before it in an expression index, which reads no payload (doltlite_facts plans::an_expression_index_lists_a_payload_fields_values_by_seeks)."
+
+[[scan]]
+statement = "/* sql:claude_render.list_conversation_projects */ WITH RECURSIVE p(id) AS ( SELECT min(json_extract(payload, '$.project.uuid')) FROM conversations INDEXED BY conversations_by_project UNION ALL SELECT (SELECT min(json_extract(payload, '$.project.uuid')) FROM conversations INDEXED BY conversations_by_project WHERE json_extract(payload, '$.project.uuid') > p.id) FROM p WHERE p.id IS NOT NULL) SELECT id FROM p WHERE id IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "What is walked is the recursion's own rows, one per project; each is found by a seek past the one before it in an expression index, which reads no payload (doltlite_facts plans::an_expression_index_lists_a_payload_fields_values_by_seeks)."
+
+[[scan]]
 statement = "/* sql:discord_render.list_conversations */ WITH RECURSIVE c(id) AS ( SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel UNION ALL SELECT (SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel WHERE channel_id > c.id) FROM c WHERE c.id IS NOT NULL) SELECT id FROM c WHERE id IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "What is walked is the recursion's own rows, one per conversation; each is found by a seek past the one before it."
+
+[[scan]]
+statement = "/* sql:core.read_remote_media_allows */ SELECT allow_uuid, scope, key, created_at_utc, tz_offset FROM remote_media_allow"
+files = ["*/remote_media.doltlite_db"]
+why = "Each ingest run reads every allow row: one row per decision a person made by hand, so the table stays small."
+
+[[scan]]
+statement = "/* sql:email.remote_images.list_unread_emls */ SELECT b.email_id, b.blake3 FROM email_blobs b WHERE b.blake3 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_remote_scans s WHERE s.email_id = b.email_id AND s.eml_blake3 = b.blake3) ORDER BY b.email_id LIMIT ?"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Each email run finds the stored `.eml`s not yet read for remote images. It walks `email_blobs` by email id, one row per email, and stops at the batch size; once every email is read, a run walks the table once and finds none. Each row's check is a primary-key lookup in `email_remote_scans`."
+
+[[scan]]
+statement = "/* sql:etl.render.store.sum_text_bytes */ SELECT COALESCE(SUM(text_bytes), 0) FROM document_sizes"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "The index sums every document's size once a pass that reads a source's store whole (a first index, or a rebuild), which reads every row anyway; the table is two columns, one row a document."
+
+[[scan]]
+statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT id FROM meetings WHERE id IS NOT NULL ORDER BY id LIMIT ?1"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A full render pages through every meeting, by design; a narrowed pass names its meetings."
+
+[[scan]]
+statement = "/* sql:granola_render.list_meeting_ids */ SELECT id FROM meetings ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE. The render lists every meeting it holds once a pass, so a meeting gone from the store has its document taken away; one id per meeting."

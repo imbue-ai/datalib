@@ -430,6 +430,10 @@ mod tests {
     /// its path, and the prune then lost its document, until it opened again.
     #[cfg(unix)]
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_file_that_will_not_open_keeps_its_path_and_document() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
@@ -444,12 +448,10 @@ mod tests {
 
         let locked = root.join("sickbay.pdf");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if std::fs::read(&locked).is_ok() {
-            // Root reads through any mode; CI's container runs as root.
-            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
-            db.pool().close().await;
-            return;
-        }
+        assert!(
+            std::fs::read(&locked).is_err(),
+            "this user reads a mode-000 file"
+        );
         let summary = scan(&root, &raw, &db, identify).await;
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
 

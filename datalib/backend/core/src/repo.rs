@@ -8,7 +8,6 @@ use async_trait::async_trait;
 use app_schema::disk_free::DiskFreeRow;
 use app_schema::disk_usage::DiskUsageRow;
 use app_schema::remote_media::allow::RemoteMediaAllowRow;
-use app_schema::remote_media::media::RemoteMediaRow;
 use app_schema::remote_media::AllowScope;
 
 #[derive(Debug, thiserror::Error)]
@@ -79,7 +78,7 @@ pub trait AppRepo: Send + Sync {
         Err(RepoError::ReadOnly)
     }
 
-    // --- Remote media: the allow-list and the download CAS's index ----
+    // --- Remote media: the allow-list ----
 
     async fn list_remote_allows(&self) -> Result<Vec<RemoteMediaAllowRow>, RepoError> {
         Err(RepoError::ReadOnly)
@@ -97,20 +96,6 @@ pub trait AppRepo: Send + Sync {
 
     /// Whether a row was there to delete.
     async fn delete_remote_allow(&self, _allow_uuid: &str) -> Result<bool, RepoError> {
-        Err(RepoError::ReadOnly)
-    }
-
-    async fn get_remote_media(&self, _url: &str) -> Result<Option<RemoteMediaRow>, RepoError> {
-        Err(RepoError::ReadOnly)
-    }
-
-    async fn list_remote_media(&self) -> Result<Vec<RemoteMediaRow>, RepoError> {
-        Err(RepoError::ReadOnly)
-    }
-
-    /// Record a URL fetched into the CAS; a second fetch of the same
-    /// URL replaces the row.
-    async fn record_remote_media(&self, _row: RemoteMediaRow) -> Result<(), RepoError> {
         Err(RepoError::ReadOnly)
     }
 }

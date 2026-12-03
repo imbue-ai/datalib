@@ -52,6 +52,13 @@ describe("what a link opens", () => {
     expect(routeOfLink(`datalib:node/${NODE}?library=${HERE}`, null)).toHaveProperty("refused");
   });
 
+  it("opens one of your contacts", () => {
+    const id = "4b1d0000-0000-4000-8000-000000000005";
+    expect(routeOfLink(`datalib:contact/${id}?library=${HERE}`, HERE)).toEqual({
+      open: { kind: "contact", id },
+    });
+  });
+
   it("refuses a kind this build does not know", () => {
     expect(routeOfLink("datalib:ship/enterprise", HERE)).toHaveProperty("refused");
     expect(routeOfLink(`datalib:node/${NODE}?x=1`, HERE)).toHaveProperty("refused");

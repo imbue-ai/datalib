@@ -1,0 +1,355 @@
+//! A sample library, synced by this build, holds what this build makes from
+//! the same inputs from nothing: the prepare pass and one sync bring every
+//! store an older build left to this build's shape and content. Each
+//! release's sample is pinned beside this build's own
+//! (docs/dev/plans/sample_library.md).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use datalib_store_diff::content::{content_drift, table_drift, Drift, StoreAt};
+use datalib_store_diff::{grid_index, plain};
+
+/// Every sync runs at the corpus's own "now" (`tests/fixtures/README.md`),
+/// so what a step stamps from the run's clock is the same in both
+/// libraries.
+const NOW: &str = "2369-04-15T00:00:00+00:00";
+
+fn runfile(rloc: &str) -> PathBuf {
+    let r = runfiles::Runfiles::create().expect("run this through bazel");
+    let path = runfiles::rlocation!(r, rloc).unwrap_or_else(|| panic!("no runfile {rloc}"));
+    assert!(path.exists(), "{rloc} is not in the runfiles");
+    path
+}
+
+fn env(var: &str) -> String {
+    std::env::var(var).unwrap_or_else(|_| panic!("{var} is set by the BUILD"))
+}
+
+/// The staged binary dir (`//datalib/backend:bin`).
+fn bin_dir() -> PathBuf {
+    runfile(&env("BIN_RLOC"))
+}
+
+fn temp_dir() -> tempfile::TempDir {
+    match std::env::var_os("TEST_TMPDIR") {
+        Some(t) => tempfile::tempdir_in(t),
+        None => tempfile::tempdir(),
+    }
+    .expect("a temp dir")
+}
+
+fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a tokio runtime")
+        .block_on(f)
+}
+
+/// The archive unpacked under `into`, as a person unpacks it; its one top
+/// folder is the library.
+fn unpack(archive: &Path, into: &Path) -> PathBuf {
+    std::fs::create_dir_all(into).expect("make the folder");
+    let file = std::fs::File::open(archive).expect("open the archive");
+    zip::ZipArchive::new(file)
+        .and_then(|mut zip| zip.extract(into))
+        .unwrap_or_else(|e| panic!("unzip {}: {e}", archive.display()));
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(into)
+        .expect("read the folder")
+        .map(|e| e.expect("an entry").path())
+        .collect();
+    assert_eq!(entries.len(), 1, "one top folder in {}", archive.display());
+    entries.remove(0)
+}
+
+/// `cp -R`, as a person copies a folder.
+fn cp_r(from: &Path, to: &Path) {
+    let status = Command::new("cp")
+        .arg("-R")
+        .arg(from)
+        .arg(to)
+        .status()
+        .expect("run cp");
+    assert!(
+        status.success(),
+        "cp -R {} {}",
+        from.display(),
+        to.display()
+    );
+}
+
+fn config(library: &Path) -> toml::Table {
+    let text = std::fs::read_to_string(library.join("config.toml")).expect("read the config");
+    toml::from_str(&text).expect("the config parses")
+}
+
+/// The library's config without its `embed` steps. Embedding the whole
+/// library afresh would cost minutes of CPU, and the vectors are a cache
+/// keyed by what they embed, which an upgrade does not carry.
+fn drop_embeds(library: &Path) {
+    let mut doc = config(library);
+    let steps = doc["steps"].as_array_mut().expect("[[steps]]");
+    steps.retain(|s| !s["id"].as_str().expect("a step id").ends_with("/embed"));
+    std::fs::write(
+        library.join("config.toml"),
+        toml::to_string(&doc).expect("write the config"),
+    )
+    .expect("write the config");
+}
+
+/// The ingest steps whose raw store a library made from nothing must be
+/// handed as it is: those that keep what their store holds
+/// (`common.download = false`), with nothing to download from, and those
+/// a diff group reads, whose `params.diff` names commits of that store's
+/// history.
+fn carried_ingests(library: &Path) -> BTreeSet<String> {
+    let config = config(library);
+    let steps = config["steps"].as_array().expect("[[steps]]");
+    let id = |s: &toml::Value| s["id"].as_str().expect("a step id").to_string();
+    let kept = steps.iter().filter(|s| {
+        s.get("params")
+            .and_then(|p| p.get("common"))
+            .and_then(|c| c.get("download"))
+            .and_then(toml::Value::as_bool)
+            == Some(false)
+    });
+    let diffed = steps
+        .iter()
+        .filter(|s| s.get("params").and_then(|p| p.get("diff")).is_some())
+        .flat_map(|s| {
+            s["inputs"]
+                .as_array()
+                .expect("a diff step's inputs")
+                .iter()
+                .map(|i| i.as_str().expect("an input").to_string())
+        });
+    kept.map(id).chain(diffed).collect()
+}
+
+fn pipeline(cache: &Path, args: &[&str]) -> std::process::Output {
+    let bin = bin_dir();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    Command::new(bin.join("datalib-pipeline"))
+        .args(args)
+        .env("PATH", path)
+        .env("DATALIB_CACHE_DIR", cache)
+        .env("DATALIB_MODELS_NO_FETCH", "1")
+        .output()
+        .expect("run datalib-pipeline")
+}
+
+/// The end of a run's event stream, less its metrics.
+fn tail(s: &str) -> String {
+    let lines: Vec<&str> = s
+        .lines()
+        .filter(|l| !l.contains(r#""event":"metric""#))
+        .collect();
+    lines[lines.len().saturating_sub(40)..].join("\n")
+}
+
+/// One sync of every step, and what each step came to.
+fn sync(library: &Path, cache: &Path) -> BTreeMap<String, String> {
+    let lib = library.to_str().expect("a UTF-8 path");
+    let out = pipeline(
+        cache,
+        &["sync", lib, "--by", "sample_upgrade_test", "--now", NOW],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "sync of {lib} exited {}:\n{stdout}\n{}",
+        out.status,
+        tail(&String::from_utf8_lossy(&out.stderr))
+    );
+    stdout
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(step, outcome)| (step.to_string(), outcome.trim().to_string()))
+        .collect()
+}
+
+/// Every store a sync wrote under the library, by its path there: the
+/// doltlite stores and the plain SQLite files beside them. The curated
+/// stores are a person's, which no step writes and `tng_overlay_test`
+/// checks; the inference cache is the `embed` steps' ([`drop_embeds`]).
+fn stores(library: &Path) -> BTreeSet<String> {
+    walkdir::WalkDir::new(library)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            !(e.depth() == 1 && ["inputs", "system", "datalib_curated"].contains(&&*name))
+        })
+        .map(|e| e.expect("walk the library"))
+        .filter(|e| e.file_type().is_file())
+        .map(|e| {
+            e.path()
+                .strip_prefix(library)
+                .expect("under it")
+                .to_path_buf()
+        })
+        .filter(|p| {
+            let name = p.to_string_lossy();
+            (name.ends_with(".doltlite_db") || name.ends_with(".sqlite")) && name != INFERENCE_CACHE
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
+fn head(library: &Path, rel: &str) -> StoreAt {
+    block_on(StoreAt::head(rel, &library.join(rel))).unwrap_or_else(|e| panic!("{rel}: {e:#}"))
+}
+
+/// The grid index, plain SQLite, which numbers what it holds in load order.
+const GRID_INDEX: &str = "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite";
+
+/// The search's vectors, which the `embed` steps fill and this test leaves
+/// out of both libraries ([`drop_embeds`]).
+const INFERENCE_CACHE: &str = "unified_grid_and_search_index/search_index/inference_cache.sqlite";
+
+/// The wall-clock stamps of a problem row: when this run found it, when
+/// what it says last changed, and the offset of the clock that read them.
+const PROBLEM_STAMPS: &[&str] = &["first_seen_at_utc", "changed_at_utc", "tz_offset"];
+
+/// How the store at `rel` differs between the upgraded library and the
+/// fresh one. A carried raw store is the same file in both and is not
+/// compared here.
+fn compare(upgraded: &Path, fresh: &Path, rel: &str, carried: &BTreeSet<String>) -> Vec<String> {
+    if carried.iter().any(|k| rel.starts_with(&format!("{k}/"))) {
+        return Vec::new();
+    }
+    if rel == GRID_INDEX {
+        let view = |root: &Path| {
+            block_on(grid_index::view(&root.join(rel)))
+                .unwrap_or_else(|e| panic!("read {rel}: {e:#}"))
+        };
+        return plain::differences(rel, &view(upgraded), &view(fresh));
+    }
+    if rel.ends_with(".sqlite") {
+        let view = |root: &Path| block_on(plain::view(&root.join(rel)));
+        return plain::differences(rel, &view(upgraded), &view(fresh));
+    }
+    let (a, b) = (head(upgraded, rel), head(fresh, rel));
+    let mut found: Vec<String> = block_on(content_drift(&a, &b))
+        .unwrap_or_else(|e| panic!("diff {rel}: {e:#}"))
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    if a.tables.iter().any(|t| t == "problems") {
+        let problems = block_on(table_drift(&a, &b, "problems", PROBLEM_STAMPS))
+            .unwrap_or_else(|e| panic!("diff {rel}#problems: {e:#}"));
+        found.extend(problems.map(|d| d.to_string()));
+    }
+    found
+}
+
+/// Each sample the BUILD names, as `<what it is>=<runfiles path>`.
+fn samples() -> Vec<(String, PathBuf)> {
+    let all: Vec<(String, PathBuf)> = env("SAMPLES")
+        .split_whitespace()
+        .map(|s| {
+            let (name, rloc) = s.split_once('=').expect("<name>=<rloc>");
+            (name.to_string(), runfile(rloc))
+        })
+        .collect();
+    assert!(!all.is_empty(), "no sample library to upgrade");
+    all
+}
+
+/// Guards an upgrade that changes what a library holds: a rung that
+/// rewrites a value otherwise than a fresh build writes it, a render store
+/// climbed in place that differs from one rendered anew, a source's
+/// files not read again when this build reads them otherwise, a kept
+/// source losing rows; and a library a release published that this build
+/// cannot open and sync.
+#[test]
+fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
+    let mut findings = Vec::new();
+    for (sample, archive) in samples() {
+        let dir = temp_dir();
+        let upgraded = unpack(&archive, &dir.path().join("upgraded"));
+        let up_cache = dir.path().join("upgraded_cache");
+        drop_embeds(&upgraded);
+        let kept = carried_ingests(&upgraded);
+        assert!(!kept.is_empty(), "{sample}: no source keeps its store");
+        let kept_before: Vec<StoreAt> = kept
+            .iter()
+            .map(|step| head(&upgraded, &format!("{step}/entities.doltlite_db")))
+            .collect();
+
+        let first = sync(&upgraded, &up_cache);
+        let failed: BTreeMap<&String, &String> = first
+            .iter()
+            .filter(|(_, o)| !o.starts_with("succeeded") && *o != "skipped_up_to_date")
+            .collect();
+        assert!(failed.is_empty(), "{sample}: the sync failed: {failed:#?}");
+        // The second sync downloads again, and redoes nothing.
+        let redone: BTreeMap<String, String> = sync(&upgraded, &up_cache)
+            .into_iter()
+            .filter(|(step, o)| {
+                o != "skipped_up_to_date"
+                    && !(step.ends_with("/ingest") && o == "succeeded, output unchanged")
+            })
+            .collect();
+        assert!(
+            redone.is_empty(),
+            "{sample}: the second sync redid {redone:#?}"
+        );
+
+        // What a carried store held, it still holds.
+        for before in &kept_before {
+            let after = head(&upgraded, &before.name);
+            for drift in block_on(content_drift(before, &after)).expect("diff a kept store") {
+                match drift {
+                    Drift::Rows { removed: 0, .. } | Drift::New { .. } => {}
+                    lost => findings.push(format!("{sample}: the upgrade lost rows: {lost}")),
+                }
+            }
+        }
+
+        // The same library made from nothing by this build: a new folder
+        // holding only the config, the inputs and the carried raw stores.
+        let fresh = dir.path().join("fresh");
+        std::fs::create_dir_all(&fresh).expect("make the fresh library");
+        std::fs::copy(upgraded.join("config.toml"), fresh.join("config.toml"))
+            .expect("copy the config");
+        cp_r(&upgraded.join("inputs"), &fresh.join("inputs"));
+        for step in &kept {
+            std::fs::create_dir_all(fresh.join(step).parent().expect("a group"))
+                .expect("make the group's folder");
+            cp_r(&upgraded.join(step), &fresh.join(step));
+        }
+        let fresh_cache = dir.path().join("fresh_cache");
+        let made = sync(&fresh, &fresh_cache);
+        let failed: BTreeMap<&String, &String> = made
+            .iter()
+            .filter(|(_, o)| !o.starts_with("succeeded"))
+            .collect();
+        assert!(
+            failed.is_empty(),
+            "{sample}: the fresh sync failed: {failed:#?}"
+        );
+
+        let (ours, theirs) = (stores(&upgraded), stores(&fresh));
+        for rel in ours.symmetric_difference(&theirs) {
+            findings.push(format!("{sample}: {rel} is in only one of the two"));
+        }
+        for rel in ours.intersection(&theirs) {
+            findings.extend(
+                compare(&upgraded, &fresh, rel, &kept)
+                    .into_iter()
+                    .map(|f| format!("{sample}: {f}")),
+            );
+        }
+    }
+    assert!(
+        findings.is_empty(),
+        "an upgraded library differs from one this build makes afresh:\n{}",
+        findings.join("\n")
+    );
+}

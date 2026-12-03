@@ -154,15 +154,12 @@ expression: source.render()
   upstream_id: 70000002-1701-4d00-8000-000000000702
 00000000-0000-85bc-9aba-534fad04c8f7  Project Description
   name: jlpicard@enterprise.starfleet.test
-  author: Description
   upstream_id: 70000002-1701-4d00-8000-000000000702
 00000000-0000-83b6-9f47-1ae3beeb6135  Project Instructions
   name: jlpicard@enterprise.starfleet.test
-  author: Custom instructions
   upstream_id: 70000002-1701-4d00-8000-000000000702
 00000000-0000-89e2-993c-540ec98e3d72  Project Knowledge
   name: jlpicard@enterprise.starfleet.test
-  author: charting-conventions.md
   upstream_id: 7d000003-1701-4d00-8000-0000000007d3
 00000000-0000-8a0f-a11b-e4b95853f4f0  Chat
   title: Senior staff roster
@@ -337,19 +334,15 @@ expression: source.render()
   upstream_id: 70000001-1701-4d00-8000-000000000701
 0b5016d5-ce80-81dc-9685-d9bd0bb507f9  Project Description
   name: jlpicard@enterprise.starfleet.test
-  author: Description
   upstream_id: 70000001-1701-4d00-8000-000000000701
 0b5016d5-ce80-8168-b935-ee36c832aec7  Project Instructions
   name: jlpicard@enterprise.starfleet.test
-  author: Custom instructions
   upstream_id: 70000001-1701-4d00-8000-000000000701
 0b5016da-6260-80b0-8a11-3cac310cd7b1  Project Knowledge
   name: jlpicard@enterprise.starfleet.test
-  author: hailing-frequencies.md
   upstream_id: 7d000001-1701-4d00-8000-0000000007d1
 0b501c85-7ec0-88eb-a10d-e04320252785  Project Knowledge
   name: jlpicard@enterprise.starfleet.test
-  author: escalation-ladder.txt
   upstream_id: 7d000002-1701-4d00-8000-0000000007d2
 00000000-0000-8fda-8a1d-506771450366  Chat
   title: Poisoned: a message with an unreadable stamp

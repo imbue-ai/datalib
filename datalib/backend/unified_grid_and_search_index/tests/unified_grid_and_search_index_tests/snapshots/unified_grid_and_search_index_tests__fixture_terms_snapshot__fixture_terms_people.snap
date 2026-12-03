@@ -42,6 +42,7 @@ discord:170100000000000016	Boothby
 discord:170100000000000016	boothby
 discord:170100000000000017	AutoMod
 email:annika.hansen@raven.fed	Seven of Nine
+email:barclay@enterprise.starfleet	Reginald Barclay
 email:beverly.crusher@enterprise.starfleet.invalid	Beverly Crusher
 email:brand@starfleet.test	Admiral Brand
 email:command@starfleet.gov	Starfleet Command
@@ -69,6 +70,7 @@ email:marie@labarre.earth	Marie Picard
 email:picard@enterprise.starfleet	Captain Picard
 email:picard@enterprise.starfleet	Jean-Luc Picard
 email:picard@enterprise.starfleet	Jean-Luc Picard <picard@enterprise.starfleet>
+email:picard@enterprise.starfleet	Me
 email:picard@enterprise.starfleet	jlpicard
 email:picard@enterprise.starfleet	picard
 email:picard@enterprise.test	Jean-Luc Picard
@@ -144,6 +146,7 @@ tel:+12025550103	Deanna Troi
 tel:+12025550104	Geordi La Forge
 tel:+12025550142	Wesley Crusher
 tel:+12025550147	+12025550147
+tel:+12025550148	Reginald E Barclay
 tel:+12025550153	Lieutenant Commander Geordi La Forge, Chief Engineer
 tel:+12025550160	Lieutenant Worf, Son of Mogh, Chief of Security
 tel:+12025550190	Ferengi Commerce Authority
@@ -178,6 +181,8 @@ github	github:jlpicard
 gitlab	gitlab:gitlab.com/jlpicard
 google-drive	email:picard@enterprise.starfleet
 google-takeout	email:picard@enterprise.starfleet
+granola	email:picard@enterprise.starfleet
+granola	me:self
 linkedin	email:data@enterprise.starfleet.test
 slack	email:picard@enterprise.starfleet
 slack	slack:T_NCC1701D/U_PICARD

@@ -19,6 +19,7 @@ async fn server(root: &Path) -> AppState {
         None,
         ApiToken::from_value(TOKEN, root),
         Default::default(),
+        Default::default(),
     )
     .await
     .expect("the server boots")
@@ -208,16 +209,13 @@ async fn a_source_synced_during_anothers_sync_runs_beside_it() {
         action(&rb, "stop")["label"],
         "Stop the sync of b, started by claude"
     );
+    // Each row's live run is its own request, and `/api/dag` names the
+    // older one: a run is a request, however many are open at once.
     let dag = call(&state, "GET", "/api/dag", None).await;
     assert_eq!(dag["run"]["live"], true, "{dag}");
-    assert_eq!(
-        ra["live_run_id"], dag["run"]["run_id"],
-        "one run serves both"
-    );
-    assert_eq!(
-        rb["live_run_id"], dag["run"]["run_id"],
-        "one run serves both"
-    );
+    assert_eq!(ra["live_run_id"], json!(a), "{ra}");
+    assert_eq!(rb["live_run_id"], json!(b), "{rb}");
+    assert_eq!(dag["run"]["run_id"], json!(a), "{dag}");
 
     std::fs::write(root.join("release"), "").unwrap();
     for id in [&a, &b] {
@@ -439,12 +437,12 @@ async fn a_requests_root_reads_done_while_the_index_after_it_runs() {
 /// Waits until the loop's `steps` and `requests` tables satisfy `ready`,
 /// looking again each time a commit is announced, never on a timer.
 async fn when(
-    store: &datalib_dag::supervisor::store::Store,
-    heard: &mut datalib_dag::supervisor::announce::Listener,
+    store: &datalib_supervisor_store::store::Store,
+    heard: &mut datalib_supervisor_store::announce::Listener,
     what: &str,
     ready: impl Fn(
-        &datalib_dag::supervisor::record::LoopState,
-        &[datalib_dag::supervisor::store::RequestRow],
+        &datalib_supervisor_store::record::LoopState,
+        &[datalib_supervisor_store::store::RequestRow],
     ) -> bool,
 ) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
@@ -460,7 +458,7 @@ async fn when(
     }
 }
 
-fn running(record: &datalib_dag::supervisor::record::LoopState, step: &str) -> bool {
+fn running(record: &datalib_supervisor_store::record::LoopState, step: &str) -> bool {
     record
         .steps
         .get(step)
@@ -478,10 +476,10 @@ async fn a_source_added_on_disk_mid_sync_starts_beside_the_running_one() {
     let root = td.path();
     std::fs::write(root.join("config.toml"), source(root, "a", HELD)).unwrap();
     let state = server(root).await;
-    let store = datalib_dag::supervisor::store::Store::open(root)
+    let store = datalib_supervisor_store::store::Store::open(root)
         .await
         .unwrap();
-    let mut heard = datalib_dag::supervisor::announce::Listener::new(&store, "test");
+    let mut heard = datalib_supervisor_store::announce::Listener::new(&store, "test");
 
     let a = sync(&state, "a/out").await;
     when(&store, &mut heard, "a to run", |r, _| running(r, "a/out")).await;
@@ -508,8 +506,8 @@ async fn a_source_added_on_disk_mid_sync_starts_beside_the_running_one() {
 /// Whether a pid still names a live process. Signal 0 checks without
 /// sending anything.
 fn alive(pid: i32) -> bool {
-    // Safety: plain kill(2) with the null signal.
-    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+    rustix::process::Pid::from_raw(pid)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
 }
 
 /// A step that will not stop: it ignores its SIGINT, spawns a child of

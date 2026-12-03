@@ -14,6 +14,7 @@ use datalib_etl_chat_common::{
     RenderProfile, TextFormat,
 };
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
+use datalib_etl_github_render::render::PROFILE as GITHUB;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::section::{join, nodes, Node, Section, SpelledSection};
 use datalib_etl_slack_render::render::mrkdwn::{to_commonmark, Labels};
@@ -215,14 +216,15 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
     let profile = RenderProfile {
         provider,
         source_label: "Text edges".to_string(),
-        chat_kind: "Chat".to_string(),
-        message_kind: "Message".to_string(),
-        reaction_kind: "Reaction".to_string(),
+        chat_kind: datalib_etl_chat_common::kinds::CHAT,
+        message_kind: crate::kinds::MESSAGE,
+        reaction_kind: crate::kinds::REACTION,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
         text_format: format,
         layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     };
     let item = |uuid: &str, author: &str, text: String| NormalizedChatItem {
         reply_to: None,
@@ -268,7 +270,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: "00000000-0000-8000-8000-0000000e00d1".into(),
+            document_uuid: "00000000-0000-8000-8000-0000000e00d1".into(),
             source_ref: None,
             items: vec![
                 item(FIRST, "Quark", text),
@@ -282,6 +284,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         &profile,
         &[chat],
         "text-edges",
+        "text-edges/ingest",
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {
@@ -297,7 +300,7 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
         provider: Provider::Github,
         tag: "github",
         source_label: "GitHub",
-        doc_kind: "GitHub PR",
+        doc_kind: crate::kinds::GITHUB_PR,
         doc_entity_kind: "pull_request",
         table: "pull_requests",
         container_key: "repo",
@@ -306,6 +309,9 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
         to_ref_key: "base_ref",
         number_sigil: '#',
         reviews: true,
+        hosts: GITHUB.hosts,
+        attachments: GITHUB.attachments,
+        remote_media: GITHUB.remote_media,
         render_version: 1,
     };
     let cr = ChangeRequest {
@@ -333,7 +339,7 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
         table: "issue_comments",
         row_id: "c1".into(),
         parent_row_id: "r".into(),
-        kind: "Comment",
+        kind: crate::kinds::COMMENT,
         entity_kind: "issue_comment",
         section: datalib_etl_forge_render_common::Section::General,
         external_id: 1,
@@ -345,7 +351,7 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
         path: None,
         line: None,
         commit_sha: None,
-        created_at: "2369-04-15T09:00:00+00:00".into(),
+        created_at: Some("2369-04-15T09:00:00+00:00".into()),
         updated_at: None,
         state: None,
     };
@@ -359,6 +365,7 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
         &profile,
         &parsed,
         "text-edges",
+        "github/ingest",
         &Progress::noop(),
         &mut |doc| {
             docs.push(doc.sections);

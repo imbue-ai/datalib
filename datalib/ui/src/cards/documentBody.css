@@ -371,7 +371,7 @@
 .chat-body .remote-blocked {
   display: none;
 }
-.chat-body button.remote-media {
+.chat-body .remote-media {
   display: inline-flex;
   align-items: baseline;
   gap: 0.35rem;
@@ -385,8 +385,10 @@
   background: var(--datalib-card-bg, #fafafa);
   border: 1px dashed var(--datalib-border, #d8d8d8);
   border-radius: 6px;
-  cursor: pointer;
   text-align: left;
+}
+.chat-body button.remote-media {
+  cursor: pointer;
 }
 .chat-body button.remote-media:hover {
   color: inherit;
@@ -412,6 +414,26 @@
   font-size: 0.7rem;
   padding: 0.1rem 0.45rem;
   opacity: 0.8;
+}
+/* No source keeps a copy: it is named, and never loads. */
+.chat-body .remote-media--not-kept {
+  border-style: dotted;
+  opacity: 0.8;
+}
+/* Let load, and waiting for the source's download to fetch it. */
+.chat-body .remote-media--waiting {
+  border-style: dotted;
+  cursor: progress;
+}
+/* A file the source knows of but does not hold. One named by its key
+   (`data-key`) offers to fetch it on a right-click. */
+.chat-body .file-missing {
+  color: var(--datalib-muted, #94a3b8);
+  font-style: italic;
+}
+.chat-body .file-missing[data-key] {
+  border-bottom: 1px dashed var(--datalib-border, #d8d8d8);
+  cursor: context-menu;
 }
 /* Attachment images arrive at their original resolution; without a
    cap a phone photo renders thousands of pixels wide inside the pane.

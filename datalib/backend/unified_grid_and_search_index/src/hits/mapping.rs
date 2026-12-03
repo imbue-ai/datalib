@@ -37,7 +37,7 @@ pub struct Landed {
 pub struct GridRowRef {
     pub uuid: String,
     pub kind: String,
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub provider: String,
     /// The row that is the whole document, as opposed to a place inside it.
     pub is_document: bool,
@@ -85,7 +85,7 @@ impl GridIndex {
         for r in rows {
             by_uuid.insert(r.uuid.clone(), r.clone());
             by_document
-                .entry(r.markdown_uuid.clone())
+                .entry(r.document_uuid.clone())
                 .or_default()
                 .push(r);
         }
@@ -144,7 +144,7 @@ impl GridIndex {
     fn document_for_hit(&self, document: &str, hit: &SearchHit) -> Vec<GridRowRef> {
         self.rows_for_hit(document, hit)
             .first()
-            .and_then(|r| self.by_document.get(&r.markdown_uuid))
+            .and_then(|r| self.by_document.get(&r.document_uuid))
             .into_iter()
             .flatten()
             .filter(|r| r.is_document)
@@ -166,7 +166,7 @@ impl GridIndex {
         let row = if self.keeps(&row) {
             row
         } else {
-            self.first_kept(&row.markdown_uuid).unwrap_or(row)
+            self.first_kept(&row.document_uuid).unwrap_or(row)
         };
         let quote = match &hit.place {
             Some(Place::Item {
@@ -226,7 +226,7 @@ mod tests {
         GridRowRef {
             uuid: uuid.to_string(),
             kind: kind.to_string(),
-            markdown_uuid: document.to_string(),
+            document_uuid: document.to_string(),
             provider: provider.to_string(),
             is_document: false,
         }

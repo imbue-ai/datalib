@@ -181,11 +181,14 @@ jobs:
       - name: cargo deny check (tauri shell)
         run: cd datalib/tauri && cargo deny check
 
-  # The same for the two npm trees a release ships: the UI bundle, and
-  # the latchkey tree in the runtime asset, the app and the docker image.
-  # A high or critical advisory against a production dependency of either
-  # fails this job; the fix is a bump, or a pnpm `overrides` entry in that
-  # tree's pnpm-workspace.yaml. Only when no fixed release exists, an
+  # The same for every npm tree in the repo, each directory holding a
+  # `pnpm-lock.yaml`, found with `git ls-files` so a new tree is audited
+  # without editing this job. devDependencies are included: vite and
+  # the Vue plugin build the UI bundle, esbuild builds `<vs-tree>`,
+  # and `datalib/tauri` is the Tauri CLI the signing job runs. A high or
+  # critical advisory against any package in any of them fails this job;
+  # the fix is a bump, or a pnpm `overrides` entry in that tree's
+  # pnpm-workspace.yaml. Only when no fixed release exists, an
   # `auditConfig.ignoreGhsas` entry there skips the one advisory, with a
   # comment saying when to take it out. `pnpm audit` reads the lockfile
   # and asks the registry; nothing is installed.
@@ -202,13 +205,18 @@ jobs:
         with:
           package_json_file: datalib/ui/package.json
 
-      - name: pnpm audit --prod --audit-level high
+      - name: pnpm audit --audit-level high
         run: |
           set -uo pipefail
           failed=""
-          for tree in datalib/ui third-party/latchkey/runtime; do
+          trees=$(git ls-files '*pnpm-lock.yaml' | xargs -n1 dirname)
+          if [ -z "$trees" ]; then
+            echo "::error::git ls-files found no pnpm-lock.yaml"
+            exit 1
+          fi
+          for tree in $trees; do
             echo "::group::$tree"
-            (cd "$tree" && pnpm audit --prod --audit-level high) || failed="$failed $tree"
+            (cd "$tree" && pnpm audit --audit-level high) || failed="$failed $tree"
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then
@@ -216,8 +224,21 @@ jobs:
             exit 1
           fi
 
+  # `bazel test //...` less the e2e suite, split over one runner per shard
+  # (`tools/ci_test_shard.sh` names each shard's targets; the shards add
+  # up to the whole tree). On one 4-vCPU runner the job was bound by CPU,
+  # compiling and running tests, and took 15 to 30 minutes on a PR
+  # that touched a shared crate (docs/dev/ci.md § "The test job's
+  # shards"). `bazel-test-gate` below carries the check name the merge
+  # ruleset requires.
   bazel-test:
-    name: bazel test //...
+    name: bazel test //... (${{ matrix.shard }})
+    strategy:
+      # A red shard does not cancel the others: each one's failures are
+      # their own diagnosis.
+      fail-fast: false
+      matrix:
+        shard: [providers-a, providers-b, fixtures, etl, rest]
     # Only `main` may use this environment, and only it holds the release
     # org's key, so a workflow edited on a branch cannot name the key
     # (docs/dev/ci.md § "Two caches"). Everything else runs with no environment.
@@ -232,6 +253,7 @@ jobs:
     # so every step below that names the flags has to carry it too.
     env:
       PR_TESTS: ${{ github.event_name != 'push' && '--config=pr-tests' || '' }}
+      SHARD: ${{ matrix.shard }}
 
     # GitHub Actions defaults `run:` steps to `sh` (dash) when the job
     # runs inside a container, which rejects `set -o pipefail` and `[[ ]]`.
@@ -245,7 +267,7 @@ jobs:
     # moves all of these, and the PR that does it is what tries the new image.
     # A dispatch can name a `sha-<commit>` tag to try one first.
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:6b5abc61403460847a153945562c5cc31106314ffc8a7069dce83858a9445130' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:f6b554b150e3f252ac621442eb5482504a4924293f59af0fbe2d152875f2aaae' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -297,8 +319,9 @@ jobs:
       # enumerate every file in the repo via git, which is exactly what a
       # sandbox denies. Kept as a plain step so `bazel test //...` stays
       # fully hermetic. Runs before the build because it is ~instant and
-      # its failures are cheap to fix.
+      # its failures are cheap to fix. One shard runs it for all.
       - name: repo hygiene lints
+        if: matrix.shard == 'rest'
         run: |
           # This job runs in a container as root, while the checkout is
           # owned by the runner's uid. git refuses to touch a repo it
@@ -315,12 +338,12 @@ jobs:
       # `precommit_test` shelling out to a host `cargo` the devcontainer
       # doesn't ship, since replaced by the hermetic `//:lint` suite);
       # the suppression is removed and real failures gate merges again.
-      - name: bazel test //...
+      - name: bazel test (this shard's part of //...)
         run: |
-          # Everything but `//datalib/ui:e2e_test`, which the `e2e` job
-          # below runs. The two patterns are complements — `//...` less
-          # one label, and that label (a `test_suite`, whose tests the
-          # minus takes out with it) — so a new test lands in this job
+          # This shard's part of everything but `//datalib/ui:e2e_test`,
+          # which the `e2e` job below runs. The shards' patterns and that
+          # label (a `test_suite`, whose tests the minus takes out with
+          # it) are complements, so a new test lands in some shard
           # without anyone choosing.
           #
           # `--test_env=PLAYWRIGHT_BROWSERS_PATH` stays although only the
@@ -341,18 +364,20 @@ jobs:
           else
               mode=(--jobs=16)
           fi
+          mapfile -t targets < <(tools/ci_test_shard.sh "${SHARD}")
+          echo "shard ${SHARD}: ${targets[*]}"
           bazel test -c opt --config=release --config=ci --nostamp ${PR_TESTS} "${mode[@]}" \
             --build_metadata=ROLE=CI \
             --test_env=PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright \
-            -- //... -//datalib/ui:e2e_test
+            -- "${targets[@]}"
 
       # No crate compiled twice: a Rust binary in a genrule's `tools` is
       # built again for the exec configuration, with everything under it,
       # and nothing else fails when that happens — CI just gets slower.
       # Analysis only, and the test step above has already done it with
-      # these flags.
+      # these flags for its own part of the tree. One shard runs it for all.
       - name: No crate built a second time for a tool
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 'rest' }}
         run: |
           set -euo pipefail
           bazel aquery -c opt --config=release --config=ci --nostamp ${PR_TESTS} \
@@ -365,7 +390,7 @@ jobs:
       # under the 1 MB bazel prints (docs/dev/ci.md § Reading a run);
       # every line of every run is in its `outputs.zip`.
       - name: Keep the ingested_tng_test outputs
-        if: failure()
+        if: failure() && matrix.shard == 'fixtures'
         run: |
           set -euo pipefail
           flags=(-c opt --config=release --config=ci --nostamp ${PR_TESTS})
@@ -389,9 +414,10 @@ jobs:
       # it is how to get a current Linux build of a PR without cutting
       # a tag, e.g. to build the docker image locally against binaries
       # newer than the last release (docs/dev/docker.md). Three days
-      # covers a review.
+      # covers a review. The `fixtures` shard builds every binary for
+      # its tests, so it stages them.
       - name: Stage the build as a tarball
-        if: success()
+        if: success() && matrix.shard == 'fixtures'
         run: |
           set -euo pipefail
           flags=(-c opt --config=release --config=ci --nostamp ${PR_TESTS})
@@ -414,7 +440,7 @@ jobs:
           ls -la artifact
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: success()
+        if: success() && matrix.shard == 'fixtures'
         with:
           name: datalib-x86_64-unknown-linux-gnu
           path: artifact/datalib-x86_64-unknown-linux-gnu.tar.gz
@@ -422,6 +448,24 @@ jobs:
 
       - uses: ./.github/actions/disk-low-point
         if: ${{ !cancelled() }}
+
+  # The check the merge ruleset requires, under the name the test job had
+  # before it became shards: green only when every shard is. `!cancelled()`
+  # so that a red shard makes this red rather than skipped, which a
+  # ruleset would leave pending.
+  bazel-test-gate:
+    name: bazel test //...
+    needs: bazel-test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.bazel-test.result }}
+        run: |
+          echo "bazel test shards: ${RESULT}"
+          [[ "${RESULT}" == "success" ]]
 
   # The Playwright suite, on a runner of its own. It is tagged `cpu:4`
   # (datalib/ui/BUILD.bazel), the whole runner, so inside `bazel-test`
@@ -460,7 +504,7 @@ jobs:
         shell: bash
 
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:6b5abc61403460847a153945562c5cc31106314ffc8a7069dce83858a9445130' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:f6b554b150e3f252ac621442eb5482504a4924293f59af0fbe2d152875f2aaae' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -678,7 +722,7 @@ jobs:
         shell: bash
 
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:6b5abc61403460847a153945562c5cc31106314ffc8a7069dce83858a9445130' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:f6b554b150e3f252ac621442eb5482504a4924293f59af0fbe2d152875f2aaae' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -753,7 +797,7 @@ jobs:
         shell: bash
 
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:6b5abc61403460847a153945562c5cc31106314ffc8a7069dce83858a9445130' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:f6b554b150e3f252ac621442eb5482504a4924293f59af0fbe2d152875f2aaae' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}

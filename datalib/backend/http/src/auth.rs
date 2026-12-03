@@ -30,7 +30,8 @@
 //! the same *site* — another port of `127.0.0.1`, another app of a Studio
 //! workspace — could make it send one, and any page at all can send it by
 //! navigating. [`fetch_policy`] refuses what another page sends from where
-//! it sits, and [`only_from_this_site`] keeps its links off the named routes.
+//! it sits, and [`only_from_this_site`] keeps its links off the API, the
+//! applets and the modules.
 //!
 //! Who may frame the app is `embed::FrameAncestors`; nothing here trusts a
 //! proxy's word in place of the token.
@@ -40,7 +41,6 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -116,20 +116,13 @@ fn from_another_site(headers: &HeaderMap) -> bool {
     )
 }
 
-/// A navigation a page started, as opposed to one the person asked the
-/// browser for or a client that sends no fetch metadata. Its URL, query
-/// string included, is what that page wrote.
-pub(crate) fn link_a_page_wrote(headers: &HeaderMap) -> bool {
-    fetch_header(headers, "sec-fetch-mode") == Some("navigate")
-        && !matches!(fetch_header(headers, "sec-fetch-site"), None | Some("none"))
-}
-
-/// In front of every route the router names, and not its fallback: a link
-/// from another site may open a page of the app, and nothing more. Some
-/// `GET`s here do more than read (`/api/remote_media` fetches and keeps a
-/// URL, `/api/packages` starts downloads), an applet's `GET` is whatever its
-/// author made it, and a route added later is covered without anyone
-/// remembering to.
+/// In front of the routes `lib.rs` names above it: `/api/*`, `/metrics`,
+/// `/modules/*` and `/applet/*`. Not in front of the agent guides, `/data/*`
+/// or the fallback that serves the app's pages, which only read: a link
+/// from another site may open those, and nothing more. Some `GET`s it
+/// guards do more than read (`/api/packages` starts downloads), an
+/// applet's `GET` is whatever its author made it, and a route added above
+/// it later is covered without anyone remembering to.
 pub async fn only_from_this_site(req: Request<Body>, next: Next) -> Response {
     if from_another_site(req.headers()) {
         return forbidden(
@@ -196,7 +189,8 @@ impl ApiToken {
         // token gives every process its own slot. Truncated to 8 hex
         // chars: enough to not collide, and a preimage of the full
         // token it is not.
-        let digest = Sha256::digest(value.as_bytes());
+        let digest = blake3::hash(value.as_bytes());
+        let digest = digest.as_bytes();
         let cookie_name = format!(
             "datalib_token_{:02x}{:02x}{:02x}{:02x}",
             digest[0], digest[1], digest[2], digest[3]
@@ -221,13 +215,8 @@ impl ApiToken {
         let dir = path.parent().expect("token file always has a parent");
         std::fs::create_dir_all(dir)
             .map_err(|e| anyhow::anyhow!("create {}: {e}", dir.display()))?;
-        // Truncate-then-tighten would leave a window where the old
-        // file's mode applies to new bytes, so remove and recreate.
-        let _ = std::fs::remove_file(path);
-        std::fs::write(path, &self.0.value)
-            .map_err(|e| anyhow::anyhow!("write {}: {e}", path.display()))?;
-        restrict_to_owner(path)?;
-        Ok(())
+        datalib_runtime::atomic::write_owner_only(path, self.0.value.as_bytes())
+            .map_err(|e| anyhow::anyhow!("write {}: {e}", path.display()))
     }
 
     fn partitioned_cookie_name(&self) -> String {
@@ -341,18 +330,6 @@ enum Credential {
 
 pub fn token_file_path(root: &Path) -> PathBuf {
     datalib_core::layout::system_dir(root).join(TOKEN_FILE)
-}
-
-pub fn restrict_to_owner(path: &Path) -> anyhow::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| anyhow::anyhow!("chmod 0600 {}: {e}", path.display()))?;
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
 }
 
 /// The raw value of the `token` key in a query string, if present.
@@ -619,7 +596,7 @@ mod tests {
             // `curl`, an agent: no fetch metadata at all.
             (Method::POST, None, None, Allow),
             // A link from anywhere, and Studio's frame, get past this
-            // check; `only_from_this_site` guards the named routes.
+            // check; `only_from_this_site` guards the API and the applets.
             (Method::GET, Some("cross-site"), Some("navigate"), Allow),
             (Method::GET, Some("same-site"), Some("navigate"), Allow),
             (Method::HEAD, Some("cross-site"), Some("navigate"), Allow),

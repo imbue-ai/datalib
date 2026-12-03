@@ -12,6 +12,7 @@
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration};
+use datalib_etl::remote_media::{self, Text};
 use datalib_etl_macros::CasEdgeRow;
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -22,6 +23,7 @@ pub const COMMENTS: &str = "comments";
 pub const COMMENT_ANCHORS: &str = "comment_anchors";
 pub const USERS: &str = "users";
 pub const ATTACHMENTS: &str = "notion_attachments";
+pub const REMOTE_MEDIA: &str = "notion_remote_media";
 pub const TREE: &str = "tree";
 
 /// Names of the entity tables, in the order they should be iterated
@@ -34,6 +36,7 @@ pub const DATA_TABLES: &[&str] = &[
     COMMENT_ANCHORS,
     USERS,
     ATTACHMENTS,
+    REMOTE_MEDIA,
     TREE,
 ];
 
@@ -292,6 +295,30 @@ pub struct NotionAttachmentRow {
     pub blake3: Option<String>,
 }
 
+/// `notion_remote_media` — an edge from a page to an image or a video its
+/// body loads from another host (`datalib_etl::remote_media`), keyed by
+/// the URL as it is fetched. Listed with the body; `blake3` is NULL until
+/// a person lets it load and the download fetches it. An upload is an
+/// attachment, never one of these.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "notion_remote_media")]
+pub struct NotionRemoteMediaRow {
+    pub id: String,
+    pub page_id: String,
+    pub url: String,
+    pub blake3: Option<String>,
+}
+
+/// The remote media a stored body loads, as its download lists them and
+/// its render points them at their keys: what the shared reader finds in
+/// its markdown, less its uploads' slots.
+pub fn remote_urls(markdown: &str) -> Vec<String> {
+    remote_media::urls(Text::Markdown, markdown)
+        .into_iter()
+        .filter(|url| !super::slots::is_slot(url))
+        .collect()
+}
+
 /// The page and the slot of an attachment edge's key.
 pub fn split_edge_key(key: &str) -> Option<(&str, &str)> {
     key.split_once('#')
@@ -315,7 +342,33 @@ pub const LADDER: &[Migration] = &[
         name: "a body whose holes this build can do better with is owed",
         apply: |conn| Box::pin(bodies_with_holes_are_owed(conn)),
     },
+    Migration {
+        version: 4,
+        name: "the remote media each held body loads",
+        apply: |conn| Box::pin(list_remote_media(conn)),
+    },
 ];
+
+/// Rung 4. A held body is not asked for again until its page is edited,
+/// so the remote media of each one is listed here, from the markdown the
+/// store holds.
+async fn list_remote_media(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    remote_media::add_tables::<NotionRemoteMediaRow>(conn).await?;
+    let bodies: Vec<(String, Option<String>)> = sql!(
+        "notion.migrate_remote_media.list_bodies",
+        "SELECT id, markdown FROM page_markdown"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut tx = sqlx::Connection::begin(&mut *conn).await?;
+    for (id, markdown) in bodies {
+        let urls = remote_urls(markdown.as_deref().unwrap_or(""));
+        remote_media::list::<NotionRemoteMediaRow>(&mut tx, &id, &urls, false).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
 
 /// Rung 3. A held body is not asked for again until its page is edited,
 /// so one stored before holes were filled in place, and links kept, would
@@ -573,6 +626,7 @@ pub fn full_ddl() -> Vec<String> {
         datalib_etl_web::coverage::DDL.to_string(),
     ];
     out.extend(NotionAttachmentRow::all_ddl());
+    out.extend(NotionRemoteMediaRow::all_ddl());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }

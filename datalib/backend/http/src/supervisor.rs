@@ -12,12 +12,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use datalib_dag::config::{ConfigCheck, DagConfig};
-use datalib_dag::supervisor::announce::Listener;
-use datalib_dag::supervisor::pass::PassRow;
-use datalib_dag::supervisor::serve::{self, ServeEvent};
-use datalib_dag::supervisor::store::{JobKind, Store};
+use datalib_config::DagConfig;
+use datalib_dag::config_check::ConfigCheck;
+use datalib_dag::supervisor::serve;
 use datalib_dag::supervisor::wipe::tree_group;
+use datalib_supervisor_store::announce::Listener;
+use datalib_supervisor_store::pass::PassRow;
+use datalib_supervisor_store::serve_event::ServeEvent;
+use datalib_supervisor_store::store::{JobKind, Store};
+use rustix::process::{Pid, Signal};
 use tokio::io::AsyncBufReadExt;
 use tokio::sync::{watch, OnceCell};
 
@@ -32,9 +35,13 @@ pub enum WipeAnswer {
 /// "queued": long enough for its steps to stop and the loop to do it.
 const WIPE_WAIT: Duration = Duration::from_secs(10);
 
-/// The prepare pass at this server's start, as `/api/config` reports it.
+/// The upgrade at this server's start, as `/api/config` reports it: the
+/// prepare pass's job, open until the pass is over and every step it
+/// marked `needs_rerun` has run again or been turned off.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Upgrade {
+    /// The upgrade is not over; what the app shows may be incomplete.
+    pub upgrading: bool,
     /// The pass is running: a step it has not reached, and what reads
     /// one, waits for it.
     pub migrating: bool,
@@ -42,16 +49,21 @@ pub struct Upgrade {
     /// run. False until the runner holds the runner lock, which another
     /// process may hold.
     pub settled: bool,
+    /// The request the loop opened to re-run what the pass marked, while
+    /// it is open: every step it reaches, the index below them included,
+    /// runs before the upgrade is over, and every other request waits
+    /// for it.
+    pub request: Option<String>,
     /// Every step the pass runs `--prepare` for, in the order it runs
     /// them.
     pub steps: Vec<PassRow>,
 }
 
-/// The newest "Free up disk space" this server has seen asked for, as
+/// The newest "Compact the library" this server has seen asked for, as
 /// `/api/config` reports it: the same rows as the prepare pass, each with
 /// what its store gave back.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct FreeSpace {
+pub struct Compaction {
     pub id: String,
     /// `collect`, or `compact` when old versions of derived data go.
     pub kind: JobKind,
@@ -93,7 +105,7 @@ impl SyncControl {
             runs_the_loop: Arc::new(AtomicBool::new(false)),
             busy: Arc::new(AtomicBool::new(false)),
             trouble: Arc::new(Mutex::new(None)),
-            started_at_utc: Arc::new(datalib_dag::supervisor::store::now_utc()),
+            started_at_utc: Arc::new(datalib_supervisor_store::store::now_utc()),
             supervisor_store: Arc::new(OnceCell::new()),
             stop: Arc::new(watch::channel(false).0),
             exited: Arc::new(watch::channel(false).0),
@@ -108,7 +120,7 @@ impl SyncControl {
         if self.runs_the_loop.load(Ordering::SeqCst) {
             self.busy.load(Ordering::SeqCst)
         } else {
-            datalib_dag::lock::runner_is_held(&self.root)
+            datalib_supervisor_store::lock::runner_is_held(&self.root)
         }
     }
 
@@ -120,9 +132,16 @@ impl SyncControl {
         let Some(job) = store.latest_prepare_since(&self.started_at_utc).await? else {
             return Ok(Upgrade::default());
         };
+        let open = job.closed.is_none();
+        let request = match job.request.as_deref().filter(|_| open) {
+            Some(id) => store.request(id).await?.filter(|r| r.closed.is_none()),
+            None => None,
+        };
         Ok(Upgrade {
-            migrating: job.closed.is_none(),
-            settled: job.closed.is_some(),
+            upgrading: open,
+            migrating: open && job.request.is_none(),
+            settled: !open || job.request.is_some(),
+            request: request.map(|r| r.id),
             steps: store.job_steps(&job.id).await?,
         })
     }
@@ -144,7 +163,7 @@ impl SyncControl {
 
     /// The newest compaction or collection opened since this server
     /// started, with how each of its steps stands.
-    pub async fn free_space(&self) -> anyhow::Result<Option<FreeSpace>> {
+    pub async fn compaction(&self) -> anyhow::Result<Option<Compaction>> {
         let store = self.supervisor_store().await?;
         let Some(wipe) = store.latest_shrink_since(&self.started_at_utc).await? else {
             return Ok(None);
@@ -152,7 +171,7 @@ impl SyncControl {
         let Some(kind) = wipe.kind else {
             return Ok(None);
         };
-        Ok(Some(FreeSpace {
+        Ok(Some(Compaction {
             steps: store.job_steps(&wipe.id).await?,
             id: wipe.id,
             kind,
@@ -188,11 +207,11 @@ impl SyncControl {
     }
 
     /// Give back the disk no commit reaches in the stores of `targets`, or
-    /// of every step that takes the verb when it names none; with
-    /// `drop_old_versions_on_derived_data`, fold each render store's
-    /// history first. The loop starts none of them, nor what reads them,
+    /// of every step that takes the verb when it names none, writing each
+    /// back in order; with `drop_old_versions_on_derived_data`, fold each
+    /// render store's history first. The loop starts none of them, nor what reads them,
     /// meanwhile.
-    pub async fn free_disk_space(
+    pub async fn compact(
         &self,
         targets: &[String],
         drop_old_versions_on_derived_data: bool,
@@ -405,10 +424,14 @@ async fn run_child(
             },
             _ = stop.wait_for(|stopped| *stopped), if !stopping => {
                 stopping = true;
-                if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
-                    // Safety: kill(2) on the child this function started
-                    // and has not yet reaped, so the pid is still its.
-                    unsafe { libc::kill(pid, libc::SIGTERM) };
+                // The child this function started and has not yet reaped,
+                // so the pid is still its.
+                if let Some(pid) = child
+                    .id()
+                    .and_then(|p| i32::try_from(p).ok())
+                    .and_then(Pid::from_raw)
+                {
+                    let _ = rustix::process::kill_process(pid, Signal::TERM);
                 }
             }
         }
@@ -451,8 +474,8 @@ impl SyncControl {
                     rows_changed();
                 }
             }
-            ServeEvent::SyncStarted { .. } => self.busy.store(true, Ordering::SeqCst),
-            ServeEvent::SyncOver { .. } => self.busy.store(false, Ordering::SeqCst),
+            ServeEvent::Busy => self.busy.store(true, Ordering::SeqCst),
+            ServeEvent::Idle => self.busy.store(false, Ordering::SeqCst),
             ServeEvent::RunStoreWritten => {
                 if let Some(nudge) = nudge {
                     nudge.the_run_store_moved();
@@ -474,10 +497,7 @@ fn purge_refusal(cfg: &DagConfig, groups: &[String]) -> Option<String> {
     if groups.is_empty() {
         return Some("no groups to delete".into());
     }
-    if let Some(bad) = groups
-        .iter()
-        .find(|g| !datalib_dag::config::usable_group_id(g))
-    {
+    if let Some(bad) = groups.iter().find(|g| !datalib_config::usable_group_id(g)) {
         return Some(format!("{bad:?} is not a group id"));
     }
     let named: BTreeSet<&str> = cfg
@@ -505,7 +525,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let control = SyncControl::new(Arc::new(td.path().to_path_buf()));
         assert!(!control.running(), "idle root");
-        let held = datalib_dag::lock::acquire_runner(td.path()).expect("claim");
+        let held = datalib_supervisor_store::lock::acquire_runner(td.path()).expect("claim");
         assert!(control.running(), "a datalib-pipeline holds it");
 
         control.runs_the_loop.store(true, Ordering::SeqCst);
@@ -522,7 +542,9 @@ mod tests {
     #[test]
     fn asking_whether_a_sync_is_running_leaves_no_trace() {
         let td = tempfile::tempdir().unwrap();
-        let lock = td.path().join(datalib_dag::lock::RUNNER_LOCK_REL_PATH);
+        let lock = td
+            .path()
+            .join(datalib_supervisor_store::lock::RUNNER_LOCK_REL_PATH);
         let control = SyncControl::new(Arc::new(td.path().to_path_buf()));
         assert!(!control.running());
         assert!(!lock.exists(), "the probe created {}", lock.display());
@@ -535,7 +557,7 @@ mod tests {
     async fn a_reset_is_queued_for_whichever_process_runs_the_loop() {
         let td = tempfile::tempdir().unwrap();
         let control = SyncControl::new(Arc::new(td.path().to_path_buf()));
-        let held = datalib_dag::lock::acquire_runner(td.path()).expect("claim");
+        let held = datalib_supervisor_store::lock::acquire_runner(td.path()).expect("claim");
         let answer = control
             .wipe_waiting(
                 JobKind::Reset,
@@ -575,8 +597,8 @@ mod tests {
     /// no other client could read it.
     #[tokio::test]
     async fn the_prepare_pass_is_read_from_the_store() {
-        use datalib_dag::supervisor::pass::PassState;
-        use datalib_dag::supervisor::store::JobKind;
+        use datalib_supervisor_store::pass::PassState;
+        use datalib_supervisor_store::store::{JobKind, RequestOutcome};
         let td = tempfile::tempdir().unwrap();
         let control = SyncControl::new(Arc::new(td.path().to_path_buf()));
         assert_eq!(control.upgrade().await.unwrap(), Upgrade::default());
@@ -591,15 +613,31 @@ mod tests {
             .await
             .unwrap();
         let u = control.upgrade().await.unwrap();
-        assert!(u.migrating && !u.settled);
+        assert!(u.upgrading && u.migrating && !u.settled);
         assert!(u.steps.iter().all(|r| r.state == PassState::Waiting));
         store
             .set_job_step(&job, 1, PassState::Failed, Some("why"), None)
             .await
             .unwrap();
+        let rerun = store
+            .open_reruns(&job, &["a/render".into()], "upgrade")
+            .await
+            .unwrap();
+        let u = control.upgrade().await.unwrap();
+        assert!(
+            u.upgrading && !u.migrating && u.settled,
+            "re-running: {u:?}"
+        );
+        assert_eq!(u.request, rerun);
+        store
+            .close_request(rerun.as_deref().unwrap(), RequestOutcome::Failed, None)
+            .await
+            .unwrap();
+        let u = control.upgrade().await.unwrap();
+        assert!(u.upgrading && u.request.is_none(), "still owed: {u:?}");
         store.close_job(&job, None).await.unwrap();
         let u = control.upgrade().await.unwrap();
-        assert!(!u.migrating && u.settled);
+        assert!(!u.upgrading && !u.migrating && u.settled);
         assert_eq!(u.steps[0].state, PassState::Waiting);
         assert_eq!(u.steps[1].state, PassState::Failed, "kept for the pill");
         assert_eq!(u.steps[1].error.as_deref(), Some("why"));
@@ -610,7 +648,7 @@ mod tests {
     fn root_keeping_one_group() -> tempfile::TempDir {
         let td = tempfile::tempdir().unwrap();
         std::fs::write(
-            datalib_dag::config::root_config_path(td.path()),
+            datalib_config::root_config_path(td.path()),
             "[[groups]]\nid = \"keep\"\n[[steps]]\nid = \"keep/raw\"\ncommand = \"x\"\n",
         )
         .unwrap();

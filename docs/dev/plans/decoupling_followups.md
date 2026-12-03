@@ -3,15 +3,17 @@
 **Status: notes, partly built; checked against the tree 2026-11-27.**
 The step protocol redesign (#1894) took `datalib-step` out of the
 runner. This file lists what that redesign left alone on purpose, so it
-is not forgotten. Done: items 1, 5a, 5b and 6, and of item 7 all but
-one constant; item 5 is closed as not a coupling, and item 4 as
-Datalib's own tool. Half done: item 2 (a package's probe runs, every
-other type's is still `datalib-step probe`), item 8 (applets and probes
-get their params in `DATALIB_DAG_PARAMS`; the config model's move to a
-crate of its own is decided, not done) and item 9 (the lint checks are
-in, the `AGENTS.md` rule is not). Untouched: item 3. Of the reconciler
-in section 10, steps 1 to 3 are done (#2033, #2034, #2036, #2038,
-#2040); steps 4 to 6 are not.
+is not forgotten. Done: items 1, 5a, 5b, 6, 7 and 8; item 5 is closed
+as not a coupling, and item 4 as Datalib's own tool. Items 2 and 3 are
+closed as allowed: the app may know the sources `datalib-step` offers
+and find it by name (AGENTS.md §"Three programs, one repo"). Item 9 is
+done, with those exceptions in the rule. Of the reconciler
+in section 10, steps 1 to 6 are done (#2033, #2034, #2036, #2038,
+#2040, invocations for step 4, one vocabulary for step 5, and retries
+in the tick for step 6). The store the server and the loop talk
+through is its own crate, `datalib_supervisor_store` (item 6); the
+server still links the runner's crate for the rest of what item 6
+lists.
 
 ## The end state
 
@@ -153,22 +155,49 @@ request is no longer refused when another process runs the loop. How
 it behaves is in `datalib/backend/dag/README.md` §"Two locks, two
 files".
 
-### 7. Datalib's constants live in the runner's crate (mostly done)
+Since then the store in `system/supervisor.sqlite` (its tables, its
+migration ladder, the request, job, turn-off and record rows and their
+words), the announcements, `ServeEvent` and `runner-lock` are a crate of
+their own, `datalib_supervisor_store` (`datalib/backend/supervisor_store/`),
+which the server and the runner both link. The two programs still share
+one Rust type for the store, so they still ship together. The server
+still links the runner's crate for these, which stay there:
+
+- checking a config as the loop would run it: building the step graph
+  (`Graph`, `config_check`, `serve::load_config`), what a Rerun would
+  start (`round::rerun_offer`) and a step's argv (`step::StepRun`);
+- running each step's `--check` (`check::check_params`);
+- reading an applet's JSON log lines (`subprocess::parse_envelope`) and
+  the variables a probe's params name (`subprocess::env_vars_named_in`);
+- measuring an applet's memory (`memory::TreeMemory`) and the disk's
+  free space (`disk_space`);
+- a step id's group (`supervisor::wipe::tree_group`).
+
+### 7. Datalib's constants live in the runner's crate (done)
 
 `DIFF_GROUP_TYPE` and `TIME_SERIES_INDEX_GROUP` moved to
 `datalib/backend/http/src/step_program.rs`, and the app's starter config
 to `datalib/backend/http/src/starter.rs`; `datalib_dag::starter` now
-holds only `datalib-pipeline init`'s, which has no steps. Left:
-`RESERVED_APPLET_ID` (`datalib/backend/dag/src/config.rs`), which the
-runner enforces on `[[applets]]` ids and the server mirrors as
-`USER_NAMESPACE` (`datalib/backend/http/src/frontend.rs`). It goes with
-item 8.
+holds only `datalib-pipeline init`'s, which has no steps.
+`RESERVED_APPLET_ID`, which the loader enforces on `[[applets]]` ids,
+moved with item 8 to `datalib_config`, and the server's copy of it,
+`USER_NAMESPACE`, is gone: the server names the same constant.
 
-### 8. `[[applets]]` is in the runner's config but the runner never runs one
+### 8. `[[applets]]` is in the runner's config but the runner never runs one (done)
 
 The gateway in `datalib-http` starts applets
-(`datalib/backend/http/src/applets.rs:91`), using `AppletEntry` from the
-runner's crate (`datalib/backend/dag/src/config.rs:357`).
+(`datalib/backend/http/src/applets.rs`), using `AppletEntry`, which was
+in the runner's crate.
+
+**Done:** the model of the file is `datalib_config`
+(`datalib/backend/config/`). It took `config` (all but the graph),
+`diagnostics`, `written`, `config_order` (now `order`), `config_array`
+(`array`), `config_lex` (`lex`) and `input_pattern`, and with them the
+words a config uses that the runner used to own: `Verb`, a lock's
+`Hold` and the two default locks' names, and `DiskFloor`. The runner
+keeps `config_check`: `check_text`, `ConfigCheck`, `load_graded` and
+`to_specs`, which build the specs and the graph from what the model
+kept. `datalib_config` links nothing of the runner's.
 
 **Decided:** the model of the config file moves out of the runner's
 crate into a crate of its own, which the runner, the server,
@@ -183,13 +212,20 @@ the server parses it, and applets moving to a file of their own.
 An applet and a probe now get their params in `DATALIB_DAG_PARAMS`, as
 a step does, rather than in a file named by `--params-file`, and the
 helper that wrote that file is gone. `applet_type`
-(`datalib/backend/dag/src/written.rs`), which knows that
-`datalib-applet <type>` names an applet's type, moves with the rest of
+(`datalib/backend/config/src/written.rs`), which knows that
+`datalib-applet <type>` names an applet's type, moved with the rest of
 the config file's lenient reading.
 
 ## When the decoupling is done
 
 ### 9. State the principle in `AGENTS.md`
+
+**Done** (AGENTS.md §"Three programs, one repo"), with four exceptions
+in place of items 2 and 3: the app may know the sources `datalib-step`
+offers (their forms, their steps and how to probe them), find it by
+name, write the starter config, and read what its configs give meaning
+to. Lint check 24 lists the server files that do so, as exceptions
+rather than open items. What follows is the plan as it was written.
 
 Once items 1 to 8 and the step protocol redesign have landed, add the
 rule to `AGENTS.md`, where every contributor reads it, and not before:
@@ -430,7 +466,8 @@ A **run** in the UI's sense, if we keep the word, is a request.
 wants a group id gets its request ids.
 
 Each invocation's environment is built when it starts, from the
-config as it is then. `DATALIB_DAG_NOW` is open question 1.
+config as it is then. `DATALIB_DAG_NOW` is open question 1 (answered:
+per request).
 
 #### One host, and clients
 
@@ -445,6 +482,10 @@ config as it is then. `DATALIB_DAG_NOW` is open question 1.
   itself.
 - The prepare pass is a job that the loop queues each time it starts
   (open question 3).
+- A client links what it says to the loop and nothing of the loop:
+  `datalib_supervisor_store` holds the store, the announcements,
+  `ServeEvent` and `runner-lock`. **(done)** The server still links the
+  runner's crate for the rest, listed under item 6.
 
 #### Streaming without passes
 
@@ -504,31 +545,69 @@ Each step ships alone, and the harness stays green throughout.
    runs the same host as `datalib-pipeline serve`
    (`serve::run_until_idle`) until nothing is open. **(done)**
 4. **Invocations and requests replace runs** in the run store, the
-   record, the server's routes and the UI. This is the largest step.
-   The run store is history, not data a person built, so the old rows
-   can stay readable without being migrated; that needs deciding.
-5. **One state vocabulary per question.** Drop `RunReport`,
-   `StepStatus`, `LastWanted`, `PassEnd`/`StepFinish`,
-   `failed_passes` and `RunKind::Migrate`.
-6. **Retries in the tick.**
+   record, the server's routes and the UI. **(done)** The run store's
+   `invocations`, `invocation_requests`, `invocation_metrics` and
+   `invocation_metric_samples` hold what each process of a step did and
+   which requests it served, and `log` and `processes` name the
+   invocation; nothing writes `runs`, `step_runs`, `metrics` or
+   `metric_samples` any more, and readers read an older build's rows in
+   them as they are, beside the invocations (decided: kept readable, not
+   migrated). The record's `current_run` is gone and each step's
+   `last_run` is `last_invocation`, naming the invocation and the
+   requests it served. `LoopHost` builds the steps' environment before
+   each tick that starts something and hears busy and idle; nothing
+   records the busy period. The step is handed `DATALIB_DAG_INVOCATION_ID`,
+   and `DATALIB_DAG_RUN_ID` with the same id for a step that reads the
+   old name; commits end ` invocation=<id>`, and the history still reads
+   an older commit's ` run=<id>`. The app's "run" is a request (or a
+   job) with its invocations; `GET /api/runs` lists requests, jobs and
+   old runs.
+5. **One state vocabulary per question. (done)** What a step is doing
+   now is the tick's `StateKind` (with `WaitKind`); how it ended is a
+   `RunState` word, for an invocation and for a request; whether it is
+   up to date is `fresh`, `stale` or `idle` among the `StateKind`s.
+   `RunReport`, `StepReport`, `StepStatus`, `LastWanted`, the
+   `PassEnd` and `StepFinish` events, the `RunSummary` event and the
+   busy period's report are gone. A step's `steps` row records how each
+   invocation ended as it ends, rather than once its producers settle.
+   A request closes with a row for each step it reached in the record's
+   new `request_steps` table (ladder rung 9) and a `request_end` event,
+   and `datalib-pipeline sync` prints those rows, so a sync that follows
+   another process's loop prints its report too. Kept: the metric name
+   `failed_passes`, which older builds' rows hold and the Manage screen
+   reads, now reported by every invocation as it ends (the invocations
+   that failed before it for its requests); and `RunKind::Migrate`,
+   since nothing writes it but an older build's `runs` rows hold the
+   word and the run picker shows it.
+6. **Retries in the tick. (done)** A failed invocation is one attempt;
+   the tick decides whether the step is tried again (`RetryPolicy`, now
+   in `supervisor/tick.rs`, numbers unchanged) and when, from the
+   attempt's number, failure kind and end time and the host's clock in
+   `Facts::now`. A step waiting out a backoff is `waiting` with
+   `waiting_for` `backoff`, holds no lock, and keeps its readers waiting
+   (open question 4). `invoke_with_retry` is gone; each attempt is an
+   invocation of its own, handed its number in `DATALIB_DAG_ATTEMPT`.
 
 The step protocol (#1894) already made verbs something a program
 declares (`[[programs]].verbs`) and sends `--prepare` at every start.
-Here those verbs become jobs: the loop runs a prepare job by invoking
-each step whose program declares the verb, as `Runner::prepare` does
-now outside the loop.
+Here those verbs became jobs: the loop runs its prepare job by invoking
+each step whose program declares the verb, and a reset, a compaction or
+a collection is a job the loop carries out the same way.
 
 ### Open questions
 
-1. **What `DATALIB_DAG_NOW` should mean.** Its purpose is that every
-   output stamped in one sync agrees on the time. Per request is the
-   natural replacement. A step serving two requests then needs a rule
-   for which one's time applies, such as the oldest open request it
-   serves.
-2. **Does the UI need runs at all?** The Runs card and the log card
-   group by run. Grouping by request matches what a person did; grouping
-   by invocation matches what a process did. Before we choose, we need
-   to know which one people look at.
+1. **What `DATALIB_DAG_NOW` should mean. (answered: per request.)**
+   Its purpose is that every output stamped in one sync agrees on the
+   time. It is the time the request was opened. An invocation that
+   serves several requests gets the time of the oldest open request it
+   serves, and one a job started (a `--prepare`, a reset's `--reset`, a
+   compaction's `--compact`) gets the time the job was opened. `--now`
+   still replaces it for every invocation.
+2. **Does the UI need runs at all? (answered: it groups by request.)**
+   The Runs card and the log card show requests, each with its
+   invocations under it, and where the UI says "run" it means a request
+   (or a job). A run an older build recorded is shown as one entry with
+   its steps, as it was recorded; nothing rewrites it.
 3. **Does the prepare pass block every request, or only the steps it
    has not reached? (answered: only those.)** The pass runs inside a
    host's loop beside everything else, up to four `--prepare` processes
@@ -537,10 +616,36 @@ now outside the loop.
    downstream of one, waits (`Wait::Prepare`), and Sync stays offered.
    A CLI sync that finds no loop running runs the same loop until it is
    idle, with the same pass.
-4. **Retries and locks.** With retries in the tick, a step backing off
+4. **Retries and locks. (answered: none does; every lock is released
+   during a backoff.)** With retries in the tick, a step backing off
    releases its locks. That is better for a shared rate limit, but it
-   lets another step take the slot in between. Check whether any
-   current step relies on keeping its lock across a retry.
+   lets another step take the slot in between. The locks the tree
+   declares, and what each protects:
+   - `network` (4 slots) and `cpu` (4), the defaults
+     (`supervisor/locks.rs`): budgets, not files. Releasing during a
+     backoff lets another download or render use the slot, which is
+     what a budget is for.
+   - `index` (2, `datalib-step`'s `step_entry::LOCKS`, the starter
+     config, `configs/dag_example.toml`): a budget for the fan-ins. Each
+     index step writes only its own tree.
+   - `embedder` (1, the same three places): the one lock that protects
+     a file several steps write, the search index's inference cache,
+     and keeps one embedding model loaded. Releasing it lets another
+     source's `embed` run between two attempts. That is safe: each
+     attempt is a process of its own, so the failed one has exited and
+     holds nothing open; the cache is plain SQLite, so a write the
+     failed attempt did not commit was rolled back; and an `embed` fills
+     only its own source's chunks, so the next attempt finds the cache
+     as the other `embed` left it, which is a state any attempt must
+     already handle.
+   - A step's own tree, as a read/write lock between it and the steps
+     that read it off disk (`reads = "files"`), is not released to its
+     readers: a step backing off counts as a producer about to run (rule
+     6), so they keep waiting, as they did while the retry ran inside the
+     invocation.
+
+   So no lock is kept across a backoff, and nothing needs a lock that a
+   backoff does not release.
 5. **One process per streaming consumer, instead of one per seal.**
    A step that reads a streaming input could be started once and stay
    alive until its inputs finish, the way `producer | consumer` works:

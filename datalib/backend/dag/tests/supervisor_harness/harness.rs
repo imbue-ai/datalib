@@ -12,18 +12,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use datalib_dag::config;
+use datalib_dag::config_check;
 use datalib_dag::events::FanOutSink;
-use datalib_dag::scheduler::RetryPolicy;
-use datalib_dag::supervisor::announce::{
+use datalib_dag::supervisor::host;
+use datalib_dag::supervisor::loop_host::LoopHost;
+use datalib_dag::supervisor::reload::ConfigFile;
+use datalib_dag::supervisor::tick::RetryPolicy;
+use datalib_dag::{Event, EventSink, Runner};
+use datalib_supervisor_store::announce::{
     announce, missed_announcements, Listener, CONFIG_CHANGED, FROM_SERVER,
 };
-use datalib_dag::supervisor::host;
-use datalib_dag::supervisor::loop_host::{LoopHost, OpenRunSink};
-use datalib_dag::supervisor::record::{InvocationEnd, InvocationRow, LoopState};
-use datalib_dag::supervisor::reload::ConfigFile;
-use datalib_dag::supervisor::store::{JobKind, JobRow, RequestOutcome, RequestRow, Store};
-use datalib_dag::{Event, EventSink, Runner};
+use datalib_supervisor_store::record::{InvocationEnd, InvocationRow, LoopState};
+use datalib_supervisor_store::store::{JobKind, JobRow, RequestOutcome, RequestRow, Store};
 use tokio::sync::{mpsc, watch};
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -307,16 +307,22 @@ impl Harness {
         let root = self.root.path().to_path_buf();
         let stop = self.stop.subscribe();
         let store = Store::open(&root).await.unwrap();
+        let record = record.then(|| {
+            Arc::new(
+                datalib_dag::runs_sink::RunStoreSink::start(&root, None, Default::default())
+                    .expect("open the run store"),
+            )
+        });
         let run_host = RunHost {
             root,
             report: tx.clone(),
-            run_sink: Arc::new(OpenRunSink::default()),
-            write_run_store: record,
+            record: record.clone(),
         };
-        let sink: Arc<dyn EventSink> = Arc::new(FanOutSink(vec![
-            Arc::new(ChannelSink(tx)),
-            run_host.run_sink.clone(),
-        ]));
+        let sink: Arc<dyn EventSink> = Arc::new(FanOutSink(
+            std::iter::once(Arc::new(ChannelSink(tx)) as Arc<dyn EventSink>)
+                .chain(record.map(|r| r as Arc<dyn EventSink>))
+                .collect(),
+        ));
         self.host = Some(tokio::spawn(async move {
             if let Some((checked, path)) = run_host.graph() {
                 let mut runner = Runner::new(&run_host.root)
@@ -373,7 +379,7 @@ impl Harness {
         for s in steps {
             self.fifo(&s.id);
         }
-        let path = config::root_config_path(self.root.path());
+        let path = datalib_config::root_config_path(self.root.path());
         let tmp = path.with_extension("tmp");
         let text = self.config_text(steps, &self.locks);
         std::fs::write(&tmp, text).unwrap();
@@ -384,7 +390,7 @@ impl Harness {
     pub fn edit_config(&mut self, steps: &[Step]) {
         self.write_config(steps);
         announce(
-            &datalib_dag::supervisor::announce::listeners_dir(self.root.path()),
+            &datalib_supervisor_store::announce::listeners_dir(self.root.path()),
             FROM_SERVER,
             CONFIG_CHANGED,
         );
@@ -662,7 +668,7 @@ impl Harness {
     /// that is waiting, and a loop that then does it had not heard.
     async fn probe<T>(&mut self, check: &mut impl FnMut(&State) -> Option<T>) -> &'static str {
         announce(
-            &datalib_dag::supervisor::announce::listeners_dir(self.root.path()),
+            &datalib_supervisor_store::announce::listeners_dir(self.root.path()),
             FROM_SERVER,
             "probe",
         );
@@ -690,8 +696,8 @@ impl Harness {
     /// A sync of everything, with the roots the server's Sync all opens
     /// one on: the config's steps with no declared inputs.
     pub async fn sync_all(&mut self) -> String {
-        let path = config::root_config_path(self.root.path());
-        let (checked, _) = config::load_graded(&path).unwrap();
+        let path = datalib_config::root_config_path(self.root.path());
+        let (checked, _) = config_check::load_graded(&path).unwrap();
         let roots = checked.graph.ids_without_inputs();
         self.sync(&roots).await
     }
@@ -777,16 +783,14 @@ impl Harness {
 struct RunHost {
     root: PathBuf,
     report: mpsc::UnboundedSender<Seen>,
-    /// The run store writer for the open run, when it writes one.
-    run_sink: Arc<OpenRunSink>,
-    /// Whether a run writes the run store too.
-    write_run_store: bool,
+    /// The run store's record, when the harness writes one.
+    record: Option<Arc<datalib_dag::runs_sink::RunStoreSink>>,
 }
 
 impl RunHost {
-    fn graph(&self) -> Option<(config::ConfigCheck, PathBuf)> {
-        let path = config::root_config_path(&self.root);
-        match config::load_graded(&path) {
+    fn graph(&self) -> Option<(config_check::ConfigCheck, PathBuf)> {
+        let path = datalib_config::root_config_path(&self.root);
+        match config_check::load_graded(&path) {
             Ok((checked, _)) if !checked.is_fatal() => Some((checked, path)),
             Ok((checked, _)) => {
                 let _ = self.report.send(Seen::Broke(checked.render(&path)));
@@ -801,24 +805,20 @@ impl RunHost {
 }
 
 impl LoopHost for RunHost {
-    fn open(&self, start: datalib_runs::RunStart) -> Result<BTreeMap<String, String>, String> {
-        let _ = self.report.send(Seen::Host("busy period".into()));
+    fn step_env(&self) -> Result<BTreeMap<String, String>, String> {
         let (checked, _) = self.graph().ok_or("the config does not load")?;
-        let run_id = datalib_dag::scheduler::new_run_id();
-        let now = datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_secs();
-        let env = host::step_env(&checked.cfg, None, &[], &now, &run_id).unwrap();
-        if self.write_run_store {
-            let store = host::start_record(&self.root, &checked.cfg, &run_id, &now, start)
-                .expect("open the run store");
-            self.run_sink.point_at(Some(Arc::new(store)));
-        }
-        Ok(env.vars)
+        Ok(host::step_env(&checked.cfg, None, &self.root).unwrap().vars)
     }
 
-    /// Dropping the run store's writer flushes and joins: the run is
-    /// over once what it wrote can be read.
-    fn close(&self, _run_id: &str) {
-        drop(self.run_sink.point_at(None));
+    /// The period is over once what it wrote can be read.
+    fn busy(&self, busy: bool) {
+        if busy {
+            let _ = self.report.send(Seen::Host("busy period".into()));
+            return;
+        }
+        if let Some(record) = &self.record {
+            record.flush_blocking();
+        }
         let _ = self.report.send(Seen::Host("busy period over".into()));
     }
 }
@@ -830,16 +830,18 @@ fn ids(steps: &[Step]) -> Vec<&str> {
 fn describe(e: &Event) -> String {
     match e {
         Event::StepStart { step, attempt, .. } => format!("start {step} attempt {attempt}"),
-        Event::PassEnd { step, status, .. } => format!("pass-end {step} {status:?}"),
-        Event::StepFinish {
+        Event::InvocationEnd {
             step,
             status,
             error,
             ..
         } => format!(
-            "finish {step} {status:?} {}",
+            "invocation-end {step} {status:?} {}",
             error.as_deref().unwrap_or("")
         ),
+        Event::RequestEnd {
+            request, outcome, ..
+        } => format!("request-end {request} {outcome:?}"),
         Event::Checkpoint { step, version, .. } => format!("checkpoint {step} {version}"),
         Event::Metric {
             step,
@@ -855,14 +857,13 @@ fn describe(e: &Event) -> String {
 
 /// Whether `pid` is a live process (a zombie counts: it is not reaped).
 fn alive(pid: i32) -> bool {
-    // SAFETY: signal 0 only checks whether the process exists.
-    unsafe { libc::kill(pid, 0) == 0 }
+    rustix::process::Pid::from_raw(pid)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
 }
 
 fn mkfifo(path: &Path) {
-    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-    // SAFETY: a NUL-terminated path and a mode.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "mkfifo");
+    use nix::sys::stat::Mode;
+    nix::unistd::mkfifo(path, Mode::S_IRUSR | Mode::S_IWUSR).expect("mkfifo");
 }
 
 trait OpenNonblocking {
@@ -881,13 +882,8 @@ fn read_acks(acks: File, tx: mpsc::UnboundedSender<Seen>) {
     use std::io::Read;
     // Blocking from here on: the fd was opened non-blocking only so the
     // open did not wait for a writer.
-    // SAFETY: clears O_NONBLOCK on an fd this thread owns.
-    unsafe {
-        use std::os::fd::AsRawFd;
-        let fd = acks.as_raw_fd();
-        let flags = libc::fcntl(fd, libc::F_GETFL);
-        libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK);
-    }
+    let flags = rustix::fs::fcntl_getfl(&acks).expect("F_GETFL");
+    rustix::fs::fcntl_setfl(&acks, flags - rustix::fs::OFlags::NONBLOCK).expect("F_SETFL");
     let mut acks = acks;
     let mut partial = Vec::new();
     let mut buf = [0u8; 4096];

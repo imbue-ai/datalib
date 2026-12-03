@@ -19,10 +19,10 @@ pub struct SearchRow {
     /// Stable per-row identifier; equals the `uuid` column of `grid_rows`.
     pub uuid: String,
     pub conversation_uuid: String,
-    /// FK into the `markdowns` table — addresses the rendered `.md`
-    /// this row lives inside. The UI passes this to
-    /// `/api/chat/{markdown_uuid}` when the user clicks the row.
-    pub markdown_uuid: Option<String>,
+    /// FK into the `documents` table: the document this row is in. The UI
+    /// opens it by this when the row is clicked
+    /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`).
+    pub document_uuid: Option<String>,
     pub message_index: Option<usize>,
     /// The Contents cell: the row's `preview`, or for a free-text hit the
     /// words the search matched.
@@ -53,7 +53,6 @@ pub struct SearchRow {
     /// Human-readable org name corresponding to `org_uuid`. Empty when
     /// the upstream payload didn't carry one.
     pub org_name: String,
-    pub entire_chat: String,
     /// The provider's human label ("Slack", "Claude") — a property of
     /// the source *type*, not of the configured source. Two Slack
     /// workspaces both say "Slack" here; `source_id` is what tells them
@@ -119,7 +118,7 @@ pub struct SearchRow {
     /// index.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subject_ref: Vec<datalib_columns::Identity>,
-    /// The title of the document the row is in (`markdowns.title`), the
+    /// The title of the document the row is in (its document row's), the
     /// heading its page opens with. Read beside the row.
     #[serde(skip)]
     pub document_title: Option<String>,

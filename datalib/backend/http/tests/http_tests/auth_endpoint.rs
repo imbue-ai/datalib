@@ -43,6 +43,7 @@ async fn app() -> (axum::Router, ApiToken) {
         )),
         api_token: api_token.clone(),
         frame_ancestors: Default::default(),
+        allowed_hosts: Default::default(),
     };
     (router(state), api_token)
 }
@@ -467,9 +468,9 @@ async fn a_request_another_page_made_is_refused_whatever_it_carries() {
 }
 
 /// A link on any web page, or a frame on another port, could send the
-/// browser to a route with the session cookie attached, and `GET
-/// /api/remote_media` then fetched and kept a URL of the page's choosing.
-/// The router's named routes answer only this site now; what stays open is
+/// browser to a route with the session cookie attached, and a `GET` that
+/// does more than read then did it for that page. The router's named
+/// routes answer only this site; what stays open is
 /// what a link is for: a page of the app, a document kept as data, and the
 /// agent guides.
 #[tokio::test]
@@ -496,7 +497,7 @@ async fn a_link_from_another_site_opens_a_page_and_reaches_no_route() {
             .unwrap()
     };
     for path in [
-        "/api/remote_media?url=https://risa.example/a.png&source=mail",
+        "/api/remote_media/allow",
         "/api/packages",
         "/api/latchkey/slack",
         "/api/config",

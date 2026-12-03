@@ -12,8 +12,8 @@ use datalib_sql::{test_sql_id, Sql};
 fn doc(source: &str, uuid: &str, sections: &[(Option<&str>, &str)]) -> IndexDoc {
     IndexDoc {
         source_id: source.into(),
-        markdown_uuid: uuid.into(),
-        content_hash: format!("hash-{uuid}"),
+        document_uuid: uuid.into(),
+        key: datalib_search_index::IndexKey::drawn_now(format!("hash-{uuid}")),
         title: "Ten Forward".into(),
         head: None,
         sections: sections
@@ -78,7 +78,7 @@ fn cut(docs: &[IndexDoc]) -> Vec<ChunkedDoc> {
 /// The hash of `doc`'s one chunk.
 fn only_chunk(doc: &IndexDoc) -> String {
     let prompted = doc.prompted(&four_bytes_a_token).unwrap();
-    assert_eq!(prompted.len(), 1, "{} is one chunk", doc.markdown_uuid);
+    assert_eq!(prompted.len(), 1, "{} is one chunk", doc.document_uuid);
     prompted[0].hash.clone()
 }
 
@@ -129,7 +129,7 @@ fn all_of(words: &[&str]) -> String {
 }
 
 fn ids(hits: &[datalib_search_index::MessageHit]) -> Vec<&str> {
-    hits.iter().map(|h| h.markdown_uuid.as_str()).collect()
+    hits.iter().map(|h| h.document_uuid.as_str()).collect()
 }
 
 /// A hit is a message holding every word, and names that message: a
@@ -157,7 +157,7 @@ async fn a_hit_is_a_message_holding_every_word() {
         .words(&all_of(&["coolant"]), None, None, 10)
         .await
         .unwrap();
-    let thread_hit = one.iter().find(|h| h.markdown_uuid == "thread").unwrap();
+    let thread_hit = one.iter().find(|h| h.document_uuid == "thread").unwrap();
     assert_eq!(
         thread_hit.uuid.as_deref(),
         Some("m2"),
@@ -189,7 +189,7 @@ async fn a_document_answers_once_at_its_best_message() {
     let mut found = ids(&hits);
     found.sort();
     assert_eq!(found, ["many", "other"]);
-    let best = hits.iter().find(|h| h.markdown_uuid == "many").unwrap();
+    let best = hits.iter().find(|h| h.document_uuid == "many").unwrap();
     assert_eq!(best.uuid.as_deref(), Some("m2"), "warp warp warp");
     assert_eq!(
         f.reader
@@ -248,8 +248,8 @@ async fn held_vectors_are_the_cached_chunks_with_their_messages() {
     let embedded: Vec<_> = held.embedded().collect();
     assert_eq!(embedded.len(), 1);
     let d = embedded[0];
-    assert_eq!(d.markdown_uuid, "thread");
-    assert_eq!(d.vector(0), half(&[0.6, 0.8]));
+    assert_eq!(d.document_uuid, "thread");
+    assert_eq!(held.vector(d, 0), half(&[0.6, 0.8]));
     let covered: Vec<&str> = d.covered(0).collect();
     assert_eq!(covered, ["m1", "m2"]);
     let other_model = f.reader.held("another-model").await.unwrap();
@@ -280,34 +280,33 @@ async fn a_reload_reads_only_the_documents_that_changed() {
     let after = f.reader.held_after(&model, Some(&before)).await.unwrap();
     assert!(Arc::ptr_eq(&before.docs["thread"], &after.docs["thread"]));
     assert_eq!(
-        after.docs["thread"].vector(0),
+        after.vector(&after.docs["thread"], 0),
         half(&[0.6, 0.8]),
         "not read"
     );
     assert_eq!(
-        after.docs["chat"].vector(0),
+        after.vector(&after.docs["chat"], 0),
         half(&[0.0, 1.0]),
         "read: it is new"
     );
     let full = f.reader.held(&model).await.unwrap();
     assert_eq!(
-        full.docs["thread"].vector(0),
+        full.vector(&full.docs["thread"], 0),
         half(&[0.8, 0.6]),
         "a full read reads it"
     );
     f.reader.close().await;
 }
 
-/// A conversation that grows by a message is drawn again, and only its new
-/// chunk's vector is read: the first chunk's is the one held before, though
-/// the cache now says otherwise.
+/// A conversation that grows by a message is drawn again: both its
+/// chunks are held, each from the slot the cache names now.
 #[tokio::test]
-async fn a_grown_conversation_reads_only_its_new_chunk() {
+async fn a_grown_conversation_holds_every_chunk() {
     let model = datalib_search_index::model_key();
     let mut chat = doc("chat", "chat", &[]);
     chat.sections = vec![message("m1", "warp core")];
     let mut grown = chat.clone();
-    grown.content_hash = "a later rendering".into();
+    grown.key = datalib_search_index::IndexKey::drawn_now("a later rendering");
     grown.sections.push(message("m2", "coolant leak"));
     let first = chat.prompted(&four_bytes_a_token).unwrap()[0].hash.clone();
     let both = grown.prompted(&four_bytes_a_token).unwrap();
@@ -319,23 +318,14 @@ async fn a_grown_conversation_reads_only_its_new_chunk() {
     )
     .await;
     let before = f.reader.held(&model).await.unwrap();
-    f.sync(
-        &[grown],
-        &[
-            (first, vec![4.0, 3.0]),
-            (both[1].hash.clone(), vec![0.0, 2.0]),
-        ],
-    )
-    .await;
+    f.sync(&[grown], &[(both[1].hash.clone(), vec![0.0, 2.0])])
+        .await;
     let after = f.reader.held_after(&model, Some(&before)).await.unwrap();
     let d = &after.docs["chat"];
     assert_eq!(d.chunks.len(), 2);
-    assert_eq!(
-        d.vector(0),
-        half(&[0.6, 0.8]),
-        "kept from the earlier version"
-    );
-    assert_eq!(d.vector(1), half(&[0.0, 1.0]), "read: it is new");
+    assert_eq!(after.vector(d, 0), half(&[0.6, 0.8]));
+    assert_eq!(after.vector(d, 1), half(&[0.0, 1.0]), "read: it is new");
+    assert_eq!(after, f.reader.held(&model).await.unwrap());
     f.reader.close().await;
 }
 
@@ -357,7 +347,7 @@ async fn a_reload_holds_what_a_full_read_holds() {
     .await;
     let before = f.reader.held(&model).await.unwrap();
     let embedded = |held: &datalib_search_index::Held| -> Vec<String> {
-        held.embedded().map(|d| d.markdown_uuid.clone()).collect()
+        held.embedded().map(|d| d.document_uuid.clone()).collect()
     };
     assert_eq!(embedded(&before), ["chat", "gone", "thread"]);
 
@@ -369,7 +359,7 @@ async fn a_reload_holds_what_a_full_read_holds() {
     assert_eq!(cache.sweep(&model).await.unwrap(), 1);
     cache.close().await;
     let mut redrawn = chat.clone();
-    redrawn.content_hash = "a later rendering".into();
+    redrawn.key = datalib_search_index::IndexKey::drawn_now("a later rendering");
     redrawn.sections[0].text = "tea, Earl Grey, hot\n".into();
     let fresh = doc("mail", "fresh", &[(Some("f1"), "engage\n")]);
     let owed = doc("mail", "owed", &[(Some("o1"), "not yet embedded\n")]);
@@ -391,7 +381,7 @@ async fn a_reload_holds_what_a_full_read_holds() {
     f.reader.close().await;
 }
 
-/// A full read takes the cache's vectors a page at a time: one past the
+/// A full read takes the cache's slots a page at a time: one past the
 /// first page is held too.
 #[tokio::test]
 async fn a_full_read_reads_past_the_first_page() {
@@ -457,7 +447,7 @@ async fn a_full_read_walks_the_vectors_in_key_order() {
     f.reader.close().await;
 }
 
-/// A reload that builds a few documents reads their vectors by key, and
+/// A reload that builds a few documents reads their slots by key, and
 /// holds what a full read, one pass over the table, holds.
 #[tokio::test]
 async fn a_few_documents_read_by_key_hold_what_a_full_read_holds() {
@@ -479,7 +469,7 @@ async fn a_few_documents_read_by_key_hold_what_a_full_read_holds() {
     let f = fixture(&docs, &vectors).await;
     let before = f.reader.held(&model).await.unwrap();
     let mut redrawn = docs[2].clone();
-    redrawn.content_hash = "a later rendering".into();
+    redrawn.key = datalib_search_index::IndexKey::drawn_now("a later rendering");
     redrawn.sections[0].text = "a later note\n".into();
     f.sync(
         std::slice::from_ref(&redrawn),
@@ -488,7 +478,7 @@ async fn a_few_documents_read_by_key_hold_what_a_full_read_holds() {
     .await;
     let after = f.reader.held_after(&model, Some(&before)).await.unwrap();
     let full = f.reader.held(&model).await.unwrap();
-    assert_eq!(after.docs["d2"].vector(0), half(&[0.6, -0.8]));
+    assert_eq!(after.vector(&after.docs["d2"], 0), half(&[0.6, -0.8]));
     assert_eq!(after, full);
     f.reader.close().await;
 }
@@ -523,7 +513,7 @@ async fn only_chunks_cut_from_the_indexed_rendering_count() {
     let text: String = t.sections.iter().map(|s| s.text.as_str()).collect();
     let vector = (chunk_hash(&t.title, &text), vec![3.0, 4.0]);
     let mut older = t.clone();
-    older.content_hash = "an older rendering".into();
+    older.key = datalib_search_index::IndexKey::drawn_now("an older rendering");
     let model = datalib_search_index::model_key();
     let asked = ["thread".to_string()];
     for cut in [vec![], vec![older]] {
@@ -774,4 +764,166 @@ fn only_document(document: &str) -> KeptRows<'_> {
         whole: vec![document],
         messages: Vec::new(),
     }
+}
+
+/// A document's place is the direction its chunks share, at unit
+/// length; one whose chunks cancel out has none and is left off, and so
+/// is one with no chunk embedded yet.
+#[tokio::test]
+async fn a_document_is_the_mean_of_its_chunks() {
+    let two = |uuid: &str| {
+        let mut d = doc("chat", uuid, &[]);
+        d.sections = vec![
+            message("m1", &format!("{uuid} one")),
+            message("m2", &format!("{uuid} two")),
+        ];
+        d
+    };
+    let (a, c) = (two("a"), two("c"));
+    let b = doc("chat", "b", &[(Some("b1"), "b alone\n")]);
+    let d = doc("chat", "d", &[(Some("d1"), "not yet embedded\n")]);
+    let chunks = |d: &IndexDoc| -> Vec<String> {
+        d.prompted(&four_bytes_a_token)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.hash)
+            .collect()
+    };
+    let (ac, cc) = (chunks(&a), chunks(&c));
+    let vectors = vec![
+        (ac[0].clone(), vec![1.0, 0.0]),
+        (ac[1].clone(), vec![0.0, 1.0]),
+        (only_chunk(&b), vec![0.0, 1.0]),
+        (cc[0].clone(), vec![1.0, 0.0]),
+        (cc[1].clone(), vec![-1.0, 0.0]),
+    ];
+    let f = fixture(&[a, b, c, d], &vectors).await;
+    let held = f
+        .reader
+        .held(&datalib_search_index::model_key())
+        .await
+        .unwrap();
+    let (ids, vectors) = held.document_vectors();
+    assert_eq!(ids, ["a", "b"]);
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    assert!((vectors[0] - h).abs() < 1e-6 && (vectors[1] - h).abs() < 1e-6);
+    assert_eq!(&vectors[2..], [0.0, 1.0]);
+    f.reader.close().await;
+}
+
+/// The best chunk of each document is the one nearest the query among
+/// those the filter keeps, found by walking the slots in file order: a
+/// document left out has none, a chunk not kept is passed over, two
+/// documents naming one vector both find it, and of tied chunks the last
+/// wins.
+#[tokio::test]
+async fn each_document_ranks_by_its_best_kept_chunk() {
+    let mut a = doc("chat", "a", &[]);
+    a.sections = vec![
+        message("a1", "warp core"),
+        message("a2", "coolant leak"),
+        message("a3", "tea"),
+    ];
+    let same = doc("chat", "same", &[(Some("s1"), "shared text\n")]);
+    let mut twin = same.clone();
+    twin.document_uuid = "twin".into();
+    let out = doc("mail", "out", &[(Some("o1"), "left out\n")]);
+    let ah: Vec<String> = a
+        .prompted(&four_bytes_a_token)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.hash)
+        .collect();
+    // Cached in an order unlike the documents', so the file's order is not
+    // theirs.
+    let vectors = vec![
+        (only_chunk(&out), vec![1.0, 0.0]),
+        (ah[2].clone(), vec![1.0, 0.0]),
+        (only_chunk(&same), vec![0.6, 0.8]),
+        (ah[0].clone(), vec![1.0, 0.0]),
+        (ah[1].clone(), vec![0.0, 1.0]),
+    ];
+    let f = fixture(&[a, same, twin, out], &vectors).await;
+    let held = f
+        .reader
+        .held(&datalib_search_index::model_key())
+        .await
+        .unwrap();
+    let best = |not_a3: bool| -> Vec<(String, f32, usize)> {
+        let ranked = held.best_chunks(&[1.0, 0.0], |d| {
+            (d.source_id == "chat")
+                .then_some(move |c: usize| !(not_a3 && d.covered(c).any(|m| m == "a3")))
+        });
+        ranked
+            .into_iter()
+            .map(|(d, score, c)| (d.document_uuid.clone(), score, c))
+            .collect()
+    };
+    let to = |s: f32| datalib_search_index::half::to_f32(datalib_search_index::half::from_f32(s));
+    assert_eq!(
+        best(false),
+        [
+            ("a".to_string(), 1.0, 2),
+            ("same".to_string(), to(0.6), 0),
+            ("twin".to_string(), to(0.6), 0),
+        ],
+        "a's first and last chunks tie, and the last wins"
+    );
+    assert_eq!(best(true)[0], ("a".to_string(), 1.0, 0), "a3 is not kept");
+    f.reader.close().await;
+}
+
+/// A sweep that leaves fewer than half the file's slots named compacts it
+/// into a new generation: a reader still holding the old one reads it as
+/// before, and its next reload builds every document again from the new
+/// one and holds what a full read holds.
+#[tokio::test]
+async fn a_compaction_moves_every_held_vector_to_the_new_file() {
+    let model = datalib_search_index::model_key();
+    let docs: Vec<IndexDoc> = (0..6)
+        .map(|i| {
+            doc(
+                "mail",
+                &format!("d{i}"),
+                &[(Some("m"), &format!("note {i}\n"))],
+            )
+        })
+        .collect();
+    let vectors: Vec<(String, Vec<f32>)> = docs
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (only_chunk(d), vec![i as f32, 1.0]))
+        .collect();
+    let f = fixture(&docs, &vectors).await;
+    let before = f.reader.held(&model).await.unwrap();
+    let gone: Vec<String> = (0..4).map(|i| format!("d{i}")).collect();
+    let index = Index::open(&f.index_path()).await.unwrap();
+    index.remove(&gone).await.unwrap();
+    index.close().await;
+    let cache = InferenceCache::open(&f.cache_path()).await.unwrap();
+    cache.delete_chunked(&gone).await.unwrap();
+    assert_eq!(cache.sweep(&model).await.unwrap(), 4);
+    cache.close().await;
+    let file = |g: i64| datalib_search_index::vector_file::path(&f.cache_path(), g);
+    assert!(!file(1).exists() && file(2).exists(), "compacted");
+
+    let d5 = &before.docs["d5"];
+    assert_eq!(
+        before.vector(d5, 0),
+        half(&[5.0 / 26f32.sqrt(), 1.0 / 26f32.sqrt()])
+    );
+    let after = f.reader.held_after(&model, Some(&before)).await.unwrap();
+    let full = f.reader.held(&model).await.unwrap();
+    assert_eq!(after, full);
+    assert!(
+        !Arc::ptr_eq(&before.docs["d5"], &after.docs["d5"]),
+        "built again"
+    );
+    assert_eq!(after.vector(&after.docs["d5"], 0), before.vector(d5, 0));
+    assert_eq!(
+        after.vector(&after.docs["d4"], 0),
+        before.vector(&before.docs["d4"], 0)
+    );
+    assert_eq!(after.chunks(), 2);
+    f.reader.close().await;
 }

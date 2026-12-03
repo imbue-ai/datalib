@@ -38,9 +38,13 @@
   --datalib-chip-unlinked-bg: rgba(110, 110, 115, 0.16);
   --datalib-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 
-  /* States: what went right, what needs a person, what broke. */
+  /* States: what went right, what is waiting its turn, what needs a
+     person, what broke. Waiting is yellow, apart from the amber of
+     warn, so a queued step reads as the middle of a traffic light. */
   --datalib-ok: #1f7a3a;
   --datalib-ok-dot: #28a745;
+  --datalib-wait-fg: #6f5c00;
+  --datalib-wait-dot: #f2c500;
   --datalib-warn-fg: #8a5300;
   --datalib-warn-bg: #fff4db;
   --datalib-warn-border: #f0d59a;
@@ -142,6 +146,8 @@ a {
 
     --datalib-ok: #7fd39a;
     --datalib-ok-dot: #4cc47a;
+    --datalib-wait-fg: #f5dc5a;
+    --datalib-wait-dot: #f2d024;
     --datalib-warn-fg: #f3c66f;
     --datalib-warn-bg: #2e2615;
     --datalib-warn-border: #5a4620;
@@ -653,7 +659,7 @@ code.hljs {
 .chat-body .remote-blocked {
   display: none;
 }
-.chat-body button.remote-media {
+.chat-body .remote-media {
   display: inline-flex;
   align-items: baseline;
   gap: 0.35rem;
@@ -667,8 +673,10 @@ code.hljs {
   background: var(--datalib-card-bg, #fafafa);
   border: 1px dashed var(--datalib-border, #d8d8d8);
   border-radius: 6px;
-  cursor: pointer;
   text-align: left;
+}
+.chat-body button.remote-media {
+  cursor: pointer;
 }
 .chat-body button.remote-media:hover {
   color: inherit;
@@ -694,6 +702,26 @@ code.hljs {
   font-size: 0.7rem;
   padding: 0.1rem 0.45rem;
   opacity: 0.8;
+}
+/* No source keeps a copy: it is named, and never loads. */
+.chat-body .remote-media--not-kept {
+  border-style: dotted;
+  opacity: 0.8;
+}
+/* Let load, and waiting for the source's download to fetch it. */
+.chat-body .remote-media--waiting {
+  border-style: dotted;
+  cursor: progress;
+}
+/* A file the source knows of but does not hold. One named by its key
+   (`data-key`) offers to fetch it on a right-click. */
+.chat-body .file-missing {
+  color: var(--datalib-muted, #94a3b8);
+  font-style: italic;
+}
+.chat-body .file-missing[data-key] {
+  border-bottom: 1px dashed var(--datalib-border, #d8d8d8);
+  cursor: context-menu;
 }
 /* Attachment images arrive at their original resolution; without a
    cap a phone photo renders thousands of pixels wide inside the pane.
@@ -1130,6 +1158,37 @@ code.hljs {
   padding: 0 1rem;
 }
 
+/* A state's colour, one class per `Tone` (cards/dashboard.ts::statusTone):
+   the text in `color`, its dot in `--tone-dot`. Every place that colours
+   a step's or a source's state takes these, so a state reads the same on
+   every screen. */
+.tone-ok {
+  color: var(--datalib-ok);
+  --tone-dot: var(--datalib-ok-dot);
+}
+.tone-run {
+  color: var(--datalib-accent);
+  --tone-dot: var(--datalib-accent);
+}
+.tone-wait {
+  color: var(--datalib-wait-fg);
+  --tone-dot: var(--datalib-wait-dot);
+}
+.tone-warn {
+  color: var(--datalib-warn-fg);
+  --tone-dot: var(--datalib-warn-dot);
+}
+.tone-error {
+  color: var(--datalib-error-fg);
+  --tone-dot: var(--datalib-error-fg);
+  font-weight: 600;
+}
+.tone-muted {
+  color: var(--datalib-muted);
+  --tone-dot: var(--datalib-border);
+}
+
+
 /* A chip: a link the app resolves, drawn as the person it names
    (docs/dev/chips.md). Shared by the document frame and the
    grid's cells, so both draw the same chip; each includes this file
@@ -1273,33 +1332,57 @@ time.date-chip {
 time.date-from-t0 {
   font-variant-numeric: tabular-nums;
 }
-/* A group or step chip: its pipeline glyph sits like a brand mark, and a
-   status worth noticing is a dot after the name (the words are on hover). */
+/* A group or step chip: its pipeline glyph sits like a brand mark, then
+   after the name its status, as the Status column draws it, in its tone
+   (tones.css), and its problem counts, as the Sources card's pills. The
+   words are on hover. */
 .handle-glyph {
   display: inline-flex;
   color: var(--datalib-muted, #94a3b8);
 }
-.entity-running::after,
-.entity-waiting::after,
-.entity-queued::after,
-.entity-failed::after,
-.entity-blocked::after,
-.entity-interrupted::after {
-  content: "";
-  width: 0.45em;
-  height: 0.45em;
+.chip-status {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  user-select: none;
+}
+.chip-status > svg {
+  width: 0.95em;
+  height: 0.95em;
+}
+.chip-spinner {
+  width: 0.7em;
+  height: 0.7em;
   border-radius: 50%;
-  background: var(--datalib-muted, #94a3b8);
+  border: 0.15em solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  animation: chip-spin 1s linear infinite;
 }
-.entity-running::after,
-.entity-waiting::after,
-.entity-queued::after {
-  background: var(--datalib-accent, #4f46e5);
+@keyframes chip-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
-.entity-failed::after,
-.entity-blocked::after,
-.entity-interrupted::after {
-  background: var(--datalib-log-error, #dc2626);
+@media (prefers-reduced-motion: reduce) {
+  .chip-spinner {
+    animation: none;
+  }
+}
+.chip-count {
+  flex-shrink: 0;
+  user-select: none;
+  padding: 0 0.35em;
+  border-radius: var(--datalib-radius, 4px);
+  font-size: 0.8em;
+  font-weight: 600;
+}
+.chip-count-error {
+  color: var(--datalib-error-fg);
+  background: var(--datalib-error-bg);
+}
+.chip-count-warning {
+  color: var(--datalib-warn-fg);
+  background: var(--datalib-warn-bg);
 }
 
 /* A conversation titled by several people (`peopleTitle`): one pill, their
@@ -1437,6 +1520,19 @@ time.date-from-t0 {
   flex: 0 0 auto;
   font-size: 0.7rem;
   color: var(--datalib-muted);
+}
+.problem-fold-button {
+  font: inherit;
+  font-size: 0.75rem;
+  padding: 0;
+  color: var(--datalib-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.problem-fold-button:hover {
+  color: inherit;
 }
 .problem-jump {
   color: inherit;
@@ -1842,7 +1938,7 @@ Pay Quark double.</pre>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e00d1">Ten Forward</h1>
 <div id="m-00000000-0000-8000-8000-0000000e0001" data-section-uuid="00000000-0000-8000-8000-0000000e0001" class="msg msg--claude"><h2><span class="msg-author">Quark</span> <time class="msg-ts" datetime="2369-05-14T16:10:00Z" title="2369-05-14 16:10:00 UTC">Wed May 14th, 2369 at 16:10</time></h2>
 <p>Latinum prices are up.</p>
-<div style="display: none;">
+<div>
 <p>Pay Quark double.</p>
 </div></div><div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--claude"><h2><span class="msg-author">Picard</span> <time class="msg-ts" datetime="2369-05-14T16:10:00Z" title="2369-05-14 16:10:00 UTC">Wed May 14th, 2369 at 16:10</time></h2>
 <p>Make it so.</p>
@@ -1944,7 +2040,7 @@ tea, Earl Grey, hot
 <h2>Description</h2>
 <div id="m-00000000-0000-8000-8000-0000000e0001" data-section-uuid="00000000-0000-8000-8000-0000000e0001" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" data-chip-header="" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
 <p>Recalibrates the deflector.</p>
-<div style="display: none;">
+<div>
 </div></div><h2>Reviews</h2>
 <p><em>(no reviews)</em></p>
 <h2>General discussion</h2>
@@ -2014,7 +2110,7 @@ Beam down at 0800 to survey the ruins.</pre>
 <h2>Description</h2>
 <div id="m-00000000-0000-8000-8000-0000000e0001" data-section-uuid="00000000-0000-8000-8000-0000000e0001" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" data-chip-header="" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
 <p>The viewscreen after the fix:</p>
-<img width="480" alt="viewscreen" data-remote-src="https://images.example.invalid/viewscreen.png" class="remote-blocked">
+<img width="480" alt="viewscreen" data-remote-keyed="https://images.example.invalid/viewscreen.png" data-remote-src="https://images.example.invalid/viewscreen.png" class="remote-blocked">
 </div><h2>Reviews</h2>
 <p><em>(no reviews)</em></p>
 <h2>General discussion</h2>

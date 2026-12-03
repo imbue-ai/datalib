@@ -77,6 +77,7 @@ fn staged_demo(dir: &Path) -> PathBuf {
     let staged = Command::new(runfile("datalib/docker/stage_demo.sh"))
         .arg(&ctx)
         .arg(ingested.parent().expect("the fixture build's folder"))
+        .arg(runfile("tests/fixtures/curated/datalib_curated.tar"))
         .status()
         .expect("run stage_demo.sh");
     assert!(staged.success(), "stage_demo.sh failed");
@@ -115,7 +116,7 @@ fn synced_demo() -> Demo {
     };
     let first = demo.sync(&demo.library);
     assert!(
-        first.values().all(|s| s.starts_with("Succeeded")),
+        first.values().all(|s| s.starts_with("succeeded")),
         "the first sync: {first:#?}"
     );
     demo
@@ -252,6 +253,28 @@ fn tail(s: &str) -> String {
     lines[lines.len().saturating_sub(40)..].join("\n")
 }
 
+/// A model cache holding the embedding model from the runfiles, made once
+/// per process. A search by meaning loads the model from it; without it,
+/// the applet downloaded 333 MB from HuggingFace on each test's first
+/// search, since the test's `HOME` is its own temp dir.
+fn model_cache() -> PathBuf {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = temp_dir();
+        let models = dir.path().join("qmd/models");
+        std::fs::create_dir_all(&models).expect("the model cache");
+        let name = "hf_ggml-org_embeddinggemma-300M-Q8_0.gguf";
+        std::os::unix::fs::symlink(
+            runfile(&format!("third-party/embedding_models/{name}")),
+            models.join(name),
+        )
+        .expect("link the model");
+        dir
+    })
+    .path()
+    .to_path_buf()
+}
+
 /// What a person sees of the library: every grid row as search returns
 /// it, the rows a few searches find, and the curated stores' rows.
 fn answers(library: &Path) -> Value {
@@ -259,6 +282,8 @@ fn answers(library: &Path) -> Value {
     let mut found = serde_json::Map::new();
     for q in QUERIES {
         let out = Command::new(&applet)
+            .env("XDG_CACHE_HOME", model_cache())
+            .env("DATALIB_MODELS_NO_FETCH", "1")
             .arg("search")
             .arg(library)
             .arg(q)
@@ -362,8 +387,8 @@ fn assert_nothing_redone(outcomes: &BTreeMap<String, String>) {
         .iter()
         .filter(|(step, outcome)| {
             let source =
-                step.ends_with("/ingest") && outcome.as_str() == "Succeeded { changed: 0 }";
-            !(source || outcome.as_str() == "SkippedUpToDate")
+                step.ends_with("/ingest") && outcome.as_str() == "succeeded, output unchanged";
+            !(source || outcome.as_str() == "skipped_up_to_date")
         })
         .collect();
     assert!(!outcomes.is_empty(), "the sync named no steps");
@@ -474,7 +499,7 @@ fn the_config_raw_and_curated_stores_are_the_backup() {
     let (_done, outcomes) = demo.sync_as_it_ends(&kept);
     let failed: Vec<&String> = outcomes
         .iter()
-        .filter(|(_, o)| o.starts_with("Failed"))
+        .filter(|(_, o)| o.starts_with("failed"))
         .map(|(s, _)| s)
         .collect();
     let gone: Vec<String> = reading
@@ -613,7 +638,7 @@ fn a_source_that_no_longer_downloads_keeps_what_it_has() {
             !step.ends_with("/ingest")
                 && !matches!(
                     outcome.as_str(),
-                    "SkippedUpToDate" | "Succeeded { changed: 0 }"
+                    "skipped_up_to_date" | "succeeded, output unchanged"
                 )
         })
         .collect();

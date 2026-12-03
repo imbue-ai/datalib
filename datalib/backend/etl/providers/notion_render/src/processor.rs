@@ -5,7 +5,10 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_notion_config::NotionRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+};
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
 /// Render wave: always present (renders whatever is in the raw store).
@@ -31,7 +34,7 @@ impl SourceRender for NotionRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        use crate::render::{parse_api_dir, render::render_from_store, toc};
+        use crate::render::{parse_api_dir, render::render_notion, tree};
         let parsed = parse_api_dir(raw_path, ctx.raw_range())
             .with_context(|| format!("notion parse {}", raw_path.display()))?;
         // Every render unit this run renders — page or thread — is declared
@@ -40,22 +43,25 @@ impl SourceRender for NotionRender {
         for key in parsed.render.iter().flatten() {
             ctx.declare_render_unit(key, &[])?;
         }
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: tree::RENDER_UNIT,
+                reads: tree::READ,
+                provider: Provider::Notion,
+                source_label: tree::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            || Ok(tree::containers(ctx.name, &parsed.tree)),
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
-        let s = render_from_store(
+        let s = render_notion(
             &parsed,
             ctx.name,
+            &datalib_etl::blob_cas::step_of_tree(raw_path),
             ctx.progress,
             &mut on_doc,
-            ctx.page_size.bytes,
         )
         .context("render_notion")?;
-        // It reads whole tables, and a whole-table input is never evidence
-        // that its rows left, so the driver would keep an old list.
-        if parsed.renders(toc::RENDER_UNIT)
-            && !s.render_units.iter().any(|b| b.key == toc::RENDER_UNIT)
-        {
-            ctx.exclude_render_unit(toc::RENDER_UNIT)?;
-        }
         ctx.finish(&s.render_units, parsed.head.as_deref())?;
         Ok(format!("rendered {} document(s)", s.rendered))
     }

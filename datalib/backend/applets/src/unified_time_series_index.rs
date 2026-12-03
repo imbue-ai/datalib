@@ -27,7 +27,7 @@ use datalib_time_series_schema::{TimeSeriesRow, TimeSeriesSourceRow, Unit};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-const DATA_ROOT_ENV: &str = datalib_env::DATALIB_DAG_DATA_ROOT;
+const DATA_ROOT_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT;
 /// Points per time series when a request names no budget: about one per
 /// pixel of a wide chart.
 const DEFAULT_BUDGET: i64 = 1_000;
@@ -55,7 +55,7 @@ pub fn serve(port: u16) -> Result<()> {
         let gate = Arc::new(crate::gate::Gate::from_env(bound.port())?);
         let app = routes(Arc::new(root)).layer(middleware::from_fn_with_state(
             gate,
-            crate::unified_grid_and_search_index::require_gateway,
+            crate::gate::require_gateway,
         ));
         tracing::info!(address = %bound, "listening");
         crate::print_port(bound.port());

@@ -2,13 +2,13 @@
 //! writes into the forge model, and render one document per MR through
 //! `datalib_etl_forge_render_common`.
 
-pub mod ids;
+pub use datalib_etl_gitlab::ids;
 pub mod parse;
 
 use anyhow::Result;
 use datalib_etl::progress::Progress;
 use datalib_etl_forge_render_common::{render_all, ForgeProfile};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_schema::providers::Provider;
 
 pub use datalib_etl_forge_render_common::{Parsed, RenderSummary, Section};
@@ -29,13 +29,18 @@ pub use parse::parse_api_dir;
 /// v11: the description and each comment open with the one message
 ///      header every renderer writes, the review's state and `reply` as
 ///      tags in it.
-pub const RENDER_VERSION: u32 = 11;
+/// v12: the repository or project is emitted once, not copied into every
+///      change request.
+/// v13: an image a body loads is named by its key: an upload to GitLab,
+///      its `/uploads/…` path under the project, on `gitlab_attachments`,
+///      one on another host on `gitlab_remote_media`.
+pub const RENDER_VERSION: u32 = 13;
 
 pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Gitlab,
     tag: "gitlab",
     source_label: "GitLab",
-    doc_kind: "GitLab MR",
+    doc_kind: crate::kinds::GITLAB_MR,
     doc_entity_kind: ids::KIND_MR,
     table: "merge_requests",
     container_key: "project",
@@ -44,14 +49,26 @@ pub const PROFILE: ForgeProfile = ForgeProfile {
     to_ref_key: "target_branch",
     number_sigil: '!',
     reviews: false,
+    hosts: &datalib_etl_gitlab::ingest::uploads::HOSTS,
+    attachments: datalib_etl_gitlab::ingest::schema_raw::ATTACHMENTS,
+    remote_media: datalib_etl_gitlab::ingest::schema_raw::REMOTE_MEDIA,
     render_version: RENDER_VERSION,
 };
 
+/// `blob_step` is the step whose blob store holds the bodies' images.
 pub fn render_gitlab(
     parsed: &Parsed,
     stanza: &str,
+    blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
-    render_all(&PROFILE, parsed, stanza, progress, on_doc_complete)
+    render_all(
+        &PROFILE,
+        parsed,
+        stanza,
+        blob_step,
+        progress,
+        on_doc_complete,
+    )
 }

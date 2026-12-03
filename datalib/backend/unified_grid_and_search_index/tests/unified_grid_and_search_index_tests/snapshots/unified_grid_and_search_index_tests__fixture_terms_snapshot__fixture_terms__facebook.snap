@@ -2,6 +2,8 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-8838-b699-727ad66cb76e  People
+  title: People
 00000000-0000-80d5-a95b-fe11f630248a  Facebook Post
   title: Two views of the bridge before alpha shift.
   name: picard@enterprise.starfleet

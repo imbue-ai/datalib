@@ -1,7 +1,8 @@
 //! The census on a real store: each statement is recorded once however often
-//! it runs, a scan of three rows as scanned and a lookup by index as not. One
-//! test in this binary, because the census folder is read from the
-//! environment once.
+//! it runs, a scan of three rows as scanned and a lookup by index as not. The
+//! census folder is read from the environment once, as a step reads it, so
+//! the test runs again as a child of itself with the folder set on the
+//! child's command.
 
 use std::path::Path;
 
@@ -21,11 +22,36 @@ fn recorded(dir: &Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
-#[tokio::test]
-async fn each_statement_is_recorded_once_with_whether_it_scanned() {
+const TEST: &str = "each_statement_is_recorded_once_with_whether_it_scanned";
+
+#[test]
+fn each_statement_is_recorded_once_with_whether_it_scanned() {
+    if let Some(census) = std::env::var_os(datalib_sql_work::CENSUS_ENV) {
+        let census = std::path::PathBuf::from(census);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(recorded_with_census(&census));
+        return;
+    }
     let census = tempfile::tempdir().unwrap();
-    // Safety: the one test in this binary, before any thread reads it.
-    unsafe { std::env::set_var(datalib_sql_work::CENSUS_ENV, census.path()) };
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
+        .env(datalib_sql_work::CENSUS_ENV, census.path())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    // A filter that matches nothing passes too.
+    assert!(said.contains("1 passed"), "the child ran no test: {said}");
+}
+
+async fn recorded_with_census(census: &Path) {
     datalib_sql_work::install();
 
     let dir = tempfile::tempdir().unwrap();
@@ -63,7 +89,7 @@ async fn each_statement_is_recorded_once_with_whether_it_scanned() {
     }
     pool.close().await;
 
-    let rows = recorded(census.path());
+    let rows = recorded(census);
     let of = |sql: &str| -> Vec<&serde_json::Value> {
         rows.iter().filter(|r| r["statement"] == sql).collect()
     };

@@ -22,11 +22,12 @@ rust_library(
     deps = [
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/providers/perseus_config:datalib_etl_perseus_config",
+        "//datalib/backend/etl/web:datalib_etl_web",
+        "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/step_problems:datalib_step_problems",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
+        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        # Sentence-level alignment via Ancient-Greek-BERT runs through
-        # candle-transformers; weights are pulled lazily by hf-hub and
-        # tokenized by `tokenizers`. See `src/translate/align/embed.rs`.
-        "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
     ],
 )
@@ -36,7 +37,11 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_perseus",
     edition = "2021",
-    deps = ["@datalib_crates//:tempfile"],
+    deps = [
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
 )
 
 # End-to-end translate smoke test against the in-crate tiny fixture.

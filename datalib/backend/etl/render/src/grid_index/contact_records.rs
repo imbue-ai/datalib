@@ -17,11 +17,11 @@ pub(super) const DDL: &[&str] = &[
      contact_json TEXT NOT NULL UNIQUE)",
     "CREATE TABLE IF NOT EXISTS contact_record_handles (record_id INTEGER NOT NULL, \
      handle TEXT NOT NULL, PRIMARY KEY (record_id, handle)) WITHOUT ROWID",
-    // `page`: the document is a contact's own page (an address book's
-    // card, a profile), so the record is a source about people.
-    "CREATE TABLE IF NOT EXISTS document_contacts (markdown_uuid TEXT NOT NULL, \
-     record_id INTEGER NOT NULL, page INTEGER NOT NULL, \
-     PRIMARY KEY (markdown_uuid, record_id)) WITHOUT ROWID",
+    // `is_own_card`: the document is the contact's own card (an address
+    // book's card, a profile), not one that only names them.
+    "CREATE TABLE IF NOT EXISTS document_contacts (document_uuid TEXT NOT NULL, \
+     record_id INTEGER NOT NULL, is_own_card INTEGER NOT NULL, \
+     PRIMARY KEY (document_uuid, record_id)) WITHOUT ROWID",
     // A number a record writes without its country code, which makes no
     // handle: its digits (`datalib_handle::home_digits`).
     "CREATE TABLE IF NOT EXISTS contact_record_numbers (record_id INTEGER NOT NULL, \
@@ -95,7 +95,7 @@ pub(super) const INDEXES: &[&str] = &[
      ON contact_record_handles (handle)",
     // And the documents that carry them.
     "CREATE INDEX IF NOT EXISTS document_contacts_by_record \
-     ON document_contacts (record_id, page)",
+     ON document_contacts (record_id, is_own_card)",
     // The numbers that may be one, read by the last digits they share
     // (`datalib_handle::SHARED_DIGITS`): the full ones, and those without
     // a country code.
@@ -120,7 +120,7 @@ pub(super) const ORPHANED: &[&str] = &[
      WHERE d.record_id = contact_records.record_id)",
 ];
 
-/// Record that each document carries each contact, `(markdown_uuid,
+/// Record that each document carries each contact, `(document_uuid,
 /// contact)`: a record new to the index with its handles and numbers, and
 /// a row for each document that carries it, read against the document's
 /// own grid row, which is written first. Two accounts of one person in
@@ -228,7 +228,7 @@ pub(super) async fn insert_page(
     datalib_sql::values::fetch(
         conn,
         sql_id!("etl.render.grid.upsert_document_contacts"),
-        "INSERT OR REPLACE INTO document_contacts (markdown_uuid, record_id, page) \
+        "INSERT OR REPLACE INTO document_contacts (document_uuid, record_id, is_own_card) \
          SELECT v.column1, v.column2, EXISTS (SELECT 1 FROM grid_rows g \
            WHERE g.uuid = v.column1 AND g.contact IS NOT NULL) FROM (",
         2,
@@ -260,7 +260,7 @@ pub(crate) async fn sweep(conn: &mut SqliteConnection) -> Result<()> {
 mod tests {
     use super::*;
     use crate::grid_index::source_cursor_tests::doc;
-    use crate::grid_index::{apply_one, delete_markdowns, open_index, seal, WriteLock};
+    use crate::grid_index::{apply_one, delete_documents, open_index, seal, WriteLock};
     use datalib_contact_schema::{ContactHandle, ContactKind};
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
@@ -320,7 +320,7 @@ mod tests {
         seal(&lock).await.unwrap();
         assert_eq!(held(&pool).await, (2, 4, 2, 4));
 
-        delete_markdowns(&lock, &["md-a".into(), "md-b".into(), "md-d".into()])
+        delete_documents(&lock, &["md-a".into(), "md-b".into(), "md-d".into()])
             .await
             .unwrap();
         seal(&lock).await.unwrap();
@@ -338,7 +338,7 @@ mod tests {
             .unwrap();
         assert_eq!(names, ["William"]);
 
-        delete_markdowns(&lock, &["md-c".into()]).await.unwrap();
+        delete_documents(&lock, &["md-c".into()]).await.unwrap();
         seal(&lock).await.unwrap();
         assert_eq!(held(&pool).await, (0, 0, 0, 0));
         pool.close().await;

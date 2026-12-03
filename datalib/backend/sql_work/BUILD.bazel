@@ -5,12 +5,14 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 rust_library(
     name = "datalib_sql_work",
     srcs = [
+        "src/budget.rs",
         "src/census.rs",
         "src/judge.rs",
         "src/lib.rs",
         "src/params.rs",
         "src/recording.rs",
         "src/rows_read.rs",
+        "src/stmt.rs",
         "src/totals.rs",
     ],
     crate_name = "datalib_sql_work",
@@ -20,10 +22,9 @@ rust_library(
         "//datalib/backend/env:datalib_env",
         "//datalib/backend/metrics:datalib_metrics",
         "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:libsqlite3-sys",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
-        # Links the SQLite (doltlite) the C calls here resolve against.
-        "@datalib_crates//:sqlx",
         "@datalib_crates//:tracing",
         "@datalib_crates//:tracing-subscriber",
     ],

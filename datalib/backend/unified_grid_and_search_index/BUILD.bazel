@@ -21,8 +21,6 @@ rust_library(
     ],
     deps = [
         "//datalib/backend/sql:datalib_sql",
-        "//datalib/backend/step_problems:datalib_step_problems",
-        "//datalib/backend/table:datalib_table",
         "//datalib/backend/columns:datalib_columns",
         "//datalib/backend/contact_schema:datalib_contact_schema",
         "//datalib/backend/core:datalib_core",
@@ -68,6 +66,7 @@ rust_library(
     visibility = ["//datalib/backend/applets:__pkg__"],
     deps = [
         "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/search_index:datalib_search_index",
         "@datalib_crates//:runfiles",
     ],
 )
@@ -101,13 +100,14 @@ rust_test(
         "//datalib/backend/schema:datalib_schema",
         "//datalib/backend/search_index:datalib_search_index",
         "//datalib/backend/sql_work:datalib_sql_work",
+        "//datalib/backend/step_problems:datalib_step_problems",
         "//datalib/backend/store_dump:datalib_store_dump",
         "//datalib/backend/table:datalib_table",
+        "//datalib/backend/time:datalib_time",
         ":datalib_unified_grid_and_search_index",
         "@datalib_crates//:insta",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:serde_json",
-        "@datalib_crates//:sha2",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",

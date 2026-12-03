@@ -4,7 +4,14 @@
 //! UI; both read and write `ui/tests/uri-fixtures.json` alike. A `doc`
 //! link may carry its page's title as words before the uuid
 //! (`datalib:doc/Ten-Forward-<uuid>`), for a person to read; this reads
-//! past them and writes none.
+//! past them and writes none. A handle is named as its chip links to it
+//! ([`datalib_handle::Handle::to_uri`]), mostly in a scheme other apps
+//! follow (`mailto:`), so not every name starts `datalib:`. [`library`]
+//! names the Library tree's own areas.
+
+pub mod library;
+
+use datalib_handle::Handle;
 
 /// A name read back, or one to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,15 +25,39 @@ pub enum Name {
     /// A photo or video, by its grid row's uuid; whichever applet says it
     /// serves `photo` hands out its pictures (docs/dev/applets.md).
     Photo { id: String },
-    /// A node of a source's tree, by its `data_nodes` uuid: a channel, a
-    /// label, a folder, a page (docs/dev/chips.md § "A node").
+    /// A node of the Library tree, by its uuid: a channel, a label, a
+    /// folder, a page (docs/dev/chips.md § "A node"); a folder or a link of
+    /// Home; an area of the tree ([`library::Area`]).
     Node { id: String },
+    /// A `[[groups]]` entry of the config, by its id: a source, a
+    /// comparison, an index.
+    Group { id: String },
+    /// A `[[steps]]` entry, by its id, `<group>/<function>`.
+    Step { id: String },
+    /// An `[[applets]]` entry, by its id.
+    Applet { id: String },
+    /// One of your contacts, by its id in the contacts store; the
+    /// contacts app is where it lives.
+    Contact { id: String },
+    /// Something a person or an agent said about a thing (a filing under
+    /// a label, stars, a pick, a comment), by its id in the Annotations
+    /// store; the Annotations app is where it lives.
+    Annotation { id: String },
+    /// A way to reach someone (docs/dev/contacts.md § "Handles"). It can
+    /// be on several contacts and in any source, so it lives nowhere in
+    /// the tree.
+    Handle(Handle),
 }
 
 const SCHEME: &str = "datalib:";
 const DOC: &str = "doc/";
 const PHOTO: &str = "photo/";
 const NODE: &str = "node/";
+const GROUP: &str = "group/";
+const STEP: &str = "step/";
+const APPLET: &str = "applet/";
+const CONTACT: &str = "contact/";
+const ANNOTATION: &str = "annotation/";
 
 impl Name {
     /// A page, at `section` when it is not the page itself.
@@ -53,6 +84,12 @@ impl Name {
             },
             Name::Photo { id } => format!("{SCHEME}{PHOTO}{id}"),
             Name::Node { id } => format!("{SCHEME}{NODE}{id}"),
+            Name::Group { id } => format!("{SCHEME}{GROUP}{id}"),
+            Name::Step { id } => format!("{SCHEME}{STEP}{id}"),
+            Name::Applet { id } => format!("{SCHEME}{APPLET}{id}"),
+            Name::Contact { id } => format!("{SCHEME}{CONTACT}{id}"),
+            Name::Annotation { id } => format!("{SCHEME}{ANNOTATION}{id}"),
+            Name::Handle(handle) => handle.to_uri(),
         }
     }
 
@@ -60,12 +97,38 @@ impl Name {
     /// guess. Every id is a uuid (docs/dev/entity_ids.md): an id goes
     /// into a route, so one of any other shape (`..`) could name another.
     pub fn parse(s: &str) -> Option<Self> {
+        if let Some(handle) = Handle::from_uri(s) {
+            return Some(Name::Handle(handle));
+        }
         let rest = s.strip_prefix(SCHEME)?;
+        if let Some(id) = rest.strip_prefix(CONTACT) {
+            return datalib_uuid_text::is_dashed(id).then(|| Name::Contact { id: id.to_string() });
+        }
+        if let Some(id) = rest.strip_prefix(ANNOTATION) {
+            return datalib_uuid_text::is_dashed(id)
+                .then(|| Name::Annotation { id: id.to_string() });
+        }
         if let Some(id) = rest.strip_prefix(PHOTO) {
             return datalib_uuid_text::is_dashed(id).then(|| Name::photo(id));
         }
         if let Some(id) = rest.strip_prefix(NODE) {
             return datalib_uuid_text::is_dashed(id).then(|| Name::node(id));
+        }
+        // A config id is a path of portable filename characters, which
+        // the route it goes into cannot climb out of.
+        let config = |id: &str| is_config_id(id).then(|| id.to_string());
+        if let Some(id) = rest.strip_prefix(GROUP) {
+            return config(id).map(|id| Name::Group { id });
+        }
+        if let Some(id) = rest.strip_prefix(STEP) {
+            return config(id)
+                .filter(|id| id.contains('/'))
+                .map(|id| Name::Step { id });
+        }
+        if let Some(id) = rest.strip_prefix(APPLET) {
+            return config(id)
+                .filter(|id| !id.contains('/'))
+                .map(|id| Name::Applet { id });
         }
         let rest = rest.strip_prefix(DOC)?;
         let (titled, section) = rest.split_once('#').unwrap_or((rest, ""));
@@ -82,10 +145,27 @@ impl Name {
     }
 }
 
+/// An id as the config loader takes one: path segments of the portable
+/// filename characters, none of them `.` or `..`.
+fn is_config_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.split('/').all(|seg| {
+            let mut chars = seg.chars();
+            seg != "."
+                && seg != ".."
+                && chars
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+                && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        })
+}
+
 /// A name with the library it is in: what a link that leaves the app
 /// carries, so the desktop app can open it in that library. The library
 /// goes before a page's section, as a web address's query goes before its
-/// fragment: `datalib:doc/<page>?library=<uuid>#<section>`.
+/// fragment: `datalib:doc/<page>?library=<uuid>#<section>`. A name in
+/// another app's scheme (a handle's `mailto:`) opens in that app and
+/// carries none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     pub name: Name,
@@ -97,7 +177,7 @@ const LIBRARY: &str = "library=";
 impl Link {
     pub fn write(&self) -> String {
         let name = self.name.write();
-        let Some(library) = &self.library else {
+        let Some(library) = self.library.as_ref().filter(|_| name.starts_with(SCHEME)) else {
             return name;
         };
         match name.split_once('#') {
@@ -110,7 +190,7 @@ impl Link {
     /// nothing or by one library's uuid.
     pub fn parse(s: &str) -> Option<Self> {
         let query_at = s.find('?').filter(|&q| s.find('#').is_none_or(|h| q < h));
-        let Some(q) = query_at else {
+        let Some(q) = query_at.filter(|_| s.starts_with(SCHEME)) else {
             return Name::parse(s).map(|name| Link {
                 name,
                 library: None,
@@ -164,6 +244,19 @@ mod tests {
         photo: Option<String>,
         #[serde(default)]
         node: Option<String>,
+        #[serde(default)]
+        group: Option<String>,
+        #[serde(default)]
+        step: Option<String>,
+        #[serde(default)]
+        applet: Option<String>,
+        #[serde(default)]
+        contact: Option<String>,
+        #[serde(default)]
+        annotation: Option<String>,
+        /// A handle as it is stored, `<kind>:<value>`.
+        #[serde(default)]
+        handle: Option<String>,
         /// What the UI wrote the link with; this writes no title.
         #[serde(default)]
         title: Option<String>,
@@ -188,7 +281,15 @@ mod tests {
                     section: d.section,
                 })
                 .or(f.photo.map(|id| Name::Photo { id }))
-                .or(f.node.map(|id| Name::Node { id }));
+                .or(f.node.map(|id| Name::Node { id }))
+                .or(f.group.map(|id| Name::Group { id }))
+                .or(f.step.map(|id| Name::Step { id }))
+                .or(f.applet.map(|id| Name::Applet { id }))
+                .or(f.contact.map(|id| Name::Contact { id }))
+                .or(f.annotation.map(|id| Name::Annotation { id }))
+                .or(f
+                    .handle
+                    .map(|h| Name::Handle(Handle::rebuild(&h).expect("a handle"))));
             let read = Link::parse(&f.link);
             assert_eq!(
                 read.clone().map(|l| l.name),

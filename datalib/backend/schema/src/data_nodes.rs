@@ -1,25 +1,53 @@
-// What each document says of the containers its rows live in: a chat, a
-// thread, a channel, a label, a page. A container is carried by every
-// document that names it, the way a person is (`document_contacts`): a
-// re-render replaces its own rows, and a channel named by many threads
-// has a row under each. The index step combines them into one row per
-// container, `nodes`, which is what a reader reads.
+// Every data node, one row each, under its one owner: a document's own
+// node under the document, a node a render emits on its own (a folder, a
+// label) under itself, and a node a document holds that is no document of
+// its own (a Google Doc's comment) under that document. A node has one
+// owner, so its uuid is the key: a store refuses a second owner of a node
+// whoever writes it. A render store holds its source's; the grid index
+// holds every source's, and every reader of the tree reads it there.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// A node's accounts by its uuid, the newest found with one seek however
-/// many documents name it. In the grid index alone, which combines them
-/// into `nodes`.
-pub const BY_UUID_INDEX: &str =
-    "CREATE INDEX IF NOT EXISTS data_nodes_by_uuid ON data_nodes (uuid, markdown_uuid)";
+/// The nodes each owner holds, which a document's rewrite deletes and a
+/// render store reads back by.
+pub const BY_OWNER_INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_owner ON data_nodes (owner_uuid)";
+
+/// What the tree is read by, made in the grid index alone: nothing asks a
+/// render store for a place. A page of a level of places is one range of
+/// `data_nodes_places`, read in order.
+pub const TREE_INDEXES: &[&str] = &[
+    // `source_id` last, so a source's top is read off the index too.
+    "CREATE INDEX IF NOT EXISTS data_nodes_places \
+     ON data_nodes (parent_uuid, sort_key, uuid, source_id) WHERE is_place = 1",
+    "CREATE INDEX IF NOT EXISTS filings_by_under ON filings (under_uuid, node_uuid)",
+];
+
+/// What a key that walks down the tree (`channel:`, `subject:`,
+/// `datalib_node_id:`) reads: the nodes of a name to start from, each
+/// node's children, and the rows whose parent is one of them. In the grid
+/// index alone.
+pub const UNDER_INDEXES: &[&str] = &[
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_name ON data_nodes (name, search_key, uuid)",
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_parent ON data_nodes (parent_uuid, uuid)",
+    "CREATE INDEX IF NOT EXISTS grid_rows_by_parent \
+     ON grid_rows (parent_uuid, touched_at_utc, is_document, uuid, source_id)",
+];
+
+/// What `at:<node>` reads a place's rows off, newest first and from the
+/// index alone, as the indexes of the search's own keys are. In the grid
+/// index alone.
+pub const PLACE_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_place \
+     ON grid_rows (place_uuid, touched_at_utc, is_document, uuid, source_id)";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "data_nodes", primary_key = "markdown_uuid, uuid")]
+#[portable_table(table = "data_nodes", primary_key = "uuid")]
 pub struct DataNodeRow {
-    /// The document that carries this row.
+    /// The data node that owns this row: the document that carries it, or
+    /// the node itself when it owns itself (`rendered_nodes`).
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub owner_uuid: String,
     #[col(sql = "VARCHAR(96)")]
     pub uuid: String,
     #[col(sql = "VARCHAR(128)")]
@@ -29,6 +57,10 @@ pub struct DataNodeRow {
     pub kind: String,
     #[col(sql = "TEXT")]
     pub name: Option<String>,
+    /// The key that finds it by its name, from its kind
+    /// (`crate::kinds::NodeKey`): `channel`. Null for most.
+    #[col(sql = "VARCHAR(32)")]
+    pub search_key: Option<String>,
     /// The container this one lives in; null at the top of its source.
     #[col(sql = "VARCHAR(96)")]
     pub parent_uuid: Option<String>,
@@ -93,17 +125,18 @@ impl Lineage {
 
 impl DataNodeRow {
     pub fn new(
-        markdown_uuid: impl Into<String>,
+        owner_uuid: impl Into<String>,
         uuid: impl Into<String>,
         source_id: impl Into<String>,
-        kind: impl Into<String>,
+        kind: crate::kinds::Kind,
     ) -> Self {
         DataNodeRow {
-            markdown_uuid: markdown_uuid.into(),
+            owner_uuid: owner_uuid.into(),
             uuid: uuid.into(),
             source_id: source_id.into(),
-            kind: kind.into(),
+            kind: kind.label().to_string(),
             name: None,
+            search_key: kind.key().map(|k| k.as_str().to_string()),
             parent_uuid: None,
             sort_key: String::new(),
             read_together: false,
@@ -148,6 +181,19 @@ impl DataNodeRow {
         self
     }
 
+    /// Filed under itself: a node a render emits on its own
+    /// (`RenderCtx::emit_node`) rather than one a document carries.
+    pub fn owning_itself(mut self) -> Self {
+        self.owner_uuid = self.uuid.clone();
+        self
+    }
+
+    /// Whether it is filed under itself: a document's own node, or one a
+    /// render emits on its own, which no other document may carry.
+    pub fn owns_itself(&self) -> bool {
+        self.owner_uuid == self.uuid
+    }
+
     pub fn under(mut self, at: &Lineage) -> Self {
         self.parent_uuid = at.parent_uuid.clone();
         self.read_uuid = at.read_uuid.clone();
@@ -165,9 +211,15 @@ mod tests {
     /// it lacks passes down from above.
     #[test]
     fn lineage_passes_each_role_down_from_the_nearest_container_that_has_it() {
-        let channel = DataNodeRow::new("md", "channel", "s", "Slack channel").place();
+        let channel = DataNodeRow::new(
+            "md",
+            "channel",
+            "s",
+            crate::kinds::Kind::new("Slack channel"),
+        )
+        .place();
         let in_channel = Lineage::top().below(&channel);
-        let thread = DataNodeRow::new("md", "thread", "s", "Slack thread")
+        let thread = DataNodeRow::new("md", "thread", "s", crate::kinds::Kind::new("Slack thread"))
             .read_together()
             .under(&in_channel);
         assert_eq!(thread.parent_uuid.as_deref(), Some("channel"));

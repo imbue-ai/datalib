@@ -24,6 +24,12 @@ the sandboxed way to try it, with a demo library already loaded.
 
 ## The mental model
 
+Two ideas you already know organize all of it: everything has a
+`datalib:` link, as a web page has an address, and everything has a
+place in one tree, the Library, whose folders hold links the way a
+file system's directories hold symlinks ([`AGENTS.md`](../AGENTS.md)
+§"Names and places").
+
 Everything lives under one **data root** directory. A sync is a DAG of
 steps run by `datalib-pipeline`: per source (a `[[groups]]` entry) a
 `<group>/ingest` step (bring the raw data in) and a
@@ -194,7 +200,7 @@ step's `PATH`, so a bare `command` like `datalib-step` resolves there;
 defaults to the config's `binary_dir`, else the directory
 `datalib-pipeline` itself is in). The other verbs that run steps are
 `reset <data_root> <step-id>…` (see **Resetting** below) and
-`free-disk-space` (see **Giving back disk** below); like a sync, each
+`compact` (see **Compacting the library** below); like a sync, each
 is done by the app's loop when the app is up, and otherwise by one it
 runs itself. A sync that fails with "has a shape this build's
 DDL cannot be reached from by adding columns" is a raw store an older
@@ -214,17 +220,20 @@ downloaded, reset its render step first:
 `datalib-step help <function>` gives the commands for each kind of step.
 
 **The stderr stream is NDJSON and made for you**: `run_plan` (every step's
-id and group, in topo order), then `step_start` / `progress_*` / `log` / `hint` /
-`step_finish` per step, closed by one `run_summary` — parse it instead
-of scraping human output. A step that reads one that streams its
-output runs once per seal it reads (unless it says `start =
-"after_inputs_settle"`), each pass but the last closed by a `pass_end`
-whose `status` says how it went; one that failed and was run again is
-an `error` line in the step's log even when the step ends `succeeded`,
-and `run_summary` counts them in the step's `failed_passes`. Failures carry a kind
+id and group, in topo order), then `invocation_start` / `step_start` /
+`progress_*` / `log` / `hint` / `invocation_end` per invocation (one
+process of one step), and one `request_end` as your request closes,
+with a row for each step it reached — parse it instead of scraping
+human output. A step that reads one that streams its output runs once
+per seal it reads (unless it says `start = "after_inputs_settle"`), so
+it may have several `invocation_end`s, each with the `status` of that
+process; one that failed and was run again is an `error` line in the
+step's log even when the step ends `succeeded`, and its `request_end`
+row counts them in `failed_before`. Failures carry a kind
 (`transient` / `rate_limited` / `auth` / `permission` / `data` /
 `cancelled` / `incomplete`); the
-runner already retries transient/rate-limited ones with backoff, and
+runner already retries transient/rate-limited ones with backoff (each
+attempt its own invocation, the wait shown as `waiting_for: backoff`), and
 what a failed step committed is still read downstream; only a step
 whose inputs were never written at all is `blocked`. Ctrl-C is graceful:
 steps checkpoint-commit partial progress and the next run resumes.
@@ -291,7 +300,8 @@ sqlite3 <data_root>/system/supervisor.sqlite \
 ```
 
 `state` is `running`, `waiting` (for what kind of thing: `waiting_for`,
-one of `upstream`, `reader`, `lock`, `disk_space`, `config`; for which:
+one of `upstream`, `reader`, `lock`, `disk_space`, `config`,
+`prepare`, `upgrade`; for which:
 `state_detail`), `off`,
 `blocked`, `failed`, or at rest (`idle`, `stale`, `fresh`); `requests` is
 the open requests it is being run for, a JSON list of their ids. Each request and each step turned
@@ -316,45 +326,50 @@ app up: it waits until the store is emptied and what reads it has run.
 `datalib-pipeline sync <data_root> slack/ingest` then downloads it
 again.
 
-**Giving back disk.** A doltlite store never edits in place, so every
+**Compacting the library.** A doltlite store never edits in place, so every
 sync leaves chunks behind that no commit reaches; a store that refills
 whole tables each run (Lightroom, Apple Photos, Apple Messages) can carry
-several times what it holds. Freeing disk space gives it back:
+several times what it holds. Compacting the library gives it back:
 
 | | what goes | what stays |
 |---|---|---|
-| free disk space | chunks no commit reaches, in every store | every commit of every store |
+| compact | chunks no commit reaches, in every store | every commit of every store |
 | … and drop old versions on derived data | the same, and the older commits of each render store | every commit of every download store; the latest of each render store |
 
 The first loses nothing. Derived data is what Datalib rebuilds from the
 downloads: each source's rendered documents. Dropping its old versions
 loses their history, which nothing but the History card reads. The grid
-index is plain SQLite and is not touched.
+index is plain SQLite with no history: either way it is copied with its
+pages back in order, which keeps searches sorted by a column fast.
 
 ```sh
-datalib-pipeline free-disk-space ~/datalib
-datalib-pipeline free-disk-space ~/datalib --drop-old-versions-on-derived-data
+datalib-pipeline compact ~/datalib
+datalib-pipeline compact ~/datalib --drop-old-versions-on-derived-data
 ```
 
 It prints each step's tree before and after. With the app up, `POST
-/api/free_disk_space {"by": "claude"}`, adding
+/api/compact {"by": "claude"}`, adding
 `"drop_old_versions_on_derived_data": true` for the second, and
 `"targets": ["lightroom/ingest"]` for one step only. It answers 204 when done, or 202 while it runs on; the steps it
 touches, and what reads them, wait meanwhile. Each store needs about its
 own size free on disk while it is rewritten, and takes minutes per ten
-gigabytes. `GET /api/config`'s `free_space` says how far it has got:
+gigabytes. `GET /api/config`'s `compaction` says how far it has got:
 each step it asks, `waiting`, `running`, `done` with its store's
 `store_bytes` before and after, or `failed` with why; `running` turns
-false when it is over. The status bar's "Free up disk space…" (a
+false when it is over. The status bar's "Compact the library…" (a
 right-click on the data root's size) asks the same, and a pill in the
 toolbar shows that progress.
 
 **Logs.** The run store is where to read what happened.
-`GET /api/runs` lists runs: a run is one stretch of the loop being busy,
-and every request served in that stretch is in it.
-`/api/runs/{run}/steps` gives every step's state and metrics, and
-`/api/runs/{run}/log?step=&after_seq=` is the log, which you can tail
-by `seq`. `GET /api/log?q=` is the same log across every run, in the
+`GET /api/runs` lists runs: a run is one request (a sync someone asked
+for) or one job (a reset, a compaction, the prepare pass at a start),
+with the invocations started for it — one invocation is one process of
+one step. `/api/runs/{run}/invocations` lists those,
+`/api/runs/{run}/steps` gives each step's newest invocation in it with
+its metrics, and `/api/runs/{run}/log?step=&after_seq=` is their log,
+which you can tail by `seq`. Runs an older Datalib recorded, one per
+stretch of the loop being busy, are listed too, with `"old": true`.
+`GET /api/log?q=` is the same log across every run, in the
 search bar's grammar (`level:warn -target:sqlx "history"`), and
 `process:http` narrows it to what the server itself said (its sync
 loop, the applets, requests that failed). `GET /api/sync/stream` is a
@@ -365,9 +380,9 @@ All of it is one file, `<data_root>/system/runs/runs.sqlite`: every
 line any Datalib process wrote — the runner, each step, the server,
 the applets. It is plain SQLite, so stock `sqlite3` reads it with no
 server up. `log` holds one row per line, `processes` says who wrote
-each (join on `process_id`), `runs` and `step_runs` hold each run and
-each step's state, attempt and error, and `metrics` holds a step's
-numbers:
+each (join on `process_id`), `invocations` holds each invocation's
+step, state, attempt and error, `invocation_requests` which requests
+each served, and `invocation_metrics` an invocation's numbers:
 
 ```sh
 sqlite3 <data_root>/system/runs/runs.sqlite \
@@ -377,8 +392,8 @@ sqlite3 <data_root>/system/runs/runs.sqlite \
     ORDER BY l.seq DESC LIMIT 50"
 ```
 
-`select run_id, step, state, attempt, error from step_runs where error
-is not null` lists the steps that failed. Every table and column is in
+`select invocation_id, step, state, attempt, error from invocations
+where error is not null` lists the invocations that failed. Every table and column is in
 [`docs/dev/logging.md`](dev/logging.md).
 
 ## Before you answer from the copy
@@ -463,7 +478,8 @@ Pick the surface that fits the question:
   message/document/entity across all sources, with `provider`, `kind`,
   `created_at`, `modified_at`, `touched_at`, `author`, `channel`, `conversation_uuid`,
   `preview` (the first 240 characters of the row's text; the whole text
-  is in the document's markdown), `entire_chat`, etc. `is_document = 1`
+  is in the document's markdown), `document_uuid` (the document the row is
+  in), etc. `is_document = 1`
   picks the one row per rendered document — the thread, the
   conversation, the PR, the page — and leaves out the messages inside
   them, which is usually the row count you meant. Every column:
@@ -518,9 +534,9 @@ Pick the surface that fits the question:
     that, history, diffs and a crashed writer.
 - **Markdown** — each conversation or document as human-readable
   markdown: `datalib-step markdown <data root> --source <group> --document
-  <markdown_uuid>` prints one, `--out <folder>` writes every one as
-  `<folder>/<group>/<markdown_uuid>.md`, and `GET
-  /applet/unified_grid_and_search_index/chat/{markdown_uuid}` serves it.
+  <document_uuid>` prints one, `--out <folder>` writes every one as
+  `<folder>/<group>/<document_uuid>.md`, and `GET
+  /applet/unified_grid_and_search_index/doc/{document_uuid}` serves it.
   The render store keeps every document; there are no `.md` files under
   `<group>/render_markdown/` to read.
 - **Raw stores** — the per-source doltlite stores under
@@ -531,9 +547,14 @@ Pick the surface that fits the question:
   `json(payload)`), how to read one commit and follow changes, and
   each table and column, with the ids that trip people up. An
   attachment or a person's photo a page links as
-  `/data/<group>/<function>/blob/<hash>` is a row of that step's
+  `/data/<group>/<function>/blob/<hash>`, as a source not yet on keys
+  links one, is a row of that step's
   `blobs.sqlite`: fetch the path from `datalib-http` with the token, or
   read the row (`SELECT bytes FROM cas_objects WHERE blake3 = '<hash>'`).
+  One linked by its key, `…/ref/<edge table>/<ref>`, is a row of that
+  store's `refs` once it is held (`SELECT blake3 FROM refs WHERE edge = ?
+  AND ref = ?`), and answers 404 from the server until then
+  ([rendered documents](user/rendered_documents.md#attachments-and-images)).
 - **A calendar's occurrences** — what Google's
   `events.list?singleEvents=true` returns: a `calendar` source's
   `render_occurrences` step writes every occurrence of every event in a
@@ -557,11 +578,12 @@ Pick the surface that fits the question:
 - **HTTP API** — `datalib-http <data_root>` serves the app and, under
   `/applet/unified_grid_and_search_index/`, the search (`/search?q=…`,
   in [the query language](user/searching.md)), each document
-  (`/chat/{uuid}`), the accounts, channels, labels and folders to look in
-  (`/places/{uuid}`), who a handle is (`POST /people`) and `/sql`
+  (`/doc/{uuid}`), the accounts, channels, labels and folders to look in
+  (`/library/children?node=datalib:node/<uuid>`), who a handle is (`POST /people`) and `/sql`
   above: [the applets](user/applets.md) lists every route and what each
-  answers. Beside them, `GET /data/<group>/<function>/blob/<hash>` is an
-  attachment or photo a page links, `GET /api/log?q=…` the log in the
+  answers. Beside them, `GET /data/<group>/<function>/blob/<hash>` and
+  `…/ref/<edge table>/<ref>` are an attachment or photo a page links,
+  `POST /api/data/held` which of those keys hold bytes, `GET /api/log?q=…` the log in the
   search's grammar ([logging](dev/logging.md) §"Reading it"), `GET
   /api/dag` the step graph, and the sync routes above.
 
@@ -683,8 +705,8 @@ doc](dev/contacts.md) § "The contacts app".
 An applet is a long-lived server the app runs, one per `[[applets]]`
 entry in the config: `datalib-http` starts each when it starts and
 serves it at `/applet/<id>/`, behind the API token. Search, the
-contacts app, the time-series index, photos and the Slack browser are
-all applets. A sync needs none of them; what they serve needs the app
+contacts app, the Annotations app, the time-series index, photos and the
+Slack browser are all applets. A sync needs none of them; what they serve needs the app
 up. [The applets](user/applets.md) lists what each one serves.
 
 ## Who a handle is: the contacts app
@@ -692,9 +714,9 @@ up. [The applets](user/applets.md) lists what each one serves.
 Sources know a person only by *handles* (`email:riker@enterprise.org`,
 `tel:+12025550101`, `slack:T01/U02`), so one person arrives as several.
 The contacts app links handles to one contact, which every chip draws
-and `with:contact:<id>` searches follow at once, with no re-render. It
-also holds labels on people and senders (`real`: in when not spam, out
-for spam).
+and `with:contact:<id>` searches follow at once, with no re-render.
+Labels on people and senders (`real`: in when not spam, out for spam)
+are the Annotations app's, below.
 
 An agent **proposes**: send one batch to `POST
 /applet/datalib_contacts/proposals`, and nothing is final until the
@@ -703,6 +725,16 @@ user confirms it on the contacts card's *Review*. **Don't reach for
 reviewed. [The contacts app](user/contacts_app.md) has the steps, from
 finding the handles to what the user sees;
 `GET /applet/datalib_contacts/` lists every route and which are whose.
+
+## What a person says about things: the Annotations app
+
+The Annotations app keeps what the user says about anything with a
+name: labels they make and nest, a thing filed under any of them, one to
+five stars, a thumbs up or down, comments. `label:`, `rating:`, `pick:`
+and `comment:` find them beside what the sources said. Propose the same
+way as to the contacts app: one batch to `POST
+/applet/datalib_annotations/proposals`, which waits for the user's Yes.
+[The Annotations app](user/annotations_app.md) has the steps.
 
 ## Feedback
 
@@ -713,7 +745,7 @@ what exists and misbehaves (a one-line "this doc is wrong", a full
 bug), and what would make Datalib easier to wield for whatever you and
 the user are trying to do with it — a surface that fought you, a query
 you had to work around, a use case it doesn't serve yet. Paste the
-`datalib-pipeline check` output or the failing step's `step_finish` event
+`datalib-pipeline check` output or the failing step's `invocation_end` event
 where you have one; it saves a round-trip. If you cannot reach GitHub,
 write the report out for the user to file. **The tracker is public:
 keep the user's private data out of it.** Log lines and events can

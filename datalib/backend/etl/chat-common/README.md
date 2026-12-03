@@ -123,10 +123,14 @@ author is nobody `with:` finds.
 
 Where a provider has no person to show, it shows a stand-in: "Me" for
 the account's own messages, "Unknown" for a sender the source does not
-name, a heading on a page whose sections have no author. Say so with
-the item's `author_kind` (a reaction's `reactor_kind`): `Account` or
-`Unknown` rather than `Named`. The label is still drawn, but it is not
-a participant; only a handle behind it is. Whatever stand-in the source
+name. Say so with the item's `author_kind` (a reaction's
+`reactor_kind`): `Account` or `Unknown` rather than `Named`. Where no
+one wrote the item at all, the label says what it is instead: a heading
+("Description", a file's name) on a page whose sections have no author,
+or how many reacted ("3 people") where the source names no one. That is
+`NoAuthor`, and its row's `author` stays empty; a count's row keeps the
+count in `item_count`. Every one of these labels is still drawn, but
+none is a participant; only a handle behind it is. Whatever stand-in the source
 uses for the account, chat-common writes "Me", by the `me:self` handle
 where the source gave none, which is not a participant either
 (`the_account_as_me`). A phone's backup names the account as the
@@ -220,7 +224,8 @@ message just before it, at most five minutes later, continues that
 run: its box carries `msg--cont` and it has no `##` header, only its
 time and `↗`, which the UI shows on hover. The same person means the
 same handle; with no handle, the same name, and never two stand-ins
-(`AuthorKind::Unknown`), which may be two people. A system event, a
+(`AuthorKind::Unknown`), which may be two people, and never two
+headings (`NoAuthor`). A system event, a
 fold or the first unread message starts a new run. A divider for each
 day is the UI's (`decorateChatDays` in `ui/src/cards/dates.ts`), since
 where a day ends depends on the reader's clock.
@@ -342,10 +347,15 @@ any HTML block that only a closing tag or marker ends, at the end of
 the body.
 
 What markdown does reach the page, `ui/src/cards/sanitize.ts` runs
-through DOMPurify: scripts, event handlers, `javascript:` URLs and form
-controls are dropped, and only the tags and attributes the renderers
-actually use survive. **A renderer that starts emitting a new tag or
-attribute has to add it there**, or the page will silently strip it;
+through DOMPurify with an allowlist: only the tags in its `TAGS`, the
+attributes in its `ATTRS` and, inside a `style`, the CSS properties in
+its `STYLE` survive. Those are what the renderers and markdown-it write,
+and a few text-level tags of markdown someone else wrote. Everything
+else is dropped: scripts, event handlers, forms and their controls,
+SVG, a `style` that would move a block (`position`, `margin`,
+`transform`), and links in schemes the app does not open. **A renderer
+that starts emitting a new tag, attribute or style property has to add
+it there**, or the page will silently strip it;
 `ui/tests/sanitize.test.ts` is where the vocabulary is pinned.
 
 A reference the browser would load from the app's own origin is a
@@ -370,6 +380,25 @@ so markup that gets past the sanitizer still cannot run.
 `ui/tests/e2e/document-sandbox.spec.ts` checks this by writing script
 straight into a document's frame. The UI's own code still reaches into
 the frame, so the `data-section-uuid` wrappers still work.
+
+An attachment with a `key` (`NormalizedAttachment::key`, the CAS edge
+its download records it in) is linked at its key address,
+`datalib_blob_store::ref_address(<step>, <edge table>, <ref>)`, whether
+or not its bytes are held, so the document does not change when they
+land. `<step>` is the step whose raw store the render read, which every
+caller passes to `ChatRenderer::new` (`blob_cas::step_of_tree`). The
+page asks `POST /api/data/held` which keys a body names hold bytes and
+draws the rest as `<span class="file-missing" data-key="…">name — not
+downloaded</span>`; its right-click menu offers **Fetch this file**
+(`ui/src/cards/fetchFile.ts`). That writes a `record` allow row naming
+the key's group and ref, which the source's next ingest run reads
+(`datalib_core::asked_for`), and opens a sync from the key's step.
+
+An attachment with no key (Beeper's, WhatsApp's, Takeout's Chat and
+Gemini files) is linked at its bytes' hash address when the bundle
+holds them, and otherwise drawn as `<span class="file-missing">name —
+size, not downloaded</span>` by `datalib_etl_render::html::missing_file`,
+which Notion's render also uses for an upload it does not hold.
 
 No `<iframe>` survives the sanitizer, and the frame's policy frames
 nothing. Every attachment at its `/data/…` address, whatever type it

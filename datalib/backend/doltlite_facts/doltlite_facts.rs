@@ -319,15 +319,13 @@ mod locks {
         );
     }
 
-    /// A read-only open holds a SHARED lock on the store file until it has
-    /// loaded the store, and a writer's `COMMIT` needs that file to itself,
-    /// so it waits out the open and fails once its busy timeout runs out.
-    /// On a store whose open takes longer than the timeout (seconds, on a
-    /// multi-GB one), a reader that merely opens fails the writer: a 4.5 GB
-    /// raw store's migration was lost that way. The reader here is frozen
-    /// mid-open, which stands in for a slow one.
+    /// A read-only open holds the store's SHARED lock only to find where the
+    /// log ends and replays without it, so a writer's `COMMIT` goes through
+    /// while a reader opens a large store (dolthub/doltlite#5257). The reader
+    /// stops at doltlite's own test hook between the two; one whose replay a
+    /// commit overtook opens again and reads that commit.
     #[tokio::test]
-    async fn a_commit_waits_out_a_read_only_open_and_fails_past_its_timeout() {
+    async fn a_read_only_open_replays_without_the_lock_and_a_commit_goes_through() {
         let s = Store::new();
         let mut c = s.rw().await;
         ok(&mut c, "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)").await;
@@ -346,12 +344,17 @@ mod locks {
         ok(&mut writer, "BEGIN").await;
         ok(&mut writer, "INSERT INTO t VALUES (0, 'new')").await;
 
-        let reader = reader_frozen_holding_the_read_lock(&s, &probe);
-        err_contains(exec(&mut writer, "COMMIT").await, "database is locked");
-
-        reader.thaw();
+        let mut reader = reader_paused_before_its_replay(&s);
+        assert_eq!(
+            shared_lock_holder(&probe),
+            None,
+            "the reader still holds the read lock while it replays"
+        );
         ok(&mut writer, "COMMIT").await;
+        reader.assert_still_paused();
         assert_eq!(int(&mut writer, "SELECT COUNT(*) FROM t").await, 20001);
+
+        assert_eq!(reader.finish(), "20001");
         writer.close().await.unwrap();
         drop(probe);
     }
@@ -365,88 +368,85 @@ mod locks {
     /// own on the file is closed: closing any descriptor on a file drops
     /// every POSIX lock this process holds on it.
     fn shared_lock_holder(probe: &std::fs::File) -> Option<i32> {
-        use std::os::fd::AsRawFd;
-        // SAFETY: an all-zero `flock` is a valid value of a plain C struct.
-        let mut lock: libc::flock = unsafe { std::mem::zeroed() };
-        lock.l_type = libc::F_WRLCK as _;
-        lock.l_whence = libc::SEEK_SET as _;
-        lock.l_start = SHARED_FIRST as _;
-        lock.l_len = SHARED_SIZE as _;
-        // SAFETY: `lock` lives across the call and the descriptor is open.
-        let rc = unsafe { libc::fcntl(probe.as_raw_fd(), libc::F_GETLK, &mut lock) };
-        assert_eq!(rc, 0, "F_GETLK: {}", std::io::Error::last_os_error());
-        (lock.l_type != libc::F_UNLCK as _).then_some(lock.l_pid)
+        use rustix::process::{Flock, FlockOffsetType, FlockType};
+        let wanted = Flock {
+            start: SHARED_FIRST as u64,
+            length: SHARED_SIZE as u64,
+            pid: None,
+            typ: FlockType::WriteLock,
+            offset_type: FlockOffsetType::Set,
+        };
+        let held = rustix::process::fcntl_getlk(probe, &wanted).expect("F_GETLK");
+        held.map(|lock| lock.pid.map_or(0, rustix::process::Pid::as_raw_pid))
     }
 
-    /// A `doltlite` process opening the store read-only, stopped while it
-    /// holds the SHARED lock. Dropped without [`Frozen::thaw`], it is
-    /// killed, so a failed test leaves no stopped process behind.
-    struct Frozen(Option<std::process::Child>);
+    /// A `doltlite` process opening the store read-only, waiting at
+    /// `DOLTLITE_PAUSE_READONLY_OPEN_REPLAY` for as long as `pause` exists.
+    /// Dropped without [`Paused::finish`], it is killed, so a failed test
+    /// leaves no waiting process behind.
+    struct Paused {
+        child: Option<std::process::Child>,
+        pause: PathBuf,
+    }
 
-    impl Frozen {
-        fn thaw(mut self) {
-            let mut child = self.0.take().expect("not thawed yet");
-            signal(&child, libc::SIGCONT);
-            let status = child.wait().expect("wait for the reader");
-            assert!(status.success(), "the reader failed: {status}");
+    impl Paused {
+        fn assert_still_paused(&mut self) {
+            let exited = self.child.as_mut().unwrap().try_wait().unwrap();
+            assert!(exited.is_none(), "the reader did not wait: {exited:?}");
+        }
+
+        fn finish(mut self) -> String {
+            std::fs::remove_file(&self.pause).expect("remove the pause file");
+            let out = self
+                .child
+                .take()
+                .expect("not finished yet")
+                .wait_with_output()
+                .expect("wait for the reader");
+            assert!(out.status.success(), "the reader failed: {}", out.status);
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
         }
     }
 
-    impl Drop for Frozen {
+    impl Drop for Paused {
         fn drop(&mut self) {
-            if let Some(mut child) = self.0.take() {
+            if let Some(mut child) = self.child.take() {
                 let _ = child.kill();
-                signal(&child, libc::SIGCONT);
                 let _ = child.wait();
             }
         }
     }
 
-    fn signal(child: &std::process::Child, sig: libc::c_int) {
-        // SAFETY: `child` is our own child and has not been reaped.
-        unsafe { libc::kill(child.id() as libc::pid_t, sig) };
-    }
+    const PAUSE_DEADLINE: Duration = Duration::from_secs(30);
 
-    /// Opens of this small store last milliseconds, so a try can miss the
-    /// window; each try ends when its reader exits.
-    const FREEZE_TRIES: usize = 200;
-
-    fn reader_frozen_holding_the_read_lock(s: &Store, probe: &std::fs::File) -> Frozen {
-        for _ in 0..FREEZE_TRIES {
-            let child = Command::new(cli())
-                .args(["-readonly", &s.at("main"), "SELECT COUNT(*) FROM t"])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .expect("start a doltlite reader");
-            let pid = child.id() as i32;
-            let mut reader = Frozen(Some(child));
-            loop {
-                if shared_lock_holder(probe) == Some(pid) {
-                    let child = reader.0.as_ref().unwrap();
-                    signal(child, libc::SIGSTOP);
-                    let mut status = 0;
-                    // SAFETY: waits for our own child to report the stop.
-                    unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED) };
-                    if libc::WIFSTOPPED(status) && shared_lock_holder(probe) == Some(pid) {
-                        return reader;
-                    }
-                    break;
-                }
-                if reader.0.as_mut().unwrap().try_wait().unwrap().is_some() {
-                    break;
-                }
-            }
-            if let Some(mut child) = reader.0.take() {
-                signal(&child, libc::SIGCONT);
-                let _ = child.wait();
-            }
+    fn reader_paused_before_its_replay(s: &Store) -> Paused {
+        let pause = s.path.with_extension("pause");
+        // The hook takes an empty file for a missing one.
+        std::fs::write(&pause, "x").expect("write the pause file");
+        let ready = PathBuf::from(format!("{}.ready", pause.display()));
+        let child = Command::new(cli())
+            .args(["-readonly", &s.at("main"), "SELECT COUNT(*) FROM t"])
+            .env("DOLTLITE_PAUSE_READONLY_OPEN_REPLAY", &pause)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start a doltlite reader");
+        let mut reader = Paused {
+            child: Some(child),
+            pause,
+        };
+        let deadline = std::time::Instant::now() + PAUSE_DEADLINE;
+        while !ready.exists() {
+            let exited = reader.child.as_mut().unwrap().try_wait().unwrap();
+            assert!(
+                exited.is_none() && std::time::Instant::now() < deadline,
+                "the reader never reached DOLTLITE_PAUSE_READONLY_OPEN_REPLAY (exited: \
+                 {exited:?}); the hook moved or is gone, so restate this fact \
+                 (docs/dev/doltlite.md § Locks and writers)"
+            );
+            std::thread::sleep(Duration::from_millis(5));
         }
-        panic!(
-            "no read-only open was caught holding the read lock in {FREEZE_TRIES} tries; \
-             since dolthub/doltlite#5257 an open releases it before it replays, so restate \
-             this fact (docs/dev/doltlite.md § Locks and writers)"
-        );
+        reader
     }
 }
 
@@ -1781,6 +1781,59 @@ mod plans {
         );
     }
 
+    /// The distinct values of a field in a JSONB payload, listed through
+    /// an expression index made after the rows were written, by a seek past
+    /// the value before: every step reads the index alone, never a
+    /// payload. How ChatGPT's and Claude's renders list the projects their
+    /// conversations are in.
+    #[tokio::test]
+    async fn an_expression_index_lists_a_payload_fields_values_by_seeks() {
+        let s = Store::new();
+        let mut w = s.rw().await;
+        ok(&mut w, "CREATE TABLE c (id TEXT PRIMARY KEY, payload BLOB)").await;
+        ok(
+            &mut w,
+            "INSERT INTO c VALUES \
+             ('c1', jsonb('{\"g\": \"g-p-engineering\", \"mapping\": {\"m\": \"long\"}}')), \
+             ('c2', jsonb('{\"g\": \"g-p-engineering\"}')), \
+             ('c3', jsonb('{\"g\": null}')), \
+             ('c4', jsonb('{}')), \
+             ('c5', jsonb('{\"g\": \"g-p-bridge\"}'))",
+        )
+        .await;
+        commit(&mut w, "rows").await;
+        ok(
+            &mut w,
+            "CREATE INDEX c_by_g ON c (json_extract(payload, '$.g'))",
+        )
+        .await;
+        commit(&mut w, "index").await;
+        const SEEKS: &str = "WITH RECURSIVE v(g) AS ( \
+               SELECT min(json_extract(payload, '$.g')) FROM c INDEXED BY c_by_g \
+               UNION ALL \
+               SELECT (SELECT min(json_extract(payload, '$.g')) FROM c INDEXED BY c_by_g \
+                        WHERE json_extract(payload, '$.g') > v.g) \
+                 FROM v WHERE v.g IS NOT NULL) \
+             SELECT g FROM v WHERE g IS NOT NULL";
+        assert_eq!(
+            texts(&mut w, SEEKS).await,
+            vec!["g-p-bridge", "g-p-engineering"]
+        );
+        let p = plan(&mut w, SEEKS).await;
+        let reads_of_c: Vec<&str> = p
+            .split(" | ")
+            .filter(|step| step.starts_with("SCAN c") || step.starts_with("SEARCH c"))
+            .collect();
+        assert_eq!(
+            reads_of_c,
+            [
+                "SEARCH c USING COVERING INDEX c_by_g",
+                "SEARCH c USING COVERING INDEX c_by_g (<expr>>?)"
+            ],
+            "the first value and each seek past one read the index alone: {p}"
+        );
+    }
+
     #[tokio::test]
     async fn dbstat_is_not_supported() {
         let (s, _) = store_with_rows().await;
@@ -2313,11 +2366,11 @@ mod fts5 {
         let mut c = s.rw().await;
         ok(
             &mut c,
-            "CREATE TABLE terms (term_id INTEGER PRIMARY KEY, markdown_uuid TEXT, \
+            "CREATE TABLE terms (term_id INTEGER PRIMARY KEY, document_uuid TEXT, \
              uuid TEXT, kind TEXT, value TEXT)",
         )
         .await;
-        ok(&mut c, "CREATE INDEX terms_by_md ON terms (markdown_uuid)").await;
+        ok(&mut c, "CREATE INDEX terms_by_md ON terms (document_uuid)").await;
         ok(
             &mut c,
             "CREATE VIRTUAL TABLE terms_fts USING fts5(value, content='', \
@@ -2410,8 +2463,8 @@ mod fts5 {
         ok(
             &mut c,
             "DELETE FROM terms_fts WHERE rowid IN \
-             (SELECT term_id FROM terms WHERE markdown_uuid = 'd1'); \
-             DELETE FROM terms WHERE markdown_uuid = 'd1'",
+             (SELECT term_id FROM terms WHERE document_uuid = 'd1'); \
+             DELETE FROM terms WHERE document_uuid = 'd1'",
         )
         .await;
         assert_eq!(
@@ -2429,13 +2482,13 @@ mod fts5 {
         let (_s, mut c) = two_documents().await;
         ok(
             &mut c,
-            "INSERT INTO terms (term_id, markdown_uuid) VALUES (NULL, 'd3')",
+            "INSERT INTO terms (term_id, document_uuid) VALUES (NULL, 'd3')",
         )
         .await;
         assert_eq!(
             int(
                 &mut c,
-                "SELECT term_id FROM terms WHERE markdown_uuid = 'd3'"
+                "SELECT term_id FROM terms WHERE document_uuid = 'd3'"
             )
             .await,
             6

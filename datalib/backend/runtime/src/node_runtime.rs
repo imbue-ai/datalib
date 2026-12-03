@@ -54,7 +54,7 @@ pub const LATCHKEY_VERSION: &str = "3.25.0";
 /// `embed` step's Modal driver imports. `scripts/stage_runtime.sh` greps
 /// this constant, and `//tools:version_pins_test` holds it equal to
 /// `third-party/modal/runtime/package.json`.
-pub const MODAL_SDK_VERSION: &str = "0.11.1";
+pub const MODAL_SDK_VERSION: &str = "0.11.2";
 
 /// The SDK's ES module entry inside `runtime/modal/<version>/`.
 pub const MODAL_SDK_ENTRY_REL: &str = "node_modules/modal/dist/index.js";
@@ -95,7 +95,29 @@ pub fn shell_quote(s: &str) -> String {
 
 /// Resolve the runtime root, or `None` when there is none to run from.
 pub fn runtime_root() -> Option<PathBuf> {
-    resolve_root().ok()
+    resolve_root(&RuntimeEnv::current()).ok()
+}
+
+/// What the resolver reads from the environment, read once per lookup: a
+/// test builds one rather than setting the variables on its process.
+#[derive(Debug, Clone, Default)]
+struct RuntimeEnv {
+    /// [`RUNTIME_DIR_ENV`].
+    runtime_dir: Option<PathBuf>,
+    /// [`ALLOW_NPX_ENV`] is `1` or `true`.
+    allow_npx: bool,
+}
+
+impl RuntimeEnv {
+    fn current() -> Self {
+        RuntimeEnv {
+            runtime_dir: std::env::var_os(RUNTIME_DIR_ENV).map(PathBuf::from),
+            allow_npx: matches!(
+                std::env::var(ALLOW_NPX_ENV).ok().as_deref(),
+                Some("1") | Some("true")
+            ),
+        }
+    }
 }
 
 /// Where the lookup went and why it missed, for the error message.
@@ -127,9 +149,8 @@ pub enum FetchOutcome {
     Failed { asset: String, reason: String },
 }
 
-fn resolve_root() -> Result<PathBuf, Miss> {
-    if let Some(dir) = std::env::var_os(RUNTIME_DIR_ENV) {
-        let dir = PathBuf::from(dir);
+fn resolve_root(env: &RuntimeEnv) -> Result<PathBuf, Miss> {
+    if let Some(dir) = env.runtime_dir.clone() {
         // An explicitly-set override that doesn't exist is a
         // misconfiguration; still just miss (the caller reports where it
         // looked) but keep the check so we never return a dangling root.
@@ -339,7 +360,17 @@ pub fn tool_command(
     entry_rel: &str,
     pkg_spec: &str,
 ) -> Result<Command, MissingRuntime> {
-    let miss = match resolve_root() {
+    tool_command_in(&RuntimeEnv::current(), kind, version, entry_rel, pkg_spec)
+}
+
+fn tool_command_in(
+    env: &RuntimeEnv,
+    kind: &'static str,
+    version: &str,
+    entry_rel: &str,
+    pkg_spec: &str,
+) -> Result<Command, MissingRuntime> {
+    let miss = match resolve_root(env) {
         Ok(root) => match command_in(&root, kind, version, entry_rel) {
             Some(cmd) => return Ok(cmd),
             None => Miss {
@@ -349,7 +380,7 @@ pub fn tool_command(
         },
         Err(miss) => miss,
     };
-    if !npx_allowed() {
+    if !env.allow_npx {
         return Err(MissingRuntime {
             kind,
             version: version.to_string(),
@@ -359,13 +390,6 @@ pub fn tool_command(
     }
     warn_npx_once(pkg_spec);
     Ok(npx_command(pkg_spec))
-}
-
-fn npx_allowed() -> bool {
-    matches!(
-        std::env::var(ALLOW_NPX_ENV).ok().as_deref(),
-        Some("1") | Some("true")
-    )
 }
 
 /// Once per process per package: the fallback must be visible in every
@@ -406,7 +430,16 @@ pub fn latchkey_command() -> Result<Command, MissingRuntime> {
 /// `<kind>/<version>` package with the bundled Node. `None` unless both
 /// the Node binary and the entry file are staged.
 pub fn bundled_command(kind: &str, version: &str, entry_rel: &str) -> Option<Command> {
-    command_in(&runtime_root()?, kind, version, entry_rel)
+    bundled_command_in(&RuntimeEnv::current(), kind, version, entry_rel)
+}
+
+fn bundled_command_in(
+    env: &RuntimeEnv,
+    kind: &str,
+    version: &str,
+    entry_rel: &str,
+) -> Option<Command> {
+    command_in(&resolve_root(env).ok()?, kind, version, entry_rel)
 }
 
 /// The Node of the tree at `root`, as every tool there is run with.
@@ -502,76 +535,19 @@ pub fn display_command(cmd: &Command) -> String {
 }
 
 pub fn is_bundled(cmd: &Command) -> bool {
-    runtime_root().is_some_and(|root| Path::new(cmd.get_program()).starts_with(root))
+    is_bundled_in(&RuntimeEnv::current(), cmd)
+}
+
+fn is_bundled_in(env: &RuntimeEnv, cmd: &Command) -> bool {
+    resolve_root(env).is_ok_and(|root| Path::new(cmd.get_program()).starts_with(root))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Owns the process environment while a test changes it.
-    ///
-    /// A test binary runs its tests as threads of one process, so an
-    /// environment variable is shared state twice over: `set_var` races
-    /// another thread's read of it, and a variable left set outlives
-    /// the test that set it. Every test here that touches one goes
-    /// through this guard, which serializes them and puts the previous
-    /// values back on drop — a panicking test included.
-    struct EnvGuard {
-        _lock: std::sync::MutexGuard<'static, ()>,
-        restore: Vec<(&'static str, Option<OsString>)>,
-    }
-
-    impl EnvGuard {
-        fn new() -> Self {
-            static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            Self {
-                // A test that panicked poisons the lock, and its
-                // variables were restored on the way out: that panic
-                // must not fail every test after it.
-                _lock: LOCK.lock().unwrap_or_else(|e| e.into_inner()),
-                restore: Vec::new(),
-            }
-        }
-
-        fn set(&mut self, key: &'static str, value: &OsStr) {
-            self.swap(key, Some(value));
-        }
-
-        fn unset(&mut self, key: &'static str) {
-            self.swap(key, None);
-        }
-
-        fn swap(&mut self, key: &'static str, value: Option<&OsStr>) {
-            self.restore.push((key, std::env::var_os(key)));
-            write_env(key, value);
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            while let Some((key, previous)) = self.restore.pop() {
-                write_env(key, previous.as_deref());
-            }
-        }
-    }
-
-    /// SAFETY: the caller holds [`EnvGuard`]'s lock, so no other test is
-    /// in the environment. That is as far as a test binary can get —
-    /// `set_var` is only unconditionally safe before a process has a
-    /// second thread — and it rules out the collision that actually
-    /// bites: two tests disagreeing about one variable.
-    fn write_env(key: &str, value: Option<&OsStr>) {
-        unsafe {
-            match value {
-                Some(v) => std::env::set_var(key, v),
-                None => std::env::remove_var(key),
-            }
-        }
-    }
-
-    /// End-to-end resolution against a synthetic staged tree, driven
-    /// through `$DATALIB_RUNTIME_DIR`.
+    /// End-to-end resolution against a synthetic staged tree, named as
+    /// `$DATALIB_RUNTIME_DIR` would name it.
     #[test]
     fn bundled_command_resolves_staged_tree() {
         let dir = tempfile::tempdir().unwrap();
@@ -583,34 +559,48 @@ mod tests {
         std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
         std::fs::write(&entry, b"// cli\n").unwrap();
 
-        let mut env = EnvGuard::new();
-        env.set(RUNTIME_DIR_ENV, base.as_os_str());
+        let env = RuntimeEnv {
+            runtime_dir: Some(base.clone()),
+            allow_npx: false,
+        };
 
-        let cmd = bundled_command("latchkey", "1.2.3", "node_modules/latchkey/dist/src/cli.js")
-            .expect("staged tree should resolve");
+        let cmd = bundled_command_in(
+            &env,
+            "latchkey",
+            "1.2.3",
+            "node_modules/latchkey/dist/src/cli.js",
+        )
+        .expect("staged tree should resolve");
         assert_eq!(cmd.get_program(), node.as_os_str());
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(
             args,
             vec![OsStr::new("--disable-sigusr1"), entry.as_os_str()]
         );
-        assert!(is_bundled(&cmd));
+        assert!(is_bundled_in(&env, &cmd));
         assert_eq!(
             display_command(&cmd),
             format!("{} --disable-sigusr1 {}", node.display(), entry.display())
         );
 
         // Version not staged → miss.
-        assert!(
-            bundled_command("latchkey", "9.9.9", "node_modules/latchkey/dist/src/cli.js").is_none()
-        );
+        assert!(bundled_command_in(
+            &env,
+            "latchkey",
+            "9.9.9",
+            "node_modules/latchkey/dist/src/cli.js"
+        )
+        .is_none());
         // Entry file absent → miss.
-        assert!(bundled_command("latchkey", "1.2.3", "node_modules/latchkey/nope.js").is_none());
+        assert!(
+            bundled_command_in(&env, "latchkey", "1.2.3", "node_modules/latchkey/nope.js")
+                .is_none()
+        );
 
         // A miss with the fallback off is an error that names the
         // override directory, not a silent `npx`.
-        env.unset(ALLOW_NPX_ENV);
-        let err = tool_command(
+        let err = tool_command_in(
+            &env,
             "latchkey",
             "9.9.9",
             "node_modules/latchkey/nope.js",

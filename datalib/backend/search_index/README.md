@@ -4,16 +4,19 @@ The search index is what a search reads to rank documents: a keyword
 index of every searched document's messages, and each document's
 embedded chunks with their vectors. It holds no document text. A
 document comes in as a value (`IndexDoc`, drawn from the source's render
-store by `text.rs`), so nothing here reads a file, and everything here is
+store by `text.rs`), so nothing here reads a file. Everything here is
 derived: lost or in an old shape, it is rebuilt from the render stores,
-never migrated.
+never migrated, with one exception: the vectors cost hours of embedding,
+so the one change of their shape so far, into the vectors file, is a
+migration (§"Meaning").
 
 ## Two files, two writers
 
 | file | tables | written by |
 |---|---|---|
 | the grid index's file, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite` (plain SQLite, WAL) | `search_documents`, `search_sections`, `search_fts`, `search_state`, `search_sources` (`store.rs`) | the `unified_grid_and_search_index` step's keyword pass |
-| the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors` (`cache.rs`); `search_chunked`, `search_chunks` (`chunked.rs`) | each source's `embed`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
+| the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_chunks` (`chunked.rs`) | each source's `embed`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
+| the vectors file beside it, `search_index/vectors.<generation>.f16` | the vectors themselves, no tables (`vector_file.rs`) | the inference cache's writers, in the same transactions |
 
 **The keyword tables sit beside `grid_rows`** so that one query can narrow
 by the grid's filters through `grid_rows`' own indexes and rank what is
@@ -34,8 +37,14 @@ text (`PUT_BYTES`) and removes 500 documents at a time, so it never holds
 the grid back for long either.
 
 **`search_state.generation`** rises with every write that changes what
-the index holds, so search knows to read its vectors again without
-watching a file the grid writes far more often.
+the index holds, so search knows to read its documents again without
+watching a file the grid writes far more often. The applet's held
+chunks (`HeldVectors` in `unified_grid_and_search_index`) are read again
+only when it or the inference cache's file has moved; a write of the
+grid alone moves the shared file and nothing else, and costs one read of
+the generation. A new index starts the generation at a random number,
+so tables emptied and made again never count up to the number a reader
+last saw.
 
 **Rows are named by uuid**, the message's `grid_rows.uuid`, not by the
 grid's integer row id. A row removed and written again (a source reset,
@@ -100,13 +109,78 @@ names and every other model's. The cache is a file of its own so that
 rebuilding the keyword index, or the grid index, never throws embedding
 work away.
 
-**Search ranks by brute force, in memory.** The applet holds every
-embedded chunk's vector as a unit vector in half precision (`half.rs`)
-and compares the query with all of them, which is exact. There is no
-approximate-nearest-neighbour index: doltlite's `vec1` is compiled out
-of what we ship, and what it would and would not do with a filter is in
+**A cache in another shape is emptied; one a newer line wrote is
+refused.** Opening the cache as its writer (`InferenceCache::open`)
+drops every table when the tables `_datalib_meta` records are not this
+build's, and makes them again. The one shape it moves instead is the one
+from before the vectors file, whose `vectors` table held each model's
+32-bit vector: the open (and the `unified_grid_and_search_index` step's
+`--prepare`, which says so on its progress line) reads every row in key
+order, writes it to `vectors.1.f16` scaled to unit length and in half
+precision, gives it a slot, and drops the table, all in one
+transaction (`cache::convert`). A reader refuses the old shape until
+then. A cache whose `datalib_version` is a
+newer `major.minor` than this build's is refused before that, with the
+`NewerBuild` error naming the build that wrote it, and keeps every
+vector (`a_cache_a_newer_line_reshaped_is_refused_and_kept`): those
+vectors cost hours of embedding.
+
+## The vectors file
+
+**The vectors are in a file of their own, not in SQLite.**
+`vectors.<generation>.f16` beside the cache holds every embedded chunk's
+vector as a unit vector in half precision (`half.rs`), `dim` values
+each, little-endian, end to end, with no header: slot `n` is at byte
+`n × dim × 2`. A row of `vectors` names its slot; a vector of zeros,
+which no query is near, has no slot. The 32-bit vector the model returns
+is not kept: something that needs more precision embeds again.
+
+The cache's `vector_file` row names the current generation, `dim`, and
+how many slots are committed. Its rules, which are what make mapping the
+file safe:
+
+1. **An append** (`InferenceCache::put`), under the write lock, cuts the
+   file to its committed length (dropping what an interrupted writer
+   left), appends, calls `sync_data`, and then commits the new rows and
+   the new committed length in one transaction.
+2. **A committed byte never changes, and the file never shrinks below
+   its committed length.** A reader maps only the committed bytes of the
+   generation it read in the same snapshot as the slots, so it never
+   sees a byte move and never reads past the end of the file, which
+   would end the process with `SIGBUS`.
+3. **The sweep deletes rows and leaves their slots unused.** When fewer
+   than half the slots are named, it compacts (`InferenceCache::compact`):
+   it writes `vectors.<generation + 1>.f16` holding the named vectors,
+   ordered by source and document so each document's chunks sit
+   together, then commits every row's new slot and the new generation in
+   one transaction, and deletes the old file. A reader that has the old
+   one mapped keeps reading it (a deleted file stays readable while it
+   is mapped); one that read the old generation but had not opened it
+   yet finds it gone and reads again. After its commit it deletes only
+   the generations below its own.
+4. **A file the cache does not name is deleted only under the write
+   lock.** Opening the cache deletes every other generation lying beside
+   it, one a writer that stopped left, but reads which generation is
+   committed and deletes inside one `BEGIN IMMEDIATE` transaction. A
+   compaction holds that lock from before it writes the next generation
+   until it commits it, so the file it is writing is never one found
+   unnamed; read without the lock, it was, and the compaction committed
+   a file that had been deleted.
+
+**Search ranks by brute force, over the mapped file.** The applet maps
+the committed part of the file (`vector_file::Mapped`) and holds, per
+document, only its chunks' slots; the vectors are file pages, which the
+operating system can drop under memory pressure without writing them
+anywhere and read back from the disk. A search compares the query with
+every chunk its filters keep, which is exact. It walks the chunks in
+slot order, not document by document (`Held::best_chunks`), so it reads
+the file front to back, each vector once, and the operating system's
+read-ahead serves it. There is no approximate-nearest-neighbour index:
+doltlite's `vec1` is compiled out of what we ship, and what it would and
+would not do with a filter is in
 [`doltlite.md`](../../../docs/dev/doltlite.md) § "Vector search: vec1".
-An index is worth building when the memory is the problem, not before.
+An index is worth building when a search's time is the problem, not
+before.
 
 The model, and why its vectors can be trusted, are
 [`../embedder/README.md`](../embedder/README.md).

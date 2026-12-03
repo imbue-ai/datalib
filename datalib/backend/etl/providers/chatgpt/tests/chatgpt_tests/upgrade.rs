@@ -43,7 +43,9 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
     // fetched at all.
     test_sql!(
         "INSERT INTO conversations (id, title, update_time, payload) \
-         VALUES ('c-picard', 'Captain''s log', '1710959331.420159', jsonb('{}'))"
+         VALUES ('c-picard', 'Captain''s log', '1710959331.420159', \
+         jsonb('{\"mapping\": {\"m1\": {\"message\": {\"content\": {\"parts\": \
+         [\"![shield](https://cdn.example/shield.png)\"]}}}}}'))"
     )
     .query()
     .execute(&pool)
@@ -141,7 +143,71 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
             test_sql!("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
         )
         .await,
-        ["1"]
+        [datalib_etl_chatgpt::ingest::schema_raw::LADDER
+            .len()
+            .to_string()]
+    );
+    assert_eq!(
+        strings(
+            pool,
+            test_sql!(
+                "SELECT conversation_id || ' ' || url FROM chatgpt_remote_media \
+                 WHERE blake3 IS NULL"
+            )
+        )
+        .await,
+        ["c-picard https://cdn.example/shield.png"],
+        "rung 2 lists the remote media each stored conversation loads"
     );
     db.close().await;
+}
+
+/// A store from before `conversations_by_gizmo` gains the index when it is
+/// opened, over the rows it already held, with no rung and no refetch; the
+/// render then lists the projects and custom GPTs those conversations were
+/// held in through the index alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_store_from_before_the_gizmo_index_lists_its_projects_once_opened() {
+    use datalib_etl_chatgpt::ingest::schema_raw::{full_ddl, CONVERSATIONS_BY_GIZMO_INDEX_DDL};
+    let d = tempfile::tempdir().unwrap();
+    let path = db_path_for(d.path());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before: Vec<String> = full_ddl()
+        .into_iter()
+        .filter(|s| s != CONVERSATIONS_BY_GIZMO_INDEX_DDL)
+        .collect();
+    assert_eq!(
+        before.len() + 1,
+        full_ddl().len(),
+        "the index is in the DDL"
+    );
+    let before: Vec<&str> = before.iter().map(String::as_str).collect();
+    let pool = dr::open(&path, &before).await.unwrap();
+    for (id, payload) in [
+        ("c-picard", r#"{"gizmo_id": "g-p-bridge", "mapping": {}}"#),
+        ("c-riker", r#"{"gizmo_id": "g-p-bridge", "mapping": {}}"#),
+        ("c-troi", r#"{"gizmo_id": "g-counselor", "mapping": {}}"#),
+        ("c-data", r#"{"gizmo_id": null, "mapping": {}}"#),
+    ] {
+        test_sql!("INSERT INTO conversations (id, payload) VALUES (?, jsonb(?))")
+            .query()
+            .bind(id)
+            .bind(payload)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    dr::commit_run(&pool, "an earlier build").await.unwrap();
+    pool.close().await;
+
+    let db = RawDb::open(&path).await.expect("the index is additive");
+    dr::commit_run(db.pool(), "this build").await.unwrap();
+    db.close().await;
+    let parsed = datalib_etl_chatgpt_render::render::parse::parse(
+        d.path(),
+        "src",
+        datalib_etl_render::inputs::RawRange::cold(),
+    )
+    .unwrap();
+    assert_eq!(parsed.gizmos, ["g-counselor", "g-p-bridge"]);
 }

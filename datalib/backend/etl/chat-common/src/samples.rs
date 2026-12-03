@@ -32,14 +32,15 @@ pub fn sample_profile() -> RenderProfile {
     RenderProfile {
         provider: Provider::Claude,
         source_label: "Claude".to_string(),
-        chat_kind: "Chat".to_string(),
-        message_kind: "Message".to_string(),
-        reaction_kind: "Reaction".to_string(),
+        chat_kind: datalib_schema::kinds::Kind::new("Chat"),
+        message_kind: datalib_schema::kinds::Kind::new("Message"),
+        reaction_kind: datalib_schema::kinds::Kind::new("Reaction"),
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
         text_format: TextFormat::Markdown,
         layout: crate::render::Layout::Conversation,
+        remote_media: None,
     }
 }
 
@@ -61,10 +62,11 @@ pub fn write_samples(out_dir: &Path) -> Result<Vec<String>> {
         &sample_profile(),
         &sample_chats(),
         "samples",
+        "samples/ingest",
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {
-            let path = out_dir.join(format!("{}.md", doc.markdown_uuid));
+            let path = out_dir.join(format!("{}.md", doc.document_uuid));
             std::fs::write(&path, join(&doc.sections))?;
             paths.push(path.to_string_lossy().into_owned());
             Ok(())
@@ -103,7 +105,7 @@ fn text(uuid: &str, author: &str, at: i64, body: &str) -> NormalizedChatItem {
 
 fn aside(uuid: &str, at: i64, body: &str) -> NormalizedChatItem {
     NormalizedChatItem {
-        kind_label: Some("Tool Call".to_string()),
+        kind_label: Some(datalib_schema::kinds::Kind::new("Tool Call")),
         is_aside: true,
         branch: Vec::new(),
         ..text(uuid, "claude-opus-5", at, body)
@@ -130,7 +132,7 @@ fn chat(id: &str, display: &str, items: Vec<NormalizedChatItem>) -> NormalizedCh
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: id.to_string(),
+            document_uuid: id.to_string(),
             source_ref: None,
             items,
             orphan_reactions: Vec::new(),
@@ -252,6 +254,7 @@ fn group_chat() -> NormalizedChat {
             byte_len: Some(184_320),
             source_url: Some("https://example.invalid/blob/readout".to_string()),
             ref_id: None,
+            key: None,
         }],
         ..text("s2-data", "Data", T0 + 3_600_000, "")
     };

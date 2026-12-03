@@ -372,6 +372,23 @@ Three things are refused:
   bytes, and its render reads the files themselves, so it cannot keep
   its documents without its folder. `datalib-pipeline check` says so.
 
+## Paths: relative to the library
+
+A relative path in a config is relative to the library, so a library
+moved or unpacked elsewhere, the sample library a release publishes
+among them, still finds what it names:
+
+- **`data_root`**, when it is relative, is relative to the folder the
+  config is in; left out, it is that folder.
+- **`binary_dir`**, and a path in a step's params (the folder or file a
+  source reads), are relative to the data root. A step's program runs
+  with the data root as its working directory (`step_protocol.md`), and
+  so do a probe the server runs and an applet the gateway starts, so a
+  program reads such a path as it is written.
+- **`~/`** at the start of any of them is the home directory.
+
+The command line's `--binary-dir` is relative to where it was typed.
+
 ## Examples and the field reference
 
 Each source type carries its own example stanzas: a minimal and a
@@ -415,10 +432,15 @@ ingest driver only logs the reach.
 
 ## What the loader checks
 
-The rules sit in `datalib/backend/dag/src/config.rs` (`accept_groups`,
-`accept_steps`, `accept_programs`, `accept_applets`) and `graph.rs`;
-`diagnostics.rs` explains the severities. A bad entry is dropped and
-the rest of the file runs.
+The rules sit in `datalib/backend/config/src/lib.rs` (`accept_groups`,
+`accept_steps`, `accept_programs`, `accept_applets`) and the runner's
+`datalib/backend/dag/src/graph.rs`; `datalib/backend/config/src/diagnostics.rs`
+explains the severities. A bad entry is dropped and
+the rest of the file runs. The app shows a dropped entry on its Sources
+row. A `datalib-pipeline` verb that runs the loop (`sync`, `reset`,
+`compact`) prints why before it starts, does the rest, ends by
+saying how many entries were dropped, and exits 2, so a script reading
+the exit code learns that part of the config never ran.
 
 | the entry | is dropped when |
 |---|---|
@@ -581,11 +603,14 @@ reads.
 One row per group, its steps and applets under a chevron. Of a group
 row:
 
-- its status is running if any child is, else waiting, else failed,
-  else queued, else stopped, else the last step's, passing over a child
-  turned off (the group reads off only when every child is) and one
-  that has never run while a sibling has (it reads never run only when
-  nothing under it has run);
+- its status is its worst child's: running if any child is, else
+  waiting, failed, not loaded, interrupted, queued, stopped, blocked,
+  can't run, never run, in that order, else the last step's. A child
+  turned off is passed over (the group reads off only when every child
+  is). So is one that has never run unless a step after it has run: an
+  Import that never ran under a render that did reads never run, while
+  an `embed` step the sync has not reached yet does not unsay the sync
+  before it (`manage/group.rs::group_status`);
 - last synced and last success are the ingest step's instants, else
   the newest child's;
 - bytes are the group directory's own measured series, never a sum
@@ -604,8 +629,9 @@ Render fields and everything no section of the form names go under
 Advanced options. Editing renames the group in place and rewrites both
 steps where the first of them stood; a source missing one of its two
 steps gets it back on save. A download-only source (Linear, media,
-Lightroom, Apple Photos) still gets its render step: it renders no documents, only
-the source's storage report, which is what puts the source in the grid.
+Lightroom, Apple Photos) still gets its render step: it renders no documents, and
+counts the source's items for the Manage screen and carries the
+download's problems into the index.
 Its form offers no Rendering section.
 
 The screen lists groups, and the steps under each, in file order. So
@@ -803,6 +829,13 @@ the next would put the first back:
     `check` gets it, so a save and `datalib-pipeline check` run each of
     its steps' commands with `--check` appended to check its params. An entry with no `verbs` is left alone;
     one whose `verbs` spans lines is refused, naming it.
+18. The Annotations app (`upgrade_annotations_applet`,
+    `annotations_applet.rs`): a config with the contacts app
+    (`datalib_contacts`) and no Annotations app gets an `[[applets]]`
+    entry for `datalib_annotations` at its end, in the contacts app's
+    group. Labels on contacts and senders are the Annotations app's, so
+    a library that labels its contacts needs it. A config without the
+    contacts app is left alone.
 
 `datalib-migrate-config` is Datalib's own migration tool, and it may
 know `datalib-step`: most of its rewrites are about `datalib-step`'s

@@ -8,11 +8,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
 use datalib_etl_chat_common::people::account_contact;
 use datalib_etl_chat_common::types::{
-    own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
+    own_stamp_ms, AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
     NormalizedChatItem, NormalizedDoc, NormalizedReaction, UpstreamRef,
 };
 use datalib_etl_google_takeout::ingest::schema_raw::ChatAttachmentRow;
@@ -39,6 +38,9 @@ const MESSAGE_KEYS: &[&str] = &[
     "quoted_message_metadata",
     "reactions",
     "message_labels",
+    // A second id Google gives a message a bot sent; `message_id`
+    // already keys the message, and the id says nothing to a reader.
+    "secondary_message_key",
 ];
 const PERSON_KEYS: &[&str] = &["name", "email", "user_type"];
 const CREATOR_KEYS: &[&str] = &["name", "email", "user_type", "acting_user"];
@@ -389,7 +391,7 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
         org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: chat_id.uuid,
+            document_uuid: chat_id.uuid,
             source_ref: None,
             items,
         }],
@@ -683,7 +685,7 @@ fn versions(
             reactions: Vec::new(),
             labels: Vec::new(),
             system_note: None,
-            kind_label: Some("Google Chat Message Version".to_string()),
+            kind_label: Some(crate::kinds::GOOGLE_CHAT_MESSAGE_VERSION),
             source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
             branch: vec![branch.clone()],
             problems,
@@ -924,7 +926,10 @@ fn files(
             mime_type: mime_of(export),
             byte_len: None,
             source_url: None,
-            ref_id: Some(ChatAttachmentRow::pk_recipe(ctx.message_id, export)),
+            ref_id: Some(ChatAttachmentRow::edge_id(ctx.message_id, export)),
+            key: Some(FileKey::of::<ChatAttachmentRow>(
+                ChatAttachmentRow::attachment(ctx.message_id, export),
+            )),
         });
     }
     out
@@ -947,7 +952,7 @@ pub fn attachment_ids(m: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|f| f.get("export_name").and_then(Value::as_str))
         .filter(|n| !n.is_empty())
-        .map(|n| ChatAttachmentRow::pk_recipe(message_id, n))
+        .map(|n| ChatAttachmentRow::edge_id(message_id, n))
         .collect()
 }
 
@@ -1179,6 +1184,27 @@ mod tests {
             .collect();
         assert!(fields.contains(&("future_field".into(), "object{a}".into())));
         assert!(fields.contains(&("unsent_drafts".into(), "array(2)".into())));
+    }
+
+    /// A message a bot sent carries `secondary_message_key`, a second id
+    /// for it; it was reported as a key the render left unread.
+    #[test]
+    fn a_bots_second_message_id_is_no_problem() {
+        let m = msg(
+            "m1",
+            "t1",
+            json!({
+                "creator": {"name": "Ship's Computer", "email": "computer@enterprise.starfleet", "user_type": "Bot"},
+                "secondary_message_key": "INT:PN-170100000000000000001:0123456789abcdef",
+            }),
+        );
+        let chats = build("src", &[m], &[group()], &[]);
+        let problems: Vec<Option<&str>> = items(&chats)[0]
+            .problems
+            .iter()
+            .map(|p| p.field.as_deref())
+            .collect();
+        assert_eq!(problems, Vec::<Option<&str>>::new());
     }
 
     #[test]

@@ -14,10 +14,11 @@ use datalib_sql::{sql, sql_id, Sql};
 pub const ME: &str = "me";
 pub const CONVERSATIONS: &str = "conversations";
 pub const ATTACHMENTS: &str = "chatgpt_attachments";
+pub const REMOTE_MEDIA: &str = "chatgpt_remote_media";
 
 /// Names of the entity tables, in the order they should be iterated
 /// for full-table operations (truncate, full-DDL composition, etc.).
-pub const DATA_TABLES: &[&str] = &[ME, CONVERSATIONS, ATTACHMENTS];
+pub const DATA_TABLES: &[&str] = &[ME, CONVERSATIONS, ATTACHMENTS, REMOTE_MEDIA];
 
 /// `me` — the upstream `/backend-api/me` response.
 ///
@@ -61,6 +62,13 @@ pub const CONVERSATION_VOLATILE_PATHS: &[dr::VolatilePath] = &[&[
     "model_switcher_deny",
 ]];
 
+/// The project or custom GPT each conversation was held in, read off its
+/// payload: the render lists them by seeks over this index alone
+/// (docs/dev/doltlite.md, "An expression index over a payload field").
+pub const CONVERSATIONS_BY_GIZMO_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS conversations_by_gizmo \
+     ON conversations (json_extract(payload, '$.gizmo_id'))";
+
 pub const CONVERSATIONS_UPDATE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_update ON conversations(update_time)";
 
@@ -81,13 +89,42 @@ pub struct ConversationAttachmentRow {
     pub blake3: Option<String>,
 }
 
+/// `chatgpt_remote_media` — an edge from a conversation to an image its
+/// messages load from another host (`datalib_etl::remote_media`), keyed
+/// by the URL as it is fetched. Listed with its owner, from every string
+/// in it; `blake3` is NULL until a person lets it load and the download
+/// fetches it.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "chatgpt_remote_media")]
+pub struct ChatgptRemoteMediaRow {
+    pub id: String,
+    pub conversation_id: String,
+    pub url: String,
+    pub blake3: Option<String>,
+}
+
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "what each table holds is its sidecar's held_version",
-    apply: |conn| Box::pin(held_into_the_sidecar(conn)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "what each table holds is its sidecar's held_version",
+        apply: |conn| Box::pin(held_into_the_sidecar(conn)),
+    },
+    Migration {
+        version: 2,
+        name: "the remote media each stored conversation loads",
+        apply: |conn| {
+            Box::pin(datalib_etl::remote_media::add_and_list_stored::<ChatgptRemoteMediaRow>(
+                conn,
+                sql!(
+                    "chatgpt.migrate.list_remote_media",
+                    "SELECT id, json(payload) FROM conversations WHERE instr(json(payload), '//') > 0"
+                ),
+            ))
+        },
+    },
+];
 
 /// Rung 1. A conversation was held by its row's `update_time` matching
 /// the listing's at whole seconds, and an attachment by its edge having
@@ -150,8 +187,10 @@ pub fn full_ddl() -> Vec<String> {
         MeRow::ddl(),
         ConversationRow::ddl(),
         CONVERSATIONS_UPDATE_INDEX_DDL.to_string(),
+        CONVERSATIONS_BY_GIZMO_INDEX_DDL.to_string(),
     ];
     out.extend(ConversationAttachmentRow::all_ddl());
+    out.extend(ChatgptRemoteMediaRow::all_ddl());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }

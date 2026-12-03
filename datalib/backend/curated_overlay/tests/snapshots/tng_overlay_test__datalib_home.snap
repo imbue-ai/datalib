@@ -1,0 +1,107 @@
+---
+source: datalib/backend/curated_overlay/tests/tng.rs
+description: datalib_home/home.doltlite_db
+expression: dump
+---
+{
+  "_datalib_meta": [
+    {
+      "key": "datalib_version",
+      "tz_offset": "[redacted]",
+      "value": "[redacted]",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "doltlite_version",
+      "tz_offset": "[redacted]",
+      "value": "[redacted]",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "git_hash",
+      "tz_offset": "[redacted]",
+      "value": "[redacted]",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "schema_hash",
+      "tz_offset": "[redacted]",
+      "value": "f3683f8cc78250c75dc3d35d47bd2fff3a0c6e69cdea1f42678313bd58bf11ff",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "schema_version",
+      "tz_offset": "[redacted]",
+      "value": "0",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "shared_schema_version",
+      "tz_offset": "[redacted]",
+      "value": "2",
+      "written_at_utc": "[redacted]"
+    },
+    {
+      "key": "store_kind",
+      "tz_offset": "[redacted]",
+      "value": "home",
+      "written_at_utc": "[redacted]"
+    }
+  ],
+  "entries": [
+    {
+      "name": "Away missions",
+      "parent_uuid": null,
+      "target": null,
+      "uuid": "[Home Away missions]"
+    },
+    {
+      "name": "Bridge Operations Handbook",
+      "parent_uuid": "[Home Away missions]",
+      "target": "datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a",
+      "uuid": "[Home Away missions › Bridge Operations Handbook]"
+    },
+    {
+      "name": "Contacts",
+      "parent_uuid": null,
+      "target": "datalib:applet/datalib_contacts",
+      "uuid": "[Home Contacts]"
+    },
+    {
+      "name": "Missions",
+      "parent_uuid": "[Home Away missions]",
+      "target": "datalib:node/00000000-0000-8395-83d6-5ff519acb829",
+      "uuid": "[Home Away missions › Missions]"
+    },
+    {
+      "name": "Senior staff (Datalib)",
+      "parent_uuid": null,
+      "target": "datalib:node/[label Senior staff (Datalib)]",
+      "uuid": "[Home Senior staff (Datalib)]"
+    },
+    {
+      "name": "Senior staff folder",
+      "parent_uuid": "[Home Away missions]",
+      "target": null,
+      "uuid": "[Home Away missions › Senior staff folder]"
+    },
+    {
+      "name": "bridge",
+      "parent_uuid": "[Home Away missions]",
+      "target": "datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914",
+      "uuid": "[Home Away missions › bridge]"
+    },
+    {
+      "name": "ten-forward",
+      "parent_uuid": null,
+      "target": "datalib:node/00000000-0000-81e6-aaab-37bb9584a20e",
+      "uuid": "[Home ten-forward]"
+    },
+    {
+      "name": "tng_email",
+      "parent_uuid": "[Home Away missions]",
+      "target": "datalib:group/tng_email",
+      "uuid": "[Home Away missions › tng_email]"
+    }
+  ]
+}

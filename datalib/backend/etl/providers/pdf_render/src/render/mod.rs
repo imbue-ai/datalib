@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{close_open_blocks, escape_name_inline};
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
@@ -55,6 +55,8 @@ pub async fn load_targets(raw_dir: &Path) -> Result<Option<Vec<RenderTarget>>> {
 /// The corpus at one commit, with what the diff since the cursor named.
 pub struct Loaded {
     pub targets: Vec<RenderTarget>,
+    /// Every folder a PDF is in, at any depth, root-relative, each once.
+    pub folders: Vec<String>,
     /// The `pdf_scan_meta` row every document's absolute path comes from.
     pub scan_meta_id: Option<String>,
     pub scan: PdfScan,
@@ -81,6 +83,7 @@ pub async fn load(raw_dir: &Path, range: RawRange<'_>) -> Result<Option<Loaded>>
         let scan = scan_changed(&db, range).await?;
         Ok::<_, anyhow::Error>(Loaded {
             targets,
+            folders: db.folders().await?,
             scan_meta_id,
             scan,
         })
@@ -91,6 +94,11 @@ pub async fn load(raw_dir: &Path, range: RawRange<'_>) -> Result<Option<Loaded>>
     db.close().await;
     loaded.map(Some)
 }
+
+/// The render unit every folder is emitted under. It reads the paths
+/// whole, so a PDF added, moved or removed anywhere names it.
+pub const FOLDERS_RENDER_UNIT: &str = "folders";
+pub const FOLDERS_READ: &[&str] = &["pdf_paths"];
 
 /// What a document reads: its own row, every path that holds its bytes,
 /// and the scan row its absolute path is rooted at.
@@ -129,7 +137,7 @@ pub fn render_targets(
     targets: &[RenderTarget],
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary {
         converted: 0,
@@ -193,7 +201,7 @@ pub async fn render(
     raw_dir: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     // An unreadable store renders nothing. This wrapper does no deleting,
     // so unlike the processor's path it can treat the two alike.
@@ -244,7 +252,7 @@ fn render_one(
     content: Content,
     source_id: &str,
     doc_uuid: &str,
-) -> RenderedMarkdown {
+) -> RenderedDocument {
     let title = grid_rows::display_title(t.title.as_deref(), &t.rel_path);
 
     let front = front(t, &title);
@@ -315,10 +323,9 @@ fn render_one(
     let rows = grid_rows::rows_for_document(source_id, &meta, &page_rows, &folders.at);
     let node = grid_rows::document_node(source_id, &meta, &folders.at);
 
-    RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
-        markdown_uuid: doc_uuid.to_string(),
+    RenderedDocument {
+        text_hash_blake3: None,
+        document_uuid: doc_uuid.to_string(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         // The render unit is the raw row, not the document: the id carries a
@@ -329,7 +336,7 @@ fn render_one(
         sections,
         edges: Vec::new(),
         contacts: Vec::new(),
-        data_nodes: folders.nodes.into_iter().chain([node]).collect(),
+        data_nodes: vec![node],
         filings: folders.filings,
         photos: Vec::new(),
         problems,

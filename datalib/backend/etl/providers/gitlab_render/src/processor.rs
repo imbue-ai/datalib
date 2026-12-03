@@ -40,9 +40,16 @@ impl SourceRender for GitlabRender {
         for key in parsed.render.iter().flatten() {
             ctx.declare_render_unit(key, &[])?;
         }
+        datalib_etl_forge_render_common::emit_containers(
+            ctx,
+            &crate::render::PROFILE,
+            &parsed,
+            ctx.name,
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
-        let s =
-            render_gitlab(&parsed, ctx.name, ctx.progress, &mut on_doc).context("render_gitlab")?;
+        let blob_step = datalib_etl::blob_cas::step_of_tree(raw_path);
+        let s = render_gitlab(&parsed, ctx.name, &blob_step, ctx.progress, &mut on_doc)
+            .context("render_gitlab")?;
         ctx.finish(&s.render_units, parsed.head.as_deref())?;
         Ok(format!("rendered={}", s.rendered))
     }

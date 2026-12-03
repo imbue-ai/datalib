@@ -4,7 +4,7 @@
 //! Messenger writes for them too.
 
 use datalib_contact_schema::{ContactHandle, ContactKind, Detail, NormalizedContact};
-use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
+use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_facebook::ingest::schema_raw::FRIENDS_TABLE;
 use datalib_handle::Handle;
 
@@ -22,7 +22,7 @@ pub fn friends_profile(owner: &Owner) -> ContactRenderProfile {
     ContactRenderProfile {
         provider: Provider::Facebook,
         source_label: SOURCE_LABEL.to_string(),
-        contact_kind: "Contact".to_string(),
+        contact_kind: datalib_etl_contact_common::kinds::CONTACT,
         contact_entity_kind: ids::KIND_FRIEND,
         account: owner.account.clone(),
         render_version: RENDER_VERSION,
@@ -62,7 +62,10 @@ pub fn build_friends(friends: &[(String, Value)], owner: &Owner) -> Vec<ContactD
                 contact: person,
                 doc_uuid: id.uuid,
                 group_label: GROUP_LABEL.to_string(),
-                address_book: None,
+                address_book: Some(people_node(
+                    &owner.source_id,
+                    ids::people(&owner.source_id).uuid,
+                )),
                 groups: Vec::new(),
                 member_handles: Vec::new(),
                 upstream_account: None,

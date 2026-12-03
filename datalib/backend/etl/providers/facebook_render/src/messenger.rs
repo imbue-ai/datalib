@@ -27,9 +27,10 @@ pub fn messenger_profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::MESSENGER_STAMP_PRECISION,
         layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
         ..profile(
-            "Facebook Conversation",
-            "Facebook Message",
+            crate::kinds::FACEBOOK_CONVERSATION,
+            crate::kinds::FACEBOOK_MESSAGE,
             ids::KIND_CONVERSATION,
             TextFormat::Markdown,
         )
@@ -200,7 +201,7 @@ fn conversation(
         org_uuid: None,
         org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: chat.uuid,
+            document_uuid: chat.uuid,
             source_ref: None,
             items,
             orphan_reactions: Vec::new(),
@@ -636,7 +637,7 @@ mod tests {
         let [doc] = chats[0].render_units.as_slice() else {
             panic!("one document: {:?}", chats[0].render_units)
         };
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         assert!(doc.source_ref.is_none());
         let texts: Vec<&str> = doc.items.iter().filter_map(|i| i.text.as_deref()).collect();
         assert_eq!(texts, ["Engage.", "Now.", "later"]);

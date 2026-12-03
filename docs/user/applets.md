@@ -36,18 +36,19 @@ as `/applet/unified_grid_and_search_index/` does.
 | applet (`datalib-applet <name>`) | serves | a card in the app |
 |---|---|---|
 | `unified_grid_and_search_index` | search, the grid, the documents, what each source says about a handle | the grid and document view, built into the app |
-| `datalib_contacts` | your own contacts: which handles are one person, labels on people and senders | the person card and the contacts card, built into the app |
+| `datalib_contacts` | your own contacts: which handles are one person | the person card and the contacts card, built into the app |
+| `datalib_annotations` | what you say about anything: labels you make and nest, stars, thumbs up or down, comments | the Annotations card and every chip's *Annotate…*, built into the app |
 | `unified_time_series_index` | the time series, and their points over a range | the chart, built into the app |
 | `photos` | photos and videos | a contact sheet |
 | `slack` | one Slack mirror's channels and threads | a channel browser |
 
-The app's first-run screen writes the first two, and so does
+The app's first-run screen writes the first three, and so does
 `datalib-step examples <type> --append` into a config that has no grid
 and search index yet; it adds the time-series index when a source that
 has time series is the first.
 
-In the app, **Add data source** lists the contacts app and the photos
-applet under "Apps that read every source", each with a button that
+In the app, **Add data source** lists the contacts app, the Annotations
+app and the photos applet under "Apps that read every source", each with a button that
 turns it on or off; the Lightroom form offers the photos applet too,
 and editing a Lightroom source you already have is enough to turn it
 on. Turning one off takes its entry out of the config; anything it
@@ -58,6 +59,11 @@ stored stays on disk. From the command line, add the entry yourself:
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
 
 [[applets]]
 id = "photos"
@@ -88,10 +94,13 @@ has the parameters.
 | `GET /search/groups?q=&by=` | how many rows each group of a column holds |
 | `GET /search/keys`, `GET /search/values?key=&typed=&q=` | every key the search takes, and the values one takes |
 | `GET /docs` | the documents |
-| `GET /chat/{markdown_uuid}` | one document: its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
-| `GET /places/{parent}?after=&limit=` | the places directly in a place, a page at a time; `source:<id>` for those at a source's top ([below](#places)) |
-| `GET /sources_with_places` | the sources that hold places, by id: the ones a library's tree opens |
+| `GET /doc/{document_uuid}` | one document (`/chat/{document_uuid}`, its first name, answers the same): its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
+| `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
+| `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
+| `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "open"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
+| `POST /library/folder`, `/link`, `/rename`, `/move`, `/remove` | change *Home*, your folders and the links in them ([below](#home)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
+| `POST /said_by_sources` | `{"targets": […]}`: `{said: {<target>: [{kind, value, source_id}]}}`, what the sources said of each document, message or photo that a person's annotations say too: its labels, keywords, stars and pick, read off the index's terms |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
 | `GET /people/unfiled` | everyone who wrote and is on no contact, most first, as a typed table; `?not_real=true` adds the senders marked not real |
 | `GET /problems?q=` | what a step could not fully do to a record; each row says whether a person muted it (`muted`), and `muted:no` leaves the muted ones out |
@@ -127,29 +136,136 @@ language](searching.md#sorting-and-grouping) says. Each row carries:
 and `errors` say what it could not do ([when the search says
 no](searching.md#when-the-search-says-no)).
 
+### The Library tree
+
+Three routes read the Library tree, and each takes a node by its
+`datalib:` name (`node=`) and answers nodes by theirs:
+
+- `GET /library/children?node=`: what lies directly under the node, the
+  whole level, as `{"children": [ … ]}`;
+- `GET /library/node?node=`: the node itself, as its parent's level
+  lists it, as `{"node": … }`; 404 for one the library does not have;
+- `GET /library/path?node=`: where it lives (below).
+
+A node is named one of these ways:
+
+- `datalib:node/<uuid>`: an area of the tree Datalib makes (*Data*,
+  *Applets*, *Home*, *Manage*, and *Manage*'s *Sources* table,
+  *Comparisons*, *Indexes*, *Applets*, *Packages* and *config.toml*),
+  whose uuids are minted from their names
+  (`datalib_uri::library::Area`); a source's data, whose uuid is minted
+  from the source's id (`datalib_uri::library::source_data_uuid`); a
+  place of a source; a folder or a link of *Home*; a label you gave
+  contacts;
+- `datalib:group/<id>`: a source's group, which is its config and its
+  state; a comparison; or an index;
+- `datalib:step/<id>`: one of a group's steps;
+- `datalib:applet/<id>`: an applet;
+- `datalib:doc/<page>`: a document, read as its page's node.
+
+No `node` asks for the top. What each level holds:
+
+- the top: *Data*, *Applets*, *Home* (yours) and *Manage*, always in
+  that order;
+- *Data*: each source's data, in the config's order;
+- a source's data: the places at the source's top ([below](#places)),
+  in the source's order and then by name; a place: the places in it,
+  the same way;
+- a group: its steps, in the config's order; a comparison or an index,
+  then the places at its top;
+- *Applets*: the applets you open that the config runs, *Contacts*,
+  *Annotations* and *Time series*; *Annotations* holds the labels you
+  made, by name, which the Annotations applet places there, and a label
+  the labels inside it;
+- *Manage*: *Sources* (each source's group, in the config's order; the
+  app shows the Sources table when it is picked), *Comparisons* (each comparison of two of
+  a source's commits, a `diff` group), *Indexes* (each group with no type
+  that runs a step, such as the grid and search index), *Applets* (every
+  applet the config runs), *Packages* and *config.toml*;
+- *Home*: the folders and links directly under it, folders first, then
+  links, each by name; a folder, what is in it, the same way;
+- a link: what lies under what it names, as if it were there: a
+  source's places, a group's steps, a place's places. A link to a link
+  holds nothing.
+
+Every other node holds nothing: a step, a label with no labels inside
+it, an applet with no nodes, and *Manage*'s *Packages* and *config.toml*.
+What is filed under a label is the Annotations app's to list.
+
+Each child has its `name`, its `label` and `has_children`; a place also
+its `kind` and, when it is a document, its `doc`; a label you made its
+`kind` (`Label`), `"annotation_label": true` and its `description`, how
+many things are filed directly under it; a group its `mark`; a source's data its `mark` and its `source`, the
+source's id, which a link to it carries too; a folder or a link of
+*Home* `"home": true`, and
+a link its `target`, and `"gone": true` once the library no longer has
+what it names. A node with no name of its own (an untitled Notion
+discussion) is labelled by the first line of its text, alike in a level
+and alone. A step's `label` is the function its id ends in
+(`render_markdown`); the app draws it as its chip, named as the Sources
+table names it.
+
+Everything lives in one place in the tree, its **canonical location**,
+however many links point at it. `GET /library/path?node=` answers it
+as `path`, the names to open from the top down to the node: a source's
+data under *Data*, its group under *Manage* › *Sources* (a comparison
+or an index under *Manage*), a step under its group, a place under each
+place above it and the source's data, an applet under
+*Applets* (or *Manage* › *Applets* for one you do not open), a label
+under *Annotations* and the labels it is inside, a folder of *Home* under *Home* and the folders
+above it. A link of *Home* answers where what it names lives, as
+`realpath` follows a symlink, and a link to a link lives nowhere. What
+the tree does not list answers the path of where it lives and its own
+name as `open`, for the app to show there: a thread or a page that is
+no place, the nearest place above it and `datalib:doc/<uuid>`; one of
+your contacts (`datalib:contact/<uuid>`), *Contacts* and the contact,
+the one it was merged into for one merged away. A handle (`mailto:…`)
+can be on several contacts, so it lives nowhere: `node` refuses it.
+
+A `node` that is no such name is refused with a 400 that says how to
+name one, the spellings an earlier build took (`sources:`,
+`source:<id>`, `contacts:label:<label>`) among them.
+
+### Home
+
+*Home* is the part of the tree that is yours: folders you make, and
+links in them to anything with a `datalib:` name, or to a handle.
+Nothing else is in it,
+and nothing in it appears or goes on its own. A link to a source that
+was removed from the config stays, marked `gone`, with the name it had,
+until you remove it. Each route takes a JSON body and makes one change;
+a change that cannot be made is a 400 saying why.
+
+| Route | Body | |
+| --- | --- | --- |
+| `POST /library/folder` | `{"parent": <folder uuid or null>, "name": "Away missions"}` | makes a folder; null is *Home* itself. Answers `{"uuid"}` |
+| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "bridge"}` | puts a link in a folder. `target` is `datalib:group/<id>`, `datalib:step/<id>`, `datalib:applet/<id>`, a `doc`, `node`, `photo` or `contact` name, or a handle's link (`mailto:<address>`); `name` is what it shows once its target is gone. Answers `{"uuid"}` |
+| `POST /library/rename` | `{"uuid", "name"}` | renames a folder or a link |
+| `POST /library/move` | `{"uuid", "parent": …}` | moves a folder or a link into another folder, or to *Home*; never a folder into itself |
+| `POST /library/remove` | `{"uuid"}` | removes a link, or a folder and everything in it, never what a link names. Answers `{"removed": n}` |
+
+A folder or a link is named `datalib:node/<uuid>`, as a place is, by the
+uuid the route answered. *Home* is kept in
+`datalib_curated/datalib_home/home.doltlite_db`, each change one commit,
+and no reset or re-download touches it.
+
 ### Places
 
 A **place** is what you browse or filter by: an account, a label, a
 channel, a folder, a page with pages in it, never a thread or a message.
 Places sit in places: a channel in its workspace, a label in its account.
-`GET /places/{parent}` lists the places directly in one, by its uuid;
-`GET /places/source:<id>` those at a source's top, which are in no other.
-That is a library's tree, a level at a time. What else is directly in a
-place, its threads and its documents, is a search: `at:<uuid>` in
-[the query language](searching.md#keys), with `is:document` for a row a
-document.
+`GET /library/children?node=datalib:node/<uuid>` lists the places
+directly in one, and the `node` of a source's data those at the source's
+top, which are in no other: a library's tree, a level at a time
+([above](#the-library-tree)). What else is directly in a place, its
+threads and its documents, is a search: `at:<uuid>` in [the query
+language](searching.md#keys), with `is:document` for a row a document.
+A level is read whole, in the source's order and then by name; a place
+that is a document, such as a Notion page, carries its `doc`.
 
-- The answer is `{"places": […], "after": …, "at": …}`. `after` is a
-  cursor, null at the end of the level; send it back as
-  `?after=<cursor>` for the next page. `at` is the commit the page was
-  read at.
-- Each place has its `uuid`, its `kind` and `name`, its `sort_key` (its
-  level is in that order, then by uuid), and `places_below`: whether more
-  places lie under it. One that is a document, such as a Notion page, has
-  its `markdown_uuid`, the `link` that opens it and its `preview`, the
-  start of its text; the first two are null for any other.
-- `limit=` is 1 to 1000, 50 by default. A malformed request is a 400,
-  and every error is `{"error": "…"}`.
+An earlier build listed places at `GET /places/{parent}`, a page at a
+time, and the sources that hold any at `GET /sources_with_places`. Both
+are gone, and answer 404; the Library route answers the same.
 
 ### Reading any store with SQL
 
@@ -307,6 +423,14 @@ Links handles to contacts, and the proposals and review around that.
 [The contacts app](contacts_app.md) is its own page. It lists its routes
 itself, at `GET /applet/datalib_contacts/` and in `datalib-applet
 datalib_contacts --help`.
+
+## `datalib_annotations`
+
+What you say about anything with a name: labels you make and nest, a
+thing filed under any number of them, stars, a thumbs up or down, and
+comments. [The Annotations app](annotations_app.md) is its own page. It
+lists its routes itself, at `GET /applet/datalib_annotations/` and in
+`datalib-applet datalib_annotations --help`.
 
 ## `unified_time_series_index`
 

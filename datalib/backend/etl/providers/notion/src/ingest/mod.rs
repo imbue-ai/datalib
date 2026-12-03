@@ -13,6 +13,7 @@
 
 pub mod db;
 mod fetchers;
+pub mod ids;
 mod listing;
 pub mod markdown;
 pub mod official;
@@ -623,7 +624,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
-    let _ = datalib_etl_web::latchkey::ensure_curl_router();
     let db = opts.db.clone();
     let run_config = json!({
         "roots": opts.subtree_pages,

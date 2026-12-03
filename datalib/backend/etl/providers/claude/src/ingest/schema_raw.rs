@@ -19,6 +19,7 @@ pub const PROJECT_DOCS: &str = "project_docs";
 pub const PROJECT_DOCS_LISTINGS: &str = "project_docs_listings";
 pub const CONVERSATIONS: &str = "conversations";
 pub const ATTACHMENTS: &str = "claude_attachments";
+pub const REMOTE_MEDIA: &str = "claude_remote_media";
 pub const COWORK_SESSIONS: &str = "cowork_sessions";
 pub const COWORK_EVENTS: &str = "cowork_events";
 
@@ -30,6 +31,7 @@ pub const DATA_TABLES: &[&str] = &[
     PROJECT_DOCS_LISTINGS,
     CONVERSATIONS,
     ATTACHMENTS,
+    REMOTE_MEDIA,
     COWORK_SESSIONS,
     COWORK_EVENTS,
 ];
@@ -104,6 +106,13 @@ pub const PROJECT_DOCS_PROJECT_INDEX_DDL: &str =
 pub const CONVERSATIONS_ORG_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_org ON conversations(org_uuid)";
 
+/// The project each conversation is in, read off its payload: the render
+/// lists them by seeks over this index alone (docs/dev/doltlite.md, "An
+/// expression index over a payload field").
+pub const CONVERSATIONS_BY_PROJECT_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS conversations_by_project \
+     ON conversations (json_extract(payload, '$.project.uuid'))";
+
 pub const CONVERSATIONS_UPDATED_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_updated ON conversations(updated_at)";
 
@@ -147,6 +156,20 @@ pub struct ConversationAttachmentRow {
     pub blake3: Option<String>,
 }
 
+/// `claude_remote_media` — an edge from a conversation or a Cowork task to an image its
+/// messages load from another host (`datalib_etl::remote_media`), keyed
+/// by the URL as it is fetched. Listed with its owner, from every string
+/// in it; `blake3` is NULL until a person lets it load and the download
+/// fetches it.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "claude_remote_media")]
+pub struct ClaudeRemoteMediaRow {
+    pub id: String,
+    pub conversation_uuid: String,
+    pub url: String,
+    pub blake3: Option<String>,
+}
+
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
 pub const LADDER: &[Migration] = &[
@@ -160,7 +183,39 @@ pub const LADDER: &[Migration] = &[
         name: "cowork events are keyed by their session",
         apply: |conn| Box::pin(cowork_events_by_session(conn)),
     },
+    Migration {
+        version: 3,
+        name: "the remote media each stored conversation and Cowork task loads",
+        apply: |conn| Box::pin(list_remote_media(conn)),
+    },
 ];
+
+/// Rung 3. A store from before Cowork has no `cowork_events` until the
+/// open that follows the ladder makes it.
+async fn list_remote_media(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    let has_events: bool = sql!(
+        "claude.migrate.remote_media.cowork_events_table_exists",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cowork_events')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    let records = if has_events {
+        sql!(
+            "claude.migrate.remote_media.list_conversations_and_events",
+            "SELECT id, json(payload) FROM conversations WHERE instr(json(payload), '//') > 0
+             UNION ALL
+             SELECT session_id, json(payload) FROM cowork_events
+              WHERE instr(json(payload), '//') > 0"
+        )
+    } else {
+        sql!(
+            "claude.migrate.remote_media.list_conversations",
+            "SELECT id, json(payload) FROM conversations WHERE instr(json(payload), '//') > 0"
+        )
+    };
+    datalib_etl::remote_media::add_and_list_stored::<ClaudeRemoteMediaRow>(conn, records).await
+}
 
 /// Rung 2. The events go into a table keyed `(session_id, id)` as
 /// [`CoworkEventRow`] declares it, then take the old one's name; the
@@ -312,11 +367,13 @@ pub fn full_ddl() -> Vec<String> {
         ConversationRow::ddl(),
         CONVERSATIONS_ORG_INDEX_DDL.to_string(),
         CONVERSATIONS_UPDATED_INDEX_DDL.to_string(),
+        CONVERSATIONS_BY_PROJECT_INDEX_DDL.to_string(),
         CoworkSessionRow::ddl(),
         CoworkEventRow::ddl(),
     ];
     out.extend(CoworkEventRow::index_ddls());
     out.extend(ConversationAttachmentRow::all_ddl());
+    out.extend(ClaudeRemoteMediaRow::all_ddl());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }

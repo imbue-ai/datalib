@@ -106,7 +106,7 @@ fn serve_runs_one_sync_after_another_until_sigterm() {
             String::from_utf8_lossy(&out.stderr).contains("following request"),
             "sync {n} was not served by `serve`, which should still hold the loop: {out:?}"
         );
-        events.wait_for("sync_over");
+        events.wait_for("idle");
         assert_eq!(runs(root), n, "the source runs once per sync");
     }
     assert!(
@@ -115,10 +115,11 @@ fn serve_runs_one_sync_after_another_until_sigterm() {
         events.seen
     );
 
-    // SAFETY: a plain kill(2) of a child this test spawned.
-    unsafe {
-        libc::kill(serve.id() as i32, libc::SIGTERM);
-    }
+    rustix::process::kill_process(
+        rustix::process::Pid::from_child(&serve),
+        rustix::process::Signal::TERM,
+    )
+    .expect("SIGTERM serve");
     let deadline = Instant::now() + Duration::from_secs(60);
     let status = loop {
         if let Some(status) = serve.try_wait().expect("wait for serve") {

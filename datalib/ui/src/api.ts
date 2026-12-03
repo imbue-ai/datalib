@@ -26,10 +26,10 @@ export type DiffStatus = "added" | "removed" | "modified" | "unchanged";
 export type SearchRow = {
   uuid: string;
   conversation_uuid: string;
-  // FK into the markdowns table: the rendered document the row is part
-  // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{markdown_uuid}` is
+  // FK into the documents table: the rendered document the row is part
+  // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{document_uuid}` is
   // asked for when the user clicks a row in the preview pane.
-  markdown_uuid: string | null;
+  document_uuid: string | null;
   message_index: number | null;
   snippet: string;
   sender: string;
@@ -57,7 +57,6 @@ export type SearchRow = {
   org_uuid: string;
   // Human-readable org name (from /api/organizations). Empty when missing.
   org_name: string;
-  entire_chat: string;
   // The provider's human label ("Slack") — a property of the source
   // *type*. Two Slack workspaces both say "Slack"; source_id is what
   // separates them.
@@ -207,16 +206,16 @@ export type SearchResponse = RowsResponse<SearchRow> & { query_echo: QueryEcho }
 // the same as the grid row's `uuid` column.
 // One row from the `edges` table joined with the destination
 // markdown's title. The backend produces this list on every
-// `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{uuid}` response — see `EdgeRowOut` in
+// `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{uuid}` response — see `EdgeRowOut` in
 // `datalib/backend/core/src/repo.rs`. `src_anchor_uuid`/
 // `dst_anchor_uuid` reference values the renderer emits as
 // `data-section-uuid` attributes in the body; null means the
 // corresponding side is the whole document.
 export type EdgeOut = {
   edge_uuid: string;
-  src_markdown_uuid: string;
+  src_document_uuid: string;
   src_anchor_uuid: string | null;
-  dst_markdown_uuid: string;
+  dst_document_uuid: string;
   dst_anchor_uuid: string | null;
   label: string | null;
   dst_title: string | null;
@@ -275,8 +274,8 @@ export type BodyPiece = { uuid: string | null; class?: string | null; md: string
 export type BodyFold = { fold: string; summary: string; pieces: BodyNode[] };
 export type BodyNode = BodyPiece | BodyFold;
 
-export type ChatResponse = {
-  markdown_uuid: string;
+export type DocumentResponse = {
+  document_uuid: string;
   name: string | null;
   account: string | null;
   project: string | null;
@@ -310,11 +309,11 @@ export type ChatResponse = {
   errors?: string[];
 };
 
-// One rendered document (a `markdowns` row), as listed by the applet
-// for the document-picker card. `markdown_uuid` is the same UUID
-// `documentView(...)` / `{UNIFIED_GRID_AND_SEARCH_INDEX}/chat/{uuid}` take.
+// One rendered document (its document row), as listed by the applet
+// for the document-picker card. `document_uuid` is the same UUID
+// `documentView(...)` / `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{uuid}` take.
 export type DocEntry = {
-  markdown_uuid: string;
+  document_uuid: string;
   title: string | null;
   kind: string;
   provider: string;
@@ -324,44 +323,42 @@ export type DocEntry = {
 // A document's images on remote hosts are held back until a person lets
 // them load. A decision is an allow row in `system/remote_media`, and the
 // server is the one judge of what a row covers: the page asks it which
-// of a document's references may load, and the bytes of a URL let
-// through are fetched once by the server into its download CAS and
-// served from there. Mirrors `app_schema::remote_media` and
-// `http/src/remote_media.rs`.
+// of a document's references may load, and the source's download fetches
+// those into its own blob store, where the page loads them by their key.
+// Mirrors `app_schema::remote_media` and `http/src/remote_media.rs`.
 
-export type AllowScope = "url" | "document" | "host" | "source";
+export type AllowScope = "url" | "document" | "host" | "source" | "record";
 
 export type RemoteAllow = {
   allow_uuid: string;
   scope: AllowScope;
-  /// The URL, the document's markdown uuid, the host, or the source's id.
+  /// The URL, the document's document uuid, the host, or the source's id.
   key: string;
   created_at_utc: string;
   tz_offset: string | null;
 };
 
-/// The two tables as typed tables, for `tableView({ url })`.
+/// The allow rows as a typed table, for `tableView({ url })`.
 export const REMOTE_ALLOW_TABLE = "/api/remote_media/allow";
-export const REMOTE_FETCHED_TABLE = "/api/remote_media/fetched";
 
 /// What a document is, for the rows that name it or its source; sent
-/// with every ask and every fetch, since a `document` or `source` row
-/// covers only what is loaded for it.
+/// with every ask, since a `document` or `source` row covers only what is
+/// loaded for it.
 export type RemoteContext = { document: string | null; source: string | null };
 
-function remoteContextParams(ctx: RemoteContext): string {
-  const p = new URLSearchParams();
-  if (ctx.document) p.set("document", ctx.document);
-  if (ctx.source) p.set("source", ctx.source);
-  const s = p.toString();
-  return s ? `&${s}` : "";
-}
-
-/// A remote image or media file, fetched by the server on the page's
-/// behalf — and only when a row lets it: the app's CSP lets the page
-/// reach no remote host itself (`cards/remoteMedia.ts`).
-export function remoteMediaUrl(url: string, ctx: RemoteContext): string {
-  return `/api/remote_media?url=${encodeURIComponent(url)}${remoteContextParams(ctx)}`;
+/// Which of the file keys a body names hold bytes in their source's blob
+/// store, by address (`datalib/backend/blob_store/README.md`).
+export async function checkKeys(addresses: string[], signal?: AbortSignal): Promise<Set<string>> {
+  if (addresses.length === 0) return new Set();
+  const r = await fetch("/api/data/held", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ addresses }),
+    signal,
+  });
+  if (!r.ok) throw new Error(`POST /api/data/held → ${r.status}: ${await r.text()}`);
+  const { held } = (await r.json()) as { held: string[] };
+  return new Set(held);
 }
 
 /// Which of `urls` a row lets load for `ctx`, each with its row. A
@@ -421,45 +418,6 @@ export function fetchDocs(signal?: AbortSignal): Promise<DocEntry[]> {
   return getJson<DocEntry[]>(`${UNIFIED_GRID_AND_SEARCH_INDEX}/docs`, signal);
 }
 
-// --- The places of a library's tree ------------------------------------------
-// `GET /places/{parent}` (applets/src/unified_grid_and_search_index/places.rs;
-// docs/user/applets.md § "Places"). Hand-kept in step with it.
-
-/// One place, as `/places` lists it.
-export type Place = {
-  uuid: string;
-  sort_key: string;
-  kind: string;
-  name: string | null;
-  preview: string | null;
-  /// The document it is; null for a place that is none.
-  markdown_uuid: string | null;
-  link: string | null;
-  /// Whether places lie below it.
-  places_below: boolean;
-};
-
-export type PlacesPage = {
-  places: Place[];
-  /// The cursor past the page, null at the end of the level.
-  after: string | null;
-  at: string | null;
-};
-
-/// A page of the places directly in `parent`: its uuid, or `source:<id>`
-/// for those at a source's top (`cards/library.ts::sourceTop`).
-export function fetchPlaces(
-  parent: string,
-  opts: { after?: string; limit?: number },
-  signal?: AbortSignal,
-): Promise<PlacesPage> {
-  const q = new URLSearchParams();
-  if (opts.after) q.set("after", opts.after);
-  if (opts.limit) q.set("limit", String(opts.limit));
-  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/places/${encodeURIComponent(parent)}`;
-  return getJson<PlacesPage>(`${path}?${q}`, signal);
-}
-
 /// One node of the tree, by uuid: what a `datalib:node/…` link opens.
 export type TreeNodeAbout = {
   uuid: string;
@@ -467,7 +425,7 @@ export type TreeNodeAbout = {
   kind: string;
   name: string | null;
   /// The document it is, or null for a node that is none.
-  markdown_uuid: string | null;
+  document_uuid: string | null;
 };
 
 /// The node `uuid` names; an `ApiError` with status 404 when the index
@@ -477,11 +435,115 @@ export function fetchNode(uuid: string, signal?: AbortSignal): Promise<TreeNodeA
   return getJson<TreeNodeAbout>(path, signal, { toast: false });
 }
 
-/// The sources that hold places at their top, by id: the ones a library's
-/// tree opens.
-export async function fetchSourcesWithPlaces(signal?: AbortSignal): Promise<string[]> {
-  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/sources_with_places`;
-  return (await getJson<{ sources: string[] }>(path, signal)).sources;
+/// One node of the Library tree, as `GET …/library/children` answers it
+/// (`applets/src/unified_grid_and_search_index/library.rs`). Hand-kept in
+/// step with it.
+export type LibraryChild = {
+  /// The `datalib:` name it is called by: what to ask for to open it.
+  name: string;
+  label: string;
+  kind?: string;
+  /// A word drawn after the label: how much is filed under a person's
+  /// label.
+  description?: string;
+  has_children: boolean;
+  /// The document a place is, when it is one.
+  doc?: string;
+  /// A source's mark, by its icon name.
+  mark?: string;
+  /// The source whose data this node is, or a link names: drawn as that
+  /// source's group, which lives under Manage › Sources.
+  source?: string;
+  /// A folder or a link a person keeps under Home.
+  home?: boolean;
+  /// What a link names, a `datalib:` name.
+  target?: string;
+  /// A link whose target the library no longer has.
+  gone?: boolean;
+  /// A label a person made, in the Annotations app: drawn with ✊.
+  annotation_label?: boolean;
+};
+
+/// What lies directly under one node of the Library tree, whatever kind
+/// it is; `null` asks for the top.
+export async function fetchLibraryChildren(
+  node: string | null,
+  signal?: AbortSignal,
+): Promise<LibraryChild[]> {
+  const query = node === null ? "" : `?node=${encodeURIComponent(node)}`;
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/children${query}`;
+  return (await getJson<{ children: LibraryChild[] }>(path, signal)).children;
+}
+
+/// One node of the Library tree itself, as the level holding it lists it;
+/// an `ApiError` with status 404 when the library has none.
+export async function fetchLibraryNode(node: string, signal?: AbortSignal): Promise<LibraryChild> {
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/node?node=${encodeURIComponent(node)}`;
+  return (await getJson<{ node: LibraryChild }>(path, signal, { toast: false })).node;
+}
+
+/// Where a node of the Library tree lives, its canonical path: the nodes
+/// to open from the top down to it, and, for one the tree does not list
+/// (a thread, a contact), its name, to show at the last of them. A link
+/// of Home answers where what it names lives. An `ApiError` with status
+/// 404 for a node the library does not have.
+export async function fetchLibraryPath(node: string, signal?: AbortSignal): Promise<LibraryPath> {
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/path?node=${encodeURIComponent(node)}`;
+  return getJson<LibraryPath>(path, signal, { toast: false });
+}
+
+export type LibraryPath = { path: string[]; open?: string };
+
+/// One change to Home (`applets/src/unified_grid_and_search_index/home.rs`):
+/// `POST …/library/<what>`, answered with what it made or did, or refused
+/// with why (`{"error": …}`).
+async function changeHome<T>(what: string, body: unknown): Promise<T> {
+  const url = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/${what}`;
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await r.text();
+  if (!r.ok) {
+    let why = text.trim();
+    try {
+      why = (JSON.parse(text) as { error?: string }).error ?? why;
+    } catch {
+      // Not the applet's own JSON: say what came.
+    }
+    throw new Error(why || `POST ${url} → ${r.status}`);
+  }
+  return JSON.parse(text) as T;
+}
+
+/// Makes a folder in `parent` (null: Home itself); answers its uuid.
+export async function makeHomeFolder(parent: string | null, name: string): Promise<string> {
+  return (await changeHome<{ uuid: string }>("folder", { parent, name })).uuid;
+}
+
+/// Puts a link to `target` in `parent`, called `name` until the target is
+/// gone; answers its uuid.
+export async function makeHomeLink(
+  parent: string | null,
+  target: string,
+  name: string,
+): Promise<string> {
+  return (await changeHome<{ uuid: string }>("link", { parent, target, name })).uuid;
+}
+
+export async function renameHomeEntry(uuid: string, name: string): Promise<void> {
+  await changeHome("rename", { uuid, name });
+}
+
+export async function moveHomeEntry(uuid: string, parent: string | null): Promise<void> {
+  await changeHome("move", { uuid, parent });
+}
+
+/// Removes a folder or a link, and everything in a folder; answers how
+/// many entries went.
+export async function removeHomeEntry(uuid: string): Promise<number> {
+  return (await changeHome<{ removed: number }>("remove", { uuid })).removed;
 }
 
 // --- The embedding map ------------------------------------------------------
@@ -492,7 +554,7 @@ export async function fetchSourcesWithPlaces(signal?: AbortSignal): Promise<stri
 export const EMBEDDING_MAP_STEP = "unified_grid_and_search_index/embedding_map";
 
 export type MapPoint = {
-  markdown_uuid: string;
+  document_uuid: string;
   x: number;
   y: number;
   title: string;
@@ -532,12 +594,12 @@ export async function fetchEmbeddingMap(signal?: AbortSignal): Promise<Embedding
 /// The documents a filter matches, in the grid's search-bar grammar.
 export async function fetchMapMatches(q: string, signal?: AbortSignal): Promise<Set<string>> {
   const params = new URLSearchParams({ q });
-  const r = await getJson<{ markdown_uuids: string[]; errors?: string[] }>(
+  const r = await getJson<{ document_uuids: string[]; errors?: string[] }>(
     `${UNIFIED_GRID_AND_SEARCH_INDEX}/embedding_map/matches?${params.toString()}`,
     signal,
   );
   for (const e of r.errors ?? []) pushToast(e);
-  return new Set(r.markdown_uuids);
+  return new Set(r.document_uuids);
 }
 
 // --- search index state ----------------------------------------------------
@@ -554,7 +616,7 @@ export type IndexStateResponse = {
   // index.sqlite, so every document is legitimately un-indexed.
   index_present: boolean;
   summary: { documents: number; embedded: number };
-  // markdown_uuid → state. Every requested uuid appears.
+  // document_uuid → state. Every requested uuid appears.
   docs: Record<string, DocIndexState>;
   errors?: string[];
 };
@@ -563,13 +625,13 @@ export type IndexStateResponse = {
 // because the uuid list is as long as the grid's result set; the
 // backend dedupes and caps it.
 export async function fetchIndexState(
-  markdownUuids: string[],
+  documentUuids: string[],
   signal?: AbortSignal,
 ): Promise<IndexStateResponse> {
   const r = await fetch(`${UNIFIED_GRID_AND_SEARCH_INDEX}/index_state`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ markdown_uuids: markdownUuids }),
+    body: JSON.stringify({ document_uuids: documentUuids }),
     signal,
   });
   if (!r.ok) {
@@ -848,13 +910,13 @@ export async function fetchGroups<Row = SearchRow>(
 
 /// Where a page of a document starts: at an item's piece, or before or
 /// after a cursor a page gave; the first page with none.
-export type ChatPage = { limit: number; at?: string; before?: number; after?: number };
+export type DocumentPage = { limit: number; at?: string; before?: number; after?: number };
 
-export function fetchChat(
-  markdownUuid: string,
-  page?: ChatPage,
+export function fetchDocument(
+  documentUuid: string,
+  page?: DocumentPage,
   signal?: AbortSignal,
-): Promise<ChatResponse> {
+): Promise<DocumentResponse> {
   // A document's id names it alone — no disambiguation needed.
   const q = new URLSearchParams({ pieces: "true" });
   if (page) {
@@ -863,16 +925,19 @@ export function fetchChat(
     if (page.before !== undefined) q.set("before", String(page.before));
     if (page.after !== undefined) q.set("after", String(page.after));
   }
-  return getJson<ChatResponse>(
-    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(markdownUuid)}?${q}`,
+  return getJson<DocumentResponse>(
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/doc/${encodeURIComponent(documentUuid)}?${q}`,
     signal,
   );
 }
 
 /// A document's markdown whole, as one string.
-export async function fetchChatBody(markdownUuid: string, signal?: AbortSignal): Promise<string> {
+export async function fetchDocumentBody(
+  documentUuid: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const doc = await getJson<{ body?: string }>(
-    `${UNIFIED_GRID_AND_SEARCH_INDEX}/chat/${encodeURIComponent(markdownUuid)}`,
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/doc/${encodeURIComponent(documentUuid)}`,
     signal,
   );
   return doc.body ?? "";
@@ -881,7 +946,7 @@ export async function fetchChatBody(markdownUuid: string, signal?: AbortSignal):
 // --- Config / setup API ----------------------------------------------------
 
 // One thing wrong with the config, and how much of it that costs.
-// Mirrors `datalib_dag::diagnostics` — see that module for why there
+// Mirrors `datalib_config::diagnostics` — see that module for why there
 // are four severities and not two. In short:
 export type Severity = "fatal" | "rejected" | "blocked" | "warning";
 
@@ -944,9 +1009,9 @@ export type ConfigResponse = {
   // The launch's upgrade (dag/README.md §"Upgrading a root"): the raw
   // stores being migrated, then what is offered for a re-render.
   upgrade: Upgrade;
-  // The newest "Free up disk space" since the server started, while it
+  // The newest "Compact the library" since the server started, while it
   // runs and after; null when there has been none.
-  free_space: FreeSpace | null;
+  compaction: Compaction | null;
 };
 
 /// How a pass over the steps stands with one of them. A step that shrank
@@ -959,6 +1024,11 @@ export type PassRow = {
 };
 
 export type Upgrade = {
+  // The upgrade is not over: the prepare pass runs, or a step it marked
+  // `needs_rerun` has not run again (or been turned off), or the request
+  // re-running them is still open. What the app shows may be incomplete
+  // meanwhile; the upgrade pill says so.
+  upgrading: boolean;
   // The prepare pass is running: a step it has not reached, and what
   // reads one, waits for it.
   migrating: boolean;
@@ -970,10 +1040,13 @@ export type Upgrade = {
   // The steps whose `--prepare` run reported `needs_rerun`: the roots of
   // the re-render the app offers. Empty while migrating.
   rerender: string[];
+  // The request the server opened to re-run them, while it is open. It
+  // reaches the index below them, and every other sync waits for it.
+  request: string | null;
 };
 
-/// Mirrors `supervisor::FreeSpace` (dag/README.md §"Resets and purges").
-export type FreeSpace = {
+/// Mirrors `supervisor::Compaction` (dag/README.md §"Resets and purges").
+export type Compaction = {
   id: string;
   // `compact` when old versions of rendered documents go too.
   kind: JobKind;
@@ -1065,14 +1138,14 @@ export type DagStep = {
   inputs: string[];
   outputs: string[];
   deps: string[];
-  // What this step did the last time a run reached it, from the
-  // runner's own state — so a run started from a terminal shows up here
+  // What this step did the last time a sync reached it, from the
+  // runner's own state — so a sync started from a terminal shows up here
   // exactly like one the app kicked off. Null when never reached.
   last_run: DagStepRun | null;
-  // What it is doing in the run currently in flight. Null means the
-  // scheduler hasn't reached it, which reads as queued.
+  // What it is doing, or did, for the sync `run` names. Null means that
+  // sync has not reached it, which reads as queued.
   current_state: DagRunState | null;
-  // What the step has reported in the current run, from the run store
+  // What the step's newest invocation has reported, from the run store
   // (system/runs/runs.sqlite). Null when it has reported nothing — which is
   // not zero, and should read as a spinner rather than an empty bar.
   progress: DagStepProgress | null;
@@ -1086,7 +1159,7 @@ export type DagStep = {
 export type DagStepProgress = {
   msg: string | null;
   metrics: Record<string, number>;
-  // `warn` and `error` log lines so far this run.
+  // `warn` and `error` log lines so far in its newest invocation.
   errors: number;
   // For a running step: seconds since any metric moved (since it
   // started, if none did), and since it last logged. A long progress
@@ -1102,9 +1175,13 @@ export type DagStepProgress = {
 // on them.
 
 export type DagStepRun = {
-  // The run it happened in — what `/api/runs/{run}/log` takes. Empty
-  // for a record written before runs had ids.
+  // The run (the request) its last invocation served — what
+  // `/api/runs/{run}/log` takes. Empty for an outcome an older build
+  // recorded.
   run_id: string;
+  // That invocation, what `invocation:` in the log's search takes. Empty
+  // for an outcome an older build recorded.
+  invocation_id: string;
   started_at: string;
   finished_at: string | null;
   // Empty while the step is still running.
@@ -1113,6 +1190,8 @@ export type DagStepRun = {
   error: string | null;
 };
 
+// The sync in flight — the oldest open request — or the one that closed
+// last.
 export type DagRun = {
   run_id: string;
   started_at: string;
@@ -1413,7 +1492,7 @@ export type Timeseries = {
 export type Quantity = {
   /// Null when there is no figure; `note` then says why in a word.
   value: number | null;
-  /// `count` or `seconds`.
+  /// `count`, `bytes` or `seconds`.
   unit: string;
   note?: string | null;
   detail?: string | null;
@@ -1557,6 +1636,7 @@ export type DashboardSeries = { name: string; labels: string; points: Sample[] }
 export type DashboardStep = {
   id: string;
   /// Took part in the run shown; nothing below is set when it did not.
+  /// What is set is its newest invocation in that run.
   in_run: boolean;
   state: string | null;
   attempt: number | null;
@@ -1636,8 +1716,11 @@ export type HistoryCommit = {
   committer: string;
   date: string;
   message: string;
-  /// The run that made the commit, when the message ends in the step's
-  /// ` run=<id>` stamp — the job id, when the app ran it.
+  /// The invocation that made the commit, when the message ends in the
+  /// step's ` invocation=<id>` stamp: what its log is filed under.
+  invocation: string | null;
+  /// The run an older build's step made the commit in, when the message
+  /// ends in the ` run=<id>` stamp those builds wrote instead.
   run: string | null;
   /// Every table, largest first, as of this commit.
   tables: HistoryTable[];
@@ -1710,11 +1793,12 @@ export async function resetSteps(targets: string[]): Promise<"done" | "queued"> 
   return r.status === 202 ? "queued" : "done";
 }
 
-/// Give back the disk no commit of any store reaches; with
+/// Give back the disk no commit of any store reaches and write each store
+/// back in order; with
 /// `dropOldVersions`, also fold the history of every rendered document
 /// store into one commit (`step_protocol.md` § Compact and collect). "queued" when it is still going after the server's wait.
-export async function freeDiskSpace(dropOldVersions: boolean): Promise<"done" | "queued"> {
-  const r = await post("/api/free_disk_space", {
+export async function compactLibrary(dropOldVersions: boolean): Promise<"done" | "queued"> {
+  const r = await post("/api/compact", {
     drop_old_versions_on_derived_data: dropOldVersions,
   });
   return r.status === 202 ? "queued" : "done";
@@ -1740,17 +1824,58 @@ export async function purgeGroups(groups: string[]): Promise<"done" | "queued"> 
 // page of the app in a tab (what `telemetry.ts` reported from it).
 export type LogProcess = "dag" | "step" | "http" | "applet" | "ui";
 
-// One run. A job started from the app has the job's id as its run id.
+// One run: a request (a sync someone asked for) or a job (a reset,
+// freeing disk, the prepare pass), with the invocations started for it;
+// or a run an older build recorded per stretch of the loop being busy
+// (`old`), shown as it was recorded.
 export type RunInfo = {
   run_id: string;
   started_at_utc: string;
+  // Null while it is open.
   finished_at_utc: string | null;
   tz_offset: string | null;
-  // What the run is for, and why it started; null for a run an older build
-  // recorded.
-  kind: RunKind | null;
+  // `sync` for a request; the job's kind (`reset`, `compact`, `collect`,
+  // `purge`, `prepare`) for a job; an old run's own word.
+  kind: RunKind | string | null;
+  // A sentence: who asked, and for what.
   reason: string | null;
+  // Who opened it; null for an old run.
+  by: string | null;
+  // How it ended: `done`, `failed` or `stopped`; null while open, and for
+  // an old run.
+  outcome: string | null;
+  old: boolean;
 };
+
+// One invocation: one process the loop started for one step, its retries
+// included, as the run store keeps it.
+export type InvocationInfo = {
+  invocation_id: string;
+  step: string;
+  group_id: string | null;
+  // The verb appended to its command for one a job started (`prepare`,
+  // `reset`, …); null for a step's own run.
+  verb: string | null;
+  // `running`, then how it ended.
+  state: DagRunState | string;
+  attempt: number;
+  started_at_utc: string;
+  finished_at_utc: string | null;
+  // The `DATALIB_DAG_NOW` it was handed.
+  now: string | null;
+  error: string | null;
+  msg: string | null;
+  exit_code: number | null;
+  signal: number | null;
+  updated_at_utc: string;
+  tz_offset: string | null;
+};
+
+// The invocations started for one request or job, oldest first; none for
+// an old run.
+export function fetchInvocations(run: string, signal?: AbortSignal): Promise<InvocationInfo[]> {
+  return getJson<InvocationInfo[]>(`/api/runs/${encodeURIComponent(run)}/invocations`, signal);
+}
 
 // One process the store holds: a run of the runner, one attempt of one
 // of its steps, a launch of the server, an applet it started, or a page.
@@ -1758,8 +1883,11 @@ export type RunInfo = {
 export type ProcessInfo = {
   process_id: string;
   process: LogProcess | string;
-  // The run it belonged to; null for the server and a page.
+  // The run an older build filed it under; null for every process this
+  // build records.
   run_id: string | null;
+  // For a step's attempt: the invocation it is an attempt of.
+  invocation_id: string | null;
   // For a step's attempt: which step, which attempt.
   step: string | null;
   attempt: number | null;
@@ -1780,9 +1908,10 @@ export type ProcessInfo = {
   peak_rss_bytes: number | null;
 };
 
-// Processes newest first; `run` narrows to one run's (its runner and
-// its steps' attempts), `process` to one kind (`http`: the server's
-// launches; `ui`: pages of the app).
+// Processes newest first; `run` narrows to one run's (the attempts of a
+// request's or job's invocations, or an old run's runner and steps),
+// `process` to one kind (`http`: the server's launches; `ui`: pages of
+// the app).
 export function fetchProcesses(
   opts: { run?: string; process?: string; limit?: number } = {},
   signal?: AbortSignal,
@@ -1801,14 +1930,18 @@ export function fetchProcesses(
 export type RunLogLine = {
   // Assigned by the store, monotone within it; the tail cursor.
   seq: number;
-  // Null for a line written outside any run: the server's own.
+  // The run an older build filed the line under; null for every line this
+  // build writes.
   run_id: string | null;
+  // The invocation of `step` the line is about; null for a line about
+  // none (the runner's or the server's own) and for an old run's.
+  invocation_id: string | null;
   // The process that wrote it.
   process_id: string;
   // A word this build may not know, like `level`; null when the store
   // no longer has the process.
   process: LogProcess | string | null;
-  // Null for a line about the run, or the server, rather than one step.
+  // Null for a line about the runner, or the server, rather than one step.
   step: string | null;
   // The config's `[[groups]]` entry the step is filed under; null for a
   // line with no step, or a step outside any group.
@@ -1832,7 +1965,8 @@ export type RunLogLine = {
   git_hash: string | null;
 };
 
-// Recent runs, newest first; with `step`, only the runs it took part in.
+// Recent runs, newest first; with `step`, only the runs an invocation of
+// it served (and old runs it took part in).
 export function fetchRuns(
   opts: { step?: string; limit?: number } = {},
   signal?: AbortSignal,

@@ -2,25 +2,6 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
-=== github 00000000-0000-86ca-b619-fba6c161d728 github storage
---- chunk 0
-title: github storage | text: Source: github
-
-# github — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `github/ingest` | <size> | 2 files | `00000000` |
-| Store | ingest | `github/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `github/ingest/entities.doltlite_db#coverage` |  | 3 rows | `00000000` |
-| Table | ingest | `github/ingest/entities.doltlite_db#issue_comments` |  | 2 rows | `00000000` |
-| Table | ingest | `github/ingest/entities.doltlite_db#listed_change_requests` |  | 2 rows | `00000000` |
-| Table | ingest | `github/ingest/entities.doltlite_db#pr_review_comments` |  | 4 rows | `00000000` |
-| Table | ingest | `github/ingest/entities.doltlite_db#pr_reviews` |  | 2 rows | `00000000` |
-| Table | ingest | `github/ingest/entities.doltlite_db#pull_requests` |  | 2 rows | `00000000` |
-| Table | ingest | `github/ingest/entities.doltlite_db#self_identity` |  | 1 row | `00000000` |
-
 === github 0b75b9f9-4400-87fe-99ef-2db45ad92cb6 Recalibrate replicator templates for Earl Grey, hot
 --- chunk 0
 title: Recalibrate replicator templates for Earl Grey, hot | text: Source: GitHub
@@ -88,13 +69,13 @@ Disables holodeck weapons fire when safeties are off, with audible warning.
 
 Fixes #41.
 ## Reviews
+## jlpicard PENDING (no timestamp)
+
+Mr. Data, I will answer your second edge case once Geordi has run the numbers.
 ## data-soong COMMENTED Tue Apr 15th, 2369 at 14:00
 
 I have run 47 simulations against this branch. Two edge cases warrant attention; see inline.
 ## General discussion
-## worf-rozhenko Tue Apr 15th, 2369 at 13:30
-
-Approved. Honor demands no compromise on safety.
 
 --- chunk 1
 title: Add holodeck safety interlock for live phaser fire | text: Source: GitHub
@@ -105,6 +86,9 @@ Author: jlpicard
 Branch: picard/holodeck-safety
 Into: main
 
+## worf-rozhenko Tue Apr 15th, 2369 at 13:30
+
+Approved. Honor demands no compromise on safety.
 ## Inline comments
 
 ### `src/holodeck/safety.c:200`

@@ -1,7 +1,5 @@
 //! The one label vocabulary, shared by every download mode.
 
-use sha2::{Digest, Sha256};
-
 /// How one label maps into the raw schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LabelMap {
@@ -174,18 +172,108 @@ pub fn gmail_label_ids<'a>(
 /// `mbox-`. Where the store already has a row for the name, with Gmail's
 /// real id, the mbox download files the message there instead.
 pub fn mailbox_id(account_id: &str, label: &str) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(b"mbox:");
+    h.update(account_id.as_bytes());
+    h.update(b":");
+    h.update(label.trim().as_bytes());
+    format!("{NAME_KEYED_PREFIX}{}", &h.finalize().to_hex()[..24])
+}
+
+/// [`mailbox_id`] as the builds before blake3 spelled it, from the
+/// sha256 of the same text. Only the rung that rekeys those rows calls it
+/// ([`rekey_name_keyed_mailboxes`]).
+#[allow(clippy::disallowed_types)] // reads ids an older build wrote
+fn sha256_mailbox_id(account_id: &str, label: &str) -> String {
+    use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(b"mbox:");
     h.update(account_id.as_bytes());
     h.update(b":");
     h.update(label.trim().as_bytes());
-    let digest = h.finalize();
-    let mut out = String::with_capacity(29);
-    out.push_str(NAME_KEYED_PREFIX);
-    for b in digest.iter().take(12) {
-        out.push_str(&format!("{:02x}", b));
+    let hex: String = h.finalize()[..12]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("{NAME_KEYED_PREFIX}{hex}")
+}
+
+/// `(old, new)` for each name-keyed `mailboxes` row, given as `(id,
+/// account_id, name)`, whose id is the sha256 recipe's for its account
+/// and name. A row whose id is not that recipe's is left as it is: nothing
+/// says what it was made from.
+pub fn name_keyed_rekeys(rows: &[(String, String, Option<String>)]) -> Vec<(String, String)> {
+    rows.iter()
+        .filter_map(|(id, account, name)| {
+            let name = name.as_deref()?;
+            (sha256_mailbox_id(account, name) == *id)
+                .then(|| (id.clone(), mailbox_id(account, name)))
+        })
+        .collect()
+}
+
+/// The rung that moves every name-keyed mailbox from its sha256 id to its
+/// blake3 one: the row, its bookkeeping, every email filed under it and
+/// each email's `mailboxIds`. The label's entity uuid is minted from the
+/// id, so it moves with it.
+pub async fn rekey_name_keyed_mailboxes(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    use datalib_sql::sql;
+    use sqlx::Row;
+    let rows: Vec<(String, String, Option<String>)> = sql!(
+        "email.migrate_mailbox_blake3.read_name_keyed",
+        "SELECT id, account_id, name FROM mailboxes WHERE id LIKE 'mbox-%'"
+    )
+    .query()
+    .fetch_all(&mut *conn)
+    .await?
+    .iter()
+    .map(|r| {
+        Ok((
+            r.try_get("id")?,
+            r.try_get("account_id")?,
+            r.try_get("name")?,
+        ))
+    })
+    .collect::<Result<_, sqlx::Error>>()?;
+    let rekeys = name_keyed_rekeys(&rows);
+    if rekeys.len() < rows.len() {
+        tracing::warn!(
+            kept = rows.len() - rekeys.len(),
+            "name-keyed mailboxes whose id is not the sha256 of their name keep it"
+        );
     }
-    out
+    for (old, new) in &rekeys {
+        for statement in [
+            sql!(
+                "email.migrate_mailbox_blake3.rekey_mailbox",
+                "UPDATE mailboxes SET id = ?2, payload = jsonb_set(payload, '$.id', ?2) WHERE id = ?1"
+            ),
+            sql!(
+                "email.migrate_mailbox_blake3.rekey_mailbox_bookkeeping",
+                "UPDATE mailboxes_bookkeeping SET id = ?2 WHERE id = ?1"
+            ),
+            sql!(
+                "email.migrate_mailbox_blake3.rekey_email_payloads",
+                "UPDATE emails SET payload = jsonb(json(jsonb_set(
+                     jsonb_remove(payload, '$.mailboxIds.\"' || ?1 || '\"'),
+                     '$.mailboxIds.\"' || ?2 || '\"', json('true'))))
+                 WHERE id IN (SELECT email_id FROM email_mailboxes WHERE mailbox_id = ?1)"
+            ),
+            sql!(
+                "email.migrate_mailbox_blake3.rekey_email_mailboxes",
+                "UPDATE email_mailboxes SET id = email_id || '#' || ?2, mailbox_id = ?2
+                 WHERE mailbox_id = ?1"
+            ),
+        ] {
+            statement
+                .query()
+                .bind(old)
+                .bind(new)
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 pub fn split_gmail_labels(value: &str) -> Vec<String> {
@@ -305,6 +393,30 @@ mod tests {
         // Nesting under a system-sounding word is still a user label.
         assert_eq!(canonical_name("Archive/Inbox"), "Archive/Inbox");
         assert_eq!(map_label("Archive/Inbox"), LabelMap::Mailbox { role: None });
+    }
+
+    /// A name-keyed id is blake3's lowercase hex, cut to 24 characters,
+    /// behind `mbox-`; and the rung rekeys exactly the rows an older build
+    /// keyed by the sha256 of the same text.
+    #[test]
+    fn a_name_keyed_id_is_blake3_and_the_sha256_ones_are_rekeyed() {
+        let mut h = blake3::Hasher::new();
+        h.update(b"mbox:acct:Inbox");
+        let want = format!("mbox-{}", &h.finalize().to_hex()[..24]);
+        assert_eq!(mailbox_id("acct", "Inbox"), want);
+        // `printf 'mbox:acct:Inbox' | shasum -a 256`, its first 12 bytes:
+        // the id builds before blake3 wrote.
+        let old = "mbox-9376d808614d6eb45ab4a088".to_string();
+        let rows = vec![
+            (old.clone(), "acct".to_string(), Some("Inbox".to_string())),
+            (
+                "mbox-0000".to_string(),
+                "acct".to_string(),
+                Some("Work".to_string()),
+            ),
+            (sha256_mailbox_id("acct", "Sent"), "acct".to_string(), None),
+        ];
+        assert_eq!(name_keyed_rekeys(&rows), vec![(old, want)]);
     }
 
     /// Different accounts must not share mailbox ids, or two mirrors in

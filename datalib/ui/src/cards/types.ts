@@ -49,6 +49,9 @@ export type HostCommands = {
   // container of cards kept under a name, such as the Dashboard
   // (views/composites.ts). The new-card gallery's composite entries.
   becomeComposite(name: string): void;
+  // Pin a card of `source`, called `name`, to the sidebar: the tab
+  // already showing it, pinned, or a new pinned tab. Shows it.
+  pin(source: string, name: string): void;
   // Close this card.
   close(): void;
   // Replace this card's persisted state string. The string is opaque
@@ -102,7 +105,7 @@ export const TOPIC_CONFIG_WRITTEN = "config.written";
 // Published by the document view when the pointer enters an
 // edge-source span (or a doc-level outgoing-edge link); published
 // with a null payload when the pointer leaves. Subscribing document
-// views match `markdownUuid` against their own doc and put a
+// views match `documentUuid` against their own doc and put a
 // transient highlight on the `sectionUuid` span.
 export const TOPIC_EDGE_HOVER = "edge.hover";
 
@@ -114,7 +117,7 @@ export const TOPIC_CARD_REOPENED = "card.reopened";
 export type CardReopenedPayload = { cardId: string; source: string };
 
 export type EdgeHoverPayload = {
-  markdownUuid: string;
+  documentUuid: string;
   // Anchor inside the destination doc; null when the edge points at
   // the whole document (no span highlights in that case).
   sectionUuid: string | null;
@@ -147,7 +150,7 @@ export type ViewLibs = {
     name?: string;
     placeholder?: string;
   }) => CardRender;
-  documentView: (markdownUuid?: string | null, sectionUuid?: string | null) => CardRender;
+  documentView: (documentUuid?: string | null, sectionUuid?: string | null) => CardRender;
   // Parameter-less gallery stand-in for documentView: lists every
   // rendered document (the unified_grid_and_search_index applet's /docs) and, on
   // pick, replaces this card
@@ -227,13 +230,19 @@ export type ViewLibs = {
   // Every contact in the contacts app, read straight from it; Browse on
   // the app's row opens it. See cards/ContactsCard.ce.vue.
   contactsView: () => CardRender;
+  // The Annotations app: its labels, what agents suggested and the
+  // newest annotations; with `{label}`, what is filed under one label;
+  // with `{target, name}`, everything said about one thing. Browse on the
+  // app's row and a chip's Annotate… open it. See
+  // cards/AnnotationsCard.ce.vue.
+  annotationsView: (opts?: { label?: string; target?: string; name?: string }) => CardRender;
   // Every time series in the time-series index, picked from a list and
   // drawn on one chart, one axis per unit. Browse on the time-series
   // applet's row opens it. See cards/TimeSeriesCard.ce.vue.
   timeSeriesView: () => CardRender;
   // The library as a tree, its sources and their places; the node
   // opened in it shown beside. See cards/LibraryCard.ce.vue.
-  libraryTreeView: () => CardRender;
+  libraryTreeView: (opts?: import("./cardSources").LibraryOpts) => CardRender;
   // One node of that tree: the search held to it. See libs/nodeView.ts.
   nodeView: (opts?: { node?: string; name?: string | null; doc?: string | null }) => CardRender;
 };

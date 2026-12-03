@@ -35,7 +35,7 @@ const CONTACT = "Number One";
 type Row = {
   uuid: string;
   conversation_uuid: string;
-  markdown_uuid: string | null;
+  document_uuid: string | null;
   message_index: number | null;
 };
 
@@ -50,10 +50,10 @@ async function openMessageBy(page: Page, request: APIRequestContext, handle: str
   );
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };
-  const message = rows.find((r) => r.markdown_uuid && r.message_index != null);
+  const message = rows.find((r) => r.document_uuid && r.message_index != null);
   expect(message, `the fixture must have a message by ${handle}`).toBeTruthy();
   await page.goto(EVERY_ROW);
-  await searchAndAwaitResults(page, `datalib_document_id:${message!.conversation_uuid}`);
+  await searchAndAwaitResults(page, `datalib_node_id:${message!.conversation_uuid}`);
   await untilGridLoaded(page);
   await openRowByUuid(page, message!.uuid);
 }
@@ -421,9 +421,9 @@ test("an agent's suggestion is no one's until the person says Yes", async ({ pag
   await deleteContacts(request, [(await heldWith(request, [handle]))[handle]!.id]);
 });
 
-/// A label you give a contact on their page is a node of the Library tree,
-/// under Contacts, as an address book's groups are under it; picking it
-/// lists who carries it beside the tree.
+/// A label you give a contact on their page is the Annotations app's: a
+/// node of the Library tree under Applets › Annotations, drawn with ✊ as
+/// yours, and picking it lists what is filed under it beside the tree.
 test("a label given on a contact's page is a node of the Library tree listing who has it", async ({
   page,
   request,
@@ -439,17 +439,84 @@ test("a label given on a contact's page is a node of the Library tree listing wh
   const box = page.getByLabel("Add a label");
   await box.fill(label);
   await box.press("Enter");
-  await expect(page.locator(".person-label", { hasText: label })).toBeVisible();
+  await expect(page.locator(".person-label", { hasText: label })).toContainText("\u270a");
 
-  await page.goto("/" + encodeURIComponent("libraryTreeView()"));
+  // The tree rooted at the Annotations applet, as the Contacts tab is at
+  // the contacts applet: from the top, the sources' rows push the labels
+  // out of the tree's view. Where a label lives is the applet's own test
+  // (`serve_tests.rs`).
+  const root = JSON.stringify({ root: "datalib:applet/datalib_annotations", name: "Annotations" });
+  await page.goto("/" + encodeURIComponent(`libraryTreeView(${root})`));
   const row = (text: string | RegExp) =>
     page.locator("vs-tree .monaco-list-row", { hasText: text }).first();
-  await row(/^Contacts$/).click({ timeout: 15_000 });
+  await expect(row(label)).toBeVisible({ timeout: 15_000 });
+  await expect(row(label)).toContainText(`\u270a ${label}`);
   await row(label).click();
   const pane = page.locator("[data-testid=library-node]");
-  await expect(pane.locator(`.slick-row[data-key="${id}"]`)).toContainText(name);
-  await expect(pane.locator(".slick-row")).toHaveCount(1);
+  await expect(pane.locator(".annotations-list li")).toHaveCount(1);
+  await expect(pane.locator(`a.chip[data-contact="${id}"]`)).toContainText(name);
+
+  const labels = (await (await request.get("/applet/datalib_annotations/labels")).json()) as {
+    labels: { label_uuid: string; name: string }[];
+  };
+  const made_label = labels.labels.find((l) => l.name === label)!;
+  await request.delete(`/applet/datalib_annotations/label/${made_label.label_uuid}`);
   await deleteContacts(request, [id]);
+});
+
+/// Annotating a thing from its card: stars, a thumbs up, a comment and a
+/// label of your own, each found by the search's key for it at once, with
+/// no re-index.
+test("what you say about a document is found by search at once", async ({ page, request }) => {
+  const stamp = Date.now();
+  const label = `Captain's log ${stamp}`;
+  const found = (await (
+    await request.get("/applet/unified_grid_and_search_index/search?q=is:document&limit=1")
+  ).json()) as { rows: { uuid: string }[] };
+  const doc = `datalib:doc/${found.rows[0]!.uuid}`;
+  await page.goto(
+    "/" + encodeURIComponent(`annotationsView(${JSON.stringify({ target: doc, name: "a log" })})`),
+  );
+  const card = page.locator(".annotations-card");
+  await card.getByRole("button", { name: "4 stars" }).click({ timeout: 15_000 });
+  await expect(card.getByRole("button", { name: "4 stars" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await card.getByRole("button", { name: "Thumbs up" }).click();
+  await expect(card.getByRole("button", { name: "Thumbs up" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await card.getByLabel("Add a comment").fill(`Engage ${stamp}`);
+  await card.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(card.locator(".annotation-comment")).toContainText(`Engage ${stamp}`);
+  const box = card.getByLabel("Add a label");
+  await box.fill(label);
+  await box.press("Enter");
+  await expect(card.locator(".annotation-label", { hasText: label })).toContainText("\u270a");
+
+  const finds = async (q: string) => {
+    const r = await request.get(
+      `/applet/unified_grid_and_search_index/search?q=${encodeURIComponent(q)}&limit=1000`,
+    );
+    const rows = ((await r.json()) as { rows: { conversation_uuid: string }[] }).rows;
+    return rows.some((x) => `datalib:doc/${x.conversation_uuid}` === doc);
+  };
+  expect(await finds(`label:"${label}"`)).toBe(true);
+  expect(await finds("rating:4")).toBe(true);
+  expect(await finds("pick:up")).toBe(true);
+  expect(await finds(`comment:"Engage ${stamp}"`)).toBe(true);
+
+  await card.getByRole("button", { name: "4 stars" }).click();
+  await card.getByRole("button", { name: "Thumbs up" }).click();
+  await card.getByRole("button", { name: "Remove this comment" }).click();
+  await expect(card.locator(".annotation-comment")).toHaveCount(0);
+  const labels = (await (await request.get("/applet/datalib_annotations/labels")).json()) as {
+    labels: { label_uuid: string; name: string }[];
+  };
+  const mine = labels.labels.find((l) => l.name === label)!;
+  await request.delete(`/applet/datalib_annotations/label/${mine.label_uuid}`);
 });
 
 /// Editing your contact on its person card: the edit is a draft nobody

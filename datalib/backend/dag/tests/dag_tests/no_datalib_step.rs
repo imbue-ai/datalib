@@ -34,6 +34,7 @@ inputs = ["src/fetch"]
 [[steps]]
 id = "src/prepared"
 command = "./prep.sh"
+inputs = ["src/fetch"]
 "#;
 
 const FETCH: &str = r#"echo "fetch $#:$*" >> calls.log
@@ -46,7 +47,8 @@ mkdir -p src/render
 cp src/fetch/env src/render/env
 "#;
 
-const PREP: &str = "#!/bin/sh\necho \"prepared $*\" >> calls.log\nmkdir -p src/prepared\n";
+const PREP: &str = "#!/bin/sh\necho \"prepared $*\" >> calls.log\nmkdir -p src/prepared\n\
+    [ \"$1\" = --prepare ] && printf '%s' \"$DATALIB_DAG_INPUTS\" > prepare_inputs\nexit 0\n";
 
 /// The runner, copied alone into a directory of its own: the directory a
 /// step's `PATH` starts with when the config names no `binary_dir`.
@@ -134,6 +136,12 @@ fn shell_steps_run_reset_and_start_again_with_no_datalib_step_anywhere() {
     assert_eq!(count(&first, "fetch 0:"), 1, "{first:?}");
     assert_eq!(count(&first, "render 0:src/fetch"), 1, "{first:?}");
     assert_eq!(count(&first, "prepared "), 1, "{first:?}");
+    // A verb is sent the step's inputs as a run is: the index's
+    // `--prepare` checks the stores it read, and was handed none.
+    assert_eq!(
+        std::fs::read_to_string(root.join("prepare_inputs")).unwrap(),
+        "src/fetch"
+    );
     assert_eq!(
         std::fs::read_to_string(root.join("src/render/env")).unwrap(),
         "{\"since\":\"2026-01-01\"}\nfrom-config\nfrom-step\n",

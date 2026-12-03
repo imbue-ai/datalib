@@ -10,6 +10,7 @@ import {
 import type { ManageRow } from "@/api";
 import {
   CHIP_ACTIONS,
+  annotationTarget,
   entityChipMenu,
   chipCardSource,
   chipDragQuery,
@@ -18,6 +19,7 @@ import {
   chipOf,
   everythingWith,
   justOpened,
+  locatedName,
   runChipAction,
   type Chip,
   type ChipAction,
@@ -78,11 +80,48 @@ describe("chipMenuOf", () => {
     }
   });
 
+  /** What a person can say something about ends its menu in Annotate…,
+   *  which opens the Annotations card on its name; a label a source drew is
+   *  the source's, and has none. */
+  it("offers Annotate… on what can be annotated", () => {
+    const last = (chip: Chip) => chipMenuOf(chip).at(-1)?.id;
+    for (const chip of [SLACK, INGEST, RIKER, LOG, BRIDGE]) expect(last(chip)).toBe("annotate");
+    expect(chipMenuOf(AWAY).some((e) => e.id === "annotate")).toBe(false);
+    expect(annotationTarget(RIKER.ref)).toMatch(/^mailto:/);
+    expect(annotationTarget(SLACK.ref)).toBe("datalib:group/slack");
+    const h = host();
+    void runChipAction("annotate", SLACK, h);
+    expect(h.openCard).toHaveBeenCalledWith(
+      'annotationsView({"target":"datalib:group/slack","name":"slack"})',
+    );
+  });
+
   it("opens first wherever the chip has a card", () => {
     expect(chipMenuOf(SLACK)[0].id).toBe("open");
     expect(chipMenuOf(INGEST)[0].id).toBe("open");
     expect(chipMenuOf(RIKER)[0].id).toBe("open");
     expect(chipMenuOf(LOG)[0].id).toBe("open");
+  });
+});
+
+describe("Show in canonical location", () => {
+  const ID = "4b1d0000-0000-4000-8000-000000000005";
+
+  /** A contact lives in the contacts app, and a contact's page where its
+   *  document does; a handle can be on several contacts, so it has no
+   *  place, and an id of another shape names none. */
+  it("is offered for what has a place in the tree", () => {
+    const has = (chip: Chip) => chipMenuOf(chip).some((e) => e.id === "locate");
+    const contact: Chip = { ref: { kind: "contact", id: ID }, shownAs: "Will Riker" };
+    const page: Chip = { ref: { kind: "page", page: LOG_PAGE }, shownAs: "Sonya Gomez" };
+    expect(locatedName(contact.ref)).toBe(`datalib:contact/${ID}`);
+    expect(locatedName(page.ref)).toBe(`datalib:doc/${LOG_PAGE}`);
+    expect(has(contact)).toBe(true);
+    expect(has(page)).toBe(true);
+    expect(has(LOG)).toBe(true);
+    expect(has(RIKER)).toBe(false);
+    expect(has(CONTACT), "an id that is no uuid").toBe(false);
+    expect(locatedName(RIKER.ref)).toBeNull();
   });
 });
 
@@ -167,8 +206,8 @@ describe("runChipAction", () => {
     await runChipAction("open", BRIDGE, node);
     await runChipAction("open", ROSTER, node);
     expect(node.openCard.mock.calls).toEqual([
-      [nodeSource({ node: BRIDGE_ID, name: "#bridge" })],
-      [nodeSource({ node: BRIDGE_ID, name: "Shift Roster", doc: BRIDGE_ID })],
+      [nodeSource({ node: `datalib:node/${BRIDGE_ID}`, name: "#bridge" })],
+      [nodeSource({ node: `datalib:node/${BRIDGE_ID}`, name: "Shift Roster", doc: BRIDGE_ID })],
     ]);
   });
 
@@ -257,29 +296,50 @@ function manageRow(over: Partial<ManageRow> & { id: string; kind: ManageRow["kin
 }
 
 describe("entityChipMenu", () => {
-  /** A group chip offered copy and open while its Sources row offered
-   *  Sync, Stop, history and Reset: the chip's menu is now the row's. */
-  it("is Open, then the group's Sources row, then the copies", () => {
+  /** The Library tree's menu on a source lacked Edit settings, Rename,
+   *  Compare, Show sync dashboard and Remove, which its Sources row had:
+   *  every group chip's menu is now the row's whole menu. */
+  it("is Open, then the group's whole Sources row, then the copies", () => {
     const labels = entityChipMenu(
       "datalib:group/slack",
       "Work Slack",
       manageRow({ id: "slack", kind: "group" }),
     ).map((e) => e.label);
     expect(labels[0]).toBe("Open this source");
-    expect(labels).toContain("Sync now");
-    expect(labels).toContain("Turn off");
-    expect(labels).toContain("Show commit history");
-    expect(labels).toContain("Reset…");
-    // Its dashboard is the chip's Open, its id the chip's Copy; edits
-    // need the config's text, which the Sources card holds.
-    for (const gone of ["Show sync dashboard", "Copy id", "Edit settings…", "Rename…"]) {
-      expect(labels).not.toContain(gone);
+    for (const kept of [
+      "Sync now",
+      "Turn off",
+      "Edit settings…",
+      "Rename…",
+      "Show commit history",
+      "Compare two versions…",
+      "Show sync dashboard",
+      "Reset…",
+      "Remove from config, with everything under it",
+    ]) {
+      expect(labels).toContain(kept);
     }
+    // Its id is the chip's own Copy.
+    expect(labels).not.toContain("Copy id");
     expect(labels.slice(-3)).toEqual([
       "Copy slack",
       "Copy “Work Slack”",
       "Copy “Work Slack (datalib:group/slack)”",
     ]);
+  });
+
+  it("leaves a step chip the step's entries, its dashboard being the chip's Open", () => {
+    const entries = entityChipMenu(
+      "datalib:step/slack/ingest",
+      "Work Slack · Ingest",
+      manageRow({ id: "slack/ingest", kind: "step" }),
+    );
+    const labels = entries.map((e) => e.label);
+    expect(labels).toContain("Edit settings…");
+    expect(labels).toContain("Remove from config");
+    expect(labels).not.toContain("Rename…");
+    expect(labels).not.toContain("Show sync dashboard");
+    expect(entries.find((e) => e.id === "row:remove")?.danger).toBe(true);
   });
 
   it("offers Stop while a sync has work in it, and marks what stops or empties", () => {

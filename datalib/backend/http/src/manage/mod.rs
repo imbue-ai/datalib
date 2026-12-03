@@ -20,7 +20,7 @@ mod spend;
 mod status;
 mod summary;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -30,11 +30,11 @@ use axum::Json;
 use datalib_columns::{
     source_catalog, Action, Chip, ColumnSpec, ColumnType, Identity, Quantity, Sample, Timeseries,
 };
-use datalib_dag::supervisor::record::StepRow;
-use datalib_dag::supervisor::store::RequestRow;
-use datalib_dag::supervisor::tick::StateKind;
-use datalib_dag::written::{WrittenApplet, WrittenEntries, WrittenGroup, WrittenStep};
-use datalib_dag::{Diagnostic, EntryKind, Severity};
+use datalib_config::written::{WrittenApplet, WrittenEntries, WrittenGroup, WrittenStep};
+use datalib_config::{Diagnostic, EntryKind, Severity};
+use datalib_supervisor_store::record::StepRow;
+use datalib_supervisor_store::state::StateKind;
+use datalib_supervisor_store::store::RequestRow;
 use serde::{Deserialize, Serialize};
 
 use crate::usage::OutputStorage;
@@ -45,7 +45,7 @@ use status::{StatusView, StepEdges};
 
 pub use dashboard::get_dashboard;
 pub use items::{by_step as items_by_step, WINDOW as ITEMS_WINDOW};
-pub use problems::{counts_by_step, IndexCounts, ProblemCounts};
+pub use problems::{counts_by_step, writing, IndexCounts, ProblemCounts};
 pub use queue::{owed_by_step, queue_drain, Owed, QueueDrain};
 pub use spend::by_step as spend_by_step;
 pub use status::dropped_detail;
@@ -225,11 +225,11 @@ pub struct ManageRow {
     pub stop_request_ids: Vec<String>,
     /// Who turned this step off, while it is off.
     pub turned_off_by: Option<String>,
-    /// The run the step's `last_run` happened in — where its log is.
-    /// Empty when it has never run, or ran before runs had ids.
+    /// The run (the request) the step's last invocation served — where
+    /// its log is. Empty when it has never run, or last ran under an older
+    /// build, whose runs name no request.
     pub last_run_id: String,
-    /// The run in flight, when this step is in it — where its live log
-    /// is.
+    /// The open request this step is working in — where its live log is.
     pub live_run_id: Option<String>,
     /// Absolute path to reveal: the first output that exists.
     pub reveal_path: Option<String>,
@@ -372,7 +372,7 @@ async fn manage_rows(s: &AppState) -> Result<(ManageResponse, Took), crate::Refu
         window_secs: storage.window_secs,
         measured_at_utc: storage.measured_at_utc.clone(),
     };
-    let written = match datalib_dag::written::entries_as_written(&text) {
+    let written = match datalib_config::written::entries_as_written(&text) {
         Ok(w) => w,
         Err(e) => {
             took.assembly = assembly_started.elapsed();
@@ -389,7 +389,7 @@ async fn manage_rows(s: &AppState) -> Result<(ManageResponse, Took), crate::Refu
             return Ok((response, took));
         }
     };
-    let diagnostics = datalib_dag::config::check_text(&text).diagnostics;
+    let diagnostics = datalib_dag::config_check::check_text(&text).diagnostics;
     let applet_errors = s.applets.frontend_view().applet_errors;
 
     let raw_stores = raw_stores(&storage.outputs);
@@ -449,7 +449,7 @@ pub async fn post_entities(
         .entities
         .iter()
         .filter_map(|uri| {
-            let view = entity_view(&rows, datalib_columns::Entity::parse(uri)?)?;
+            let view = entity_view(&rows, datalib_uri::Name::parse(uri)?)?;
             Some((uri.clone(), serde_json::to_value(view).ok()?))
         })
         .collect();
@@ -458,15 +458,15 @@ pub async fn post_entities(
 
 /// A step is named under its group ("Slack · Download"), since a chip
 /// shows it away from the table that nests it.
-fn entity_view(rows: &[ManageRow], entity: datalib_columns::Entity) -> Option<EntityView> {
-    use datalib_columns::Entity;
+fn entity_view(rows: &[ManageRow], entity: datalib_uri::Name) -> Option<EntityView> {
+    use datalib_uri::Name;
     let group_label = |id: &str| {
         rows.iter()
             .find(|r| r.kind == RowKind::Group && r.id == id)
             .map(|r| r.name.label.clone())
     };
     match entity {
-        Entity::Group(id) => {
+        Name::Group { id } => {
             let row = rows
                 .iter()
                 .find(|r| r.kind == RowKind::Group && r.id == id)?;
@@ -478,7 +478,7 @@ fn entity_view(rows: &[ManageRow], entity: datalib_columns::Entity) -> Option<En
                 row: row.clone(),
             })
         }
-        Entity::Step(id) => {
+        Name::Step { id } => {
             let row = rows
                 .iter()
                 .find(|r| r.kind == RowKind::Step && r.id == id)?;
@@ -494,6 +494,7 @@ fn entity_view(rows: &[ManageRow], entity: datalib_columns::Entity) -> Option<En
                 row: row.clone(),
             })
         }
+        _ => None,
     }
 }
 
@@ -1049,8 +1050,7 @@ impl RowCtx<'_> {
     }
 
     fn step_status(&self, id: &str, dropped: Option<&Diagnostic>) -> StatusView {
-        let run = self.snap.record.run.as_ref().map(|r| r.run_id.as_str());
-        let mut view = status::step_status(self.step(id), run, dropped);
+        let mut view = status::step_status(self.step(id), &self.snap.record.open_requests, dropped);
         // The step's own words, while it runs.
         if let Some(msg) = self
             .snap
@@ -1184,16 +1184,10 @@ impl RowCtx<'_> {
                 let seeds = vec![id.clone()];
                 let last_run_id = self
                     .step(&id)
-                    .and_then(|st| st.last_run.as_ref())
-                    .map(|r| r.run_id.clone())
+                    .and_then(|st| st.last_invocation.as_ref())
+                    .and_then(|r| r.requests.first().cloned())
                     .unwrap_or_default();
-                let live_run_id = self
-                    .snap
-                    .record
-                    .run
-                    .as_ref()
-                    .filter(|r| r.finished_at.is_none() && r.run_id == last_run_id)
-                    .map(|r| r.run_id.clone());
+                let live_run_id = self.step(&id).and_then(|st| st.requests.first().cloned());
                 (status, sync_offer, seeds, last_run_id, live_run_id)
             }
             Entry::Applet(_) => {
@@ -1344,6 +1338,13 @@ impl RowCtx<'_> {
                 "Open every contact in the contacts app.",
                 None,
             ),
+            // So are the Annotations app's: Browse opens its card
+            // (`annotationsView()`).
+            Entry::Applet(a) if a.id == crate::ANNOTATIONS_APPLET => browse_action(
+                "Browse your annotations",
+                "Open your labels, what agents suggested, and the newest annotations.",
+                None,
+            ),
             // So are the time-series index's: Browse opens the Time series
             // card (`timeSeriesView()`).
             Entry::Applet(a) if a.id == crate::step_program::TIME_SERIES_INDEX_GROUP => {
@@ -1370,7 +1371,7 @@ impl RowCtx<'_> {
         let dashboard = (matches!(e, Entry::Step(_)) && group.is_some()).then(dashboard_action);
         let choose_again = buttons::choose_again(
             &status.key,
-            self.step(&id).and_then(|st| st.last_run.as_ref()),
+            self.step(&id).and_then(|st| st.last_invocation.as_ref()),
         );
         let turned_off_by = self.step(&id).and_then(|st| st.turned_off_by.clone());
         let switch = match e {
@@ -1472,7 +1473,7 @@ impl RowCtx<'_> {
                 .collect::<Vec<_>>(),
         );
         let (mut status, status_from) = if let Some(d) = dropped {
-            (status::step_status(None, None, Some(d)), None)
+            (status::step_status(None, &BTreeSet::new(), Some(d)), None)
         } else if let Some((status, from)) = agg {
             (status, Some(from))
         } else {
@@ -1499,7 +1500,7 @@ impl RowCtx<'_> {
                             .states
                             .get(id)
                             .filter(|_| run_under_way)
-                            .and_then(|s| datalib_dag::RunState::parse(s)),
+                            .and_then(|s| datalib_supervisor_store::run_state::RunState::parse(s)),
                     )
                 })
                 .collect::<Vec<_>>(),

@@ -554,18 +554,18 @@ fn list_dir(dir: &Path) -> std::io::Result<Vec<ListedEntry>> {
 #[cfg(target_os = "macos")]
 mod bulk {
     use super::{read_dir_entries, EntryKind, FreshStat, ListedEntry};
-    use std::ffi::{CString, OsString};
-    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    use rustix::fs::{Mode, OFlags};
+    use std::ffi::OsString;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStringExt;
     use std::path::Path;
 
     const BUFFER_BYTES: usize = 256 * 1024;
     const VREG: u32 = 1;
     const VDIR: u32 = 2;
 
-    fn at<T: Copy>(entry: &[u8], offset: usize) -> T {
-        assert!(offset + std::mem::size_of::<T>() <= entry.len());
-        // Safety: in bounds by the assert, and `T` is a plain integer.
-        unsafe { std::ptr::read_unaligned(entry[offset..].as_ptr().cast()) }
+    fn at<T: bytemuck::AnyBitPattern>(entry: &[u8], offset: usize) -> T {
+        bytemuck::pod_read_unaligned(&entry[offset..offset + std::mem::size_of::<T>()])
     }
 
     fn nanos(entry: &[u8], offset: usize) -> i64 {
@@ -641,31 +641,34 @@ mod bulk {
     }
 
     pub(super) fn list_dir(dir: &Path) -> std::io::Result<Vec<ListedEntry>> {
-        let path = CString::new(dir.as_os_str().as_bytes())?;
-        // Safety: `path` is a valid C string.
-        let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY) };
-        if fd < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        // Safety: an all-zero `attrlist` is a valid one asking for nothing.
-        let mut asked: libc::attrlist = unsafe { std::mem::zeroed() };
-        asked.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
-        asked.commonattr = libc::ATTR_CMN_RETURNED_ATTRS
-            | libc::ATTR_CMN_NAME
-            | libc::ATTR_CMN_DEVID
-            | libc::ATTR_CMN_OBJTYPE
-            | libc::ATTR_CMN_MODTIME
-            | libc::ATTR_CMN_CHGTIME
-            | libc::ATTR_CMN_FILEID;
-        asked.fileattr = libc::ATTR_FILE_ALLOCSIZE | libc::ATTR_FILE_DATALENGTH;
+        let dir_fd = rustix::fs::open(
+            dir,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        let mut asked = libc::attrlist {
+            bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+            reserved: 0,
+            commonattr: libc::ATTR_CMN_RETURNED_ATTRS
+                | libc::ATTR_CMN_NAME
+                | libc::ATTR_CMN_DEVID
+                | libc::ATTR_CMN_OBJTYPE
+                | libc::ATTR_CMN_MODTIME
+                | libc::ATTR_CMN_CHGTIME
+                | libc::ATTR_CMN_FILEID,
+            volattr: 0,
+            dirattr: 0,
+            fileattr: libc::ATTR_FILE_ALLOCSIZE | libc::ATTR_FILE_DATALENGTH,
+            forkattr: 0,
+        };
         let mut buffer = vec![0u8; BUFFER_BYTES];
         let mut out = Vec::new();
         let result = loop {
-            // Safety: `fd` is open, `asked` outlives the call, and `buffer` is
-            // writable for the length given.
+            // Safety: `dir_fd` is open, `asked` outlives the call, and `buffer`
+            // is writable for the length given.
             let count = unsafe {
                 libc::getattrlistbulk(
-                    fd,
+                    dir_fd.as_raw_fd(),
                     std::ptr::from_mut(&mut asked).cast(),
                     buffer.as_mut_ptr().cast(),
                     buffer.len(),
@@ -686,8 +689,7 @@ mod bulk {
                 offset += length as usize;
             }
         };
-        // Safety: `fd` is open and this is its only close.
-        unsafe { libc::close(fd) };
+        drop(dir_fd);
         match result {
             Ok(()) => Ok(out),
             // A filesystem may not do this at all. It opened, so the plain way
@@ -1116,17 +1118,20 @@ mod tests {
     /// walk cannot see is only what is under it.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     fn a_folder_that_will_not_list_is_the_error() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         write_tree(d.path(), &[("ok/a.txt", ""), ("locked/b.txt", "")]);
         let locked = d.path().join("locked");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if std::fs::read_dir(&locked).is_ok() {
-            // Root reads through any mode; CI's container runs as root.
-            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-            return;
-        }
+        assert!(
+            std::fs::read_dir(&locked).is_err(),
+            "this user lists a mode-000 folder"
+        );
         let (walked, errors) = walk_files(d.path(), &[], None, |_| true).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(walked.len(), 1);

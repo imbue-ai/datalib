@@ -58,13 +58,34 @@ pub const CHECKPOINTS: &str = "checkpoints_total";
 /// column reads the pace off.
 pub const DEQUEUED: &str = "dequeued_total";
 
-/// How many times, in a step's last run, the step's process failed and
-/// the runner started it again because what the step reads moved: a
-/// gauge the runner reports as the step ends, zero included, so the next
-/// run that invokes the step replaces it. The run reports only the last
-/// process's outcome, so this is
-/// where an earlier failure stays visible; the Manage screen counts each
-/// one as a warning on the step's row.
+/// The rows of one producer's output that a consumer's running process
+/// has read so far, labelled `from=<producer>` like the queue it drains:
+/// a gauge, since each process starts again from zero. A consumer that
+/// reads a large seal in one long process reports it as it goes, and the
+/// runner counts it against `queued{from=…}` and into [`DEQUEUED`], so
+/// the queue falls and the ETA has a pace while the process runs.
+pub const READ: &str = "read";
+
+/// Work still ahead of a step's running process, in bytes of document
+/// text: a gauge the step reports itself, beside [`DONE_BYTES`]. A step
+/// that reports it has its Queue and ETA cells drawn from the two while
+/// it runs, in place of every [`QUEUED`] series: a document's size says
+/// how long it takes far better than a count of documents, which can be
+/// one message or a coding session of thousands. The runner keeps none,
+/// since it reads no store.
+pub const QUEUED_BYTES: &str = "queued_bytes";
+
+/// What a running process has taken off its [`QUEUED_BYTES`]: a running
+/// total, which the ETA reads the pace off.
+pub const DONE_BYTES: &str = "done_bytes_total";
+
+/// How many invocations of a step failed, for the requests its latest
+/// invocation served, before that one: a gauge the runner reports as each
+/// invocation ends, zero included, so the next replaces it. A request
+/// reports only the last invocation's outcome, so this is where an
+/// earlier failure stays visible; the Manage screen counts each one as a
+/// warning on the step's row. The value is what older builds' rows hold,
+/// so it stays.
 pub const FAILED_PROCESSES: &str = "failed_passes";
 
 /// What an `embed` step's Modal Sandboxes have cost this run, in

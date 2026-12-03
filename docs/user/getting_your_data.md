@@ -166,7 +166,7 @@ Every chat renders as one page, however long it runs.
   row `chat.db` holds is mirrored. Nothing changes it.
 - **Attachments are listed, not copied.** Each one shows its name, type,
   size and the path it had under `~/Library/Messages/Attachments/`, with
-  a "not yet fetched" placeholder; no bytes are kept. Cause: Datalib's
+  a "not downloaded" placeholder; no bytes are kept. Cause: Datalib's
   implementation (that folder is often tens of gigabytes, and nothing
   copies it yet). Nothing changes it.
 - **People appear as phone numbers and email addresses, not names.**
@@ -267,9 +267,9 @@ at that folder gives you their EXIF and content hashes.
   [local media](#media-local) source pointed at `<library>/originals`
   reads the files' metadata and hashes.
 - **Nothing is rendered: no photo appears in the grid or in search.**
-  Cause: Datalib's implementation; Apple Photos has no render. The grid
-  shows only Datalib's storage report for the source, and its item
-  count is the number of `ZASSET` rows. Every question about the library
+  Cause: Datalib's implementation; Apple Photos has no render. The
+  Manage screen's Items count for the source is the number of `ZASSET`
+  rows. Every question about the library
   has to be answered from the raw store with SQL.
 - **A photo deleted from the library leaves the current copy at the next
   sync, and only the store's history keeps it.** Cause: Datalib's
@@ -324,8 +324,8 @@ at that folder gives you their EXIF and content hashes.
 
 ### Reading the copy
 
-Apple Photos renders nothing: no documents, no grid rows of its own, no
-time series. The grid's only row for it is Datalib's storage report.
+Apple Photos renders nothing: no documents, no grid rows, no time
+series.
 
 The raw store, `<data_root>/<source id>/ingest/entities.doltlite_db`, is
 `Photos.sqlite` table for table, under Core Data's own names: `ZASSET`
@@ -1611,6 +1611,11 @@ list.
   file is what drops the messages that only it held.
   `when_deleted_upstream` is not offered. Cause: Datalib's
   implementation.
+- **Symbolic links in a folder of `.mbox` files are not followed.** A
+  link is reported as a `listing:files` problem, and while one is there
+  no message is deleted from the copy. The path you configure may itself
+  be a link. Cause: Datalib's implementation, for safety: anyone can make
+  an export, and a link in one could point at any file on this computer.
 - **Narrowing `only_extract_labels` (unset: every label) deletes
   nothing.** Mail already copied under a label you stopped asking for
   stays. Cause: Datalib's implementation.
@@ -1767,7 +1772,8 @@ description) and `Facebook Photo` rows; `Facebook Comments` with
 `Facebook Comment` and `Facebook Comment Version`; `Facebook Reactions`
 with `Facebook Reaction`; `Facebook Conversation` with `Facebook
 Message` (and `Facebook Reaction` for a reaction on a message); and
-`Contact` for a friend. A conversation's project says which Messenger
+`Contact` for a friend, each under the source's one `People` place
+(kind `People`), which has no record in the export. A conversation's project says which Messenger
 folder Facebook filed it in (`Messenger`, `Messenger · requests`,
 `Messenger · filtered`, `Messenger · end-to-end encrypted`, …). It
 renders no time series.
@@ -1974,7 +1980,7 @@ source's raw store.
 
 ### Reading the copy
 
-`file_inventory` renders no documents. Its only rows in the grid are the storage report Datalib writes about every source (provider `datalib`). Everything is in the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`: `files` has one row per file or symbolic link, `dirs` one per folder (the scan root is the row whose `id` is the empty string), and `scan_meta` one row naming the root that was scanned.
+`file_inventory` renders no documents and has no rows in the grid; the Manage screen counts its files. Everything is in the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`: `files` has one row per file or symbolic link, `dirs` one per folder (the scan root is the row whose `id` is the empty string), and `scan_meta` one row naming the root that was scanned.
 
 - **An `id` is a path relative to the scan root**, with `/` between parts and no leading `/`. The absolute path is `scan_meta.abs_path || '/' || id`.
 - **`blake3` is 32 raw bytes, not text.** Compare it as is, or show it with `hex(blake3)`, which prints uppercase hex; `lower(hex(blake3))` matches the hashes other sources store as text.
@@ -2452,16 +2458,10 @@ feed of. The Add source form ticks it; in a hand-written config, set
   wrote beside `messages.json` are stored. Cause: the export format,
   and this source makes no network requests.
 - **An attachment the export does not hold is a warning, looked for
-  again every run.** It is a `chat_attachments:<message>#<name>` row
+  again every run.** It is a `chat_attachments:<message>#<message>/<name>` row
   with reason `not_found`, and its `chat_attachments.blake3` stays NULL.
   Cause: the export format (Takeout sometimes names files it did not
   include).
-- **Two attachments with the same file name in two conversations,
-  read in one sync, can end up with the same bytes.** The bytes read in
-  one run are held by file name, so the later file of that name replaces
-  the earlier, and both messages' attachment rows point at it. Cause:
-  Datalib's implementation (an accidental limitation; not covered by a
-  test). Nothing in the config changes it.
 
 ## Google Contacts
 
@@ -2822,6 +2822,73 @@ folder stays out unless `google_voice_include_spam = true`.
   cleanly; if one would not read, nothing is deleted that run
   (`listing:removed_records`). Cause: the export format.
 
+## Granola
+
+`type = "granola"` — Granola's MCP server, the one it runs for AI
+clients, through latchkey's built-in `granola-mcp` (`mcp`). Copies your
+meetings and the ones shared with you: Granola's summary, the notes you
+typed, and the transcript. Each meeting becomes one document: who was
+there and when, the summary, your notes, then the transcript a turn at a
+time.
+
+Sign in once in the browser; Granola asks you to let latchkey read your
+notes:
+
+```sh
+latchkey auth browser granola-mcp
+```
+
+An empty `mcp` table copies every meeting Granola keeps. Set `since` (a
+day, an RFC 3339 instant, or an offset from the sync such as `"-90d"`)
+to copy only meetings from then on, by their calendar start. Each sync
+lists every meeting again, newest first, a hundred to a request, and
+fetches only the ones whose summary or content changed since the copy
+was made; a sync with nothing new is a request per hundred meetings and
+one more.
+
+Nothing is deleted from the copy: a meeting you delete in Granola, or
+one no longer shared with you, keeps its document. A transcript Granola
+has since deleted (its auto-deletion setting) keeps the copy Datalib
+made of it.
+
+### Limitations
+
+- **A meeting with no AI summary yet may not be copied until it has
+  one.** Granola's REST API lists only meetings with a summary; its MCP
+  server has not been seen to list one without, though that was not
+  tested. Cause: the service. Nothing in the config changes it; the
+  next sync after the summary is made copies it.
+- **Only the workspace selected in the Granola app is copied.** Granola's
+  MCP server answers for the active workspace alone. Cause: the
+  service's MCP server. Changes it: switch workspaces in the Granola
+  app, or add a second source signed in to the other one.
+- **On Granola's free plan only the last 30 days come, without
+  transcripts.** Cause: the service's plans. Nothing in the config
+  changes it.
+- **Notes your workspace made visible to everyone are left out unless
+  you asked for them.** A meeting comes when you made it, were invited
+  to it, or it was shared with you. Cause: Datalib's own implementation
+  (it reads the marks Granola gives each listed meeting). Changes it:
+  `workspace_notes = true` (default `false`).
+- **Photos and screenshots attached to a meeting are not downloaded.**
+  The meeting's `<attachments>` list is kept as Granola wrote it. Cause:
+  Datalib's own implementation. Nothing in the config changes it.
+- **Folders are kept but not shown.** A meeting's `<folders>` are in the
+  copy; the document does not list them. Cause: Datalib's own
+  implementation. Nothing in the config changes it.
+- **A second recording of one calendar event may be missed.** Granola
+  groups the captures of one event and lists one of them. Cause: the
+  service's MCP server. Nothing in the config changes it.
+- **No audio.** Granola deletes a meeting's audio once it is
+  transcribed. Cause: the service.
+
+### Reading the copy
+
+The raw store's tables and what they hold are in
+[raw stores § Granola](raw_stores.md#granola-granola). A meeting's
+document is in the app; its link to Granola is the note's own,
+`https://notes.granola.ai/d/<meeting id>`.
+
 ## IQAir AirVisual (Local)
 
 `type = "airvisual"` — reads each monitor's own history files
@@ -2987,9 +3054,10 @@ then mirrors the catalog on top.
   and a problem says so until a newer backup arrives.
 - **A photo whose camera recorded no time zone is shown as if taken in
   UTC.** Cause: the file format: most older cameras record none, and the
-  offset Lightroom keeps lives only in each photo's XMP. Each such photo
-  carries a warning. `capture_time_zone` on the render step (unset
-  unless given) names the zone to use instead.
+  offset Lightroom keeps lives only in each photo's XMP. The source
+  carries one warning saying how many photos were read as UTC, and
+  `time_zone:unknown` finds them. `capture_time_zone` on the render step
+  (unset unless given) names the zone to use instead.
 - **A capture time edited in Lightroom keeps the offset from before the
   edit, and a time with no seconds or a bare date gives the photo no
   capture time at all.** Cause: Datalib's implementation: the render
@@ -3006,9 +3074,10 @@ then mirrors the catalog on top.
   Datalib's implementation: all photos are one render unit over 25 whole
   tables, so a sync that changed any of them redoes the whole grid.
   Nothing changes it.
-- **A smart collection is not a collection on the photo.** Cause: the
-  file format: a smart collection is stored as rules, with no member
-  rows. Nothing changes it.
+- **A smart collection holds no photos.** It is in the Library tree among
+  the collections, empty, and is not a collection on the photo. Cause:
+  the file format: a smart collection is stored as rules, with no member
+  rows, and Datalib does not evaluate them.
 - **Tables Lightroom declares no key for diff by position.** Two stack
   tables (`AgLibraryCollectionStackData`, `AgLibraryFolderStackData` in
   the measured catalogs) have no key and no unique index, so a row added
@@ -3193,10 +3262,9 @@ into Linear (`uploads.linear.app` links) are not copied.
 
 ### Reading the copy
 
-Nothing is rendered: Linear has no documents, no grid rows of its own
-and nothing in search. The grid shows only the source's storage report
-(rows of kind `Source Size`, `Store` and `Table`), whose Items count is
-the number of rows in `issues`. The copy is the raw store,
+Nothing is rendered: Linear has no documents, no grid rows and nothing
+in search. Its Items count on the Manage screen is the number of rows in
+`issues`. The copy is the raw store,
 `<data_root>/<source id>/ingest/entities.doltlite_db`: one table per
 kind of Linear object, each row `(id, payload)`, `payload` the object
 as Linear's GraphQL API returned it. The main records are in `issues`,
@@ -3346,7 +3414,8 @@ shows a profile only to someone signed in.
   it (or per post you only commented on); one contact page per
   connection; and one "LinkedIn skills" page. Grid `kind` values:
   `LinkedIn Chat` and `LinkedIn Message`; `LinkedIn Post` and
-  `LinkedIn Post Message`; `Contact` (channel `Connections`);
+  `LinkedIn Post Message`; `Contact` (channel `Connections`), each
+  under the source's one `People` place (kind `People`);
   `LinkedIn Skills` and `LinkedIn Skill`. No time series, no
   occurrences.
 - **The raw store** is `<data_root>/<group id>/ingest/entities.doltlite_db`.
@@ -3464,7 +3533,7 @@ retagging. Query the raw store directly with `datalib-doltlite`:
 
 ### Limitations
 
-- **Nothing in the library is searchable or shown in the grid.** `media` renders no documents; its only grid rows are the storage report Datalib writes about every source. Everything it learns is in the raw store, for SQL. Cause: Datalib's own implementation (no render side is built). Nothing changes it.
+- **Nothing in the library is searchable or shown in the grid.** `media` renders no documents and has no rows in the grid; the Manage screen counts its files. Everything it learns is in the raw store, for SQL. Cause: Datalib's own implementation (no render side is built). Nothing changes it.
 - **Only files with a known extension are looked at.** Audio: `mp3 flac wav wave aif aiff aifc m4a m4b aac alac ogg oga opus wma`. Images: `jpg jpeg jpe png gif tif tiff dng cr2 cr3 nef arw orf raf rw2 heic heif avif webp bmp`. Video: `mp4 m4v mov avi mkv webm wmv mpg mpeg m2ts mts 3gp`. Playlists: `m3u m3u8`. The match ignores case. Anything else (`.mp2`, `.ape`, `.jxl`, `.ts`) is not seen. Cause: Datalib's own implementation. Nothing changes it.
 - **Many files are recorded with little or no metadata.** What a file is comes from its first bytes, so a file whose bytes match no format Datalib parses has `container = 'unknown'`. Tags and EXIF are read where the format allows; when a reader fails, the file is still recorded, without those fields and without any `problems` row. Cause: Datalib's own implementation (a metadata read failure is only logged at debug level). Nothing changes it.
 - **Keywords, ratings, faces and other XMP or IPTC fields are not read.** Only EXIF fields (camera, lens, exposure, GPS, capture time, `ImageDescription`, `UserComment`) and audio tags (title, artist, album, album artist, composer, genre, date, track and disc numbers) are kept. Cause: Datalib's own implementation (no XMP reader). Nothing changes it.
@@ -3562,13 +3631,13 @@ rows.
 - **A first sync of a large workspace takes hours.** Notion allows about 3 requests a second (measured). After the listing, each page costs one request for its body and one for its comments, made one at a time. A later sync is usually two requests, one page of search results and the trash listing, plus two per edited page. Cause: the Notion API's rate limit; one request at a time is Datalib's.
 - **In roots mode, a database under a root with 10,000 rows or more makes that sync list the whole workspace.** Notion caps a database query at 10,000 results, so the rows past it are found through the search instead, which costs a request per 100 pages of the workspace once. Cause: the Notion API.
 - **`max_pages` (unset means no limit) stops the sync after that many pages.** The rest are listed by the next sync. It is a guard against a misconfigured source, not a way to mirror part of a workspace.
-- **The table of contents is in A-to-Z order, not Notion's sidebar order.** Cause: Datalib's implementation (the store keeps no position among sibling pages).
+- **In the Library tree a level of pages is in A-to-Z order, not Notion's sidebar order.** Cause: Datalib's implementation (the store keeps no position among sibling pages).
 
 ### Reading the copy
 
 - One rendered document per page: its title, the path of pages and databases it sits under, then its body; a page with no body (most database rows) shows its properties as a table instead. A page in Notion's trash says so under its title. Grid kind `Notion Page`.
 - One rendered document per comment discussion, separate from its page: the quoted text it was made on, then each comment. Grid kind `Notion Comment Thread` for the thread and `Notion Comment` for each comment.
-- One more document per source, "Notion TOC: Table-of-Contents (Datalib generated)", grid kind `Notion Table of Contents`: every page as a nested list. It is not in free-text search, and its row adds nothing to the Items count.
+- The Library tree holds every page under the pages and databases above it. A database, or a page roots mode places and does not mirror, is a place there with no document of its own, shown when a mirrored page is under it.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `pages` holds the page objects (properties included), `page_markdown` the bodies, `comments` the comments, `tree` the title and parent of every page, database and block a page sits under.
 - A database row is a `pages` row whose `parent_id` is the database's id; the database's title is its `tree` row (`kind = 'database'`). A page's title is not a column of `pages`; read it from `tree.title` or from the payload's `title`-typed property.
@@ -3808,6 +3877,13 @@ params name.
   If no backup the run tried opens, most likely because the recovery
   key belongs to another account, the whole sync fails. Cause: Datalib's
   implementation.
+- **Symbolic links in the backup folder are not followed.** A snapshot
+  folder that is a link, or that holds a link in place of one of its
+  files, is an error on the Manage row and is not read. An attachment
+  whose file under `files` is a link is not saved, and the Manage row
+  says so. The folder you configure may itself be a link. Cause:
+  Datalib's implementation, for safety: anyone can make a backup folder,
+  and a link in one could point at any file on this computer.
 - **A backup with a part that would not decode deletes nothing.** The
   messages in that part are missing from the copy, and messages the
   backup seems to have dropped are kept, until a newer backup reads
@@ -3985,7 +4061,9 @@ replies; a message no one replied to is a thread of one. Its grid rows
 are one `Slack Thread` row per document, one `Slack Message` row per
 message and one `Slack Reaction` row per reaction; the workspace, and the
 channel or DM, are places the rows sit in (`Slack Workspace`,
-`Slack Channel`, `Slack DM`). No time series. The raw store is
+`Slack Channel`, `Slack DM`). Every DM and group DM of a workspace sits
+under one place of its own, `DMs` (`Slack DMs`), which has no record in
+Slack. No time series. The raw store is
 `<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`,
 conversations in `channels`, people in `users`, bots in `bots`.
 
@@ -4039,6 +4117,7 @@ is stored twice.
 - **Every message and call in every backup file is mirrored; there is no way to mirror less.** The source has no `since` and no filter by contact or date; its only option is `backup.path`, and the config refuses any other key. Cause: Datalib's implementation. Nothing in the config changes it; to mirror less, keep fewer files in the folder.
 - **A message you delete on the phone stays in the copy as long as any backup file in the folder still holds it.** Datalib deletes a message or call only when no file in the folder holds it any more, and only on a run that read every file without an error. Backups are snapshots, so an older backup still holds what you deleted later. Cause: the export format. What changes it: removing the older backup files from the folder. `when_deleted_upstream` is not offered.
 - **If any backup file fails to read, nothing is deleted on that run.** A file that cannot be opened, does not parse, is cut off before its closing tag, or is empty holds deletions back until it reads cleanly; the store records this as a problem. Cause: Datalib's implementation, on purpose (an unreadable file may hold any message). What changes it: fixing or removing the bad file.
+- **A symbolic link in the folder is not read.** A link named `.xml` is reported as a `listing:files` problem and holds deletions back, as a file that fails to read does. The path you configure may itself be a link. Cause: Datalib's implementation, for safety: anyone can make an export, and a link in one could point at any file on this computer. What changes it: putting the file itself in the folder.
 - **A backup file that does not parse adds none of its messages.** A file cut off part way (a copy that stopped early) is refused whole, not read up to where it stops. Cause: Datalib's implementation. What changes it: copying the file again in full.
 - **A draft, a queued message, or a message that failed to send is shown as one you received.** Only Android's "sent" type (2) counts as yours; every other type, outbox, draft, failed and queued included, is filed as incoming from the other number. Cause: Datalib's implementation (an accidental limitation). Nothing can change it today.
 - **The same message can appear twice if two backups record it with different types**, for example once as queued and once as sent. A text's identity is its number, time, type and body, so a change of type makes a second record, and both stay while both files are in the folder. Cause: Datalib's implementation. What changes it: removing the older file.
@@ -4264,6 +4343,15 @@ so a backup with no new messages makes no new commit.
   implementation (the one ingest method, `backup`, reads local files).
   What changes it: make a new backup on the phone (Settings → Chats →
   Chat backup → Back Up), pull the folder again, and sync.
+- **Symbolic links inside the backup folder are not followed.** A link
+  under `Media/` is reported as a `listing:media` problem, and while one
+  is there no attachment is removed from the copy. `Media`,
+  `Backups/wa.db.crypt15` or `Databases/msgstore.db.crypt15` as a link,
+  or under a folder that is one, is not read: the first two are
+  problems on the Manage row, and the third fails the sync. The folder
+  you configure may itself be a link. Cause: Datalib's implementation,
+  for safety: anyone can make a backup folder, and a link in one could
+  point at any file on this computer.
 - **Only Android backups in the `crypt15` format with the 64-digit key
   can be read.** An iPhone backup, an older `crypt14`/`crypt12` file, or
   a backup protected by a password is refused. Cause: the export

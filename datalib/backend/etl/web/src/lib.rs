@@ -13,6 +13,7 @@ pub mod outbound;
 pub mod owed;
 pub mod owed_files;
 pub mod playback;
+pub mod remote_media;
 pub mod retry;
 pub mod run_ended;
 pub mod synthesize;

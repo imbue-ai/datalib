@@ -9,22 +9,24 @@ use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_lightroom_config::LightroomRenderConfig;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
 use datalib_etl_render::inputs::Input;
 use datalib_etl_render::processor::{
     plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Stage};
+use datalib_photo_schema::OffsetFrom;
+use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Severity, Stage};
+use datalib_schema::providers::Provider;
 use datalib_time::NamedZone;
 
-use crate::photo::{self, Context as PhotoContext, RENDER_VERSION};
+use crate::photo::{self, Context as PhotoContext, RENDER_VERSION, SOURCE_LABEL};
 use crate::read::{self, Catalog};
 use crate::tree;
 use datalib_schema::grid_rows::GridRow;
 
-/// Every photo is filed under one render unit, read from whole tables: a sync
-/// where the catalog did not change costs one lookup, and one where it
-/// did renders every photo again.
+/// Every photo and every container is filed under one render unit, read
+/// from whole tables: a sync where the catalog did not change costs one
+/// lookup, and one where it did renders every photo and container again.
 const RENDER_UNIT: &str = "catalog";
 
 pub fn plan_render(
@@ -79,7 +81,18 @@ impl SourceRender for LightroomRender {
             .catalog_path
             .as_deref()
             .or(catalog.catalog_path.as_deref());
+        let name = catalog_name(catalog_path);
+        for node in tree::containers(ctx.name, &catalog.containers, name) {
+            ctx.emit_node(RenderedNode::new(
+                node,
+                Provider::Lightroom,
+                SOURCE_LABEL,
+                RENDER_UNIT,
+                RENDER_VERSION,
+            ))?;
+        }
         let mut emitted = 0usize;
+        let mut read_as_utc = 0usize;
         for image in catalog.images.values() {
             let built = photo::build(
                 image,
@@ -89,17 +102,19 @@ impl SourceRender for LightroomRender {
                     zone: zone.as_ref(),
                 },
             );
-            let tree = tree::of(ctx.name, image, catalog_name(catalog_path));
+            if built.photo.offset_from == Some(OffsetFrom::AssumedUtc) {
+                read_as_utc += 1;
+            }
+            let tree = tree::of(ctx.name, image, name);
             let row = built.row.map(|r| GridRow {
                 parent_uuid: tree.photo.parent_uuid.clone(),
                 read_uuid: tree.photo.read_uuid.clone(),
                 place_uuid: tree.photo.place_uuid.clone(),
                 ..r
             });
-            ctx.emit_doc(RenderedMarkdown {
-                searchable: true,
-                content_hash: None,
-                markdown_uuid: built.photo.uuid.clone(),
+            ctx.emit_doc(RenderedDocument {
+                text_hash_blake3: None,
+                document_uuid: built.photo.uuid.clone(),
                 source_id: ctx.name.to_string(),
                 upstream_cursor: None,
                 render_unit_key: Some(RENDER_UNIT.to_string()),
@@ -109,7 +124,7 @@ impl SourceRender for LightroomRender {
                 front: built.front,
                 edges: Vec::new(),
                 contacts: Vec::new(),
-                data_nodes: tree.data_nodes,
+                data_nodes: vec![tree.own],
                 filings: tree.filings,
                 photos: vec![built.photo],
                 problems: built.problems,
@@ -120,6 +135,10 @@ impl SourceRender for LightroomRender {
         ctx.report_entity_problems(
             &ReadScope::Whole(vec!["Adobe_AdditionalMetadata"]),
             &xmp_problems(ctx.name, &catalog),
+        )?;
+        ctx.report_entity_problems(
+            &ReadScope::Whole(vec!["Adobe_images"]),
+            &assumed_utc_problems(ctx.name, read_as_utc),
         )?;
         let inputs: Vec<Input> = read::TABLES
             .iter()
@@ -191,9 +210,73 @@ fn xmp_problems(source_id: &str, catalog: &Catalog) -> Vec<ProblemRow> {
     )]
 }
 
+/// Photos whose metadata records no time zone, in a source that names
+/// none, have their times read as UTC. One setting fixes all of them, so
+/// it is said once, on the source, with how many there are; the run that
+/// finds none clears it.
+fn assumed_utc_problems(source_id: &str, photos: usize) -> Vec<ProblemRow> {
+    let counted = match photos {
+        0 => return Vec::new(),
+        1 => "1 photo records".to_string(),
+        n => format!("{n} photos record"),
+    };
+    vec![ProblemRow::new(
+        source_id,
+        Stage::Render,
+        Scope::Entity("Adobe_images:captureTime"),
+        None,
+        Outcome::Nulled,
+        Problem::lossy_explained(
+            "capture_time_assumed_utc",
+            Some("created_at".to_string()),
+            &format!(
+                "{counted} no time zone and the source names none \
+                 (`capture_time_zone`), so their times are read as UTC; \
+                 `time_zone:unknown` lists them"
+            ),
+        )
+        .severity(Severity::Warning),
+        Some(RENDER_VERSION),
+    )]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The photos read as UTC are one warning, counting them and naming
+    /// both the setting that fixes them and the search that lists them.
+    #[test]
+    fn photos_read_as_utc_are_one_warning_that_counts_them() {
+        assert!(assumed_utc_problems("lightroom", 0).is_empty());
+        let one = assumed_utc_problems("lightroom", 1);
+        let many = assumed_utc_problems("lightroom", 112_179);
+        assert_eq!(one.len(), 1);
+        assert_eq!(many.len(), 1);
+        assert!(
+            one[0].sample.starts_with("1 photo records no time zone"),
+            "{}",
+            one[0].sample
+        );
+        assert!(
+            many[0]
+                .sample
+                .starts_with("112179 photos record no time zone"),
+            "{}",
+            many[0].sample
+        );
+        assert!(
+            many[0].sample.ends_with("`time_zone:unknown` lists them"),
+            "{}",
+            many[0].sample
+        );
+        assert_eq!(many[0].rule.as_deref(), Some("capture_time_assumed_utc"));
+        assert_eq!(many[0].severity, Severity::Warning);
+        assert_eq!(
+            one[0].problem_uuid, many[0].problem_uuid,
+            "a mute outlives the count"
+        );
+    }
 
     /// The `skip_xmp` warning names both things the source goes without;
     /// cut at 80 characters it stopped before either.

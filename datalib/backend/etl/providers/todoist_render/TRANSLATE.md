@@ -96,7 +96,10 @@ project comments as two kinds.
 
 **Where a row sits** (`grid_rows.md` §"`parent_uuid`…"). A project is
 read together and a place, inside the project above it (`parent_id`);
-a project's document carries every project above it. A section is a
+a project's document carries its own node alone, since each project
+above it is its own document. One above it that is no document (Todoist
+deleted it, or the store holds no row of it) is emitted on its own,
+under the render unit `projects above a project`. A section is a
 container in its project, keyed by its id. A task sits in its parent
 task where Todoist names one in the project, else in its section, else
 in the project; a comment sits in its task, or in the project. Sections

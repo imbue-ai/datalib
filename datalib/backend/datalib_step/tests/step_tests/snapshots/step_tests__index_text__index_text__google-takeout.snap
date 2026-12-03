@@ -60,6 +60,19 @@ title: YouTube history | text: Me — Sat 6 Jun 2026 16:00
 Watched Sins of the Father · Brüder 1234
 
 
+=== google-takeout 00000000-0000-834d-9821-4417ae4affd7 Group Conversation
+--- chunk 0
+title: Group Conversation | text: Wesley Crusher <+12025550142> — Fri 6 Mar 2364 17:00
+
+The warp field equations check out.
+
+
+--- chunk 1
+title: Group Conversation | text: Jean-Luc Picard <+12025550101> — Fri 6 Mar 2364 17:02
+
+Well done, Ensign.
+
+
 === google-takeout 00000000-0000-842f-b9a6-cc14dbeb0fbc The Art of Diplomacy
 --- chunk 0
 title: The Art of Diplomacy | text: Me
@@ -156,46 +169,6 @@ title: Lieutenant Commander Geordi La Forge, Chief Engineer | text: Lieutenant C
 Placed call — Lieutenant Commander Geordi La Forge, Chief Engineer
 
 
-=== google-takeout 00000000-0000-877c-9cdc-4597c96ff7ac google-takeout storage
---- chunk 0
-title: google-takeout storage | text: Source: google-takeout
-
-# google-takeout — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `google-takeout/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `google-takeout/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `google-takeout/ingest/blobs.sqlite#cas_objects` |  | 12 rows | `00000000` |
-| Store | ingest | `google-takeout/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_attachments` |  | 4 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_groups` |  | 3 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_messages` |  | 6 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#chat_users` |  | 1 row | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#gemini_activity` |  | 3 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#gemini_attachments` |  | 3 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#ingested_files` |  | 28 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#maps_photos` |  | 1 row | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#maps_reviews` |  | 3 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#maps_saved_lists` |  | 5 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#maps_saved_places` |  | 3 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#my_maps_placemarks` |  | 4 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#play_books_annotations` |  | 4 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_attachments` |  | 5 rows | `00000000` |
-
---- chunk 1
-title: google-takeout storage | text: Source: google-takeout
-
- `google-takeout/ingest/entities.doltlite_db#my_maps_placemarks` |  | 4 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#play_books_annotations` |  | 4 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_attachments` |  | 5 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_bills` |  | 2 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_greetings` |  | 1 row | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#voice_messages` |  | 11 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#youtube_subscriptions` |  | 3 rows | `00000000` |
-| Table | ingest | `google-takeout/ingest/entities.doltlite_db#youtube_watch_history` |  | 3 rows | `00000000` |
-
 === google-takeout 00000000-0000-8841-8b6d-116feade3563 Jean-Luc Picard, William Riker
 --- chunk 0
 title: Jean-Luc Picard, William Riker | text: Jean-Luc Picard <picard@enterprise.starfleet> — Tue 11 Feb 2025 11:33
@@ -228,7 +201,19 @@ Aye, sir.
 
 📎 course-laid-in.txt — 58 B
 
-🖼 *[risa-shore-leave.png (not yet fetched)]*
+risa-shore-leave.png
+
+
+--- chunk 3
+title: Jean-Luc Picard, William Riker | text: Data <data@enterprise.starfleet> — Wed 5 Mar 2025 21:40
+
+The sensor logs, Captain.
+
+viewscreen.jpg
+
+moriarty.png
+
+📎 tricorder-scan — size unknown
 
 
 === google-takeout 00000000-0000-885c-86c6-d4a3cb9a45c2 Away team favourites
@@ -371,19 +356,6 @@ Labels: Patrol routes
 〰 4 points
 
 
-=== google-takeout 00000000-0000-89f3-bd53-77e4883722ea Group Conversation
---- chunk 0
-title: Group Conversation | text: Wesley Crusher <+12025550142> — Fri 6 Mar 2364 17:00
-
-The warp field equations check out.
-
-
---- chunk 1
-title: Group Conversation | text: Jean-Luc Picard <+12025550101> — Fri 6 Mar 2364 17:02
-
-Well done, Ensign.
-
-
 === google-takeout 00000000-0000-8a29-a97a-3aa759a898ef Wesley Crusher
 --- chunk 0
 title: Wesley Crusher | text: Wesley Crusher <+12025550142> — Tue 3 Mar 2364 19:00
@@ -488,6 +460,12 @@ title: Ten Forward regulars | text: Guinan <guinan@tenforward.example> — Sun 9
 *Call ended*
 
 
+--- chunk 5
+title: Ten Forward regulars | text: Ship's Computer — Sun 9 Mar 2025 23:00
+
+Reminder: Ten Forward closes at 0100 hours.
+
+
 === google-takeout 00000000-0000-8ee7-a23a-b6a9b64eb3fb Lieutenant Worf, Son of Mogh, Chief of Security
 --- chunk 0
 title: Lieutenant Worf, Son of Mogh, Chief of Security | text: Lieutenant Worf, Son of Mogh, Chief of Security <+12025550160> — Sat 7 Mar 2364 15:15
@@ -495,3 +473,12 @@ title: Lieutenant Worf, Son of Mogh, Chief of Security | text: Lieutenant Worf, 
 **Voicemail:** Commander, the away team is ready.
 
 🔊 Lieutenant Worf, Son of Mogh, Chief of Security - Voi.mp3 — 23 B
+
+
+=== google-takeout 00000000-0000-8fd5-be55-fabeaf291ce0 Reginald E Barclay
+--- chunk 0
+title: Reginald E Barclay | text: Reginald E Barclay <+12025550148> — Sat 7 Mar 2364 20:00
+
+The transporter logs, sir.
+
+Reginald E Barclay - Text - 2364-03-07T12_00_00Z-1.jpg

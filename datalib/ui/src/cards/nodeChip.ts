@@ -5,11 +5,9 @@
 // again. The rules are pure; `nodeCell` is the one function that makes
 // DOM, through the same `drawChip` every chip uses.
 
-import { parseNode, writeNode } from "@/uri";
+import { isUuid, parseNode, writeNode } from "@/uri";
 import { drawChip, type ChipLook } from "./contacts";
 import { nodeSource } from "./cardSources";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** How a node chip looks: its name, and on hover its kind and its name
  *  as a link. */
@@ -28,9 +26,8 @@ export function nodeLook(uri: string, name: string, kind: string): ChipLook {
 /** What double-clicking it opens: the node's card, the search held to it,
  *  led by its document when it is one. */
 export function nodeCardSource(uri: string, name: string, doc: string | null): string | null {
-  const node = parseNode(uri);
-  if (!node) return null;
-  return nodeSource({ node, name, ...(doc ? { doc } : {}) });
+  if (!parseNode(uri)) return null;
+  return nodeSource({ node: uri, name, ...(doc ? { doc } : {}) });
 }
 
 export type NodeChipMenuId = "open" | "copy-id" | "copy-name" | "copy-both";
@@ -58,13 +55,13 @@ export function nodeCell(
   kind: string,
   doc: string | null,
 ): HTMLAnchorElement | null {
-  if (!UUID.test(id)) return null;
+  if (!isUuid(id)) return null;
   const uri = writeNode(id);
   const a = document.createElement("a");
   a.className = "chip";
   a.href = uri;
   a.dataset.node = uri;
-  if (doc && UUID.test(doc)) a.dataset.nodeDoc = doc;
+  if (isUuid(doc)) a.dataset.nodeDoc = doc;
   a.dataset.shownAs = name;
   drawChip(a, nodeLook(uri, name, kind));
   return a;

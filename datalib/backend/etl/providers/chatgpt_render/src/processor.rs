@@ -6,8 +6,9 @@ use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_chatgpt_config::ChatgptRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
 /// The render step's one processor, always planned: it renders whatever
@@ -49,7 +50,7 @@ impl SourceRender for ChatgptRender {
         } else {
             return None;
         };
-        Some(crate::render::ids::conversation(source_id, conversation).uuid)
+        Some(datalib_etl_chatgpt::ids::conversation(source_id, conversation).uuid)
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
@@ -61,10 +62,21 @@ impl SourceRender for ChatgptRender {
             &parsed.unparsed,
             Some(self.render_version()),
         )?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: crate::render::render::CONTAINERS_RENDER_UNIT,
+                reads: crate::render::render::CONTAINERS_READ,
+                provider: Provider::Chatgpt,
+                source_label: crate::render::render::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            || Ok(crate::render::render::containers(&parsed, ctx.name)),
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let render_units = render_all(
             &parsed,
             ctx.name,
+            &datalib_etl::blob_cas::step_of_tree(raw_path),
             ctx.progress,
             &mut on_doc,
             ctx.page_size.bytes,
@@ -75,7 +87,7 @@ impl SourceRender for ChatgptRender {
         // follow and replace that.
         for conv_id in parsed.scan.render.iter().flatten() {
             ctx.declare_render_unit(
-                &crate::render::ids::conversation(ctx.name, conv_id).uuid,
+                &datalib_etl_chatgpt::ids::conversation(ctx.name, conv_id).uuid,
                 &[],
             )?;
         }
@@ -97,7 +109,7 @@ mod tests {
     #[test]
     fn an_attachment_is_its_conversations_row() {
         let attachment = ConversationAttachmentRow::pk_recipe("c1", "file-1");
-        let conversation = crate::render::ids::conversation("src", "c1").uuid;
+        let conversation = datalib_etl_chatgpt::ids::conversation("src", "c1").uuid;
         let item = |table, id| ChatgptRender.item_of_entity("src", table, id);
         assert_eq!(
             item("chatgpt_attachments", &attachment),

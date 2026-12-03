@@ -176,28 +176,30 @@ impl MemoryWatch {
 pub(crate) fn lifetime_peak_after_exit(pid: u32) -> Option<u64> {
     #[cfg(target_os = "macos")]
     {
-        let pid = libc::pid_t::try_from(pid).ok()?;
-        // Safety: `waitid` with `WNOWAIT` reaps nothing, so until the
-        // `wait` that follows, `pid` is our zombie and cannot be reused;
-        // the rusage read names this process and no other.
-        unsafe {
-            let mut info: libc::siginfo_t = std::mem::zeroed();
-            while libc::waitid(
-                libc::P_PID,
-                pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOWAIT,
-            ) != 0
-            {
-                if std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-                    return None;
-                }
+        use rustix::io::Errno;
+        use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
+        let child = Pid::from_raw(i32::try_from(pid).ok()?)?;
+        // `NOWAIT` reaps nothing, so until the `wait` that follows, `pid`
+        // is our zombie and cannot be reused.
+        loop {
+            match waitid(
+                WaitId::Pid(child),
+                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+            ) {
+                Ok(_) => break,
+                Err(Errno::INTR) => continue,
+                Err(_) => return None,
             }
+        }
+        // Safety: `usage` is a plain struct of integers, valid all zero, and
+        // writable for the size `RUSAGE_INFO_V4` names; `pid` is the zombie
+        // held above, so the read names this process and no other.
+        unsafe {
             let mut usage: libc::rusage_info_v4 = std::mem::zeroed();
             let read = libc::proc_pid_rusage(
-                pid,
+                child.as_raw_nonzero().get(),
                 libc::RUSAGE_INFO_V4,
-                &mut usage as *mut libc::rusage_info_v4 as *mut libc::rusage_info_t,
+                std::ptr::from_mut(&mut usage).cast(),
             );
             (read == 0).then_some(usage.ri_lifetime_max_phys_footprint)
         }

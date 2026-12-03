@@ -79,11 +79,11 @@ fn append_below(hits: &mut Vec<DocumentHit>, found: Vec<MessageHit>) {
     hits.extend(
         found
             .into_iter()
-            .filter(|h| !seen.contains(&h.markdown_uuid))
+            .filter(|h| !seen.contains(&h.document_uuid))
             .map(|h| {
                 let score = floor.map_or(h.score, |f| h.score.min(f));
                 let place = Place::Item { uuid: h.uuid };
-                (h.markdown_uuid, hit(score, place))
+                (h.document_uuid, hit(score, place))
             }),
     );
 }
@@ -97,18 +97,28 @@ fn hit(score: f64, place: Place) -> SearchHit {
 }
 
 /// Every embedded chunk, read once and kept across searches. Before a
-/// search uses it, it is read again if the index's file or the cache has
-/// moved since; that reads only the documents that changed ([`Held`]).
+/// search uses it, it is read again if what it was read from has moved:
+/// the search index's generation, which every write that changes its
+/// documents raises, or the inference cache's file, which only its
+/// writers touch. That reads only the documents that changed ([`Held`]).
+/// The grid index's file moves at every write of the grid, which shares
+/// it, so its stamp alone only says when the generation is worth
+/// reading.
 #[derive(Default)]
 pub struct HeldVectors {
-    held: tokio::sync::Mutex<Option<(Stamps, Arc<Held>)>>,
+    held: tokio::sync::Mutex<Option<Holding>>,
+}
+
+/// What is held, and what it was read from.
+struct Holding {
+    stamps: Stamps,
+    generation: i64,
+    vectors: Arc<Held>,
 }
 
 type Stamps = (IndexStamp, IndexStamp);
 
-/// When the file the index is in and the cache last changed on disk. The
-/// grid index's own writes move the first too, and cost a read that finds
-/// nothing changed.
+/// When the file the index is in and the cache last changed on disk.
 pub fn stamps(root: &Path) -> Stamps {
     (
         IndexStamp::of(&layout::grid_index_db(root)),
@@ -123,29 +133,46 @@ impl HeldVectors {
             .lock()
             .await
             .as_ref()
-            .map_or(0, |(_, h)| h.chunks())
+            .map_or(0, |h| h.vectors.chunks())
     }
 
-    /// What is held, read again first if the files moved since. `None`
-    /// when no step has written the index.
+    /// What is held, read again first if what it was read from moved.
+    /// `None` when no step has written the index.
     pub async fn current(&self, root: &Path) -> Result<Option<Arc<Held>>> {
         let mut held = self.held.lock().await;
         let now = stamps(root);
-        if let Some((_, vectors)) = held.as_ref().filter(|(at, _)| *at == now) {
-            return Ok(Some(vectors.clone()));
+        if let Some(h) = held.as_ref().filter(|h| h.stamps == now) {
+            return Ok(Some(h.vectors.clone()));
         }
         let Some(reader) = open(root).await? else {
             *held = None;
             return Ok(None);
         };
-        let before = held.as_ref().map(|(_, vectors)| vectors.as_ref());
-        let read = reader
-            .held_after(&datalib_search_index::model_key(), before)
-            .await;
+        let read = async {
+            let generation = reader.generation().await?;
+            if let Some(h) = held
+                .as_mut()
+                .filter(|h| h.generation == generation && h.stamps.1 == now.1)
+            {
+                h.stamps = now;
+                return Ok(h.vectors.clone());
+            }
+            let before = held.as_ref().map(|h| h.vectors.as_ref());
+            let vectors = Arc::new(
+                reader
+                    .held_after(&datalib_search_index::model_key(), before)
+                    .await?,
+            );
+            *held = Some(Holding {
+                stamps: now,
+                generation,
+                vectors: vectors.clone(),
+            });
+            anyhow::Ok(vectors)
+        }
+        .await;
         reader.close().await;
-        let vectors = Arc::new(read?);
-        *held = Some((now, vectors.clone()));
-        Ok(Some(vectors))
+        read.map(Some)
     }
 
     /// The `limit` documents nearest `query` by cosine, each at its nearest
@@ -179,36 +206,28 @@ impl HeldVectors {
         let norm = norm2.sqrt();
         let sources: Option<HashSet<&str>> =
             sources.map(|s| s.iter().map(String::as_str).collect());
-        let mut ranked: Vec<(&HeldDoc, f32, usize)> = held
-            .embedded()
-            .filter(|d| {
-                sources
-                    .as_ref()
-                    .is_none_or(|s| s.contains(d.source_id.as_str()))
-            })
-            .filter_map(|d| {
-                let kept = match among {
-                    None => None,
-                    Some(a) => match a.get(&d.markdown_uuid)? {
-                        Kept::Whole => None,
-                        Kept::Sections(s) => Some(s),
-                    },
-                };
-                let best = (0..d.chunks.len())
-                    .filter(|&c| kept.is_none_or(|k| d.covered_rows(c).any(|u| k.contains(u))))
-                    .map(|c| {
-                        (
-                            datalib_search_index::half::dot(d.vector(c), query) / norm,
-                            c,
-                        )
-                    })
-                    .max_by(|a, b| a.0.total_cmp(&b.0))?;
-                Some((d, best.0, best.1))
-            })
-            .collect();
+        let mut ranked: Vec<(&HeldDoc, f32, usize)> = held.best_chunks(query, |d| {
+            if sources
+                .as_ref()
+                .is_some_and(|s| !s.contains(d.source_id.as_str()))
+            {
+                return None;
+            }
+            let kept = match among {
+                None => None,
+                Some(a) => match a.get(&d.document_uuid)? {
+                    Kept::Whole => None,
+                    Kept::Sections(s) => Some(s),
+                },
+            };
+            Some(move |c: usize| kept.is_none_or(|k| d.covered_rows(c).any(|u| k.contains(u))))
+        });
+        for (_, score, _) in &mut ranked {
+            *score /= norm;
+        }
         ranked.sort_by(|a, b| {
             b.1.total_cmp(&a.1)
-                .then_with(|| a.0.markdown_uuid.cmp(&b.0.markdown_uuid))
+                .then_with(|| a.0.document_uuid.cmp(&b.0.document_uuid))
         });
         ranked.truncate(limit);
         Ok(Some(
@@ -218,7 +237,7 @@ impl HeldVectors {
                     let place = Place::Item {
                         uuid: doc.covered(c).next().map(str::to_string),
                     };
-                    (doc.markdown_uuid.clone(), hit(f64::from(score), place))
+                    (doc.document_uuid.clone(), hit(f64::from(score), place))
                 })
                 .collect(),
         ))

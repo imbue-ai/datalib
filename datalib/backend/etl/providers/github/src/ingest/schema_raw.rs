@@ -1,9 +1,13 @@
 //! Raw-store schema for the GitHub provider.
 
+use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
-use datalib_etl_forge_ingest_common::{numeric_id, opt_str, rung_listed_minus_held, LISTED_DDL};
-use datalib_etl_macros::WirePayloadRow;
+use datalib_etl_forge_ingest_common::{
+    media, numeric_id, opt_str, rung_listed_minus_held, LISTED_DDL,
+};
+use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
+use datalib_sql::sql;
 use serde_json::Value;
 
 /// Names of the entity tables, in the order they should be iterated
@@ -14,7 +18,37 @@ pub const DATA_TABLES: &[&str] = &[
     "issue_comments",
     "pr_reviews",
     "pr_review_comments",
+    ATTACHMENTS,
+    REMOTE_MEDIA,
 ];
+
+pub const ATTACHMENTS: &str = "github_attachments";
+pub const REMOTE_MEDIA: &str = "github_remote_media";
+
+/// `github_attachments` — an edge from a pull request to an image
+/// uploaded to its description, a comment or a review
+/// (`super::uploads`), keyed by the URL the body names it by. The
+/// download fetches each as the source's own account.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "github_attachments")]
+pub struct GithubAttachmentRow {
+    pub id: String,
+    pub pull_request_id: String,
+    pub url: String,
+    pub blake3: Option<String>,
+}
+
+/// `github_remote_media` — an edge from a pull request to an image its
+/// bodies load from a host other than GitHub's own
+/// (`datalib_etl::remote_media`), fetched once a person lets it load.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "github_remote_media")]
+pub struct GithubRemoteMediaRow {
+    pub id: String,
+    pub pull_request_id: String,
+    pub url: String,
+    pub blake3: Option<String>,
+}
 
 /// `self_identity` — the authenticated user's `GET /user` response, one
 /// row per account the source has signed in as. Nothing removes a row.
@@ -242,17 +276,42 @@ pub fn pr_pk(repo: &str, num: u32) -> String {
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "what is held is the sidecar's held_version; the search cursors are coverage",
-    apply: |conn| {
-        Box::pin(rung_listed_minus_held(
-            conn,
-            PullRequestRow::TABLE,
-            super::stamp,
-        ))
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "what is held is the sidecar's held_version; the search cursors are coverage",
+        apply: |conn| {
+            Box::pin(rung_listed_minus_held(
+                conn,
+                PullRequestRow::TABLE,
+                super::stamp,
+            ))
+        },
     },
-}];
+    Migration {
+        version: 2,
+        name: "the images each stored pull request's bodies load",
+        apply: |conn| {
+            Box::pin(media::add_and_list::<
+                GithubAttachmentRow,
+                GithubRemoteMediaRow,
+            >(
+                conn,
+                &super::uploads::HOSTS,
+                sql!(
+                    "github.migrate.list_records_of_pull_requests",
+                    "SELECT id, json(payload) FROM pull_requests \
+                     UNION ALL SELECT repo_full_name || '#' || pr_number, json(payload) \
+                       FROM issue_comments \
+                     UNION ALL SELECT repo_full_name || '#' || pr_number, json(payload) \
+                       FROM pr_reviews \
+                     UNION ALL SELECT repo_full_name || '#' || pr_number, json(payload) \
+                       FROM pr_review_comments"
+                ),
+            ))
+        },
+    },
+];
 
 /// Compose the full DDL list passed to
 /// [`datalib_etl::doltlite_raw::open`]: every entity table DDL,
@@ -273,6 +332,8 @@ pub fn full_ddl() -> Vec<String> {
         LISTED_DDL.to_string(),
         datalib_etl_web::coverage::DDL.to_string(),
     ];
+    out.extend(GithubAttachmentRow::all_ddl());
+    out.extend(GithubRemoteMediaRow::all_ddl());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }

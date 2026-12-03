@@ -9,7 +9,6 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_sql::sql;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 /// The component module, baked in at compile time so the binary is the
 /// only artifact that has to ship.
@@ -46,7 +45,7 @@ pub fn write_frontend(dir: &Path, params: &serde_json::Value) -> Result<()> {
     // The component's own bytes name it. Every instance computes the
     // same digest, so two namespaces holding this component resolve to
     // one `/modules/<hash>` URL and the browser evaluates it once.
-    let hash = sha256_hex(COMPONENT_JS.as_bytes());
+    let hash = blake3_hex(COMPONENT_JS.as_bytes());
     let js = dir.join(format!("{hash}.js"));
     if !js.exists() {
         datalib_runtime::atomic::write(&js, COMPONENT_JS.as_bytes())
@@ -75,15 +74,8 @@ fn str_param(params: &serde_json::Value, key: &str) -> Option<String> {
     params.get(key).and_then(|v| v.as_str()).map(str::to_string)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    let d = h.finalize();
-    let mut s = String::with_capacity(64);
-    for b in d.iter() {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
+fn blake3_hex(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
 }
 
 // The data
@@ -121,8 +113,8 @@ struct ChannelResponse {
 #[derive(Serialize)]
 struct Thread {
     /// The document holding the whole conversation —
-    /// `documentView("<markdown_uuid>")`.
-    markdown_uuid: String,
+    /// `documentView("<document_uuid>")`.
+    document_uuid: String,
     /// Who wrote the opening message, when, and what it said.
     author: String,
     created_at: String,
@@ -228,10 +220,10 @@ fn read_rows(
         let pool = reader.pool();
         let rows = sql!(
             "applets.slack.list_message_rows",
-            "SELECT channel, markdown_uuid, message_index, \
+            "SELECT channel, document_uuid, message_index, \
                         IFNULL(created_at, ''), IFNULL(author, ''), preview \
                  FROM grid_rows \
-                 WHERE channel IS NOT NULL AND markdown_uuid IS NOT NULL"
+                 WHERE channel IS NOT NULL AND document_uuid IS NOT NULL"
         )
         .query()
         .fetch_all(pool)
@@ -278,7 +270,7 @@ fn channel_response(tree: &Path, channel: &str) -> ChannelResponse {
         .map(|m| {
             m.iter()
                 .map(|(md, t)| Thread {
-                    markdown_uuid: md.clone(),
+                    document_uuid: md.clone(),
                     author: t.author.clone(),
                     created_at: t.when_raw.clone(),
                     text: t.text.clone(),
@@ -294,7 +286,7 @@ fn channel_response(tree: &Path, channel: &str) -> ChannelResponse {
     threads.sort_by(|a, b| {
         when_key(&a.created_at)
             .cmp(&when_key(&b.created_at))
-            .then_with(|| a.markdown_uuid.cmp(&b.markdown_uuid))
+            .then_with(|| a.document_uuid.cmp(&b.document_uuid))
     });
     ChannelResponse {
         channel: channel.to_string(),
@@ -358,8 +350,7 @@ fn handle(
 
     let (status, body, rows_read) =
         if !gate.admits(header("host"), header(crate::gate::SECRET_HEADER)) {
-            let refused = r#"{"error":"this port answers only to the Datalib gateway"}"#;
-            (401, refused.to_string(), None)
+            (401, crate::gate::REFUSAL.to_string(), None)
         } else {
             let (answer, rows_read) =
                 datalib_sql_work::counted_blocking(|| answer(tree, workspace, path, query));
@@ -489,15 +480,14 @@ mod tests {
     use datalib_schema::providers::Provider;
 
     fn put_thread(dir: &Path, md: &str, rows: Vec<datalib_schema::grid_rows::GridRow>) {
-        use datalib_etl_render::grid_index::RenderedMarkdown;
+        use datalib_etl_render::grid_index::RenderedDocument;
         use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 
         let store = IndexedMarkdownStore::open(dir).unwrap();
         store
-            .put_document(&RenderedMarkdown {
-                searchable: true,
-                content_hash: None,
-                markdown_uuid: md.to_string(),
+            .put_document(&RenderedDocument {
+                text_hash_blake3: None,
+                document_uuid: md.to_string(),
                 source_id: "slack".into(),
                 upstream_cursor: None,
                 render_unit_key: None,
@@ -526,9 +516,9 @@ mod tests {
                 .uuid(uuid)
                 .provider(Provider::Slack)
                 .kind(if index.is_some() {
-                    "Slack Message"
+                    datalib_schema::kinds::Kind::new("Slack Message")
                 } else {
-                    "Slack Thread"
+                    datalib_schema::kinds::Kind::new("Slack Thread")
                 })
                 .source_label("Slack")
                 .is_document(index.is_none())
@@ -538,9 +528,8 @@ mod tests {
                 .author((!author.is_empty()).then(|| author.to_string()))
                 .message_index(index)
                 .conversation_uuid(md)
-                .entire_chat(format!("/chat/{md}"))
                 .body(text)
-                .markdown_uuid(Some(md.to_string()))
+                .document_uuid(Some(md.to_string()))
                 .build()
                 .unwrap()
         };
@@ -563,16 +552,15 @@ mod tests {
         let thread = GridRow::builder()
             .uuid(md)
             .provider(Provider::Slack)
-            .kind("Slack Thread")
+            .kind(datalib_schema::kinds::Kind::new("Slack Thread"))
             .source_label("Slack")
             .is_document(true)
             .item_count(Some(msgs.len() as i64))
             .channel(Some(channel.to_string()))
             .created_at(msgs.first().map(|m| m.3.to_string()))
             .conversation_uuid(md)
-            .entire_chat(format!("/chat/{md}"))
             .body("")
-            .markdown_uuid(Some(md.to_string()))
+            .document_uuid(Some(md.to_string()))
             .build()
             .unwrap();
         let rows: Vec<GridRow> = std::iter::once(thread)
@@ -580,16 +568,15 @@ mod tests {
                 GridRow::builder()
                     .uuid(format!("{md}-m{index}"))
                     .provider(Provider::Slack)
-                    .kind("Slack Message")
+                    .kind(datalib_schema::kinds::Kind::new("Slack Message"))
                     .source_label("Slack")
                     .channel(Some(channel.to_string()))
                     .created_at(Some((*when).to_string()))
                     .author(Some((*author).to_string()))
                     .message_index(Some(*index))
                     .conversation_uuid(md)
-                    .entire_chat(format!("/chat/{md}"))
                     .body(*text)
-                    .markdown_uuid(Some(md.to_string()))
+                    .document_uuid(Some(md.to_string()))
                     .build()
                     .unwrap()
             }))
@@ -614,7 +601,7 @@ mod tests {
         assert_eq!(meta["icon"], "slack");
         let hash = meta["component_hash"].as_str().unwrap();
         let body = std::fs::read(dir.join(format!("{hash}.js"))).unwrap();
-        assert_eq!(sha256_hex(&body), hash);
+        assert_eq!(blake3_hex(&body), hash);
     }
 
     /// Two instances write byte-identical component code — that is what
@@ -724,7 +711,7 @@ mod tests {
         assert_eq!(resp.threads.len(), 2);
         // Oldest first, the way a channel reads.
         let first = &resp.threads[0];
-        assert_eq!(first.markdown_uuid, "t1");
+        assert_eq!(first.document_uuid, "t1");
         assert_eq!(first.author, "ann");
         assert_eq!(first.text, "the opening line");
         assert_eq!(first.replies, 2, "everything after the opening message");
@@ -778,7 +765,7 @@ mod tests {
             let order: Vec<String> = channel_response(tmp.path(), "#c")
                 .threads
                 .into_iter()
-                .map(|t| t.markdown_uuid)
+                .map(|t| t.document_uuid)
                 .collect();
             seen.insert(order);
         }

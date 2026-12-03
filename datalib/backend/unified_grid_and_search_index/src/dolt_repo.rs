@@ -35,9 +35,33 @@ use datalib_schema::grid_rows::GridRowColumn;
 use datalib_schema::problems::{ProblemRow, ProblemRowColumn, ScopeKind};
 use datalib_sql::{sql, sql_id, Sql};
 
+/// The rows of one document, by the index the grid's document lookups
+/// use, with the source each is from.
+/// The most rows one document's banner carries.
+const MAX_DOCUMENT_PROBLEMS: i64 = 10_000;
+
+/// A document's problems: those its own source's steps found with the
+/// document, and with one of its rows. A download's problem names the
+/// row it is about once the index has linked it.
+const DOCUMENT_PROBLEMS_SQL: Sql = sql!(
+    "unified_grid_and_search_index.list_problems_of_document",
+    "WITH source AS ( \
+       SELECT source_id FROM grid_rows INDEXED BY grid_rows_by_document \
+        WHERE document_uuid = ?1 AND source_id IS NOT NULL LIMIT 1) \
+     SELECT p.* FROM step_problems p INDEXED BY step_problems_by_document \
+      WHERE p.scope_key = ?1 AND p.scope_kind = ?2 \
+        AND p.group_id = (SELECT source_id FROM source) \
+     UNION \
+     SELECT p.* FROM grid_rows g INDEXED BY grid_rows_by_document \
+       JOIN step_problems p INDEXED BY step_problems_by_item ON p.item_uuid = g.uuid \
+      WHERE g.document_uuid = ?1 AND p.scope_kind = ?3 \
+        AND p.group_id = (SELECT source_id FROM source) \
+     ORDER BY changed_at_utc DESC, problem_uuid LIMIT ?4"
+);
+
 /// SQLite/doltlite-backed implementation of [`IndexRepo`].
 pub struct DoltRepo {
-    /// The grid index: `grid_rows`, `markdowns`, `edges`. The
+    /// The grid index: `grid_rows`, `documents`, `edges`. The
     /// `unified_grid_and_search_index` step is its only writer, and this handle cannot be
     /// a second one: it is opened `read_only`, and only once the file
     /// exists — a root that has never synced has none, and a reader must
@@ -45,7 +69,6 @@ pub struct DoltRepo {
     /// table the step commits later is there in the next transaction.
     pool: tokio::sync::Mutex<Option<Reader>>,
     db_path: PathBuf,
-    root: Arc<PathBuf>,
 }
 
 /// The pool of one read-only connection and the grid index file it
@@ -64,7 +87,7 @@ struct At {
     tx: sqlx::Transaction<'static, sqlx::Sqlite>,
     commit: String,
     grid_rows: &'static str,
-    markdowns: &'static str,
+    documents: &'static str,
     edges: &'static str,
     problems: &'static str,
 }
@@ -101,12 +124,12 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
     add_subject_people(at, by_uuid.values_mut()).await?;
     let docs: Vec<String> = by_uuid
         .values()
-        .filter_map(|r| r.markdown_uuid.clone())
+        .filter_map(|r| r.document_uuid.clone())
         .collect();
     let titles = at.document_titles(&docs).await?;
     for row in by_uuid.values_mut() {
         row.document_title = row
-            .markdown_uuid
+            .document_uuid
             .as_ref()
             .and_then(|d| titles.get(d).cloned());
     }
@@ -160,10 +183,10 @@ pub const CONTACT_PAGES_SQL: Sql = sql!(
     "\
     SELECT g.uuid AS handle, r.record_id, r.source_id, r.contact_json \
       FROM grid_rows g \
-      JOIN document_contacts d ON d.markdown_uuid = g.markdown_uuid \
+      JOIN document_contacts d ON d.document_uuid = g.document_uuid \
       JOIN contact_records r ON r.record_id = d.record_id \
      WHERE g.uuid IN (SELECT value FROM json_each(?1)) \
-       AND g.uuid = g.markdown_uuid AND g.contact IS NOT NULL"
+       AND g.uuid = g.document_uuid AND g.contact IS NOT NULL"
 );
 
 /// Each record in the JSON array `?1`: what its first name is credited
@@ -177,9 +200,9 @@ pub const RECORD_WEIGHTS_SQL: Sql = sql!(
            SUM(MAX(1, (SELECT count(*) FROM contact_record_handles h \
                          JOIN grid_rows g INDEXED BY grid_rows_by_author \
                            ON g.author_handle = h.handle AND g.source_id = r.source_id \
-                          AND g.markdown_uuid = d.markdown_uuid \
+                          AND g.document_uuid = d.document_uuid \
                         WHERE h.record_id = d.record_id))) AS credit, \
-           MAX(d.page) AS about \
+           MAX(d.is_own_card) AS about \
       FROM document_contacts d INDEXED BY document_contacts_by_record \
       JOIN contact_records r ON r.record_id = d.record_id \
      WHERE d.record_id IN (SELECT value FROM json_each(?1)) \
@@ -240,7 +263,7 @@ async fn add_subject_people<'r>(
     let mut by_doc: std::collections::HashMap<String, Vec<&'r mut SearchRow>> =
         std::collections::HashMap::new();
     for row in rows.filter(|r| r.contact.is_none()) {
-        if let Some(doc) = row.markdown_uuid.clone() {
+        if let Some(doc) = row.document_uuid.clone() {
             by_doc.entry(doc).or_default().push(row);
         }
     }
@@ -251,23 +274,22 @@ async fn add_subject_people<'r>(
     let wanted = serde_json::to_string(&docs)
         .map_err(|e| RepoError::Internal(format!("encode documents: {e}")))?;
     let found: Vec<(String, String, Option<String>, Option<i64>)> = match sql!(
-        "unified_grid_and_search_index.list_subject_people", // A document's own row has the document's uuid; its supplied
-        // terms are `[kind, value]` pairs.
-        "SELECT g.uuid, json_extract(t.value, '$[1]') AS person, MAX(r.name), \
+        "unified_grid_and_search_index.list_subject_people",
+        // A document's own row has the document's uuid, and its members
+        // are its people. One with no handle is known by the name shown,
+        // which is then its value rather than a name beside it.
+        "SELECT g.uuid, coalesce(p.handle, p.name) AS person, \
+                MAX(p.name) FILTER (WHERE p.handle IS NOT NULL), \
                 (SELECT count(*) FROM grid_rows a INDEXED BY grid_rows_by_author \
-                  WHERE a.author_handle = json_extract(t.value, '$[1]') \
-                    AND a.source_id = g.source_id AND a.markdown_uuid = g.uuid) \
-           FROM grid_rows g, json_each(g.supplied_terms) t \
-           LEFT JOIN contact_record_handles h ON h.handle = json_extract(t.value, '$[1]') \
-           LEFT JOIN document_contacts d \
-             ON d.markdown_uuid = g.uuid AND d.record_id = h.record_id \
-           LEFT JOIN contact_records r ON r.record_id = d.record_id \
-          WHERE g.uuid IN (SELECT value FROM json_each(?2)) \
-            AND json_extract(t.value, '$[0]') = ?1 \
+                  WHERE a.author_handle = p.handle \
+                    AND a.source_id = g.source_id AND a.document_uuid = g.uuid) \
+           FROM grid_rows g \
+           JOIN row_people p INDEXED BY row_people_by_row ON p.row_id = g.rowid \
+          WHERE g.uuid IN (SELECT value FROM json_each(?2)) AND p.role = ?1 \
           GROUP BY g.uuid, person"
     )
     .query_as()
-    .bind(datalib_schema::search_terms::SearchTermKind::Subject.as_str())
+    .bind(datalib_schema::row_people::PersonRole::Member.as_str())
     .bind(wanted)
     .fetch_all(&mut *at.tx)
     .await
@@ -306,7 +328,7 @@ async fn add_contact_handles<'r>(
     let mut contacts: std::collections::HashMap<String, Vec<&'r mut SearchRow>> =
         std::collections::HashMap::new();
     for row in rows.filter(|r| r.contact.is_some()) {
-        if let Some(doc) = row.markdown_uuid.clone() {
+        if let Some(doc) = row.document_uuid.clone() {
             contacts.entry(doc).or_default().push(row);
         }
     }
@@ -318,11 +340,11 @@ async fn add_contact_handles<'r>(
         .map_err(|e| RepoError::Internal(format!("encode documents: {e}")))?;
     let read: Vec<(String, String, Option<String>)> = match sql!(
         "unified_grid_and_search_index.list_contact_kinds_and_handles",
-        "SELECT d.markdown_uuid, r.contact_json ->> '$.kind', h.handle FROM document_contacts d \
+        "SELECT d.document_uuid, r.contact_json ->> '$.kind', h.handle FROM document_contacts d \
            JOIN contact_records r ON r.record_id = d.record_id \
            LEFT JOIN contact_record_handles h ON h.record_id = d.record_id \
-          WHERE d.markdown_uuid IN (SELECT value FROM json_each(?)) \
-          ORDER BY d.markdown_uuid, h.handle"
+          WHERE d.document_uuid IN (SELECT value FROM json_each(?)) \
+          ORDER BY d.document_uuid, h.handle"
     )
     .query_as()
     .bind(wanted)
@@ -371,9 +393,8 @@ const SEARCH_ROW_COLUMNS: &[GridRowColumn] = {
         G::Channel,
         G::ConversationName,
         G::ConversationUuid,
-        G::MarkdownUuid,
+        G::DocumentUuid,
         G::MessageIndex,
-        G::EntireChat,
         G::Preview,
         G::SourceUrl,
         G::NotionPageUuid,
@@ -436,8 +457,8 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> SearchRow {
     SearchRow {
         uuid: r.try_get(G::Uuid.as_str()).unwrap_or_default(),
         conversation_uuid: r.try_get(G::ConversationUuid.as_str()).unwrap_or_default(),
-        markdown_uuid: r
-            .try_get::<Option<String>, _>("markdown_uuid")
+        document_uuid: r
+            .try_get::<Option<String>, _>("document_uuid")
             .ok()
             .flatten(),
         message_index: r
@@ -458,7 +479,6 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> SearchRow {
         account: r.try_get(G::Account.as_str()).unwrap_or_default(),
         org_uuid: r.try_get(G::OrgUuid.as_str()).unwrap_or_default(),
         org_name: r.try_get(G::OrgName.as_str()).unwrap_or_default(),
-        entire_chat: r.try_get(G::EntireChat.as_str()).unwrap_or_default(),
         source: r.try_get(G::SourceLabel.as_str()).unwrap_or_default(),
         provider: provider.clone().unwrap_or_default(),
         source_ref: None,
@@ -559,63 +579,7 @@ impl DoltRepo {
         Ok(Self {
             pool: tokio::sync::Mutex::new(None),
             db_path,
-            root,
         })
-    }
-
-    /// [`pinned`](Self::pinned), with `problems` every step's problems:
-    /// each read where its step keeps it (`datalib_step_problems::of_steps`),
-    /// gathered into a table of this read's own, since no store holds them
-    /// all. A store that could not be read is said in the log.
-    async fn pinned_problems(&self) -> Result<Option<At>, RepoError> {
-        let internal = |what: &str, e: sqlx::Error| RepoError::Internal(format!("{what}: {e}"));
-        let Some(mut at) = self.pinned().await? else {
-            return Ok(None);
-        };
-        let ddl = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.create_temp_problems"),
-            datalib_schema::problems::DDL[0].1.replacen(
-                "CREATE TABLE IF NOT EXISTS problems",
-                "CREATE TEMP TABLE IF NOT EXISTS step_problems",
-                1,
-            ),
-        );
-        // Audited: the problems table's own DDL, its name swapped for a
-        // literal; nothing from data.
-        ddl.query()
-            .execute(&mut *at.tx)
-            .await
-            .map_err(|e| internal("make this read's problems table", e))?;
-        sql!(
-            "unified_grid_and_search_index.clear_temp_problems",
-            "DELETE FROM temp.step_problems"
-        )
-        .query()
-        .execute(&mut *at.tx)
-        .await
-        .map_err(|e| internal("empty this read's problems table", e))?;
-        let insert = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.insert_temp_problem"),
-            datalib_table::insert_sql::<ProblemRow>().replacen(
-                "INSERT INTO problems ",
-                "INSERT INTO temp.step_problems ",
-                1,
-            ),
-        );
-        let steps = datalib_step_problems::of_steps(&self.root).await;
-        datalib_step_problems::say_unread(&steps);
-        for step in steps {
-            for row in &step.rows {
-                // Audited: `insert` is built from `ProblemRow`'s associated
-                // consts, never from row data; every value is bound.
-                datalib_table::BulkUpsertable::bind_into(row, insert.query())
-                    .execute(&mut *at.tx)
-                    .await
-                    .map_err(|e| internal("gather a step's problems", e))?;
-            }
-        }
-        at.problems = "temp.step_problems";
-        Ok(Some(at))
     }
 
     /// The index at the generation it is at now, or `None` while the
@@ -626,29 +590,44 @@ impl DoltRepo {
     /// whole source per transaction, so a request never sees a
     /// half-written batch.
     async fn pinned(&self) -> Result<Option<At>, RepoError> {
+        let Some(conn) = self.acquire().await? else {
+            return Ok(None);
+        };
+        self.begin(conn).await
+    }
+
+    /// The reader's one connection; `None` while there is no index file.
+    async fn acquire(&self) -> Result<Option<sqlx::pool::PoolConnection<sqlx::Sqlite>>, RepoError> {
         let internal = |what: &str, e: sqlx::Error| RepoError::Internal(format!("{what}: {e}"));
         use std::os::unix::fs::MetadataExt;
         let Ok(grid) = std::fs::metadata(&self.db_path).map(|m| m.ino()) else {
             return Ok(None);
         };
-        let conn = {
-            let mut slot = self.pool.lock().await;
-            if let Some(stale) = slot.take_if(|r| r.grid != grid) {
-                stale.pool.close().await;
-            }
-            if slot.is_none() {
-                let pool = open_reader(&self.db_path)
-                    .await
-                    .map_err(|e| internal("open the grid index read-only", e))?;
-                *slot = Some(Reader { pool, grid });
-            }
-            let reader = slot.as_ref().expect("opened above");
-            reader
-                .pool
-                .acquire()
+        let mut slot = self.pool.lock().await;
+        if let Some(stale) = slot.take_if(|r| r.grid != grid) {
+            stale.pool.close().await;
+        }
+        if slot.is_none() {
+            let pool = open_reader(&self.db_path)
                 .await
-                .map_err(|e| internal("acquire the grid index reader", e))?
-        };
+                .map_err(|e| internal("open the grid index read-only", e))?;
+            *slot = Some(Reader { pool, grid });
+        }
+        let reader = slot.as_ref().expect("opened above");
+        let conn = reader
+            .pool
+            .acquire()
+            .await
+            .map_err(|e| internal("acquire the grid index reader", e))?;
+        Ok(Some(conn))
+    }
+
+    /// A read of the index on `conn`, at the generation it is at now.
+    async fn begin(
+        &self,
+        conn: sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    ) -> Result<Option<At>, RepoError> {
+        let internal = |what: &str, e: sqlx::Error| RepoError::Internal(format!("{what}: {e}"));
         let mut tx = sqlx::Transaction::begin(conn, None)
             .await
             .map_err(|e| internal("begin a read of the grid index", e))?;
@@ -668,9 +647,9 @@ impl DoltRepo {
             tx,
             commit,
             grid_rows: "grid_rows",
-            markdowns: "markdowns",
+            documents: "documents",
             edges: "edges",
-            problems: "problems",
+            problems: datalib_etl_render::grid_index::step_problems::TABLE,
         }))
     }
 }
@@ -1004,29 +983,29 @@ impl At {
         let located: Vec<(ProblemRow, Option<String>)> = rows
             .into_iter()
             .map(|row| {
-                let markdown_uuid = match row.scope_kind {
+                let document_uuid = match row.scope_kind {
                     ScopeKind::Markdown => Some(row.scope_key.clone()),
                     ScopeKind::Entity => row
                         .item_uuid
                         .as_ref()
                         .and_then(|item| documents.get(item).cloned()),
                 };
-                (row, markdown_uuid)
+                (row, document_uuid)
             })
             .collect();
         let docs: Vec<String> = located.iter().filter_map(|(_, d)| d.clone()).collect();
         let titles = self.document_titles(&docs).await?;
         Ok(located
             .into_iter()
-            .map(|(row, markdown_uuid)| LocatedProblem {
-                document_title: markdown_uuid.as_ref().and_then(|d| titles.get(d).cloned()),
+            .map(|(row, document_uuid)| LocatedProblem {
+                document_title: document_uuid.as_ref().and_then(|d| titles.get(d).cloned()),
                 row,
-                markdown_uuid,
+                document_uuid,
             })
             .collect())
     }
 
-    /// The title of each of `documents` that has one (`markdowns.title`).
+    /// The title of each of `documents` that has one: its document row's.
     async fn document_titles(
         &mut self,
         documents: &[String],
@@ -1039,10 +1018,12 @@ impl At {
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.read_document_titles"),
             format!(
-                "SELECT markdown_uuid, title FROM {} \
-             WHERE markdown_uuid IN (SELECT value FROM json_each(?)) \
-               AND title IS NOT NULL AND title != ''",
-                self.markdowns
+                "SELECT document_uuid, conversation_name FROM {} \
+             INDEXED BY grid_rows_by_document \
+             WHERE document_uuid IN (SELECT value FROM json_each(?)) \
+               AND is_document = 1 \
+               AND conversation_name IS NOT NULL AND conversation_name != ''",
+                self.grid_rows
             ),
         );
         // Audited: the table name is a literal; the uuids are one bound array.
@@ -1069,8 +1050,8 @@ impl At {
             let sql = Sql::dynamic(
                 sql_id!("unified_grid_and_search_index.find_documents_of_rows"),
                 format!(
-                    "SELECT uuid, markdown_uuid FROM {} \
-                 WHERE uuid IN ({placeholders}) AND markdown_uuid IS NOT NULL",
+                    "SELECT uuid, document_uuid FROM {} \
+                 WHERE uuid IN ({placeholders}) AND document_uuid IS NOT NULL",
                     self.grid_rows
                 ),
             );
@@ -1168,6 +1149,41 @@ impl IndexRepo for DoltRepo {
             .fetch_optional(&mut *at.tx)
             .await
             .map_err(|e| RepoError::Internal(format!("read the node {uuid}: {e}")))
+    }
+
+    async fn ancestors(&self, uuid: &str) -> Result<Vec<places::Ancestor>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(Vec::new());
+        };
+        places::ANCESTORS_SQL
+            .query_as()
+            .bind(uuid)
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("read the nodes above {uuid}: {e}")))
+    }
+
+    async fn said_by_sources(
+        &self,
+        documents: &[String],
+        rows: &[String],
+    ) -> Result<Vec<crate::source_said::SourceSaid>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(Vec::new());
+        };
+        let json = |v: &[String]| serde_json::Value::from(v.to_vec()).to_string();
+        let found: Vec<(i64, String, String)> = crate::source_said::SOURCE_SAID_SQL
+            .query_as()
+            .bind(json(documents))
+            .bind(json(rows))
+            .bind(crate::source_said::kind_codes())
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("read what the sources said: {e}")))?;
+        Ok(found
+            .into_iter()
+            .filter_map(|(kind, value, source)| crate::source_said::said_of(kind, value, source))
+            .collect())
     }
 
     async fn sources_with_places(&self) -> Result<Vec<String>, RepoError> {
@@ -1364,6 +1380,30 @@ impl IndexRepo for DoltRepo {
             .await
     }
 
+    async fn node_name_counts(
+        &self,
+        under: crate::under_node::Under,
+        typed: &str,
+    ) -> Result<Vec<(String, u64)>, RepoError> {
+        let (Some(mut at), Some(sql)) = (self.pinned().await?, crate::under_node::names_sql(under))
+        else {
+            return Ok(Vec::new());
+        };
+        let mut query = sql.query();
+        if let crate::under_node::Under::Key(key) = under {
+            query = query.bind(key.as_str());
+        }
+        let rows = query
+            .bind(crate::group::like_pattern(typed))
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(e.to_string()))?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get::<String, _>(0), r.get::<i64, _>(1) as u64))
+            .collect())
+    }
+
     async fn term_value_counts(
         &self,
         q: &ParsedQuery,
@@ -1409,7 +1449,7 @@ impl IndexRepo for DoltRepo {
         column: ProblemRowColumn,
         typed: &str,
     ) -> Result<Vec<(String, u64)>, RepoError> {
-        let Some(mut at) = self.pinned_problems().await? else {
+        let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
         let (where_sql, params) = where_within(q, &[]);
@@ -1427,7 +1467,7 @@ impl IndexRepo for DoltRepo {
         rows_in(&mut at, uuids).await
     }
 
-    async fn chat_meta(&self, markdown_uuid: &str) -> Result<Option<ChatMeta>, RepoError> {
+    async fn chat_meta(&self, document_uuid: &str) -> Result<Option<ChatMeta>, RepoError> {
         // Project the per-markdown header fields out of any grid_row
         // that points at this markdown — they're denormalized identically
         // across the rows of a single markdown, so picking the canonical
@@ -1442,7 +1482,7 @@ impl IndexRepo for DoltRepo {
                 "SELECT source_id, conversation_name, account, project, channel, \
                     created_at, source_label, source_url, image \
              FROM {} \
-             WHERE markdown_uuid = ? \
+             WHERE document_uuid = ? \
              ORDER BY CASE WHEN kind IN ('Chat','Slack Thread') THEN 0 ELSE 1 END \
              LIMIT 1",
                 at.grid_rows
@@ -1451,7 +1491,7 @@ impl IndexRepo for DoltRepo {
         // Audited: `at.grid_rows` is a literal; the uuid is bound.
         let row = match sql
             .query()
-            .bind(markdown_uuid)
+            .bind(document_uuid)
             .fetch_optional(&mut *at.tx)
             .await
         {
@@ -1483,7 +1523,7 @@ impl IndexRepo for DoltRepo {
         sort: &[Sort<ProblemRowColumn>],
         within: &[Within<ProblemRowColumn>],
     ) -> Result<Listing, RepoError> {
-        let Some(mut at) = self.pinned_problems().await? else {
+        let Some(mut at) = self.pinned().await? else {
             return Ok(Listing::default());
         };
         let uuids = at
@@ -1496,7 +1536,7 @@ impl IndexRepo for DoltRepo {
     }
 
     async fn problems_by_keys(&self, keys: &[String]) -> Result<Vec<LocatedProblem>, RepoError> {
-        let Some(mut at) = self.pinned_problems().await? else {
+        let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
         let rows = at.problems_in(keys).await?;
@@ -1509,7 +1549,7 @@ impl IndexRepo for DoltRepo {
         ids: &Ids,
         by: &[ProblemRowColumn],
     ) -> Result<Grouping<LocatedProblem>, RepoError> {
-        let Some(mut at) = self.pinned_problems().await? else {
+        let Some(mut at) = self.pinned().await? else {
             return Ok(Grouping::default());
         };
         let (where_sql, params) = ids.narrow(where_within(q, &[]));
@@ -1520,25 +1560,25 @@ impl IndexRepo for DoltRepo {
         Ok(grouping(keys, samples, truncated, at.commit))
     }
 
-    async fn document_problems(&self, markdown_uuid: &str) -> Result<Vec<ProblemRow>, RepoError> {
-        let Some(mut at) = self.pinned_problems().await? else {
+    /// The index's copy of the problems of the document's own source
+    /// that are about the document or one of its rows.
+    async fn document_problems(&self, document_uuid: &str) -> Result<Vec<ProblemRow>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
-        // The document's own rows, and any entity-scoped row about one
-        // of its items — a parse failure knows the entity, not the
-        // document, and reaches it through the item it would have been.
-        let where_sql = format!(
-            " WHERE (scope_kind = ? AND scope_key = ?) \
-             OR (scope_kind = ? AND item_uuid IN (SELECT uuid FROM {} WHERE markdown_uuid = ?))",
-            at.grid_rows
-        );
-        let params = vec![
-            ScopeKind::Markdown.as_str().to_string(),
-            markdown_uuid.to_string(),
-            ScopeKind::Entity.as_str().to_string(),
-            markdown_uuid.to_string(),
-        ];
-        at.problem_rows(&where_sql, &params, 10_000).await
+        let rows = DOCUMENT_PROBLEMS_SQL
+            .query()
+            .bind(document_uuid)
+            .bind(ScopeKind::Markdown.as_str())
+            .bind(ScopeKind::Entity.as_str())
+            .bind(MAX_DOCUMENT_PROBLEMS)
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("read the document's problems: {e}")))?;
+        rows.iter()
+            .map(ProblemRow::from_row)
+            .collect::<anyhow::Result<Vec<_>>>()
+            .map_err(|e| RepoError::Internal(format!("{e:#}")))
     }
 
     async fn list_docs(&self, limit: usize) -> Result<Vec<DocRow>, RepoError> {
@@ -1552,14 +1592,15 @@ impl IndexRepo for DoltRepo {
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_recent_documents"),
             format!(
-                "SELECT markdown_uuid, title, kind, provider, created_at \
+                "SELECT document_uuid, conversation_name AS title, kind, provider, created_at \
              FROM {} \
+             WHERE is_document = 1 \
              ORDER BY created_at IS NULL, created_at DESC \
              LIMIT ?",
-                at.markdowns
+                at.grid_rows
             ),
         );
-        // Audited: `at.markdowns` is a literal; the limit is bound.
+        // Audited: `at.grid_rows` is a literal; the limit is bound.
         let rows = match sql.query().bind(limit as i64).fetch_all(&mut *at.tx).await {
             Ok(rows) => rows,
             Err(e) => return Err(RepoError::Internal(e.to_string())),
@@ -1567,7 +1608,7 @@ impl IndexRepo for DoltRepo {
         Ok(rows
             .into_iter()
             .map(|r| DocRow {
-                markdown_uuid: r.try_get("markdown_uuid").unwrap_or_default(),
+                document_uuid: r.try_get("document_uuid").unwrap_or_default(),
                 title: r.try_get("title").ok().flatten(),
                 kind: r.try_get("kind").unwrap_or_default(),
                 provider: r.try_get("provider").unwrap_or_default(),
@@ -1584,10 +1625,10 @@ impl IndexRepo for DoltRepo {
         let rows = match Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_document_rows"),
             format!(
-                "SELECT markdown_uuid, source_id, conversation_name, provider, source_label, \
+                "SELECT document_uuid, source_id, conversation_name, provider, source_label, \
                     kind, created_at, account, channel \
                FROM {} \
-              WHERE is_document = 1 AND markdown_uuid IS NOT NULL",
+              WHERE is_document = 1 AND document_uuid IS NOT NULL",
                 at.grid_rows
             ),
         )
@@ -1603,7 +1644,7 @@ impl IndexRepo for DoltRepo {
             .map(|r| {
                 let provider: Option<String> = r.try_get("provider").ok().flatten();
                 MapDocRow {
-                    markdown_uuid: r.try_get("markdown_uuid").unwrap_or_default(),
+                    document_uuid: r.try_get("document_uuid").unwrap_or_default(),
                     source_id: r
                         .try_get::<Option<String>, _>("source_id")
                         .ok()
@@ -1627,9 +1668,9 @@ impl IndexRepo for DoltRepo {
     ) -> Result<std::collections::HashSet<String>, RepoError> {
         let rows = self.matching(q, KEPT_DOCUMENTS).await?;
         rows.iter()
-            .map(|r| r.try_get::<String, _>("markdown_uuid"))
+            .map(|r| r.try_get::<String, _>("document_uuid"))
             .collect::<Result<_, _>>()
-            .map_err(|e| RepoError::Internal(format!("decode markdown_uuid: {e}")))
+            .map_err(|e| RepoError::Internal(format!("decode document_uuid: {e}")))
     }
 
     async fn matching_rows(
@@ -1641,7 +1682,7 @@ impl IndexRepo for DoltRepo {
             .map(|r| {
                 Ok((
                     r.try_get("uuid")?,
-                    r.try_get("markdown_uuid")?,
+                    r.try_get("document_uuid")?,
                     r.try_get::<i64, _>("is_document")? != 0,
                 ))
             })
@@ -1652,16 +1693,16 @@ impl IndexRepo for DoltRepo {
     async fn documents_kept(
         &self,
         q: &ParsedQuery,
-        markdown_uuids: &[String],
+        document_uuids: &[String],
     ) -> Result<std::collections::HashSet<String>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Default::default());
         };
         let q = at.read_at(q).await?;
         let (where_sql, params) = build_where(&q);
-        let wanted = serde_json::to_string(markdown_uuids)
+        let wanted = serde_json::to_string(document_uuids)
             .map_err(|e| RepoError::Internal(format!("encode document ids: {e}")))?;
-        let among = "markdown_uuid IN (SELECT value FROM json_each(?))";
+        let among = "document_uuid IN (SELECT value FROM json_each(?))";
         let clause = if where_sql.is_empty() {
             format!(" WHERE {among}")
         } else {
@@ -1672,7 +1713,7 @@ impl IndexRepo for DoltRepo {
         let mut query = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_kept_documents"),
             format!(
-                "SELECT DISTINCT markdown_uuid FROM {}{clause}",
+                "SELECT DISTINCT document_uuid FROM {}{clause}",
                 at.grid_rows
             ),
         )
@@ -1688,12 +1729,12 @@ impl IndexRepo for DoltRepo {
 
     async fn grid_row_refs_for_documents(
         &self,
-        markdown_uuids: &[String],
+        document_uuids: &[String],
     ) -> Result<Vec<GridRowRef>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
-        let wanted = serde_json::to_string(markdown_uuids)
+        let wanted = serde_json::to_string(document_uuids)
             .map_err(|e| RepoError::Internal(format!("encode document ids: {e}")))?;
         // Audited: `at.grid_rows` is a literal; the ids are bound.
         let rows = match Sql::dynamic(
@@ -1701,8 +1742,8 @@ impl IndexRepo for DoltRepo {
             format!(
                 // By uuid: an item's is time-prefixed, so a document's
                 // messages come in the order they were said.
-                "SELECT uuid, kind, markdown_uuid, provider, is_document \
-             FROM {} WHERE markdown_uuid IN (SELECT value FROM json_each(?)) \
+                "SELECT uuid, kind, document_uuid, provider, is_document \
+             FROM {} WHERE document_uuid IN (SELECT value FROM json_each(?)) \
              ORDER BY uuid",
                 at.grid_rows
             ),
@@ -1720,7 +1761,7 @@ impl IndexRepo for DoltRepo {
             .map(|r| GridRowRef {
                 uuid: r.try_get("uuid").unwrap_or_default(),
                 kind: r.try_get("kind").unwrap_or_default(),
-                markdown_uuid: r.try_get("markdown_uuid").unwrap_or_default(),
+                document_uuid: r.try_get("document_uuid").unwrap_or_default(),
                 provider: r.try_get("provider").unwrap_or_default(),
                 is_document: r.try_get("is_document").unwrap_or(false),
             })
@@ -1786,9 +1827,9 @@ impl IndexRepo for DoltRepo {
         })
     }
 
-    async fn outgoing_edges(&self, markdown_uuid: &str) -> Result<Vec<EdgeRowOut>, RepoError> {
+    async fn outgoing_edges(&self, document_uuid: &str) -> Result<Vec<EdgeRowOut>, RepoError> {
         // LEFT JOIN so that an edge with a dangling FK (destination no
-        // longer in `markdowns`) still surfaces — the UI can show the
+        // longer in `documents`) still surfaces — the UI can show the
         // raw uuid and the user at least learns the link exists.
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
@@ -1796,20 +1837,21 @@ impl IndexRepo for DoltRepo {
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_outgoing_edges"),
             format!(
-                "SELECT e.edge_uuid, e.src_markdown_uuid, e.src_anchor_uuid, \
-                    e.dst_markdown_uuid, e.dst_anchor_uuid, e.label, e.kind, \
-                    m.title AS dst_title \
+                "SELECT e.edge_uuid, e.src_document_uuid, e.src_anchor_uuid, \
+                    e.dst_document_uuid, e.dst_anchor_uuid, e.label, e.kind, \
+                    m.conversation_name AS dst_title \
              FROM {} e \
-             LEFT JOIN {} m ON m.markdown_uuid = e.dst_markdown_uuid \
-             WHERE e.src_markdown_uuid = ? AND e.kind = ?",
-                at.edges, at.markdowns
+             LEFT JOIN {} m INDEXED BY grid_rows_by_document \
+               ON m.document_uuid = e.dst_document_uuid AND m.is_document = 1 \
+             WHERE e.src_document_uuid = ? AND e.kind = ?",
+                at.edges, at.grid_rows
             ),
         );
-        // Audited: `at.edges` and `at.markdowns` are literals; the uuid
+        // Audited: `at.edges` and `at.grid_rows` are literals; the uuid
         // and the kind are bound. The page draws links; a reply is not one.
         let rows = match sql
             .query()
-            .bind(markdown_uuid)
+            .bind(document_uuid)
             .bind(datalib_schema::edges::EdgeKind::Link.as_i64())
             .fetch_all(&mut *at.tx)
             .await
@@ -1824,11 +1866,11 @@ impl IndexRepo for DoltRepo {
             // `src_anchor_uuid === null` filter then fails to match.
             let edge = EdgeRow {
                 edge_uuid: r.try_get("edge_uuid").unwrap_or_default(),
-                src_markdown_uuid: r.try_get("src_markdown_uuid").unwrap_or_default(),
+                src_document_uuid: r.try_get("src_document_uuid").unwrap_or_default(),
                 src_anchor_uuid: r
                     .try_get::<Option<String>, _>("src_anchor_uuid")
                     .unwrap_or_default(),
-                dst_markdown_uuid: r.try_get("dst_markdown_uuid").unwrap_or_default(),
+                dst_document_uuid: r.try_get("dst_document_uuid").unwrap_or_default(),
                 dst_anchor_uuid: r
                     .try_get::<Option<String>, _>("dst_anchor_uuid")
                     .unwrap_or_default(),
@@ -1847,27 +1889,27 @@ impl IndexRepo for DoltRepo {
 
     async fn document_stores(
         &self,
-        markdown_uuids: &[String],
+        document_uuids: &[String],
     ) -> Result<std::collections::HashMap<String, DocumentStore>, RepoError> {
-        let mut out = std::collections::HashMap::with_capacity(markdown_uuids.len());
+        let mut out = std::collections::HashMap::with_capacity(document_uuids.len());
         let Some(mut at) = self.pinned().await? else {
             return Ok(out);
         };
-        // Audited: `at.markdowns` is a literal table name; the set is one
+        // Audited: `at.documents` is a literal table name; the set is one
         // bound JSON array.
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.find_document_stores"),
             format!(
-                "SELECT m.markdown_uuid, m.source_id, c.store_commit FROM {} m \
+                "SELECT m.document_uuid, m.source_id, c.store_commit, c.store_tree FROM {} m \
              JOIN source_cursors c ON c.source_id = m.source_id \
-             WHERE m.markdown_uuid IN (SELECT value FROM json_each(?))",
-                at.markdowns
+             WHERE m.document_uuid IN (SELECT value FROM json_each(?))",
+                at.documents
             ),
         );
-        let rows: Vec<(String, String, String)> = match sql
+        let rows: Vec<(String, String, String, Option<String>)> = match sql
             .query_as()
             .bind(
-                serde_json::to_string(markdown_uuids)
+                serde_json::to_string(document_uuids)
                     .map_err(|e| RepoError::Internal(e.to_string()))?,
             )
             .fetch_all(&mut *at.tx)
@@ -1880,8 +1922,15 @@ impl IndexRepo for DoltRepo {
                 )))
             }
         };
-        for (markdown_uuid, source_id, commit) in rows {
-            out.insert(markdown_uuid, DocumentStore { source_id, commit });
+        for (document_uuid, source_id, commit, tree) in rows {
+            out.insert(
+                document_uuid,
+                DocumentStore {
+                    source_id,
+                    commit,
+                    tree,
+                },
+            );
         }
         Ok(out)
     }

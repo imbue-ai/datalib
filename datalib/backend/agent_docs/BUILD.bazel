@@ -9,6 +9,7 @@ rust_library(
     compile_data = [
         "//configs:dag_example.toml",
         "//datalib/backend/dag:README.md",
+        "//datalib/backend/step_protocol:README.md",
         "//docs:agent_user.md",
         "//docs/dev:applets.md",
         "//docs/dev:chips.md",
@@ -19,6 +20,7 @@ rust_library(
         "//docs/dev:grid_rows.md",
         "//docs/dev:logging.md",
         "//docs/dev:step_protocol.md",
+        "//docs/user:annotations_app.md",
         "//docs/user:applets.md",
         "//docs/user:backing_up.md",
         "//docs/user:building_on_datalib.md",
@@ -28,6 +30,7 @@ rust_library(
         "//docs/user:getting_your_data.md",
         "//docs/user:raw_stores.md",
         "//docs/user:rendered_documents.md",
+        "//docs/user:sample_library.md",
         "//docs/user:searching.md",
         "//docs/user/config_examples:all_sources.toml",
         "//docs/user/config_examples:claude_only.toml",

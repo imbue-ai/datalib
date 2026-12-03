@@ -206,6 +206,20 @@ describe('upstream', () => {
     assert.match((await page.evaluate(() => window.harness.pageErrors))[0], /reading 'size'/);
     await page.close();
   });
+
+  test('a_twistie_click_moves_the_focus', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountUpstream());
+    await row(page, 'Starfleet').locator('.monaco-tl-contents').click();
+    await row(page, 'Personal').locator('.monaco-tl-twistie').dispatchEvent('click');
+    await row(page, 'ChatGPT').waitFor({ timeout: 5000 });
+    const state = await page.evaluate(() => ({
+      focus: window.upstream.getFocus().map((n) => n.id),
+      selection: window.upstream.getSelection().map((n) => n.id),
+    }));
+    assert.deepEqual(state, { focus: ['folder/personal'], selection: ['folder/work'] });
+    await page.close();
+  });
 });
 
 describe('vs-tree', () => {
@@ -375,6 +389,60 @@ describe('vs-tree', () => {
     const [menu] = await page.evaluate(() => window.harness.menus);
     // At the pointer, in the page's coordinates.
     assert.ok(Math.abs(menu.x - (box.x + 20)) <= 1 && Math.abs(menu.y - (box.y + 5)) <= 1, JSON.stringify(menu));
+    await page.close();
+  });
+
+  test('a_row_drags_onto_a_folder', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountElement(undefined, undefined, true));
+    await openRow(page, 'Starfleet', 'Slack');
+    await row(page, 'Slack').dragTo(row(page, 'Personal'));
+    await waitFor(page, 'a drop on Personal', () => window.harness.drops.length > 0);
+    // A row the page refuses as a target takes nothing.
+    await row(page, 'Personal').dragTo(row(page, 'Slack'));
+    const drops = await page.evaluate(() => window.harness.drops);
+    assert.deepEqual(drops, [{ target: 'folder/personal', nodes: ['src/slack'], text: 'tng:src/slack' }]);
+    await page.close();
+  });
+
+  /// A twistie click focuses its row and leaves another selected; the
+  /// focused row was once filled as well as outlined, and read as a
+  /// second selection.
+  test('focus_is_an_outline_only', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountElement());
+    await openRow(page, 'Starfleet', 'Slack');
+    await row(page, 'Personal').click();
+    await row(page, 'Slack').locator('.monaco-tl-twistie').click();
+    await row(page, 'Enterprise-D').waitFor({ timeout: 5000 });
+    // Off the rows, so no hover colour.
+    await page.mouse.move(0, 0);
+    const look = (label) =>
+      row(page, label).evaluate((r) => {
+        const s = getComputedStyle(r);
+        return { focused: r.classList.contains('focused'), bg: s.backgroundColor, outline: s.outlineStyle };
+      });
+    assert.deepEqual(await look('Slack'), { focused: true, bg: 'rgba(0, 0, 0, 0)', outline: 'solid' });
+    assert.notEqual((await look('Personal')).bg, 'rgba(0, 0, 0, 0)');
+    await page.close();
+  });
+
+  test('a_page_selects_a_node', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountElement());
+    await openRow(page, 'Starfleet', 'Google Drive');
+    await openRow(page, 'Google Drive', 'My Drive');
+    await openRow(page, 'My Drive', 'Stardate log 41000');
+    const picked = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          window.tree.addEventListener('select', (e) => resolve(e.detail.nodes.map((n) => n.id)), { once: true });
+          window.tree.select(window.harness.find('drive/f1500'));
+        }),
+    );
+    assert.deepEqual(picked, ['drive/f1500']);
+    await row(page, 'Stardate log 42500').waitFor({ timeout: 5000 });
+    assert.deepEqual(await page.evaluate(() => window.tree.viewState.selection), ['drive/f1500']);
     await page.close();
   });
 

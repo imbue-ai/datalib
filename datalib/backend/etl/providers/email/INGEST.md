@@ -291,7 +291,10 @@ every part of one export (`datalib_etl_files::archive`). A folder of
 parts is that Takeout, and anything else in it, an unpacked copy
 included, is passed over, as the `google_takeout` source does. A part's
 `.mbox` entries are read straight out of it, never unpacked to disk,
-and each is named `<part>/<entry>` in a problem row.
+and each is named `<part>/<entry>` in a problem row. A folder of
+`.mbox` files is an export, which anyone can make (`etl/files/README.md`
+§ "An export can be made by anyone"), so a symbolic link in it is not
+followed: it is a walk error, a `listing:files` row naming it.
 
 A run reads every `.mbox` or none. It reads none when the input's
 files (the `.mbox` files, or the parts) hash to what the last clean
@@ -395,6 +398,55 @@ are reachable by mail-parsing the bytes at render time, so we don't download
 them into separate CAS entries during ingest. Both mbox and JMAP store *only
 the `.eml`*.
 
+### A remote image a person let load is a copy in the CAS
+
+An email's HTML can load images from its sender's host, and loading one
+tells that host the email was read. The viewer loads none until a person
+lets it, by a row in the app's allow store (`docs/dev/app_stores.md`
+§"Remote media"). Every run, whatever the method, ends with one pass
+(`ingest/remote_images.rs`):
+
+1. **List.** Each email whose `.eml` is held and has not been read for
+   them is read once: every `src`, `srcset` candidate, `poster`,
+   `background` and style `url(…)` its HTML parts load from another
+   host (`datalib_etl::remote_media`, the reader every source shares)
+   becomes an edge in `email_remote_media`
+   keyed by its URL, without bytes. `email_remote_scans` keeps which
+   `.eml` each email was read from, so a replaced `.eml` is read again.
+2. **Fetch what a person let load.** An edge without bytes whose URL an
+   allow row covers (the URL, its host, the email's thread's document, or
+   this source: `app_schema::remote_media::covering`) is owed, and is
+   fetched through `datalib_remote_fetch`
+   (`datalib_etl_web::remote_media::fetch_allowed`). That fetch reaches only public
+   addresses, keeps only an image, video or audio answer, and holds it to
+   `common.blob_size_limit_bytes` and 50 MiB. A URL the app server's
+   retired proxy kept a copy of under `system/remote_media/` is taken
+   from that copy instead, and its host is not asked
+   (`datalib_core::asked_for::kept`). Its bytes go into this source's CAS
+   like any other file, and the same URL under another email is not
+   fetched again.
+
+An answer that no later run would change (a 404 or 410, not media, a
+private address, too many redirects) deletes the edge, and the email is
+not read for it again. A failure that might pass is owed again next run.
+An image nobody let load is listed and never fetched.
+
+Render points every reference at its key,
+`/data/<group>/<function>/ref/email_remote_media/<url>`
+(`remote_media::rewrite`, beside the `cid:` rewrite), whether or not the
+store holds it, so a thread's bytes do not change when an image lands
+and nothing renders again. The edge's key resolves once the image is
+held. Until then the viewer holds the image back, as it does any remote
+reference, and a person's **Load** writes the allow row and starts a
+sync of this source's ingest step, which fetches it. The edge's name
+ends in `_remote_media`, which is how the viewer tells a third party's
+image from a file of the source's own
+(`datalib/backend/blob_store/README.md` §"Keys").
+
+The tables came with ladder rung 11, which creates them so that a new
+table does not clear the mailbox's cursors. The first run after it reads
+every held `.eml` once.
+
 ### `emails` carries the envelope as `payload`
 
 `EmailRow` is payload-shaped like every other entity table: the `id`/`payload`
@@ -486,6 +538,20 @@ the envelope row already exists — so it lives on its own CAS edge table, like
 every other provider's attachment edge. That keeps `emails` single-writer, so
 re-upserting a changed envelope (flag or move churn) never clobbers a stored
 hash.
+
+### Where a thread sits
+
+A thread sits in its account, a place, and is filed under every mailbox
+any of its emails is in. A JMAP mailbox nests by `parentId`; a Gmail
+label, and an mbox's or Apple Mail's mailbox, by the `/` in its name,
+with a level no mailbox is named for keyed by its path. Every account and
+every mailbox the store holds is emitted once, an empty one too, as the
+mail client lists it (`email_render/src/render/render.rs`, `containers`),
+under one render unit that reads `accounts` and `mailboxes` whole; a
+thread carries its own node alone. An mbox has no mailbox list of its
+own, so its mailboxes are the labels its messages carry. The label
+filter below chooses which threads render, not which mailboxes are
+listed.
 
 ### The render's label filter
 

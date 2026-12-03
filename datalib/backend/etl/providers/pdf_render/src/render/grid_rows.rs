@@ -5,15 +5,12 @@ use std::path::Path;
 use datalib_id::{composite_key, IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
-use datalib_schema::grid_rows::{content_hash, preview, GridRow};
+use datalib_schema::grid_rows::{body_hash_blake3, preview, GridRow};
 use datalib_schema::providers::Provider;
 use datalib_time::record_stamp_ms;
 
 pub const PROVIDER: Provider = Provider::Pdf;
 pub const SOURCE_LABEL: &str = "PDF";
-pub const KIND_DOCUMENT: &str = "PDF Document";
-pub const KIND_PAGE: &str = "PDF Page";
-pub const KIND_FOLDER: &str = "Folder";
 
 /// `grid_rows.upstream_entity_kind` values — the `entity_kind` component
 /// of the `datalib_id` recipe, in the provider's own vocabulary.
@@ -59,41 +56,51 @@ pub fn folder(source_id: &str, path: &str) -> Identity {
     identity(source_id, ENTITY_KIND_FOLDER, path.to_string(), None)
 }
 
-/// Where a PDF sits among the folders under the source's root, and the
-/// folders on the way. A document is its bytes, so the same PDF can be at
-/// several paths: it sits in the folder of its first path (`rel_path`,
+/// A folder's node, under the folder its path is in: every folder is a
+/// place and nothing above it is read together.
+fn folder_node(source_id: &str, path: &str) -> DataNodeRow {
+    let id = folder(source_id, path);
+    let (parent, name) = match path.rsplit_once('/') {
+        Some((parent, name)) => (Some(folder(source_id, parent).uuid), name),
+        None => (None, path),
+    };
+    DataNodeRow::new("", id.uuid, source_id, datalib_etl_render::kinds::FOLDER)
+        .named(Some(name.to_string()))
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+        .under(&Lineage {
+            parent_uuid: parent.clone(),
+            read_uuid: None,
+            place_uuid: parent,
+        })
+}
+
+/// Every folder of the tree, each once: `paths` are root-relative and
+/// hold their parents.
+pub fn folder_nodes(source_id: &str, paths: &[String]) -> Vec<DataNodeRow> {
+    paths.iter().map(|p| folder_node(source_id, p)).collect()
+}
+
+/// Where a PDF sits among the folders under the source's root, which
+/// [`folder_nodes`] lists. A document is its bytes, so the same PDF can be
+/// at several paths: it sits in the folder of its first path (`rel_path`,
 /// the least), and is filed under the folder of every other, so each
 /// folder lists what is in it. A PDF at the root sits at the top.
 pub struct Folders {
     /// Where the document sits.
     pub at: Lineage,
-    /// Each folder on the way to any of its paths, once, top first.
-    pub nodes: Vec<DataNodeRow>,
     pub filings: Vec<FilingRow>,
 }
 
 pub fn folders(source_id: &str, md: &str, rel_path: &str, paths: &[String]) -> Folders {
-    let mut nodes: Vec<DataNodeRow> = Vec::new();
-    let mut chain = |path: &str| {
-        let mut at = Lineage::top();
-        let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-        let Some((_file, dirs)) = parts.split_last() else {
-            return at;
-        };
-        for depth in 1..=dirs.len() {
-            let prefix = dirs[..depth].join("/");
-            let id = folder(source_id, &prefix);
-            let node = DataNodeRow::new(md, id.uuid, source_id, KIND_FOLDER)
-                .named(Some(dirs[depth - 1].to_string()))
-                .upstream(id.entity_kind, id.natural_key, None)
-                .place()
-                .under(&at);
-            at = at.below(&node);
-            if !nodes.iter().any(|n| n.uuid == node.uuid) {
-                nodes.push(node);
-            }
+    let chain = |path: &str| {
+        let dir = path.rsplit_once('/').map(|(dir, _file)| dir);
+        let uuid = dir.map(|d| folder(source_id, d).uuid);
+        Lineage {
+            parent_uuid: uuid.clone(),
+            read_uuid: None,
+            place_uuid: uuid,
         }
-        at
     };
     let at = chain(rel_path);
     let mut filings: Vec<FilingRow> = Vec::new();
@@ -107,7 +114,7 @@ pub fn folders(source_id: &str, md: &str, rel_path: &str, paths: &[String]) -> F
             filings.push(FilingRow::new(md, md, &under));
         }
     }
-    Folders { at, nodes, filings }
+    Folders { at, filings }
 }
 
 pub fn page(source_id: &str, blake3: &str, number: u32, when: Option<&str>) -> Identity {
@@ -188,7 +195,7 @@ pub fn display_author(author: Option<&str>) -> Option<String> {
 pub fn document_node(source_id: &str, meta: &DocumentMeta<'_>, at: &Lineage) -> DataNodeRow {
     let when = document_stamp(meta.created_at, meta.modified_at);
     let doc = document(source_id, meta.blake3, when);
-    DataNodeRow::new(&doc.uuid, &doc.uuid, source_id, KIND_DOCUMENT)
+    DataNodeRow::new(&doc.uuid, &doc.uuid, source_id, crate::kinds::PDF_DOCUMENT)
         .named(Some(display_title(meta.title, meta.rel_path)))
         .upstream(doc.entity_kind, doc.natural_key, None)
         .read_together()
@@ -224,7 +231,7 @@ pub fn rows_for_document(
     rows.push(GridRow {
         uuid: doc_uuid.clone(),
         provider: PROVIDER.as_str().into(),
-        kind: KIND_DOCUMENT.into(),
+        kind: crate::kinds::PDF_DOCUMENT.into(),
         source_label: SOURCE_LABEL.into(),
         is_document: true,
         created_at: when.map(str::to_string),
@@ -245,15 +252,13 @@ pub fn rows_for_document(
         conversation_uuid: doc_uuid.clone(),
         parent_uuid: at.parent_uuid.clone(),
         sort_key: when
-            .and_then(datalib_time::split_record_stamp)
-            .map(|(utc, _)| utc)
+            .and_then(datalib_time::record_stamp_utc)
             .unwrap_or_default(),
         read_uuid: at.read_uuid.clone(),
         place_uuid: at.place_uuid.clone(),
         message_index: None,
-        entire_chat: format!("/chat/{doc_uuid}"),
         preview: preview(&doc_body),
-        content_hash: content_hash(&doc_body),
+        body_hash_blake3: body_hash_blake3(&doc_body),
         source_id: None,
         source_url: source_url.clone(),
         git_sha: None,
@@ -264,12 +269,13 @@ pub fn rows_for_document(
         upstream_account: None,
         notion_page_uuid: None,
         notion_block_uuid: None,
-        markdown_uuid: Some(doc_uuid.clone()),
+        document_uuid: Some(doc_uuid.clone()),
         byte_size: None,
         item_count: Some(1),
         diff_status: None,
         diff_changed_columns: None,
         supplied_terms: None,
+        people: None,
         image: None,
         latitude: None,
         longitude: None,
@@ -281,7 +287,7 @@ pub fn rows_for_document(
         rows.push(GridRow {
             uuid: page.uuid,
             provider: PROVIDER.as_str().into(),
-            kind: KIND_PAGE.into(),
+            kind: crate::kinds::PDF_PAGE.into(),
             source_label: SOURCE_LABEL.into(),
             is_document: false,
             created_at: when.map(str::to_string),
@@ -310,9 +316,8 @@ pub fn rows_for_document(
             read_uuid: Some(doc_uuid.clone()),
             place_uuid: at.place_uuid.clone(),
             message_index: Some(i64::from(*number)),
-            entire_chat: format!("/chat/{doc_uuid}"),
             preview: preview(text),
-            content_hash: content_hash(text),
+            body_hash_blake3: body_hash_blake3(text),
             source_id: None,
             source_url: source_url.clone(),
             git_sha: None,
@@ -321,12 +326,13 @@ pub fn rows_for_document(
             upstream_account: None,
             notion_page_uuid: None,
             notion_block_uuid: None,
-            markdown_uuid: Some(doc_uuid.clone()),
+            document_uuid: Some(doc_uuid.clone()),
             byte_size: None,
             item_count: None,
             diff_status: None,
             diff_changed_columns: None,
             supplied_terms: None,
+            people: None,
             image: None,
             latitude: None,
             longitude: None,
@@ -412,8 +418,8 @@ mod tests {
             &Lineage::top(),
         );
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].kind, KIND_DOCUMENT);
-        assert_eq!(rows[1].kind, KIND_PAGE);
+        assert_eq!(rows[0].kind, crate::kinds::PDF_DOCUMENT);
+        assert_eq!(rows[1].kind, crate::kinds::PDF_PAGE);
         assert_eq!(rows[1].message_index, Some(1));
         assert_eq!(rows[2].message_index, Some(2));
     }
@@ -607,20 +613,12 @@ mod tests {
         assert!(!rows[0].preview.contains("distinctive body text"));
     }
 
-    /// A PDF sits in the folder of its first path, each folder on the way
-    /// a place under the one above it and named for its own part of the
-    /// path; a copy elsewhere is filed under that folder too, and a copy
-    /// at the root files nothing.
+    /// Each folder is a place under the one above it, named for its own
+    /// part of the path.
     #[test]
-    fn a_pdf_sits_in_its_first_folder_and_is_filed_under_the_others() {
-        let paths = vec![
-            "Missions/Borg/wolf359.pdf".to_string(),
-            "Reports/wolf359.pdf".to_string(),
-            "wolf359.pdf".to_string(),
-        ];
-        let f = folders("pdf", "doc", "Missions/Borg/wolf359.pdf", &paths);
-        let named: Vec<(String, Option<String>, Option<String>)> = f
-            .nodes
+    fn each_folder_is_a_place_under_its_parent() {
+        let paths = ["Missions", "Missions/Borg", "Missions/Borg/Wolf 359"].map(String::from);
+        let named: Vec<(String, Option<String>, Option<String>)> = folder_nodes("pdf", &paths)
             .iter()
             .map(|n| (n.uuid.clone(), n.name.clone(), n.parent_uuid.clone()))
             .collect();
@@ -634,10 +632,29 @@ mod tests {
                     Some("Borg".into()),
                     Some(id("Missions"))
                 ),
-                (id("Reports"), Some("Reports".into()), None),
+                (
+                    id("Missions/Borg/Wolf 359"),
+                    Some("Wolf 359".into()),
+                    Some(id("Missions/Borg"))
+                ),
             ]
         );
-        assert!(f.nodes.iter().all(|n| n.is_place && n.kind == KIND_FOLDER));
+        assert!(folder_nodes("pdf", &paths).iter().all(|n| n.is_place
+            && n.kind == datalib_etl_render::kinds::FOLDER
+            && n.place_uuid == n.parent_uuid));
+    }
+
+    /// A PDF sits in the folder of its first path; a copy elsewhere is
+    /// filed under that folder too, and a copy at the root files nothing.
+    #[test]
+    fn a_pdf_sits_in_its_first_folder_and_is_filed_under_the_others() {
+        let paths = vec![
+            "Missions/Borg/wolf359.pdf".to_string(),
+            "Reports/wolf359.pdf".to_string(),
+            "wolf359.pdf".to_string(),
+        ];
+        let f = folders("pdf", "doc", "Missions/Borg/wolf359.pdf", &paths);
+        let id = |p: &str| folder("pdf", p).uuid;
         assert_eq!(f.at.parent_uuid, Some(id("Missions/Borg")));
         assert_eq!(f.at.place_uuid, Some(id("Missions/Borg")));
         let filed: Vec<(&str, &str)> = f
@@ -654,7 +671,7 @@ mod tests {
     fn a_pdf_at_the_root_sits_at_the_top_and_its_rows_carry_its_folder() {
         let top = folders("pdf", "doc", "warp.pdf", &["warp.pdf".to_string()]);
         assert_eq!(top.at, Lineage::top());
-        assert!(top.nodes.is_empty() && top.filings.is_empty());
+        assert!(top.filings.is_empty());
 
         let m = meta(Some("T"), "Missions/warp.pdf");
         let f = folders(

@@ -2,8 +2,9 @@
 // the Sources table, and the sync dashboard that lays one group's rows
 // out vertically. The row says which actions it offers and why one is
 // off (`GET /api/manage/rows`, `config/rowMenu.ts`); this is the code
-// behind each id. What needs the config's text — edit, rename, remove,
-// compare — stays with the Sources card, which holds that text.
+// behind each id. What needs the config's text and the Sources card's own
+// editors — edit, rename, remove — is handed to that card
+// (`sourcesAsk.ts`), which does it there.
 import type { Ref } from "vue";
 import type { Action, DagRun, ManageRow } from "@/api";
 import { browseColumns, browseName, browseQuery } from "@/config/browsePresets";
@@ -30,6 +31,7 @@ import {
   problemsSource,
   syncDashboardSource,
 } from "./cardSources";
+import { SOURCES_CARD, askSources } from "./sourcesAsk";
 import type { HostCommands } from "./types";
 import type { SearchOpts } from "./libs/gridView";
 
@@ -454,8 +456,9 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
     });
   }
 
-  /// A menu entry this module can carry out; false for one that needs
-  /// the config (edit, rename, remove, compare), which the caller does.
+  /// Carry out a menu entry. Edit, rename and remove open the Sources
+  /// card on the first target and do it there; the Sources card itself
+  /// does them before it calls this.
   async function runMenuAction(action: MenuAction, targets: R[]): Promise<boolean> {
     const [first] = targets;
     switch (action) {
@@ -499,11 +502,15 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       case "reset":
         await resetRows(targets);
         return true;
-      case "edit":
       case "compare":
+        openHistory([first], true);
+        return true;
+      case "edit":
       case "rename":
       case "remove":
-        return false;
+        askSources({ action, kind: first.kind, id: first.id });
+        h.host.openCards(SOURCES_CARD);
+        return true;
     }
   }
 

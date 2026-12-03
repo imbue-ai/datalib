@@ -59,6 +59,7 @@ impl DataProcessor for PerseusIngest {
         let s = ingest::fetch(ingest::FetchOptions {
             out_dir: self.input_path.clone(),
             files: self.files.clone(),
+            now: ctx.now.to_string(),
             progress: ctx.progress.clone(),
             control: ctx.control.clone(),
         })

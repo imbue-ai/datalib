@@ -84,7 +84,7 @@ fn project(source_id: &str, mr: &Value, path: &str) -> Container {
     let id = super::ids::project(source_id, &id);
     Container {
         uuid: id.uuid,
-        kind: "GitLab project",
+        kind: crate::kinds::GITLAB_PROJECT,
         entity_kind: id.entity_kind,
         upstream_id: id.natural_key,
     }
@@ -177,15 +177,15 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
             } else {
                 Section::General
             };
-            let created_at = str_field(n, "created_at");
+            let created_at = opt_str(n, "created_at");
             out.comments.push(Comment {
-                uuid: super::ids::note(source_id, &proj, id, Some(&created_at)).uuid,
+                uuid: super::ids::note(source_id, &proj, id, created_at.as_deref()).uuid,
                 table: "discussions",
                 row_id: d.id.clone(),
                 parent_row_id: mr_pk_recipe(&proj, iid),
                 kind: match section {
-                    Section::Inline => "GitLab Inline Note",
-                    _ => "GitLab Discussion Note",
+                    Section::Inline => crate::kinds::GITLAB_INLINE_NOTE,
+                    _ => crate::kinds::GITLAB_DISCUSSION_NOTE,
                 },
                 entity_kind: KIND_NOTE,
                 section,

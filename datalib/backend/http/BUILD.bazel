@@ -28,6 +28,7 @@ platform_transition_filegroup(
 rust_library(
     name = "datalib_http",
     srcs = [
+        "src/allowed_hosts.rs",
         "src/applet_memory.rs",
         "src/applets.rs",
         "src/auth.rs",
@@ -65,6 +66,7 @@ rust_library(
         "src/remote_media.rs",
         "src/request_log.rs",
         "src/request_progress.rs",
+        "src/runs_view.rs",
         "src/starter.rs",
         "src/step_program.rs",
         "src/supervisor.rs",
@@ -116,16 +118,21 @@ rust_library(
         "//datalib/backend/app_schema:app_schema",
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/columns:datalib_columns",
+        "//datalib/backend/uri:datalib_uri",
         "//datalib/backend/log_filter:datalib_log_filter",
+        "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/metrics:datalib_metrics",
         "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/problem_mutes:datalib_problem_mutes",
         "//datalib/backend/source_common:datalib_source_common",
         "//datalib/backend/parent_watch:datalib_parent_watch",
         "//datalib/backend/env:datalib_env",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
         "//datalib/backend/core:datalib_core",
+        "//datalib/backend/config:datalib_config",
         "//datalib/backend/dag:datalib_dag",
         "//datalib/backend/fetch:datalib_fetch",
+        "//datalib/backend/flock:datalib_flock",
         "//datalib/backend/history:datalib_history",
         "//datalib/backend/migrate_config:datalib_migrate_config",
         "//datalib/backend/packages:datalib_packages",
@@ -136,16 +143,19 @@ rust_library(
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/sql_work:datalib_sql_work",
         "//datalib/backend/store_meta:datalib_store_meta",
+        "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/uuid_text:datalib_uuid_text",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:axum",
+        "@datalib_crates//:blake3",
         "@datalib_crates//:chrono",
         "@datalib_crates//:futures",
         "@datalib_crates//:libc",
         "@datalib_crates//:mime_guess",
         "@datalib_crates//:notify",
         "@datalib_crates//:reqwest",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:rust-embed",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
@@ -218,12 +228,13 @@ rust_test(
     edition = "2021",
     env = {
         "DATALIB_PIPELINE_BIN": "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
-        "DATALIB_REMOTE_MEDIA_ALLOW_PRIVATE": "1",
     },
     deps = [
+        "//datalib/backend/app_schema:app_schema",
         ":datalib_http",
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/core:datalib_core",
+        "//datalib/backend/config:datalib_config",
         "//datalib/backend/dag:datalib_dag",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/render:datalib_etl_render",
@@ -235,20 +246,21 @@ rust_test(
         "//datalib/backend/schema:datalib_schema",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/sql_work:datalib_sql_work",
+        "//datalib/backend/step_problems:datalib_step_problems",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
         "//datalib/backend/store_meta:datalib_store_meta",
+        "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "//datalib/backend/table:datalib_table",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:axum",
         "@datalib_crates//:blake3",
-        "@datalib_crates//:futures",
-        "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "@datalib_crates//:tower",
         "@datalib_crates//:tracing",
-        "@datalib_crates//:url",
     ],
 )
 
@@ -325,19 +337,6 @@ rust_test(
     ],
 )
 
-# Remote media ignores a proxy the environment names. Alone, because
-# the variables it sets would reach every test in a shared process.
-rust_test(
-    name = "remote_media_proxy_test",
-    size = "small",
-    srcs = ["tests/remote_media_proxy.rs"],
-    edition = "2021",
-    deps = [
-        ":datalib_http",
-        "@datalib_crates//:tokio",
-    ],
-)
-
 # Where a protected library's temp files go, and what clears them.
 rust_test(
     name = "protected_temp_test",
@@ -365,7 +364,10 @@ rust_test(
 rust_test(
     name = "launch_url_test",
     size = "small",
-    srcs = ["tests/launch_url.rs"],
+    srcs = [
+        "tests/launch_url.rs",
+        "tests/server/mod.rs",
+    ],
     crate_root = "tests/launch_url.rs",
     data = [
         ":datalib_http_bin",
@@ -437,5 +439,8 @@ rust_test(
     size = "small",
     crate = ":datalib_http_bin",
     edition = "2021",
-    deps = ["//datalib/backend/agent_docs:datalib_agent_docs"],
+    deps = [
+        "//datalib/backend/agent_docs:datalib_agent_docs",
+        "@datalib_crates//:tempfile",
+    ],
 )

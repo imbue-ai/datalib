@@ -195,7 +195,7 @@ fi
     assert!(
         status
             .lines()
-            .any(|l| l.starts_with("owed a/src  7  as of run ")),
+            .any(|l| l.starts_with("owed a/src  7  as of invocation ")),
         "{status}"
     );
 
@@ -218,4 +218,37 @@ fn a_verb_on_a_step_the_config_lacks_says_which_steps_it_has() {
         String::from_utf8_lossy(&out.stderr).contains("its steps: a/src"),
         "{out:?}"
     );
+}
+
+/// A config entry the loader dropped, an undeclared lock here, did not
+/// run. `compact` and `reset` printed the reason on stderr and
+/// exited 0 all the same, so a script or a test reading the exit code took
+/// it for a pass that covered everything. Every verb that runs the loop
+/// now ends saying how many entries were dropped and exits 2, after doing
+/// the rest.
+#[test]
+fn a_dropped_config_entry_fails_every_verb_that_runs_the_loop() {
+    let td = tempfile::tempdir().unwrap();
+    let root = td.path();
+    std::fs::write(
+        root.join("config.toml"),
+        "[[steps]]\nid = \"a/src\"\ncommand = \"sh -c 'mkdir -p a/src && touch a/src/ran'\"\n\n\
+         [[steps]]\nid = \"b/src\"\ncommand = \"true\"\nlocks = [\"undeclared\"]\n",
+    )
+    .unwrap();
+
+    for verb in [&["sync"][..], &["compact"], &["reset", "a/src"]] {
+        let out = dag(root, verb);
+        assert_eq!(out.status.code(), Some(2), "{verb:?}: {out:?}");
+        assert!(
+            stdout(&out).contains("1 config entry was dropped and did not run"),
+            "{verb:?}: {out:?}"
+        );
+        if verb == ["sync"] {
+            assert!(
+                root.join("a/src/ran").exists(),
+                "the rest of the config still ran"
+            );
+        }
+    }
 }

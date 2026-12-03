@@ -10,7 +10,7 @@ import { EVERY_ROW, openRowByUuid, docBody } from "./grid-helpers";
 // `message_index` were off by one.
 //
 // Selection is keyed off `data-section-uuid` (== the row's `uuid`):
-// the grid opens `documentView(markdown_uuid, row.uuid)` and the doc
+// the grid opens `documentView(document_uuid, row.uuid)` and the doc
 // card highlights the section whose `data-section-uuid` matches. The
 // invariant: whichever section ends up with `.selected`, its
 // `data-section-uuid` must equal the clicked row's `uuid`.
@@ -18,7 +18,7 @@ import { EVERY_ROW, openRowByUuid, docBody } from "./grid-helpers";
 type Row = {
   uuid: string;
   conversation_uuid: string;
-  markdown_uuid: string | null;
+  document_uuid: string | null;
   conversation_name: string | null;
   source_id: string | null;
   kind: string;
@@ -58,7 +58,7 @@ test("clicked grid row highlights the section with the matching uuid", async ({
     const cached = bodyCache.get(conv);
     if (cached !== undefined) return cached;
     const r = await request.get(
-      `/applet/unified_grid_and_search_index/chat/${encodeURIComponent(conv)}`,
+      `/applet/unified_grid_and_search_index/doc/${encodeURIComponent(conv)}`,
     );
     if (!r.ok()) {
       bodyCache.set(conv, "");
@@ -112,7 +112,7 @@ test("clicked grid row highlights the section with the matching uuid", async ({
     // for the opened row's markdown being in place before reading
     // the selection.
     const card = page.locator(
-      `.chat-preview[data-markdown-uuid="${pick.markdown_uuid ?? pick.uuid}"]`,
+      `.chat-preview[data-document-uuid="${pick.document_uuid ?? pick.uuid}"]`,
     );
     await card.waitFor({ timeout: 10_000 });
 

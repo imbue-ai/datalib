@@ -5,7 +5,10 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_claude_config::ClaudeRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+};
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
 /// The render step: always present (renders whatever is in the raw store).
@@ -56,17 +59,28 @@ impl SourceRender for ClaudeRender {
         } else {
             return None;
         };
-        Some(crate::render::ids::conversation(source_id, conversation).uuid)
+        Some(datalib_etl_claude::ids::conversation(source_id, conversation).uuid)
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         use crate::render::{parse::parse, render::render_all};
         let parsed = parse(raw_path, ctx.name, ctx.raw_range())
             .with_context(|| format!("claude parse {}", raw_path.display()))?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: crate::render::render::CONTAINERS_RENDER_UNIT,
+                reads: crate::render::render::CONTAINERS_READ,
+                provider: Provider::Claude,
+                source_label: crate::render::render::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            || Ok(crate::render::render::containers(&parsed, ctx.name)),
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let render_units = render_all(
             &parsed,
             ctx.name,
+            &datalib_etl::blob_cas::step_of_tree(raw_path),
             crate::render::render::RenderOptions {
                 max_project_doc_bytes: self.max_project_doc_bytes,
             },
@@ -78,7 +92,7 @@ impl SourceRender for ClaudeRender {
         // A conversation that would not build keeps its page, and the
         // problem says why.
         for (id, why) in &parsed.failed {
-            let uuid = crate::render::ids::conversation(ctx.name, id).uuid;
+            let uuid = datalib_etl_claude::ids::conversation(ctx.name, id).uuid;
             ctx.report_document_failed(&uuid, why, Some(self.render_version()))?;
             ctx.fail_render_unit(&uuid, why)?;
         }
@@ -88,11 +102,11 @@ impl SourceRender for ClaudeRender {
         // and replace that.
         for render_unit in parsed.scan.render.iter().flatten() {
             ctx.declare_render_unit(
-                &crate::render::ids::conversation(ctx.name, render_unit).uuid,
+                &datalib_etl_claude::ids::conversation(ctx.name, render_unit).uuid,
                 &[],
             )?;
             ctx.declare_render_unit(
-                &crate::render::ids::project(ctx.name, render_unit).uuid,
+                &datalib_etl_claude::ids::project(ctx.name, render_unit).uuid,
                 &[],
             )?;
         }
@@ -114,7 +128,7 @@ mod tests {
     #[test]
     fn an_attachment_is_its_conversations_row() {
         let attachment = ConversationAttachmentRow::pk_recipe("c1", "f1");
-        let conversation = crate::render::ids::conversation("src", "c1").uuid;
+        let conversation = datalib_etl_claude::ids::conversation("src", "c1").uuid;
         let render = ClaudeRender {
             max_project_doc_bytes: None,
         };
@@ -126,7 +140,7 @@ mod tests {
         assert_eq!(item("conversations", "c1"), Some(conversation));
         assert_eq!(
             item("cowork_sessions", "cse_1"),
-            Some(crate::render::ids::conversation("src", "cse_1").uuid)
+            Some(datalib_etl_claude::ids::conversation("src", "cse_1").uuid)
         );
         assert_eq!(item("project_docs", "d1"), None);
         assert_eq!(item("claude_attachments", "no-separator"), None);

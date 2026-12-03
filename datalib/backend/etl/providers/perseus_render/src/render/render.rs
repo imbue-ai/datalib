@@ -6,7 +6,7 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
 use datalib_etl_render::html::{escape_md_block, escape_md_inline};
 use datalib_etl_render::section::Section as DocSection;
 use datalib_schema::edges::EdgeRow;
@@ -39,8 +39,8 @@ fn render_synth_ts(ts: DateTime<Utc>) -> String {
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {
-    pub markdowns_total: usize,
-    pub markdowns_rendered: usize,
+    pub documents_total: usize,
+    pub documents_rendered: usize,
     pub rows_emitted: usize,
 }
 
@@ -50,12 +50,31 @@ pub fn render_unit_key(source_id: &str) -> String {
     source_id.to_string()
 }
 
+/// The work and its editions, emitted once under the same render unit as
+/// every document, since everything renders every run.
+pub fn emit_containers(
+    parsed: &ParsedPerseus,
+    source_id: &str,
+    emit: &mut dyn FnMut(RenderedNode) -> Result<()>,
+) -> Result<()> {
+    for node in tree::containers(source_id, &parsed.editions) {
+        emit(RenderedNode::new(
+            node,
+            Provider::Perseus,
+            "Perseus",
+            render_unit_key(source_id),
+            RENDER_VERSION,
+        ))?;
+    }
+    Ok(())
+}
+
 pub fn render_all(
     parsed: &ParsedPerseus,
     alignments: &PerseusAlignments,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
 
@@ -78,7 +97,7 @@ pub fn render_all(
                 .sum::<usize>()
         })
         .sum();
-    summary.markdowns_total = total;
+    summary.documents_total = total;
     progress.set_length(Some(total as u64));
 
     for book in &parsed.books {
@@ -117,7 +136,7 @@ fn render_book(
     book: &Book,
     source_id: &str,
     summary: &mut RenderSummary,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let m_uuid = ids::book(source_id, &book.n).uuid;
     let (front, md) = render_book_md(book);
@@ -126,15 +145,15 @@ fn render_book(
     let mut rows: Vec<GridRow> = book_grid_row(source_id, book, &m_uuid, &mut problems)
         .into_iter()
         .collect();
-    let data_nodes = tree::book(source_id, &book.n, &m_uuid, &book_title(&book.n));
-    tree::place(&mut rows, &data_nodes);
+    let chain = tree::book(source_id, &book.n, &m_uuid, &book_title(&book.n));
+    tree::place(&mut rows, &chain);
+    let data_nodes = tree::own(chain);
     let edges: Vec<EdgeRow> = Vec::new();
 
     summary.rows_emitted += rows.len();
-    on_doc_complete(RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
-        markdown_uuid: m_uuid.clone(),
+    on_doc_complete(RenderedDocument {
+        text_hash_blake3: None,
+        document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         render_unit_key: Some(render_unit_key(source_id)),
@@ -151,7 +170,7 @@ fn render_book(
     })
     .with_context(|| format!("on_doc_complete book {}", book.n))?;
 
-    summary.markdowns_rendered += 1;
+    summary.documents_rendered += 1;
     Ok(())
 }
 
@@ -162,7 +181,7 @@ fn render_chapter(
     alignments: &PerseusAlignments,
     source_id: &str,
     summary: &mut RenderSummary,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let m_uuid = ids::chapter(source_id, &book.n, &chapter.n, &edition.id).uuid;
     let (front, sections) = render_chapter_sections(source_id, chapter, edition, alignments);
@@ -198,20 +217,20 @@ fn render_chapter(
         ));
         idx += 1;
     }
-    let data_nodes = tree::chapter(
+    let chain = tree::chapter(
         source_id,
         edition,
         ids::chapter(source_id, &book.n, &chapter.n, &edition.id),
         &conversation_name(&book.n, &chapter.n, edition),
     );
-    tree::place(&mut rows, &data_nodes);
+    tree::place(&mut rows, &chain);
+    let data_nodes = tree::own(chain);
     let edges = chapter_edges(source_id, book, chapter, edition, &m_uuid, alignments);
 
     summary.rows_emitted += rows.len();
-    on_doc_complete(RenderedMarkdown {
-        searchable: true,
-        content_hash: None,
-        markdown_uuid: m_uuid.clone(),
+    on_doc_complete(RenderedDocument {
+        text_hash_blake3: None,
+        document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
         render_unit_key: Some(render_unit_key(source_id)),
@@ -233,7 +252,7 @@ fn render_chapter(
         )
     })?;
 
-    summary.markdowns_rendered += 1;
+    summary.documents_rendered += 1;
     Ok(())
 }
 
@@ -387,7 +406,7 @@ fn book_grid_row(
     GridRow::builder()
         .uuid(bk_uuid.to_string())
         .provider(Provider::Perseus)
-        .kind("Book")
+        .kind(crate::kinds::BOOK)
         .source_label("Perseus")
         .is_document(true)
         .item_count(Some(1))
@@ -397,7 +416,6 @@ fn book_grid_row(
         .project(Some(WORK_TITLE.to_string()))
         .conversation_name(Some(book_title(&book.n)))
         .conversation_uuid(bk_uuid.to_string())
-        .entire_chat(format!("/chat/{bk_uuid}"))
         .body(book_text_for_grid(book))
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{DEFAULT_EDITION_URN}:{}/",
@@ -405,7 +423,7 @@ fn book_grid_row(
         )))
         .upstream_id(Some(ids::book(stanza, &book.n).natural_key))
         .upstream_entity_kind(Some(ids::KIND_BOOK.to_string()))
-        .markdown_uuid(Some(bk_uuid.to_string()))
+        .document_uuid(Some(bk_uuid.to_string()))
         .build_or_record(stanza, bk_uuid, RENDER_VERSION, problems)
 }
 
@@ -426,7 +444,7 @@ fn chapter_grid_row(
     GridRow::builder()
         .uuid(ch_uuid.to_string())
         .provider(Provider::Perseus)
-        .kind(format!("Chapter ({})", edition.id))
+        .kind(crate::kinds::CHAPTER)
         .source_label("Perseus")
         .is_document(true)
         .item_count(Some(1))
@@ -436,7 +454,6 @@ fn chapter_grid_row(
         .project(Some(WORK_TITLE.to_string()))
         .conversation_name(Some(conversation_name(&book.n, &chapter.n, edition)))
         .conversation_uuid(ch_uuid.to_string())
-        .entire_chat(format!("/chat/{ch_uuid}"))
         .body(chapter_text_for_grid(chapter, edition))
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{WORK_URN}.{}:{bi}.{ci_u}/",
@@ -446,7 +463,7 @@ fn chapter_grid_row(
             ids::chapter(stanza, &book.n, &chapter.n, &edition.id).natural_key,
         ))
         .upstream_entity_kind(Some(ids::KIND_CHAPTER.to_string()))
-        .markdown_uuid(Some(ch_uuid.to_string()))
+        .document_uuid(Some(ch_uuid.to_string()))
         .build_or_record(stanza, ch_uuid, RENDER_VERSION, problems)
 }
 
@@ -477,7 +494,7 @@ fn section_grid_row(
     GridRow::builder()
         .uuid(sec_uuid.to_string())
         .provider(Provider::Perseus)
-        .kind(format!("Section ({})", edition.id))
+        .kind(crate::kinds::SECTION)
         .source_label("Perseus")
         .created_at(Some(created_at))
         .author(Some("Thucydides".to_string()))
@@ -486,7 +503,6 @@ fn section_grid_row(
         .conversation_name(Some(conversation_name(&book.n, &chapter.n, edition)))
         .conversation_uuid(ch_uuid.to_string())
         .message_index(Some(idx))
-        .entire_chat(format!("/chat/{ch_uuid}"))
         .body(text.to_string())
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{WORK_URN}.{}:{bi}.{ci}.{si}/",
@@ -496,7 +512,7 @@ fn section_grid_row(
             ids::section(stanza, &book.n, &chapter.n, &sec.n, &edition.id).natural_key,
         ))
         .upstream_entity_kind(Some(ids::KIND_SECTION.to_string()))
-        .markdown_uuid(Some(ch_uuid.to_string()))
+        .document_uuid(Some(ch_uuid.to_string()))
         .build_or_record(stanza, ch_uuid, RENDER_VERSION, problems)
 }
 
@@ -536,9 +552,9 @@ fn chapter_edges(
                 edges.push(EdgeRow {
                     kind: datalib_schema::edges::EdgeKind::Link.as_i64(),
                     edge_uuid: edge_id(m_uuid, None, &other_md, None, label),
-                    src_markdown_uuid: m_uuid.to_string(),
+                    src_document_uuid: m_uuid.to_string(),
                     src_anchor_uuid: None,
-                    dst_markdown_uuid: other_md.clone(),
+                    dst_document_uuid: other_md.clone(),
                     dst_anchor_uuid: None,
                     label: label.map(str::to_string),
                 });
@@ -566,9 +582,9 @@ fn chapter_edges(
                                 Some(&dst_anchor),
                                 bilingual,
                             ),
-                            src_markdown_uuid: m_uuid.to_string(),
+                            src_document_uuid: m_uuid.to_string(),
                             src_anchor_uuid: Some(src_anchor.clone()),
-                            dst_markdown_uuid: other_md.clone(),
+                            dst_document_uuid: other_md.clone(),
                             dst_anchor_uuid: Some(dst_anchor),
                             label: bilingual.map(str::to_string),
                         });
@@ -651,9 +667,40 @@ mod tests {
         let chapter = ids::chapter("perseus", "1", "1", "perseus-grc2").uuid;
         let section = ids::section("perseus", "1", "1", "1", "perseus-grc2").uuid;
         let book_doc = &docs[0];
-        assert_eq!(book_doc.data_nodes[0].uuid, work);
-        assert!(book_doc.data_nodes[0].is_place);
+        assert_eq!(
+            book_doc.data_nodes.len(),
+            1,
+            "a document carries its own node"
+        );
+        assert_eq!(
+            book_doc.data_nodes[0].parent_uuid.as_deref(),
+            Some(work.as_str())
+        );
         assert_eq!(book_doc.rows[0].parent_uuid.as_deref(), Some(work.as_str()));
+        let mut emitted = Vec::new();
+        emit_containers(&parsed, "perseus", &mut |n| {
+            emitted.push(n);
+            Ok(())
+        })
+        .unwrap();
+        let emitted: Vec<_> = emitted
+            .iter()
+            .map(|n| {
+                (
+                    n.node.uuid.as_str(),
+                    n.node.parent_uuid.as_deref(),
+                    n.node.is_place,
+                )
+            })
+            .collect();
+        assert_eq!(
+            emitted,
+            [
+                (work.as_str(), None, true),
+                (edition.as_str(), Some(work.as_str()), true)
+            ],
+            "the work and its edition, each once"
+        );
         let ch = &docs[1];
         let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = ch
             .data_nodes
@@ -669,11 +716,7 @@ mod tests {
             .collect();
         assert_eq!(
             data_nodes,
-            vec![
-                (work.as_str(), None, true, false),
-                (edition.as_str(), Some(work.as_str()), true, false),
-                (chapter.as_str(), Some(edition.as_str()), false, true),
-            ]
+            vec![(chapter.as_str(), Some(edition.as_str()), false, true)]
         );
         let row = |uuid: &str| ch.rows.iter().find(|r| r.uuid == uuid).unwrap();
         assert_eq!(row(&chapter).parent_uuid.as_deref(), Some(edition.as_str()));

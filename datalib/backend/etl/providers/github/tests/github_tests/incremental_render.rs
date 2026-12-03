@@ -10,7 +10,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl_github::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_github::synthesize::GithubSynth;
 use datalib_etl_github_render::render::{parse_api_dir, render_github};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
@@ -69,7 +69,7 @@ async fn download(api: &Path, playback: &Path, out_db: &Path) {
     let out = playback::scope(playback, download).await;
     out.unwrap();
 
-    // Commit, the way the orchestrator's `RawStoreSession::finish` does
+    // Commit, the way `RawStoreSession::finish` does
     // after a real download. `fetch` on its own leaves the rows in the
     // working set, so the store has no `dolt_log` entry — and with no HEAD
     // to stamp there is no render cursor, so every run cold-starts and
@@ -111,17 +111,23 @@ fn render_once(
     raw: &Path,
     cursor: Option<&str>,
 ) -> (
-    Vec<RenderedMarkdown>,
+    Vec<RenderedDocument>,
     Option<HashSet<String>>,
     Option<String>,
 ) {
     let none = HashSet::new();
     let parsed = parse_api_dir(raw, "github", warm(cursor, &none)).unwrap();
     let mut docs = Vec::new();
-    render_github(&parsed, "github", &Progress::noop(), &mut |d| {
-        docs.push(d);
-        Ok(())
-    })
+    render_github(
+        &parsed,
+        "github",
+        "github/ingest",
+        &Progress::noop(),
+        &mut |d| {
+            docs.push(d);
+            Ok(())
+        },
+    )
     .unwrap();
     (docs, parsed.render.clone(), parsed.head.clone())
 }
