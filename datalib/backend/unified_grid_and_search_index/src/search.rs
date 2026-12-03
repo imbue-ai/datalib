@@ -55,10 +55,10 @@ pub struct SearchRow {
     /// The row's own name, where it is a named thing: a document, a
     /// channel, a folder. `None` on a row inside a document.
     pub name: Option<String>,
-    /// The nodes above the row's document (above the row itself, for a
-    /// row that is no document's), top first: a message's channel and its
-    /// workspace, a file's folders. Read beside the row up
-    /// `data_nodes.parent_uuid`; never stored on it.
+    /// The nodes above the row, top first, ending at the document it is
+    /// inside: a message's workspace, channel and thread, a file's
+    /// folders. Read beside the row up `data_nodes.parent_uuid`, its
+    /// document from the document's row; never stored on it.
     pub above: Vec<AboveNode>,
     /// The nearest of `above`: what the In cell's Keep only keeps the rows
     /// under (`datalib_node_id:`).
@@ -121,25 +121,18 @@ pub struct SearchRow {
     /// URI for its id. Resolved by the applet; never read from the index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_ref: Option<datalib_columns::Identity>,
-    /// Who the row's conversation is named after, when it has no title
-    /// of its own (`subject` terms on its document's row), the most
-    /// active first. Read beside the row; empty on any other row.
+    /// On a conversation's own row, who it is named after when it has no
+    /// name of its own (`subject` terms on its row), the most active
+    /// first. Read beside the row; empty on any other row.
     #[serde(skip)]
     pub subject_people: Vec<SubjectPerson>,
-    /// The Subject cell: on a contact's own row, its Contact chip; in a
-    /// conversation named by its people, a chip for each; elsewhere the
-    /// conversation's name. Resolved by the applet; never read from the
-    /// index.
+    /// The Name cell: the row's own name. On a contact's own row its
+    /// Contact chip; on a conversation named by its people, a chip for
+    /// each; on a document's row its chip; on a node's its name. Empty on
+    /// a row inside a document. Resolved by the applet; never read from
+    /// the index.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub subject_ref: Vec<datalib_columns::Identity>,
-    /// The title of the document the row is in (its document row's), the
-    /// heading its page opens with. Read beside the row.
-    #[serde(skip)]
-    pub document_title: Option<String>,
-    /// The Document cell: the document as its chip, by its title.
-    /// Resolved by the applet; never read from the index.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub document_ref: Option<datalib_columns::Identity>,
+    pub name_ref: Vec<datalib_columns::Identity>,
     /// What a `from:` term names this row's author by: the handle where
     /// there is one, else the name shown. What the Author cell's Keep
     /// only writes. Resolved by the applet; never read from the index.

@@ -15,7 +15,7 @@ const OTHER_CHOICES: SortChoice[] = [
   { label: "Largest first", sort: "byte_size:desc" },
   { label: "Smallest first", sort: "byte_size:asc" },
   { label: "Author A to Z", sort: "author_ref:asc" },
-  { label: "Title A to Z", sort: "subject_ref:asc" },
+  { label: "Name A to Z", sort: "name_ref:asc" },
 ];
 
 /// Which of `sortChoices` `sort` is: `""` when it asks for what no sort

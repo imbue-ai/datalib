@@ -18,7 +18,8 @@ import { EVERY_ROW, openRowByUuid, docBody } from "./grid-helpers";
 type Row = {
   uuid: string;
   document_uuid: string | null;
-  document_ref?: { label: string } | null;
+  name: string | null;
+  above: { name: string | null }[];
   source_id: string | null;
   kind: string;
   message_index: number | null;
@@ -71,7 +72,7 @@ test("clicked grid row highlights the section with the matching uuid", async ({
   const candidates: Row[] = [];
   const seenConvs = new Set<string>();
   const perSource = new Map<string, number>();
-  const isRepro = (r: Row) => r.document_ref?.label === REPRO;
+  const isRepro = (r: Row) => (r.name ?? r.above.at(-1)?.name) === REPRO;
   const rows = [...data.rows.filter(isRepro), ...data.rows.filter((r) => !isRepro(r))];
   for (const r of rows) {
     if (r.kind === "Chat") continue;

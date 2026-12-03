@@ -46,14 +46,14 @@ pub fn author_identity(author: &str, handle: Option<&str>) -> Option<Identity> {
     })
 }
 
-/// The Subject cell: on a contact's own row its Contact chip; in a
-/// conversation named by its people, each of them, a chip where they
-/// have a handle; elsewhere the conversation's name, plain. Empty for a
-/// row with none of those.
-pub fn subject_identities(
+/// The Name cell: on a contact's own row its Contact chip; on a
+/// conversation named by its people, each of them, a chip where they have
+/// a handle; elsewhere the row's own chip (`own`). Empty for a row with
+/// none of those.
+pub fn name_identities(
     contact: Option<&Identity>,
     people: &[SubjectPerson],
-    name: &str,
+    own: Option<Identity>,
 ) -> Vec<Identity> {
     if let Some(contact) = contact {
         return vec![contact.clone()];
@@ -67,17 +67,7 @@ pub fn subject_identities(
             })
             .collect();
     }
-    let name = name.trim();
-    if name.is_empty() {
-        return Vec::new();
-    }
-    vec![Identity {
-        id: name.to_string(),
-        label: name.to_string(),
-        icon: None,
-        detail: None,
-        entity: None,
-    }]
+    own.into_iter().collect()
 }
 
 /// The Contact cell: the contact's name, a chip where its first address,
@@ -324,27 +314,20 @@ fn declared() -> Vec<ColumnSpec> {
         ),
         // Second, so what a row says is on screen at any width.
         ColumnSpec::new("snippet", "Contents", ColumnType::Text),
-        ColumnSpec::new("document_ref", "Document", ColumnType::Identity)
-            .describe(
-                "The document the row is in, by its title: the page a message, a thread or a \
-                 file opens in. Double-click it to open the document; right-click to copy its \
-                 title or its datalib:doc link.",
-            )
-            .unsorted(),
         ColumnSpec::new("kind", "Type", ColumnType::Text),
-        ColumnSpec::new("subject_ref", "Subject", ColumnType::Identities).describe(
-            "What the row belongs to: its conversation, thread, page or event, by name; \
-                 a conversation with no title of its own, the people it is named after, as \
-                 chips; a contact's own row, the contact, as a chip. `subject:` finds it by \
-                 name. Sorting by it orders the documents by name, and the rows inside them \
-                 after.",
+        ColumnSpec::new("name_ref", "Name", ColumnType::Identities).describe(
+            "The row's own name: a document's, a channel's or a folder's; a conversation \
+             with no name of its own, the people it is named after, as chips; a contact's \
+             own row, the contact, as a chip. Empty on a row inside a document, which In \
+             ends at. `subject:` finds a document by its name. Sorting by it orders the \
+             named rows by name, and the rest after them.",
         ),
         ColumnSpec::new("above_ref", "In", ColumnType::Identities)
             .describe(
-                "Where the row's document sits, top first: a channel and its workspace, a \
-                 project and its organization, a file's folders. Keep only keeps the rows \
-                 under the nearest; `channel:`, `project:`, `org:` and `account:` find one \
-                 by name.",
+                "Where the row sits, top first, ending at the document it is in: a workspace, \
+                 a channel and a thread; a project and its organization; a file's folders. \
+                 Double-click the document to open it. Keep only keeps the rows under the \
+                 nearest; `channel:`, `project:`, `org:` and `account:` find one by name.",
             )
             .unsorted(),
         ColumnSpec::new("touched_at", "Touched", ColumnType::Datetime).describe(
@@ -622,19 +605,35 @@ impl Sources {
             &row.contact_handles,
             row.contact_page.as_deref(),
         );
-        row.document_ref = row
-            .document_uuid
+        let own = row
+            .name
             .as_deref()
-            .map(|doc| document_identity(doc, row.document_title.as_deref(), &source));
-        row.subject_ref = subject_identities(
-            row.contact_ref.as_ref(),
-            &row.subject_people,
-            row.document_title.as_deref().unwrap_or_default(),
-        );
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(|name| match row.is_document {
+                true => document_identity(&row.uuid, Some(name), &source),
+                false => node_identity(
+                    &AboveNode {
+                        uuid: row.uuid.clone(),
+                        name: Some(name.to_string()),
+                        kind: row.kind.clone(),
+                        search_key: None,
+                    },
+                    &source,
+                ),
+            });
+        row.name_ref = name_identities(row.contact_ref.as_ref(), &row.subject_people, own);
+        // The document a row is inside is its In cell's last chip, which
+        // opens it as a document does.
         row.above_ref = row
             .above
             .iter()
-            .map(|node| node_identity(node, &source))
+            .map(
+                |node| match row.document_uuid.as_deref() == Some(node.uuid.as_str()) {
+                    true => document_identity(&node.uuid, node.name.as_deref(), &source),
+                    false => node_identity(node, &source),
+                },
+            )
             .collect();
         row.author_term = row
             .author_handle
@@ -751,10 +750,10 @@ mod tests {
     }
 
     /// A conversation named by its people shows a chip for each, by
-    /// handle where they have one, by name where not; a titled one shows
-    /// its title; a contact's own row, the contact.
+    /// handle where they have one, by name where not; a named row shows
+    /// its own chip; a contact's own row, the contact.
     #[test]
-    fn a_subject_is_its_contact_else_its_people_else_its_name() {
+    fn a_name_is_its_contact_else_its_people_else_its_own() {
         let ids = |v: Vec<Identity>| v.into_iter().map(|i| (i.id, i.label)).collect::<Vec<_>>();
         let person = |value: &str, name: Option<&str>, items| SubjectPerson {
             value: value.into(),
@@ -766,12 +765,18 @@ mod tests {
             person("linkedin:wriker", None, 1),
             person("Q", None, 0),
         ];
+        let source = Sources::read(Path::new("/nonexistent")).identity("slack");
+        let bridge = node_identity(
+            &AboveNode {
+                uuid: "c-1".into(),
+                name: Some("bridge".into()),
+                kind: "Slack Channel".into(),
+                search_key: Some("channel".into()),
+            },
+            &source,
+        );
         assert_eq!(
-            ids(subject_identities(
-                None,
-                &people,
-                "Jean-Luc Picard, William Riker, Q"
-            )),
+            ids(name_identities(None, &people, Some(bridge.clone()))),
             [
                 (
                     "https://www.linkedin.com/in/jlpicard".into(),
@@ -782,10 +787,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            ids(subject_identities(None, &[], "#bridge")),
-            [("#bridge".into(), "#bridge".into())]
+            ids(name_identities(None, &[], Some(bridge.clone()))),
+            [("c-1".into(), "bridge".into())]
         );
-        assert!(subject_identities(None, &[], " ").is_empty());
+        assert!(name_identities(None, &[], None).is_empty());
         let riker = contact_identity(
             Some("Will Riker"),
             None,
@@ -794,7 +799,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            ids(subject_identities(riker.as_ref(), &people, "Will Riker")),
+            ids(name_identities(riker.as_ref(), &people, Some(bridge))),
             [(
                 "https://www.linkedin.com/in/wriker".into(),
                 "Will Riker".into()
@@ -881,7 +886,7 @@ mod tests {
     /// the term's value from. A contact card's name, email and phone have
     /// no key: `with:` finds a card.
     #[test]
-    fn every_column_but_score_contents_picture_document_and_a_cards_says_how_to_search_it() {
+    fn every_column_but_score_contents_picture_and_a_cards_says_how_to_search_it() {
         // A row as the applet sends it, with what it resolves filled in.
         let mut row = SearchRow {
             author: "Worf".into(),
@@ -891,12 +896,7 @@ mod tests {
         let row = serde_json::to_value(row).unwrap();
         for c in columns() {
             match (&c.search, c.field.as_str()) {
-                // No key names a document in the search grid.
-                (
-                    None,
-                    "score" | "snippet" | "image" | "document_ref" | "contact_ref" | "email"
-                    | "phone",
-                ) => {}
+                (None, "score" | "snippet" | "image" | "contact_ref" | "email" | "phone") => {}
                 (None, field) => panic!("{field} has no search key"),
                 (Some(s), field) => assert!(
                     row.get(&s.field).is_some(),
@@ -958,9 +958,7 @@ mod tests {
             contact_page: None,
             contact_ref: None,
             subject_people: Vec::new(),
-            subject_ref: Vec::new(),
-            document_title: None,
-            document_ref: None,
+            name_ref: Vec::new(),
             author_term: None,
             source_url: "https://x".into(),
             notion_page_uuid: "n".into(),

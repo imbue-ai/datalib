@@ -60,9 +60,10 @@ export type SearchRow = {
   // The row's own name, where it is a named thing: a document, a
   // channel, a folder. Null on a row inside a document.
   name: string | null;
-  // The nodes above the row's document, top first: a message's channel
-  // and workspace, a file's folders. `above_uuid` is the nearest, what the
-  // In cell's Keep only keeps; `above_ref` is the In cell, one chip each.
+  // The nodes above the row, top first, ending at its document: a
+  // message's workspace, channel and thread, a file's folders. `above_uuid`
+  // is the nearest, what the In cell's Keep only keeps; `above_ref` is the
+  // In cell, one chip each, its document's a chip that opens it.
   above: AboveNode[];
   above_uuid: string | null;
   above_ref?: Identity[];
@@ -97,12 +98,10 @@ export type SearchRow = {
   email: string | null;
   phone: string | null;
   contact_ref?: Identity | null;
-  // The Subject cell the applet resolves: a contact's own row's Contact
-  // chip, else the conversation's name.
-  subject_ref?: Identity[];
-  // The Document cell: the document the row is in, as its chip, by its
-  // title.
-  document_ref?: Identity | null;
+  // The Name cell the applet resolves: the row's own name. A contact's
+  // own row's Contact chip; a document's chip, or the people a
+  // conversation is named after; empty on a row inside a document.
+  name_ref?: Identity[];
   // Public URL for the row's source artifact (Slack permalink, LinkedIn
   // post, …); empty when none.
   source_url: string;

@@ -290,7 +290,7 @@ LinkedIn connection, a Facebook friend, all written by
 `contact-common`. `contact` is who the row is about, the person or the
 group, and `email` and `phone` are the card's first address and number
 as the source wrote them, a number with or without its country code.
-The grid's Contact column, and the Subject cell on such a row, is the
+The grid's Contact column, and the Name cell on such a row, is the
 contact's chip, drawn from the three, else from the contact's handles
 in `contact_record_handles`, else by its own page ([`chips.md`](chips.md) §"In a grid"). A
 card is its own document, so `name` is the contact's name too, and
@@ -302,15 +302,17 @@ the address book or list it is filed in is the node above it.
 `name` is the row's own name where the row is a named thing: a
 document's title on its document row, a channel's or a folder's name on
 its node row. A row inside a document (a message, a page of a PDF)
-leaves it null; its document's name is its document row's, and the
-grid reads it beside the row for the Document and Subject cells. The
-Subject column (`subject_ref`) is, on a contact's row, the card's chip;
-in a conversation named after its people, a chip for each; elsewhere
-its document's name. No column is a search key: `subject:` finds the
-document node of that name, and `datalib_node_id:` a node by its uuid,
-each with every row under it. Keep only on a Subject cell writes
-`datalib_node_id:` with the row's `document_uuid`; on an In cell, with
-the nearest node above. `id:` is the row's `upstream_id`.
+leaves it null; its document's name is its document row's, which the
+grid reads beside the row as the last of its In cell. The Name column
+(`name_ref`) is the row's own name: on a contact's row, the card's chip;
+on a conversation's row, where it is named after its people, a chip for
+each; on any other named row, its chip; nothing on a row inside a
+document. No column is a search key: `subject:` finds the document node
+of that name, and `datalib_node_id:` a node by its uuid, each with every
+row under it. Keep only on a Name cell writes `datalib_node_id:` with
+the row's own `uuid`; on an In cell, with the nearest node above, which
+for a row inside a document is that document. `id:` is the row's
+`upstream_id`.
 
 ### `parent_uuid`, `sort_key`, `read_uuid`, `place_uuid`: where a row sits
 
@@ -582,7 +584,7 @@ transaction that rewrites a row's terms rewrites its lines too, so a
 message added to a long chat writes only its own. The search's `names`
 table (every name a handle was seen under), `account_handles`, who
 `/people` says a handle is where no card holds it
-([`contacts.md`](contacts.md)) and a conversation's Subject chips read
+([`contacts.md`](contacts.md)) and a conversation's Name chips read
 those lines.
 
 What may be a term:

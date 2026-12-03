@@ -13,8 +13,10 @@ pub enum GridColumn {
     Score,
     SourceRef,
     Kind,
-    SubjectRef,
-    DocumentRef,
+    // Called Subject before it was the row's own name; a sort a person
+    // saved may still say so.
+    #[strum(to_string = "name_ref", serialize = "subject_ref")]
+    NameRef,
     AboveRef,
     CreatedAt,
     ModifiedAt,
@@ -51,14 +53,10 @@ impl View for GridColumn {
             GridColumn::Score => (SortBy::Rank, None),
             GridColumn::SourceRef => same(G::SourceId),
             GridColumn::Kind => same(G::Kind),
-            // The Subject cell is its document's name or a card's chip,
-            // read beside the row, and kept to its document. Only a
-            // document's own row holds the name, so a row inside one sorts
-            // after every document.
-            GridColumn::SubjectRef => (SortBy::Column(G::Name), Some(G::DocumentUuid)),
-            // A document's title is its document row's, read beside the
-            // row; nothing filters on it.
-            GridColumn::DocumentRef => (SortBy::Column(G::DocumentUuid), None),
+            // The row's own name, which a row inside a document has
+            // none of, so it sorts after every named row; the row's node
+            // keeps what is under it.
+            GridColumn::NameRef => (SortBy::Column(G::Name), Some(G::Uuid)),
             // The names above a row, read beside it: no column orders
             // them (the spec says so), and the nearest keeps its rows.
             GridColumn::AboveRef => (SortBy::Column(G::DocumentUuid), Some(G::DocumentUuid)),
@@ -85,14 +83,13 @@ impl View for GridColumn {
     }
 
     /// An author is found through the search terms: by the name shown,
-    /// or, from the chip, by the handle where the row has one. A
-    /// document, or the node above a row, by its node
-    /// (`crate::under_node`).
+    /// or, from the chip, by the handle where the row has one. A named
+    /// row, or the node above a row, by its node (`crate::under_node`).
     fn terms_filter(self) -> Option<(&'static str, &'static str)> {
         match self {
             GridColumn::Author => Some(("from", "author")),
             GridColumn::AuthorRef => Some(("from", "author_term")),
-            GridColumn::SubjectRef => Some(("datalib_node_id", "document_uuid")),
+            GridColumn::NameRef => Some(("datalib_node_id", "uuid")),
             GridColumn::AboveRef => Some(("datalib_node_id", "above_uuid")),
             _ => None,
         }
@@ -164,9 +161,15 @@ mod tests {
             Some(("source", "source_id"))
         );
         assert_eq!(
-            for_column::<GridColumn>("subject_ref"),
-            Some(("datalib_node_id", "document_uuid"))
+            for_column::<GridColumn>("name_ref"),
+            Some(("datalib_node_id", "uuid"))
         );
+        assert_eq!(
+            GridColumn::parse("subject_ref"),
+            Some(GridColumn::NameRef),
+            "a sort saved before the column was Name"
+        );
+        assert_eq!(GridColumn::NameRef.as_str(), "name_ref");
         assert_eq!(
             for_column::<GridColumn>("above_ref"),
             Some(("datalib_node_id", "above_uuid"))

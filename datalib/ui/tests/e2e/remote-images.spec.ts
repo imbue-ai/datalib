@@ -29,10 +29,10 @@ async function openMarketingEmail(page: Page) {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=1000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { uuid: string; kind: string; document_ref?: { label: string } | null }[];
+    rows: { uuid: string; kind: string; name: string | null; above: { name: string | null }[] }[];
   };
   const email = rows.find(
-    (r) => r.kind === "Email" && r.document_ref?.label === "Your shore leave awaits!",
+    (r) => r.kind === "Email" && (r.name ?? r.above.at(-1)?.name) === "Your shore leave awaits!",
   );
   expect(email, "the fixture's Risa marketing email").toBeDefined();
   await page.goto(EVERY_ROW);

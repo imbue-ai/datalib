@@ -332,6 +332,13 @@ def search(get: Callable[[str], Any], q: str, mode: str, depth: int) -> dict[str
     return read_answer(get, "/search?" + urllib.parse.urlencode(params))
 
 
+def document_name(row: dict[str, Any]) -> str | None:
+    if row.get("document_uuid") == row.get("uuid"):
+        return row.get("name")
+    above = row.get("above") or []
+    return above[-1].get("name") if above else None
+
+
 def read_answer(get: Callable[[str], Any], path: str) -> dict[str, Any]:
     started = time.perf_counter()
     try:
@@ -351,7 +358,7 @@ def read_answer(get: Callable[[str], Any], path: str) -> dict[str, Any]:
             "document_uuid": r.get("document_uuid"),
             "source_id": r.get("source_id"),
             "kind": r.get("kind"),
-            "title": ((r.get("document_ref") or {}).get("label") or "")[:80],
+            "title": (document_name(r) or "")[:80],
             "sender": (r.get("sender") or "")[:40],
             "score": r.get("score"),
             "snippet": " ".join((r.get("snippet") or "").split())[:200],

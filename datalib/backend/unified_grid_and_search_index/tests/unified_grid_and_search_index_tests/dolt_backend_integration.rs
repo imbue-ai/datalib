@@ -232,15 +232,18 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
 
     let rows = repo.search(&parse_query(""), 100).await.unwrap();
     assert_eq!(rows.len(), 2, "expected 2 rows, got {rows:?}");
-    // The chat's row and its message's both carry the document's title.
-    assert!(
-        rows.iter()
-            .all(|r| r.document_title.as_deref() == Some("Test conv")),
-        "{rows:?}"
-    );
     // Newest first: the message came a minute after the chat began.
     assert_eq!(rows[0].kind, "User Input");
     assert_eq!(rows[1].kind, "Chat");
+    // The chat's row is named; its message's ends its In at the chat.
+    assert_eq!(rows[1].name.as_deref(), Some("Test conv"));
+    let chat = rows[0].above.last().expect("the message is in the chat");
+    assert_eq!(
+        (chat.uuid.as_str(), chat.name.as_deref(), chat.kind.as_str()),
+        ("c-1", Some("Test conv"), "Chat")
+    );
+    assert_eq!(rows[0].above_uuid.as_deref(), Some("c-1"));
+    assert!(rows[1].above.is_empty(), "{:?}", rows[1].above);
 
     let filtered = repo.search(&parse_query("kind:Chat"), 100).await.unwrap();
     assert!(!filtered.is_empty());

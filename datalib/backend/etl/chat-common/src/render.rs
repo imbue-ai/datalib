@@ -3014,7 +3014,7 @@ mod tests {
             }
         }
         assert!(
-            sections[0].md.starts_with("---\ntitle:"),
+            sections[0].md.starts_with("---\nname:"),
             "{}",
             sections[0].md
         );
