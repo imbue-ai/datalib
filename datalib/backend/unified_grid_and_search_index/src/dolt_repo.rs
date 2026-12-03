@@ -2145,13 +2145,13 @@ impl IndexRepo for DoltRepo {
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.find_document_stores"),
             format!(
-                "SELECT m.document_uuid, m.source_id, c.store_commit FROM {} m \
+                "SELECT m.document_uuid, m.source_id, c.store_commit, c.store_tree FROM {} m \
              JOIN source_cursors c ON c.source_id = m.source_id \
              WHERE m.document_uuid IN (SELECT value FROM json_each(?))",
                 at.documents
             ),
         );
-        let rows: Vec<(String, String, String)> = match sql
+        let rows: Vec<(String, String, String, Option<String>)> = match sql
             .query_as()
             .bind(
                 serde_json::to_string(document_uuids)
@@ -2167,8 +2167,15 @@ impl IndexRepo for DoltRepo {
                 )))
             }
         };
-        for (document_uuid, source_id, commit) in rows {
-            out.insert(document_uuid, DocumentStore { source_id, commit });
+        for (document_uuid, source_id, commit, tree) in rows {
+            out.insert(
+                document_uuid,
+                DocumentStore {
+                    source_id,
+                    commit,
+                    tree,
+                },
+            );
         }
         Ok(out)
     }

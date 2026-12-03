@@ -2731,22 +2731,23 @@ pub async fn sources_read_in_another_shape(
     let cursors = load_source_cursors(&pool).await;
     pool.close().await;
     let cursors = cursors?;
-    let read: Vec<(String, PathBuf, String)> = sources
+    let read: Vec<(String, PathBuf, Cursor)> = sources
         .iter()
         .filter_map(|source| {
             let cursor = cursors.get(source)?;
             let rendered = out_dir
                 .join(source)
                 .join(datalib_etl::layout::RENDER_MARKDOWN_DIR);
-            Some((source.clone(), rendered, cursor.commit.clone()))
+            Some((source.clone(), rendered, cursor.clone()))
         })
         .collect();
     tokio::task::spawn_blocking(move || {
         read.into_iter()
-            .filter(|(_, rendered, commit)| {
-                let opened = crate::indexed_markdown::IndexedMarkdownStore::open_for_reading(
+            .filter(|(_, rendered, cursor)| {
+                let opened = crate::indexed_markdown::IndexedMarkdownStore::open_at_index_cursor(
                     rendered,
-                    Some(commit),
+                    &cursor.commit,
+                    cursor.tree.as_deref(),
                 );
                 match opened {
                     Ok(Some(store)) => {
@@ -2754,8 +2755,6 @@ pub async fn sources_read_in_another_shape(
                         false
                     }
                     Err(e) => datalib_store_meta::other_shape(&e).is_some(),
-                    // No commit, or one a fold dropped, which the pass
-                    // finds again by its tree.
                     Ok(None) => false,
                 }
             })

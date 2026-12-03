@@ -2412,6 +2412,55 @@ mod tests {
         assert_eq!(bodies[0], bodies[1]);
     }
 
+    /// A compaction folds a render store's history into one commit of the
+    /// same tree, and the grid index still names the commit it read until
+    /// it runs again. The document must still open: after an upgrade
+    /// compacted every render store, every document answered 500.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_document_opens_after_its_render_store_is_folded() {
+        use tower::ServiceExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let uuid = "00000000-0000-4000-8000-0000000000d4";
+        let mut doc = own_document(
+            document_row(uuid, "2026-01-01T00:00:00Z", "Chat")
+                .build()
+                .unwrap(),
+        );
+        doc.sections = vec![datalib_etl_render::section::Section::unkeyed(
+            "# Ten Forward\n\nfirst render\n".into(),
+        )];
+        render_and_index(root, vec![doc.clone()]).await;
+        doc.sections = vec![datalib_etl_render::section::Section::unkeyed(
+            "# Ten Forward\n\nsecond render\n".into(),
+        )];
+        render_and_index(root, vec![doc.clone()]).await;
+
+        let store = datalib_etl_render::indexed_markdown::path_for(
+            &datalib_etl::layout::render_markdown_root(root, &doc.source_id),
+        );
+        let folded = datalib_etl::doltlite_raw::fold_history(&store)
+            .await
+            .unwrap();
+        assert!(folded.is_some(), "the store had history to fold");
+
+        let app = routes().with_state(index_over(root).await);
+        let asked = axum::http::Request::get(format!("/doc/{uuid}"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let answer = app.oneshot(asked).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&body).contains("second render"),
+            "the text the index read: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+
     /// Asked a page at a time, the route walks a document in its own
     /// order, by the cursors each page gives, and the pages joined are the
     /// body; a fold comes whole, a page around an item holds it, and a

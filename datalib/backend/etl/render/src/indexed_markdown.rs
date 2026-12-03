@@ -719,9 +719,34 @@ impl IndexedMarkdownStore {
     /// before a row is read: its render step brings it up to date.
     pub fn open_for_reading(rendered_root: &Path, commit: Option<&str>) -> Result<Option<Self>> {
         let path = path_for(rendered_root);
-        let Some(reader) = blocking(datalib_etl::doltlite_raw::open_reader(&path, commit))
-            .with_context(|| format!("open render store for reading {}", path.display()))?
-        else {
+        let reader = blocking(datalib_etl::doltlite_raw::open_reader(&path, commit))
+            .with_context(|| format!("open render store for reading {}", path.display()))?;
+        Self::checked_reader(path, reader)
+    }
+
+    /// [`Self::open_for_reading`] at the commit the grid index read, its
+    /// `source_cursors` row's commit and tree: a compaction folds the
+    /// history into one commit of the same tree, and the index names the
+    /// old one until it next runs
+    /// ([`datalib_etl::doltlite_raw::open_reader_at_cursor`]).
+    pub fn open_at_index_cursor(
+        rendered_root: &Path,
+        commit: &str,
+        tree: Option<&str>,
+    ) -> Result<Option<Self>> {
+        let path = path_for(rendered_root);
+        let reader = blocking(datalib_etl::doltlite_raw::open_reader_at_cursor(
+            &path, commit, tree,
+        ))
+        .with_context(|| format!("open render store for reading {}", path.display()))?;
+        Self::checked_reader(path, reader)
+    }
+
+    fn checked_reader(
+        path: PathBuf,
+        reader: Option<datalib_etl::doltlite_raw::Reader>,
+    ) -> Result<Option<Self>> {
+        let Some(reader) = reader else {
             return Ok(None);
         };
         let checked = blocking(datalib_store_meta::read(reader.pool())).and_then(|meta| {

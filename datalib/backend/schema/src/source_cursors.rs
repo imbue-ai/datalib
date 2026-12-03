@@ -18,7 +18,7 @@ pub struct SourceCursorRow {
     /// That commit's tree (`dolt_hashof_db`). When the step's `--compact`
     /// has squashed the render store's history into one commit, so
     /// `store_commit` no longer exists, the next run diffs from the
-    /// commit that holds this tree.
+    /// commit that holds this tree, and the document viewer reads there.
     #[col(sql = "VARCHAR(64)")]
     pub store_tree: Option<String>,
     /// When this cursor was last advanced, in UTC.

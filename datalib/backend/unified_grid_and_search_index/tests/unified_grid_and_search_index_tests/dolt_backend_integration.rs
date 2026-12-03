@@ -299,6 +299,7 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
             DocumentStore {
                 source_id: "test".to_string(),
                 commit: "abc123".to_string(),
+                tree: None,
             },
         )]
         .into(),

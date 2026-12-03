@@ -19,11 +19,13 @@ use datalib_schema::problems::{ProblemRow, ProblemRowColumn};
 
 /// Where a document's text is kept: its source's render store, and the
 /// commit of it the grid index read, so the text and the grid's rows are
-/// one rendering.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// one rendering. `tree` is that commit's tree, which finds the commit
+/// holding it once a compaction has folded the history.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DocumentStore {
     pub source_id: String,
     pub commit: String,
+    pub tree: Option<String>,
 }
 
 /// Which rows a search holds, in order, and the commit they were read at
