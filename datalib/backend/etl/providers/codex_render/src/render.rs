@@ -30,8 +30,8 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
-    clamp, details, fenced, item, json_block, parent_session_node, project_node, project_of,
-    render_paged, str_of, with_images, PagedOutcome, ReadClock, SessionRender,
+    clamp, details, fenced, harness_details, item, json_block, parent_session_node, project_node,
+    project_of, render_paged, str_of, with_images, PagedOutcome, ReadClock, SessionRender,
     TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
@@ -51,7 +51,7 @@ use datalib_sql::sql;
 ///     store.
 /// v11: an image is linked by its key, held or not.
 /// v12: so is an image on another host a message loads.
-pub const RENDER_VERSION: u32 = 12;
+pub const RENDER_VERSION: u32 = 13;
 
 /// Who the harness's own rows are by: its notes, a tool's result. A tool's
 /// name is not a person, and `from:` must not find it as one.
@@ -421,7 +421,7 @@ fn response_item(
             // is cut like a tool output: the store keeps it, the page
             // keeps this much.
             if aside {
-                text = clamp(&text, max_bytes);
+                text = harness_details(&clamp(&text, max_bytes));
             }
             Some(with_images(
                 NormalizedChatItem {

@@ -28,9 +28,9 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
-    clamp, details, fenced, item, json_block, parent_session_node, project_node, project_of,
-    render_paged, str_of, with_images as attach, PagedOutcome, ReadClock, SessionRender,
-    TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
+    clamp, details, fenced, harness_details, item, json_block, parent_session_node, project_node,
+    project_of, render_paged, str_of, with_images as attach, PagedOutcome, ReadClock,
+    SessionRender, TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
 use datalib_etl_claude_code::ids;
@@ -55,7 +55,7 @@ use datalib_sql::{sql, Sql};
 ///     store.
 /// v13: an image is linked by its key, held or not.
 /// v14: so is an image on another host a message loads.
-pub const RENDER_VERSION: u32 = 14;
+pub const RENDER_VERSION: u32 = 15;
 
 /// Who the harness's own rows are by: what it writes in the person's place,
 /// a tool's result, its system notes. A tool's name is not a person, and
@@ -406,7 +406,11 @@ fn user_items(
                 ids::reminder(source_id, uuid, ms.map(|m| m + n as i64)),
                 HARNESS.to_string(),
                 ms.map(|m| m + n as i64),
-                reminders.join("\n\n"),
+                reminders
+                    .iter()
+                    .map(|r| harness_details(r))
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
                 datalib_etl_agent_sessions_render::kinds::HARNESS_MESSAGE,
                 true,
             )
@@ -449,6 +453,9 @@ fn user_items(
             false,
         )
     };
+    if label == datalib_etl_agent_sessions_render::kinds::HARNESS_MESSAGE {
+        text = harness_details(&text);
+    }
     out.push(with_images(
         NormalizedChatItem {
             author_kind,
@@ -1012,17 +1019,24 @@ mod tests {
         assert_eq!(
             said,
             [
-                ("Harness Message", "Claude Code", "You are in a worktree."),
+                (
+                    "Harness Message",
+                    "Claude Code",
+                    "<details><summary>You are in a worktree.</summary>\n\n\
+                     You are in a worktree.\n\n</details>"
+                ),
                 ("User Input", "Me", "Raise the shields"),
                 (
                     "Harness Message",
                     "Claude Code",
-                    "<task-notification>scan done</task-notification>"
+                    "<details><summary>task-notification</summary>\n\n\
+                     <task-notification>scan done</task-notification>\n\n</details>"
                 ),
                 (
                     "Harness Message",
                     "Claude Code",
-                    "<ci-monitor-event>checks green</ci-monitor-event>"
+                    "<details><summary>ci-monitor-event</summary>\n\n\
+                     <ci-monitor-event>checks green</ci-monitor-event>\n\n</details>"
                 ),
                 ("Agent Prompt", "Claude Code", "Survey the nebula"),
                 ("User Input", "Me", "Engage"),
