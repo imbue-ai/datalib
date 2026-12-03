@@ -297,7 +297,7 @@ test("a place's chip opens its own card", async ({ page }) => {
   const engineering = treeRow(page, "engineering").locator("a.chip[data-node]");
   await engineering.click({ button: "right" });
   await expect(chipMenu(page).locator(".chip-menu-item")).toContainText([
-    "Open “#engineering”",
+    "Open “engineering”",
     "Copy ID",
   ]);
   await page.keyboard.press("Escape");
