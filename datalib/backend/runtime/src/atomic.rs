@@ -1,5 +1,6 @@
 //! Replacing a file in one rename, so a reader sees the old bytes or the
-//! new ones and never half of either. Every write-then-rename in the tree
+//! new ones and never half of either, and creating one the same way, so a
+//! reader sees no file or all of it. Every write-then-rename in the tree
 //! goes through here; `scripts/lint_repo.py` check 14 refuses a new
 //! hand-rolled one.
 
@@ -18,6 +19,18 @@ pub fn write_owner_only(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace(path, 0o600, |f| f.write_all(bytes))
 }
 
+/// [`write_owner_only`] unless `path` is already there: false then, and
+/// `path` is left as it was. A file opened with `create_new` and then
+/// written is seen empty by whoever reads it in between.
+pub fn create_owner_only(path: &Path, bytes: &[u8]) -> io::Result<bool> {
+    let tmp = filled_temp(path, 0o600, |f| f.write_all(bytes))?;
+    match tmp.persist_noclobber(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e.error),
+    }
+}
+
 /// `fill` writes the content; an error from it leaves `path` as it was
 /// and removes the temp file.
 pub fn write_with<E: From<io::Error>>(
@@ -32,6 +45,17 @@ fn replace<E: From<io::Error>>(
     mode: u32,
     fill: impl FnOnce(&mut File) -> Result<(), E>,
 ) -> Result<(), E> {
+    filled_temp(path, mode, fill)?
+        .persist(path)
+        .map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn filled_temp<E: From<io::Error>>(
+    path: &Path,
+    mode: u32,
+    fill: impl FnOnce(&mut File) -> Result<(), E>,
+) -> Result<tempfile::NamedTempFile, E> {
     let name = path.file_name().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -57,8 +81,7 @@ fn replace<E: From<io::Error>>(
     let mut tmp = builder.tempfile_in(dir)?;
     fill(tmp.as_file_mut())?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    Ok(tmp)
 }
 
 #[cfg(test)]
@@ -117,6 +140,52 @@ mod tests {
         assert_eq!(err.to_string(), "the download was cut off");
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
         assert_eq!(entries(dir.path()), ["doc.json"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn creating_keeps_a_file_already_there_and_leaves_nothing_beside_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert!(create_owner_only(&path, b"first").unwrap());
+        assert!(!create_owner_only(&path, b"second").unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(entries(dir.path()), ["config.toml"]);
+    }
+
+    /// Guards against creating the file and then writing it: a reader
+    /// between the two saw an empty config, and a loop that started on it
+    /// ran with no steps.
+    #[test]
+    fn a_reader_never_sees_a_created_file_before_it_is_whole() {
+        const LEN: usize = 4 * 1024 * 1024;
+        const ROUNDS: usize = 20;
+        let dir = tempfile::tempdir().unwrap();
+        let path = Arc::new(dir.path().join("config.toml"));
+        let done = Arc::new(AtomicBool::new(false));
+        let reader = {
+            let (path, done) = (path.clone(), done.clone());
+            std::thread::spawn(move || {
+                let mut seen = 0;
+                while !done.load(Ordering::Relaxed) {
+                    if let Ok(bytes) = std::fs::read(&*path) {
+                        assert_eq!(bytes.len(), LEN, "a reader saw a partial file");
+                        seen += 1;
+                    }
+                }
+                seen
+            })
+        };
+        let body = vec![b'x'; LEN];
+        for _ in 0..ROUNDS {
+            assert!(create_owner_only(&path, &body).unwrap());
+            std::fs::remove_file(&*path).unwrap();
+        }
+        done.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
     }
 
     /// Guards against a fixed temp name: two writers on one path would

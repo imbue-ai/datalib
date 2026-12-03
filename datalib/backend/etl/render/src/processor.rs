@@ -348,6 +348,8 @@ pub struct RenderCtx<'a> {
     consumed: Mutex<Option<String>>,
     /// The render units [`Self::emit_containers`] declared this run.
     containers: Mutex<HashSet<String>>,
+    /// [`Self::emit_containers`] emits whatever the stale set says.
+    every_container: bool,
 }
 
 impl<'a> RenderCtx<'a> {
@@ -384,11 +386,21 @@ impl<'a> RenderCtx<'a> {
             },
             consumed: Mutex::new(None),
             containers: Mutex::new(HashSet::new()),
+            every_container: false,
         }
     }
 
     pub fn with_page_size(self, page_size: PageSize) -> Self {
         Self { page_size, ..self }
+    }
+
+    /// A diff group's side: it names the containers above every document
+    /// that changed, so it needs them whether or not their own rows did.
+    pub fn emitting_every_container(self) -> Self {
+        Self {
+            every_container: true,
+            ..self
+        }
     }
 
     /// The raw store as this run should read it — see [`RawRange`].
@@ -473,14 +485,14 @@ impl<'a> RenderCtx<'a> {
     }
 
     /// A source's containers, emitted under one render unit that reads
-    /// `inputs`, when the driver finds it stale: `nodes` is called only
-    /// then. Returns whether it ran.
+    /// `inputs`, when the driver finds it stale or the run wants every
+    /// container: `nodes` is called only then. Returns whether it ran.
     pub fn emit_containers(
         &self,
         unit: &Containers<'_>,
         nodes: impl FnOnce() -> Result<Vec<DataNodeRow>>,
     ) -> Result<bool> {
-        if !self.raw_range().is_stale(unit.render_unit_key) {
+        if !self.every_container && !self.raw_range().is_stale(unit.render_unit_key) {
             return Ok(false);
         }
         for node in nodes()? {

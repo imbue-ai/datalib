@@ -11,7 +11,7 @@ use datalib_photo_schema::{
     Exposure, Geo, H3Cell, MediaKind, NormalizedPhoto, OffsetFrom, Original, Pictures,
 };
 use datalib_schema::grid_rows::GridRow;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Severity, Stage};
+use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 use datalib_time::{parse_strict, NamedZone};
@@ -31,7 +31,13 @@ use crate::xmp::{self, XmpFields};
 ///     among the collections; a photo is filed under each person in it,
 ///     and its document carries its own node alone.
 /// v9: a pick term, `up` for a picked photo and `down` for a rejected one.
-pub const RENDER_VERSION: u32 = 9;
+/// v10: a photo read as UTC answers to `time_zone:unknown`, and is counted
+///      in one warning on the source instead of carrying one of its own.
+pub const RENDER_VERSION: u32 = 10;
+
+/// The `time_zone:` term of a photo whose time was read as UTC for want
+/// of a zone.
+pub const UNKNOWN_TIME_ZONE: &str = "unknown";
 
 pub const SOURCE_LABEL: &str = "Lightroom";
 
@@ -88,13 +94,6 @@ pub fn build(image: &ImageRow, ctx: &Context<'_>) -> Built {
         .as_deref()
         .and_then(|t| capture_time(t, &xmp, ctx.zone));
     let mut problems = Vec::new();
-    if let Some(Capture {
-        from: OffsetFrom::AssumedUtc,
-        ..
-    }) = &capture
-    {
-        problems.push(assumed_utc(ctx.source_id, &uuid));
-    }
     let geo = image
         .gps
         .filter(|&(lat, lng)| datalib_h3::locate(lat, lng).is_some())
@@ -236,7 +235,8 @@ fn grid_row(
 /// above them; the people in it; its rating and its pick flag; its
 /// collections, each by
 /// its name, the sets above it and its whole path; its place names; its
-/// caption, title and Lightroom's own id. Its location is the row's own
+/// caption, title and Lightroom's own id; `time_zone:unknown` when its
+/// time was read as UTC. Its location is the row's own
 /// column, which `place:<cell>` reads. Keywords, people and albums are
 /// labels too, so `label:` finds them.
 pub fn terms(photo: &NormalizedPhoto, image: &ImageRow) -> Vec<SearchTerm> {
@@ -288,6 +288,9 @@ pub fn terms(photo: &NormalizedPhoto, image: &ImageRow) -> Vec<SearchTerm> {
         SearchTermKind::UpstreamId,
         &image.id_global,
     ));
+    if photo.offset_from == Some(OffsetFrom::AssumedUtc) {
+        out.push(term(SearchTermKind::TimeZone, UNKNOWN_TIME_ZONE));
+    }
     out
 }
 
@@ -391,24 +394,6 @@ pub fn h3_cells(latitude: f64, longitude: f64) -> Vec<H3Cell> {
 fn round(v: f64, places: i32) -> f64 {
     let scale = 10f64.powi(places);
     (v * scale).round() / scale
-}
-
-fn assumed_utc(source_id: &str, uuid: &str) -> ProblemRow {
-    ProblemRow::new(
-        source_id,
-        Stage::Render,
-        Scope::Markdown(uuid),
-        Some(uuid),
-        Outcome::Nulled,
-        Problem::lossy_explained(
-            "capture_time_assumed_utc",
-            Some("created_at".to_string()),
-            "the photo records no time zone and the source names none \
-             (`capture_time_zone`), so its time is read as UTC",
-        )
-        .severity(Severity::Warning),
-        Some(RENDER_VERSION),
-    )
 }
 
 /// The photo's page as text: what a diff of two renders compares and
@@ -614,17 +599,36 @@ mod tests {
         );
     }
 
-    /// The warning on a photo read as UTC says so: cut at 80 characters
-    /// it ended before "read as UTC", and so never said what was done.
+    /// A photo read as UTC answers to `time_zone:unknown`, and one whose
+    /// offset came from anywhere else does not.
     #[test]
-    fn the_assumed_utc_warning_is_kept_whole() {
-        let row = assumed_utc("lightroom", "00000000-0000-8000-8000-000000000001");
-        assert!(
-            row.sample.ends_with("so its time is read as UTC"),
-            "{}",
-            row.sample
+    fn a_photo_read_as_utc_answers_to_an_unknown_time_zone() {
+        let zone_terms = |captured: &str| {
+            let image = ImageRow {
+                id_global: "G1".into(),
+                capture_time: Some(captured.into()),
+                ..ImageRow::default()
+            };
+            let built = build(
+                &image,
+                &Context {
+                    source_id: "lr",
+                    catalog: None,
+                    zone: None,
+                },
+            );
+            assert!(built.problems.is_empty(), "{:?}", built.problems);
+            terms(&built.photo, &image)
+                .into_iter()
+                .filter(|t| t.kind == SearchTermKind::TimeZone)
+                .map(|t| t.value)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(zone_terms("2364-03-14T06:00:00"), [UNKNOWN_TIME_ZONE]);
+        assert_eq!(
+            zone_terms("2364-03-14T06:00:00-07:00"),
+            Vec::<String>::new()
         );
-        assert_eq!(row.rule.as_deref(), Some("capture_time_assumed_utc"));
     }
 
     #[test]

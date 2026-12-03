@@ -54,7 +54,7 @@ name: copy `reads` and `locks` exactly as below. `locks` keeps the
 embeddings from loading the model twice at once, and the index steps to
 a budget of their own, and every lock a step holds needs a `[[locks]]`
 entry. The `[[programs]]` entry says which requests (a reset, the check
-at each start, freeing disk) `datalib-step` understands. A config the
+at each start, a compaction) `datalib-step` understands. A config the
 app wrote already has all three entries at the top:
 
 ```toml
