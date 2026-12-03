@@ -9,6 +9,7 @@ use datalib_schema::grid_rows::GridRowColumn;
 use crate::at_node::Arms;
 use crate::db::ANY_VALUE;
 use crate::terms_keys::{self, TermsKey, TermsValue, TERMS_KEYS};
+use crate::under_node::{self, Under};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Field<C: 'static> {
@@ -32,6 +33,8 @@ pub enum Field<C: 'static> {
     /// `at:<node>`: the rows directly under a node of the tree, by its uuid
     /// (`crate::at_node`).
     At,
+    /// A node and every row under it, however deep (`crate::under_node`).
+    Under(Under),
 }
 
 /// One filter occurrence from the query string.
@@ -168,7 +171,9 @@ impl<C: Column> ParsedQuery<C> {
                         // A node is named one way however its uuid, or the
                         // link to it, was written.
                         value: match field {
-                            Field::At => datalib_uuid_text::at_end(&t.value).unwrap_or(t.value),
+                            Field::At | Field::Under(Under::Id) => {
+                                datalib_uuid_text::at_end(&t.value).unwrap_or(t.value)
+                            }
                             _ => t.value,
                         },
                         field,
@@ -405,6 +410,9 @@ fn field<C: Column>(
             )),
         };
     }
+    if let Some(under) = under_node::key(key).filter(|_| !terms.is_empty()) {
+        return Ok(Field::Under(under));
+    }
     let t = || <C::Table as SearchTable>::FLAGS;
     let ranged = <C::Table as SearchTable>::RANGE.is_some();
     match key {
@@ -450,6 +458,7 @@ fn field<C: Column>(
                 known.extend(terms.iter().map(|k| k.key));
                 if !terms.is_empty() {
                     known.push(AT);
+                    known.extend(under_node::names());
                 }
                 Err(format!(
                     "`{key}:` is not something the search can filter on; try one of {}",
@@ -552,7 +561,13 @@ mod tests {
     fn structured_filters_collected() {
         let q = parse_query("before:2025-01-01 channel:bridge hello");
         assert_eq!(q.bound(Field::Before), Some("2025-01-01"));
-        assert_eq!(kept(&q, col("channel")), ["bridge"]);
+        assert_eq!(
+            kept(
+                &q,
+                Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+            ),
+            ["bridge"]
+        );
         assert_eq!(q.free_text, "hello");
     }
 
@@ -619,7 +634,13 @@ mod tests {
     #[test]
     fn duplicate_filters_accumulate() {
         let q = parse_query("channel:a channel:b");
-        assert_eq!(kept(&q, col("channel")), ["a", "b"]);
+        assert_eq!(
+            kept(
+                &q,
+                Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+            ),
+            ["a", "b"]
+        );
         assert_eq!(q.terms.len(), 2);
         assert!(q.terms.iter().all(|t| !t.negate));
     }
@@ -629,31 +650,41 @@ mod tests {
         let q = parse_query("-channel:announce");
         assert_eq!(q.terms.len(), 1);
         assert!(q.terms[0].negate);
-        assert_eq!(q.terms[0].field, col("channel"));
+        assert_eq!(
+            q.terms[0].field,
+            Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+        );
         assert_eq!(q.terms[0].value, "announce");
-        assert!(kept(&q, col("channel")).is_empty());
+        assert!(kept(
+            &q,
+            Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+        )
+        .is_empty());
     }
 
     #[test]
     fn quoted_value_with_special_chars() {
         let q = parse_query("channel:\"#dev:ops\"");
         let chan = &q.terms[0];
-        assert_eq!(chan.field, col("channel"));
+        assert_eq!(
+            chan.field,
+            Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+        );
         assert_eq!(chan.value, "#dev:ops");
         assert!(!chan.negate);
     }
 
     #[test]
     fn quoted_value_with_escapes() {
-        let q = parse_query(r#"datalib_document_id:"a\"b\\c""#);
+        let q = parse_query(r#"subject:"a\"b\\c""#);
         assert_eq!(q.terms[0].value, "a\"b\\c");
     }
 
     #[test]
     fn negated_quoted_value() {
-        let q = parse_query(r#"-datalib_document_id:"hello world""#);
+        let q = parse_query(r#"-subject:"hello world""#);
         assert!(q.terms[0].negate);
-        assert_eq!(q.terms[0].field, col("datalib_document_id"));
+        assert_eq!(q.terms[0].field, Field::Under(Under::Subject));
         assert_eq!(q.terms[0].value, "hello world");
     }
 
@@ -705,7 +736,13 @@ mod tests {
                 ("red alert", true)
             ]
         );
-        assert_eq!(kept(&q, col("channel")), ["bridge"]);
+        assert_eq!(
+            kept(
+                &q,
+                Field::Under(Under::Key(datalib_schema::kinds::NodeKey::Channel))
+            ),
+            ["bridge"]
+        );
         assert_eq!(parse_query("-breach").free_text, "", "nothing to rank");
     }
 

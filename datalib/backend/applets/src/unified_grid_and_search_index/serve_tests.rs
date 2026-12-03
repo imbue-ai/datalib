@@ -1183,7 +1183,7 @@ type = "email"
 /// A node with no name is called by the first line of its text wherever
 /// it is shown: `/library/node` labels it as a level of the tree would
 /// (`places::label`), so a pin of it is titled by its text, not its kind
-/// (the TNG corpus's untitled Notion discussion).
+/// (a TNG Google Doc's comment).
 #[test]
 fn a_node_with_no_name_is_called_by_its_text_alone_too() {
     use sqlx::{ConnectOptions, Connection};
@@ -1191,7 +1191,7 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
     datalib_search_fixture::copy_grid_index(root.path());
     std::fs::write(
         root.path().join("config.toml"),
-        "[[groups]]\nid = \"notion\"\ntype = \"notion\"\n",
+        "[[groups]]\nid = \"google-drive\"\ntype = \"google_drive\"\n",
     )
     .unwrap();
     let unnamed: Vec<(String, String, String)> =
@@ -1204,7 +1204,7 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
                 .unwrap();
             let rows = datalib_sql::test_sql!(
                 "SELECT n.uuid, n.kind, g.preview FROM data_nodes n JOIN grid_rows g ON g.uuid = n.uuid \
-                 WHERE n.source_id = 'notion' AND n.name IS NULL AND g.preview != ''"
+                 WHERE n.source_id = 'google-drive' AND n.name IS NULL AND g.preview != ''"
             )
             .query_as()
             .fetch_all(&mut grid)
@@ -1215,7 +1215,7 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
         });
     assert!(
         !unnamed.is_empty(),
-        "the TNG Notion corpus has a node with no name"
+        "the TNG Drive corpus has a node with no name: a comment"
     );
     let mut child = applet()
         .env(super::DATA_ROOT_ENV, root.path())

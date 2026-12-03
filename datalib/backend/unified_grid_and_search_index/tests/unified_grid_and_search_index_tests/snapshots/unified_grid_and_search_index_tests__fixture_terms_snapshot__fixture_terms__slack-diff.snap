@@ -3,11 +3,11 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: source.render()
 ---
 00000000-0000-87ab-a60d-1f9a44cf9350  Slack Channel
-  title: #bridge
+  title: bridge
 00000000-0000-8a9d-8cd0-3cf7667cb21b  Slack Workspace
   title: USS Enterprise NCC-1701-D
 00000000-0000-8209-b9a9-5e8e8a2f0239  Slack Thread
-  title: #bridge
+  title: Mr. Data, status report.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_DATA
   participant: slack:T_NCC1701D/U_PICARD
@@ -42,7 +42,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Worf
 00000000-0000-8827-877d-5fdc4dc4394b  Slack Thread
-  title: #bridge
+  title: I recommend raising shields *now*, Captain.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_PICARD
   participant: slack:T_NCC1701D/U_WORF
@@ -55,7 +55,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Worf
 00000000-0000-8c02-a5c8-c13c049e1e6d  Slack Thread
-  title: #bridge
+  title: Shields up. Red alert.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_RIKER
 0b769903-a780-8ace-afc7-445f6377a51b  Slack Message

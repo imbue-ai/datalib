@@ -50,18 +50,6 @@ expression: dump
   ],
   "entries": [
     {
-      "name": "#bridge",
-      "parent_uuid": "[Home Away missions]",
-      "target": "datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914",
-      "uuid": "[Home Away missions › #bridge]"
-    },
-    {
-      "name": "#ten-forward",
-      "parent_uuid": null,
-      "target": "datalib:node/00000000-0000-81e6-aaab-37bb9584a20e",
-      "uuid": "[Home #ten-forward]"
-    },
-    {
       "name": "Away missions",
       "parent_uuid": null,
       "target": null,
@@ -96,6 +84,18 @@ expression: dump
       "parent_uuid": "[Home Away missions]",
       "target": null,
       "uuid": "[Home Away missions › Senior staff folder]"
+    },
+    {
+      "name": "bridge",
+      "parent_uuid": "[Home Away missions]",
+      "target": "datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914",
+      "uuid": "[Home Away missions › bridge]"
+    },
+    {
+      "name": "ten-forward",
+      "parent_uuid": null,
+      "target": "datalib:node/00000000-0000-81e6-aaab-37bb9584a20e",
+      "uuid": "[Home ten-forward]"
     },
     {
       "name": "tng_email",

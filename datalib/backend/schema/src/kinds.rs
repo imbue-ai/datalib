@@ -8,11 +8,58 @@
 
 /// A kind of row or data node: see the file header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Kind(&'static str);
+pub struct Kind {
+    label: &'static str,
+    key: Option<NodeKey>,
+}
+
+/// The search key that finds a node of a kind by its name, and every row
+/// under it: `channel:bridge`. Written on the node as
+/// `data_nodes.search_key`.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    strum::EnumString,
+    strum::IntoStaticStr,
+    strum::VariantArray,
+)]
+#[strum(serialize_all = "snake_case")]
+pub enum NodeKey {
+    Channel,
+}
+
+impl NodeKey {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+
+    /// `None` for a spelling this build does not know.
+    pub fn parse(s: &str) -> Option<Self> {
+        s.parse().ok()
+    }
+}
 
 impl Kind {
     pub const fn new(label: &'static str) -> Self {
-        Kind(label)
+        Kind { label, key: None }
+    }
+
+    /// This kind, found by `key`.
+    pub const fn found_by(self, key: NodeKey) -> Self {
+        Kind {
+            key: Some(key),
+            ..self
+        }
+    }
+
+    pub const fn key(self) -> Option<NodeKey> {
+        self.key
     }
 
     /// A kind composed while running from parts upstream names, as
@@ -26,45 +73,45 @@ impl Kind {
             LazyLock::new(|| Mutex::new(HashSet::new()));
         let mut labels = LABELS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = labels.get(label.as_str()) {
-            return Kind(held);
+            return Kind::new(held);
         }
         let held: &'static str = Box::leak(label.into_boxed_str());
         labels.insert(held);
-        Kind(held)
+        Kind::new(held)
     }
 
     pub const fn label(self) -> &'static str {
-        self.0
+        self.label
     }
 }
 
 impl std::fmt::Display for Kind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
+        f.write_str(self.label)
     }
 }
 
 impl serde::Serialize for Kind {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(self.0)
+        s.serialize_str(self.label)
     }
 }
 
 impl From<Kind> for String {
     fn from(k: Kind) -> String {
-        k.0.to_string()
+        k.label.to_string()
     }
 }
 
 impl PartialEq<Kind> for String {
     fn eq(&self, other: &Kind) -> bool {
-        self == other.0
+        self == other.label
     }
 }
 
 impl PartialEq<Kind> for &str {
     fn eq(&self, other: &Kind) -> bool {
-        *self == other.0
+        *self == other.label
     }
 }
 

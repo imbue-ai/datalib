@@ -1865,17 +1865,18 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 (
                     "Slack Message",
                     "modified",
-                    "body_hash_blake3|byte_size|people|preview",
+                    "body_hash_blake3|byte_size|conversation_name|people|preview",
                 ),
                 (
                     "Slack Thread",
                     "modified",
-                    "body_hash_blake3|byte_size|preview|supplied_terms",
+                    "body_hash_blake3|byte_size|conversation_name|preview|supplied_terms",
                 ),
             ],
             "the edited message names its text (and its length) and the new "
             "reaction's author among its people, and its thread follows, its "
-            "participants joined by that author",
+            "participants joined by that author; the thread is named for its "
+            "first line, which is the edited message",
         )
         self.assertEqual(
             self._diff_rows_by_text(SLACK_DIFF_GROUP, "Warbird, decloaking"),
@@ -1965,7 +1966,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "ORDER BY 1;",
             ),
             [
-                "slack-diff|Slack Channel|#bridge|modified",
+                "slack-diff|Slack Channel|bridge|modified",
                 "slack-diff|Slack Workspace|USS Enterprise NCC-1701-D|modified",
                 "tng_contacts-diff|Address book|Bridge|modified",
                 "tng_contacts-diff|Address book|Maquis|removed",

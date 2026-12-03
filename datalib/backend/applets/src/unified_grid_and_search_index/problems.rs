@@ -1,6 +1,5 @@
-//! `GET /problems?q=…`: every step's `problems` rows, each read where its
-//! step keeps them and kept on the reader's connection, a source at a
-//! time (`DoltRepo::pinned_problems`), as a typed table the viewer draws —
+//! `GET /problems?q=…`: every step's `problems` rows, as the grid index's
+//! `step_problems` copy holds them, as a typed table the viewer draws —
 //! every error and warning a step recorded about a
 //! record, with the document it belongs to as a link. The Manage
 //! screen's errors/warnings cell opens this, filtered to one source. It
@@ -626,9 +625,10 @@ mod tests {
     use datalib_problems::{Problem, Reason, Scope, Stage};
 
     use datalib_sql::{test_sql_id, Sql};
-    /// Problems committed to the grid index's own `problems` table: the
-    /// `unified_grid_and_search_index` step's store, which the problems
-    /// grid reads with every other step's.
+    /// Problems committed to the grid index's own `problems` table, the
+    /// `unified_grid_and_search_index` step's store, then copied with
+    /// every other step's into the table the problems grid reads, as the
+    /// step does at the end of a pass.
     async fn index_problems(root: &std::path::Path, problems: &[ProblemRow]) {
         use datalib_table::BulkUpsertable;
 
@@ -651,12 +651,19 @@ mod tests {
         for problem in problems {
             problem.bind_into(sql.query()).execute(&pool).await.unwrap();
         }
-        datalib_etl_render::grid_index::seal(
-            &datalib_etl_render::grid_index::WriteLock::for_index(pool.clone()),
-        )
-        .await
-        .unwrap();
+        let lock = datalib_etl_render::grid_index::WriteLock::for_index(pool.clone());
+        datalib_etl_render::grid_index::seal(&lock).await.unwrap();
+        copy_problems(&lock, root).await;
         pool.close().await;
+    }
+
+    async fn copy_problems(
+        lock: &datalib_etl_render::grid_index::WriteLock,
+        root: &std::path::Path,
+    ) {
+        datalib_etl_render::grid_index::step_problems::copy(lock, root)
+            .await
+            .unwrap();
     }
 
     fn seen(mut row: ProblemRow, at: &str) -> ProblemRow {
@@ -713,12 +720,12 @@ mod tests {
         ]
     }
 
-    /// A download's problem is read where the download keeps it, in its
-    /// raw store as last sealed, with nothing copying it on: the problems
-    /// grid lists it and the source's Download count holds it. It names
-    /// only its raw record; the reader links it to the message render
-    /// says that record belongs to, so the grid opens the message's
-    /// document and that document's banner lists the problem.
+    /// A download's problem is counted where the download keeps it, in
+    /// its raw store as last sealed, and the problems grid lists the
+    /// index's copy of it. It names only its raw record; the index links
+    /// it to the message render says that record belongs to, so the grid
+    /// opens the message's document, and the banner, which reads the
+    /// stores, links it the same way.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_downloads_problem_is_listed_counted_and_linked_from_its_own_store() {
         use datalib_problem_mutes::{counter_of, query};
@@ -796,6 +803,19 @@ mod tests {
             .unwrap();
         render.commit("render").unwrap();
         render.close();
+        let index = datalib_etl_render::grid_index::open_index(
+            &datalib_runtime::layout::grid_index_db(root),
+        )
+        .await
+        .unwrap();
+        copy_problems(
+            &datalib_etl_render::grid_index::WriteLock::for_index(index.clone()),
+            root,
+        )
+        .await;
+        datalib_etl_render::grid_index::close_index(index)
+            .await
+            .unwrap();
 
         let s = super::super::tests::index_over(root).await;
         let download = counter_of("riker", CountedBy::Download);

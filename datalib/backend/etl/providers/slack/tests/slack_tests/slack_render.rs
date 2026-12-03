@@ -139,12 +139,12 @@ fn renders_tng_fixture_grid_rows() {
         field(thread_row, "uuid").as_deref(),
         Some(picard_thread_uuid.as_str())
     );
-    // chat-common writes the single `display` ("#bridge") as the subject
-    // alone; a chat is filed nowhere else, so it has no channel.
+    // A thread is named for its first line; a chat is filed nowhere
+    // else, so it has no channel.
     assert_eq!(field(thread_row, "channel"), None);
     assert_eq!(
         field(thread_row, "conversation_name").as_deref(),
-        Some("#bridge")
+        Some("Mr. Data, status report.")
     );
     // On the workspace's own host, which `auth.test` named: a bare
     // slack.com link opens in whichever workspace the browser is in.

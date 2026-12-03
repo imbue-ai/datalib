@@ -638,10 +638,8 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         // the terms keys, never in part and never case-blind.
         ("kind:Email", vec!["riker-email"]),
         (r#"kind:"Email Thread""#, vec!["riker-thread"]),
-        // A chat's conversation is its subject: `subject:` finds it by
-        // name, its rows and the thread's own, and `conversation:` is
-        // the same key. Channel is where a row is filed when that is not
-        // its subject (an address book, below), so a chat has none.
+        // A chat is a document: `subject:` finds it by name, its rows
+        // and the thread's own, and `conversation:` is the same key.
         (
             "subject:#bridge",
             vec!["bridge-thread", "q-reaction", "worf-slack"],
@@ -655,14 +653,15 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
             vec!["riker-email", "riker-thread"],
         ),
         (
-            r#"channel:"Address Book""#,
-            vec!["picard-card", "senior-staff-card"],
-        ),
-        (
             "account:picard@enterprise.org",
             vec!["riker-email", "riker-thread"],
         ),
-        // A document, and every row in it.
+        // A node, and every row under it; `datalib_document_id:` is the
+        // same key.
+        (
+            "datalib_node_id:riker-thread",
+            vec!["riker-email", "riker-thread"],
+        ),
         (
             "datalib_document_id:riker-thread",
             vec!["riker-email", "riker-thread"],
@@ -705,7 +704,7 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         r#"label:"Miss""#,
         // Column keys: the whole value, case and all.
         "kind:email",
-        "datalib_document_id:riker",
+        "datalib_node_id:riker",
         // `id:` is the source's id, whole: not part of it, not datalib's.
         "id:ncc1701",
         "id:riker-email",
@@ -713,8 +712,10 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         // Only a uuid is read in another spelling; any other id is exact.
         "id:m-ncc1701-0042",
         "id:Mncc17010042",
-        // A chat's conversation is not its channel.
+        // `channel:` finds a channel's node: a chat named for one is
+        // none, nor is an address book.
         "channel:#bridge",
+        r#"channel:"Address Book""#,
         // Troi's one role on the email is Cc.
         "with:troi kind:Email -cc:troi",
         // Nobody mentioned Picard, and a label is never a person.
@@ -724,7 +725,7 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
     }
 
-    // `convo:` was `datalib_document_id:`'s old name, and is gone; so are
+    // `convo:` was `datalib_node_id:`'s old name, and is gone; so are
     // `contact:`, `email:` and `phone:`, which read a card's own columns
     // (`with:` finds a card): each refused by name.
     for (q, key) in [

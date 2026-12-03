@@ -130,10 +130,11 @@ test("a source's row opens that source, with its type's columns", async ({ page 
   // person under the workspace's People. The first fact leaves one value
   // in its column — Source — and the adaptive rule drops a column with
   // one value, so it is not on screen; Kind is, with a thread's kind and
-  // a card's (`Contact`). The storage rows sit in this source's directory but are
-  // filed under datalib, so a browse of the source is the source's data
-  // — see docs/dev/grid_rows.md. A channel reads as its name; a DM,
-  // named by its people, and a person's card, as their chips.
+  // a card's (`Contact`). The storage rows sit in this source's directory
+  // but are filed under datalib, so a browse of the source is the
+  // source's data — see docs/dev/grid_rows.md. A thread in a channel
+  // reads as its first line, with no #; a thread in a DM, named by its
+  // people, and a person's card, as their chips.
   await expect
     .poll(async () => {
       const subjects = await page
@@ -142,13 +143,18 @@ test("a source's row opens that source, with its type's columns", async ({ page 
           cells.map((c) =>
             c.querySelector('a.chip[data-handle^="slack:"]')
               ? "people"
-              : (c as HTMLElement).innerText.trim().startsWith("#")
-                ? "channel"
-                : "other",
+              : (c as HTMLElement).innerText.trim() === ""
+                ? "empty"
+                : (c as HTMLElement).innerText.trim().startsWith("#")
+                  ? "sigil"
+                  : "named",
           ),
         );
       return (
-        subjects.includes("channel") && subjects.includes("people") && !subjects.includes("other")
+        subjects.includes("named") &&
+        subjects.includes("people") &&
+        !subjects.includes("empty") &&
+        !subjects.includes("sigil")
       );
     })
     .toBe(true);

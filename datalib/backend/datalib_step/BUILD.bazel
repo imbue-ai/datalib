@@ -189,6 +189,7 @@ rust_test(
     deps = [
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/migrate_config:datalib_migrate_config",
+        "//datalib/backend/pin:datalib_pin",
         "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:runfiles",
     ],

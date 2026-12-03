@@ -124,10 +124,7 @@ impl Channel {
         self_user_id: Option<&str>,
     ) -> String {
         if !self.is_dm {
-            return format!(
-                "#{}",
-                self.name.clone().unwrap_or_else(|| self.channel_id.clone())
-            );
+            return self.name.clone().unwrap_or_else(|| self.channel_id.clone());
         }
         let counterparts =
             datalib_etl_slack::ingest::schema_raw::dm_counterparts(&self.dm_user_ids, self_user_id);
@@ -135,12 +132,8 @@ impl Channel {
             .iter()
             .filter_map(|u| Some((u.clone(), users.get(u)?.clone())))
             .collect();
-        datalib_etl_slack::ingest::schema_raw::dm_display_name(
-            &counterparts,
-            self.name.as_deref(),
-            &self.channel_id,
-            &labels,
-        )
+        datalib_etl_slack::ingest::schema_raw::dm_name(&counterparts, self.name.as_deref(), &labels)
+            .unwrap_or_else(|| self.channel_id.clone())
     }
 }
 
@@ -315,13 +308,13 @@ mod channel_display_tests {
             name: Some("general".into()),
             ..Default::default()
         };
-        assert_eq!(c.display(inputs.lookup("users", &users), SELF), "#general");
+        assert_eq!(c.display(inputs.lookup("users", &users), SELF), "general");
 
         let unnamed = Channel {
             channel_id: "C2".into(),
             ..Default::default()
         };
-        assert_eq!(unnamed.display(inputs.lookup("users", &users), SELF), "#C2");
+        assert_eq!(unnamed.display(inputs.lookup("users", &users), SELF), "C2");
     }
 
     /// The reason DMs need their own branch: a 1:1 DM has no name, so
@@ -332,7 +325,7 @@ mod channel_display_tests {
         let users = users();
         assert_eq!(
             dm("D1", None, &["U2"]).display(inputs.lookup("users", &users), SELF),
-            "@William Riker"
+            "William Riker"
         );
     }
 
@@ -350,7 +343,7 @@ mod channel_display_tests {
                 &["U1", "U2", "U3"]
             )
             .display(inputs.lookup("users", &users), SELF),
-            "@William Riker, Data"
+            "William Riker, Data"
         );
     }
 
@@ -360,7 +353,7 @@ mod channel_display_tests {
         let users = users();
         assert_eq!(
             dm("D9", None, &["U404"]).display(inputs.lookup("users", &users), SELF),
-            "@U404"
+            "U404"
         );
     }
 
@@ -373,7 +366,7 @@ mod channel_display_tests {
         assert_eq!(
             dm("G1", Some("mpdm-picard--riker--data-1"), &[])
                 .display(inputs.lookup("users", &users), SELF),
-            "@mpdm-picard--riker--data-1"
+            "mpdm-picard--riker--data-1"
         );
         assert_eq!(
             dm("D9", None, &[]).display(inputs.lookup("users", &users), SELF),
@@ -388,7 +381,7 @@ mod channel_display_tests {
         let users = users();
         assert_eq!(
             dm("D0", None, &["U1"]).display(inputs.lookup("users", &users), SELF),
-            "@Jean-Luc Picard"
+            "Jean-Luc Picard"
         );
     }
 }

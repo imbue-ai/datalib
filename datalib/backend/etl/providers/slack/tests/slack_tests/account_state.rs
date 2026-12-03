@@ -360,7 +360,7 @@ fn render_threads(
             let md: String = doc.sections.iter().map(|s| s.md.as_str()).collect();
             let root = ["status report", "second", "third"]
                 .into_iter()
-                .find(|t| md.contains(&format!("title: \"#bridge: {t}")))
+                .find(|t| md.contains(&format!("title: \"{t}")))
                 .unwrap_or("?");
             docs.insert(root.to_string(), md);
             Ok(())
