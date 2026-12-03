@@ -95,13 +95,7 @@ let held: ((address: string) => boolean) | null = null;
 let chipMark: string | null = null;
 
 const CHIP_MARK = "data-chip-mark";
-const CHIP_ATTRS = [
-  "data-handle",
-  "data-entity",
-  "data-contact",
-  "data-contact-page",
-  "data-chip-header",
-];
+const CHIP_ATTRS = ["data-handle", "data-entity", "data-contact", "data-contact-page"];
 
 // What the renderers write (the `div.msg` wrappers, `details`/`summary`,
 // `time`, `audio`/`video`, `ins`/`del`, `sub`/`sup`, `small`, `dl`,

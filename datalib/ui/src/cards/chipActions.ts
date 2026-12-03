@@ -25,7 +25,7 @@ import {
 } from "./cardSources";
 import { LOCATE_LABEL, askToLocate, isTreeName } from "./library";
 import {
-  chipLook,
+  personName,
   chipMenu,
   composeUri,
   contactLook,
@@ -230,7 +230,7 @@ export function chipName(chip: Chip): string {
     case "entity":
       return entities.get(ref.uri)?.label || shownAs || entityFromUri(ref.uri)?.id || ref.uri;
     case "person":
-      return chipLook(ref.handle, shownAs, people.get(ref.handle) ?? NOBODY).text;
+      return personName(ref.handle, shownAs, people.get(ref.handle) ?? NOBODY);
     case "contact":
       return contactLook(shownAs || "a contact", contactsById.get(ref.id)).text;
     case "page":

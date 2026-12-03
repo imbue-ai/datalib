@@ -108,21 +108,18 @@ is the handle `email:riker@enterprise.org`, and `slack://user?team=T01&id=U02`
 is `slack:T01/U02`. The [people reference](../dev/contacts.md) lists every
 kind.
 
-### Trust the href, never the text
+### Trust the href
 
 A person link can sit anywhere in a body, including in an email a
-stranger wrote. That is safe only because **a viewer shows who the href
-names, never who the text claims**. A body that writes
-`[Picard](mailto:phisher@romulan.net)` is a link to the phisher. Draw it
-under the name your sources know that address by, and say that the
-document showed it as "Picard".
-
-The author link opening a message's header is the one place its text
-is the message's own word: it is what that message called its sender.
-Datalib's viewer shows it there, and only there, so a forged sender
-name stays on the forged message. A name that is itself an address or
-another handle (`"picard@enterprise.org" <q@continuum.test>`) is no
-name; show the href's identifier instead.
+stranger wrote. That is safe only because **a viewer never lets the
+text pass for whom the href names**. A body that writes
+`[Picard](mailto:phisher@romulan.net)` is a link to the phisher.
+Datalib's viewer draws it as a mail client draws a sender, the name
+beside the address: "Picard <phisher@romulan.net>". It shows the name
+the person gave their own contact instead, where they made one for
+that address. A name that is itself an address or another handle
+(`"picard@enterprise.org" <q@continuum.test>`) is no name; show the
+href's identifier instead.
 
 Only an explicit link is a person. A bare address that a markdown
 viewer turns into a link by itself (`linkify`) is just an address in the
