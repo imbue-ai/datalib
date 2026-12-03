@@ -4,6 +4,12 @@ expression: source.render()
 ---
 00000000-0000-889d-ab8c-e960fbf429ce  GitHub repository
   title: enterprise-d/replicator-firmware
+00000000-0000-88a3-940d-76bec0b69460  People
+  title: People
+00000000-0000-8718-95aa-5ae6c24d83eb  Contact
+  title: Jean-Luc Picard
+  about: Jean-Luc Picard
+  about: github:jlpicard
 0b75b9f9-4400-87fe-99ef-2db45ad92cb6  GitHub PR
   from: github:jlpicard
   title: Recalibrate replicator templates for Earl Grey, hot

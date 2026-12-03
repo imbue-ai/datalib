@@ -36,7 +36,10 @@ pub use parse::parse_api_dir;
 ///      one on another host on `gitlab_remote_media`.
 /// v14: a change request carries no record of the account; its own row
 ///      names the account's handle.
-pub const RENDER_VERSION: u32 = 14;
+/// v15: the account is one card under the source's `People`, and a
+///      change request names it nowhere: a change to the profile
+///      renders that card alone.
+pub const RENDER_VERSION: u32 = 15;
 
 pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Gitlab,
@@ -44,6 +47,7 @@ pub const PROFILE: ForgeProfile = ForgeProfile {
     source_label: "GitLab",
     doc_kind: crate::kinds::GITLAB_MR,
     doc_entity_kind: ids::KIND_MR,
+    user_entity_kind: ids::KIND_USER,
     table: "merge_requests",
     container_key: "project",
     number_key: "mr_iid",

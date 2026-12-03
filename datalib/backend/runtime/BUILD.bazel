@@ -71,3 +71,27 @@ rust_test(
         "@datalib_crates//:tempfile",
     ],
 )
+
+# What Datalib relies on the pinned latchkey for: the scopes a sign-in asks
+# for, and a request's credential kept off curl's command line.
+rust_test(
+    name = "latchkey_pinned_test",
+    size = "small",
+    srcs = ["tests/latchkey_pinned.rs"],
+    data = [
+        "//third-party/latchkey/runtime:latchkey_package_dir",
+        "//third-party/latchkey/runtime:latchkey_tree",
+        "@nodejs_host//:node_bin",
+    ],
+    edition = "2021",
+    env = {
+        "LATCHKEY_PACKAGE_RLOC": "$(rlocationpath //third-party/latchkey/runtime:latchkey_package_dir)",
+        "NODE_RLOC": "$(rlocationpath @nodejs_host//:node_bin)",
+    },
+    deps = [
+        ":datalib_runtime",
+        "@datalib_crates//:runfiles",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tempfile",
+    ],
+)

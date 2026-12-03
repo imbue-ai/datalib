@@ -52,10 +52,14 @@ Data  [area]
     enterprise-d/replicator-firmware  [GitHub repository]
       - Add holodeck safety interlock for live phaser fire  (GitHub PR)
       - Recalibrate replicator templates for Earl Grey, hot  (GitHub PR)
+    People  [People]
+      - Jean-Luc Picard  (Contact)
   gitlab  [data]
     enterprise-d/holodeck  [GitLab project]
       - Add Earl Grey, hot to replicator menu  (GitLab MR)
       - Holodeck safety interlock regression test  (GitLab MR)
+    People  [People]
+      - Jean-Luc Picard  (Contact)
   notion  [data]
     Bridge Operations Handbook  [Notion Page] · document
       - Make it so.  (Notion Comment Thread)

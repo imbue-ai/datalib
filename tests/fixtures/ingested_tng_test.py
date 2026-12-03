@@ -1373,7 +1373,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # Chat, a Drive, a LinkedIn export or a Granola account names as its
         # owner; the number
         # an SMS backup's sent MMS came from. A card marks the account
-        # (Slack, Discord, Beeper); every other source's documents name it.
+        # (Slack, Discord, Beeper, GitHub, GitLab); every other source's
+        # documents name it.
         # The search reads these handles as `me` (docs/dev/contacts.md).
         self.assertEqual(
             self._query(
@@ -1466,6 +1467,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "beeper",
                 "discord",
                 "facebook",
+                "github",
+                "gitlab",
                 "linkedin",
                 "signal",
                 "slack",

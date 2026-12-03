@@ -2,6 +2,13 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
+=== github 00000000-0000-8718-95aa-5ae6c24d83eb Jean-Luc Picard
+--- chunk 0
+title: Jean-Luc Picard | text: Source: GitHub
+Group: People
+
+# Jean-Luc Picard
+
 === github 0b75b9f9-4400-87fe-99ef-2db45ad92cb6 Recalibrate replicator templates for Earl Grey, hot
 --- chunk 0
 title: Recalibrate replicator templates for Earl Grey, hot | text: Source: GitHub

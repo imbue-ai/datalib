@@ -12,7 +12,11 @@ mod tree;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
+use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::progress::Progress;
+use datalib_etl_contact_common::{
+    emit_directory, people_node, ContactDoc, ContactRenderProfile, PEOPLE_RENDER_UNIT,
+};
 use datalib_etl_forge_ingest_common::media::Hosts;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
@@ -34,6 +38,8 @@ pub struct ForgeProfile {
     pub doc_kind: Kind,
     /// `upstream_entity_kind` of the change request's own row.
     pub doc_entity_kind: &'static str,
+    /// `upstream_entity_kind` of the account's card.
+    pub user_entity_kind: &'static str,
     /// The raw table the change requests are read from.
     pub table: &'static str,
     /// Front matter keys: the repository or project, the number, and
@@ -147,8 +153,8 @@ pub struct Parsed {
     pub head: Option<String>,
     /// The render units to render; `None` renders everything.
     pub render: Option<HashSet<String>>,
-    /// The signed-in user, by the handle their own posts carry.
-    pub account: Option<Handle>,
+    /// The signed-in user.
+    pub account: Option<Account>,
     /// Every repository or project a stored change request is in, by
     /// uuid, with its name: taken before [`Parsed::narrow`] drops the
     /// change requests this pass does not render.
@@ -158,16 +164,29 @@ pub struct Parsed {
 /// The render unit every repository or project is emitted under.
 pub const CONTAINERS_RENDER_UNIT: &str = "repositories";
 
-/// The raw table naming the signed-in account, which every change request
-/// names; a provider's diff scan reads it beside its own tables.
+/// The raw table naming the signed-in account, which its card reads.
 pub const ACCOUNT_TABLE: &str = "self_identity";
+
+/// The signed-in user: the handle their own posts carry, and the name
+/// their profile gives, if any.
+#[derive(Debug, Clone)]
+pub struct Account {
+    pub handle: Handle,
+    pub name: Option<String>,
+}
+
+/// The uuids a forge mints for the account's card and the `People`
+/// place it is filed under.
+pub struct AccountIds {
+    pub people: String,
+    pub card: String,
+}
 
 impl Parsed {
     /// Narrow to what changed since the cursor. A change request's row
     /// id is its render unit key, so a changed one names itself — gone or
     /// not; a changed comment names its change request, and a deleted
-    /// comment is the driver's to name. Every change request names the
-    /// account, so a change to who it is renders every one held.
+    /// comment is the driver's to name.
     pub fn narrow(
         &mut self,
         table: &str,
@@ -176,12 +195,6 @@ impl Parsed {
     ) {
         let forward = changed.map(|changed| {
             let mut out: HashSet<String> = changed.get(table).cloned().unwrap_or_default();
-            if changed
-                .get(ACCOUNT_TABLE)
-                .is_some_and(|ids| !ids.is_empty())
-            {
-                out.extend(self.change_requests.iter().map(|cr| cr.row_id.clone()));
-            }
             for c in &self.comments {
                 if changed
                     .get(c.table)
@@ -243,6 +256,67 @@ pub fn containers(parsed: &Parsed, stanza: &str) -> Vec<DataNodeRow> {
         .collect()
 }
 
+/// The signed-in user's card under the source's `People`, marked as the
+/// account, so search reads its handle as `me`. Its own render unit
+/// reads [`ACCOUNT_TABLE`] whole: a change to the profile renders this
+/// card and no change request.
+pub fn emit_people(
+    ctx: &RenderCtx<'_>,
+    profile: &ForgeProfile,
+    parsed: &Parsed,
+    stanza: &str,
+    ids: impl FnOnce(&Handle) -> AccountIds,
+) -> Result<()> {
+    emit_directory(
+        ctx,
+        &Containers {
+            render_unit_key: PEOPLE_RENDER_UNIT,
+            reads: &[ACCOUNT_TABLE],
+            provider: profile.provider,
+            source_label: profile.source_label,
+            render_version: profile.render_version,
+        },
+        &ContactRenderProfile {
+            provider: profile.provider,
+            source_label: profile.source_label.to_string(),
+            contact_kind: datalib_etl_contact_common::kinds::CONTACT,
+            contact_entity_kind: profile.user_entity_kind,
+            render_version: profile.render_version,
+        },
+        || Ok(account_directory(parsed.account.as_ref(), stanza, ids)),
+    )
+}
+
+/// The `People` place and the account's one card in it; nothing when
+/// the store names no account.
+pub fn account_directory(
+    account: Option<&Account>,
+    stanza: &str,
+    ids: impl FnOnce(&Handle) -> AccountIds,
+) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
+    let Some(account) = account else {
+        return (Vec::new(), Vec::new());
+    };
+    let ids = ids(&account.handle);
+    let mut contact = NormalizedContact::new(stanza, account.handle.as_str(), ContactKind::Person);
+    contact.names = account.name.iter().cloned().collect();
+    contact.handles = vec![ContactHandle::of(account.handle.clone())];
+    contact.account = true;
+    let place = people_node(stanza, ids.people);
+    let card = ContactDoc {
+        doc_uuid: ids.card,
+        contact,
+        group_label: "People".to_string(),
+        address_book: Some(place.clone()),
+        groups: Vec::new(),
+        member_handles: Vec::new(),
+        upstream_account: None,
+        inputs: Vec::new(),
+        problems: Vec::new(),
+    };
+    (vec![place], vec![card])
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {
     pub rendered: usize,
@@ -279,7 +353,7 @@ pub fn render_all(
         let mut problems: Vec<ProblemRow> = Vec::new();
         let tree = tree::of(profile, cr, stanza);
         let rows = grid_rows::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
-        let mut doc = RenderedDocument {
+        on_doc_complete(RenderedDocument {
             text_hash_blake3: None,
             document_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),
@@ -295,9 +369,7 @@ pub fn render_all(
             photos: Vec::new(),
             problems,
             front: markdown::front(profile, cr),
-        };
-        doc.name_account(parsed.account.as_slice())?;
-        on_doc_complete(doc)?;
+        })?;
         summary.render_units.push(RenderUnit {
             key: cr.row_id.clone(),
             inputs: inputs_of(profile, cr, &comments),
@@ -428,6 +500,40 @@ mod tests {
         }
     }
 
+    /// The account is one card, marked as the account and filed under the
+    /// source's `People`; a store that names no account has neither.
+    #[test]
+    fn the_account_is_one_card_under_people() {
+        let ids = |h: &Handle| AccountIds {
+            people: "people".into(),
+            card: format!("card:{}", h.as_str()),
+        };
+        let account = Account {
+            handle: Handle::github("jlpicard").unwrap(),
+            name: Some("Jean-Luc Picard".into()),
+        };
+        let (places, cards) = account_directory(Some(&account), "gh", ids);
+        assert_eq!(places.len(), 1);
+        assert_eq!(places[0].uuid, "people");
+        let [card] = cards.as_slice() else {
+            panic!("one card, got {}", cards.len());
+        };
+        assert_eq!(card.doc_uuid, "card:github:jlpicard");
+        assert!(card.contact.account);
+        assert_eq!(card.contact.names, ["Jean-Luc Picard"]);
+        assert_eq!(
+            card.contact.handles,
+            [ContactHandle::of(account.handle.clone())]
+        );
+        assert_eq!(
+            card.address_book.as_ref().map(|p| p.uuid.as_str()),
+            Some("people")
+        );
+
+        let (places, cards) = account_directory(None, "gh", ids);
+        assert!(places.is_empty() && cards.is_empty());
+    }
+
     /// A change request is read together inside its repository, a
     /// place; its comments sit inside it, and a review reply is an edge
     /// to the comment it answers, not a parent. An issue comment with the
@@ -440,6 +546,7 @@ mod tests {
             source_label: "GitHub",
             doc_kind: datalib_schema::kinds::Kind::new("GitHub PR"),
             doc_entity_kind: "pull_request",
+            user_entity_kind: "user",
             table: "pull_requests",
             container_key: "repo",
             number_key: "pr_number",

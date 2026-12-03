@@ -145,14 +145,30 @@ export async function startFakeInternet(sites = FAKE_SITES) {
 /// curl-impersonate, for the hosts datalib marks — with every host sent
 /// to the fake internet. latchkey still sees the real URL, so its own
 /// service definitions match and inject as they would in production.
-/// The argv is logged, so a spec can read exactly what latchkey injected.
+/// Each call is logged, one line each.
+///
+/// latchkey runs it as `curl [-q] --config /dev/fd/3`, with the arguments
+/// in that file. The router reads the file only in that exact shape, so
+/// the two options go into a copy of the file rather than in front of it.
 function curlShim(dir, port) {
   const router = need("DATALIB_TEST_AUTH_CURL_ROUTER");
   const log = path.join(dir, "curl.log");
   const file = executable(
     path.join(dir, "curl"),
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> ${shellQuote(log)}\n` +
-      `exec ${shellQuote(router)} --connect-to ::127.0.0.1:${port} -k "$@"\n`,
+    `#!/bin/sh
+printf '%s\\n' "$*" >> ${shellQuote(log)}
+lead=""
+case "$1" in -q|--disable) lead="$1"; shift ;; esac
+if [ "$#" -eq 2 ] && [ "$1" = --config ]; then
+  config="$(cat "$2")
+--connect-to \\"::127.0.0.1:${port}\\"
+--insecure"
+  exec ${shellQuote(router)} $lead --config /dev/fd/3 3<<EOF
+$config
+EOF
+fi
+exec ${shellQuote(router)} $lead --connect-to ::127.0.0.1:${port} -k "$@"
+`,
   );
   return { file, log };
 }
