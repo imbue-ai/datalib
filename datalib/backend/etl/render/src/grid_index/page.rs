@@ -79,6 +79,7 @@ pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) 
             .iter()
             .map(|n| {
                 super::nodes::node_row(&n.node, n.provider, n.source_label.clone())
+                    .map(|row| super::nodes::differing(row, n.diff_status))
                     .with_context(|| format!("node {} makes no grid row", n.uuid()))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -89,8 +90,9 @@ pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) 
         conn,
         sql_id!("etl.render.grid.insert_rendered_nodes"),
         "INSERT INTO rendered_nodes \
-         (uuid, source_id, provider, source_label, renderer_version, render_unit_key)",
-        6,
+         (uuid, source_id, provider, source_label, renderer_version, render_unit_key, \
+          diff_status)",
+        7,
         "",
         &rows,
         |q, r| {
@@ -100,6 +102,7 @@ pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) 
                 .bind(&r.source_label)
                 .bind(&r.renderer_version)
                 .bind(&r.render_unit_key)
+                .bind(&r.diff_status)
         },
     )
     .await

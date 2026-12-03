@@ -226,28 +226,33 @@ async fn a_launch_prepares_every_step_before_it_or_a_reader_syncs_at_every_start
 /// A re-run after an upgrade rewrites its store whole, and the old
 /// version stayed in the file until a person freed the space: one
 /// library's render stores held 12.5 GB of them. Once the upgrade's
-/// request is done, the steps it re-ran are compacted, and only they.
+/// request is done, the steps it re-ran are compacted, and only they,
+/// before the sync of what reads them. A re-run with a reader outside the
+/// upgrade was left out, and the grid index, which every `embed` reads,
+/// stayed with its pages interleaved: a sort read it five times slower.
 #[tokio::test]
 async fn the_steps_an_upgrade_re_ran_are_compacted_once_it_is_done() {
     let td = tempfile::tempdir().unwrap();
     let root = td.path().join("root");
     std::fs::create_dir_all(&root).unwrap();
     let bin = bin_dir_with_fake_step(td.path());
+    let reader = "[[steps]]\nid = \"b/embed\"\ncommand = \"datalib-step run embed\"\n\
+        inputs = [\"b/render_markdown\"]\n\n";
     std::fs::write(
         root.join("config.toml"),
-        PROGRAMS.to_string() + &source("a") + &source("b"),
+        PROGRAMS.to_string() + &source("a") + &source("b") + reader,
     )
     .unwrap();
     // A library that has synced once, so the re-run has a download to read.
     sync_before_boot(&root, &["a", "b"]).await;
     let state = boot(&root, &bin).await;
-    until_invoked(&root, "sync b/render_markdown").await;
+    until_invoked(&root, "sync b/embed").await;
     until_caught_up(&state).await;
     assert!(state.sync.shutdown(Duration::from_secs(10)).await);
     std::fs::remove_file(root.join("invoked")).unwrap();
 
     let state = boot(&root, &bin).await;
-    until_invoked(&root, "compact b/render_markdown").await;
+    until_invoked(&root, "sync b/embed").await;
     let lines = invoked(&root);
     let at = |line: &str| {
         lines
@@ -258,6 +263,10 @@ async fn the_steps_an_upgrade_re_ran_are_compacted_once_it_is_done() {
     assert!(
         at("sync b/render_markdown") < at("compact b/render_markdown"),
         "compacted only after its re-run: {lines:?}"
+    );
+    assert!(
+        at("compact b/render_markdown") < at("sync b/embed"),
+        "its reader syncs once it is compacted: {lines:?}"
     );
     let jobs = datalib_supervisor_store::store::Store::open(&root)
         .await

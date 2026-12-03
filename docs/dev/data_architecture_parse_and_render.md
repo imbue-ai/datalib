@@ -1240,6 +1240,19 @@ How the step gets there (`datalib_step/lib/src/render_diff.rs`):
   what the old one produced. A document the scan named that renders the
   same on both sides is not a document of the diff. A removed row is the
   `from` side's row as it was, so the grid can show what left.
+- **The tree above what changed, and nothing else of it.** Each side
+  emits every container its source has, whatever the stale set says
+  (`RenderCtx::emitting_every_container`), since the channel of a thread
+  that changed need not have changed itself. A diff document carries its
+  own node and the nodes inside it (a Google Doc's comment). Each
+  container between a changed document and the top of the source is
+  emitted once, on its own, as the node it is in the source: the same
+  kind, name and place. Its `diff_status` says how what lies under it
+  differs: `added` or `removed` when every document under it was,
+  `modified` otherwise. A container with no change under it is left out,
+  so opening the diff walks straight down to what changed, and a parent
+  neither side knows fails the step by name. A document's filings (a
+  chat filed under a label besides its parent) are not carried.
 
 What a diff therefore cannot show:
 

@@ -640,7 +640,7 @@ it:
 | --- | --- | --- |
 | `--reset` | someone resets the step | the runner deletes `<data_root>/<id>/` itself |
 | `--prepare` | each time the runner starts, before the step's first run | nothing |
-| `--compact`, `--collect` | someone asks to free disk space | nothing |
+| `--compact`, `--collect` | someone asks to compact the library | nothing |
 | `--check` | someone saves a config, or runs `datalib-pipeline check` | the step's params are not checked before it runs |
 
 ## Reset
@@ -832,8 +832,8 @@ answered within two minutes is killed.
 
 ## Compact and collect
 
-`datalib-pipeline free-disk-space`, or the app's `POST /api/free_disk_space`
-(the status bar's "Free up disk space…"), writes a row in the
+`datalib-pipeline compact`, or the app's `POST /api/compact`
+(the status bar's "Compact the library…"), writes a row in the
 `jobs` table of `system/supervisor.sqlite`, and the loop carries it
 out: it runs the command of every step that takes the verbs once, to
 give back the disk its store holds, with
@@ -850,7 +850,7 @@ content version moves nothing downstream. Report nothing when there is
 nothing to give back.
 
 A step that shrank a store also says how big it was, in bytes, before and
-after, which is what the app's free-space pill adds up:
+after, which is what the app's compaction pill adds up:
 
 ```json
 {"event":"outcome","store_bytes":{"before":6600000000,"after":3100000000},"outputs":[...]}

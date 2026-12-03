@@ -221,7 +221,7 @@ fn a_verb_on_a_step_the_config_lacks_says_which_steps_it_has() {
 }
 
 /// A config entry the loader dropped, an undeclared lock here, did not
-/// run. `free-disk-space` and `reset` printed the reason on stderr and
+/// run. `compact` and `reset` printed the reason on stderr and
 /// exited 0 all the same, so a script or a test reading the exit code took
 /// it for a pass that covered everything. Every verb that runs the loop
 /// now ends saying how many entries were dropped and exits 2, after doing
@@ -237,7 +237,7 @@ fn a_dropped_config_entry_fails_every_verb_that_runs_the_loop() {
     )
     .unwrap();
 
-    for verb in [&["sync"][..], &["free-disk-space"], &["reset", "a/src"]] {
+    for verb in [&["sync"][..], &["compact"], &["reset", "a/src"]] {
         let out = dag(root, verb);
         assert_eq!(out.status.code(), Some(2), "{verb:?}: {out:?}");
         assert!(
