@@ -163,7 +163,11 @@ The Drive source's four services all get `drive.readonly`: the Docs,
 Sheets and Slides APIs answer every read the download makes with it, and
 `google-docs` also carries Drive's file URLs. That was measured on a real
 Workspace account: every read answered `200`, and a write was refused
-with `403 ACCESS_TOKEN_SCOPE_INSUFFICIENT`.
+with `403 ACCESS_TOKEN_SCOPE_INSUFFICIENT`. Google's consent screen
+also lists `userinfo.email` and `userinfo.profile`, which latchkey adds
+to every Google sign-in to learn which account signed in; both only
+read. `google-drive.spec.ts` in the e2e_auth suite checks the scopes the
+consent screen is sent.
 
 latchkey refuses `--scopes` naming a scope it does not offer the
 service, before a browser opens. `latchkey services info <service>`
