@@ -42,13 +42,10 @@ pub fn clause(node: &str, arms: Arms, negate: bool) -> (String, Vec<String>) {
         (arms.held, "place_uuid = ?"),
         (
             arms.filed,
-            "conversation_uuid IN (SELECT node_uuid FROM filings INDEXED BY filings_by_under \
+            "document_uuid IN (SELECT node_uuid FROM filings INDEXED BY filings_by_under \
              WHERE under_uuid = ?)",
         ),
-        (
-            arms.own,
-            "conversation_uuid IN (SELECT uuid FROM grid_rows WHERE uuid = ? AND is_document = 1)",
-        ),
+        (arms.own, "document_uuid = ?"),
     ]
     .into_iter()
     .filter_map(|(has, sql)| has.then_some(sql))

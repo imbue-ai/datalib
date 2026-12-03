@@ -17,7 +17,7 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::rendered_nodes::RenderedNodeRow;
 
 use super::{
-    contact_records, delete_document_rows, document_row, first_repeated, misfiled, uuids_one_way,
+    contact_records, delete_document_rows, document_row, first_repeated, misfiled,
     RenderedDocument, RenderedNode, Store, WriteLock, RENDERER_VERSION,
 };
 
@@ -272,7 +272,6 @@ pub(super) async fn write_grid_rows(
     write_lock: &WriteLock,
     rows: &[GridRow],
 ) -> Result<()> {
-    let rows: Vec<GridRow> = rows.iter().map(|r| uuids_one_way(r).into_owned()).collect();
     let columns = 1 + GridRow::TYPED_COLUMNS.len();
     let written: HashSet<String> = values(
         conn,
@@ -280,7 +279,7 @@ pub(super) async fn write_grid_rows(
         &grid_row_head(),
         columns,
         &PUT_GRID_ROWS_TAIL,
-        &rows,
+        rows,
         |q, row| row.bind_into(q),
     )
     .await

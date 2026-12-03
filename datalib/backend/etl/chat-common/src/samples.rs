@@ -129,8 +129,6 @@ fn chat(id: &str, display: &str, items: Vec<NormalizedChatItem>) -> NormalizedCh
         external_id: Some(format!("upstream-{id}")),
         upstream_account: None,
         source_url: Some(format!("https://example.invalid/chat/{id}")),
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             document_uuid: id.to_string(),
             source_ref: None,

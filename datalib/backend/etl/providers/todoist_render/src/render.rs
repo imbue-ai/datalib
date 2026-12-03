@@ -307,7 +307,7 @@ pub fn build(
             "## Comments on the project\n\n".to_string(),
         ));
         for (id, n) in &project_notes {
-            out.comment(id, n, None, None);
+            out.comment(id, n, None);
         }
     }
     for (at, group) in grouped {
@@ -326,7 +326,7 @@ pub fn build(
         }
         let open: Vec<&Task> = group.iter().copied().filter(|t| !t.done).collect();
         for (t, depth) in tree(&open) {
-            out.task(t, depth, section_name, notes.get(t.id));
+            out.task(t, depth, notes.get(t.id));
         }
         let mut done: Vec<&Task> = group.iter().copied().filter(|t| t.done).collect();
         done.sort_by(|a, b| (b.completed_at, b.id).cmp(&(a.completed_at, a.id)));
@@ -339,7 +339,7 @@ pub fn build(
                 .kept_whole(),
             );
             for t in done {
-                out.task(t, 0, section_name, notes.get(t.id));
+                out.task(t, 0, notes.get(t.id));
             }
             out.sections.push(Section::fold_close().kept_whole());
         }
@@ -368,9 +368,7 @@ pub fn build(
         .item_count(Some(items))
         .created_at(created)
         .modified_at(modified)
-        .account(facts.account.clone())
-        .conversation_name(Some(facts.name.clone()))
-        .conversation_uuid(facts.id.uuid.clone())
+        .name(Some(facts.name.clone()))
         .body(body)
         .source_url(Some(facts.url.clone()))
         .upstream_id(Some(facts.id.natural_key.clone()))
@@ -608,13 +606,7 @@ impl Out<'_, '_, '_> {
         }
     }
 
-    fn task(
-        &mut self,
-        t: &Task,
-        depth: usize,
-        section: Option<&str>,
-        notes: Option<&Vec<(&str, &Value)>>,
-    ) {
+    fn task(&mut self, t: &Task, depth: usize, notes: Option<&Vec<(&str, &Value)>>) {
         let row = t.row;
         let added = str_of(row, "added_at");
         let updated = str_of(row, "updated_at");
@@ -678,10 +670,6 @@ impl Out<'_, '_, '_> {
             .modified_at(modified)
             .author(adder.as_ref().map(|p| p.name.clone()))
             .author_handle(adder.and_then(|p| p.handle).map(|h| h.as_str().to_string()))
-            .account(self.facts.account.clone())
-            .channel(section.map(String::from))
-            .conversation_name(Some(self.facts.name.clone()))
-            .conversation_uuid(self.facts.id.uuid.clone())
             .message_index(Some(index))
             .body(body)
             .source_url(Some(task_url(t.id)))
@@ -700,7 +688,7 @@ impl Out<'_, '_, '_> {
         self.items += 1;
 
         for (note_id, n) in notes.into_iter().flatten() {
-            self.comment(note_id, n, section, Some(&id.uuid));
+            self.comment(note_id, n, Some(&id.uuid));
         }
     }
 
@@ -786,7 +774,7 @@ impl Out<'_, '_, '_> {
 
     /// `task` is the uuid of the task it is on; `None` for a comment on
     /// the project.
-    fn comment(&mut self, note_id: &str, n: &Value, section: Option<&str>, task: Option<&str>) {
+    fn comment(&mut self, note_id: &str, n: &Value, task: Option<&str>) {
         let posted = str_of(n, "posted_at");
         let id = match task {
             None => ids::project_comment(&self.facts.source_id, note_id, posted),
@@ -853,10 +841,6 @@ impl Out<'_, '_, '_> {
                     .and_then(|p| p.handle)
                     .map(|h| h.as_str().to_string()),
             )
-            .account(self.facts.account.clone())
-            .channel(section.map(String::from))
-            .conversation_name(Some(self.facts.name.clone()))
-            .conversation_uuid(self.facts.id.uuid.clone())
             .message_index(Some(index))
             .body(body)
             .source_url(Some(match str_of(n, "item_id") {

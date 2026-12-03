@@ -138,13 +138,7 @@ pub struct GridRowBuilder {
     contact: Option<String>,
     email: Option<String>,
     phone: Option<String>,
-    account: Option<String>,
-    project: Option<String>,
-    org_uuid: Option<String>,
-    org_name: Option<String>,
-    channel: Option<String>,
-    conversation_name: Option<String>,
-    conversation_uuid: String,
+    name: Option<String>,
     message_index: Option<i64>,
     body: String,
     source_url: Option<String>,
@@ -205,7 +199,6 @@ impl GridRowBuilder {
         self
     }
     req_setter!(source_label);
-    req_setter!(conversation_uuid);
     // The row's whole text. Not stored: `build` keeps its preview and hash.
     req_setter!(body);
 
@@ -227,12 +220,7 @@ impl GridRowBuilder {
     opt_setter!(contact);
     opt_setter!(email);
     opt_setter!(phone);
-    opt_setter!(account);
-    opt_setter!(project);
-    opt_setter!(org_uuid);
-    opt_setter!(org_name);
-    opt_setter!(channel);
-    opt_setter!(conversation_name);
+    opt_setter!(name);
     opt_setter!(source_url);
     opt_setter!(git_sha);
     opt_setter!(upstream_id);
@@ -402,13 +390,7 @@ impl GridRowBuilder {
             contact: self.contact,
             email: self.email,
             phone: self.phone,
-            account: self.account,
-            project: self.project,
-            org_uuid: self.org_uuid,
-            org_name: self.org_name,
-            channel: self.channel,
-            conversation_name: self.conversation_name,
-            conversation_uuid: self.conversation_uuid,
+            name: self.name,
             parent_uuid: self.parent_uuid,
             sort_key,
             read_uuid: self.read_uuid,
@@ -453,7 +435,6 @@ mod builder_tests {
             .provider(Provider::Linkedin)
             .kind(crate::kinds::Kind::new("Contact"))
             .source_label("LinkedIn")
-            .conversation_uuid("c-1")
             .body("Jean-Luc Picard")
     }
 

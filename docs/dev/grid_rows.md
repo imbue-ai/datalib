@@ -20,8 +20,9 @@ declared on `ProblemRow`.
 1. **One definition of each column.** A new column moves one struct;
    the DDL, the column list and the search keys are derived from it.
 2. **One query path.** Adding a provider adds rows, not a query.
-3. **No joins at query time.** A message row already carries its
-   conversation's name, account and project.
+3. **Few joins at query time.** A row carries what every source has
+   (kind, author, time, text); what differs by source, where the row
+   sits, is the tree above it, read for a page of rows at a time.
 
 It is not a materialized view: the mapping is not pure SQL (timestamps
 are bumped to order blocks, JSON is parsed out of raw payloads), so the
@@ -269,18 +270,18 @@ shows by default (a calendar's Browse shows Created instead).
 
 A document's times are its document row's; nothing else keeps a copy.
 
-### `account`, `org_uuid`, `org_name`
+### Where a row sits is no column
 
-`account` says whose mirror the row came from, resolved the same way
-everywhere (`datalib_etl_chat_common::account_label`): the login's
-email where the raw store has one, else its name, else the provider's
-own id — so grouping by Account groups one person's data across
-sources, and a raw id in the column means "this login has no row to
-resolve against". A source with no login at all (a PDF folder, a
-`.vcf` file, YoLink) leaves it null; the source's id is on
-`source_id`, not here. `org_uuid` / `org_name` are the organization a
-login lives inside, where the provider has one (Claude's org, Slack's
-workspace), searched as `org:` (`org_name:` still reads).
+A row carries no account, project, organization or channel of its own.
+Each is a node above the row (`parent_uuid`, below): a Slack workspace
+and its channel, a Claude organization and its project, an email
+account and its labels, a Google Takeout product, a Facebook inbox. A
+node's kind says which search key finds it (`Kind::found_by`, written
+as `data_nodes.search_key`): `channel:`, `project:`, `org:` (also
+`org_name:`) and `account:` each keep the rows under a node of that
+name and key (`unified_grid_and_search_index/src/under_node.rs`). The
+grid's In column reads the nodes above each row's document up
+`parent_uuid` when it reads the row, and stores nothing.
 
 ### `contact`, `email`, `phone`
 
@@ -292,30 +293,24 @@ as the source wrote them, a number with or without its country code.
 The grid's Contact column, and the Subject cell on such a row, is the
 contact's chip, drawn from the three, else from the contact's handles
 in `contact_record_handles`, else by its own page ([`chips.md`](chips.md) §"In a grid"). A
-card is its own subject, so `conversation_name` is the contact's name
-too, and `channel` holds the address book or list it is filed in.
+card is its own document, so `name` is the contact's name too, and
+the address book or list it is filed in is the node above it.
 `author` stays null: nobody wrote a contact.
 
-### `conversation_name` and `channel`: the subject, and where it is filed
+### `name`: what a named thing is called
 
-`conversation_name` is the row's **subject**: the conversation,
-thread, page, event or card the row belongs to, carried onto every row
-in it, and on a document's own row its own title. The grid shows it as
-the Subject column (`subject_ref`: on a contact's row the card's chip,
-in a conversation named after its people a chip for each). Neither
-column is a search key: `subject:` finds the document node of that
-name, `channel:` a node whose kind that key finds, and
-`datalib_node_id:` a node by its uuid, each with every row under it
-(`unified_grid_and_search_index/src/under_node.rs`). Keep only on a
-Subject cell writes `datalib_node_id:` with the row's
-`conversation_uuid`. `id:` is the row's `upstream_id`.
-
-`channel` is where a row is filed when that is *not* its subject: a
-card's address book, an event's calendar, a sensor's device, LinkedIn's
-connections list. A chat leaves it null — chat-common writes the
-conversation's name once, as its subject — so the two never repeat
-each other. Where a row sits among places nested in places (a Slack
-workspace and its channel) is its tree, below.
+`name` is the row's own name where the row is a named thing: a
+document's title on its document row, a channel's or a folder's name on
+its node row. A row inside a document (a message, a page of a PDF)
+leaves it null; its document's name is its document row's, and the
+grid reads it beside the row for the Document and Subject cells. The
+Subject column (`subject_ref`) is, on a contact's row, the card's chip;
+in a conversation named after its people, a chip for each; elsewhere
+its document's name. No column is a search key: `subject:` finds the
+document node of that name, and `datalib_node_id:` a node by its uuid,
+each with every row under it. Keep only on a Subject cell writes
+`datalib_node_id:` with the row's `document_uuid`; on an In cell, with
+the nearest node above. `id:` is the row's `upstream_id`.
 
 ### `parent_uuid`, `sort_key`, `read_uuid`, `place_uuid`: where a row sits
 
@@ -394,14 +389,14 @@ its labels: those are `filings` rows, and a place has none.
 The search's `at:<node>` (`unified_grid_and_search_index/src/at_node.rs`)
 reads these: the rows whose `place_uuid` the node is, those in what is
 filed under it, and its own document when it is one, off
-`grid_rows_by_place` and `grid_rows_by_conversation` alone.
+`grid_rows_by_place` and `grid_rows_in_document` alone.
 
 **Every container is a row.** Most are already a document's row: a
 thread or a chat is the document that holds its messages, under the
 same uuid. The rest (a Slack channel or workspace, an email label or
 account, a folder, a project, a calendar, an address book) are written
 by the `unified_grid_and_search_index` step from `data_nodes`, one row per
-container: its `kind`, its name as `conversation_name`, its place in the
+container: its `kind`, its `name`, its place in the
 tree and its upstream id, and no author, time or text
 (`etl/render/src/grid_index/nodes.rs`). A node that owns itself gets its
 row when the index applies it, with the `provider` and `source_label`
@@ -410,12 +405,7 @@ gets its owner's document row's. Such a row has no `document_uuid`,
 because it is no document's: it is kept while its node is, and deleted
 with it. So a container's uuid opens a row like any other.
 
-### `conversation_uuid`, `preview`, `body_hash_blake3`
-
-`conversation_uuid` is the conversation's id on every row in it, the
-conversation's own row included. A sub-agent's transcript is a
-conversation of its own: it carries its own id, and sits in its
-session through `parent_uuid`.
+### `preview`, `body_hash_blake3`
 
 A producer hands the builder the row's whole text (`.body(…)`), and the
 builder keeps two things from it: `preview`, the first 240 characters

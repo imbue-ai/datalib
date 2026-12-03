@@ -25,7 +25,9 @@ channel of every server the account can see, and the download walks the
 ones its config asks for. A conversation's document carries its own
 node alone, pointing at its channel.
 
-`org_name` is the server. Ids take no account: a snowflake is unique
+A server's node has the kind `Discord Server`, which `org:` finds by
+name, and a channel's `Discord Channel`, which `channel:` finds. Ids
+take no account: a snowflake is unique
 across the service, so two accounts that can read a message mirror one
 message.
 

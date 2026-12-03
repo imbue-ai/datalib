@@ -36,7 +36,7 @@ use super::parse::{
 use datalib_etl_chat_common::kinds as chat_kinds;
 use datalib_etl_claude::ids;
 use datalib_id::Identity;
-use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::kinds::Kind;
 use datalib_schema::providers::Provider;
 
@@ -501,11 +501,15 @@ fn build_chat(
     // declared as they are.
     inputs.read("users", &conv.account_uuid);
     let project_names = inputs.lookup("projects", project_names);
-    let containers = conv
+    let org = conv
+        .org_uuid
+        .as_deref()
+        .map(|org| org_node(source_id, org, conv.org_name.clone()));
+    let project = conv
         .project_uuid
-        .iter()
-        .map(|uuid| project_node(source_id, uuid, project_names.get(uuid).cloned()))
-        .collect();
+        .as_deref()
+        .map(|uuid| project_node(source_id, uuid, project_names.get(uuid).cloned()));
+    let containers = org.into_iter().chain(project).collect();
     NormalizedChat {
         named_after: Vec::new(),
         id: chat_uuid.clone(),
@@ -528,8 +532,6 @@ fn build_chat(
         external_id: Some(conv_uuid.clone()),
         source_url: Some(source_url(&conv.raw_json, &conv_uuid)),
         upstream_account: None,
-        org_uuid: conv.org_uuid.clone(),
-        org_name: conv.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: chat_uuid,
@@ -571,20 +573,49 @@ fn project_node(source_id: &str, project_uuid: &str, name: Option<String>) -> Da
         .owning_itself()
 }
 
-/// The render unit the projects with no page are emitted under: which
-/// projects conversations are in, less the ones the store holds.
-pub const CONTAINERS_RENDER_UNIT: &str = "projects with no page";
+/// The organization a conversation or a project is in: a place a person
+/// switches to on claude.ai. It owns itself and is emitted once
+/// ([`containers`]). An organization no row names is called by its uuid.
+fn org_node(source_id: &str, org_uuid: &str, name: Option<String>) -> DataNodeRow {
+    let id = ids::organization(source_id, org_uuid);
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::ORGANIZATION)
+        .named(Some(name.unwrap_or_else(|| org_uuid.to_string())))
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+        .owning_itself()
+}
+
+/// The render unit the organizations and the projects with no page are
+/// emitted under: which organizations and projects conversations are in,
+/// less the projects the store holds.
+pub const CONTAINERS_RENDER_UNIT: &str = "organizations and projects with no page";
 pub const CONTAINERS_READ: &[&str] = &["conversations", "projects"];
 
-/// Each project a stored conversation is in that the store holds no row
-/// of, so no page, once. Its name is on the project's row, so it has none.
+/// Each organization, then each project a stored conversation is in that
+/// the store holds no row of, so no page, once, in the organization one
+/// of its conversations is in. Such a project's name is on the project's
+/// row, so it has none.
 pub fn containers(parsed: &ParsedExport, source_id: &str) -> Vec<DataNodeRow> {
-    parsed
+    let orgs: HashMap<&str, DataNodeRow> = parsed
+        .orgs
+        .iter()
+        .map(|(org, name)| (org.as_str(), org_node(source_id, org, name.clone())))
+        .collect();
+    let projects = parsed
         .conversation_projects
         .iter()
-        .filter(|p| !parsed.stored_projects.contains(*p))
-        .map(|p| project_node(source_id, p, None))
-        .collect()
+        .filter(|(p, _)| !parsed.stored_projects.contains(p))
+        .map(|(p, org)| {
+            let at = org
+                .as_deref()
+                .and_then(|org| orgs.get(org))
+                .map_or_else(Lineage::top, |org| Lineage::top().below(org));
+            project_node(source_id, p, None).under(&at)
+        })
+        .collect::<Vec<_>>();
+    let mut orgs: Vec<DataNodeRow> = orgs.into_values().collect();
+    orgs.sort_by(|a, b| a.uuid.cmp(&b.uuid));
+    orgs.into_iter().chain(projects).collect()
 }
 
 fn build_project_page(
@@ -692,7 +723,12 @@ fn build_project_page(
     NormalizedChat {
         named_after: Vec::new(),
         id: page_uuid.clone(),
-        containers: Vec::new(),
+        containers: project
+            .org_uuid
+            .as_deref()
+            .map(|org| org_node(source_id, org, project.org_name.clone()))
+            .into_iter()
+            .collect(),
         filed_under: Vec::new(),
         chat_uuid: page_uuid.clone(),
         display: name.clone(),
@@ -705,16 +741,12 @@ fn build_project_page(
         // created it: a shared Team project is here because of the same
         // login every conversation is.
         account: parsed.viewer_account_label(),
-        // A project's own `project` column is itself, so the grid groups
-        // the project page together with its conversations.
         project: Some(name),
         // The project's own UUID — same round-trip role as a
         // conversation's, see `build_chat`.
         external_id: Some(project_uuid.clone()),
         source_url: Some(format!("https://claude.ai/project/{project_uuid}")),
         upstream_account: None,
-        org_uuid: project.org_uuid.clone(),
-        org_name: project.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: page_uuid,
@@ -1627,7 +1659,7 @@ mod tree_tests {
         };
         assert_eq!(roles(chat), (Some(unstored.clone()), true, false));
         let parsed = ParsedExport {
-            conversation_projects: vec!["p1".into(), "p2".into()],
+            conversation_projects: vec![("p1".into(), None), ("p2".into(), None)],
             ..parsed
         };
         let [above] = containers(&parsed, "cl")

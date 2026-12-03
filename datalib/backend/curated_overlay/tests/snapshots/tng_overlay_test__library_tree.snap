@@ -4,15 +4,16 @@ expression: named.text(&tree)
 ---
 Data  [area]
   claude-api  [data]
-    Stellar Cartography  [Project] · document
-    Bridge Operations  [Project] · document
-      - Klingon Diplomatic Greeting Drafting  (Chat)
-    Senior staff roster  [Chat] · document
-    Tricorder Image Diagnostic  [Chat] · document
-    Borg Encryption Signature Lookup  [Chat] · document
-    Poisoned: a message with an unreadable stamp  [Chat] · document
-    Warp Field Recalibration  [Chat] · document
-    Holodeck Malfunction Report  [Chat] · document
+    USS Enterprise  [Claude Organization]
+      - Borg Encryption Signature Lookup  (Chat)
+      - Holodeck Malfunction Report  (Chat)
+      - Poisoned: a message with an unreadable stamp  (Chat)
+      - Senior staff roster  (Chat)
+      - Tricorder Image Diagnostic  (Chat)
+      - Warp Field Recalibration  (Chat)
+      Stellar Cartography  [Project] · document
+      Bridge Operations  [Project] · document
+        - Klingon Diplomatic Greeting Drafting  (Chat)
   chatgpt-api  [data]
     Sonnet on a Cat Named Spot  [Chat] · document
     Polynomial Fit for Sensor Calibration  [Chat] · document
@@ -114,25 +115,32 @@ Data  [area]
         - Captain's Log — Stardate 80124.1  (Email Thread)
         - Mission Briefing — Sector 001  (Email Thread)
   google-takeout  [data]
-    Away missions  [My Maps Map] · document
-    Away team favourites  [Google Maps List] · document
-    Shore leave  [Google Maps List] · document
-    YouTube subscriptions  [YouTube Subscriptions] · document
-    Jean-Luc Picard, William Riker  [Google Chat] · document
-    Ten Forward regulars  [Google Chat] · document
-    Google Maps  [Google Maps Activity] · document
-    Gemini  [Gemini Activity] · document
-    YouTube history  [YouTube History] · document
-    The Art of Diplomacy  [Play Books Book] · document
-    Tales of the Picard Maneuver  [Play Books Book] · document
-    Jean-Luc Picard  [Google Voice Conversation] · document
-    Wesley Crusher  [Google Voice Conversation] · document
-    +12025550190  [Google Voice Conversation] · document
-    +12025550147  [Google Voice Conversation] · document
-    Lieutenant Commander Geordi La Forge, Chief Engineer  [Google Voice Conversation] · document
-    Group Conversation  [Google Voice Conversation] · document
-    Lieutenant Worf, Son of Mogh, Chief of Security  [Google Voice Conversation] · document
-    Reginald E Barclay  [Google Voice Conversation] · document
+    Gemini  [Google Product]
+      - Gemini  (Gemini Activity)
+    Google Chat  [Google Product]
+      - Jean-Luc Picard, William Riker  (Google Chat)
+      - Ten Forward regulars  (Google Chat)
+    Google Maps  [Google Product]
+      - Google Maps  (Google Maps Activity)
+      - Away team favourites  (Google Maps List)
+      - Shore leave  (Google Maps List)
+    Google Voice  [Google Product]
+      - +12025550147  (Google Voice Conversation)
+      - +12025550190  (Google Voice Conversation)
+      - Group Conversation  (Google Voice Conversation)
+      - Jean-Luc Picard  (Google Voice Conversation)
+      - Lieutenant Commander Geordi La Forge, Chief Engineer  (Google Voice Conversation)
+      - Lieutenant Worf, Son of Mogh, Chief of Security  (Google Voice Conversation)
+      - Reginald E Barclay  (Google Voice Conversation)
+      - Wesley Crusher  (Google Voice Conversation)
+    My Maps  [Google Product]
+      - Away missions  (My Maps Map)
+    Play Books  [Google Product]
+      - Tales of the Picard Maneuver  (Play Books Book)
+      - The Art of Diplomacy  (Play Books Book)
+    YouTube  [Google Product]
+      - YouTube history  (YouTube History)
+      - YouTube subscriptions  (YouTube Subscriptions)
   linkedin  [data]
     People  [People]
       - Data Soong  (Contact)
@@ -160,29 +168,35 @@ Data  [area]
   garmin  [data]
   ship-air  [data]
   facebook  [data]
+    Messenger  [Facebook Inbox]
+      - Facebook user · 1000000002  (Facebook Conversation)
+      - Facebook user · 1000000003  (Facebook Conversation)
+      - Ten Forward  (Facebook Conversation)
+      - William Riker  (Facebook Conversation)
+    Messenger · end-to-end encrypted  [Facebook Inbox]
+      - Deanna Troi  (Facebook Conversation)
+    Messenger · filtered  [Facebook Inbox]
+      - Facebook user · 1000000005  (Facebook Conversation)
+    Messenger · requests  [Facebook Inbox]
+      - Lwaxana Troi  (Facebook Conversation)
     People  [People]
       - Beverly Crusher  (Contact)
       - Data  (Contact)
       - William Riker  (Contact)
+    Starfleet Academy Alumni  [Facebook Group]
+      - Class of 2327: reunion at Boothby's garden. Bring your own trowel.  (Facebook Post)
+    Ten Forward Regulars  [Facebook Group]
+      - Guinan's new menu — try the Saurian brandy.  (Facebook Post)
     Tea, Earl Grey, hot. ☕ Evening in Ten Forward with the senior staff.  [Facebook Post] · document
     Two views of the bridge before alpha shift.  [Facebook Post] · document
     Comments  [Facebook Comments] · document
     Happy birthday, Number One. The bridge is yours for the day.  [Facebook Post] · document
     Reactions  [Facebook Reactions] · document
     Jean-Luc Picard added a life event from January 5, 2364: Took command of the En…  [Facebook Post] · document
-    Class of 2327: reunion at Boothby's garden. Bring your own trowel.  [Facebook Post] · document
-    Guinan's new menu — try the Saurian brandy.  [Facebook Post] · document
     Jean-Luc Picard posted in Away Team Photographers.  [Facebook Post] · document
     Ten Forward Nights  [Facebook Album] · document
     Ten Forward Nights  [Facebook Post] · document
     Away team to Risa. Bring the horga'hn, Number One.  [Facebook Post] · document
-    William Riker  [Facebook Conversation] · document
-    Facebook user · 1000000002  [Facebook Conversation] · document
-    Facebook user · 1000000003  [Facebook Conversation] · document
-    Ten Forward  [Facebook Conversation] · document
-    Facebook user · 1000000005  [Facebook Conversation] · document
-    Lwaxana Troi  [Facebook Conversation] · document
-    Deanna Troi  [Facebook Conversation] · document
   claude-code  [data]
     enterprise  [Claude Code Project]
       - Deflector dish drift  (Claude Code Session)

@@ -254,30 +254,16 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
     );
 
     assert_eq!(md.document_uuid, ids::file("drive", DOC).uuid);
-    let kinds: Vec<(&str, Option<&str>, Option<&str>)> = md
+    let kinds: Vec<(&str, Option<&str>)> = md
         .rows
         .iter()
-        .map(|r| {
-            (
-                r.kind.as_str(),
-                r.author_handle.as_deref(),
-                r.account.as_deref(),
-            )
-        })
+        .map(|r| (r.kind.as_str(), r.author_handle.as_deref()))
         .collect();
     assert_eq!(
         kinds,
         vec![
-            (
-                "Google Doc",
-                Some("email:picard@enterprise.test"),
-                Some("picard@enterprise.test")
-            ),
-            (
-                "Google Doc Comment",
-                Some("google:name/Geordi La Forge"),
-                Some("picard@enterprise.test")
-            ),
+            ("Google Doc", Some("email:picard@enterprise.test")),
+            ("Google Doc Comment", Some("google:name/Geordi La Forge")),
         ]
     );
     assert!(md.problems.is_empty(), "{:?}", md.problems);

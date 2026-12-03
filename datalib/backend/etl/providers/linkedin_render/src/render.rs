@@ -275,8 +275,6 @@ fn build_chats(
             // No public per-conversation URL in the message export.
             source_url: None,
             upstream_account: None,
-            org_uuid: None,
-            org_name: None,
             render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
                 document_uuid: conversation.uuid,

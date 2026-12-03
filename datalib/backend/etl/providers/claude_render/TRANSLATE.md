@@ -71,13 +71,26 @@ A Project renders as a page of its own through the same renderer, with
 the grid `kind` `Project`: its description, its custom instructions,
 and one `Project Knowledge` section per knowledge document. A document
 is cut at the render step's `max_project_doc_bytes` (default 128 KiB)
-with a visible marker; the raw store keeps all of it. A conversation's
-`project` grid column carries the project's name, and the conversation
-sits in the project's page, which owns the project's node. A project the
-store holds no row of has no page: it is emitted once, with no name,
-under the render unit `projects with no page`, listed by seeks over the
+with a visible marker; the raw store keeps all of it. A conversation in
+a project sits in the project's page, which owns the project's node (kind
+`Project`, which `project:` finds by name). A project the store holds no
+row of has no page: it is emitted once, with no name, under the render
+unit `organizations and projects with no page`, listed by seeks over the
 raw store's `conversations_by_project` index on the payload's
 `project.uuid`, which reads no payload.
+
+## Organizations
+
+A conversation and a project page sit under the organization they are
+in (the raw store's `org_uuid`), a node of kind `Claude Organization`
+that `org:` finds by name. Each organization is emitted once, under the
+same render unit as the projects with no page, listed by seeks over the
+raw store's `conversations_org` index and from the stored projects, and
+named by the `org_name` of
+one conversation or project in it, or by its uuid where none names it. A
+project with no page sits in the organization one of its conversations
+is in. A conversation ingested from an export carries no organization
+and sits under none.
 
 ## Ids and links
 

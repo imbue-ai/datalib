@@ -111,11 +111,7 @@ fn clean_row(row: &mut GridRow) -> bool {
         &mut row.contact,
         &mut row.email,
         &mut row.phone,
-        &mut row.account,
-        &mut row.project,
-        &mut row.org_name,
-        &mut row.channel,
-        &mut row.conversation_name,
+        &mut row.name,
     ];
     for s in names.into_iter().flatten() {
         changed |= strip(s);
@@ -286,7 +282,6 @@ mod tests {
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Event"))
             .source_label("Test")
-            .conversation_uuid("md-1")
             .document_uuid(Some("md-1".to_string()))
             .body("Orders \u{202E}exe.live stays as written in a body")
             .is_document(true)
@@ -375,16 +370,14 @@ mod tests {
     }
 
     /// A right-to-left override showed `evil.exe` as `exe.live` in the
-    /// grid's Author, Subject and Calendar columns, and in a contact's
+    /// grid's Author and Subject columns, and in a contact's
     /// name, for any source: none of them went through chat-common.
     #[test]
     fn every_source_s_rows_and_contacts_lose_their_bidi_controls() {
         let r = row()
             .author(format!("Pic{RLO}ard"))
             .contact(format!("Wo{RLO}rf"))
-            .channel(format!("Bridge {RLO}werC"))
-            .conversation_name(format!("Orders {RLO}exe.live"))
-            .org_name("\u{2067}Starfleet\u{2069}".to_string())
+            .name(format!("Orders {RLO}exe.live"))
             .build()
             .unwrap();
         let mut troi = NormalizedContact::new("src", "troi", ContactKind::Person);
@@ -399,9 +392,7 @@ mod tests {
         let row = &got.rows[0];
         assert_eq!(row.author.as_deref(), Some("Picard"));
         assert_eq!(row.contact.as_deref(), Some("Worf"));
-        assert_eq!(row.channel.as_deref(), Some("Bridge werC"));
-        assert_eq!(row.conversation_name.as_deref(), Some("Orders exe.live"));
-        assert_eq!(row.org_name.as_deref(), Some("Starfleet"));
+        assert_eq!(row.name.as_deref(), Some("Orders exe.live"));
         let troi = &got.contacts[0];
         assert_eq!(troi.names, ["Deanna Troi", "Deanna\u{200F}"], "marks stay");
         assert_eq!(troi.org.as_deref(), Some("Betazed"));
@@ -570,8 +561,6 @@ mod tests {
             "modified_at",
             "touched_at",
             "author_handle",
-            "org_uuid",
-            "conversation_uuid",
             "parent_uuid",
             "sort_key",
             "read_uuid",

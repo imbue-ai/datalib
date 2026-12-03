@@ -1404,7 +1404,7 @@ impl IndexedMarkdownStore {
         blocking(async {
             sql!(
                 "etl.render.store.list_documents_to_index",
-                "SELECT d.*, g.conversation_name AS title, g.provider \
+                "SELECT d.*, g.name AS title, g.provider \
                  FROM json_each(?) \
                  CROSS JOIN documents d ON d.document_uuid = json_each.value \
                  JOIN grid_rows g INDEXED BY grid_rows_by_document \
@@ -2511,7 +2511,7 @@ mod tests {
         let copied: Vec<String> = columns
             .iter()
             .map(|c| match *c {
-                "uuid" | "document_uuid" | "conversation_uuid" => "'m' || i".to_string(),
+                "uuid" | "document_uuid" => "'m' || i".to_string(),
                 other => other.to_string(),
             })
             .collect();
@@ -2580,7 +2580,6 @@ mod tests {
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
-            .conversation_uuid(document_uuid)
             .body("hello")
             .document_uuid(Some(document_uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))

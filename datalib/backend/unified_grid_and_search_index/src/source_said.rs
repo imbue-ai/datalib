@@ -33,7 +33,7 @@ pub const SOURCE_SAID_SQL: Sql = sql!(
     "SELECT DISTINCT t.kind, v.value, g.source_id FROM grid_rows g \
        JOIN terms t INDEXED BY terms_by_row ON t.row_id = g.rowid \
        JOIN vals v ON v.val_id = t.val_id \
-      WHERE (g.conversation_uuid IN (SELECT value FROM json_each(?1)) \
+      WHERE (g.document_uuid IN (SELECT value FROM json_each(?1)) \
              OR g.uuid IN (SELECT value FROM json_each(?2))) \
         AND t.kind IN (SELECT value FROM json_each(?3)) \
       ORDER BY g.source_id, t.kind, v.value"

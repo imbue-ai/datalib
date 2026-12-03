@@ -45,7 +45,6 @@ pub(crate) fn row(uuid: &str, parent: &str, markdown: &str, created_at: &str) ->
         .item_count(document.then_some(1))
         .created_at(Some(created_at.to_string()))
         .author(Some("Geordi La Forge".to_string()))
-        .conversation_uuid(markdown)
         .body(format!("about {uuid}"))
         .document_uuid(Some(markdown.to_string()))
         .parent_uuid(Some(parent.to_string()))

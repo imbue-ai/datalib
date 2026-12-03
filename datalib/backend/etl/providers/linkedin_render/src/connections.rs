@@ -50,7 +50,6 @@ fn render_open(
 ) -> Result<FeedOutcome> {
     let Source {
         name: source_id,
-        account,
         account_inputs,
         range,
         ..
@@ -93,7 +92,6 @@ fn render_open(
         source_label: "LinkedIn".to_string(),
         contact_kind: datalib_etl_contact_common::kinds::CONTACT,
         contact_entity_kind: ids::KIND_CONNECTION,
-        account: account.map(str::to_string),
         render_version: RENDER_VERSION,
     };
     let summary = render_all(&profile, &contacts, source_id, progress, on_doc_complete)?;

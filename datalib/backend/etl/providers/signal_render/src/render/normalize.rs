@@ -91,8 +91,6 @@ pub fn to_chats(parsed: &ParsedSignal, source_id: &str) -> (Vec<NormalizedChat>,
             upstream_account: None,
             // Signal Android backups expose no per-thread web URL.
             source_url: None,
-            org_uuid: None,
-            org_name: None,
             render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
                 document_uuid: chat_id.uuid,

@@ -170,13 +170,9 @@ test("a source's row opens that source, with its type's columns", async ({ page 
   await expect.poll(() => columnValues(page, "kind")).toContain("Slack Message");
   await expect(name).toHaveText(/ documents$/);
 
-  // Slack's preset: the subject (a channel or DM) and an author, and no
-  // Project or Channel — a chat is filed nowhere but its conversation,
-  // and a column of empty cells is what a preset exists to prevent.
+  // Slack's preset: the subject (a channel or DM) and an author.
   await expect(searchHeader(page, "subject_ref")).toBeVisible();
-  await expect(searchHeader(page, "channel")).toHaveCount(0);
   await expect(searchHeader(page, "author_ref")).toBeVisible();
-  await expect(searchHeader(page, "project")).toHaveCount(0);
 });
 
 test("a different type gets a different column set", async ({ page }) => {
@@ -184,16 +180,14 @@ test("a different type gets a different column set", async ({ page }) => {
   await openManage(page);
   await browse(page, "github", "source:github is:document");
 
-  // GitHub's preset is an author and the repo the row belongs to, and
-  // no channel — the opposite pair to Slack's, from the same fixture.
-  // Only `author` is asserted on screen: this library holds one
-  // repository, so every row agrees on `project` and the adaptive rule
-  // trims it. A preset is a ceiling, not a fixed set — and the two PRs
-  // share an author too, so the column shows once the review comments
-  // are back in the grid.
+  // GitHub's preset is an author and the repo the row is in. Only
+  // `author` is asserted on screen: this library holds one repository,
+  // so every row agrees on the In column and the adaptive rule trims it.
+  // A preset is a ceiling, not a fixed set — and the two PRs share an
+  // author too, so the column shows once the review comments are back
+  // in the grid.
   await searchAndAwaitResults(page, "source:github");
   await expect(searchHeader(page, "author_ref")).toBeVisible();
-  await expect(searchHeader(page, "channel")).toHaveCount(0);
 });
 
 test("the index group browses every source", async ({ page }) => {

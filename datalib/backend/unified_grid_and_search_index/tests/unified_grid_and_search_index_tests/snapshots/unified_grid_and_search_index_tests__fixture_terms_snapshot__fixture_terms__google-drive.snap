@@ -23,27 +23,21 @@ expression: source.render()
 00000000-0000-8602-beba-b894e74a00cd  Google Doc
   from: email:picard@enterprise.starfleet
   title: Captain's log, stardate 41153.7
-  name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 0b75a070-6680-8cc2-9ce1-272f21bcee82  Google Doc Comment
   from: google:name/Geordi La Forge
-  name: picard@enterprise.starfleet
   author: Geordi La Forge
 0b75a5cd-b100-843c-a987-eaee55760165  Google Doc Comment
   from: google:name/Data
-  name: picard@enterprise.starfleet
   author: Data
 0b75ab2a-fb80-8310-993b-c47a37ec481d  Google Doc Comment
   from: google:name/Deanna Troi
-  name: picard@enterprise.starfleet
   author: Deanna Troi
 0b75a079-8e40-8558-9fb7-57f19b63173a  Google Doc Comment
   from: email:picard@enterprise.starfleet
-  name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 0b75a08b-ddc0-8fc5-bf17-66d295bf7908  Google Doc Comment
   from: email:picard@enterprise.starfleet
-  name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 00000000-0000-868f-8a6f-73021b82d3b0  Google Doc
   from: email:laforge@enterprise.starfleet

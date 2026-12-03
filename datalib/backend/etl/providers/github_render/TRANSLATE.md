@@ -55,14 +55,14 @@ lets it load.
 - Then one row per comment, in the document's order (Reviews → General
   → Inline by `(path, line)`), with `message_index` counting from 0.
 
-Every row shares the PR's `conversation_uuid` and
-`document_uuid`. `upstream_id` is (repo, PR number) for the PR's row and
-(repo, comment or review id) for the rest. A row that will not validate
+Every row shares the PR's `document_uuid`. `upstream_id` is (repo, PR
+number) for the PR's row and (repo, comment or review id) for the rest. A row that will not validate
 is dropped and recorded as a problem rather than failing the render.
 
 **Where a row sits** (`grid_rows.md` §"`parent_uuid`…"). The repository
-is a place, keyed by the id GitHub gives it on the PR's `base.repo`,
-which a rename keeps (its full name where the payload has no id),
+is a place of kind `GitHub repository`, named by its full name and
+found by `project:`, keyed by the id GitHub gives it on the PR's
+`base.repo`, which a rename keeps (its full name where the payload has no id),
 emitted once for every repository a stored PR is in (render unit
 `repositories`). The PR is read together inside it, and its own row is the container's: the
 description is that row's text, so it has no row of its own. Every

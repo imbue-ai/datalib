@@ -342,8 +342,6 @@ fn build_chat(
         external_id: Some(id.natural_key.clone()),
         source_url: str_of(meta, "cloud_session_id").map(|c| format!("https://claude.ai/code/{c}")),
         upstream_account: None,
-        org_uuid: str_of(meta, "org_uuid").map(str::to_string),
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: id.uuid,

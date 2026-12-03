@@ -27,8 +27,8 @@ use datalib_etl::doltlite_raw::StoreKind;
 use datalib_etl::stop::StopFlag;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::data_nodes::{
-    DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL, PLACE_INDEX,
-    TREE_INDEXES, UNDER_INDEXES,
+    DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL,
+    IN_DOCUMENT_INDEX, PLACE_INDEX, TREE_INDEXES, UNDER_INDEXES,
 };
 use datalib_schema::diff_status::DiffStatus;
 use datalib_schema::documents::DDL as DOCUMENTS_TABLE_DDL;
@@ -652,11 +652,7 @@ fn indexes() -> impl Iterator<Item = &'static str> {
         )
         .chain(contact_records::INDEXES.iter().copied())
         .chain(step_problems::INDEXES.iter().copied())
-        .chain([
-            AUTHORS_INDEX,
-            DATA_NODES_BY_OWNER_INDEX,
-            GRID_ROWS_BY_MARKDOWN_SOURCE,
-        ])
+        .chain([AUTHORS_INDEX, DATA_NODES_BY_OWNER_INDEX])
 }
 
 async fn record_shape(pool: &SqlitePool, shape: &datalib_store_meta::Shape) -> Result<()> {
@@ -695,12 +691,6 @@ pub(crate) const DOCUMENT_LOOKUP_INDEXES: &[&str] = &[
 /// dropped for a remake, since the queries name it.
 pub(crate) const AUTHORS_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_author \
      ON grid_rows (author_handle, source_id, document_uuid, created_at_utc, author)";
-
-/// For listing a source's documents from an index alone. No statement
-/// reads by it now: it is kept for a count of the documents search by
-/// meaning cannot reach, which no answer may wait for.
-const GRID_ROWS_BY_MARKDOWN_SOURCE: &str =
-    "CREATE INDEX IF NOT EXISTS grid_rows_by_document_source ON grid_rows (document_uuid, source_id)";
 
 /// The grid index's tables, and the terms' with their indexes, then the
 /// contacts', the keyword index's and the steps' problems'.
@@ -821,7 +811,7 @@ fn read_indexes() -> impl Iterator<Item = &'static str> {
         .iter()
         .map(|(_table, ddl)| *ddl)
         .chain(TREE_INDEXES.iter().copied())
-        .chain([PLACE_INDEX])
+        .chain([PLACE_INDEX, IN_DOCUMENT_INDEX])
         .chain(UNDER_INDEXES.iter().copied())
 }
 
@@ -3055,27 +3045,6 @@ fn first_repeated<'a>(uuids: &[&'a str]) -> Option<&'a str> {
     uuids.iter().copied().find(|u| !seen.insert(*u))
 }
 
-/// `row` with a uuid in `account` or `project` lowercase with dashes,
-/// however the source spelled it, so their keys compare it once. Both
-/// are for display; `upstream_id` stays as the source wrote it, since a
-/// row's uuid is minted from it, and `id:` reads its search term
-/// (`search_terms_of`). The ids Datalib mints are written this way already.
-fn uuids_one_way(row: &GridRow) -> std::borrow::Cow<'_, GridRow> {
-    let respelled = |id: &Option<String>| {
-        id.as_deref()
-            .and_then(datalib_uuid_text::canonical)
-            .filter(|c| Some(c.as_str()) != id.as_deref())
-    };
-    let (account, project) = (respelled(&row.account), respelled(&row.project));
-    if account.is_none() && project.is_none() {
-        return std::borrow::Cow::Borrowed(row);
-    }
-    let mut row = row.clone();
-    row.account = account.or(row.account);
-    row.project = project.or(row.project);
-    std::borrow::Cow::Owned(row)
-}
-
 /// Fails unless SQLite plans every one of `statements` through an index.
 #[cfg(test)]
 mod kind_names_tests {
@@ -3236,7 +3205,7 @@ mod insert_round_trip_tests {
     //! Every `GridRow` field has to actually reach the index. A field can be
     //! declared, populated, selected and given a grid column — and still be
     //! dropped silently on the way in, landing as a NULL while every layer
-    //! reports success, which is how `org_uuid` / `org_name` shipped. So every
+    //! reports success. So every
     //! column gets a distinct sentinel and nothing may read back NULL.
     use super::*;
     use datalib_schema::grid_rows::{body_hash_blake3, GridRow};
@@ -3266,13 +3235,7 @@ mod insert_round_trip_tests {
             contact: Some("Jean-Luc Picard".into()),
             email: Some("picard@enterprise.org".into()),
             phone: Some("+1 202 555 0101".into()),
-            account: Some("acct-1701".into()),
-            project: Some("proj-1701".into()),
-            org_uuid: Some("org-1701".into()),
-            org_name: Some("Starfleet".into()),
-            channel: Some("bridge".into()),
-            conversation_name: Some("Klingon Diplomatic Greeting".into()),
-            conversation_uuid: "conv-1701".into(),
+            name: Some("Klingon Diplomatic Greeting".into()),
             parent_uuid: Some("parent-everything".into()),
             sort_key: "2026-06-02T20:00:00Z".into(),
             read_uuid: Some("read-everything".into()),
@@ -3353,17 +3316,6 @@ mod insert_round_trip_tests {
              declared on GridRow (or derived in write_grid_rows) but \
              missing from the INSERT's column list or its bindings."
         );
-
-        // Spot-check the two that motivated this test, so a failure
-        // names them rather than only counting NULLs.
-        assert_eq!(
-            read_back.try_get::<Option<String>, _>("org_uuid").unwrap(),
-            row.org_uuid
-        );
-        assert_eq!(
-            read_back.try_get::<Option<String>, _>("org_name").unwrap(),
-            row.org_name
-        );
     }
 }
 
@@ -3404,13 +3356,7 @@ mod write_lock_tests {
             contact: None,
             email: None,
             phone: None,
-            account: Some("acct-test".into()),
-            project: None,
-            org_uuid: None,
-            org_name: None,
-            channel: None,
-            conversation_name: Some(format!("Conv {uuid}")),
-            conversation_uuid: uuid.clone(),
+            name: Some(format!("Conv {uuid}")),
             parent_uuid: None,
             sort_key: String::new(),
             read_uuid: None,
@@ -4254,7 +4200,7 @@ mod shape_tests {
             test_sql!("DROP INDEX grid_rows_by_author"),
             test_sql!("DROP INDEX grid_rows_by_kind"),
             test_sql!("CREATE INDEX grid_rows_by_kind ON grid_rows(kind)"),
-            test_sql!("CREATE INDEX grid_rows_by_channel ON grid_rows (channel, touched_at_utc)"),
+            test_sql!("CREATE INDEX grid_rows_by_email ON grid_rows (email, touched_at_utc)"),
         ] {
             earlier.query().execute(&pool).await.unwrap();
         }
@@ -4361,7 +4307,6 @@ mod source_cursor_tests {
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
-            .conversation_uuid(uuid)
             .body(text)
             .document_uuid(Some(uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))
@@ -4434,7 +4379,6 @@ mod source_cursor_tests {
     /// deletion path has to handle.
     fn doc_in_render_unit(source: &str, uuid: &str, render_unit: &str) -> RenderedDocument {
         let mut md = doc(source, uuid, "body");
-        md.rows[0].conversation_uuid = render_unit.to_string();
         md.render_unit_key = Some(render_unit.to_string());
         md
     }
@@ -4984,7 +4928,7 @@ mod source_cursor_tests {
         };
         let node_rows = || async {
             test_sql!(
-                "SELECT uuid, kind, conversation_name, parent_uuid, source_id FROM grid_rows \
+                "SELECT uuid, kind, name, parent_uuid, source_id FROM grid_rows \
                  WHERE document_uuid IS NULL ORDER BY uuid"
             )
             .query_as::<(
@@ -5140,7 +5084,7 @@ mod source_cursor_tests {
         };
         let node_rows = || async {
             test_sql!(
-                "SELECT uuid, provider, source_label, conversation_name, parent_uuid \
+                "SELECT uuid, provider, source_label, name, parent_uuid \
                  FROM grid_rows WHERE document_uuid IS NULL ORDER BY uuid"
             )
             .query_as::<(String, String, String, Option<String>, Option<String>)>()
@@ -5209,7 +5153,7 @@ mod source_cursor_tests {
             Option<String>,
         );
         let rows: Vec<Row> = test_sql!(
-            "SELECT uuid, kind, conversation_name, parent_uuid, sort_key, document_uuid \
+            "SELECT uuid, kind, name, parent_uuid, sort_key, document_uuid \
              FROM grid_rows ORDER BY uuid"
         )
         .query_as()

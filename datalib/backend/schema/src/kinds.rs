@@ -14,8 +14,8 @@ pub struct Kind {
 }
 
 /// The search key that finds a node of a kind by its name, and every row
-/// under it: `channel:bridge`. Written on the node as
-/// `data_nodes.search_key`.
+/// under it: `channel:bridge`, `project:"Bridge Operations"`. Written on
+/// the node as `data_nodes.search_key`.
 #[derive(
     Debug,
     Clone,
@@ -31,7 +31,16 @@ pub struct Kind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum NodeKey {
+    /// A Slack or Discord channel.
     Channel,
+    /// A project, a repository, a project folder, or a folder a source
+    /// files its conversations in (Takeout's products, Facebook's inboxes
+    /// and groups).
+    Project,
+    /// A Slack workspace, a Discord server, a Claude organization.
+    Org,
+    /// A login a source holds several of: an email account.
+    Account,
 }
 
 impl NodeKey {

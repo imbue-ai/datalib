@@ -48,7 +48,6 @@ fn wrote(mut md: RenderedDocument, handle: &str, n: usize, at: &str) -> Rendered
                 .to_string(),
             ))
             .author_handle(Some(handle.to_string()))
-            .conversation_uuid(document.as_str())
             .body("")
             .document_uuid(Some(document.clone()))
             .build()
@@ -66,7 +65,6 @@ fn document(uuid: &str, contacts: Vec<NormalizedContact>) -> RenderedDocument {
         .source_label("Mail")
         .is_document(true)
         .created_at(Some("2369-01-01T10:00:00+00:00".to_string()))
-        .conversation_uuid(uuid)
         .body("")
         .document_uuid(Some(uuid.to_string()))
         .build()

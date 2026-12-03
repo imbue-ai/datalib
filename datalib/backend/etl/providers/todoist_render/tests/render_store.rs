@@ -221,13 +221,8 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
     );
     assert_eq!(doc_rows(&refit.rows), 1);
     assert_eq!(refit.rows[0].item_count, Some(5));
-    assert_eq!(
-        refit.rows[0].account.as_deref(),
-        Some("picard@enterprise.test")
-    );
     let comment = &refit.rows[3];
     assert_eq!(comment.author.as_deref(), Some("Geordi La Forge"));
-    assert_eq!(comment.channel.as_deref(), Some("Engineering"));
     assert!(refit.problems.is_empty(), "{:?}", refit.problems);
 
     // A description is markdown its author wrote and goes in as written,

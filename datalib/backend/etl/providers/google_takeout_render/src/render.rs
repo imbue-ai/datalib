@@ -21,6 +21,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_handle::Handle;
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::problems::Problem;
 use serde_json::Value;
 
@@ -149,6 +150,40 @@ pub struct RenderOutcome {
     /// and then, for the rendered ones, with what they read.
     pub render_units: RenderUnits,
     pub new_head: Option<String>,
+    /// Every product a stored conversation or feed is in, once.
+    pub products: Vec<DataNodeRow>,
+}
+
+/// What a product's own row is labelled with in the grid.
+pub const SOURCE_LABEL: &str = "Google Takeout";
+
+/// The render unit the products are emitted under, and every table a
+/// conversation or a feed is read from.
+pub const PRODUCTS_RENDER_UNIT: &str = "products";
+pub const PRODUCTS_READ: &[&str] = &[
+    "chat_messages",
+    "voice_messages",
+    "gemini_activity",
+    "youtube_watch_history",
+    "youtube_subscriptions",
+    "maps_reviews",
+    "maps_saved_places",
+    "maps_photos",
+    "maps_saved_lists",
+    "my_maps_placemarks",
+    "play_books_annotations",
+];
+
+/// One of Google's products, as the export's folders are: a place a
+/// person opens. It owns itself, and is emitted once
+/// ([`RenderOutcome::products`]).
+pub fn product_node(source_id: &str, name: &str) -> DataNodeRow {
+    let id = ids::product(source_id, name);
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::GOOGLE_PRODUCT)
+        .named(Some(name.to_string()))
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+        .owning_itself()
 }
 
 /// Renders the store under `raw_dir`, its attachment bytes read a batch
@@ -211,12 +246,19 @@ fn render_open(
         all_chats.extend(pages::play_books(source_id, &l.book_entries));
         (all_chats, l.scan)
     };
+    let mut products: Vec<DataNodeRow> = all_chats
+        .iter()
+        .flat_map(|c| c.containers.iter().cloned())
+        .collect();
+    products.sort_by(|a, b| a.uuid.cmp(&b.uuid));
+    products.dedup_by(|a, b| a.uuid == b.uuid);
     let changed = changed_chats(all_chats, range, scan.render.as_ref(), |id| {
         chat_uuid_for(source_id, id)
     });
     let mut outcome = RenderOutcome {
         render_units: changed.render_units,
         new_head: scan.new_head,
+        products,
     };
     let (feed_chats, chats): (Vec<NormalizedChat>, Vec<NormalizedChat>) = changed
         .chats
@@ -531,7 +573,7 @@ fn build_voice_chats(source_id: &str, messages: &[(String, Value)]) -> Vec<Norma
             contacts: Vec::new(),
             inputs: inputs.declared(),
             id: chat_id.clone(),
-            containers: Vec::new(),
+            containers: vec![product_node(source_id, "Google Voice")],
             filed_under: Vec::new(),
             chat_uuid: conversation.uuid.clone(),
             display,
@@ -542,8 +584,6 @@ fn build_voice_chats(source_id: &str, messages: &[(String, Value)]) -> Vec<Norma
             source_url: None,
             upstream_account: None,
             title: None,
-            org_uuid: None,
-            org_name: None,
             render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
                 document_uuid: conversation.uuid,

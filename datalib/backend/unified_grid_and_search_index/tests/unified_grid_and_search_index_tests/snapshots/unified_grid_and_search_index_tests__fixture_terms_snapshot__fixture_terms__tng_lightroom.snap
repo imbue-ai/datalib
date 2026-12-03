@@ -61,7 +61,6 @@ expression: source.render()
 00000000-0000-8fab-84e9-09a0cbe98f42  Lightroom catalog
 00000000-0000-830c-ba62-fd6e0dce5b52  Photo
   title: worf_tactical.dng
-  name: Enterprise/Bridge/
   label: Crew portraits
   label: Worf
   upstream_id: IMAGE-0104-WORF
@@ -70,7 +69,6 @@ expression: source.render()
   time_zone: unknown
 00000000-0000-8459-895b-795f4dcdd90e  Photo
   title: picard_ready_room.dng
-  name: Enterprise/Bridge/
   label: Bridge
   label: Crew
   label: Crew portraits
@@ -93,7 +91,6 @@ expression: source.render()
   collection: Ship's newsletter
 00000000-0000-8b15-a812-933e52b8f203  Photo
   title: troi_ten_forward.jpg
-  name: Enterprise/TenForward/
   label: Away missions › Risa
   label: Crew
   label: Deanna Troi
@@ -113,7 +110,6 @@ expression: source.render()
   time_zone: unknown
 00000000-0000-8f23-9f39-6deb052b4b84  Photo
   title: data_at_ops.dng
-  name: Enterprise/Bridge/
   label: Android
   label: Crew
   label: Crew portraits

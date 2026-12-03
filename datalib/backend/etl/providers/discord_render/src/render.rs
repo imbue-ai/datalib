@@ -162,7 +162,6 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
     };
     let channel = channels.get(&c.channel_id);
     let guild_id = channel.and_then(|ch| ch.guild_id.as_deref());
-    let guild_name = guild_id.and_then(|g| guilds.get(g)).cloned();
     let b = Building {
         source_id,
         shared,
@@ -191,8 +190,6 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         external_id: Some(conversation.natural_key),
         source_url: Some(link(guild_id, &c.channel_id, None)),
         upstream_account: None,
-        org_uuid: guild_id.map(String::from),
-        org_name: guild_name,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: conversation.uuid,
@@ -670,7 +667,6 @@ mod tests {
     fn a_channel_is_in_its_server_and_a_thread_in_its_channel() {
         let bridge = chat("71", vec![message("1", RIKER, "Report.")]);
         assert_eq!(bridge.display, "bridge");
-        assert_eq!(bridge.org_name.as_deref(), Some("USS Enterprise"));
         let names: Vec<_> = bridge.containers.iter().map(|c| c.name.clone()).collect();
         assert_eq!(
             names,

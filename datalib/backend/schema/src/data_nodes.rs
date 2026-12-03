@@ -41,6 +41,11 @@ pub const UNDER_INDEXES: &[&str] = &[
 pub const PLACE_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_place \
      ON grid_rows (place_uuid, touched_at_utc, is_document, uuid, source_id)";
 
+/// What `at:` reads a document's rows off, and the rows of every document
+/// filed under a label, in the same way. In the grid index alone.
+pub const IN_DOCUMENT_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_in_document \
+     ON grid_rows (document_uuid, touched_at_utc, is_document, uuid, source_id)";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "data_nodes", primary_key = "uuid")]
 pub struct DataNodeRow {

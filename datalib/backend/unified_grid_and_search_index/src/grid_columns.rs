@@ -13,11 +13,9 @@ pub enum GridColumn {
     Score,
     SourceRef,
     Kind,
-    ConversationName,
     SubjectRef,
     DocumentRef,
-    Project,
-    Channel,
+    AboveRef,
     CreatedAt,
     ModifiedAt,
     TouchedAt,
@@ -27,8 +25,6 @@ pub enum GridColumn {
     ContactRef,
     Email,
     Phone,
-    Account,
-    OrgName,
     ByteSize,
     ItemCount,
     DiffStatus,
@@ -55,24 +51,15 @@ impl View for GridColumn {
             GridColumn::Score => (SortBy::Rank, None),
             GridColumn::SourceRef => same(G::SourceId),
             GridColumn::Kind => same(G::Kind),
-            GridColumn::ConversationName => (
-                SortBy::Column(G::ConversationName),
-                Some(G::ConversationUuid),
-            ),
-            // The Subject cell is an identity, the conversation's name or
-            // a card's chip: sorted by the name, kept to its conversation.
-            GridColumn::SubjectRef => (
-                SortBy::Column(G::ConversationName),
-                Some(G::ConversationUuid),
-            ),
-            // A document's title is not in `grid_rows`; its conversation's
-            // name is the same words for most documents, so it sorts by
-            // that. No key names a document, so nothing filters on it.
-            GridColumn::DocumentRef => (SortBy::Column(G::ConversationName), None),
-            GridColumn::Project => same(G::Project),
-            // What the cell shows (a calendar, an address book) is no
-            // channel `channel:` finds, so nothing filters on it.
-            GridColumn::Channel => (SortBy::Column(G::Channel), None),
+            // The Subject cell is its document's name or a card's chip,
+            // read beside the row: grouped by its document, kept to it.
+            GridColumn::SubjectRef => (SortBy::Column(G::DocumentUuid), Some(G::DocumentUuid)),
+            // A document's title is its document row's, read beside the
+            // row; nothing filters on it.
+            GridColumn::DocumentRef => (SortBy::Column(G::DocumentUuid), None),
+            // The names above a row, read beside it: no column orders
+            // them (the spec says so), and the nearest keeps its rows.
+            GridColumn::AboveRef => (SortBy::Column(G::DocumentUuid), Some(G::DocumentUuid)),
             GridColumn::CreatedAt => same(G::CreatedAt),
             GridColumn::ModifiedAt => same(G::ModifiedAt),
             GridColumn::TouchedAt => same(G::TouchedAt),
@@ -88,8 +75,6 @@ impl View for GridColumn {
             GridColumn::ContactRef => (SortBy::Column(G::Contact), None),
             GridColumn::Email => (SortBy::Column(G::Email), None),
             GridColumn::Phone => (SortBy::Column(G::Phone), None),
-            GridColumn::Account => same(G::Account),
-            GridColumn::OrgName => same(G::OrgName),
             GridColumn::ByteSize => same(G::ByteSize),
             GridColumn::ItemCount => same(G::ItemCount),
             GridColumn::DiffStatus => same(G::DiffStatus),
@@ -99,14 +84,14 @@ impl View for GridColumn {
 
     /// An author is found through the search terms: by the name shown,
     /// or, from the chip, by the handle where the row has one. A
-    /// conversation by its node (`crate::under_node`).
+    /// document, or the node above a row, by its node
+    /// (`crate::under_node`).
     fn terms_filter(self) -> Option<(&'static str, &'static str)> {
         match self {
             GridColumn::Author => Some(("from", "author")),
             GridColumn::AuthorRef => Some(("from", "author_term")),
-            GridColumn::ConversationName | GridColumn::SubjectRef => {
-                Some(("datalib_node_id", "conversation_uuid"))
-            }
+            GridColumn::SubjectRef => Some(("datalib_node_id", "document_uuid")),
+            GridColumn::AboveRef => Some(("datalib_node_id", "above_uuid")),
             _ => None,
         }
     }
@@ -149,9 +134,6 @@ mod tests {
                 ("created_at", none, "created_at", false),
                 ("modified_at", none, "modified_at", false),
                 ("touched_at", none, "touched_at", false),
-                ("account", none, "account", true),
-                ("project", none, "project", true),
-                ("org", &["org_name"], "org_name", false),
                 ("source", &["source_id"], "source_id", false),
                 ("id", none, "upstream_id", false),
                 ("notion_page", none, "notion_page_uuid", true),
@@ -166,7 +148,9 @@ mod tests {
     #[test]
     fn a_key_is_found_by_its_name_or_its_column() {
         let key = |typed| table::key::<GridRow>(typed).map(|k| k.column);
-        assert_eq!(key("channel"), None, "`channel:` walks the tree");
+        for walks in ["channel", "project", "org", "account"] {
+            assert_eq!(key(walks), None, "`{walks}:` walks the tree");
+        }
         assert_eq!(key("author"), None, "`author:` is `from:`, a terms key");
         assert_eq!(
             for_column::<GridColumn>("author_ref"),
@@ -178,8 +162,12 @@ mod tests {
             Some(("source", "source_id"))
         );
         assert_eq!(
-            for_column::<GridColumn>("conversation_name"),
-            Some(("datalib_node_id", "conversation_uuid"))
+            for_column::<GridColumn>("subject_ref"),
+            Some(("datalib_node_id", "document_uuid"))
+        );
+        assert_eq!(
+            for_column::<GridColumn>("above_ref"),
+            Some(("datalib_node_id", "above_uuid"))
         );
         assert_eq!(for_column::<GridColumn>("score"), None);
         assert_eq!(for_column::<GridColumn>("snippet"), None);

@@ -376,7 +376,7 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
             .collect(),
         inputs: inputs.declared(),
         id: space.to_string(),
-        containers: Vec::new(),
+        containers: vec![crate::render::product_node(source_id, "Google Chat")],
         filed_under: Vec::new(),
         chat_uuid: chat_id.uuid.clone(),
         display,
@@ -387,8 +387,6 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
         source_url: None,
         upstream_account: None,
         title: name.map(str::to_string),
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: chat_id.uuid,

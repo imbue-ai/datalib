@@ -747,8 +747,6 @@ fn build_chat(
         external_id: Some(thread_id.natural_key),
         source_url: thread_source_url,
         upstream_account: Some(account_id.clone()),
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: tuid,

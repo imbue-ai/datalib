@@ -23,7 +23,7 @@ use crate::query::ParsedQuery;
 use crate::repo::{
     DocRow, DocumentStore, EdgeRowOut, IndexRepo, Listing, LocatedProblem, MapDocRow,
 };
-use crate::search::SearchRow;
+use crate::search::{AboveNode, SearchRow};
 use crate::sort::{default_order, order_by, Sort};
 use datalib_contact_schema::{ContactKind, NormalizedContact, Seen};
 use datalib_core::repo::RepoError;
@@ -127,14 +127,43 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
         .filter_map(|r| r.document_uuid.clone())
         .collect();
     let titles = at.document_titles(&docs).await?;
+    let starts: Vec<String> = by_uuid.values().map(above_start).collect();
+    let above = at.nodes_above(&starts).await?;
     for row in by_uuid.values_mut() {
         row.document_title = row
             .document_uuid
             .as_ref()
             .and_then(|d| titles.get(d).cloned());
+        row.above = above.get(&above_start(row)).cloned().unwrap_or_default();
+        row.above_uuid = row.above.last().map(|n| n.uuid.clone());
     }
     Ok(uuids.iter().filter_map(|u| by_uuid.remove(u)).collect())
 }
+
+/// Where a row's [`SearchRow::above`] starts: its document, or the row
+/// itself where it is in none (a folder, a channel).
+fn above_start(row: &SearchRow) -> String {
+    row.document_uuid
+        .clone()
+        .unwrap_or_else(|| row.uuid.clone())
+}
+
+/// The nodes above each node of the JSON array `?1`, each with the node it
+/// is above, nearest last. Each step up is one read of the table's key.
+const NODES_ABOVE_SQL: Sql = sql!(
+    "unified_grid_and_search_index.read_nodes_above",
+    "WITH RECURSIVE up(start, uuid, depth) AS ( \
+         SELECT s.value, n.parent_uuid, 1 FROM json_each(?1) s \
+         JOIN data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 ON n.uuid = s.value \
+         WHERE n.parent_uuid IS NOT NULL \
+         UNION ALL \
+         SELECT up.start, n.parent_uuid, up.depth + 1 FROM up \
+         JOIN data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 ON n.uuid = up.uuid \
+         WHERE n.parent_uuid IS NOT NULL AND up.depth < 64) \
+     SELECT up.start, n.uuid, n.name, n.kind, n.search_key FROM up \
+     JOIN data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 ON n.uuid = up.uuid \
+     ORDER BY up.start, up.depth DESC"
+);
 
 /// Each record of a person holding one of the handles in the JSON array
 /// `?1`.
@@ -386,13 +415,7 @@ const SEARCH_ROW_COLUMNS: &[GridRowColumn] = {
         G::Contact,
         G::Email,
         G::Phone,
-        G::Account,
-        G::Project,
-        G::OrgUuid,
-        G::OrgName,
-        G::Channel,
-        G::ConversationName,
-        G::ConversationUuid,
+        G::Name,
         G::DocumentUuid,
         G::MessageIndex,
         G::Preview,
@@ -456,7 +479,6 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> SearchRow {
     let provider: Option<String> = r.try_get(G::Provider.as_str()).ok().flatten();
     SearchRow {
         uuid: r.try_get(G::Uuid.as_str()).unwrap_or_default(),
-        conversation_uuid: r.try_get(G::ConversationUuid.as_str()).unwrap_or_default(),
         document_uuid: r
             .try_get::<Option<String>, _>("document_uuid")
             .ok()
@@ -474,11 +496,13 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> SearchRow {
         is_document: r
             .try_get::<bool, _>(G::IsDocument.as_str())
             .unwrap_or(false),
-        conversation_name: r.try_get(G::ConversationName.as_str()).unwrap_or_default(),
-        project: r.try_get(G::Project.as_str()).unwrap_or_default(),
-        account: r.try_get(G::Account.as_str()).unwrap_or_default(),
-        org_uuid: r.try_get(G::OrgUuid.as_str()).unwrap_or_default(),
-        org_name: r.try_get(G::OrgName.as_str()).unwrap_or_default(),
+        name: r
+            .try_get::<Option<String>, _>(G::Name.as_str())
+            .ok()
+            .flatten(),
+        above: Vec::new(),
+        above_uuid: None,
+        above_ref: Vec::new(),
         source: r.try_get(G::SourceLabel.as_str()).unwrap_or_default(),
         provider: provider.clone().unwrap_or_default(),
         source_ref: None,
@@ -514,7 +538,6 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> SearchRow {
         document_title: None,
         document_ref: None,
         author_term: None,
-        channel: r.try_get(G::Channel.as_str()).unwrap_or_default(),
         source_url: r.try_get(G::SourceUrl.as_str()).unwrap_or_default(),
         notion_page_uuid: r.try_get(G::NotionPageUuid.as_str()).unwrap_or_default(),
         upstream_id: r.try_get(G::UpstreamId.as_str()).unwrap_or_default(),
@@ -1005,6 +1028,35 @@ impl At {
             .collect())
     }
 
+    /// The nodes above each of `starts` that has any, top first.
+    async fn nodes_above(
+        &mut self,
+        starts: &[String],
+    ) -> Result<std::collections::HashMap<String, Vec<AboveNode>>, RepoError> {
+        let mut above: std::collections::HashMap<String, Vec<AboveNode>> =
+            std::collections::HashMap::new();
+        if starts.is_empty() {
+            return Ok(above);
+        }
+        let wanted = serde_json::to_string(starts)
+            .map_err(|e| RepoError::Internal(format!("encode nodes: {e}")))?;
+        let rows = NODES_ABOVE_SQL
+            .query_as::<(String, String, Option<String>, String, Option<String>)>()
+            .bind(wanted)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("read the nodes above rows: {e}")))?;
+        for (start, uuid, name, kind, search_key) in rows {
+            above.entry(start).or_default().push(AboveNode {
+                uuid,
+                name,
+                kind,
+                search_key,
+            });
+        }
+        Ok(above)
+    }
+
     /// The title of each of `documents` that has one: its document row's.
     async fn document_titles(
         &mut self,
@@ -1018,11 +1070,11 @@ impl At {
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.read_document_titles"),
             format!(
-                "SELECT document_uuid, conversation_name FROM {} \
+                "SELECT document_uuid, name FROM {} \
              INDEXED BY grid_rows_by_document \
              WHERE document_uuid IN (SELECT value FROM json_each(?)) \
                AND is_document = 1 \
-               AND conversation_name IS NOT NULL AND conversation_name != ''",
+               AND name IS NOT NULL AND name != ''",
                 self.grid_rows
             ),
         );
@@ -1468,22 +1520,18 @@ impl IndexRepo for DoltRepo {
     }
 
     async fn chat_meta(&self, document_uuid: &str) -> Result<Option<ChatMeta>, RepoError> {
-        // Project the per-markdown header fields out of any grid_row
-        // that points at this markdown — they're denormalized identically
-        // across the rows of a single markdown, so picking the canonical
-        // (Chat / Slack Thread / per-provider top-level row) keeps the
-        // result deterministic.
+        // The document's own row, where the index holds it; else any row
+        // in it.
         let Some(mut at) = self.pinned().await? else {
             return Ok(None);
         };
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.read_chat_meta"),
             format!(
-                "SELECT source_id, conversation_name, account, project, channel, \
-                    created_at, source_label, source_url, image \
+                "SELECT source_id, name, created_at, source_label, source_url, image \
              FROM {} \
              WHERE document_uuid = ? \
-             ORDER BY CASE WHEN kind IN ('Chat','Slack Thread') THEN 0 ELSE 1 END \
+             ORDER BY is_document DESC \
              LIMIT 1",
                 at.grid_rows
             ),
@@ -1503,12 +1551,15 @@ impl IndexRepo for DoltRepo {
         // bare `String` the sqlite driver hands back `""` for NULL and the
         // header would show an empty project rather than none (#13).
         let text = |col: &str| r.try_get::<Option<String>, _>(col).ok().flatten();
+        let above = at
+            .nodes_above(&[document_uuid.to_string()])
+            .await?
+            .remove(document_uuid)
+            .unwrap_or_default();
         Ok(Some(ChatMeta {
             source_id: text("source_id"),
-            name: text("conversation_name"),
-            account: text("account"),
-            project: text("project"),
-            channel: text("channel"),
+            name: text("name"),
+            above,
             created_at: text("created_at"),
             source_label: text("source_label"),
             image: text("image"),
@@ -1592,7 +1643,7 @@ impl IndexRepo for DoltRepo {
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_recent_documents"),
             format!(
-                "SELECT document_uuid, conversation_name AS title, kind, provider, created_at \
+                "SELECT document_uuid, name AS title, kind, provider, created_at \
              FROM {} \
              WHERE is_document = 1 \
              ORDER BY created_at IS NULL, created_at DESC \
@@ -1625,8 +1676,8 @@ impl IndexRepo for DoltRepo {
         let rows = match Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_document_rows"),
             format!(
-                "SELECT document_uuid, source_id, conversation_name, provider, source_label, \
-                    kind, created_at, account, channel \
+                "SELECT document_uuid, source_id, name, provider, source_label, \
+                    kind, created_at \
                FROM {} \
               WHERE is_document = 1 AND document_uuid IS NOT NULL",
                 at.grid_rows
@@ -1650,13 +1701,15 @@ impl IndexRepo for DoltRepo {
                         .ok()
                         .flatten()
                         .unwrap_or_default(),
-                    title: r.try_get("conversation_name").unwrap_or_default(),
+                    title: r
+                        .try_get::<Option<String>, _>("name")
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default(),
                     provider: provider.unwrap_or_default(),
                     source_label: r.try_get("source_label").unwrap_or_default(),
                     kind: r.try_get("kind").unwrap_or_default(),
                     created_at: r.try_get("created_at").ok().flatten(),
-                    account: r.try_get("account").unwrap_or_default(),
-                    channel: r.try_get("channel").unwrap_or_default(),
                 }
             })
             .collect())
@@ -1839,7 +1892,7 @@ impl IndexRepo for DoltRepo {
             format!(
                 "SELECT e.edge_uuid, e.src_document_uuid, e.src_anchor_uuid, \
                     e.dst_document_uuid, e.dst_anchor_uuid, e.label, e.kind, \
-                    m.conversation_name AS dst_title \
+                    m.name AS dst_title \
              FROM {} e \
              LEFT JOIN {} m INDEXED BY grid_rows_by_document \
                ON m.document_uuid = e.dst_document_uuid AND m.is_document = 1 \
