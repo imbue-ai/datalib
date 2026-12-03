@@ -320,7 +320,11 @@ Four producers, each needing less of a provider than the one before:
   "datalib_contacts"`.
 - **A source about people**, through `contact-common`: an address-book
   card, a LinkedIn connection, a Facebook friend. Each
-  is a document of its own, and carries its source contact.
+  is a document of its own, and carries its source contact. An address
+  book's cards sit in its books; a source that lists the people it
+  knows files their cards under one `People` place (kind `People`,
+  `contact_common::people_node`), which it emits once and which has no
+  record upstream: LinkedIn's connections and Facebook's friends.
 - **A chat provider, for what only it knows**, in
   `NormalizedChat::contacts`: Slack's profiles (names, title, avatar,
   the email), WhatsApp's address book (`JidNames::contact`), Signal's

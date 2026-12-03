@@ -189,6 +189,7 @@ rust_test(
     deps = [
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/migrate_config:datalib_migrate_config",
+        "//datalib/backend/pin:datalib_pin",
         "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:runfiles",
     ],
@@ -237,6 +238,7 @@ rust_test(
         "//datalib/backend/dag:datalib_pipeline_bin",
         "//datalib/backend/etl/providers/calendar:split_fixture",
         "//datalib/backend/etl/providers/sms_backup_restore:tng_fixture",
+        "//datalib/backend/etl/sqlite_mirror:tng_catalog",
         "//tests/fixtures:ingested/inference_cache.sqlite",
         "//tests/fixtures:ingested/rendered.tar",
         "//tests/fixtures:ingested/search_index.sqlite",
@@ -254,6 +256,7 @@ rust_test(
         "EMBED_MODEL": "$(rootpath //third-party/embedding_models:embeddinggemma)",
         "INGESTED_RENDERED_TAR": "$(rootpath //tests/fixtures:ingested/rendered.tar)",
         "INSTA_WORKSPACE_ROOT": ".",
+        "LIGHTROOM_TNG_CATALOG": "$(rootpath //datalib/backend/etl/sqlite_mirror:tng_catalog)",
         "SEARCH_INDEX_CACHE": "$(rootpath //tests/fixtures:ingested/inference_cache.sqlite)",
         "SEARCH_INDEX_GRID": "$(rootpath //tests/fixtures:ingested/search_index.sqlite)",
         "SEARCH_PROMPTS": "$(rootpath //tests/fixtures:ingested/search_prompts.tsv)",

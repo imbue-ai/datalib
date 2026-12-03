@@ -230,6 +230,7 @@ A person is found by the part they played:
 | `rating:` | (not a person) a photo's stars, and the stars you gave anything, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
 | `pick:` | (not a person) `pick:up` or `pick:down`: a Lightroom photo picked or rejected, and what you gave a thumbs up or down |
 | `comment:` | (not a person) what you wrote a comment on whose words hold the value: `comment:"warp nine"` |
+| `time_zone:` | (not a person) `time_zone:unknown`: a photo whose camera recorded no time zone, in a source that names none (Lightroom's `capture_time_zone`), so its time was read as UTC. The one value it takes |
 | `collection:` (also `album:`) | (not a person) the collections a photo is in: in Lightroom its collections, the Quick Collection, a saved book, slideshow, print or web gallery, and a publish service's collections (Flickr, Hard Drive, …). A collection inside a set answers to its own name, each set's name above it, and its whole path, `"Trips › Japan"`. A smart collection is a saved search, not a list of photos, and is not one |
 
 The value can be:

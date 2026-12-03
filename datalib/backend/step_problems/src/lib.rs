@@ -471,11 +471,6 @@ fn seen(file: &Path) -> Seen {
         .collect()
 }
 
-/// What each file held when last read, so a reader asked again (the
-/// Manage screen asks on every refresh) opens only the files that moved.
-static READ: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (Seen, Held)>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
-
 /// How many times this process has opened each file to read its problems.
 static OPENED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, usize>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -491,28 +486,6 @@ pub fn times_opened(file: &Path) -> usize {
         .unwrap_or(0)
 }
 
-/// What the last read of `file` found, without looking at the file.
-fn last_read(file: &Path) -> Option<Held> {
-    READ.lock()
-        .expect("unpoisoned")
-        .get(file)
-        .map(|(_, held)| held.clone())
-}
-
-async fn read_cached(file: &Path, plain: bool) -> Result<Held> {
-    let before = seen(file);
-    if let Some((was, held)) = READ.lock().expect("unpoisoned").get(file) {
-        if *was == before {
-            return Ok(held.clone());
-        }
-    }
-    let held = read_with(file, plain).await?;
-    READ.lock()
-        .expect("unpoisoned")
-        .insert(file.to_path_buf(), (before, held.clone()));
-    Ok(held)
-}
-
 /// One step's problems, or why they could not be read.
 #[derive(Debug)]
 pub struct OfStep {
@@ -522,12 +495,6 @@ pub struct OfStep {
     /// download's problem names to the grid row it belongs to.
     pub items: Vec<(String, String)>,
     pub unread: Vec<String>,
-    /// The step is writing its doltlite stores, so they were not opened
-    /// (`of_steps_but_writing`): the rows they held when last read, empty
-    /// if this process never read them.
-    pub as_last_read: Vec<ProblemRow>,
-    /// Whether any store was left unopened for that reason.
-    pub held_back: bool,
     /// Stores in another shape than this build reads, whose problems are
     /// read once the step runs again and rewrites them. Not a failure: a
     /// step turned off after an upgrade keeps one for good.
@@ -538,35 +505,15 @@ pub struct OfStep {
 /// directly in its folder (a `.doltlite_db` read at `main`, or a plain
 /// `.sqlite` file, its own `problems.sqlite` among them).
 pub async fn of_step(data_root: &Path, step_id: &str) -> OfStep {
-    of_step_with(data_root, step_id, false).await
-}
-
-/// [`of_step`], but while `writing`, a `.doltlite_db` is not opened: it
-/// changes at every seal, so each call would reopen it, and reopening a
-/// large store during a sync has taken seconds. Its rows are then what
-/// the last read found. A plain `.sqlite` file is read either way.
-pub async fn of_step_with(data_root: &Path, step_id: &str, writing: bool) -> OfStep {
     let mut out = OfStep {
         step_id: step_id.to_string(),
         rows: Vec::new(),
         items: Vec::new(),
         unread: Vec::new(),
-        as_last_read: Vec::new(),
-        held_back: false,
         other_shape: Vec::new(),
     };
     for (file, plain) in store_files(data_root, step_id) {
-        let read = if !plain && writing {
-            out.held_back = true;
-            if let Some(held) = last_read(&file) {
-                out.as_last_read.extend(held.rows);
-                out.items.extend(held.items);
-            }
-            continue;
-        } else {
-            read_cached(&file, plain).await
-        };
-        match read {
+        match read_with(&file, plain).await {
             Ok(held) => {
                 if held.other_shape {
                     out.other_shape.push(file.clone());
@@ -585,21 +532,11 @@ pub async fn of_step_with(data_root: &Path, step_id: &str, writing: bool) -> OfS
 /// to the grid row its record belongs to ([`link`]). A folder with no
 /// store holding either table gives none.
 pub async fn of_steps(data_root: &Path) -> Vec<OfStep> {
-    of_steps_but_writing(data_root, &std::collections::BTreeSet::new()).await
-}
-
-/// [`of_steps`], leaving unopened the doltlite stores of the steps in
-/// `writing`, the ones running now ([`of_step_with`]).
-pub async fn of_steps_but_writing(
-    data_root: &Path,
-    writing: &std::collections::BTreeSet<String>,
-) -> Vec<OfStep> {
     let steps = step_ids(data_root);
     let mut out = Vec::with_capacity(steps.len());
     for step in steps {
-        let read = of_step_with(data_root, &step, writing.contains(&step)).await;
+        let read = of_step(data_root, &step).await;
         if !read.rows.is_empty()
-            || read.held_back
             || !read.items.is_empty()
             || !read.unread.is_empty()
             || !read.other_shape.is_empty()
@@ -645,25 +582,45 @@ impl Unread for OfStep {
 }
 
 /// What the stores of a step look like now, for a reader that keeps what
-/// it made of them: an unchanged fingerprint, nothing to read again. A
-/// doltlite store of a step that is `writing` is not looked at, since a
-/// reader does not open it; it stands at what the last read of it saw.
+/// it made of them: an unchanged fingerprint, nothing to read again.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Fingerprint(Vec<(PathBuf, Option<Seen>)>);
+pub struct Fingerprint(Vec<(PathBuf, Seen)>);
 
-pub fn fingerprint(data_root: &Path, step_id: &str, writing: bool) -> Fingerprint {
+impl Fingerprint {
+    /// One line a store: its path, then each file's modification time in
+    /// nanoseconds and its size, `-` for one that is not there. Two equal
+    /// fingerprints give the same text, so a reader in another process
+    /// can keep it and compare. Each path is written under `data_root`,
+    /// so a library copied to another path keeps no text of the old one.
+    pub fn to_text(&self, data_root: &Path) -> String {
+        let stamp = |t: &Option<std::time::SystemTime>| {
+            t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or("-".to_string(), |d| d.as_nanos().to_string())
+        };
+        self.0
+            .iter()
+            .map(|(path, files)| {
+                let files = files
+                    .iter()
+                    .map(|(at, len)| {
+                        let len = len.map_or("-".to_string(), |n| n.to_string());
+                        format!("{} {len}", stamp(at))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let path = path.strip_prefix(data_root).unwrap_or(path);
+                format!("{}\t{files}\n", path.display())
+            })
+            .collect()
+    }
+}
+
+pub fn fingerprint(data_root: &Path, step_id: &str) -> Fingerprint {
     Fingerprint(
         store_files(data_root, step_id)
             .into_iter()
-            .map(|(file, plain)| {
-                let now = if writing && !plain {
-                    READ.lock()
-                        .expect("unpoisoned")
-                        .get(&file)
-                        .map(|(was, _)| was.clone())
-                } else {
-                    Some(seen(&file))
-                };
+            .map(|(file, _)| {
+                let now = seen(&file);
                 (file, now)
             })
             .collect(),
@@ -767,7 +724,7 @@ pub fn step_ids(data_root: &Path) -> Vec<String> {
 }
 
 /// The steps of one group, `<group>/<function>`, in order.
-pub fn steps_of_group(data_root: &Path, group: &str) -> Vec<String> {
+fn steps_of_group(data_root: &Path, group: &str) -> Vec<String> {
     sorted_dirs(&data_root.join(group))
         .iter()
         .filter_map(|f| f.file_name().and_then(|n| n.to_str()))
@@ -809,10 +766,7 @@ fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
 }
 
 mod counted;
-mod document;
 pub use counted::{counts_of_steps_but_writing, CountOfStep, Tallied, Tallies};
-pub use document::MAX_ROWS as MAX_DOCUMENT_ROWS;
-pub use document::{of_document, OfDocument};
 
 #[cfg(test)]
 mod tests;

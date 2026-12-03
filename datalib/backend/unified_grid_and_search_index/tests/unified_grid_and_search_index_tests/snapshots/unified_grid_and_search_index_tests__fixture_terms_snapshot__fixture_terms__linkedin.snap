@@ -2,6 +2,8 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-8293-b542-994be3103225  People
+  title: People
 00000000-0000-8027-9f1f-73b03617467e  LinkedIn Chat
   title: Jean-Luc Picard, William Riker
   name: data@enterprise.starfleet.test

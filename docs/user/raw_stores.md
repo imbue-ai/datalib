@@ -5330,8 +5330,9 @@ record of which backups are held.
    (`SELECT last_status, last_success_at_utc, last_error FROM steps WHERE step = '<source id>/ingest'`).
 
 4. **What render left out** is in the render step's own store: a
-   `capture_time_assumed_utc` warning on each photo read as UTC, and one
-   `skip_xmp` problem when the XMP is not mirrored.
+   `capture_time_assumed_utc` warning counting the photos read as UTC
+   (`time_zone:unknown` lists them), and one `skip_xmp` problem when the
+   XMP is not mirrored.
 
 ## Linear (`linear`)
 

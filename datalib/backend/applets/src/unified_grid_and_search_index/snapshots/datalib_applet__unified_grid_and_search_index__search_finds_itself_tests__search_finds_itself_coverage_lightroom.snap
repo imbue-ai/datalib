@@ -40,6 +40,8 @@ terms: place:
   checked: tng_lightroom 3
 terms: rating:
   checked: tng_lightroom 3
+terms: time_zone:
+  checked: tng_lightroom 2
 terms: with:
   checked: tng_lightroom 6
 touched_at:
