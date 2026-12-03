@@ -10,7 +10,8 @@
 /// A `<details>` block is folded on the page, and left out here — a
 /// reply's Thinking is not the reply — unless the text is nothing else:
 /// then one block reads as its summary and contents, as on a tool call's
-/// own row, and several as their summaries.
+/// own row, and several as their summaries. A summary that is the start
+/// of its contents, cut or whole, is not read twice.
 pub fn plain_text(markdown: &str, limit: usize) -> String {
     let mut out = Words::default();
     let mut folded: Option<Folded> = None;
@@ -65,6 +66,9 @@ pub fn plain_text(markdown: &str, limit: usize) -> String {
         return out.text;
     }
     if let (1, Some(body)) = (blocks, first_body) {
+        if body.text.starts_with(summaries.text.trim_end_matches('…')) {
+            return body.text;
+        }
         summaries.push(&body.text);
     }
     summaries.text
@@ -585,6 +589,26 @@ mod tests {
                  {\n  \"command\": \"ls /holodeck\"\n}\n```\n\n</details>"
             ),
             "Tool use: Bash { \"command\": \"ls /holodeck\" }"
+        );
+    }
+
+    /// A harness message is folded under its own first line; its row
+    /// read that line twice.
+    #[test]
+    fn a_summary_its_contents_begin_with_is_read_once() {
+        assert_eq!(
+            text(
+                "<details><summary>Approved command prefix saved:</summary>\n\n\
+                 Approved command prefix saved:\n- [\"tricorder\", \"scan\"]\n\n</details>"
+            ),
+            "Approved command prefix saved: - [\"tricorder\", \"scan\"]"
+        );
+        assert_eq!(
+            text(
+                "<details><summary>Caveat: the readings below came from the …</summary>\n\n\
+                 Caveat: the readings below came from the long-range sensors.\n\n</details>"
+            ),
+            "Caveat: the readings below came from the long-range sensors."
         );
     }
 
