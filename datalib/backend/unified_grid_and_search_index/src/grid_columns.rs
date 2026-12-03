@@ -52,8 +52,10 @@ impl View for GridColumn {
             GridColumn::SourceRef => same(G::SourceId),
             GridColumn::Kind => same(G::Kind),
             // The Subject cell is its document's name or a card's chip,
-            // read beside the row: grouped by its document, kept to it.
-            GridColumn::SubjectRef => (SortBy::Column(G::DocumentUuid), Some(G::DocumentUuid)),
+            // read beside the row, and kept to its document. Only a
+            // document's own row holds the name, so a row inside one sorts
+            // after every document.
+            GridColumn::SubjectRef => (SortBy::Column(G::Name), Some(G::DocumentUuid)),
             // A document's title is its document row's, read beside the
             // row; nothing filters on it.
             GridColumn::DocumentRef => (SortBy::Column(G::DocumentUuid), None),

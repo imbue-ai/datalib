@@ -1534,7 +1534,7 @@ const authorFormatter: Formatter<Row> = (_r, _c, _v, _col, row) => {
 const columnOverrides: Record<string, Partial<Column<Row>>> = {
   source_ref: { width: 150 },
   kind: { width: 110 },
-  above_ref: { width: 180 },
+  above_ref: { width: 130 },
   contact_ref: { width: 180 },
   email: { width: 200 },
   phone: { width: 130 },

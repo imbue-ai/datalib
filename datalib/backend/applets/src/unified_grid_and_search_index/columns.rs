@@ -332,14 +332,13 @@ fn declared() -> Vec<ColumnSpec> {
             )
             .unsorted(),
         ColumnSpec::new("kind", "Type", ColumnType::Text),
-        ColumnSpec::new("subject_ref", "Subject", ColumnType::Identities)
-            .describe(
-                "What the row belongs to: its conversation, thread, page or event, by name; \
+        ColumnSpec::new("subject_ref", "Subject", ColumnType::Identities).describe(
+            "What the row belongs to: its conversation, thread, page or event, by name; \
                  a conversation with no title of its own, the people it is named after, as \
                  chips; a contact's own row, the contact, as a chip. `subject:` finds it by \
-                 name.",
-            )
-            .unsorted(),
+                 name. Sorting by it orders the documents by name, and the rows inside them \
+                 after.",
+        ),
         ColumnSpec::new("above_ref", "In", ColumnType::Identities)
             .describe(
                 "Where the row's document sits, top first: a channel and its workspace, a \
