@@ -47,16 +47,6 @@ async fn run(
     read(&file_of(root, STEP)).await.unwrap()
 }
 
-/// Writes a `config.toml` naming `steps`, the steps a reader of every
-/// step's problems opens.
-fn configure(root: &Path, steps: &[&str]) {
-    let text: String = steps
-        .iter()
-        .map(|id| format!("[[steps]]\nid = \"{id}\"\ncommand = \"true\"\n\n"))
-        .collect();
-    std::fs::write(root.join("config.toml"), text).unwrap();
-}
-
 fn keys(rows: &[ProblemRow]) -> Vec<&str> {
     rows.iter().map(|r| r.scope_key.as_str()).collect()
 }
@@ -213,7 +203,6 @@ async fn insert(pool: &sqlx::SqlitePool, row: &ProblemRow) {
 async fn a_steps_problems_are_its_stores_rows_as_last_sealed() {
     let dir = tempfile::tempdir().unwrap();
     let step = "riker/ingest";
-    configure(dir.path(), &[step]);
     let store = dir.path().join(step).join("entities.doltlite_db");
     std::fs::create_dir_all(store.parent().unwrap()).unwrap();
     let pool = datalib_etl::doltlite_raw::open(&store, &[]).await.unwrap();
@@ -313,7 +302,6 @@ async fn a_problems_table_in_another_shape_is_reported_by_its_recorded_shape() {
     assert!(read.unread.is_empty(), "{:?}", read.unread);
     assert!(read.rows.is_empty());
     assert_eq!(read.other_shape, [file_of(dir.path(), STEP)]);
-    configure(dir.path(), &[STEP]);
     let steps = of_steps(dir.path()).await;
     assert_eq!(steps.len(), 1, "the step is listed for what it holds");
 
@@ -436,26 +424,4 @@ fn what_could_not_be_read_is_said_once_while_it_lasts() {
     let pass3: BTreeSet<Said> = [one("old.doltlite_db", true)].into();
     assert!(newly(&pass1, &pass3).is_empty());
     assert_eq!(newly(&pass3, &pass1), [one("locked", false)], "back again");
-}
-
-/// A folder renamed by hand beside a step's (`ingest.delete_me`) was read
-/// as a step of its own: its old store was refused on every Manage
-/// refresh, and its problems would have counted. The steps are the
-/// config's, not the folders under the root.
-#[tokio::test]
-async fn a_folder_the_config_does_not_name_is_not_a_step() {
-    let dir = tempfile::tempdir().unwrap();
-    configure(dir.path(), &["yolink/ingest"]);
-    for step in ["yolink/ingest", "yolink/ingest.delete_me"] {
-        let mut file = StepFile::open(dir.path(), step, at(1)).await.unwrap();
-        file.record(vec![row_of(found("messages:1", step), "yolink")])
-            .await
-            .unwrap();
-        file.finish(&[], Ended::Succeeded).await.unwrap();
-    }
-
-    assert_eq!(step_ids(dir.path()), ["yolink/ingest"]);
-    let steps = of_steps(dir.path()).await;
-    let ids: Vec<&str> = steps.iter().map(|s| s.step_id.as_str()).collect();
-    assert_eq!(ids, ["yolink/ingest"]);
 }

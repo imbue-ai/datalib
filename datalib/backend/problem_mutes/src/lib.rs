@@ -571,11 +571,6 @@ mod tests {
         muted: &HashSet<String>,
     ) -> HashMap<Counter, Counted> {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("config.toml"),
-            "[[steps]]\nid = \"enterprise/render_markdown\"\ncommand = \"true\"\n",
-        )
-        .unwrap();
         let stamp = datalib_time::split_stamp("2370-01-01T00:00:00+02:00");
         let mut file =
             datalib_step_problems::StepFile::open(dir.path(), "enterprise/render_markdown", stamp)
@@ -789,11 +784,6 @@ mod tests {
     async fn callers_that_ask_at_once_share_one_read() {
         let dir = tempfile::tempdir().unwrap();
         let step = "enterprise/render_markdown";
-        std::fs::write(
-            dir.path().join("config.toml"),
-            "[[steps]]\nid = \"enterprise/render_markdown\"\ncommand = \"true\"\n",
-        )
-        .unwrap();
         let stamp = datalib_time::split_stamp("2370-01-01T00:00:00+02:00");
         let mut file = datalib_step_problems::StepFile::open(dir.path(), step, stamp)
             .await

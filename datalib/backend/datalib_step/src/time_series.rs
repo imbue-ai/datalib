@@ -329,15 +329,6 @@ mod tests {
             .unwrap();
         db.close().await;
 
-        let config: String = [
-            "riker/ingest",
-            "riker/render_time_series",
-            &crate::unified_grid_and_search_index::out_rel(),
-        ]
-        .iter()
-        .map(|id| format!("[[steps]]\nid = \"{id}\"\ncommand = \"true\"\n\n"))
-        .collect();
-        std::fs::write(root.join("config.toml"), config).unwrap();
         let render = StepEnv {
             step: "riker/render_time_series".into(),
             group: "riker".into(),
