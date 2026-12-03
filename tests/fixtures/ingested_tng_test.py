@@ -1931,6 +1931,53 @@ class IngestedTngPipelineTest(unittest.TestCase):
             worf,
             "the reactor added",
         )
+        # A diff keeps the tree of what it compares, pruned to what
+        # changed: every parent its rows and nodes name is one of its own
+        # nodes.
+        for group in DIFF_GROUPS:
+            self.assertGreater(
+                int(
+                    self._scalar(
+                        self._index_db,
+                        "SELECT COUNT(*) FROM grid_rows "
+                        f"WHERE source_id = '{group}' AND parent_uuid IS NOT NULL;",
+                    )
+                ),
+                0,
+                f"{group}'s rows name parents, or the checks below prove nothing",
+            )
+            for table in ("grid_rows", "data_nodes"):
+                self.assertEqual(
+                    self._query(
+                        self._index_db,
+                        f"SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM {table} c "
+                        f"WHERE c.source_id = '{group}' AND c.parent_uuid IS NOT NULL "
+                        "AND NOT EXISTS (SELECT 1 FROM data_nodes n "
+                        "WHERE n.uuid = c.parent_uuid AND n.source_id = c.source_id) "
+                        "ORDER BY 1;",
+                    ),
+                    [],
+                    f"every parent {group}'s {table} name is one of its own nodes",
+                )
+        # Each container above a change, and how what lies under it
+        # differs: Maquis.vcf went with all its contacts, and the Bridge
+        # book and #bridge saw a mix.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT source_id || '|' || kind || '|' || conversation_name || '|' "
+                "|| diff_status FROM grid_rows "
+                f"WHERE source_id IN ({_sql_in(DIFF_GROUPS)}) AND document_uuid IS NULL "
+                "ORDER BY 1;",
+            ),
+            [
+                "slack-diff|Slack Channel|#bridge|modified",
+                "slack-diff|Slack Workspace|USS Enterprise NCC-1701-D|modified",
+                "tng_contacts-diff|Address book|Bridge|modified",
+                "tng_contacts-diff|Address book|Maquis|removed",
+            ],
+            "the diffs' containers",
+        )
 
         # PDFs specifically: 4 renderable documents, 5 pages between
         # them (the scanned blueprints are recorded but not rendered,

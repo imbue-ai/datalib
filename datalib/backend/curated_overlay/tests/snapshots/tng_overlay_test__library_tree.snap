@@ -375,9 +375,19 @@ Manage  [area]
     tng_contacts-diff  [group]
       render_markdown  [step]
       embed  [step]
+      Bridge  [Address book]
+        - Data  (Contact)
+        - Jean-Luc Picard  (Contact)
+        - Worf  (Contact)
+      Maquis  [Address book]
+        - Kalita  (Contact)
+        - Ro Laren  (Contact)
     slack-diff  [group]
       render_markdown  [step]
       embed  [step]
+      USS Enterprise NCC-1701-D  [Slack Workspace]
+        #bridge  [Slack Channel]
+          - #bridge  (Slack Thread)
   Indexes  [area]
     Grid and Search Index  [group]
       unified_grid_and_search_index  [step]

@@ -30,6 +30,7 @@ use datalib_schema::data_nodes::{
     DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL, PLACE_INDEX,
     TREE_INDEXES,
 };
+use datalib_schema::diff_status::DiffStatus;
 use datalib_schema::documents::DDL as DOCUMENTS_TABLE_DDL;
 use datalib_schema::edges::{EdgeKind, EdgeRow, DDL as EDGES_DDL, EDGE_KINDS_DDL};
 use datalib_schema::filings::{FilingRow, DDL as FILINGS_DDL};
@@ -1449,6 +1450,9 @@ pub struct RenderedNode {
     pub source_label: String,
     pub render_unit_key: String,
     pub render_version: u32,
+    /// How what lies under it differs, on a diff group's container;
+    /// `None` on every real source's node.
+    pub diff_status: Option<DiffStatus>,
 }
 
 impl RenderedNode {
@@ -1466,6 +1470,14 @@ impl RenderedNode {
             source_label: source_label.into(),
             render_unit_key: render_unit_key.into(),
             render_version,
+            diff_status: None,
+        }
+    }
+
+    pub fn differing(self, status: DiffStatus) -> Self {
+        RenderedNode {
+            diff_status: Some(status),
+            ..self
         }
     }
 
@@ -1482,13 +1494,20 @@ impl RenderedNode {
             source_label: self.source_label.clone(),
             renderer_version: format!("{RENDERER_VERSION}.{}", self.render_version),
             render_unit_key: self.render_unit_key.clone(),
+            diff_status: self.diff_status.map(|s| s.as_str().to_string()),
         }
     }
 
     /// Read back from a store: its row there and its `data_nodes` row.
-    /// `None` for a provider tag this build does not know.
+    /// `None` for a provider tag or a `diff_status` this build does not
+    /// know.
     pub fn from_rows(row: RenderedNodeRow, node: DataNodeRow) -> Option<Self> {
+        let diff_status = match row.diff_status.as_deref() {
+            None => None,
+            Some(s) => Some(DiffStatus::parse(s)?),
+        };
         Some(RenderedNode {
+            diff_status,
             provider: Provider::parse(&row.provider)?,
             render_version: row
                 .renderer_version
