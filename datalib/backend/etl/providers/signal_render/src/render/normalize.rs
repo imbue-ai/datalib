@@ -4,7 +4,6 @@
 //! types, so one renderer serves it and the seven other chat sources
 //! alike.
 
-use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_handle::Handle;
 use std::collections::HashMap;
 
@@ -21,7 +20,7 @@ use super::parse::{ParsedChat, ParsedChatItem, ParsedRecipient, ParsedSignal};
 /// `problems` row on that document rather than a skip nobody sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unrendered {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub why: String,
 }
 
@@ -34,7 +33,7 @@ pub fn to_chats(parsed: &ParsedSignal, source_id: &str) -> (Vec<NormalizedChat>,
     for doc in &parsed.docs {
         let Some(chat) = parsed.chats.get(&doc.chat_id) else {
             unrendered.push(Unrendered {
-                markdown_uuid: ids::chat(source_id, &doc.chat_id).uuid,
+                document_uuid: ids::chat(source_id, &doc.chat_id).uuid,
                 why: format!(
                     "its messages name chat {}, which the parse did not read",
                     doc.chat_id
@@ -91,15 +90,13 @@ pub fn to_chats(parsed: &ParsedSignal, source_id: &str) -> (Vec<NormalizedChat>,
             upstream_account: None,
             // Signal Android backups expose no per-thread web URL.
             source_url: None,
-            org_uuid: None,
-            org_name: None,
             render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
-                markdown_uuid: chat_id.uuid,
+                document_uuid: chat_id.uuid,
                 source_ref: None,
                 items,
             }],
-            contacts: contacts_of(recipients, &doc.items, source_id),
+            account_handles: Vec::new(),
             inputs: inputs.declared(),
         });
     }
@@ -150,6 +147,9 @@ fn to_item(
             byte_len: None,
             source_url: None,
             ref_id: Some(a.ref_id.clone()),
+            key: Some(datalib_etl_chat_common::FileKey::of::<
+                datalib_etl_signal::ingest::schema_raw::ChatItemAttachmentRow,
+            >(&a.ref_id)),
         })
         .collect();
 
@@ -262,7 +262,9 @@ fn named_after(
 /// A recipient's handles: their number, where the backup has it, and
 /// their ACI. The number first, so one link covers every app that
 /// reaches them by it; a recipient known by PNI alone has none.
-fn handles_of(r: &ParsedRecipient) -> Vec<Handle> {
+/// Every handle Signal has for a recipient: their number, then their
+/// ACI. A group or the account has neither.
+pub(super) fn handles_of(r: &ParsedRecipient) -> Vec<Handle> {
     [
         r.identifier.as_deref().and_then(Handle::tel),
         r.aci.as_deref().and_then(Handle::signal_aci),
@@ -282,32 +284,6 @@ fn author_handle(
     recipients
         .get(&item.author_id)
         .and_then(|r| handles_of(r).into_iter().next())
-}
-
-/// Signal's own account of each person who wrote in the render unit: the
-/// name the backup shows and every handle it has for them. This is
-/// where a number and an ACI are tied together, so a link made through
-/// either finds the other.
-fn contacts_of(
-    recipients: Lookup<'_, HashMap<String, ParsedRecipient>>,
-    items: &[ParsedChatItem],
-    source_id: &str,
-) -> Vec<NormalizedContact> {
-    let mut seen = std::collections::HashSet::new();
-    items
-        .iter()
-        .filter(|i| !i.outgoing)
-        .filter(|i| seen.insert(i.author_id.clone()))
-        .filter_map(|i| recipients.get(&i.author_id))
-        .filter_map(|r| {
-            let handles = handles_of(r);
-            let first = handles.first()?;
-            let mut c = NormalizedContact::new(source_id, first.as_str(), ContactKind::Person);
-            c.names = r.display_name.iter().cloned().collect();
-            c.handles = handles.into_iter().map(ContactHandle::of).collect();
-            Some(c)
-        })
-        .collect()
 }
 
 fn author_kind(
@@ -367,7 +343,7 @@ mod tests {
         assert_eq!(chats[0].chat_uuid, ids::chat("signal", "1").uuid);
         assert_eq!(unrendered.len(), 1);
         assert_eq!(
-            unrendered[0].markdown_uuid,
+            unrendered[0].document_uuid,
             ids::chat("signal", "1701").uuid
         );
         assert!(unrendered[0].why.contains("1701"), "{}", unrendered[0].why);

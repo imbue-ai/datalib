@@ -7,14 +7,13 @@ use std::collections::HashMap;
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::people::account_contact;
 use datalib_etl_chat_common::render::{render_all as cc_render_all, RenderProfile};
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::TextFormat;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_block, md_link_dest};
 use datalib_etl_render::inputs::{changed_rows, Input, Inputs};
 use datalib_handle::Handle;
@@ -44,13 +43,14 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     }
 }
 
 pub fn render_posts(
     source: &Source<'_>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<FeedOutcome> {
     let Source {
         raw_dir,
@@ -110,6 +110,7 @@ pub fn render_posts(
         &profile(),
         &chats,
         source_id,
+        &datalib_etl::blob_cas::step_of_tree(raw_dir),
         &blobs,
         progress,
         on_doc_complete,
@@ -241,9 +242,7 @@ fn build_post_chats(
         let comment_payloads: Vec<&Value> = thread.comments.iter().map(|(_, c)| *c).collect();
         chats.push(NormalizedChat {
             named_after: Vec::new(),
-            contacts: account_contact(source_id, owner.handle.cloned())
-                .into_iter()
-                .collect(),
+            account_handles: owner.handle.cloned().into_iter().collect(),
             inputs: thread.inputs.declared(),
             id: format!("posts:{key}"),
             containers: Vec::new(),
@@ -258,11 +257,9 @@ fn build_post_chats(
             // Whole-post linkout on the thread header / chat-level row.
             source_url: nonempty(&thread.url).map(str::to_string),
             upstream_account: None,
-            org_uuid: None,
-            org_name: None,
             render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
-                markdown_uuid: post.uuid,
+                document_uuid: post.uuid,
                 source_ref: None,
                 items,
             }],
@@ -367,6 +364,7 @@ fn linkout(url: &str) -> Vec<NormalizedAttachment> {
             byte_len: None,
             source_url: Some(u.to_string()),
             ref_id: None,
+            key: None,
         }],
         None => Vec::new(),
     }

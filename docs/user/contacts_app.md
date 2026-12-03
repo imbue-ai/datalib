@@ -16,9 +16,10 @@ What a link gets you:
 - **Nothing re-renders.** Links sit over the view: no document changes,
   and nothing is indexed again, so a link costs nothing to make or undo.
 
-The app also holds **labels** on people and senders (`real`: in when
-the person or sender is not spam, out when it is) and every handle a
-person took off a contact. Nothing can rebuild it from the sources, so its history
+The app also holds every handle a person took off a contact. **Labels**
+on people and senders (`real`: in when the person or sender is not spam,
+out when it is) are the Annotations app's:
+[the Annotations app](annotations_app.md). Nothing can rebuild it from the sources, so its history
 keeps every change.
 
 This page is for an agent asked to do that work. It is the steps; the
@@ -53,7 +54,7 @@ part to read before you write:
 | `person` | recorded as the person's own decision, final, and never reviewed | **only when they asked for that very change** |
 
 The `person` routes are what the app's buttons call: `POST /link`,
-`POST /contacts`, `POST /label`, `POST /review/confirm` and the rest. The
+`POST /contacts`, `POST /review/confirm` and the rest. The
 store cannot tell who is on the other end of the token, so a link you
 make with `POST /link` reads as the person's own, carries no reason, and
 never appears for them to review. Confirming your own proposals erases
@@ -130,7 +131,7 @@ curl -H "Authorization: Bearer $TOKEN" "<origin>/applet/datalib_contacts/not_lin
 
 - `contacts`: every contact, as a table (`columns`, `rows`).
 - `review/items`: every contact or handle with anything proposed or
-  labelled, and who said so. `reviewed_at_utc` is when a person looked,
+  and who said so. `reviewed_at_utc` is when a person looked,
   and `decided_how` of `manual` is their own answer.
 - `not_linked`: every handle a person took off a contact, with the
   `reason` that proposed it where an agent had. Read these for what they
@@ -154,38 +155,30 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
       "name": "Will Riker",
       "handles": ["email:riker@enterprise.org", "tel:+12025550101"],
       "reason": "the same number is in the signature of his mail",
-      "confidence": 0.8,
-      "labels": [{"label": "real", "reason": "they wrote back", "confidence": 0.9}]
-    }],
-    "handles": [{
-      "handle": "email:offers@ferengi.test",
-      "labels": [{"label": "real", "applies": false, "reason": "one-way offers", "confidence": 0.7}]
+      "confidence": 0.8
     }]
   }'
 ```
 
 - `contacts` groups handles: into a new contact called `name`, or into
   an existing one with `contact_id` in place of `name`.
-- `handles` labels a sender with no contact to make.
 - `confidence` is 0 to 1, and the person reviews your least sure first.
   So give each one you can: a close call marked as one costs them less
   than a wrong one marked as sure.
-- A label is any word or phrase, kept as you write it ("Bridge crew");
-  one that differs from a label already held only in case is that
-  label. `applies` is `true` (the default) or `false`.
-  `real` is the one to work on, about whether a sender is spam; a label
-  on a contact is also what the person sees in the Library tree under
-  *Contacts*, once they say *Yes* to it.
+- Labels go to the Annotations app, not here: a batch that still
+  carries `labels`, or a sender's own under `handles`, is refused whole
+  with a 409 that names `POST /applet/datalib_annotations/proposals`
+  ([the Annotations app](annotations_app.md)).
 
 The answer says what landed and what did not:
 
 ```json
-{"contacts_created": 1, "linked": 2, "labelled": 2, "skipped": []}
+{"contacts_created": 1, "linked": 2, "skipped": []}
 ```
 
 **Read `skipped`: the call still answers 200.** Each entry has a `what`
 and a `why`: a handle someone else holds, a pair the person turned down,
-a label they answered the other way, something that is not a handle. A
+something that is not a handle. A
 person's word stands, so don't send it again under another name. You
 may send a batch again over your own rows nobody has reviewed yet.
 
@@ -200,9 +193,8 @@ opens your suggestions, the least sure first, each with *Yes* and *No*;
 the person's page shows those about them too. `suggestions` answers what
 they see.
 
-*Yes* makes it theirs. *No* takes your links into `not_linked` and turns
-your labels around, and a contact of yours left holding nothing goes with
-them. If they add a handle you suggested for someone else to another
+*Yes* makes it theirs. *No* takes your links into `not_linked`, and a
+contact of yours left holding nothing goes with them. If they add a handle you suggested for someone else to another
 contact, your suggestion loses it the same way. All of it comes back to
 you in `review/items` and `not_linked`.
 
@@ -216,6 +208,5 @@ theirs. `from:me` then reaches every handle on that contact, as
 
 ## What it does not do yet
 
-Labels are not in search: there is no `label:real` to filter by, so a
-label shows only on the contacts card. The reference's [Not built](../dev/contacts.md#not-built)
-has the rest.
+The reference's [Not built](../dev/contacts.md#not-built) says what is
+still to come.

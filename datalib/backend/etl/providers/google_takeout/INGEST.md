@@ -74,7 +74,7 @@ form's.
 |---|---|
 | `maps_reviews` | `maps_reviews` |
 | `maps_saved_places` | `maps_saved_places` |
-| `maps_photos` | `maps_photos` (bytes in the blob CAS) |
+| `maps_photos` | `maps_photos`, `maps_photo_files` (the media's edge; bytes in the blob CAS) |
 | `youtube_watch_history` | `youtube_watch_history` |
 | `youtube_subscriptions` | `youtube_subscriptions` |
 | `google_chat` | `chat_groups`, `chat_users`, `chat_messages`, `chat_attachments` |
@@ -202,18 +202,22 @@ or stamped with its problem. Each kind is a `problems` row:
   header. It deletes nothing, where a `messages.json` whose list is
   empty, or a bills table with no rows, empties what it holds.
 - **A Chat attachment** is a file a message names, or one of its
-  earlier versions does (`previous_message_versions`).
-- **A Chat or Gemini attachment** that is not in the export is a
-  `not_found` warning on its edge (`chat_attachments:<message>#<name>`,
-  `gemini_attachments:<activity>#<name>`), and one that is there but
+  earlier versions does (`previous_message_versions`). Its ref is
+  `<message>/<name>` and a Gemini one's `<activity>/<name>` (rung 6 of
+  the ladder): a name alone repeats across groups and exports, and a
+  page links each file by its key.
+- **A Chat or Gemini attachment** that is not in the export, or a Chat
+  one Google wrote one of several numbered files for, is a `not_found`
+  warning on its edge (`chat_attachments:<message>#<message>/<name>`,
+  `gemini_attachments:<activity>#<activity>/<name>`), and one that is there but
   will not read an error. The file naming it is stamped, so each run
   looks again for every edge with no bytes, and the row goes when the
   bytes land.
 - **A Maps photo whose media is missing or unreadable** lands its row
   without bytes and a `maps_photos:<stem>` problem, and its sidecar is
   left unstamped so the next run looks for the media again.
-- **A Voice attachment** that is not in the export is a `not_found`
-  warning, and one that is there but will not read an error, both as a
+- **A Voice attachment** that is not in the export, or that Google
+  wrote one of several numbered files for, is a `not_found` warning, and one that is there but will not read an error, both as a
   `skipped:google_voice:<hash>` row on the file naming it. That file is
   left unstamped: a Voice message names only the attachments it read, so
   reading the file again is the only way to add one. A real export can
@@ -255,6 +259,16 @@ follows Google:
   `hChatLog` is a thread, an `haudio` a call of the kind its
   `rel="tag"` links name (`…/voice#placed`), else its title's first
   word. A file that is neither is a `skipped:google_voice` row.
+- A Chat attachment's or a Voice picture's file is not always named as
+  its record names it (`src/ingest/attachment_path.rs`). Google writes
+  `?` and `%` as `_` (a Chat name that was a URL's query), cuts a long
+  name short and keeps its extension, and adds an extension to a name
+  that has none (a Voice picture's `<img src>`). The file is the one
+  whose name, so rewritten, is the longest prefix of the record's. Where
+  two names were cut to one, Google numbers the later files (`x.jpg`,
+  `x(1).jpg`) and nothing says which file was which; that attachment is
+  a `not_found` warning saying how many files it could be, rather than
+  a guess.
 - A Maps photo's sidecar is named after its media, extension and all:
   `<photo>.jpg.json` describes `<photo>.jpg`.
 - A Gemini entry's links are percent-encoded (`Prime%20Directive.pdf`), and

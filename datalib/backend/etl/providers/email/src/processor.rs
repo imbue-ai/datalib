@@ -130,12 +130,12 @@ impl DataProcessor for EmailIngest {
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let db = ingest::RawDb::open(&ingest::db_path_for(&self.raw_path)).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
-        ctx.run_store(pool, Some(cas_pool), |sealer| async {
-            Ok(match &self.mode {
+        ctx.run_store(pool, Some(cas_pool), |sealer| async move {
+            let method = match &self.mode {
                 ExtractMode::Jmap(sync) => {
                     let s = ingest::fetch(ingest::FetchOptions {
-                        db,
-                        sealer: Some(sealer),
+                        db: db.clone(),
+                        sealer: Some(sealer.clone()),
                         hostname: sync.hostname.clone(),
                         latchkey: self.latchkey.clone(),
                         account_id: sync.account_id.clone(),
@@ -197,8 +197,8 @@ impl DataProcessor for EmailIngest {
                         None => None,
                     };
                     let s = ingest::gmail_api::fetch(ingest::gmail_api::FetchOptions {
-                        db,
-                        sealer: Some(sealer),
+                        db: db.clone(),
+                        sealer: Some(sealer.clone()),
                         config: gmail.clone(),
                         latchkey: self.latchkey.clone(),
                         takeout: takeout.clone(),
@@ -248,7 +248,7 @@ impl DataProcessor for EmailIngest {
                         ));
                     }
                     let s = ingest::mbox::fetch(ingest::mbox::FetchOptions {
-                        db,
+                        db: db.clone(),
                         input_path: input_path.clone(),
                         account_config: ingest::mbox::MboxAccountConfig {
                             account_id: account_config.account_id.clone(),
@@ -264,8 +264,8 @@ impl DataProcessor for EmailIngest {
                     })
                     .await?;
                     if s.unchanged {
-                        return Ok("mbox unchanged since it was last read".to_string());
-                    }
+                        "mbox unchanged since it was last read".to_string()
+                    } else {
                     format!(
                         "mailboxes={} threads={} emails={} removed={} blobs(stored={} skipped={}) parse_errors={}",
                         s.mailboxes_upserted,
@@ -276,10 +276,11 @@ impl DataProcessor for EmailIngest {
                         s.blobs_skipped,
                         s.parse_errors,
                     )
+                    }
                 }
                 ExtractMode::AppleMail(sync) => {
                     let s = ingest::apple_mail::fetch(ingest::apple_mail::FetchOptions {
-                        db,
+                        db: db.clone(),
                         path: sync.path(),
                         account: ingest::apple_mail::AppleMailAccountConfig {
                             account: sync.account.clone(),
@@ -308,7 +309,31 @@ impl DataProcessor for EmailIngest {
                         s.read_errors,
                     )
                 }
-            })
+            };
+            let scanned = ingest::remote_images::list(&db).await?;
+            let allows = ctx.allows();
+            let threads = if allows.is_empty() {
+                Default::default()
+            } else {
+                ingest::remote_images::unheld_threads(&db, ctx.name).await?
+            };
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
+                ingest::schema_raw::RemoteMediaRow,
+            >(
+                datalib_etl_web::remote_media::Options {
+                    blob_size_limit_bytes: self.blob_size_limit_bytes,
+                    ..datalib_etl_web::remote_media::Options::of_run(
+                        db.pool(),
+                        db.cas(),
+                        ctx,
+                        &allows,
+                        Some(&sealer),
+                    )
+                },
+                |email_id: &str| threads.get(email_id).cloned(),
+            )
+            .await?;
+            Ok(format!("{method} remote_images(scanned={scanned}) {}", media.line()))
         })
         .await
     }

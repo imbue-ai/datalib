@@ -89,14 +89,14 @@ fn write_source(
     let uuids: Vec<String> = match ask.document {
         Some(d) => vec![d.to_string()],
         None => store
-            .markdown_rows()?
+            .document_rows()?
             .into_iter()
-            .map(|r| r.markdown_uuid)
+            .map(|r| r.document_uuid)
             .collect(),
     };
     for batch in uuids.chunks(BATCH) {
         for doc in store.index_docs(source, batch)? {
-            writeln!(out, "=== {source} {} {}", doc.markdown_uuid, doc.title)?;
+            writeln!(out, "=== {source} {} {}", doc.document_uuid, doc.title)?;
             if let Some(ends) = ends.filter(|_| ask.chunks) {
                 for (n, p) in doc.prompted(ends)?.iter().enumerate() {
                     writeln!(out, "--- chunk {n} {}\n{}", p.hash, p.prompt)?;

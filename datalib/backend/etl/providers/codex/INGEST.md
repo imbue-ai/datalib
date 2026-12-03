@@ -164,7 +164,8 @@ One document per thread, through chat-common. In line order:
   injected (a leading tag, or the `# AGENTS.md instructions` heading)
   — and otherwise a **Harness Message** aside, as is anything under the `developer` role, cut at
   `max_tool_result_bytes` like a tool output (a permissions primer is
-  4 KB, a model-switch note 9 KB);
+  4 KB, a model-switch note 9 KB) and folded into a collapsed block
+  titled by the tag it opens with or its first line;
 - `reasoning` with a summary is an **LLM Thinking** aside; an
   encrypted one with no summary adds nothing, which on 0.155 is every
   one of them — the thinking is ciphertext and the summary is empty;
@@ -189,5 +190,5 @@ Ids are minted through `datalib_id` under `IdNamespace::Codex`, with
 no account — a rollout names none — and each item's own stamp in the
 id's leading bits, to the second the row stores it. A thread's
 document carries no stamp: its row's is derived from its items, and an
-older line arriving would re-key its `/chat/` URL.
+older line arriving would re-key its `datalib:doc/…` name.
 `docs/dev/entity_ids.md` is the reference.

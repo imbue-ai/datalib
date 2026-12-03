@@ -368,17 +368,16 @@ mod locks {
     /// own on the file is closed: closing any descriptor on a file drops
     /// every POSIX lock this process holds on it.
     fn shared_lock_holder(probe: &std::fs::File) -> Option<i32> {
-        use std::os::fd::AsRawFd;
-        // SAFETY: an all-zero `flock` is a valid value of a plain C struct.
-        let mut lock: libc::flock = unsafe { std::mem::zeroed() };
-        lock.l_type = libc::F_WRLCK as _;
-        lock.l_whence = libc::SEEK_SET as _;
-        lock.l_start = SHARED_FIRST as _;
-        lock.l_len = SHARED_SIZE as _;
-        // SAFETY: `lock` lives across the call and the descriptor is open.
-        let rc = unsafe { libc::fcntl(probe.as_raw_fd(), libc::F_GETLK, &mut lock) };
-        assert_eq!(rc, 0, "F_GETLK: {}", std::io::Error::last_os_error());
-        (lock.l_type != libc::F_UNLCK as _).then_some(lock.l_pid)
+        use rustix::process::{Flock, FlockOffsetType, FlockType};
+        let wanted = Flock {
+            start: SHARED_FIRST as u64,
+            length: SHARED_SIZE as u64,
+            pid: None,
+            typ: FlockType::WriteLock,
+            offset_type: FlockOffsetType::Set,
+        };
+        let held = rustix::process::fcntl_getlk(probe, &wanted).expect("F_GETLK");
+        held.map(|lock| lock.pid.map_or(0, rustix::process::Pid::as_raw_pid))
     }
 
     /// A `doltlite` process opening the store read-only, waiting at
@@ -2367,11 +2366,11 @@ mod fts5 {
         let mut c = s.rw().await;
         ok(
             &mut c,
-            "CREATE TABLE terms (term_id INTEGER PRIMARY KEY, markdown_uuid TEXT, \
+            "CREATE TABLE terms (term_id INTEGER PRIMARY KEY, document_uuid TEXT, \
              uuid TEXT, kind TEXT, value TEXT)",
         )
         .await;
-        ok(&mut c, "CREATE INDEX terms_by_md ON terms (markdown_uuid)").await;
+        ok(&mut c, "CREATE INDEX terms_by_md ON terms (document_uuid)").await;
         ok(
             &mut c,
             "CREATE VIRTUAL TABLE terms_fts USING fts5(value, content='', \
@@ -2464,8 +2463,8 @@ mod fts5 {
         ok(
             &mut c,
             "DELETE FROM terms_fts WHERE rowid IN \
-             (SELECT term_id FROM terms WHERE markdown_uuid = 'd1'); \
-             DELETE FROM terms WHERE markdown_uuid = 'd1'",
+             (SELECT term_id FROM terms WHERE document_uuid = 'd1'); \
+             DELETE FROM terms WHERE document_uuid = 'd1'",
         )
         .await;
         assert_eq!(
@@ -2483,13 +2482,13 @@ mod fts5 {
         let (_s, mut c) = two_documents().await;
         ok(
             &mut c,
-            "INSERT INTO terms (term_id, markdown_uuid) VALUES (NULL, 'd3')",
+            "INSERT INTO terms (term_id, document_uuid) VALUES (NULL, 'd3')",
         )
         .await;
         assert_eq!(
             int(
                 &mut c,
-                "SELECT term_id FROM terms WHERE markdown_uuid = 'd3'"
+                "SELECT term_id FROM terms WHERE document_uuid = 'd3'"
             )
             .await,
             6

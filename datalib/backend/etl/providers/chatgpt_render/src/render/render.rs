@@ -18,17 +18,17 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::{render_batched_at, TextFormat};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_code_block};
 use datalib_etl_render::sources::{sources_list, Source};
 use datalib_handle::Handle;
 
-use super::ids;
 use super::parse::{
     shred, OAAttachmentRef, OAContentPartRow, OAMessageRow, ParsedChatGPTApi, ShreddedConversation,
     ATTACHMENTS_PROJECTION_SQL,
 };
 use datalib_etl_chat_common::kinds as chat_kinds;
+use datalib_etl_chatgpt::ids;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Problem, Reason};
@@ -65,7 +65,8 @@ use serde_json::Value;
 /// v18: a conversation sits in the project or custom GPT it was held in.
 /// v19: the project or custom GPT is emitted once, not copied into every
 ///     conversation.
-pub const RENDER_VERSION: u32 = 19;
+/// v20: an image on another host a message loads is named by its key.
+pub const RENDER_VERSION: u32 = 20;
 
 pub const SOURCE_LABEL: &str = "ChatGPT";
 
@@ -83,6 +84,7 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: Some(datalib_etl_chatgpt::ingest::schema_raw::REMOTE_MEDIA),
     }
 }
 
@@ -91,8 +93,9 @@ fn profile() -> RenderProfile {
 pub fn render_all(
     parsed: &ParsedChatGPTApi,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     blob_bytes: u64,
 ) -> Result<RenderUnits> {
     let elapsed_ms = parsed.scan.scan_elapsed.map(|d| d.as_millis() as u64);
@@ -122,6 +125,7 @@ pub fn render_all(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        blob_step,
         chats.iter().map(|c| c.render_units.len()).sum(),
         progress,
         on_doc_complete,
@@ -269,9 +273,7 @@ fn build_chat(
         .and_then(|id| parsed.account_label(id));
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: stand_in_account(source_id, account.as_deref())
-            .into_iter()
-            .collect(),
+        account_handles: stand_in_account(account.as_deref()),
         inputs: Vec::new(),
         id: chat_uuid.clone(),
         containers: conv
@@ -291,11 +293,9 @@ fn build_chat(
         external_id: Some(conv_id.clone()),
         source_url: Some(format!("https://chatgpt.com/c/{conv_id}")),
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: chat_uuid,
+            document_uuid: chat_uuid,
             source_ref: None,
             items,
         }],
@@ -483,6 +483,9 @@ fn att_to_norm(a: &OAAttachmentRef) -> NormalizedAttachment {
         byte_len: None,
         source_url: None,
         ref_id: Some(a.file_id.clone()),
+        key: Some(datalib_etl_chat_common::FileKey::of::<
+            datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow,
+        >(&a.file_id)),
     }
 }
 
@@ -659,6 +662,7 @@ mod tree_tests {
         render_all(
             &parsed,
             "gpt",
+            "gpt/ingest",
             &Progress::noop(),
             &mut |d| {
                 docs.push(d);
@@ -670,7 +674,7 @@ mod tree_tests {
         let tree = |c: &str| {
             let doc = docs
                 .iter()
-                .find(|d| d.markdown_uuid == ids::conversation("gpt", c).uuid)
+                .find(|d| d.document_uuid == ids::conversation("gpt", c).uuid)
                 .unwrap();
             doc.data_nodes
                 .iter()

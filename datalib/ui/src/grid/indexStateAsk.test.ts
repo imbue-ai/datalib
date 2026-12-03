@@ -14,7 +14,7 @@ describe("widen", () => {
 });
 
 describe("markdownsToAsk", () => {
-  const row = (markdown_uuid: string | null) => ({ markdown_uuid });
+  const row = (document_uuid: string | null) => ({ document_uuid });
 
   /// One thread's messages share its document: asking once per row
   /// would multiply the applet's file reads by the thread length.

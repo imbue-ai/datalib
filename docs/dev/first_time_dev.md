@@ -63,8 +63,13 @@ environment's settings on claude.ai/code:
   in [`.claude/settings.json`](../../.claude/settings.json) runs
   [`scripts/cloud_session_start.sh`](../../scripts/cloud_session_start.sh),
   which writes `.bazelrc.user` from it the way CI's `prepare-bazel`
-  does. Without the variable the hook does nothing, and the first build
-  in a session compiles everything on the VM's 4 vCPUs.
+  does. Bazel reads that file from the checkout it runs in, so the hook
+  also links it into every git worktree of the checkout: those there
+  when the session starts, and through git's post-checkout hook
+  ([`scripts/worktree_bazelrc_user.sh`](../../scripts/worktree_bazelrc_user.sh))
+  each one `git worktree add` makes later. Without the variable the
+  hook does nothing, and the first build in a session compiles
+  everything on the VM's 4 vCPUs.
 
 **Keep an environment that holds a key to yourself.** Anyone who uses
 an environment can read its variables. One you create is personal; the
@@ -378,7 +383,7 @@ goldens").
 Row shapes are plain Rust structs — no codegen. To add or change a column,
 edit the struct directly:
 
-- render-schema tables (`grid_rows` / `edges` / `markdowns`) in
+- render-schema tables (`grid_rows` / `edges` / `documents`) in
   `datalib/backend/schema/src/`,
 - app-state tables (`disk_usage` / `disk_free` / `remote_media` and the
   run store's) in `datalib/backend/app_schema/src/`.

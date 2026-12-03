@@ -12,8 +12,8 @@ use std::io::Write;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-use datalib_dag::supervisor::store::RequestOutcome;
-use datalib_dag::supervisor::tick::StateKind;
+use datalib_supervisor_store::state::StateKind;
+use datalib_supervisor_store::store::RequestOutcome;
 
 use crate::harness::{reads, source, Clocks, Harness, Progress, Seen};
 
@@ -311,7 +311,14 @@ impl Walk {
             }
         }
         for (step, allowed) in &self.allowed {
-            let ran = state.started(step);
+            // A retry is the same run tried again, not a run of its own.
+            let ran = state
+                .invocations
+                .iter()
+                .filter(|(row, end)| {
+                    row.step == *step && end.as_ref().is_none_or(|e| e.attempts <= 1)
+                })
+                .count();
             if ran > *allowed {
                 let runs: Vec<String> = state
                     .invocations

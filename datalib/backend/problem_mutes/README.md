@@ -100,11 +100,16 @@ place, `datalib_problem_mutes`:
    steps it lacks.
 
 A muted problem that was fixed is no longer in its step's store, so it
-counts nothing; and since the count and the list read the same stores
-(the grid keeps their rows on its connection, a source at a time), they
-cannot drift. `//datalib/backend/applets` checks it: for every
-counter over rows of every stage and severity, the number is the rows
-its query lists.
+counts nothing. The count reads the stores, and the list reads the grid
+index's copy of them, which the `unified_grid_and_search_index` step
+makes at the end of each run (`etl/README.md` §"Problems stay in the
+step that found them"). Once the index has run since a step last
+sealed, the two hold the same rows, and the number is the rows the list
+shows. `//datalib/backend/applets` checks it: for every counter over
+rows of every stage and severity, the number is the rows its query
+lists once the index has copied them. Until the index runs again, a
+step's number can count rows the list does not show yet, and the other
+way round.
 
 What is not a row is not in those numbers. A step's process that
 failed and was started again in the same run, and the count of a step
@@ -123,7 +128,7 @@ for it and takes it, so one refresh is one read.
 While a step runs, its number and the list a double-click opens can
 differ: a mute made during the run is taken off the number only once
 the step ends, since its stores are not counted again until then, and
-the list shows that step's rows as the grid last read them.
+the list shows that step's rows as the index last copied them.
 
 A mute is a commit to a store under `datalib_curated/`, which the app's
 watch reports as `curated`; that, and the index moving, make the Manage

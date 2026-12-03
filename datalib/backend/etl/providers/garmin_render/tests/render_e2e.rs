@@ -16,7 +16,7 @@ use datalib_etl_garmin_render::render::render::{
     activity_uuid, daily_log_uuid, document_uuid, listings_uuid, metric_page_uuid, render_all,
 };
 use datalib_etl_garmin_render::render::time_series;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_etl_web::playback;
@@ -57,14 +57,14 @@ async fn ingest(raw: &Path, playback: &Path) {
     db.close().await;
 }
 
-fn render_once(raw: &Path, pin: Option<&str>) -> (Vec<RenderedMarkdown>, Option<String>) {
+fn render_once(raw: &Path, pin: Option<&str>) -> (Vec<RenderedDocument>, Option<String>) {
     let mut emitted = Vec::new();
     let range = RawRange {
         pin,
         ..RawRange::cold()
     };
     let parsed = parse(raw, range).unwrap();
-    let mut on_doc = |md: RenderedMarkdown| {
+    let mut on_doc = |md: RenderedDocument| {
         emitted.push(md);
         Ok(())
     };
@@ -84,7 +84,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     let titles: Vec<&str> = emitted
         .iter()
         .map(|d| d.rows.iter().find(|r| r.is_document).unwrap())
-        .map(|r| r.conversation_name.as_deref().unwrap())
+        .map(|r| r.name.as_deref().unwrap())
         .collect();
     assert_eq!(
         titles,
@@ -115,7 +115,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
         );
     }
     let doc = &emitted[0];
-    assert_eq!(doc.markdown_uuid, document_uuid(SOURCE));
+    assert_eq!(doc.document_uuid, document_uuid(SOURCE));
     assert_eq!(doc.rows.len(), 2, "1 page row + 1 device row");
     let page_row = doc.rows.iter().find(|r| r.kind == "Garmin Weight").unwrap();
     assert_eq!(page_row.author.as_deref(), Some("Jean-Luc Picard"));
@@ -128,8 +128,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
         "{:?}",
         page_row.created_at
     );
-    let device_row = doc.rows.iter().find(|r| r.kind == "Garmin Device").unwrap();
-    assert_eq!(device_row.channel.as_deref(), Some("Forerunner 265"));
+    assert!(doc.rows.iter().any(|r| r.kind == "Garmin Device"));
 
     let md = join(&doc.sections);
     assert!(md.contains(">Garmin — Jean-Luc Picard</h1>"), "{md}");
@@ -156,7 +155,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     let sleep = join(
         &emitted
             .iter()
-            .find(|d| d.markdown_uuid == metric_page_uuid(SOURCE, Family::Sleep))
+            .find(|d| d.document_uuid == metric_page_uuid(SOURCE, Family::Sleep))
             .unwrap()
             .sections,
     );
@@ -195,7 +194,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
 
     let log = emitted
         .iter()
-        .find(|d| d.markdown_uuid == daily_log_uuid(SOURCE))
+        .find(|d| d.document_uuid == daily_log_uuid(SOURCE))
         .unwrap();
     let days: Vec<&str> = log
         .rows
@@ -224,7 +223,6 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
         .unwrap();
     let run_row = &run.rows[0];
     assert_eq!(run_row.kind, "Garmin Activity");
-    assert_eq!(run_row.channel.as_deref(), Some("Running"));
     assert_eq!(
         run_row.created_at.as_deref(),
         Some("2369-04-13T06:30:00+00:00")
@@ -235,7 +233,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
         run_row.preview
     );
     assert_eq!(
-        run.markdown_uuid,
+        run.document_uuid,
         activity_uuid(SOURCE, "17010413001", Some(12600081000000))
     );
     let run_md = join(&run.sections);
@@ -244,7 +242,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
 
     let records = emitted
         .iter()
-        .find(|d| d.markdown_uuid == listings_uuid(SOURCE))
+        .find(|d| d.document_uuid == listings_uuid(SOURCE))
         .unwrap();
     let kinds: Vec<&str> = records.rows.iter().map(|r| r.kind.as_str()).collect();
     assert_eq!(
@@ -270,7 +268,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     let cursor = cursor.expect("a successful render pins the commit it consumed");
     let (again, cursor_2) = render_once(&raw, Some(&cursor));
     assert_eq!(cursor_2.as_deref(), Some(cursor.as_str()));
-    let texts = |docs: &[RenderedMarkdown]| {
+    let texts = |docs: &[RenderedDocument]| {
         docs.iter()
             .flat_map(|d| d.rows.iter())
             .map(|r| (r.uuid.clone(), r.preview.clone()))

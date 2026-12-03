@@ -454,6 +454,16 @@ common --enable_platform_specific_config
 build:linux --linkopt=-Wl,--as-needed
 build:linux --host_linkopt=-Wl,--as-needed
 
+# The LLVM toolchain (MODULE.bazel) passes `--unwindlib=none` to every
+# link, and rustc links with `-nodefaultlibs`, so clang never picks an
+# unwind library and reports the flag unused. rustc's `linker_messages`
+# lint then prints that as a warning on every Rust binary and test, ~300
+# of them in `bazelisk build //...`, burying any warning that matters.
+# The flag is right; only the report is noise. Checked against llvm
+# 0.8.27, which passes it the same way.
+build:linux --linkopt=-Wno-unused-command-line-argument
+build:linux --host_linkopt=-Wno-unused-command-line-argument
+
 # Every Linux C/C++ compile and link goes through the LLVM toolchain
 # MODULE.bazel registers, so the same action has the same cache key on a
 # CI runner, in a cloud VM and on a laptop. Without this, Bazel would

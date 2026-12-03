@@ -9,9 +9,9 @@ pub struct Owed {
     pub remove: Vec<String>,
 }
 
-/// Both maps are `markdown_uuid → content_hash`: the source's documents as
-/// rendered, and as the index last took them.
-pub fn owed(rendered: &BTreeMap<String, String>, indexed: &BTreeMap<String, String>) -> Owed {
+/// Both maps are `document_uuid → key` (an [`crate::IndexKey`]): the
+/// source's documents as rendered, and as the index last took them.
+pub fn owed<K: PartialEq>(rendered: &BTreeMap<String, K>, indexed: &BTreeMap<String, K>) -> Owed {
     Owed {
         put: rendered
             .iter()

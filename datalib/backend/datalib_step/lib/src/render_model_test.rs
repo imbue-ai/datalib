@@ -18,7 +18,7 @@ use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use datalib_etl::doltlite_raw::{self, DiffScanSpec};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::{build_grid_index, open_index, RenderedMarkdown};
+use datalib_etl_render::grid_index::{build_grid_index, open_index, RenderedDocument};
 use datalib_etl_render::indexed_markdown::{blocking, IndexedMarkdownStore};
 use datalib_etl_render::processor::{Input, ReadScope, RenderCtx, RenderProcessor, Unparsed};
 use datalib_schema::edges::EdgeRow;
@@ -371,7 +371,7 @@ async fn load_model(pool: &SqlitePool) -> Result<Model> {
     Ok(model)
 }
 
-fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
+fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
     let rows = doc
         .rows
         .iter()
@@ -381,10 +381,8 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
                 .provider(Provider::Test)
                 .kind(datalib_schema::kinds::Kind::new("Synth"))
                 .source_label("Synth")
-                .conversation_uuid(id)
-                .entire_chat(format!("/chat/{id}"))
                 .body(text)
-                .markdown_uuid(Some(id.to_string()))
+                .document_uuid(Some(id.to_string()))
                 // The synthetic document's first row stands for it.
                 .is_document(*uuid == doc.rows[0].0)
                 .item_count(Some(1))
@@ -398,16 +396,16 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedMarkdown {
         .map(|(edge_uuid, dst)| EdgeRow {
             kind: datalib_schema::edges::EdgeKind::Link.as_i64(),
             edge_uuid: edge_uuid.clone(),
-            src_markdown_uuid: id.to_string(),
+            src_document_uuid: id.to_string(),
             src_anchor_uuid: None,
-            dst_markdown_uuid: dst.clone(),
+            dst_document_uuid: dst.clone(),
             dst_anchor_uuid: None,
             label: Some("mentions".into()),
         })
         .collect();
-    RenderedMarkdown {
-        content_hash: None,
-        markdown_uuid: id.to_string(),
+    RenderedDocument {
+        text_hash_blake3: None,
+        document_uuid: id.to_string(),
         source_id: SOURCE.into(),
         upstream_cursor: None,
         render_unit_key: Some(id.to_string()),
@@ -624,7 +622,7 @@ fn mutation(rng: &mut Rng, model: &Model, counter: &mut usize) -> Mutation {
 
 // ── reading the stores back ─────────────────────────────────────────
 
-fn docs_of(rendered: &[RenderedMarkdown]) -> BTreeMap<String, Doc> {
+fn docs_of(rendered: &[RenderedDocument]) -> BTreeMap<String, Doc> {
     rendered
         .iter()
         .map(|md| {
@@ -637,11 +635,11 @@ fn docs_of(rendered: &[RenderedMarkdown]) -> BTreeMap<String, Doc> {
             let mut edges: Vec<(String, String)> = md
                 .edges
                 .iter()
-                .map(|e| (e.edge_uuid.clone(), e.dst_markdown_uuid.clone()))
+                .map(|e| (e.edge_uuid.clone(), e.dst_document_uuid.clone()))
                 .collect();
             edges.sort();
             (
-                md.markdown_uuid.clone(),
+                md.document_uuid.clone(),
                 Doc {
                     content: String::new(),
                     rows,
@@ -674,7 +672,7 @@ fn try_render_store_at(data_root: &Path, commit: Option<&str>) -> Option<StoreVi
 }
 
 async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
-    let mds = test_sql!("SELECT markdown_uuid FROM markdowns WHERE source_id = ?")
+    let mds = test_sql!("SELECT document_uuid FROM documents WHERE source_id = ?")
         .query()
         .bind(SOURCE)
         .fetch_all(pool)
@@ -684,7 +682,7 @@ async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
     for md in mds {
         let uuid: String = md.try_get(0).unwrap();
         let mut rows: Vec<(String, String)> =
-            test_sql!("SELECT uuid, preview FROM grid_rows WHERE markdown_uuid = ?")
+            test_sql!("SELECT uuid, preview FROM grid_rows WHERE document_uuid = ?")
                 .query()
                 .bind(&uuid)
                 .fetch_all(pool)
@@ -695,7 +693,7 @@ async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
                 .collect();
         rows.sort();
         let mut edges: Vec<(String, String)> =
-            test_sql!("SELECT edge_uuid, dst_markdown_uuid FROM edges WHERE src_markdown_uuid = ?")
+            test_sql!("SELECT edge_uuid, dst_document_uuid FROM edges WHERE src_document_uuid = ?")
                 .query()
                 .bind(&uuid)
                 .fetch_all(pool)
@@ -827,7 +825,6 @@ impl World {
                 Default::default()
             },
             page_size: datalib_etl_render::pages::PageSize::DEFAULT,
-            storage: None,
             raw_db: Some(self.raw_db.clone()),
             progress: Progress::noop(),
         };
@@ -935,100 +932,110 @@ fn commits_of(world: &World) -> Vec<String> {
 /// real index reading the result. Seeds are fixed so a failure names one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn incremental_render_equals_cold_render_under_random_histories() {
+    let mut set = tokio::task::JoinSet::new();
     for seed in 1..=12u64 {
-        let td = tempfile::tempdir().unwrap();
-        let mut world = World::new(td.path()).await;
-        let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
-        let synth = SynthRender::new(world.raw_db.clone());
-        let mut params = Params { upper: false };
-        let mut before = BTreeMap::new();
+        set.spawn(one_random_history(seed));
+    }
+    while let Some(done) = set.join_next().await {
+        if let Err(e) = done {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+}
 
-        for run in 0..10 {
-            let ctx = format!("seed {seed} run {run}");
-            for _ in 0..(1 + rng.below(3)) {
-                let mutations = 1 + rng.below(5);
-                world.commit_wave(&mut rng, mutations).await;
-            }
-            if rng.chance(6) {
-                synth.version.fetch_add(1, Ordering::SeqCst);
-                world.history.push("  -- version bump".into());
-            }
-            if rng.chance(6) {
-                params = Params {
-                    upper: !params.upper,
-                };
-                *synth.params.lock().unwrap() = params;
-                world.history.push("  -- params changed".into());
-            }
-            world.history.push(format!("== run {run}"));
-            let after = expected(&world.model, params);
-            let seal_often = rng.chance(2);
-            let commits_before = commits_of(&world);
+async fn one_random_history(seed: u64) {
+    let td = tempfile::tempdir().unwrap();
+    let mut world = World::new(td.path()).await;
+    let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+    let synth = SynthRender::new(world.raw_db.clone());
+    let mut params = Params { upper: false };
+    let mut before = BTreeMap::new();
 
-            // Sometimes fail partway, then recover. The trip-wire counts
-            // documents the run actually renders, so an incremental run
-            // with fewer than that simply succeeds — it was then an
-            // ordinary run, and is checked as one below.
-            let mut succeeded = false;
-            if rng.chance(4) && !after.is_empty() {
-                synth
-                    .fail_after
-                    .store(rng.below(after.len()), Ordering::SeqCst);
-                let res = world.render(&synth, seal_often).await;
-                synth.fail_after.store(NEVER, Ordering::SeqCst);
-                succeeded = res.is_ok();
-                if !succeeded && !commits_of(&world).is_empty() {
-                    let (got, _, _) = render_store_at(&world.data_root, None);
-                    for (uuid, doc) in &got {
-                        let ok = before.get(uuid) == Some(doc) || after.get(uuid) == Some(doc);
-                        assert!(ok, "{ctx}: after a failed run, {uuid} is torn: {doc:?}");
-                    }
+    for run in 0..10 {
+        let ctx = format!("seed {seed} run {run}");
+        for _ in 0..(1 + rng.below(3)) {
+            let mutations = 1 + rng.below(5);
+            world.commit_wave(&mut rng, mutations).await;
+        }
+        if rng.chance(6) {
+            synth.version.fetch_add(1, Ordering::SeqCst);
+            world.history.push("  -- version bump".into());
+        }
+        if rng.chance(6) {
+            params = Params {
+                upper: !params.upper,
+            };
+            *synth.params.lock().unwrap() = params;
+            world.history.push("  -- params changed".into());
+        }
+        world.history.push(format!("== run {run}"));
+        let after = expected(&world.model, params);
+        let seal_often = rng.chance(2);
+        let commits_before = commits_of(&world);
+
+        // Sometimes fail partway, then recover. The trip-wire counts
+        // documents the run actually renders, so an incremental run
+        // with fewer than that simply succeeds — it was then an
+        // ordinary run, and is checked as one below.
+        let mut succeeded = false;
+        if rng.chance(4) && !after.is_empty() {
+            synth
+                .fail_after
+                .store(rng.below(after.len()), Ordering::SeqCst);
+            let res = world.render(&synth, seal_often).await;
+            synth.fail_after.store(NEVER, Ordering::SeqCst);
+            succeeded = res.is_ok();
+            if !succeeded && !commits_of(&world).is_empty() {
+                let (got, _, _) = render_store_at(&world.data_root, None);
+                for (uuid, doc) in &got {
+                    let ok = before.get(uuid) == Some(doc) || after.get(uuid) == Some(doc);
+                    assert!(ok, "{ctx}: after a failed run, {uuid} is torn: {doc:?}");
                 }
             }
-
-            if !succeeded {
-                world
-                    .render(&synth, seal_often)
-                    .await
-                    .unwrap_or_else(|e| panic!("{ctx}: {e:#}"));
-            }
-            assert_store_is(&world, &after, &ctx);
-            let new_commits: Vec<(String, String)> = log_of(&world)
-                .into_iter()
-                .filter(|(c, _)| !commits_before.contains(c))
-                .collect();
-            // A batch is SQL-committed only on its way into a dolt
-            // commit, so nothing is ever left for the next open to
-            // rescue — not even after the failed run above.
-            for (c, msg) in &new_commits {
-                assert!(
-                    !msg.starts_with("rescue:"),
-                    "{ctx}: commit {c} is a rescue — a batch was SQL-committed and never sealed"
-                );
-            }
-            assert_every_commit_is_truthful(&world, &new_commits, &before, &after, &ctx);
-            let (_, _, versions) = render_store_at(&world.data_root, None);
-            let v = synth.version.load(Ordering::SeqCst);
-            assert!(
-                versions.iter().all(|x| *x == v),
-                "{ctx}: documents at a version the renderer no longer declares: {versions:?}"
-            );
-
-            if rng.chance(2) {
-                world.index().await;
-                let got = index_docs(&world.index).await;
-                let d = diff(&after, &got);
-                assert!(d.is_empty(), "{ctx}: index ≠ render store:\n{d}");
-            }
-            before = after;
         }
-        world.index().await;
-        let got = index_docs(&world.index).await;
-        let want = expected(&world.model, params);
-        let d = diff(&want, &got);
-        assert!(d.is_empty(), "seed {seed}: final index ≠ cold render:\n{d}");
-        world.index.close().await;
+
+        if !succeeded {
+            world
+                .render(&synth, seal_often)
+                .await
+                .unwrap_or_else(|e| panic!("{ctx}: {e:#}"));
+        }
+        assert_store_is(&world, &after, &ctx);
+        let new_commits: Vec<(String, String)> = log_of(&world)
+            .into_iter()
+            .filter(|(c, _)| !commits_before.contains(c))
+            .collect();
+        // A batch is SQL-committed only on its way into a dolt
+        // commit, so nothing is ever left for the next open to
+        // rescue — not even after the failed run above.
+        for (c, msg) in &new_commits {
+            assert!(
+                !msg.starts_with("rescue:"),
+                "{ctx}: commit {c} is a rescue — a batch was SQL-committed and never sealed"
+            );
+        }
+        assert_every_commit_is_truthful(&world, &new_commits, &before, &after, &ctx);
+        let (_, _, versions) = render_store_at(&world.data_root, None);
+        let v = synth.version.load(Ordering::SeqCst);
+        assert!(
+            versions.iter().all(|x| *x == v),
+            "{ctx}: documents at a version the renderer no longer declares: {versions:?}"
+        );
+
+        if rng.chance(2) {
+            world.index().await;
+            let got = index_docs(&world.index).await;
+            let d = diff(&after, &got);
+            assert!(d.is_empty(), "{ctx}: index ≠ render store:\n{d}");
+        }
+        before = after;
     }
+    world.index().await;
+    let got = index_docs(&world.index).await;
+    let want = expected(&world.model, params);
+    let d = diff(&want, &got);
+    assert!(d.is_empty(), "seed {seed}: final index ≠ cold render:\n{d}");
+    world.index.close().await;
 }
 
 /// The point of `render_inputs`: a row every document reads but none
@@ -1571,6 +1578,36 @@ async fn a_reset_raw_store_is_looked_up_without_diffing_its_emptied_tables() {
     assert_eq!((report.docs, report.removed), (0, 2));
     assert!(report.problems.is_empty(), "{:?}", report.problems);
     assert_store_is(&world, &BTreeMap::new(), "after the reset");
+}
+
+/// A raw store replaced since the last render no longer holds the
+/// commit the render's cursor names: the runner resets a step whose
+/// program takes no `--reset` by deleting its tree, and its next run
+/// writes a new file. The provider's diff cannot start from that commit
+/// and reads everything; the run has to be a full render too, or nothing
+/// sweeps the documents of records the new store does not have.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_raw_store_replaced_since_the_cursor_is_rendered_in_full_and_swept() {
+    let td = tempfile::tempdir().unwrap();
+    let mut world = World::new(td.path()).await;
+    let synth = SynthRender::new(world.raw_db.clone());
+    two_rendered_with_children(&mut world, &synth).await;
+
+    let raw_dir = world.raw_db.parent().unwrap().to_path_buf();
+    std::fs::remove_dir_all(&raw_dir).unwrap();
+    std::fs::create_dir_all(&raw_dir).unwrap();
+    world.model = Model::default();
+    world
+        .commit(&[Mutation::RenameAuthor("a0".into(), "ann".into()), parent(1)])
+        .await;
+
+    let report = world.render_report(&synth, false).await.unwrap();
+    assert_eq!(report.removed, 1, "p2's document went with its record");
+    assert_store_is(
+        &world,
+        &expected(&world.model, synth.params()),
+        "after the raw store was replaced",
+    );
 }
 
 /// One table emptied beside others that changed: the emptied one is

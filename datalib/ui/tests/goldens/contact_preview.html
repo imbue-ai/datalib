@@ -659,7 +659,7 @@ code.hljs {
 .chat-body .remote-blocked {
   display: none;
 }
-.chat-body button.remote-media {
+.chat-body .remote-media {
   display: inline-flex;
   align-items: baseline;
   gap: 0.35rem;
@@ -673,8 +673,10 @@ code.hljs {
   background: var(--datalib-card-bg, #fafafa);
   border: 1px dashed var(--datalib-border, #d8d8d8);
   border-radius: 6px;
-  cursor: pointer;
   text-align: left;
+}
+.chat-body button.remote-media {
+  cursor: pointer;
 }
 .chat-body button.remote-media:hover {
   color: inherit;
@@ -700,6 +702,26 @@ code.hljs {
   font-size: 0.7rem;
   padding: 0.1rem 0.45rem;
   opacity: 0.8;
+}
+/* No source keeps a copy: it is named, and never loads. */
+.chat-body .remote-media--not-kept {
+  border-style: dotted;
+  opacity: 0.8;
+}
+/* Let load, and waiting for the source's download to fetch it. */
+.chat-body .remote-media--waiting {
+  border-style: dotted;
+  cursor: progress;
+}
+/* A file the source knows of but does not hold. One named by its key
+   (`data-key`) offers to fetch it on a right-click. */
+.chat-body .file-missing {
+  color: var(--datalib-muted, #94a3b8);
+  font-style: italic;
+}
+.chat-body .file-missing[data-key] {
+  border-bottom: 1px dashed var(--datalib-border, #d8d8d8);
+  cursor: context-menu;
 }
 /* Attachment images arrive at their original resolution; without a
    cap a phone photo renders thousands of pixels wide inside the pane.
@@ -1499,6 +1521,19 @@ time.date-from-t0 {
   font-size: 0.7rem;
   color: var(--datalib-muted);
 }
+.problem-fold-button {
+  font: inherit;
+  font-size: 0.75rem;
+  padding: 0;
+  color: var(--datalib-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.problem-fold-button:hover {
+  color: inherit;
+}
 .problem-jump {
   color: inherit;
   text-decoration: underline dotted;
@@ -1736,8 +1771,281 @@ time.date-from-t0 {
   <button id="expand" type="button">Expand / collapse all</button>
   <span>Click a message to select it.</span>
 </div>
-<nav class="preview-jump"><a href="#src-facebook">facebook</a><a href="#src-linkedin">linkedin</a><a href="#src-tng-contacts-diff">tng_contacts-diff</a><a href="#src-tng-contacts">tng_contacts</a><a href="#src-zz-synthetic-contacts">zz-synthetic-contacts</a></nav>
+<nav class="preview-jump"><a href="#src-beeper">beeper</a><a href="#src-discord">discord</a><a href="#src-facebook">facebook</a><a href="#src-linkedin">linkedin</a><a href="#src-signal">signal</a><a href="#src-slack">slack</a><a href="#src-tng-contacts-diff">tng_contacts-diff</a><a href="#src-tng-contacts">tng_contacts</a><a href="#src-whatsapp">whatsapp</a><a href="#src-zz-synthetic-contacts">zz-synthetic-contacts</a></nav>
 <section class="chat-preview doc-scroll">
+<section class="preview-source" id="src-beeper">
+<h2 class="preview-source-name">beeper <span class="preview-count">5 documents</span></h2>
+<div class="preview-doc">
+<h3 class="preview-name">beeper/00000000-0000-8010-b006-a49061cc4723.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8010-b006-a49061cc4723">
+<div class="contact-who">
+<h1><a href="tel:+15551234002" title="Dr. Beverly Crusher (+15551234002)" class="chip" data-handle="tel:+15551234002">Dr. Beverly Crusher</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+15551234002" title="+15551234002" class="chip" data-handle="tel:+15551234002">+15551234002</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">beeper/00000000-0000-81cb-929d-6d1493dc6613.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-81cb-929d-6d1493dc6613">
+<div class="contact-who">
+<h1><a href="mailto:riker@enterprise.org" title="William T. Riker &lt;riker@enterprise.org&gt;" class="chip" data-handle="email:riker@enterprise.org">William T. Riker</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Email</dt><dd class="chip-identifiers">
+<p><a href="mailto:riker@enterprise.org" title="riker@enterprise.org" class="chip" data-handle="email:riker@enterprise.org">riker@enterprise.org</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">beeper/00000000-0000-81ef-b929-5946c4e64e75.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-81ef-b929-5946c4e64e75">
+<div class="contact-photo">
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="Mr. Data"></p>
+</div>
+<div class="contact-who">
+<h1><a href="tel:+15551234001" title="Mr. Data (+15551234001)" class="chip" data-handle="tel:+15551234001">Mr. Data</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+15551234001" title="+15551234001" class="chip" data-handle="tel:+15551234001">+15551234001</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">beeper/00000000-0000-8349-8150-bd1e31e3b559.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8349-8150-bd1e31e3b559">
+<div class="contact-photo">
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="Worf"></p>
+</div>
+<div class="contact-who">
+<h1><a href="slack://user?team=T1701D&amp;id=U0WORF" title="Worf (slack:T1701D/U0WORF)" class="chip" data-handle="slack:T1701D/U0WORF">Worf</a></h1>
+</div>
+</div>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">beeper/00000000-0000-8861-8b04-0029f3283504.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8861-8b04-0029f3283504">
+<div class="contact-who">
+<h1><a href="slack://user?team=T1701D&amp;id=U0PICARD" title="Jean-Luc Picard (slack:T1701D/U0PICARD)" class="chip" data-handle="slack:T1701D/U0PICARD">Jean-Luc Picard</a></h1>
+</div>
+</div>
+</div>
+</div>
+</section>
+<section class="preview-source" id="src-discord">
+<h2 class="preview-source-name">discord <span class="preview-count">17 documents</span></h2>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8311-b29d-150cfabb40b5.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8311-b29d-150cfabb40b5">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000004" title="Deanna Troi (discord:170100000000000004)" class="chip" data-handle="discord:170100000000000004">Deanna Troi</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000004/40a4faa80186b02f6e0abac6538ada96.png">https://cdn.discordapp.com/avatars/170100000000000004/40a4faa80186b02f6e0abac6538ada96.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-84d5-9a12-b24ee0f1dd40.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-84d5-9a12-b24ee0f1dd40">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000014" title="Lwaxana Troi 💐 (discord:170100000000000014)" class="chip" data-handle="discord:170100000000000014">Lwaxana Troi 💐</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000014/3f225d008b37e7f0ecb2e83a90d7a8d8.png">https://cdn.discordapp.com/avatars/170100000000000014/3f225d008b37e7f0ecb2e83a90d7a8d8.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-85e8-967f-c7b5da7d9cbd.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-85e8-967f-c7b5da7d9cbd">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000002/33773d7327aca456ed2803d0edd92a20.png">https://cdn.discordapp.com/avatars/170100000000000002/33773d7327aca456ed2803d0edd92a20.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8715-8f34-f07f627de40e.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8715-8f34-f07f627de40e">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000006" title="Geordi La Forge (discord:170100000000000006)" class="chip" data-handle="discord:170100000000000006">Geordi La Forge</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000006/56d547e10e34985139e56ef160086a6d.png">https://cdn.discordapp.com/avatars/170100000000000006/56d547e10e34985139e56ef160086a6d.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-872b-87a6-31d26b53c4d2.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-872b-87a6-31d26b53c4d2">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000017" title="AutoMod (discord:170100000000000017)" class="chip" data-handle="discord:170100000000000017">AutoMod</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000017/a3ed97174f90d79eb4147db21c1c1a1a.png">https://cdn.discordapp.com/avatars/170100000000000017/a3ed97174f90d79eb4147db21c1c1a1a.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-87d8-bb8f-d8b4a89dd5cc.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-87d8-bb8f-d8b4a89dd5cc">
+<div class="contact-who">
+<h1><a href="mailto:picard@enterprise.starfleet" title="Jean-Luc Picard &lt;picard@enterprise.starfleet&gt;" class="chip" data-handle="email:picard@enterprise.starfleet">Jean-Luc Picard</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>discord</dt><dd class="chip-identifiers">
+<p><a href="datalib:handle/discord/170100000000000001" title="170100000000000001" class="chip" data-handle="discord:170100000000000001">170100000000000001</a></p>
+</dd>
+<dt>Email</dt><dd class="chip-identifiers">
+<p><a href="mailto:picard@enterprise.starfleet" title="picard@enterprise.starfleet" class="chip" data-handle="email:picard@enterprise.starfleet">picard@enterprise.starfleet</a></p>
+</dd>
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000001/45c65ee79e6fdc819a4a1760bb2cd0e6.png">https://cdn.discordapp.com/avatars/170100000000000001/45c65ee79e6fdc819a4a1760bb2cd0e6.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8817-bb5a-f54b45f5bca1.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8817-bb5a-f54b45f5bca1">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000007" title="Beverly Crusher (discord:170100000000000007)" class="chip" data-handle="discord:170100000000000007">Beverly Crusher</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000007/4a468c22c3916d5b43353d4ba9af8240.png">https://cdn.discordapp.com/avatars/170100000000000007/4a468c22c3916d5b43353d4ba9af8240.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8868-b9d9-f05c75539b1c.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8868-b9d9-f05c75539b1c">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000012" title="Ship's Computer (discord:170100000000000012)" class="chip" data-handle="discord:170100000000000012">Ship's Computer</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000012/ea471395d418a2b66450ad61c50a39dd.png">https://cdn.discordapp.com/avatars/170100000000000012/ea471395d418a2b66450ad61c50a39dd.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8888-bf9f-145be8c3cf31.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8888-bf9f-145be8c3cf31">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000009" title="Wesley Crusher (discord:170100000000000009)" class="chip" data-handle="discord:170100000000000009">Wesley Crusher</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000009/66ded1c29c593f5a964f10417edd0d14.png">https://cdn.discordapp.com/avatars/170100000000000009/66ded1c29c593f5a964f10417edd0d14.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8a20-a33d-55e455eb72fa.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8a20-a33d-55e455eb72fa">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000016" title="Boothby (discord:170100000000000016)" class="chip" data-handle="discord:170100000000000016">Boothby</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000016/7b055ef0a99f676c2e47841f58e6caef.png">https://cdn.discordapp.com/avatars/170100000000000016/7b055ef0a99f676c2e47841f58e6caef.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8a61-a56c-880768e14dde.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8a61-a56c-880768e14dde">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000003/1abf05ca6f134f41e9096712b5cbf4ff.png">https://cdn.discordapp.com/avatars/170100000000000003/1abf05ca6f134f41e9096712b5cbf4ff.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8b8e-b180-fe07c5e49b22.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8b8e-b180-fe07c5e49b22">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000008" title="Guinan (discord:170100000000000008)" class="chip" data-handle="discord:170100000000000008">Guinan</a></h1>
+</div>
+</div>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8ba4-a486-3c3de4a7f77c.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8ba4-a486-3c3de4a7f77c">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000011" title="Miles O'Brien (discord:170100000000000011)" class="chip" data-handle="discord:170100000000000011">Miles O'Brien</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000011/698fd3e4f1dd752d5d3d6e3901fb35e2.png">https://cdn.discordapp.com/avatars/170100000000000011/698fd3e4f1dd752d5d3d6e3901fb35e2.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8c20-a1f2-a6c7c557340d.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8c20-a1f2-a6c7c557340d">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000005" title="Worf (discord:170100000000000005)" class="chip" data-handle="discord:170100000000000005">Worf</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000005/9dc541c8aff3042c1124258fcda36b2f.png">https://cdn.discordapp.com/avatars/170100000000000005/9dc541c8aff3042c1124258fcda36b2f.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8cc6-930e-82d43560b572.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8cc6-930e-82d43560b572">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000013" title="Q *the* &lt;b&gt;Omnipotent&lt;/b&gt; (discord:170100000000000013)" class="chip" data-handle="discord:170100000000000013">Q *the* &lt;b&gt;Omnipotent&lt;/b&gt;</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Photo</dt><dd><a href="https://cdn.discordapp.com/avatars/170100000000000013/8e35c2cd3bf6641bdb0e2050b76932cb.png">https://cdn.discordapp.com/avatars/170100000000000013/8e35c2cd3bf6641bdb0e2050b76932cb.png</a></dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8de9-9372-33794d9cebad.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8de9-9372-33794d9cebad">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000015" title="deleted_user_47988 (discord:170100000000000015)" class="chip" data-handle="discord:170100000000000015">deleted_user_47988</a></h1>
+</div>
+</div>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">discord/00000000-0000-8f1d-b251-fb632b1bfea7.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8f1d-b251-fb632b1bfea7">
+<div class="contact-who">
+<h1><a href="datalib:handle/discord/170100000000000010" title="Broccoli (discord:170100000000000010)" class="chip" data-handle="discord:170100000000000010">Broccoli</a></h1>
+</div>
+</div>
+</div>
+</div>
+</section>
 <section class="preview-source" id="src-facebook">
 <h2 class="preview-source-name">facebook <span class="preview-count">3 documents</span></h2>
 <div class="preview-doc">
@@ -1822,6 +2130,194 @@ time.date-from-t0 {
 <dl class="contact-fields">
 <dt>Connected On</dt><dd>08 Apr 2369</dd>
 </dl>
+</div>
+</div>
+</section>
+<section class="preview-source" id="src-signal">
+<h2 class="preview-source-name">signal <span class="preview-count">8 documents</span></h2>
+<div class="preview-doc">
+<h3 class="preview-name">signal/00000000-0000-82f2-b15a-8947f9199d6f.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-82f2-b15a-8947f9199d6f">
+<div class="contact-who">
+<h1><a href="tel:+17015550106" title="Beverly Crusher (+17015550106)" class="chip" data-handle="tel:+17015550106">Beverly Crusher</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550106" title="+17015550106" class="chip" data-handle="tel:+17015550106">+17015550106</a></p>
+</dd>
+<dt>signal_aci</dt><dd class="chip-identifiers">
+<p><a href="datalib:handle/signal_aci/0195683a-d140-87f9-bdf6-234da6d68815" title="0195683a-d140-87f9-bdf6-234da6d68815" class="chip" data-handle="signal_aci:0195683a-d140-87f9-bdf6-234da6d68815">0195683a-d140-87f9-bdf6-234da6d68815</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">signal/00000000-0000-866d-b68f-018ed9f3cd4a.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-866d-b68f-018ed9f3cd4a">
+<div class="contact-who">
+<h1><a href="tel:+17015550104" title="Worf Rozhenko (+17015550104)" class="chip" data-handle="tel:+17015550104">Worf Rozhenko</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550104" title="+17015550104" class="chip" data-handle="tel:+17015550104">+17015550104</a></p>
+</dd>
+<dt>signal_aci</dt><dd class="chip-identifiers">
+<p><a href="datalib:handle/signal_aci/0195683a-d140-87f9-bdf6-234da6d68813" title="0195683a-d140-87f9-bdf6-234da6d68813" class="chip" data-handle="signal_aci:0195683a-d140-87f9-bdf6-234da6d68813">0195683a-d140-87f9-bdf6-234da6d68813</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">signal/00000000-0000-86b8-bc30-d95406ed8e13.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-86b8-bc30-d95406ed8e13">
+<div class="contact-who">
+<h1><a href="tel:+17015550105" title="Deanna Troi (+17015550105)" class="chip" data-handle="tel:+17015550105">Deanna Troi</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550105" title="+17015550105" class="chip" data-handle="tel:+17015550105">+17015550105</a></p>
+</dd>
+<dt>signal_aci</dt><dd class="chip-identifiers">
+<p><a href="datalib:handle/signal_aci/0195683a-d140-87f9-bdf6-234da6d68814" title="0195683a-d140-87f9-bdf6-234da6d68814" class="chip" data-handle="signal_aci:0195683a-d140-87f9-bdf6-234da6d68814">0195683a-d140-87f9-bdf6-234da6d68814</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">signal/00000000-0000-8979-a683-4e4169c69ddd.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8979-a683-4e4169c69ddd">
+<div class="contact-who">
+<h1><a href="tel:+17015550103" title="Geordi La Forge (+17015550103)" class="chip" data-handle="tel:+17015550103">Geordi La Forge</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550103" title="+17015550103" class="chip" data-handle="tel:+17015550103">+17015550103</a></p>
+</dd>
+<dt>signal_aci</dt><dd class="chip-identifiers">
+<p><a href="datalib:handle/signal_aci/0195683a-d140-87f9-bdf6-234da6d68812" title="0195683a-d140-87f9-bdf6-234da6d68812" class="chip" data-handle="signal_aci:0195683a-d140-87f9-bdf6-234da6d68812">0195683a-d140-87f9-bdf6-234da6d68812</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">signal/00000000-0000-8a7f-bba0-cf117e84c2d8.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8a7f-bba0-cf117e84c2d8">
+<div class="contact-who">
+<h1><a href="tel:+17015550102" title="Data Soong (+17015550102)" class="chip" data-handle="tel:+17015550102">Data Soong</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550102" title="+17015550102" class="chip" data-handle="tel:+17015550102">+17015550102</a></p>
+</dd>
+<dt>signal_aci</dt><dd class="chip-identifiers">
+<p><a href="datalib:handle/signal_aci/0195683a-d140-87f9-bdf6-234da6d68811" title="0195683a-d140-87f9-bdf6-234da6d68811" class="chip" data-handle="signal_aci:0195683a-d140-87f9-bdf6-234da6d68811">0195683a-d140-87f9-bdf6-234da6d68811</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">signal/00000000-0000-8bcf-ad08-4f3c51e38e4f.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8bcf-ad08-4f3c51e38e4f">
+<div class="contact-who">
+<h1><a href="tel:+17015550107" title="Reginald Barclay (+17015550107)" class="chip" data-handle="tel:+17015550107">Reginald Barclay</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550107" title="+17015550107" class="chip" data-handle="tel:+17015550107">+17015550107</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">signal/00000000-0000-8e83-90ed-0739bc991138.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8e83-90ed-0739bc991138">
+<div class="contact-who">
+<h1><a href="datalib:handle/signal_aci/0195683a-d140-87f9-bdf6-234da6d6880f" title="Q (signal_aci:0195683a-d140-87f9-bdf6-234da6d6880f)" class="chip" data-handle="signal_aci:0195683a-d140-87f9-bdf6-234da6d6880f">Q</a></h1>
+</div>
+</div>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">signal/00000000-0000-8f41-bbe5-5d4b70abca8b.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8f41-bbe5-5d4b70abca8b">
+<div class="contact-who">
+<h1><a href="tel:+17015550101" title="Will Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">Will Riker</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550101" title="+17015550101" class="chip" data-handle="tel:+17015550101">+17015550101</a></p>
+</dd>
+<dt>signal_aci</dt><dd class="chip-identifiers">
+<p><a href="datalib:handle/signal_aci/0195683a-d140-87f9-bdf6-234da6d6880c" title="0195683a-d140-87f9-bdf6-234da6d6880c" class="chip" data-handle="signal_aci:0195683a-d140-87f9-bdf6-234da6d6880c">0195683a-d140-87f9-bdf6-234da6d6880c</a></p>
+</dd>
+</dl>
+</div>
+</div>
+</section>
+<section class="preview-source" id="src-slack">
+<h2 class="preview-source-name">slack <span class="preview-count">5 documents</span></h2>
+<div class="preview-doc">
+<h3 class="preview-name">slack/00000000-0000-817b-963f-ddcaf5ea368f.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-817b-963f-ddcaf5ea368f">
+<div class="contact-who">
+<h1><a href="slack://user?team=T_NCC1701D&amp;id=USLACKBOT" title="Slackbot (slack:T_NCC1701D/USLACKBOT)" class="chip" data-handle="slack:T_NCC1701D/USLACKBOT">Slackbot</a></h1>
+</div>
+</div>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">slack/00000000-0000-8204-9cae-73a6c9a71f58.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8204-9cae-73a6c9a71f58">
+<div class="contact-who">
+<h1><a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="Worf (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">Worf</a></h1>
+<p class="contact-role">Chief of Security</p>
+</div>
+</div>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">slack/00000000-0000-8336-8322-56c2bd356b56.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8336-8322-56c2bd356b56">
+<div class="contact-who">
+<h1><a href="mailto:picard@enterprise.starfleet" title="Jean-Luc Picard &lt;picard@enterprise.starfleet&gt;" class="chip" data-handle="email:picard@enterprise.starfleet">Jean-Luc Picard</a></h1>
+<p class="contact-role">Captain</p>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>slack</dt><dd class="chip-identifiers">
+<p><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="T_NCC1701D/U_PICARD" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">T_NCC1701D/U_PICARD</a></p>
+</dd>
+<dt>Email</dt><dd class="chip-identifiers">
+<p><a href="mailto:picard@enterprise.starfleet" title="picard@enterprise.starfleet" class="chip" data-handle="email:picard@enterprise.starfleet">picard@enterprise.starfleet</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">slack/00000000-0000-83b8-ad9a-1e1c72cb8e5a.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-83b8-ad9a-1e1c72cb8e5a">
+<div class="contact-who">
+<h1><a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="William T. Riker (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">William T. Riker</a></h1>
+<p class="contact-role">First Officer</p>
+</div>
+</div>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">slack/00000000-0000-8fd0-bf85-1618912a22cf.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8fd0-bf85-1618912a22cf">
+<div class="contact-who">
+<h1><a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">Lt. Cmdr. Data</a></h1>
+<p class="contact-role">Operations Officer</p>
+</div>
+</div>
 </div>
 </div>
 </section>
@@ -2167,6 +2663,81 @@ time.date-from-t0 {
 <p><a href="mailto:locutus@unicomplex.borg" title="locutus@unicomplex.borg" class="chip" data-handle="email:locutus@unicomplex.borg">locutus@unicomplex.borg</a></p>
 </dd>
 <dt>Phone <span class="contact-qualifier">Subspace relay</span></dt><dd>+1-555-FUTILE</dd>
+</dl>
+</div>
+</div>
+</section>
+<section class="preview-source" id="src-whatsapp">
+<h2 class="preview-source-name">whatsapp <span class="preview-count">5 documents</span></h2>
+<div class="preview-doc">
+<h3 class="preview-name">whatsapp/00000000-0000-83c4-ab92-3f0a7e9fbe71.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-83c4-ab92-3f0a7e9fbe71">
+<div class="contact-who">
+<h1><a href="tel:+17015550101" title="William Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">William Riker</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550101" title="+17015550101" class="chip" data-handle="tel:+17015550101">+17015550101</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">whatsapp/00000000-0000-84b6-89f5-797c4490cbc1.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-84b6-89f5-797c4490cbc1">
+<div class="contact-who">
+<h1><a href="tel:+17015550102" title="Data (+17015550102)" class="chip" data-handle="tel:+17015550102">Data</a></h1>
+<p class="contact-role">Second Officer · Starfleet</p>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550102" title="+17015550102" class="chip" data-handle="tel:+17015550102">+17015550102</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">whatsapp/00000000-0000-8570-b2d4-01ddb9a0aaad.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8570-b2d4-01ddb9a0aaad">
+<div class="contact-who">
+<h1><a href="tel:+17015550103" title="Geordi La Forge (+17015550103)" class="chip" data-handle="tel:+17015550103">Geordi La Forge</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550103" title="+17015550103" class="chip" data-handle="tel:+17015550103">+17015550103</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">whatsapp/00000000-0000-8cc8-ac11-3319a56c424a.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8cc8-ac11-3319a56c424a">
+<div class="contact-who">
+<h1><a href="tel:+17015550105" title="Deanna Troi (+17015550105)" class="chip" data-handle="tel:+17015550105">Deanna Troi</a></h1>
+<p class="contact-role">Counselor · Starfleet</p>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550105" title="+17015550105" class="chip" data-handle="tel:+17015550105">+17015550105</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">whatsapp/00000000-0000-8fd1-a5d1-576e1cc4df4e.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8fd1-a5d1-576e1cc4df4e">
+<div class="contact-who">
+<h1><a href="tel:+17015550104" title="Worf (+17015550104)" class="chip" data-handle="tel:+17015550104">Worf</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Phone</dt><dd class="chip-identifiers">
+<p><a href="tel:+17015550104" title="+17015550104" class="chip" data-handle="tel:+17015550104">+17015550104</a></p>
+</dd>
 </dl>
 </div>
 </div>

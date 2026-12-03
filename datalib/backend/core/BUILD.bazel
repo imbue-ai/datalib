@@ -11,6 +11,7 @@ rust_library(
     ],
     deps = [
         "//datalib/backend/app_schema:app_schema",
+        "//datalib/backend/pin:datalib_pin",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/sqlite_open:datalib_sqlite_open",

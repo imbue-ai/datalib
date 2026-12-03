@@ -5,7 +5,7 @@ use std::path::Path;
 use datalib_id::{composite_key, IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
-use datalib_schema::grid_rows::{content_hash, preview, GridRow};
+use datalib_schema::grid_rows::{body_hash_blake3, preview, GridRow};
 use datalib_schema::providers::Provider;
 use datalib_time::record_stamp_ms;
 
@@ -243,24 +243,16 @@ pub fn rows_for_document(
         contact: None,
         email: None,
         phone: None,
-        account: None,
-        project: None,
-        org_uuid: None,
-        org_name: None,
-        channel: None,
-        conversation_name: Some(title.clone()),
-        conversation_uuid: doc_uuid.clone(),
+        name: Some(title.clone()),
         parent_uuid: at.parent_uuid.clone(),
         sort_key: when
-            .and_then(datalib_time::split_record_stamp)
-            .map(|(utc, _)| utc)
+            .and_then(datalib_time::record_stamp_utc)
             .unwrap_or_default(),
         read_uuid: at.read_uuid.clone(),
         place_uuid: at.place_uuid.clone(),
         message_index: None,
-        entire_chat: format!("/chat/{doc_uuid}"),
         preview: preview(&doc_body),
-        content_hash: content_hash(&doc_body),
+        body_hash_blake3: body_hash_blake3(&doc_body),
         source_id: None,
         source_url: source_url.clone(),
         git_sha: None,
@@ -271,12 +263,13 @@ pub fn rows_for_document(
         upstream_account: None,
         notion_page_uuid: None,
         notion_block_uuid: None,
-        markdown_uuid: Some(doc_uuid.clone()),
+        document_uuid: Some(doc_uuid.clone()),
         byte_size: None,
         item_count: Some(1),
         diff_status: None,
         diff_changed_columns: None,
         supplied_terms: None,
+        people: None,
         image: None,
         latitude: None,
         longitude: None,
@@ -304,22 +297,15 @@ pub fn rows_for_document(
             contact: None,
             email: None,
             phone: None,
-            account: None,
-            project: None,
-            org_uuid: None,
-            org_name: None,
-            channel: None,
-            conversation_name: Some(title.clone()),
-            conversation_uuid: doc_uuid.clone(),
+            name: None,
             // A page is read with its document, in the PDF's order.
             parent_uuid: Some(doc_uuid.clone()),
             sort_key: format!("{number:010}"),
             read_uuid: Some(doc_uuid.clone()),
             place_uuid: at.place_uuid.clone(),
             message_index: Some(i64::from(*number)),
-            entire_chat: format!("/chat/{doc_uuid}"),
             preview: preview(text),
-            content_hash: content_hash(text),
+            body_hash_blake3: body_hash_blake3(text),
             source_id: None,
             source_url: source_url.clone(),
             git_sha: None,
@@ -328,12 +314,13 @@ pub fn rows_for_document(
             upstream_account: None,
             notion_page_uuid: None,
             notion_block_uuid: None,
-            markdown_uuid: Some(doc_uuid.clone()),
+            document_uuid: Some(doc_uuid.clone()),
             byte_size: None,
             item_count: None,
             diff_status: None,
             diff_changed_columns: None,
             supplied_terms: None,
+            people: None,
             image: None,
             latitude: None,
             longitude: None,
@@ -426,11 +413,13 @@ mod tests {
     }
 
     #[test]
-    fn every_page_row_shares_the_document_conversation_uuid() {
+    fn every_page_row_shares_the_document_uuid() {
         let pages = vec![(1, "one".into()), (2, "two".into())];
         let rows = rows_for_document("pdf", &meta(None, "a/b.pdf"), &pages, &Lineage::top());
         let doc = rows[0].uuid.clone();
-        assert!(rows.iter().all(|r| r.conversation_uuid == doc));
+        assert!(rows
+            .iter()
+            .all(|r| r.document_uuid.as_deref() == Some(doc.as_str())));
     }
 
     /// A page sits in its document, which is read together, and sorts

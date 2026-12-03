@@ -32,10 +32,10 @@ genrule(
         "tng_beeper_texts/media/localhostlocal-signal/TNGART01",
         "tng_beeper_texts/media/localhostlocal-signal/TNGAVDATA",
     ],
-    cmd = "python3 $(execpath //tests/fixtures:make_beeper_texts.py) " +
+    cmd = "$(execpath //tests/fixtures:make_beeper_texts) " +
           "$$(dirname $(execpath tests/fixtures/beeper_tng/index_db.sql)) " +
           "$(RULEDIR)/tng_beeper_texts",
-    tools = ["//tests/fixtures:make_beeper_texts.py"],
+    tools = ["//tests/fixtures:make_beeper_texts"],
     visibility = ["//datalib:__subpackages__"],
 )
 
@@ -45,6 +45,7 @@ rust_library(
     crate_name = "datalib_etl_beeper",
     edition = "2021",
     proc_macro_deps = [
+        "//datalib/backend/etl/macros:datalib_etl_macros",
         "@datalib_crates//:async-trait",
     ],
     visibility = ["//datalib:__subpackages__"],
@@ -56,5 +57,14 @@ rust_library(
         "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:sqlx",
+    ],
+)
+
+rust_test(
+    name = "beeper_unittests",
+    crate = ":datalib_etl_beeper",
+    deps = [
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
     ],
 )

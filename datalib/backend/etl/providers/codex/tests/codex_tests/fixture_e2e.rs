@@ -12,7 +12,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl_codex::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_codex_render::render::render;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::PageSize;
 use datalib_etl_render::section::join;
@@ -33,6 +33,21 @@ fn fixture_dir() -> PathBuf {
 
 async fn count(pool: &sqlx::SqlitePool, sql: Sql) -> i64 {
     sql.query_scalar().fetch_one(pool).await.unwrap()
+}
+
+/// The hashes of the files `md` links by their `record_blobs` key, each
+/// looked up in the edges the download wrote.
+fn linked_blobs(
+    md: &str,
+    blob_of: &std::collections::HashMap<String, String>,
+) -> std::collections::BTreeSet<String> {
+    md.split("](")
+        .skip(1)
+        .filter_map(|rest| rest.split(')').next())
+        .filter_map(datalib_blob_store::parse_ref_address)
+        .filter(|key| key.edge == "record_blobs")
+        .filter_map(|key| blob_of.get(&key.r).cloned())
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -70,6 +85,14 @@ async fn the_tng_fixture_ingests_and_renders() {
     let pool = db.pool();
     let png = datalib_etl::blob_cas::blake3_hex(b"\x89PNG\r\n\x1a\n");
     let gif = datalib_etl::blob_cas::blake3_hex(b"GIF89a");
+    let blob_of: std::collections::HashMap<String, String> =
+        test_sql!("SELECT ref_id, blake3 FROM record_blobs")
+            .query_as()
+            .fetch_all(pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
     let edges: Vec<(String, String, String)> = test_sql!(
         "SELECT transcript_id, substr(ref_id, instr(ref_id, '/') + 1), blake3 \
          FROM record_blobs ORDER BY transcript_id, ref_id"
@@ -225,7 +248,7 @@ async fn the_tng_fixture_ingests_and_renders() {
         .unwrap();
     db.close().await;
 
-    let mut docs: Vec<RenderedMarkdown> = Vec::new();
+    let mut docs: Vec<RenderedDocument> = Vec::new();
     let outcome = render(
         &raw_path,
         STANZA,
@@ -243,10 +266,10 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!(outcome.rendered, 4);
     assert_eq!(docs.len(), 4);
 
-    let title_of = |d: &RenderedMarkdown| {
+    let title_of = |d: &RenderedDocument| {
         d.rows
             .iter()
-            .find_map(|r| r.conversation_name.clone())
+            .find_map(|r| r.name.clone())
             .unwrap_or_default()
     };
     let by_title = |needle: &str| {
@@ -293,10 +316,10 @@ async fn the_tng_fixture_ingests_and_renders() {
         2,
         "two typed prompts; the AGENTS.md and turn_aborted injections are harness messages"
     );
-    assert!(t1
-        .rows
-        .iter()
-        .all(|r| r.project.as_deref() == Some("enterprise")));
+    assert!(
+        t1.data_nodes.iter().all(|n| n.parent_uuid.is_some()),
+        "the session sits under its project"
+    );
 
     let agent = by_title("Data — sub-agent of The deflector dish");
     let md = join(&agent.sections);
@@ -309,9 +332,10 @@ async fn the_tng_fixture_ingests_and_renders() {
     let t3 = by_title("Audit the warp core containment logs");
     let md = join(&t3.sections);
     assert!(md.contains("Tool result: view_image"), "{md}");
-    assert!(
-        md.contains(&format!("/blob/{gif})")),
-        "the picture view_image returned is drawn from the blob store: {md}"
+    assert_eq!(
+        linked_blobs(&md, &blob_of),
+        [gif.clone()].into(),
+        "the picture view_image returned is linked by its key: {md}"
     );
     assert!(md.contains("Tool call: exec"), "{md}");
     assert!(md.contains("tools.exec_command"));
@@ -349,10 +373,12 @@ async fn the_tng_fixture_ingests_and_renders() {
     let t2 = by_title("Why does the replicator return cold Earl Grey");
     let md = join(&t2.sections);
     assert!(md.contains("Tool result: shell (error)"));
-    assert!(
-        md.contains(&format!("/blob/{png})")),
-        "the screenshot is drawn from the blob store: {md}"
+    assert_eq!(
+        linked_blobs(&md, &blob_of),
+        [png.clone()].into(),
+        "the screenshot is linked by its key: {md}"
     );
+    assert!(!md.contains("/blob/"), "{md}");
     assert!(!md.contains("not shown"), "{md}");
     assert!(md.contains("gpt-5.2-codex"));
     assert!(md.contains("context compacted"), "{md}");

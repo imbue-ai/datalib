@@ -6,6 +6,8 @@
 //! open cannot reach the next. Everything else here is plain text and is
 //! escaped.
 
+use datalib_blob_store::ref_address;
+use datalib_etl::remote_media::{self, Text};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::html::{escape_md_inline, escape_name_inline, md_code_span};
 use datalib_etl_render::message::{chip_link, MessageHeader};
@@ -34,12 +36,25 @@ pub(crate) fn front(profile: &ForgeProfile, cr: &ChangeRequest) -> Front {
 }
 
 /// The document as sections: the frame (front matter, title, the part
-/// headings) unkeyed, and each message keyed by its uuid.
+/// headings) unkeyed, and each message keyed by its uuid. Every image a
+/// body loads is named by its key in `blob_step`'s blob store, as the
+/// download listed it.
 pub(crate) fn render(
     profile: &ForgeProfile,
     cr: &ChangeRequest,
     comments: &[&Comment],
+    blob_step: &str,
 ) -> Vec<Section> {
+    let base = (profile.hosts.base)(&cr.row_id);
+    let kind = base.as_deref().map_or(Text::Markdown, Text::MarkdownUnder);
+    let keyed = |body: &str| {
+        remote_media::rewrite(kind, body, |url| {
+            let edge = profile
+                .hosts
+                .edge(url, profile.attachments, profile.remote_media);
+            Some(ref_address(blob_step, edge, url))
+        })
+    };
     let mut sections = Vec::new();
     let mut out = String::new();
     out.push_str(&front(profile, cr).draw());
@@ -49,7 +64,7 @@ pub(crate) fn render(
         &Title {
             suffix: None,
             text: &title_text,
-            markdown_uuid: Some(&cr.uuid),
+            document_uuid: Some(&cr.uuid),
             source_url: cr.url.as_deref(),
         }
         .render(),
@@ -72,7 +87,7 @@ pub(crate) fn render(
             cr.url.as_deref(),
             &[],
         );
-        sections.push(message(profile, &cr.uuid, Some(&header), &cr.body));
+        sections.push(message(profile, &cr.uuid, Some(&header), &keyed(&cr.body)));
     }
 
     let ordered = ordered(comments);
@@ -82,7 +97,7 @@ pub(crate) fn render(
             out.push_str("*(no reviews)*\n\n");
         }
         for r in &ordered.reviews {
-            push_comment(profile, &mut sections, &mut out, r);
+            push_comment(profile, &mut sections, &mut out, r, &keyed);
         }
     }
 
@@ -91,7 +106,7 @@ pub(crate) fn render(
         out.push_str("*(no general comments)*\n\n");
     }
     for c in &ordered.general {
-        push_comment(profile, &mut sections, &mut out, c);
+        push_comment(profile, &mut sections, &mut out, c, &keyed);
     }
 
     out.push_str("## Inline comments\n\n");
@@ -104,7 +119,7 @@ pub(crate) fn render(
             md_code_span(&format!("{path}:{line}"))
         ));
         for c in thread {
-            push_comment(profile, &mut sections, &mut out, c);
+            push_comment(profile, &mut sections, &mut out, c, &keyed);
         }
     }
 
@@ -125,12 +140,13 @@ fn push_comment(
     sections: &mut Vec<Section>,
     out: &mut String,
     c: &Comment,
+    keyed: &dyn Fn(&str) -> String,
 ) {
     if !out.is_empty() {
         sections.push(Section::unkeyed(std::mem::take(out)));
     }
     let header = header(c);
-    sections.push(message(profile, &c.uuid, Some(&header), &c.body));
+    sections.push(message(profile, &c.uuid, Some(&header), &keyed(&c.body)));
 }
 
 /// One message in its wrapper: the header line, if any, then the body
@@ -169,7 +185,7 @@ fn header(c: &Comment) -> String {
     header_of(
         c.author.as_deref(),
         c.author_handle.as_ref(),
-        Some(&c.created_at),
+        c.created_at.as_deref(),
         c.url.as_deref(),
         &tags,
     )
@@ -200,13 +216,52 @@ fn header_of(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Section;
+    use datalib_etl_forge_ingest_common::media::Hosts;
     use datalib_etl_render::section::join;
     use datalib_schema::providers::Provider;
 
     const MARKUP: &str = "<script>x</script> & co";
+
+    /// A forge whose uploads are on `forge.example`, where a path from the
+    /// root is under the change request's own address.
+    pub(crate) const HOSTS: Hosts = Hosts {
+        own: |url| url.starts_with("https://forge.example/"),
+        base: |owner| Some(format!("https://forge.example/{owner}")),
+    };
+
+    /// A body's image is named by its key: an upload on the uploads edge,
+    /// a path from the root under the change request, one on another host
+    /// on remote media; a link and code are left as written.
+    #[test]
+    fn a_body_names_each_image_by_its_key() {
+        let (mut cr, mut comment) = sample();
+        cr.body = "![a](/uploads/1/a.png) [l](https://cdn.example/l.png) \
+                   `![c](https://cdn.example/c.png)`"
+            .into();
+        comment.body = r#"<img src="https://cdn.example/b.png">"#.into();
+        let md = join(&render(&profile(), &cr, &[&comment], "gh/ingest"));
+        let upload = ref_address(
+            "gh/ingest",
+            "test_attachments",
+            "https://forge.example/r/uploads/1/a.png",
+        );
+        let remote = ref_address(
+            "gh/ingest",
+            "test_remote_media",
+            "https://cdn.example/b.png",
+        );
+        for written in [
+            format!("![a]({upload})"),
+            format!(r#"<img src="{remote}">"#),
+            "[l](https://cdn.example/l.png)".to_string(),
+            "`![c](https://cdn.example/c.png)`".to_string(),
+        ] {
+            assert!(md.contains(&written), "{written} in {md}");
+        }
+    }
 
     fn profile() -> ForgeProfile {
         ForgeProfile {
@@ -222,6 +277,9 @@ mod tests {
             to_ref_key: "base_ref",
             number_sigil: '#',
             reviews: true,
+            hosts: &HOSTS,
+            attachments: "test_attachments",
+            remote_media: "test_remote_media",
             render_version: 1,
         }
     }
@@ -268,7 +326,7 @@ mod tests {
             path: Some("src/`a`.rs".into()),
             line: Some(3),
             commit_sha: None,
-            created_at: "2364-04-11".into(),
+            created_at: Some("2364-04-11".into()),
             updated_at: None,
             state: Some(MARKUP.into()),
         };
@@ -284,7 +342,7 @@ mod tests {
         cr.author_handle = Handle::github("data-soong");
         comment.author = Some("Data".into());
         comment.author_handle = Handle::github("data-soong");
-        let md = join(&render(&profile(), &cr, &[&comment]));
+        let md = join(&render(&profile(), &cr, &[&comment], "gh/ingest"));
         let chip = "[Data](datalib:handle/github/data-soong \"Data (github:data-soong)\")";
         assert!(md.contains(&format!(" — {chip} — ")), "{md}");
         assert!(
@@ -296,7 +354,7 @@ mod tests {
     #[test]
     fn a_change_request_in_markup_renders_escaped() {
         let (cr, comment) = sample();
-        let md = join(&render(&profile(), &cr, &[&comment]));
+        let md = join(&render(&profile(), &cr, &[&comment], "gh/ingest"));
         let (_, body) = md
             .split_once("---\n\n")
             .expect("front matter, then the body");
@@ -332,7 +390,7 @@ mod tests {
         let (mut cr, mut comment) = sample();
         cr.body = "**Engage** <div style=\"display:none\">".into();
         comment.body = "<details><summary>Logs</summary>\n\nwarp 9\n\n</details>".into();
-        let sections = render(&profile(), &cr, &[&comment]);
+        let sections = render(&profile(), &cr, &[&comment], "gh/ingest");
         let keys: Vec<Option<&str>> = sections.iter().map(|s| s.uuid.as_deref()).collect();
         assert_eq!(keys, [None, Some("u"), None, Some("c")], "{sections:#?}");
         let description = &sections[1].md;

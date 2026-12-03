@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { FreeSpace, PassRow, PassState, Upgrade } from "@/api";
+import type { Compaction, ManageRow, PassRow, PassState, Upgrade } from "@/api";
 import {
-  freeSpaceView,
+  compactionView,
   keepsItsName,
+  missingData,
+  reRunRows,
   rerenderSources,
   sourceRows,
   upgradeView,
-  upgrading,
-  upgradingView,
 } from "@/pass";
 
 const step = (
@@ -23,6 +23,7 @@ describe("upgradeView", () => {
   it("counts sources, not steps, while the pass runs", () => {
     const view = upgradeView(
       {
+        upgrading: true,
         migrating: true,
         settled: false,
         steps: [
@@ -33,7 +34,9 @@ describe("upgradeView", () => {
           step("ten-forward/ingest", "waiting"),
         ],
         rerender: [],
+        request: null,
       },
+      null,
       false,
     );
     expect(view).toMatchObject({ tone: "updating", label: "Updating data · 1 of 3" });
@@ -42,26 +45,36 @@ describe("upgradeView", () => {
 
   it("turns red after the pass for a source it could not update, until dismissed", () => {
     const upgrade: Upgrade = {
+      upgrading: false,
       migrating: false,
       settled: true,
       steps: [step("enterprise-mail/ingest", "done"), step("holodeck-slack/ingest", "failed", "x")],
       rerender: [],
+      request: null,
     };
-    const view = upgradeView(upgrade, false);
+    const view = upgradeView(upgrade, null, false);
     expect(view).toMatchObject({ tone: "failed", label: "1 source could not be updated" });
     expect(view?.rows.map((r) => r.group)).toEqual(["holodeck-slack"]);
-    expect(upgradeView(upgrade, true)).toBeNull();
+    expect(upgradeView(upgrade, null, true)).toBeNull();
   });
 
-  /// Once the gate is lifted, a step the launch found in another shape
-  /// and that has not run again keeps the offer to run it.
+  /// Once nothing re-runs a step the launch found in another shape (its
+  /// re-run failed or was stopped), the pill offers to run it.
   it("offers to re-run what the launch found in another shape", () => {
     const steps = [
       "slack/render_markdown",
       "unified_grid_and_search_index/unified_grid_and_search_index",
     ];
     const view = upgradeView(
-      { migrating: false, settled: true, steps: [], rerender: steps },
+      {
+        upgrading: true,
+        migrating: false,
+        settled: true,
+        steps: [],
+        rerender: steps,
+        request: null,
+      },
+      null,
       false,
     );
     expect(view?.action).toEqual({ label: "Re-run now", steps });
@@ -72,11 +85,14 @@ describe("upgradeView", () => {
   it("reports a failed update before a re-run", () => {
     const view = upgradeView(
       {
+        upgrading: true,
         migrating: false,
         settled: true,
         steps: [step("mail/ingest", "failed", "refused")],
         rerender: ["slack/render_markdown"],
+        request: null,
       },
+      null,
       false,
     );
     expect(view?.tone).toBe("failed");
@@ -86,18 +102,37 @@ describe("upgradeView", () => {
   it("is gone once a pass is over with nothing failed, or when there was none", () => {
     expect(
       upgradeView(
-        { migrating: false, settled: true, steps: [step("a/ingest", "done")], rerender: [] },
+        {
+          upgrading: false,
+          migrating: false,
+          settled: true,
+          steps: [step("a/ingest", "done")],
+          rerender: [],
+          request: null,
+        },
+        null,
         false,
       ),
     ).toBeNull();
     expect(
-      upgradeView({ migrating: false, settled: true, steps: [], rerender: [] }, false),
+      upgradeView(
+        {
+          upgrading: false,
+          migrating: false,
+          settled: true,
+          steps: [],
+          rerender: [],
+          request: null,
+        },
+        null,
+        false,
+      ),
     ).toBeNull();
   });
 });
 
-describe("freeSpaceView", () => {
-  const pass = (over: Partial<FreeSpace>): FreeSpace => ({
+describe("compactionView", () => {
+  const pass = (over: Partial<Compaction>): Compaction => ({
     id: "w1",
     kind: "collect",
     running: true,
@@ -106,10 +141,10 @@ describe("freeSpaceView", () => {
     ...over,
   });
 
-  /// Guards the free-space pass that said nothing for minutes: while it
+  /// Guards the compaction that said nothing for minutes: while it
   /// runs the pill counts sources done and adds up what they gave back.
   it("counts sources and the bytes freed so far while it runs", () => {
-    const view = freeSpaceView(
+    const view = compactionView(
       pass({
         steps: [
           step("enterprise-mail/ingest", "done", null, {
@@ -128,15 +163,15 @@ describe("freeSpaceView", () => {
     );
     expect(view).toMatchObject({
       tone: "updating",
-      label: "Freeing space · 1 of 3 · 3.7 GB freed",
+      label: "Compacting · 1 of 3 · 3.7 GB freed",
     });
-    expect(view?.rows.map((r) => r.said)).toEqual(["Done · 3.7 GB", "Freeing…", "Waiting"]);
+    expect(view?.rows.map((r) => r.said)).toEqual(["Done · 3.7 GB", "Compacting…", "Waiting"]);
   });
 
-  it("says it is freeing space before the loop has taken it up", () => {
-    expect(freeSpaceView(pass({}), false)).toMatchObject({
+  it("says it is compacting before the loop has taken it up", () => {
+    expect(compactionView(pass({}), false)).toMatchObject({
       tone: "updating",
-      label: "Freeing space",
+      label: "Compacting",
     });
   });
 
@@ -149,14 +184,17 @@ describe("freeSpaceView", () => {
         step("a/embed", "done"),
       ],
     });
-    expect(freeSpaceView(over, false)).toMatchObject({ tone: "done", label: "Freed 2.0 kB" });
-    expect(freeSpaceView(over, true)).toBeNull();
-    expect(freeSpaceView(null, false)).toBeNull();
+    expect(compactionView(over, false)).toMatchObject({
+      tone: "done",
+      label: "Compacted · 2.0 kB freed",
+    });
+    expect(compactionView(over, true)).toBeNull();
+    expect(compactionView(null, false)).toBeNull();
   });
 
   it("turns red for a source it could not shrink, or a pass refused whole", () => {
     expect(
-      freeSpaceView(
+      compactionView(
         pass({
           running: false,
           error: "could not free up disk in a/ingest",
@@ -164,10 +202,10 @@ describe("freeSpaceView", () => {
         }),
         false,
       ),
-    ).toMatchObject({ tone: "failed", label: "1 source could not free space" });
+    ).toMatchObject({ tone: "failed", label: "1 source could not be compacted" });
     expect(
-      freeSpaceView(pass({ running: false, error: 'no step "borg/ingest"' }), false),
-    ).toMatchObject({ tone: "failed", label: "Could not free up disk space" });
+      compactionView(pass({ running: false, error: 'no step "borg/ingest"' }), false),
+    ).toMatchObject({ tone: "failed", label: "Could not compact the library" });
   });
 });
 
@@ -176,6 +214,7 @@ describe("the sources of a pass", () => {
   /// group, so it is drawn as the source's chip under its configured name.
   it("carry their group, and the search index its plain name", () => {
     const upgrade: Upgrade = {
+      upgrading: true,
       migrating: false,
       settled: true,
       steps: [
@@ -188,6 +227,7 @@ describe("the sources of a pass", () => {
         "ten-forward/embed",
         "unified_grid_and_search_index/unified_grid_and_search_index",
       ],
+      request: null,
     };
     expect(sourceRows(upgrade.steps)).toEqual([
       {
@@ -214,35 +254,149 @@ describe("the sources of a pass", () => {
   });
 });
 
-describe("upgrading", () => {
-  /// The library waits while the pass runs and while anything it found in
-  /// another shape has not run again, and not a moment longer.
-  it("waits on the pass, then on the re-runs", () => {
-    const base: Upgrade = { migrating: false, settled: true, steps: [], rerender: [] };
-    expect(upgrading({ ...base, migrating: true, settled: false })).toBe(true);
-    expect(upgrading({ ...base, rerender: ["a/render_markdown"] })).toBe(true);
-    expect(upgrading(base)).toBe(false);
-    expect(upgrading({ ...base, steps: [step("a/ingest", "failed", "x")] })).toBe(false);
-  });
+describe("the upgrade, while the app stays open", () => {
+  const base: Upgrade = {
+    upgrading: true,
+    migrating: false,
+    settled: true,
+    steps: [],
+    rerender: [],
+    request: null,
+  };
 
-  it("says how each source stands, in the pass and then in its re-run", () => {
-    const passing = upgradingView({
-      migrating: true,
-      settled: false,
-      steps: [step("a/ingest", "done"), step("b/ingest", "running")],
-      rerender: [],
-    });
-    expect(passing.rows.map((r) => r.said)).toEqual(["Done", "Updating…"]);
-    const rerunning = upgradingView({
-      migrating: false,
-      settled: true,
-      steps: [],
-      rerender: ["a/render_markdown", "a/render_time_series", "b/render_markdown"],
-    });
-    expect(rerunning.rows.map((r) => [r.group, r.said])).toEqual([
+  /// The app no longer closes for an upgrade, so the pill is where it
+  /// is seen, and it says what may be missing meanwhile.
+  it("says what may be incomplete, in the pass and in its re-run", () => {
+    const passing = upgradeView(
+      {
+        ...base,
+        migrating: true,
+        settled: false,
+        steps: [step("a/ingest", "done"), step("b/ingest", "running")],
+      },
+      null,
+      false,
+    );
+    expect(passing?.rows.map((r) => r.said)).toEqual(["Done", "Updating…"]);
+    expect(passing?.blurb).toContain("may be incomplete");
+    const rerunning = upgradeView(
+      {
+        ...base,
+        rerender: ["a/render_markdown", "a/render_time_series", "b/render_markdown"],
+        request: "up",
+      },
+      null,
+      false,
+    );
+    expect(rerunning?.rows.map((r) => [r.group, r.said])).toEqual([
       ["a", "Re-running…"],
       ["b", "Re-running…"],
     ]);
-    expect(rerunning.blurb).toContain("Nothing is downloaded");
+    expect(rerunning).toMatchObject({ tone: "updating", running: true });
+    expect(rerunning?.blurb).toContain("search may be incomplete");
+    expect(rerunning?.blurb).toContain("Nothing is downloaded");
+  });
+
+  /// Every launch runs a pass, mostly finding nothing to do, so the
+  /// warning waits for the pass to find a step to run again, and stays
+  /// until the upgrade is over, a re-run left owed included.
+  it("warns of missing data once the pass has found a step to run again", () => {
+    expect(missingData({ ...base, migrating: true, settled: false })).toBe(false);
+    expect(missingData({ ...base, request: "up" })).toBe(true);
+    expect(missingData({ ...base, rerender: ["a/render_markdown"] })).toBe(true);
+    expect(missingData({ ...base, upgrading: false })).toBe(false);
+  });
+
+  /// Dismissing the pill hides a finished upgrade's news, never one
+  /// still running.
+  it("cannot be dismissed while it runs", () => {
+    expect(upgradeView({ ...base, migrating: true }, null, true)).not.toBeNull();
+    expect(upgradeView({ ...base, request: "up" }, null, true)).not.toBeNull();
+  });
+});
+
+describe("the upgrade's re-run, as the Sources card's rows say it", () => {
+  const row = (r: Partial<ManageRow> & Pick<ManageRow, "id" | "kind">): ManageRow =>
+    ({
+      group: null,
+      status: { key: "idle", label: "Idle", at: null, detail: null },
+      queue: { value: null, unit: "count" },
+      eta: { value: null, unit: "seconds" },
+      stop_request_ids: [],
+      ...r,
+    }) as ManageRow;
+  const rows = [
+    row({
+      id: "slack",
+      kind: "group",
+      stop_request_ids: ["up"],
+      eta: { value: 1740, unit: "seconds" },
+    }),
+    row({
+      id: "slack/render_markdown",
+      kind: "step",
+      group: "slack",
+      function: "render_markdown",
+      stop_request_ids: ["up"],
+      status: { key: "running", label: "Running", at: null, detail: "2,000 of 12,446 threads" },
+      queue: { value: 10446, unit: "count" },
+    }),
+    row({ id: "unified_grid_and_search_index", kind: "group", stop_request_ids: ["up"] }),
+    row({
+      id: "unified_grid_and_search_index/unified_grid_and_search_index",
+      kind: "step",
+      group: "unified_grid_and_search_index",
+      function: "unified_grid_and_search_index",
+      stop_request_ids: ["up"],
+      status: {
+        key: "queued",
+        label: "Queued",
+        at: null,
+        detail: "waiting for slack/render_markdown",
+      },
+    }),
+    // Done with the upgrade, so no longer listed.
+    row({ id: "gmail", kind: "group" }),
+    // A sync held for the upgrade is not the upgrade's.
+    row({ id: "fastmail", kind: "group", stop_request_ids: ["held"] }),
+  ];
+
+  /// The upgrade screen said only "Re-running…" for each source, and
+  /// lifted once the renders were done though the index was still being
+  /// built. Then each source said "Re-running" or "Waiting" without
+  /// saying which step, doing what, or waiting for what.
+  it("lists what is left: which step, what it says, how much is queued and when it is done", () => {
+    expect(reRunRows("up", rows).map((r) => [r.source, r.state, r.said])).toEqual([
+      ["slack", "running", "Rendering: 2,000 of 12,446 threads · 10,446 to go · 29 min left"],
+      ["Search index", "waiting", "Indexing: waiting for slack/render_markdown"],
+    ]);
+    const view = upgradeView(
+      { upgrading: true, migrating: false, settled: true, steps: [], rerender: [], request: "up" },
+      rows,
+      false,
+    );
+    expect(view?.label).toBe("Updating · re-running 2 sources");
+    expect(view?.blurb).toContain("syncs wait");
+  });
+
+  /// The index's queue is in bytes of text while it runs.
+  it("says a queue in bytes as a size", () => {
+    const indexing = rows.map((r) =>
+      r.kind === "step" && r.group === "unified_grid_and_search_index"
+        ? {
+            ...r,
+            status: {
+              key: "running",
+              label: "Running",
+              at: null,
+              detail: "slack: writing search terms, 30,000 of 584,885 rows",
+            },
+            queue: { value: 1_400_000_000, unit: "bytes" },
+          }
+        : r,
+    );
+    expect(reRunRows("up", indexing)[1].said).toBe(
+      "Indexing: slack: writing search terms, 30,000 of 584,885 rows · 1.4 GB to go",
+    );
   });
 });

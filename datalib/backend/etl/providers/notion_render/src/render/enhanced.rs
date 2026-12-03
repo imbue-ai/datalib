@@ -13,9 +13,14 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use datalib_blob_store::ref_address;
+use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::ids::normalize_id_token;
+use datalib_etl::remote_media::{self, Text};
 use datalib_etl_notion::ingest::db::TreeRow;
-use datalib_etl_notion::ingest::schema_raw::TreeKind;
+use datalib_etl_notion::ingest::schema_raw::{remote_urls, REMOTE_MEDIA};
+use datalib_etl_notion::ingest::schema_raw::{NotionAttachmentRow, TreeKind};
+use datalib_etl_notion::ingest::slots::is_slot;
 use datalib_etl_render::html::{
     code_span_parts, escape_attr, escape_md_inline, escape_name_inline, escape_name_text,
     escape_text, md_link_dest, safe_url,
@@ -30,12 +35,20 @@ use super::grid_rows::user_handle;
 #[derive(Clone, Copy)]
 pub(crate) struct Context<'a> {
     pub stanza: &'a str,
+    /// The step whose blob store holds the page's uploads.
+    pub blob_step: &'a str,
     pub tree: Lookup<'a, HashMap<String, TreeRow>>,
     pub users: Lookup<'a, HashMap<String, String>>,
     pub emails: Lookup<'a, HashMap<String, String>>,
 }
 
 impl Context<'_> {
+    /// Where a page finds the upload Notion's markdown names by `slot`,
+    /// held or not.
+    fn upload(&self, slot: &str) -> String {
+        ref_address(self.blob_step, NotionAttachmentRow::TABLE, slot)
+    }
+
     /// Where a link to a Notion page or database goes, and its title: the
     /// page's document when this source renders it, else Notion.
     fn target(&self, url: &str) -> (String, Option<String>) {
@@ -44,9 +57,13 @@ impl Context<'_> {
             Some(row) => {
                 let href = match row.kind {
                     Some(TreeKind::Page) => {
-                        let uuid =
-                            super::ids::page(self.stanza, &id, row.created_time.as_deref()).uuid;
-                        format!("/chat/{uuid}")
+                        let uuid = datalib_etl_notion::ingest::ids::page(
+                            self.stanza,
+                            &id,
+                            row.created_time.as_deref(),
+                        )
+                        .uuid;
+                        datalib_uri::Name::doc(&uuid, None).write()
                     }
                     _ => url.to_string(),
                 };
@@ -66,8 +83,16 @@ impl Context<'_> {
     }
 }
 
+/// A page's body as markdown, each remote image or video its download
+/// listed pointing at its key, held or not.
 pub(crate) fn to_markdown(src: &str, cx: &Context<'_>) -> String {
-    join(&blocks(src, cx))
+    let listed = remote_urls(src);
+    remote_media::rewrite(Text::Markdown, &join(&blocks(src, cx)), |url| {
+        listed
+            .iter()
+            .any(|l| l == url)
+            .then(|| ref_address(cx.blob_step, REMOTE_MEDIA, url))
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -326,6 +351,23 @@ fn leaf(text: &str, cx: &Context<'_>) -> Option<String> {
     let inner = c.get(3).map_or("", |m| m.as_str()).trim();
     let src = attr(attrs, "url").or_else(|| attr(attrs, "src"));
     let link = |text: &str, url: &str| format!("[{text}]({})", md_link_dest(url));
+    if let Some(slot) = src.as_deref().filter(|src| is_slot(src)) {
+        let key = cx.upload(slot);
+        let name = if inner.is_empty() {
+            escape_name_inline(file_name(slot))
+        } else {
+            inline(inner, cx)
+        };
+        return Some(match &c[1] {
+            tag @ ("video" | "audio") => format!(
+                "{} {} <{tag} controls src=\"{}\"></{tag}>",
+                if tag == "video" { "🎞" } else { "🔊" },
+                link(&name, &key),
+                escape_attr(&key),
+            ),
+            _ => format!("📎 {}", link(&name, &key)),
+        });
+    }
     Some(match (&c[1], src) {
         ("page" | "database", Some(url)) => {
             let (href, title) = cx.target(&url);
@@ -364,6 +406,9 @@ fn leaf(text: &str, cx: &Context<'_>) -> Option<String> {
 }
 
 static SPAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?span(?:\s[^>]*)?>").unwrap());
+/// `![alt](url)` or `[text](url)`, for an upload's slot among them.
+static SLOT_LINK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(!?)\[([^\]]*)\]\((https://[^)\s]+)\)").unwrap());
 static MENTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"<(mention-date|mention-user|mention-page|mention-database|link-preview)(\s[^>]*?)?\s*(?:/>|>(.*?)</mention-[a-z]+>)",
@@ -391,8 +436,24 @@ fn inline(text: &str, cx: &Context<'_>) -> String {
         .collect()
 }
 
+/// The file name at the end of an upload's slot, for an upload the page
+/// gave no name.
+fn file_name(slot: &str) -> &str {
+    slot.rsplit('/').next().unwrap_or("attachment")
+}
+
 fn inline_text(text: &str, cx: &Context<'_>) -> String {
     let text = SPAN.replace_all(text, "");
+    let text = SLOT_LINK.replace_all(&text, |c: &Captures| {
+        if !is_slot(&c[3]) {
+            return c[0].to_string();
+        }
+        let name = match c[2].trim() {
+            "" => escape_name_inline(file_name(&c[3])),
+            named => named.to_string(),
+        };
+        format!("{}[{name}]({})", &c[1], md_link_dest(&cx.upload(&c[3])))
+    });
     let text = MENTION.replace_all(&text, |c: &Captures| mention(c, cx, false));
     // Two bold runs side by side, `**a****b**`, which markdown cannot close.
     let text = text.replace("****", "");
@@ -464,11 +525,12 @@ fn mention(c: &Captures, cx: &Context<'_>, html: bool) -> String {
     }
 }
 
-/// The `/chat/{uuid}` link `Context::target` makes for a mirrored page.
+/// The `datalib:doc/…` name `Context::target` makes for a mirrored page.
 fn is_document_link(href: &str) -> bool {
-    href.strip_prefix("/chat/").is_some_and(|uuid| {
-        !uuid.is_empty() && uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
-    })
+    matches!(
+        datalib_uri::Name::parse(href),
+        Some(datalib_uri::Name::Doc { .. })
+    )
 }
 
 static MD_LINK: LazyLock<Regex> =
@@ -599,6 +661,7 @@ mod tests {
         let inputs = Inputs::default();
         let cx = Context {
             stanza: "notion",
+            blob_step: "notion/ingest",
             tree: inputs.lookup("tree", &tree),
             users: inputs.lookup("users", &users),
             emails: inputs.lookup("users", &emails),
@@ -699,11 +762,15 @@ mod tests {
             md.contains("<a href=\"mailto:riker@example.com\">Hail</a>"),
             "{md}"
         );
-        let handbook =
-            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
         assert!(
             md.contains(&format!(
-                "<a href=\"/chat/{handbook}\">Bridge Operations Handbook</a>"
+                "<a href=\"datalib:doc/{handbook}\">Bridge Operations Handbook</a>"
             )),
             "a mirrored page opens its document: {md}"
         );
@@ -750,14 +817,20 @@ mod tests {
              see <link-preview url=\"https://app.notion.com/p/1a2b3c4d000040008000000000001701#b1\" \
              source=\"https://github.test/enterprise/pull/1?a=1&amp;b=2\" />",
         );
-        let handbook =
-            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
         assert!(
             md.contains("[William T. Riker](mailto:riker@enterprise.test"),
             "a person is a chip: {md}"
         );
         assert!(
-            md.contains(&format!("[Bridge Operations Handbook](/chat/{handbook})")),
+            md.contains(&format!(
+                "[Bridge Operations Handbook](datalib:doc/{handbook})"
+            )),
             "a mirrored page opens its document: {md}"
         );
         assert!(
@@ -873,16 +946,67 @@ mod tests {
              <unknown url=\"https://app.notion.com/p/x#y\" alt=\"button\"/>\n\
              <table_of_contents color=\"gray\"/>",
         );
-        let handbook =
-            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
         assert_eq!(
             md,
             format!(
-                "📄 [Handbook](/chat/{handbook})\n\n\
+                "📄 [Handbook](datalib:doc/{handbook})\n\n\
                  📎 [Attachment](/data/notion/ingest/blob/abc)\n\n\
                  <video controls src=\"/data/notion/ingest/blob/def\"></video>\n"
             )
         );
+    }
+
+    /// An upload Notion's markdown names by its unsigned slot, which would
+    /// load nothing, is linked by its key instead, held or not: a file and
+    /// an image by the name the page gave it, else the slot's file name; a
+    /// video by a link and a player. An image elsewhere is named by its
+    /// key as remote media, which the download listed from the same text;
+    /// a link elsewhere is left alone, and so is a video the download
+    /// could not have listed, Notion having named it by `url`.
+    #[test]
+    fn an_upload_is_linked_by_its_key_not_its_slot() {
+        const BUCKET: &str = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/9c";
+        let key = |file: &str| {
+            ref_address(
+                "notion/ingest",
+                "notion_attachments",
+                &format!("{BUCKET}/{file}"),
+            )
+        };
+        let md = render(&format!(
+            "<file src=\"{BUCKET}/plans.pdf\">Warp core plans</file>\n\
+             <video src=\"{BUCKET}/drill.mp4\"></video>\n\
+             ![main viewer]({BUCKET}/viewscreen.png) and [the log]({BUCKET}/log.txt) and ![]({BUCKET}/map.png)\n\
+             ![elsewhere](https://example.com/a.png) and [a link](https://example.com/b.html)\n\
+             <video url=\"https://example.com/c.mp4\"></video>"
+        ));
+        assert_eq!(
+            md,
+            format!(
+                "📎 [Warp core plans]({plans})\n\n\
+                 🎞 [drill.mp4]({drill}) <video controls src=\"{drill}\"></video>\n\n\
+                 ![main viewer]({viewscreen}) and [the log]({log}) and ![map.png]({map})\n\n\
+                 ![elsewhere]({elsewhere}) and [a link](https://example.com/b.html)\n\n\
+                 <video controls src=\"https://example.com/c.mp4\"></video>\n",
+                elsewhere = ref_address(
+                    "notion/ingest",
+                    "notion_remote_media",
+                    "https://example.com/a.png"
+                ),
+                plans = key("plans.pdf"),
+                drill = key("drill.mp4"),
+                viewscreen = key("viewscreen.png"),
+                log = key("log.txt"),
+                map = key("map.png"),
+            )
+        );
+        assert!(!md.contains("amazonaws.com/"), "{md}");
     }
 
     /// A body already in CommonMark — blank lines between blocks, no

@@ -12,9 +12,9 @@ mod tree;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
-use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_forge_ingest_common::media::Hosts;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_handle::Handle;
@@ -46,6 +46,12 @@ pub struct ForgeProfile {
     pub number_sigil: char,
     /// Whether the document has a Reviews section.
     pub reviews: bool,
+    /// What the forge's bodies mean by a URL, and the edges an image is
+    /// keyed on: the forge's uploads, and remote media
+    /// (`datalib_etl_forge_ingest_common::media`).
+    pub hosts: &'static Hosts,
+    pub attachments: &'static str,
+    pub remote_media: &'static str,
     pub render_version: u32,
 }
 
@@ -124,7 +130,8 @@ pub struct Comment {
     pub path: Option<String>,
     pub line: Option<i64>,
     pub commit_sha: Option<String>,
-    pub created_at: String,
+    /// `None` for a review its author has not submitted.
+    pub created_at: Option<String>,
     pub updated_at: Option<String>,
     /// A review's state (`APPROVED`, `CHANGES_REQUESTED`, …).
     pub state: Option<String>,
@@ -151,11 +158,16 @@ pub struct Parsed {
 /// The render unit every repository or project is emitted under.
 pub const CONTAINERS_RENDER_UNIT: &str = "repositories";
 
+/// The raw table naming the signed-in account, which every change request
+/// names; a provider's diff scan reads it beside its own tables.
+pub const ACCOUNT_TABLE: &str = "self_identity";
+
 impl Parsed {
     /// Narrow to what changed since the cursor. A change request's row
     /// id is its render unit key, so a changed one names itself — gone or
     /// not; a changed comment names its change request, and a deleted
-    /// comment is the driver's to name.
+    /// comment is the driver's to name. Every change request names the
+    /// account, so a change to who it is renders every one held.
     pub fn narrow(
         &mut self,
         table: &str,
@@ -164,6 +176,12 @@ impl Parsed {
     ) {
         let forward = changed.map(|changed| {
             let mut out: HashSet<String> = changed.get(table).cloned().unwrap_or_default();
+            if changed
+                .get(ACCOUNT_TABLE)
+                .is_some_and(|ids| !ids.is_empty())
+            {
+                out.extend(self.change_requests.iter().map(|cr| cr.row_id.clone()));
+            }
             for c in &self.comments {
                 if changed
                     .get(c.table)
@@ -233,33 +251,14 @@ pub struct RenderSummary {
     pub render_units: RenderUnits,
 }
 
-/// The signed-in user as a source contact marked as the account, on a
-/// change request they opened or commented on, so search reads their
-/// handle as `me`. `None` on one they took no part in.
-fn account_contact(
-    source_id: &str,
-    account: Option<&Handle>,
-    cr: &ChangeRequest,
-    comments: &[&Comment],
-) -> Option<NormalizedContact> {
-    let account = account?;
-    let authors =
-        std::iter::once(&cr.author_handle).chain(comments.iter().map(|c| &c.author_handle));
-    let took_part = authors.flatten().any(|h| h == account);
-    took_part.then(|| {
-        let mut c = NormalizedContact::new(source_id, account.as_str(), ContactKind::Person);
-        c.handles = vec![ContactHandle::of(account.clone())];
-        c.account = true;
-        c
-    })
-}
-
+/// `blob_step` is the step whose blob store holds the bodies' images.
 pub fn render_all(
     profile: &ForgeProfile,
     parsed: &Parsed,
     stanza: &str,
+    blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
     tracing::info!(
@@ -276,13 +275,13 @@ pub fn render_all(
     progress.set_length(Some(parsed.change_requests.len() as u64));
     for cr in &parsed.change_requests {
         let comments = by_parent.remove(cr.row_id.as_str()).unwrap_or_default();
-        let sections = markdown::render(profile, cr, &comments);
+        let sections = markdown::render(profile, cr, &comments, blob_step);
         let mut problems: Vec<ProblemRow> = Vec::new();
         let tree = tree::of(profile, cr, stanza);
         let rows = grid_rows::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
-        on_doc_complete(RenderedMarkdown {
-            content_hash: None,
-            markdown_uuid: cr.uuid.clone(),
+        let mut doc = RenderedDocument {
+            text_hash_blake3: None,
+            document_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),
             upstream_cursor: None,
             render_unit_key: Some(cr.row_id.clone()),
@@ -290,15 +289,15 @@ pub fn render_all(
             rows,
             sections,
             edges: tree::reply_edges(&cr.uuid, &comments),
-            contacts: account_contact(stanza, parsed.account.as_ref(), cr, &comments)
-                .into_iter()
-                .collect(),
+            contacts: Vec::new(),
             data_nodes: tree.data_nodes,
             filings: Vec::new(),
             photos: Vec::new(),
             problems,
             front: markdown::front(profile, cr),
-        })?;
+        };
+        doc.name_account(parsed.account.as_slice())?;
+        on_doc_complete(doc)?;
         summary.render_units.push(RenderUnit {
             key: cr.row_id.clone(),
             inputs: inputs_of(profile, cr, &comments),
@@ -423,7 +422,7 @@ mod tests {
             path: Some(format!("f{id}.rs")),
             line: Some(id),
             commit_sha: None,
-            created_at: at.into(),
+            created_at: Some(at.into()),
             updated_at: None,
             state: None,
         }
@@ -448,6 +447,9 @@ mod tests {
             to_ref_key: "base_ref",
             number_sigil: '#',
             reviews: true,
+            hosts: &markdown::tests::HOSTS,
+            attachments: "test_attachments",
+            remote_media: "test_remote_media",
             render_version: 1,
         };
         let cr = ChangeRequest {
@@ -491,10 +493,17 @@ mod tests {
             ..Parsed::default()
         };
         let mut docs = Vec::new();
-        render_all(&profile, &parsed, "gh", &Progress::noop(), &mut |d| {
-            docs.push(d);
-            Ok(())
-        })
+        render_all(
+            &profile,
+            &parsed,
+            "gh",
+            "gh/ingest",
+            &Progress::noop(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+        )
         .unwrap();
         let doc = &docs[0];
         let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = doc

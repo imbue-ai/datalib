@@ -2,7 +2,10 @@
 //! `grid_rows` column: a person in one role or in any, and a label
 //! (docs/user/searching.md § "Keys"). The terms are
 //! tables of the grid index, so a term on one of these keys is one more
-//! clause of the grid's own query.
+//! clause of the grid's own query. A key that also finds what a person
+//! said in the Annotations app ([`Said`]) is matched against those
+//! annotations by the same rules ([`TermsValue::matches`]) when the
+//! search runs.
 
 use datalib_handle::{home_digits, Handle};
 use datalib_schema::search_terms::SearchTermKind as Kind;
@@ -31,6 +34,20 @@ pub struct TermsKey {
     /// Its values are the whole numbers from `.0` to `.1`, so a value may
     /// compare: `rating:>=3` is any of 3, 4 and 5.
     pub counts: Option<(u8, u8)>,
+    /// What a person said in the Annotations app that it finds too, beside
+    /// what the sources said.
+    pub said: Option<Said>,
+}
+
+/// A kind of annotation a person makes, as a key finds it: the label a
+/// thing is filed under (and the labels that label is inside), its
+/// stars, its thumbs up or down, a comment's words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Said {
+    Label,
+    Rating,
+    Pick,
+    Comment,
 }
 
 /// What a key makes of a value that is an H3 cell (`datalib_h3`).
@@ -77,6 +94,7 @@ const fn person(key: &'static str, aliases: &'static [&'static str], kinds: Kind
         person: true,
         cells: Cells::AsTerm,
         counts: None,
+        said: None,
     }
 }
 
@@ -92,6 +110,7 @@ const fn plain(
         person: false,
         cells: Cells::AsTerm,
         counts: None,
+        said: None,
     }
 }
 
@@ -114,8 +133,11 @@ pub const TERMS_KEYS: &[TermsKey] = &[
     person("mention", &[], Kinds::These(&[Kind::Mention])),
     person("with", &["involves"], Kinds::AnyPerson),
     // `in:` is Gmail's spelling (`in:sent`, `in:inbox`); a mailbox is
-    // a label here.
-    plain("label", &["in"], &[Kind::Label]),
+    // a label here, and so is a label a person made.
+    TermsKey {
+        said: Some(Said::Label),
+        ..plain("label", &["in"], &[Kind::Label])
+    },
     TermsKey {
         cells: Cells::Inside,
         ..plain("place", &[], &[Kind::Place])
@@ -131,9 +153,23 @@ pub const TERMS_KEYS: &[TermsKey] = &[
     plain("pictured", &[], &[Kind::Pictured]),
     TermsKey {
         counts: Some((1, 5)),
+        said: Some(Said::Rating),
         ..plain("rating", &[], &[Kind::Rating])
     },
+    // Thumbs up or down: `pick:up`, `pick:down`, as a person gives one or
+    // a Lightroom photo is picked or rejected.
+    TermsKey {
+        said: Some(Said::Pick),
+        ..plain("pick", &[], &[Kind::Pick])
+    },
+    // A person's comments: no source writes one.
+    TermsKey {
+        said: Some(Said::Comment),
+        ..plain("comment", &[], &[])
+    },
     plain("collection", &["album"], &[Kind::Collection]),
+    // `time_zone:unknown`: a photo read as UTC for want of a zone.
+    plain("time_zone", &[], &[Kind::TimeZone]),
 ];
 
 /// The terms key a person typed, by its name or an alias.
@@ -185,6 +221,35 @@ pub enum TermsValue {
     ///
     /// [`FilterTerm::handles`]: crate::query::FilterTerm::handles
     Me,
+}
+
+impl TermsValue {
+    /// Whether `value` is one this matches, by the rules its search over
+    /// the index's terms keeps: anything for `*`; a whole value ignoring
+    /// case; the words of a quoted value, each whole and in order; or the
+    /// typed text anywhere in it, ignoring case. What a person said is
+    /// matched this way. Never true for a contact or `me`, which are
+    /// people, and no annotation's value.
+    pub fn matches(&self, value: &str) -> bool {
+        match self {
+            TermsValue::Any => true,
+            TermsValue::Exact { values, .. } => {
+                values.iter().any(|v| v.eq_ignore_ascii_case(value))
+            }
+            TermsValue::Words { text, .. } => {
+                let words = |s: &str| -> Vec<String> {
+                    s.split(|c: char| !c.is_alphanumeric())
+                        .filter(|w| !w.is_empty())
+                        .map(str::to_lowercase)
+                        .collect()
+                };
+                let (want, held) = (words(text), words(value));
+                !want.is_empty() && held.windows(want.len()).any(|w| w == want.as_slice())
+            }
+            TermsValue::Partial { text, .. } => value.to_lowercase().contains(&text.to_lowercase()),
+            TermsValue::Contact(_) | TermsValue::Me => false,
+        }
+    }
 }
 
 /// The prefix of a value naming a contact: `from:contact:<id>`.
@@ -286,6 +351,25 @@ pub fn handle_of(word: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// What a person said is matched by the rules the index's terms are:
+    /// `label:"Away"` finds "Away team" and not "Faraway", `label:away`
+    /// finds both, `rating:>=4` finds 4 and 5, a quoted punctuation-only
+    /// value only itself.
+    #[test]
+    fn a_said_value_matches_as_a_term_does() {
+        let label = key("label").unwrap();
+        let words = value_of(label, "Away", true, "*");
+        assert!(words.matches("Away team"));
+        assert!(!words.matches("Faraway"));
+        let part = value_of(label, "away", false, "*");
+        assert!(part.matches("Away team") && part.matches("Faraway"));
+        let rating = value_of(key("rating").unwrap(), ">=4", false, "*");
+        assert!(rating.matches("4") && rating.matches("5") && !rating.matches("3"));
+        assert!(value_of(label, "*", false, "*").matches("anything"));
+        assert_eq!(key("pick").unwrap().said, Some(Said::Pick));
+        assert!(key("comment").unwrap().kinds().is_empty());
+    }
+
     #[test]
     fn the_old_author_keys_are_from_now() {
         for typed in ["from", "author", "author_handle"] {
@@ -304,7 +388,7 @@ mod tests {
         assert!(kinds.contains(&Kind::From) && kinds.contains(&Kind::Cc));
         assert!(kinds.contains(&Kind::Author) && kinds.contains(&Kind::About));
         assert!(!key("from").unwrap().kinds().contains(&Kind::About));
-        assert!(!kinds.contains(&Kind::Label) && !kinds.contains(&Kind::Name));
+        assert!(!kinds.contains(&Kind::Label) && !kinds.contains(&Kind::Title));
         assert!(kinds.contains(&Kind::Bcc) && kinds.contains(&Kind::Mention));
         assert!(kinds.contains(&Kind::Pictured), "someone in a photo");
         assert!(!kinds.contains(&Kind::Keyword) && !kinds.contains(&Kind::Collection));
@@ -461,5 +545,6 @@ mod tests {
         assert_eq!(key("pictured").unwrap().kinds(), [Kind::Pictured]);
         assert_eq!(key("collection").unwrap().kinds(), [Kind::Collection]);
         assert_eq!(key("album").map(|k| k.key), Some("collection"));
+        assert_eq!(key("time_zone").unwrap().kinds(), [Kind::TimeZone]);
     }
 }

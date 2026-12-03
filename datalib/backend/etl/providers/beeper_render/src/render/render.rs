@@ -11,16 +11,14 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use datalib_contact_schema::is_drawable_photo;
 use datalib_etl::blob_cas::{self, BlobBundle};
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderUnits};
 use datalib_etl_chat_common::NormalizedChat;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::pages::batches;
-use datalib_etl_render::photo;
 
-use super::normalize::{bundle_key, to_networks, Avatars, Unrendered};
+use super::normalize::{bundle_key, to_networks, Unrendered};
 use super::parse::{DocRenderUnit, ParsedBeeper};
 
 /// Bump when Beeper's own contribution to the rendered output changes.
@@ -42,7 +40,12 @@ use super::parse::{DocRenderUnit, ParsedBeeper};
 /// v9: chats on an account no bridge here reads get a `problems` row.
 /// v10: a room is one document, under the room's own uuid; a reply is a
 ///      reply edge to the message it answers.
-pub const RENDER_VERSION: u32 = 10;
+/// v11: an attachment is linked by its key, its path under `media/`.
+/// v12: so is an avatar.
+/// v13: everyone in a room this source renders is a card under
+///      `People`, with their avatar, and a chat carries no copy of who
+///      is in it.
+pub const RENDER_VERSION: u32 = 13;
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {
@@ -62,7 +65,7 @@ pub fn render_all(
     parsed: &ParsedBeeper,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     raw_db_path: &Path,
     blob_bytes: u64,
 ) -> Result<RenderSummary> {
@@ -72,6 +75,7 @@ pub fn render_all(
     let rendered = render_open(
         parsed,
         source_id,
+        &blob_cas::step_of_store(raw_db_path),
         progress,
         on_doc_complete,
         cas.as_ref(),
@@ -88,15 +92,12 @@ pub fn render_all(
 fn render_open(
     parsed: &ParsedBeeper,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     cas: Option<&blob_cas::BlobCas>,
     blob_bytes: u64,
 ) -> Result<RenderSummary> {
-    let avatars = match cas {
-        Some(cas) => block_on(load_avatars(parsed, cas))?,
-        None => Avatars::new(),
-    };
     let docs: HashMap<String, &DocRenderUnit> =
         parsed.docs.iter().map(|d| (bundle_key(d), d)).collect();
     let mut summary = RenderSummary {
@@ -104,12 +105,13 @@ fn render_open(
         ..Default::default()
     };
     let empty = BlobBundle::default();
-    let (networks, unrendered) = to_networks(parsed, source_id, &avatars);
+    let (networks, unrendered) = to_networks(parsed, source_id);
     summary.unrendered = unrendered;
     for network in networks {
         let mut renderer = ChatRenderer::new(
             &network.profile,
             source_id,
+            blob_step,
             network.chats.len(),
             progress,
             &mut *on_doc_complete,
@@ -182,27 +184,6 @@ async fn load_bundles<'d>(
     Ok(out)
 }
 
-/// Every loaded person's avatar the blob store holds as an image: the
-/// type is the store's, which the download took from the bytes, since
-/// the app caches avatars under names with no extension.
-async fn load_avatars(parsed: &ParsedBeeper, cas: &blob_cas::BlobCas) -> Result<Avatars> {
-    let mut wanted: Vec<&str> = parsed
-        .people
-        .values()
-        .flatten()
-        .filter_map(|p| p.avatar.as_deref())
-        .collect();
-    wanted.sort_unstable();
-    wanted.dedup();
-    Ok(cas
-        .describe_many(&wanted)
-        .await?
-        .into_iter()
-        .filter(|(_, held)| held.content_type.as_deref().is_some_and(is_drawable_photo))
-        .map(|(hash, held)| (hash, photo::stored(cas.step(), &held)))
-        .collect())
-}
-
-fn block_on<F: std::future::Future>(f: F) -> F::Output {
+pub(crate) fn block_on<F: std::future::Future>(f: F) -> F::Output {
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
 }

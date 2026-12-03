@@ -16,7 +16,7 @@ import {
 } from "./embeddingMap";
 
 const point = (over: Partial<MapPoint> = {}): MapPoint => ({
-  markdown_uuid: "u",
+  document_uuid: "u",
   x: 0,
   y: 0,
   title: "t",
@@ -25,8 +25,6 @@ const point = (over: Partial<MapPoint> = {}): MapPoint => ({
   source_id: "slack",
   kind: "Slack Thread",
   created_at: "2025-03-04T05:06:07Z",
-  account: "",
-  channel: "",
   ...over,
 });
 
@@ -63,7 +61,7 @@ describe("legendFor", () => {
       point({ created_at: null }),
     ];
     expect(legendFor(pts, "year").map((e) => e.key)).toEqual(["2025", "2023", "(none)"]);
-    expect(categoryOf(point({ account: "" }), "account")).toBe("(none)");
+    expect(categoryOf(point({ kind: "" }), "kind")).toBe("(none)");
   });
 });
 
@@ -129,6 +127,32 @@ describe("previewText", () => {
   it("runs a table's cells together and drops its rule row", () => {
     const body = "| When | Thu 3 Oct |\n| --- | --- |\n| Calendar | Team |";
     expect(previewText(body)).toBe("When · Thu 3 Oct · Calendar · Team");
+  });
+
+  /** `&amp;` was decoded first, so an escaped `&lt;` came out as `<`. */
+  it("decodes each entity once", () => {
+    expect(previewText("a &amp;lt; b &amp;amp; c")).toBe("a &lt; b &amp; c");
+  });
+
+  /** Each of these hung the hover card for seconds to minutes. */
+  it("stays fast on bodies that make a careless pattern backtrack", () => {
+    const n = 20_000;
+    const bodies = [
+      "| a |" + " ** |".repeat(n) + "\n\nnext",
+      "-".repeat(n) + "x",
+      "a<".repeat(n),
+      "![".repeat(n),
+      "[a](".repeat(n),
+    ];
+    for (const body of bodies) {
+      const started = performance.now();
+      previewText(body);
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
+  });
+
+  it("drops leading and trailing separators but keeps a dot inside", () => {
+    expect(previewText("| ** | a · b | ** |")).toBe("a · b");
   });
 
   it("cuts a long body at a word", () => {

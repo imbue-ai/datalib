@@ -87,19 +87,6 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Collects every scan result into a `Vec<ScanResult>` in memory,
-    /// which grows with the row count. The download calls
-    /// `collect_streaming` instead.
-    pub fn collect(&self) -> Result<(Vec<ScanResult>, Vec<WalkerError>, WalkerSummary)> {
-        let mut out: Vec<ScanResult> = Vec::new();
-        let counters = WalkerCounters::default();
-        let (errors, summary) = self.collect_streaming(&counters, |batch| {
-            out.extend(batch);
-            Ok(())
-        })?;
-        Ok((out, errors, summary))
-    }
-
     /// Streaming walk. Emits batches of at most [`BATCH_SIZE`] rows
     /// via the `emit_batch` callback so memory stays O(batch_size +
     /// tree_depth) rather than O(total_entries). The callback's

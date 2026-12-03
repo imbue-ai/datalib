@@ -9,7 +9,12 @@ incrementality, progress reporting or failure handling.
 
 This doc is the contract from the command's side. The runner's side
 (when a step is stale, retries, what a dropped config entry costs) is
-[the runner's README](../../datalib/backend/dag/README.md).
+[the runner's README](../../datalib/backend/dag/README.md). A step
+written in Rust can take this side of it as a crate,
+[`datalib_step_protocol`](../../datalib/backend/step_protocol/README.md):
+it reads what the runner hands a step and prints every line below. This
+doc describes protocol version 1, the `step_protocol` a package's
+manifest declares.
 
 ## The config entry
 
@@ -120,7 +125,8 @@ arrives in the environment.
 | variable | meaning |
 | --- | --- |
 | `DATALIB_DAG_STEP` | this step's id, and the one tree it writes (`weather/ingest`) |
-| `DATALIB_DAG_RUN_ID` | the run this invocation belongs to — a UUID the loop mints for each run (the stretch from taking a request while idle to having none left, serving every request that arrives meanwhile), or whatever the caller passed to `datalib-pipeline` as `--run-id`. Every row in `system/runs/runs.sqlite` carries it; stamp it into anything you write that should be joinable back to the run. The built-in steps end every doltlite commit message with ` run=<id>` (`doltlite_raw::stamp_run`), which is how the Manage screen's commit history gets from a commit to its log |
+| `DATALIB_DAG_INVOCATION_ID` | this invocation — one process the loop started for this step, a retry included — as a UUID the loop mints as it starts it. Its rows in `system/runs/runs.sqlite` carry it, and the run store files it under every request it serves; stamp it into anything you write that should be joinable back to its log. The built-in steps end every doltlite commit message with ` invocation=<id>` (`doltlite_raw::stamp_invocation`), which is how the Manage screen's commit history gets from a commit to its log |
+| `DATALIB_DAG_RUN_ID` | the same id as `DATALIB_DAG_INVOCATION_ID`, under the name it had when the loop gave one id to everything it ran between being idle and being idle again. Deprecated: read `DATALIB_DAG_INVOCATION_ID`. It is set for a step that still reads it, and will go in a later release |
 | `DATALIB_DAG_ATTEMPT` | which attempt this is, starting at `1`; a retry counts up |
 | `DATALIB_DAG_DATA_ROOT` | absolute path of the data root (== cwd) |
 | `DATALIB_DAG_PARAMS` | the entry's `params`, as JSON; unset when it has none |
@@ -128,8 +134,8 @@ arrives in the environment.
 | `DATALIB_DAG_CHANGED_INPUTS` | the subset of the above whose version moved since this step's last success, `\n`-separated; every input when there is no last success to compare against (a first run, or the step's own config changed). Empty only when nothing moved |
 | `DATALIB_DAG_FAILED_INPUTS` | the subset of `DATALIB_DAG_INPUTS` whose producer's most recent run did not succeed — it failed (`incomplete` included), was stopped, or was blocked — `\n`-separated; empty when every one succeeded or is running now. You are started anyway, on what each committed before it ended; whether to go on is yours to decide |
 | `DATALIB_READS` | a JSON object, input path → the version the runner started this invocation against, as `<fingerprint>:<version>` (§ "When you are started"); an input with no version yet is absent. A version for what you *read*, where the output's own would say less (an `embed` step reports a hash of this as its version) |
-| `DATALIB_DAG_NOW` | the run's pinned timestamp (RFC 3339). Stamp times with this instead of sampling your own clock, so one run's outputs agree |
-| `RUST_LOG` | the run's log filter, in `tracing-subscriber`'s grammar, built from the config's `log_level` ([`logging.md`](logging.md) § "Where a line comes from"). A `RUST_LOG` already set where the runner was started is passed through instead. A step in another language may honor it or ignore it; what it prints is kept regardless |
+| `DATALIB_DAG_NOW` | when the sync this invocation serves was asked for (RFC 3339, to the second): the time the oldest open request it serves was opened, or for an invocation a job started (`--prepare`, `--reset`, `--compact`, `--collect`) the time the job was opened; `datalib-pipeline --now` replaces it. Stamp times with this instead of sampling your own clock, so every output of one sync agrees |
+| `RUST_LOG` | the log filter, in `tracing-subscriber`'s grammar, built from the config's `log_level` ([`logging.md`](logging.md) § "Where a line comes from"). A `RUST_LOG` already set where the runner was started is passed through instead. A step in another language may honor it or ignore it; what it prints is kept regardless |
 
 plus `PATH` (with the binary dir first), `PYTHONUNBUFFERED=1`, the
 config's `[env]`, and the entry's own `env` (which wins over everything
@@ -251,8 +257,9 @@ serves it under that name and reads its type off it
 ([`logging.md`](logging.md#from-outside-the-app)):
 
 - A running total that only grows ends in **`_total`** and is served as
-  a counter (`rows_upserted_total`). It may start again from zero next
-  run. One that goes down within a run gets a warning in your log.
+  a counter (`rows_upserted_total`). It may start again from zero in
+  your next invocation. One that goes down within an invocation gets a
+  warning in your log.
 - A count of what the last pass did, which the next pass replaces, is a
   gauge named for it: `last_pass_rows_inserted`.
 - Anything that can go down is a gauge: `queued`, `items`.
@@ -273,6 +280,14 @@ which the Manage row and `datalib-pipeline status` show; when you succeed you
 owe nothing. So a download that gives up with work left must end
 `incomplete`, not succeed. Every series you report is charted on the
 group's sync dashboard.
+
+When what you count varies a great deal in how long each takes (one
+document a message, the next a coding session of thousands), say it in
+bytes instead: **`queued_bytes`**, a gauge of the bytes still ahead of
+you, and **`done_bytes_total`**, the running total of bytes done. While
+you run, the Status column shows those (as a size, "1.4 GB to go") and
+takes the ETA from their pace, in place of every `queued` series. The
+grid index does this, with the bytes of text its pass reads.
 
 Three more are read by name. **`items`** is how many things your output
 store holds (messages, readings, events; the whole store, not this run),
@@ -308,7 +323,17 @@ form, which the runner turns into the `done_total` and `queued` metrics:
 ```
 
 `progress_message` is the step's own words: a phase, not a number.
-`log`'s `target` and `fields` are optional; a plain `msg` is fine.
+`log`'s `target` and `fields` are optional; a plain `msg` is fine. So
+are `ts`, the line's own timestamp (RFC 3339, in the local offset),
+which the run store keeps in place of the time the runner read it, and
+`thread`, the name of the thread that wrote it.
+
+A failure a person fixes, such as a credential to sign in again with,
+can say how in a `hint`, which the app shows apart from the log:
+
+```json
+{"event":"hint","step":"me","msg":"Sign in again: latchkey auth browser slack"}
+```
 
 A step that seals part of its output while still running says so with a
 `checkpoint`, and should say how many rows that seal added:
@@ -367,8 +392,9 @@ render's is documents), since a figure is never taken off beyond what
 the queue holds.
 
 Everything above lands in `<data_root>/system/runs/runs.sqlite`, plain
-SQLite: one row per log line, the newest value per metric, every step's
-state, for this run and the ones before it. That is what the Manage
+SQLite: one row per log line, the newest value per metric, and a row per
+invocation saying how it went, for this invocation and the ones before
+it. That is what the Manage
 screen reads; how to read it yourself is [`logging.md`](logging.md).
 
 ### Problems: what you could not do
@@ -521,7 +547,7 @@ it. The runner holds the write end for exactly as long as it lives, so
 **end-of-file on fd 3 means the runner is gone**, even when it was
 SIGKILLed or taken by the OOM killer and could run no code to stop you.
 A step that does not watch it carries on with its store open and nobody
-recording how the run ended.
+recording how the invocation ended.
 
 `DATALIB_PARENT_PIPE` holds the descriptor's number; read it rather
 than hard-coding 3. In Rust it is one call at startup:
@@ -614,7 +640,7 @@ it:
 | --- | --- | --- |
 | `--reset` | someone resets the step | the runner deletes `<data_root>/<id>/` itself |
 | `--prepare` | each time the runner starts, before the step's first run | nothing |
-| `--compact`, `--collect` | someone asks to free disk space | nothing |
+| `--compact`, `--collect` | someone asks to compact the library | nothing |
 | `--check` | someone saves a config, or runs `datalib-pipeline check` | the step's params are not checked before it runs |
 
 ## Reset
@@ -677,8 +703,9 @@ step decides, and says which of these it did in its outcome line:
   so what reads the output is stale.
 * **needs a rerun** — what it wrote is in a shape it cannot reach in
   place: add `"needs_rerun": true` to the outcome. The runner keeps the
-  step due until it next succeeds, and opens one request for every such
-  step once the launch's prepare pass is over.
+  step due until it next succeeds, opens one request for every such
+  step once the launch's prepare pass is over, and keeps the upgrade
+  open until each has run again or been turned off.
 * **refused** — what it wrote is in a shape this program cannot use,
   such as a newer build's: exit non-zero with `"failure":"incompatible"`
   and say why on stderr. The runner turns the step off, as turned off
@@ -698,11 +725,15 @@ provider's migration ladder and closes it: every rung, the additive DDL
 and an old blob store's conversion run, and each is sealed to `main`. A
 render step and the grid index report `needs_rerun` when their store's
 tables or ladders differ from this build's (`_datalib_meta`); a derived
-store is rebuilt, never migrated. When only its indexes differ
-(`index_hash`), the step opens the store as its owner, which makes
-them, and reports nothing. The grid index also reports `needs_rerun` when the search
-index's keyword tables are in another shape or a source's documents
-were drawn by another version, which its keyword pass reads again.
+store is rebuilt, never migrated, but for one case. When only its
+indexes differ (`index_hash`), or a render store records the shape this
+build writes at a lower rung of its ladder (`indexed_markdown::shape_at`),
+the step opens the store as its owner, which makes the indexes or climbs
+the rest of the ladder, and reports nothing. The grid index also reports
+`needs_rerun` when the search index's keyword tables are in another
+shape, a source's documents were drawn by another version, which its
+keyword pass reads again, or a render store it read is, at the commit it
+read, in a shape this build does not read.
 `embedding_map` deletes a map this build does not read and reports
 `needs_rerun`, which lays it out afresh; `embed` keeps no store to
 bring up to date, and reports nothing.
@@ -801,8 +832,8 @@ answered within two minutes is killed.
 
 ## Compact and collect
 
-`datalib-pipeline free-disk-space`, or the app's `POST /api/free_disk_space`
-(the status bar's "Free up disk space…"), writes a row in the
+`datalib-pipeline compact`, or the app's `POST /api/compact`
+(the status bar's "Compact the library…"), writes a row in the
 `jobs` table of `system/supervisor.sqlite`, and the loop carries it
 out: it runs the command of every step that takes the verbs once, to
 give back the disk its store holds, with
@@ -819,7 +850,7 @@ content version moves nothing downstream. Report nothing when there is
 nothing to give back.
 
 A step that shrank a store also says how big it was, in bytes, before and
-after, which is what the app's free-space pill adds up:
+after, which is what the app's compaction pill adds up:
 
 ```json
 {"event":"outcome","store_bytes":{"before":6600000000,"after":3100000000},"outputs":[...]}
@@ -832,9 +863,11 @@ reads: it folds the history into one commit and collects. The store's
 version is its tree, which the fold keeps, so nothing runs again. A raw
 store's history is the record of what upstream once held, and a
 time-series store's commits are what its index points at, so those are
-only collected. The grid index is plain SQLite, so neither verb touches
-it. Either verb refuses a store bigger than the disk's free space, since
-gc writes the compacted store before it drops the old one.
+only collected. The grid index is plain SQLite with no history: either
+verb copies it with `VACUUM INTO` and puts the copy in its place, so its
+tables are in order again and the pages its passes freed go back to the
+disk. Either verb refuses a store bigger than the disk's free space,
+since each writes the compacted store before it drops the old one.
 
 ## Signals: graceful cancellation (optional)
 
@@ -921,6 +954,13 @@ for f in sorted((root / out).rglob("*")):
 emit({"event": "outcome",
       "outputs": [{"path": out, "version": h.hexdigest()}]})
 ```
+
+A Rust step that reads its inputs the same way and reports a content
+version of its files is in
+[`datalib_step_protocol`'s README](../../datalib/backend/step_protocol/README.md),
+built and run under the runner by a test. It does not open a store:
+that needs the doltlite library, which `imbue-datalib-reader` wraps for
+Python.
 
 ## How `datalib-step` fits
 

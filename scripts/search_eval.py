@@ -16,11 +16,11 @@ since each answer leaves the others cached. `first-pages` times the eval set's
 `orderings`, searches that sort many rows no index helps with, and checks the
 rows really come in that order.
 
-The eval set is JSON: {"targets": [{"id", "uuid", "markdown_uuid", "note",
+The eval set is JSON: {"targets": [{"id", "uuid", "document_uuid", "note",
 "queries": [{"q", "style"}]}], "orderings": [{"q", "sort"}]}; a target may
 add "at" (where it sits in its page, 0 to 1) and "region" (a passage copied
 from its page, for a page that is one long section). A row counts as the target when it is the
-target or another row of the same document (same `markdown_uuid`), since a
+target or another row of the same document (same `document_uuid`), since a
 search answers with the message it landed on. An optional "tz" (an IANA
 zone) is the zone the applet runs in, so a bare date in a query
 (`after:2369-04-15`) names the same day wherever the run is. An eval set
@@ -348,10 +348,10 @@ def read_answer(get: Callable[[str], Any], path: str) -> dict[str, Any]:
     rows = [
         {
             "uuid": r["uuid"],
-            "markdown_uuid": r.get("markdown_uuid"),
+            "document_uuid": r.get("document_uuid"),
             "source_id": r.get("source_id"),
             "kind": r.get("kind"),
-            "title": (r.get("conversation_name") or "")[:80],
+            "title": ((r.get("document_ref") or {}).get("label") or "")[:80],
             "sender": (r.get("sender") or "")[:40],
             "score": r.get("score"),
             "snippet": " ".join((r.get("snippet") or "").split())[:200],
@@ -372,8 +372,8 @@ def ms_since(started: float) -> int:
 def rank_of(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
     for i, r in enumerate(rows, 1):
         if r["uuid"] == target["uuid"] or (
-            target.get("markdown_uuid")
-            and r["markdown_uuid"] == target["markdown_uuid"]
+            target.get("document_uuid")
+            and r["document_uuid"] == target["document_uuid"]
         ):
             return i
     return None
@@ -389,7 +389,7 @@ def section_of(row: dict[str, Any]) -> str:
     else the row itself, for an answer from a build without links."""
     link = row.get("link") or ""
     if link.startswith(DOC):
-        return link.partition("#")[2] or row.get("markdown_uuid") or row["uuid"]
+        return link.partition("#")[2] or row.get("document_uuid") or row["uuid"]
     return row["uuid"]
 
 
@@ -467,10 +467,10 @@ def landing(
     section or not, how many sections off, and whether the words shown came
     from the target section, or from near the passage."""
     region = target.get("region")
-    whole_page = target["uuid"] == target.get("markdown_uuid")
+    whole_page = target["uuid"] == target.get("document_uuid")
     if whole_page and not region:
         return None
-    order, text, whole = pages.of(target["markdown_uuid"])
+    order, text, whole = pages.of(target["document_uuid"])
     shown = set(WORD_RE.findall(row["snippet"].lower()))
     out: dict[str, Any] = {"section": None, "off": None}
     if not whole_page:
@@ -657,7 +657,6 @@ SORT_FIELDS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "byte_size": ("byte_size", int),
     "item_count": ("item_count", int),
     "author_ref": ("author", lambda v: str(v).lower()),
-    "subject_ref": ("conversation_name", lambda v: str(v).lower()),
     "kind": ("kind", lambda v: str(v).lower()),
 }
 
@@ -710,12 +709,18 @@ def first_pages(args: argparse.Namespace) -> None:
     made = provenance(args, evals.get("tz"))
     server = connect(args, root, evals.get("tz"))
     results: list[dict[str, Any]] = []
+    # One window per request, (entry, which page, start, end), so each
+    # page's statements can be filed under it once the server has said.
+    windows: list[tuple[int, str, float, float]] = []
+    started = time.time()
     try:
         # Kept apart: the first request of all pays for opening the index.
         _, opening_ms = ordered_page(server.get, "is:document", "touched_at:desc")
         for o in orderings:
             q, sort = o["q"], o["sort"]
+            asked_at = time.time()
             first, first_ms = ordered_page(server.get, q, sort)
+            windows.append((len(results), "first", asked_at, time.time()))
             problems = [*first.get("refused", []), *first.get("errors", [])]
             rows = first.get("rows", [])
             entry: dict[str, Any] = {
@@ -725,15 +730,19 @@ def first_pages(args: argparse.Namespace) -> None:
                 "first_ms": first_ms,
             }
             if first.get("next_offset") is not None:
+                asked_at = time.time()
                 following, entry["next_ms"] = ordered_page(
                     server.get, q, sort, first["next_offset"]
                 )
+                windows.append((len(results), "next", asked_at, time.time()))
                 more = following.get("rows", [])
                 held = {r["uuid"] for r in rows}
                 if any(r["uuid"] in held for r in more):
                     problems.append("the next page repeats a row")
                 rows = [*rows, *more]
+            asked_at = time.time()
             _, entry["again_ms"] = ordered_page(server.get, q, sort)
+            windows.append((len(results), "again", asked_at, time.time()))
             wrong = out_of_order(rows, sort)
             if wrong:
                 problems.append(wrong)
@@ -746,6 +755,13 @@ def first_pages(args: argparse.Namespace) -> None:
             )
     finally:
         server.close()
+    worked, _ = attribute(
+        server.sql_work(started, time.time()), [(a, b) for _, _, a, b in windows]
+    )
+    for (i, page, _, _), answers in zip(windows, worked, strict=True):
+        work = results[i].setdefault("sql_work", {}).setdefault(page, {})
+        for a in answers:
+            add_work(work, a["statements"])
     record = {
         "root": str(root),
         "evals": str(args.evals),
@@ -774,16 +790,38 @@ def first_pages_report(record: dict[str, Any]) -> str:
             f"the first request of all, opening the index, took {record['opening_ms']} ms"
         ),
         "",
-        "| search | sort | rows | first page ms | next page ms | again ms | problems |",
-        "|---|---|---|---|---|---|---|",
+        (
+            "| search | sort | rows | first page ms | next page ms | again ms "
+            "| problems | the first page's costliest statement |"
+        ),
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in record["first_pages"]:
         over = " **over**" if r["first_ms"] > budget else ""
         lines.append(
             f"| `{r['q']}` | `{r['sort']}` | {r['total']} | {r['first_ms']}{over} | "
-            f"{r.get('next_ms', '-')} | {r['again_ms']} | {'; '.join(r['problems'])} |"
+            f"{r.get('next_ms', '-')} | {r['again_ms']} | {'; '.join(r['problems'])} | "
+            f"{costliest((r.get('sql_work') or {}).get('first') or {})} |"
         )
+    first_pages = [
+        {"sql_work": (r.get("sql_work") or {}).get("first") or {}}
+        for r in record["first_pages"]
+    ]
+    lines += sql_work_table(first_pages)
     return "\n".join(lines)
+
+
+def costliest(work: dict[str, dict[str, Any]]) -> str:
+    """The statement that took the most time, its time, the rows it walked
+    and the loop that walked most, which names the index it read."""
+    if not work:
+        return ""
+    name, w = max(work.items(), key=lambda kv: kv[1]["micros"])
+    text = (
+        f"{name}: {w['micros'] / 1000:.0f} ms, {w['rows_scanned']} rows walked, "
+        f"{busiest_loop(w)}"
+    )
+    return text.replace("|", "\\|")
 
 
 def provenance(args: argparse.Namespace, tz: str | None) -> dict[str, Any]:

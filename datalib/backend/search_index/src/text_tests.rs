@@ -98,7 +98,7 @@ fn a_name_that_carries_its_address_names_it_once() {
 /// A page as a renderer keeps it: one piece whole, front matter, tags,
 /// links and escapes and all, and the facts its front matter holds.
 fn golden_page() -> (Vec<Piece>, Facts) {
-    let text = "---\nmarkdown_uuid: 00000000-0000-8000-8000-000000000001\nprovider: calendar\n\
+    let text = "---\ndocument_uuid: 00000000-0000-8000-8000-000000000001\nprovider: calendar\n\
                 kind: Recurring Event\ncalendar: \"Bridge\"\ntitle: \"Senior staff\"\n\
                 external_id: \"c_1701@group.calendar.test#a1\"\n---\n\n\
                 <h1 class=\"page-title\" data-page-title-uuid=\"p\">Senior staff \
@@ -128,7 +128,7 @@ fn golden_page() -> (Vec<Piece>, Facts) {
     let facts = Facts {
         source_name: "Calendar".into(),
         front: [
-            ("markdown_uuid", "00000000-0000-8000-8000-000000000001"),
+            ("document_uuid", "00000000-0000-8000-8000-000000000001"),
             ("provider", "calendar"),
             ("kind", "Recurring Event"),
             ("calendar", "Bridge"),
@@ -271,11 +271,9 @@ fn a_link_whose_text_spans_lines_is_drawn_as_its_text() {
     );
 }
 
-/// The source is named as its renderer labels it, else as the source a
-/// page is about (a storage report's), else by the product's name; a fact
-/// with no value, and one not worth reading, says nothing. Storage reports
-/// all said `Source: datalib`, and names were spelled two ways (`Notion`,
-/// `github`).
+/// The source is named as its renderer labels it, else by the product's
+/// name; a fact with no value, and one not worth reading, says nothing.
+/// Names were spelled two ways (`Notion`, `github`).
 #[test]
 fn the_facts_line_names_the_source_and_the_facts_worth_reading() {
     let facts = |name: &str, front: &[(&str, &str)]| Facts {
@@ -307,14 +305,6 @@ fn the_facts_line_names_the_source_and_the_facts_worth_reading() {
             &[("source_label", "Google Drive"), ("group", " ")]
         )),
         "Source: Google Drive"
-    );
-    assert_eq!(
-        facts_line(&facts(
-            "datalib",
-            &[("source", "enterprise-mail"), ("measured_at", "x")]
-        )),
-        "Source: enterprise-mail",
-        "a storage report names the source it measures"
     );
     assert_eq!(
         facts_line(&facts(
@@ -365,8 +355,8 @@ const DRAWN: &[(u32, &str)] = &[
         7,
         "18d549e12746d78b7d2d99071a7de0b3416475eb593930abe37e5fbf66fc4537",
     ),
-    // A page names its source by the product (`GitHub`), a storage report
-    // by the source it measures, a file by its path; a link's text may
+    // A page names its source by the product (`GitHub`), a file by its
+    // path; a link's text may
     // span lines.
     (
         8,

@@ -16,16 +16,19 @@ use datalib_etl_chat_common::types::{
 };
 use datalib_etl_chat_common::unread::{is_unread, Marks};
 use datalib_etl_chat_common::{render_paged, Page, PageEnd, PagedChats, TextFormat};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_handle::Handle;
 
 use super::mrkdwn::{mentioned_users, resolve_mentions, to_commonmark, Labels};
 use super::parse::{ParsedSlack, Shared, SlackStore, SlackThreadRenderUnit};
 use super::{cards, emoji};
 use super::{ids, slack_link, ts_to_ms, Channel, Message};
+use datalib_etl_chat_common::FileKey;
+use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
-use datalib_etl_slack::ingest::schema_raw::split_key;
+use datalib_etl_render::title::first_line_name;
+use datalib_etl_slack::ingest::schema_raw::{split_key, SlackAttachmentRow};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::problems::{Problem, Reason, Severity};
 use datalib_schema::providers::Provider;
@@ -82,7 +85,9 @@ use datalib_schema::providers::Provider;
 ///     bot's, not "unknown".
 /// v26: each workspace and channel is emitted once, owning itself.
 /// v27: a DM or group DM sits under its workspace's `DMs`.
-pub const RENDER_VERSION: u32 = 27;
+/// v28: a reaction counted without names has no `author`; its count is
+///     its `item_count`.
+pub const RENDER_VERSION: u32 = 29;
 
 #[derive(Debug, Default)]
 pub struct RenderSummary {
@@ -107,6 +112,7 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
     }
 }
 
@@ -116,7 +122,7 @@ struct Lookups<'a> {
     user_labels: BTreeMap<String, String>,
     channel_labels: BTreeMap<String, String>,
     account: Option<String>,
-    org_name: Option<String>,
+    workspace_name: Option<String>,
 }
 
 impl<'a> Lookups<'a> {
@@ -134,10 +140,7 @@ impl<'a> Lookups<'a> {
                 .filter_map(|(id, c)| Some((id.clone(), c.name.clone()?)))
                 .collect(),
             account: shared.account_label(),
-            // The workspace is the organization this login lives in,
-            // which is what `org_name` means for Claude's Team workspaces
-            // too.
-            org_name: shared
+            workspace_name: shared
                 .workspace
                 .as_ref()
                 .and_then(|w| w.team_name.clone())
@@ -153,7 +156,7 @@ pub fn render_store(
     source_id: &str,
     size: PageSize,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     on_page: &mut dyn FnMut(PageEnd) -> Result<()>,
 ) -> Result<()> {
     let elapsed_ms = store.scan.scan_elapsed.map(|d| d.as_millis() as u64);
@@ -169,6 +172,7 @@ pub fn render_store(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        &store.blob_step,
         store.threads,
         progress,
         on_doc_complete,
@@ -230,14 +234,16 @@ impl PagedChats for Chats<'_> {
 pub fn render_all(
     parsed: &ParsedSlack,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let lookups = Lookups::new(&parsed.shared);
     let profile = profile();
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        blob_step,
         parsed.threads.len(),
         progress,
         on_doc_complete,
@@ -306,8 +312,8 @@ fn build_chat(
         source_id,
         &root.team_id,
         &root.channel_id,
-        lookups.org_name.clone(),
-        cname.clone(),
+        lookups.workspace_name.clone(),
+        cname,
         is_dm,
     );
     let thread = ids::thread(source_id, &root.team_id, &root.channel_id, &root.ts);
@@ -352,15 +358,10 @@ fn build_chat(
         .collect();
     note_what_is_not_shown(&not_shown, &mut items);
 
-    // "#channel: <root snippet>" keeps the H1 scannable; the bare
-    // "#channel" is the conversation_name (via `display`).
-    // A bot's `text` is only its notification's summary of the blocks
-    // the page shows instead.
+    // A thread is named for its first line. A bot's `text` is only its
+    // notification's summary of the blocks the page shows instead.
     let headline = cards::draw(&root.raw_json, labels).headline;
-    let title = format!(
-        "{cname}: {}",
-        thread_title(headline.as_deref().unwrap_or(&root.text), labels)
-    );
+    let name = thread_title(headline.as_deref().unwrap_or(&root.text), labels);
 
     NormalizedChat {
         named_after,
@@ -368,8 +369,8 @@ fn build_chat(
         containers,
         filed_under: Vec::new(),
         chat_uuid: thread_uuid.clone(),
-        display: cname,
-        title: Some(title),
+        display: name,
+        title: None,
         author: None,
         account: lookups.account.clone(),
         project: None,
@@ -391,30 +392,22 @@ fn build_chat(
         // `Some(team_id)`; the round-trip check
         // recomputes `uuid` from this exact string.
         upstream_account: Some(root.team_id.clone()),
-        org_uuid: Some(root.team_id.clone()),
-        org_name: lookups.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: thread_uuid,
+            document_uuid: thread_uuid,
             source_ref: None,
             items,
         }],
-        // Each author's profile, read the way their label was.
-        contacts: authors_of(render_unit)
-            .filter_map(|uid| {
-                let user = render_unit.inputs.lookup("users", &shared.users).get(uid)?;
-                let mut contact = user.contact(source_id)?;
-                contact.account = Some(uid) == self_user_id;
-                Some(contact)
-            })
-            .collect(),
+        // Each person's profile is their card under `People`
+        // ([`people_cards`]), not a copy in every thread.
+        account_handles: Vec::new(),
         inputs: render_unit.inputs.declared(),
     }
 }
 
-/// `#general` for a channel, `@Jean-Luc Picard` for a DM, and
-/// `#<channel_id>` when the channel row never arrived (`Channel::display`);
-/// and whether it is a DM.
+/// `general` for a channel, `Jean-Luc Picard` for a DM, and the
+/// channel's id when its row never arrived (`Channel::display`); and
+/// whether it is a DM.
 fn channel_name(
     channels: Lookup<'_, BTreeMap<String, Channel>>,
     users: Lookup<'_, BTreeMap<String, String>>,
@@ -423,7 +416,7 @@ fn channel_name(
 ) -> (String, bool) {
     match channels.get(channel_id) {
         Some(c) => (c.display(users, self_user_id), c.is_dm),
-        None => (format!("#{channel_id}"), false),
+        None => (channel_id.to_string(), false),
     }
 }
 
@@ -511,7 +504,8 @@ pub fn containers(
         .workspace
         .as_ref()
         .and_then(|w| w.self_user_id.as_deref());
-    let workspace = |team_id: &str| workspace_node(source_id, team_id, lookups.org_name.clone());
+    let workspace =
+        |team_id: &str| workspace_node(source_id, team_id, lookups.workspace_name.clone());
     let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
     let teams = shared
         .workspace
@@ -528,7 +522,7 @@ pub fn containers(
             source_id,
             team_id,
             channel_id,
-            lookups.org_name.clone(),
+            lookups.workspace_name.clone(),
             name,
             is_dm,
         );
@@ -542,14 +536,67 @@ pub fn containers(
     out.into_values().collect()
 }
 
-/// Each user who wrote in the thread, once, in the order they first did.
-fn authors_of(render_unit: &SlackThreadRenderUnit) -> impl Iterator<Item = &str> {
-    let mut seen = std::collections::HashSet::new();
-    render_unit
-        .messages
-        .iter()
-        .filter_map(|m| m.user_id.as_deref())
-        .filter(move |u| seen.insert(*u))
+/// The place a workspace's people are filed under.
+fn people_of(source_id: &str, team_id: &str) -> DataNodeRow {
+    people_node(source_id, ids::people(source_id, team_id).uuid)
+}
+
+/// What the directory reads, whole.
+pub const PEOPLE_READ: &[&str] = &["users", "workspaces"];
+
+/// Each workspace's `People`, under it, and a card there for everyone
+/// Slack listed in `users`. The account's own card is marked as the
+/// account.
+pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
+    let workspace_name = Lookups::new(shared).workspace_name;
+    let places = shared
+        .users
+        .values()
+        .map(|u| u.team_id.as_str())
+        .collect::<BTreeSet<&str>>()
+        .into_iter()
+        .map(|team_id| {
+            let workspace = workspace_node(source_id, team_id, workspace_name.clone());
+            people_of(source_id, team_id).under(&Lineage::top().below(&workspace))
+        })
+        .collect();
+    (places, people_cards(source_id, shared))
+}
+
+fn people_cards(source_id: &str, shared: &Shared) -> Vec<ContactDoc> {
+    let self_user_id = shared
+        .workspace
+        .as_ref()
+        .and_then(|w| w.self_user_id.as_deref());
+    shared
+        .users
+        .values()
+        .filter_map(|user| {
+            let mut contact = user.contact(source_id)?;
+            contact.account = Some(user.user_id.as_str()) == self_user_id;
+            Some(ContactDoc {
+                doc_uuid: ids::user(source_id, &user.team_id, &contact.key).uuid,
+                contact,
+                group_label: "People".to_string(),
+                address_book: Some(people_of(source_id, &user.team_id)),
+                groups: Vec::new(),
+                member_handles: Vec::new(),
+                upstream_account: Some(user.team_id.clone()),
+                inputs: Vec::new(),
+                problems: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+pub fn people_profile() -> ContactRenderProfile {
+    ContactRenderProfile {
+        provider: Provider::Slack,
+        source_label: SOURCE_LABEL.to_string(),
+        contact_kind: datalib_etl_contact_common::kinds::CONTACT,
+        contact_entity_kind: ids::KIND_USER,
+        render_version: RENDER_VERSION,
+    }
 }
 
 /// One row a document, on the first message holding a part nothing draws
@@ -708,13 +755,7 @@ fn replies_of(m: &Message, held: u64, problems: &mut Vec<Problem>) -> Option<Rep
 fn thread_title(root_text: &str, labels: Labels<'_>) -> String {
     // A ``` ends the line it is on, as the body draws it.
     let resolved = resolve_mentions(root_text, labels).replace("```", "\n");
-    let first = resolved
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("(empty thread)")
-        .to_string();
-    first.chars().take(80).collect()
+    first_line_name(&resolved).unwrap_or_else(|| "(empty thread)".to_string())
 }
 
 // File / reaction extraction from raw_json → normalized model.
@@ -762,6 +803,7 @@ fn build_attachments(raw: &Value) -> Vec<NormalizedAttachment> {
                         mime_type,
                         byte_len: f.get("size").and_then(|v| v.as_i64()),
                         source_url,
+                        key: ref_id.as_deref().map(FileKey::of::<SlackAttachmentRow>),
                         ref_id,
                     }
                 })
@@ -816,8 +858,7 @@ fn build_reactions(
                 count: 1,
                 reaction_uuid: id.uuid.clone(),
                 reactor_handle: None,
-                // A count, not a person.
-                reactor_kind: AuthorKind::Unknown,
+                reactor_kind: AuthorKind::NoAuthor,
                 reactor_display: format!("{count}"),
                 emoji,
                 date_ms,
@@ -907,7 +948,7 @@ mod reaction_tests {
             user_labels: BTreeMap::new(),
             channel_labels: BTreeMap::new(),
             account: None,
-            org_name: None,
+            workspace_name: None,
         };
         let render_unit = SlackThreadRenderUnit {
             thread_key: "T1#C1#12604000100.000100".to_string(),
@@ -1118,7 +1159,7 @@ mod tests {
             }],
         };
         let mut docs = Vec::new();
-        render_all(&parsed, "src", &Progress::noop(), &mut |d| {
+        render_all(&parsed, "src", "src/ingest", &Progress::noop(), &mut |d| {
             docs.push(d);
             Ok(())
         })
@@ -1175,7 +1216,7 @@ mod tests {
             (
                 channel.as_str(),
                 Some(workspace.as_str()),
-                Some("#bridge"),
+                Some("bridge"),
                 true,
                 true,
             ),
@@ -1241,7 +1282,7 @@ mod tests {
                 .into(),
         };
         let mut docs = Vec::new();
-        render_all(&parsed, "src", &Progress::noop(), &mut |d| {
+        render_all(&parsed, "src", "src/ingest", &Progress::noop(), &mut |d| {
             docs.push(d);
             Ok(())
         })
@@ -1302,5 +1343,63 @@ mod tests {
             team_id: "T01",
         };
         assert_eq!(thread_title("```Kitchen\nx = 1```", labels), "Kitchen");
+    }
+
+    /// Everyone Slack listed gets a card under their workspace's
+    /// `People`, which sits under the workspace; only the account's card
+    /// is the account.
+    #[test]
+    fn everyone_has_a_card_under_their_workspaces_people() {
+        let user = |id: &str, name: &str| super::super::User {
+            user_id: id.into(),
+            team_id: "T1".into(),
+            name: None,
+            real_name: Some(name.into()),
+            display_name: None,
+            email: None,
+            title: None,
+            avatar_url: None,
+            tz: None,
+        };
+        let mut shared = Shared {
+            workspace: Some(super::super::Workspace {
+                row_id: "T1".into(),
+                team_id: "T1".into(),
+                team_name: Some("Enterprise".into()),
+                team_url: None,
+                self_user_id: Some("U1".into()),
+            }),
+            ..Default::default()
+        };
+        for (id, name) in [("U1", "Jean-Luc Picard"), ("U2", "Will Riker")] {
+            shared.users.insert(id.into(), user(id, name));
+        }
+        let (places, cards) = directory("src", &shared);
+        let people = ids::people("src", "T1").uuid;
+        let workspace = ids::workspace("src", "T1").uuid;
+        assert_eq!(
+            places
+                .iter()
+                .map(|p| (p.uuid.as_str(), p.parent_uuid.as_deref()))
+                .collect::<Vec<_>>(),
+            [(people.as_str(), Some(workspace.as_str()))]
+        );
+        let seen: Vec<(&str, Option<&str>, bool)> = cards
+            .iter()
+            .map(|c| {
+                (
+                    c.contact.names[0].as_str(),
+                    c.address_book.as_ref().map(|b| b.uuid.as_str()),
+                    c.contact.account,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("Jean-Luc Picard", Some(people.as_str()), true),
+                ("Will Riker", Some(people.as_str()), false),
+            ]
+        );
     }
 }

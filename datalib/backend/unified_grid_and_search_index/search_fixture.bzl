@@ -10,6 +10,7 @@ SEARCH_FIXTURE_DATA = [
     "//tests/fixtures:ingested/rendered.tar",
     "//tests/fixtures:ingested/search_index.sqlite",
     "//tests/fixtures:ingested/inference_cache.sqlite",
+    "//tests/fixtures:ingested/vectors.1.f16",
     "//third-party/embedding_models:embeddinggemma",
 ]
 

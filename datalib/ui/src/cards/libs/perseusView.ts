@@ -16,8 +16,8 @@ import type { CardRender } from "../types";
 // edition id (e.g. "perseus-grc2", "1st1K-eng1"). The id is parsed out
 // of the grid row `kind` ("Chapter (perseus-grc2)"); the short toggle
 // label is its suffix after the last "-" ("grc2", "eng1"); the readable
-// title (tooltip) comes from `conversation_name`, which the renderer
-// formats as "<b>.<c> <edition-title>", so we strip the leading
+// title (tooltip) comes from the chapter document's name, which the
+// renderer formats as "<b>.<c> <edition-title>", so we strip the leading
 // locator. `lang` (the short's alphabetic prefix) only drives ordering
 // — Greek editions sort first.
 type Version = { id: string; short: string; title: string; lang: string };
@@ -59,10 +59,10 @@ function langOf(short: string): string {
   return short.replace(/\d+$/, "");
 }
 
-// Strip the renderer's leading "<b>.<c> " locator from a row's
-// conversation_name to recover the bare edition title.
-function editionTitle(conversationName: string, short: string): string {
-  const t = conversationName.replace(/^[\d.]+\s+/, "").trim();
+// Strip the renderer's leading "<b>.<c> " locator from a chapter's name
+// to recover the bare edition title.
+function editionTitle(chapterName: string, short: string): string {
+  const t = chapterName.replace(/^[\d.]+\s+/, "").trim();
   return t || short;
 }
 
@@ -145,14 +145,14 @@ export function perseusView(): CardRender {
     let books: BookNode[] = [];
 
     // --- data ---
-    function noteVersion(id: string, conversationName: string) {
+    function noteVersion(id: string, chapterName: string) {
       if (versions.has(id)) return;
       const short = shortOf(id);
       versions.set(id, {
         id,
         short,
         lang: langOf(short),
-        title: editionTitle(conversationName, short),
+        title: editionTitle(chapterName, short),
       });
     }
 
@@ -161,8 +161,9 @@ export function perseusView(): CardRender {
         kind: string;
         upstream_id: string;
         uuid: string;
-        markdown_uuid: string | null;
-        conversation_name: string;
+        document_uuid: string | null;
+        name: string | null;
+        document_ref?: { label: string } | null;
       }[],
     ) {
       const byNum = new Map<string, BookNode>();
@@ -194,10 +195,10 @@ export function perseusView(): CardRender {
         const ver = versionOfKind(r.kind);
         if (parts.length === 1) {
           // Book index doc — edition-agnostic.
-          book(parts[0]).md = r.markdown_uuid ?? r.uuid;
+          book(parts[0]).md = r.document_uuid ?? r.uuid;
         } else if (parts.length === 2 && ver) {
-          chapter(book(parts[0]), parts[1]).byVer[ver] = r.markdown_uuid ?? r.uuid;
-          noteVersion(ver, r.conversation_name);
+          chapter(book(parts[0]), parts[1]).byVer[ver] = r.document_uuid ?? r.uuid;
+          noteVersion(ver, r.name ?? "");
         } else if (parts.length === 3 && ver) {
           const c = chapter(book(parts[0]), parts[1]);
           let s = c.sections.get(parts[2]);
@@ -205,8 +206,8 @@ export function perseusView(): CardRender {
             s = { n: parts[2], byVer: {} };
             c.sections.set(parts[2], s);
           }
-          s.byVer[ver] = { md: r.markdown_uuid ?? r.uuid, anchor: r.uuid };
-          noteVersion(ver, r.conversation_name);
+          s.byVer[ver] = { md: r.document_uuid ?? r.uuid, anchor: r.uuid };
+          noteVersion(ver, r.document_ref?.label ?? "");
         }
       }
       books = [...byNum.values()].sort((a, b) => numCompare(a.n, b.n));

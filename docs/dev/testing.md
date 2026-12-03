@@ -446,7 +446,9 @@ third-party sites faked. It is `manual`, not part of the merge gate; run it with
 
 ## The downloaders against fake services
 
-`//datalib/backend/etl/fake_services:fake_services_tests` runs the real
+`//datalib/backend/etl/fake_services:fake_services_tests_*` (one crate,
+run as four targets with test-name filters, since its tests run one at a
+time within a process) run the real
 `slack`, `linear`, `email` (Gmail) and `calendar` (Google) downloads
 against the fake Slack, Linear and Google of
 [imbue-ai/fake-services](https://github.com/imbue-ai/fake-services),
@@ -626,9 +628,7 @@ The test makes three pipeline runs, each asserting something different:
    (each group's `ingest/`, `render_markdown/` and, for a time-series
    source, `render_time_series/`, plus the time-series index), one per
    document a render store holds, as the store spells it, at
-   `<group>/render_markdown/<id>.md`, a manifest, the Library tree with
-   every level opened and each place's items counted by kind
-   (`library_tree.snap`; the TNG golden of the same tree names them), and
+   `<group>/render_markdown/<id>.md`, a manifest, and
    the layout invariants. A snapshot of a file the bake no
    longer writes is deleted, and so is the folder of a group that is no
    longer in the root, which is what renaming a group leaves. Then it
@@ -637,9 +637,14 @@ The test makes three pipeline runs, each asserting something different:
    problems you muted), as their applets would, and checks they fit the
    data: every contact and linked handle finds rows, a merged contact
    finds what its survivor does, `from:me` covers the "me" contact's
-   handles, and every mute names a problem the root has
+   handles, every mute names a problem the root has, and every link
+   under *Home* finds what it names
    ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)).
-   It snapshots each store and what each reaches (`overlay.snap`).
+   It snapshots each store and what each reaches (`overlay.snap`), and
+   the Library tree with every level opened as the app opens it, *Home*
+   and a person's labels included, each place's items counted by kind
+   (`library_tree.snap`, from `datalib-applet tree --counted`; the TNG
+   golden of the same tree names them).
 2. **Incremental** — re-runs against the now-populated `data_root` and
    snapshots each source's `sync_runs.summary`, whose `deltas` prove the run
    didn't re-fetch the world. A broken-incrementality regression shows up as
@@ -734,7 +739,10 @@ page of a search that sorts many rows with no index to help, by size, author or
 title, say. It asks each of the eval set's `orderings` from a freshly started
 applet, times its first page, its next page and the first page again, checks
 the rows come in that order with blanks last and no row repeated, and exits 1
-when one is wrong or takes over a second. It uses no search by meaning, so it
+when one is wrong or takes over a second. Like `run`, it keeps what each
+request's SQL statements did, and the report names each search's costliest
+statement on its first page and the loop that walked the most rows, which
+says whether it read the table or an index. It uses no search by meaning, so it
 takes a minute, not half an hour, and needs no models. Build with `-c opt` first:
 a plain build's SQLite sorts far slower than a release's.
 Times on a busy machine move several times over between runs, so compare
@@ -871,6 +879,15 @@ design is listed in the test's `ONCE_A_PASS`, with the constant the code
 runs. Write the same test for another store's per-record pass: a small
 input, a large one beside it, and a recording of the pass between.
 
+## What an upgrade costs on a real library
+
+No test measures how long a new build takes to bring a large library
+up to date: the prepare pass, the re-renders, the index runs and the
+embedding. `scripts/upgrade_timing.py` runs a newer build's upgrade on
+an APFS clone of a library and reports each phase, and reports on an
+upgrade a library already went through, for a before and an after:
+[`upgrade_timing.md`](upgrade_timing.md).
+
 ## Auditing a real sync's logs
 
 Some problems pass every test. A sync can be correct and still slow. It
@@ -885,16 +902,18 @@ suite. Write what you find as a dated audit under `audits/`. Write counts and ti
 (AGENTS.md §"Real data stays out of the repo").
 
 Everything is plain SQLite. Open it with `sqlite3 -readonly`, the
-grid index (with the search index's `search_*` tables) included. Run
-ids are in `runs`. What to look at, and where:
+grid index (with the search index's `search_*` tables) included.
+Invocations are in `invocations`, and which request each served in
+`invocation_requests`; the requests are in `supervisor.sqlite`. What to
+look at, and where:
 
 | question | where it shows |
 |---|---|
-| how long each step really took | `supervisor.sqlite` `invocations`. `step_runs` gives a step that ran more than once the run's end as its finish. |
+| how long each step really took | the run store's `invocations`, one row per process, `started_at_utc` to `finished_at_utc`. |
 | did a step redo everything, and why | `msg = 'rendering every document'`: `why`, and `changed`, which names the params that moved. `"the source's keywords are done"`, one line per source the index step re-keyed: a `put` far above what the sync changed means its documents' content churned. |
 | did an incremental pass stay small | render's `reverse lookup from the changed rows to the render units`: `stale_render_units` far above `changed_rows` is a fan-out. Each download's `the download is done` summary, compared run to run. |
 | who a step reached | `target = 'http.outbound'` at `info`: per host, at the first request, each minute and in all |
-| why a run started | `runs.kind` and `runs.reason`, and the run's first line |
+| why an invocation started | its first line, `started for <request ids>`, and those requests' rows in `supervisor.sqlite` (`opened_by`, `roots`) |
 | where a render's time went | `msg LIKE 'where the render%'` (`load_ms`, `parse_ms`, `render_ms`, `write_ms`; each page at `debug`), and `msg LIKE 'the render took%'` for any source |
 | where a step's time went | `event = 'http_request'` (debug), one line per request with its `url` (without the query), `status` and `duration_ms`, from every source that reaches a web service. Summed per ten minutes, a sum close to the wall time means one request at a time. A Slack download also logs each batch of threads and of files with its `elapsed_ms`. An embed's last line, `the search index's embeddings are done`, gives its chunks and KB per second. |
 | what rate limits cost | `msg LIKE 'HTTP 429%'`, with its `retry_after_ms` |

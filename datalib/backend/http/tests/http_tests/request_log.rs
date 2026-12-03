@@ -119,15 +119,6 @@ async fn every_request_but_a_read_of_the_log_leaves_a_line() {
     let processes: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
     assert_eq!(processes.len(), 1, "{processes:#?}");
     let processes_bytes = body.len();
-    // A remote image's URL, which can carry its sender's tracking token.
-    // No row lets it load, so nothing is fetched.
-    let (status, _) = send(
-        root,
-        "/api/remote_media?url=https%3A%2F%2Fpixel.ferengi-marketing.example%2Fopen.gif%3Fm%3Drisa-promo-001",
-        true,
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
     // The read the log panel makes on every `log` frame. Made while the
     // writer is still up, so a line for it would be flushed with the rest.
     let (status, _) = send(root, "/api/log", true).await;
@@ -161,8 +152,7 @@ async fn every_request_but_a_read_of_the_log_leaves_a_line() {
             "/modules/not-a-hash",
             "/api/health",
             "/api/config",
-            "/api/processes",
-            "/api/remote_media"
+            "/api/processes"
         ],
         "{lines:#?}"
     );
@@ -206,15 +196,4 @@ async fn every_request_but_a_read_of_the_log_leaves_a_line() {
     let msg = lines[6]["msg"].as_str().unwrap();
     let said = format!("ms, {read} rows read, {processes_bytes} bytes");
     assert!(msg.ends_with(&said), "{msg}");
-
-    let media = fields(&lines[7]);
-    assert_eq!(
-        media["query"], "url_host=pixel.ferengi-marketing.example",
-        "{media}"
-    );
-    let leaked: Vec<_> = all
-        .iter()
-        .filter(|l| l.to_string().contains("risa-promo-001"))
-        .collect();
-    assert!(leaked.is_empty(), "{leaked:#?}");
 }

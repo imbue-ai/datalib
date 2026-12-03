@@ -6,7 +6,7 @@
 //! store handle, the metrics scope and the interrupt hooks. In one
 //! struct every field would be an `Option` and half the accessors
 //! would panic on the wrong phase — and, because the sinks carry
-//! `RenderedMarkdown`, it would put `datalib_schema` in front of every
+//! `RenderedDocument`, it would put `datalib_schema` in front of every
 //! downloader.
 
 use std::collections::HashSet;
@@ -20,7 +20,7 @@ use datalib_etl::processor::PlanContext;
 use datalib_etl::progress::Progress;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 
-use crate::grid_index::{RenderedMarkdown, RenderedNode};
+use crate::grid_index::{RenderedDocument, RenderedNode};
 pub use crate::indexed_markdown::Input;
 use crate::inputs::{RawRange, RenderUnit};
 use crate::pages::PageSize;
@@ -164,7 +164,7 @@ pub struct Containers<'a> {
 /// they name.
 #[derive(Debug, Clone)]
 pub enum Emitted {
-    Document(RenderedMarkdown),
+    Document(RenderedDocument),
     Node(RenderedNode),
 }
 
@@ -172,7 +172,7 @@ impl Emitted {
     /// The uuid it is stored under, a document's or a node's.
     pub fn owner(&self) -> &str {
         match self {
-            Emitted::Document(md) => &md.markdown_uuid,
+            Emitted::Document(md) => &md.document_uuid,
             Emitted::Node(n) => n.uuid(),
         }
     }
@@ -233,7 +233,7 @@ pub enum ReadScope {
     /// Only some rows were read — the changed ones. The report adds
     /// to what the store holds and clears nothing it does not name.
     Partial,
-    /// One document, by `markdown_uuid`, that this run could not
+    /// One document, by `document_uuid`, that this run could not
     /// produce at all — a conversion that failed. Replaces the
     /// document's rows, the way emitting it would; the run that does
     /// produce it clears them again.
@@ -279,15 +279,15 @@ impl Unparsed {
 /// two are one row when both are written.
 pub fn document_failed(
     source_id: &str,
-    markdown_uuid: &str,
+    document_uuid: &str,
     error: &str,
     render_version: Option<u32>,
 ) -> ProblemRow {
     ProblemRow::new(
         source_id,
         Stage::Render,
-        Scope::Markdown(markdown_uuid),
-        Some(markdown_uuid),
+        Scope::Markdown(document_uuid),
+        Some(document_uuid),
         Outcome::Dropped,
         Problem::record(Reason::RenderFailed, error),
         render_version,
@@ -348,6 +348,8 @@ pub struct RenderCtx<'a> {
     consumed: Mutex<Option<String>>,
     /// The render units [`Self::emit_containers`] declared this run.
     containers: Mutex<HashSet<String>>,
+    /// [`Self::emit_containers`] emits whatever the stale set says.
+    every_container: bool,
 }
 
 impl<'a> RenderCtx<'a> {
@@ -384,11 +386,21 @@ impl<'a> RenderCtx<'a> {
             },
             consumed: Mutex::new(None),
             containers: Mutex::new(HashSet::new()),
+            every_container: false,
         }
     }
 
     pub fn with_page_size(self, page_size: PageSize) -> Self {
         Self { page_size, ..self }
+    }
+
+    /// A diff group's side: it names the containers above every document
+    /// that changed, so it needs them whether or not their own rows did.
+    pub fn emitting_every_container(self) -> Self {
+        Self {
+            every_container: true,
+            ..self
+        }
     }
 
     /// The raw store as this run should read it — see [`RawRange`].
@@ -460,7 +472,7 @@ impl<'a> RenderCtx<'a> {
         Ok(())
     }
 
-    pub fn emit_doc(&self, md: RenderedMarkdown) -> Result<()> {
+    pub fn emit_doc(&self, md: RenderedDocument) -> Result<()> {
         let mut cb = self.emit.cb.lock().unwrap();
         (cb)(Emitted::Document(md))
     }
@@ -473,14 +485,14 @@ impl<'a> RenderCtx<'a> {
     }
 
     /// A source's containers, emitted under one render unit that reads
-    /// `inputs`, when the driver finds it stale: `nodes` is called only
-    /// then. Returns whether it ran.
+    /// `inputs`, when the driver finds it stale or the run wants every
+    /// container: `nodes` is called only then. Returns whether it ran.
     pub fn emit_containers(
         &self,
         unit: &Containers<'_>,
         nodes: impl FnOnce() -> Result<Vec<DataNodeRow>>,
     ) -> Result<bool> {
-        if !self.raw_range().is_stale(unit.render_unit_key) {
+        if !self.every_container && !self.raw_range().is_stale(unit.render_unit_key) {
             return Ok(false);
         }
         for node in nodes()? {
@@ -504,7 +516,7 @@ impl<'a> RenderCtx<'a> {
     /// What this run could not do with raw entities, before it knew
     /// which documents they were for; `scope` says which tables the
     /// report is complete for. A problem that belongs to a document
-    /// goes on the document's `RenderedMarkdown::problems` instead,
+    /// goes on the document's `RenderedDocument::problems` instead,
     /// where its sweep is.
     pub fn report_entity_problems(&self, scope: &ReadScope, rows: &[ProblemRow]) -> Result<()> {
         let mut cb = self.problems.cb.lock().unwrap();
@@ -544,12 +556,12 @@ impl<'a> RenderCtx<'a> {
     /// row like any other. `sample` is the error.
     pub fn report_document_failed(
         &self,
-        markdown_uuid: &str,
+        document_uuid: &str,
         error: &str,
         render_version: Option<u32>,
     ) -> Result<()> {
-        let row = document_failed(self.name, markdown_uuid, error, render_version);
-        self.report_entity_problems(&ReadScope::Document(markdown_uuid.to_string()), &[row])
+        let row = document_failed(self.name, document_uuid, error, render_version);
+        self.report_entity_problems(&ReadScope::Document(document_uuid.to_string()), &[row])
     }
 
     /// This run pinned `raw_commit` and rendered from it. The driver

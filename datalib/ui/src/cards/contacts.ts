@@ -195,19 +195,44 @@ function sourceName(c: NormalizedContact, handle: string, who: Who): string {
   return c.names.find((n) => !namesSomeoneElse(n, handle, who)) ?? handleValue(handle);
 }
 
-/** The name a chip draws when no contact of yours names the person: the
- *  best-ranked source's, else what the source showed. In a message's own
- *  header (`ownName`), what that message named its author, so one
- *  message's name shows on that message and nowhere else. */
-function unlinkedName(handle: string, shownAs: string, who: Who, ownName: boolean): string {
+/** The name a chip goes by when no contact of yours names the person:
+ *  the name its document showed; where it showed none, only the address
+ *  or nothing at all (the search field, a suggestion), the best-ranked
+ *  source's; else the identifier. */
+function unlinkedName(handle: string, shownAs: string, who: Who): string {
+  const value = handleValue(handle);
+  const shown = sourceLabel(shownAs, handle, who);
   const best = who.sourceContacts[0];
-  const name =
-    ownName && shownAs.trim()
-      ? sourceLabel(shownAs, handle, who)
-      : best
-        ? sourceName(best, handle, who)
-        : sourceLabel(shownAs, handle, who);
+  const name = shown !== value ? shown : best ? sourceName(best, handle, who) : value;
   return namedFor(name, handle);
+}
+
+/** The name a chip goes by, without the identifier its text may carry:
+ *  your contacts' (all of them, for an address several share), else
+ *  `unlinkedName`. What its menu copies and searches for. */
+export function personName(handle: string, shownAs: string, who: Who): string {
+  if (who.mine.length > 1) return sharedName(who.mine);
+  const mine = onlyMine(who);
+  return mine ? nameOf(mine) : unlinkedName(handle, shownAs, who);
+}
+
+/** Kinds whose chip shows its name alone even when no contact of yours
+ *  holds it: an id a service minted, which no reader checks by eye, the
+ *  account's own `me`, and an AI model. */
+function nameAlone(handle: string): boolean {
+  const kind = handleKind(handle);
+  return isMinted(handle) || kind === "me" || kind === "ai_model";
+}
+
+/** An unlinked chip's text: the name with the address or number it was
+ *  shown for beside it, as a mail client writes a sender
+ *  (`Will Riker <riker@enterprise.org>`), so a name a document chose can
+ *  never pass for someone else's. The identifier alone when that is the
+ *  name. */
+function withIdentifier(name: string, handle: string): string {
+  const value = handleValue(handle);
+  if (nameAlone(handle) || name.toLowerCase() === value.toLowerCase()) return name;
+  return handleKind(handle) === "email" ? `${name} <${value}>` : `${name} (${value})`;
 }
 
 /** A partial date by which `handle` had stopped working, as `c` records it. */
@@ -249,7 +274,7 @@ function photoOf(who: Who): string | null {
   return who.mine[0]?.photo_url ?? who.sourceContacts.find((a) => a.photo_url)?.photo_url ?? null;
 }
 
-export function chipLook(handle: string, shownAs: string, who: Who, ownName = false): ChipLook {
+export function chipLook(handle: string, shownAs: string, who: Who): ChipLook {
   if (who.mine.length > 1) {
     const text = sharedName(who.mine);
     const stale = who.mine.every((c) => stoppedBy(c, handle));
@@ -262,20 +287,20 @@ export function chipLook(handle: string, shownAs: string, who: Who, ownName = fa
       initial: null,
       icon: handleIcon(handle),
       photo: null,
-      title: chipTooltip(handle, shownAs, who, ownName),
+      title: chipTooltip(handle, shownAs, who),
     };
   }
   const mine = onlyMine(who);
   if (!mine) {
-    const text = unlinkedName(handle, shownAs, who, ownName);
+    const name = unlinkedName(handle, shownAs, who);
     return {
-      text,
-      ariaLabel: `${text}, ${handleValue(handle)}, not in your contacts`,
+      text: withIdentifier(name, handle),
+      ariaLabel: `${name}, ${handleValue(handle)}, not in your contacts`,
       classes: ["handle-chip", "handle-unresolved"],
       initial: null,
       icon: handleIcon(handle),
       photo: photoOf(who),
-      title: chipTooltip(handle, shownAs, who, ownName),
+      title: chipTooltip(handle, shownAs, who),
     };
   }
   const name = nameOf(mine);
@@ -291,7 +316,7 @@ export function chipLook(handle: string, shownAs: string, who: Who, ownName = fa
     initial: [...name.trim()][0]?.toUpperCase() ?? "?",
     icon: null,
     photo: photoOf(who),
-    title: chipTooltip(handle, shownAs, who, ownName),
+    title: chipTooltip(handle, shownAs, who),
   };
 }
 
@@ -312,7 +337,7 @@ export function chipMenu(
   who: Who,
   canAdd: boolean,
 ): ChipMenuEntry[] {
-  const { text: name } = chipLook(handle, shownAs, who);
+  const name = personName(handle, shownAs, who);
   const value = handleValue(handle);
   const named = name !== value;
   const one = who.mine.length === 1;
@@ -346,15 +371,11 @@ export function searchQueryFor(handle: string): string {
 const MAX_SOURCE_CONTACTS = 4;
 const MAX_OTHER_HANDLES = 4;
 
-export function chipTooltip(handle: string, shownAs: string, who: Who, ownName = false): string {
+export function chipTooltip(handle: string, shownAs: string, who: Who): string {
   const { sourceContacts } = who;
   const mine = onlyMine(who);
   const shared = who.mine.length > 1;
-  const name = shared
-    ? sharedName(who.mine)
-    : mine
-      ? nameOf(mine)
-      : unlinkedName(handle, shownAs, who, ownName);
+  const name = personName(handle, shownAs, who);
   const value = handleValue(handle);
   const lines: string[] = value === name ? [name] : [name, value];
   if (shared) lines.push(`Shared by ${who.mine.map(nameOf).join(", ")}`);
@@ -437,9 +458,9 @@ export function rewriteChipsForCopy(fragment: DocumentFragment | Element): boole
 
 /** Every chip link under `root`: the links `chipLinks.js` marked because
  *  their href names a handle. Anywhere in the body counts, a mention as
- *  much as the header: a chip shows who the handle resolves to, never
- *  the link text, so a link a sender wrote can only point at a real
- *  person under their real name (docs/dev/chips.md § Trust). */
+ *  much as the header: a chip not on your contacts shows the name its
+ *  link gave beside the address it points at, so a link a sender wrote
+ *  cannot pass one person off as another (docs/dev/chips.md § Trust). */
 export function chipAnchors(root: Element): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>("a.chip[data-handle]"));
 }
@@ -702,35 +723,6 @@ export async function rejectReview(subjects: string[]): Promise<number> {
   return r.turned_down;
 }
 
-/** A label and how many of your contacts carry it. */
-export type LabelCount = { label: string; contacts: number };
-
-/** Every label your contacts carry but `real`, by label. */
-export async function labelCounts(): Promise<LabelCount[]> {
-  return (await call<{ labels: LabelCount[] }>("/labels")).labels;
-}
-
-/** One contact's labels but `real`. */
-export async function labelsOf(contactId: string): Promise<string[]> {
-  return (await call<{ labels: string[] }>(`/contact/${encodeURIComponent(contactId)}/labels`))
-    .labels;
-}
-
-/** Give a contact `label`, or take it off. */
-export async function labelContact(contactId: string, label: string, on: boolean): Promise<void> {
-  await setLabel([`contact:${contactId}`], label, on ? true : null);
-}
-
-/** Say `label` is in (`true`), out (`false`) or unknown (`null`). */
-export async function setLabel(
-  subjects: string[],
-  label: string,
-  applies: boolean | null,
-): Promise<number> {
-  const r = await post<{ changed: number }>("/label", { subjects, label, applies });
-  return r.changed;
-}
-
 // ── Editing a contact on its card ─────────────────────────────────────
 // The name, note and fields go through the contact's draft, which no
 // reader sees until a save publishes it; a photo changes at once.
@@ -991,7 +983,7 @@ export async function decorateHandles(root: HTMLElement): Promise<void> {
       s,
       s.closest(".chip-identifiers")
         ? identifierLook(handle, shown, who)
-        : chipLook(handle, shown, who, s.dataset.chipHeader !== undefined),
+        : chipLook(handle, shown, who),
     );
   }
 }

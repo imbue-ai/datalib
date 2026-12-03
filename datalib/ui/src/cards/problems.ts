@@ -54,3 +54,23 @@ export function severityWord(severity: string): string {
       return severity;
   }
 }
+
+/** How many lines the banner shows before it folds the rest away. */
+export const PROBLEMS_SHOWN = 3;
+
+/** The lines the banner shows: all of them when opened, else the first
+ *  `PROBLEMS_SHOWN`, errors first. */
+export function shownProblems<E, P>(
+  errors: E[],
+  problems: P[],
+  open: boolean,
+): { errors: E[]; problems: P[]; hidden: number } {
+  if (open) return { errors, problems, hidden: 0 };
+  const shownErrors = errors.slice(0, PROBLEMS_SHOWN);
+  const shown = problems.slice(0, PROBLEMS_SHOWN - shownErrors.length);
+  return {
+    errors: shownErrors,
+    problems: shown,
+    hidden: errors.length + problems.length - shownErrors.length - shown.length,
+  };
+}

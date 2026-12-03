@@ -25,7 +25,9 @@ channel of every server the account can see, and the download walks the
 ones its config asks for. A conversation's document carries its own
 node alone, pointing at its channel.
 
-`org_name` is the server. Ids take no account: a snowflake is unique
+A server's node has the kind `Discord Server`, which `org:` finds by
+name, and a channel's `Discord Channel`, which `channel:` finds. Ids
+take no account: a snowflake is unique
 across the service, so two accounts that can read a message mirror one
 message.
 
@@ -73,6 +75,15 @@ Only a web address becomes a link.
 An author is their profile's display name, else their username, with the
 handle `discord:<id>`. A webhook's author is the name on the message and
 has no handle. The account's own messages are under its own name.
+
+Every user the store holds has a card, a `Contact` under the source's
+one `People` (kind `People`, which Discord has no record of): their
+display name and username, their handle and their avatar's address; the
+account's card also has its email, which Discord tells an account and
+nobody else, and is marked as the account. `People` and the cards are one
+render unit, `people`, which reads `users` and `account` whole
+(`contact_common::emit_directory`). A conversation carries no record of
+anyone.
 
 Discord counts reactions and names nobody. A reaction is the account's
 own, under its name, and one more for everyone else, whose `count` is

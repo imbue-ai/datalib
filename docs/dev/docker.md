@@ -144,8 +144,10 @@ job, whose artifact the image jobs take.
 [`stage_demo.sh`](../../datalib/docker/stage_demo.sh) copies the
 archive into the build context, finishes the config with where the
 inputs land and the applets in
-[`demo/applets.toml`](../../datalib/docker/demo/applets.toml), and adds
-Picard's curated stores. It does not unpack the archive: it runs in the
+[`demo/applets.toml`](../../datalib/docker/demo/applets.toml), and
+unpacks Picard's curated stores beside them, which
+`//tests/fixtures/curated:tng` makes through the applets' routes. It
+does not unpack the library's archive: it runs in the
 job that pushes the image, and the archive is another job's artifact
 (`release_steps.md`). A `RUN` step in the Dockerfile unpacks it with
 [`demo/unpack.sh`](../../datalib/docker/demo/unpack.sh) and syncs. That

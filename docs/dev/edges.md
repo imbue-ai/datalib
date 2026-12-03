@@ -2,17 +2,17 @@
 
 `edges` stores directed links between documents, or between spans
 inside documents. A renderer returns a document's outgoing edges on
-`RenderedMarkdown::edges`; they are stored in the source's render store
+`RenderedDocument::edges`; they are stored in the source's render store
 beside its rows, and the `unified_grid_and_search_index` step copies
 them into the grid index,
 `<root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
-beside `grid_rows` and `markdowns`. The row is the `EdgeRow` struct in
+beside `grid_rows` and `documents`. The row is the `EdgeRow` struct in
 `datalib/backend/schema/src/edges.rs`.
 
 ## Data model
 
 One row =
-`(src_markdown_uuid, src_anchor_uuid?, dst_markdown_uuid, dst_anchor_uuid?, label?, kind)`.
+`(src_document_uuid, src_anchor_uuid?, dst_document_uuid, dst_anchor_uuid?, label?, kind)`.
 The src and dst sides are symmetric: each can be a whole document
 (anchor is NULL) or a span inside one (anchor is the value the renderer
 baked into the body as `data-section-uuid`). The primary key,
@@ -20,12 +20,14 @@ baked into the body as `data-section-uuid`). The primary key,
 re-rendering is idempotent. Its leading bits are its source end's
 stamp (the anchor's, else the document's), so an edge is stored beside
 the row it leaves from. A document owns the edges whose
-`src_markdown_uuid` is its own: each time the document is stored, its
+`src_document_uuid` is its own: each time the document is stored, its
 old set is replaced.
 
 `kind` says what the edge means, an `EdgeKind` stored as its number:
 `Link` (0), a link the page draws, or `ReplyTo` (1), an
-item that answers another. A number is never reused.
+item that answers another. A number is never reused. The grid index
+also holds `edge_kinds` (`kind`, `name`), the word for each number,
+written from the enum every time the index opens.
 
 ## Producers
 
@@ -61,7 +63,7 @@ clickable spans in the body, so their `label` can be metadata
 
 ## Consumers
 
-- `GET /applet/unified_grid_and_search_index/chat/{markdown_uuid}` returns
+- `GET /applet/unified_grid_and_search_index/doc/{document_uuid}` returns
   the document's `Link` edges as `outgoing_edges`, each with the
   destination's title (`dst_title`). `ReplyTo` edges are not returned.
 - `DocCard.ce.vue` lists the whole-doc outgoing edges at the top of the
@@ -84,6 +86,6 @@ clickable spans in the body, so their `label` can be metadata
 3. **`label` drives nothing but the link text.** No filtering, grouping
    or icon is keyed off it.
 4. **No incoming-edges view.** The data is there
-   (`WHERE dst_markdown_uuid = ?`), but no endpoint or card reads it.
+   (`WHERE dst_document_uuid = ?`), but no endpoint or card reads it.
 
 Update this list when you lift one of these.

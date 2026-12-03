@@ -41,3 +41,6 @@ test-results/
 # Tauri-build regenerated capability schemas (datalib/tauri/gen/schemas).
 datalib/tauri/gen/
 .DS_Store
+
+# The lock file doltlite leaves beside a store it opened.
+.*.doltlite_db-lock

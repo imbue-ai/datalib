@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 
-use crate::config::ConfigCheck;
-use crate::diagnostics::{Diagnostic, EntryRef, Severity};
+use datalib_config::{Diagnostic, EntryRef, Severity, Verb};
+
+use crate::config_check::ConfigCheck;
 use crate::scheduler::Runner;
-use crate::step::Verb;
 
 /// How long one step's `--check` process may take to exit. A check reads
 /// its params and opens nothing, so one still running by then is stuck.
@@ -54,9 +54,7 @@ pub async fn check_params(
     if checked_steps.is_empty() {
         return Vec::new();
     }
-    let now = datalib_time::IsoOffsetTimestamp::now_local().to_string();
-    let env = match crate::supervisor::host::step_env(&checked.cfg, binary_dir, &[], &now, "check")
-    {
+    let env = match crate::supervisor::host::step_env(&checked.cfg, binary_dir, data_root) {
         Ok(env) => env,
         Err(e) => {
             return vec![Diagnostic::new(
@@ -104,7 +102,7 @@ async fn run_check(
 }
 
 fn diagnostics(text: &str, step: &str, result: CheckResult) -> Vec<Diagnostic> {
-    let header = crate::config::step_header_span(text, step);
+    let header = datalib_config::step_header_span(text, step);
     let place = |d: Diagnostic, span: Option<Range<usize>>| {
         let d = d.at_entry(EntryRef::step_id(step));
         match span {
@@ -187,7 +185,7 @@ mod tests {
     async fn check_with(text: &str, script: &str) -> Vec<Diagnostic> {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("step.sh"), script).unwrap();
-        let checked = crate::config::check_text(text);
+        let checked = crate::config_check::check_text(text);
         assert!(checked.is_clean(), "{:?}", checked.diagnostics);
         check_params(&checked, root.path(), None).await
     }
@@ -231,6 +229,32 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].severity, Severity::Warning, "{found:?}");
         assert!(found[0].message.contains("not checked"), "{found:?}");
+    }
+
+    /// A program only in the library's `system/bin/` is found by the
+    /// check as it is by a run, so its params are checked rather than
+    /// reported as unchecked.
+    #[tokio::test]
+    async fn a_program_in_the_librarys_own_bin_is_asked() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join(datalib_runtime::layout::BIN_DIR_REL);
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("count-words");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\n[ \"$1\" = --check ] || exit 9\n\
+             echo '{\"event\":\"outcome\",\"warnings\":[\"checked\"]}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let text = "[[programs]]\ncommand = \"count-words\"\nverbs = [\"check\"]\n\n\
+                    [[steps]]\nid = \"words/count\"\ncommand = \"count-words\"\n";
+        let checked = crate::config_check::check_text(text);
+        assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+        let found = check_params(&checked, root.path(), None).await;
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].message, "checked", "{found:?}");
     }
 
     #[tokio::test]

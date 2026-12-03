@@ -62,7 +62,7 @@ impl DataProcessor for NotionIngest {
         let entity_db = ingest::db_path_for(&self.raw_path);
         let db = ingest::RawDb::open(&entity_db).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
-        ctx.run_store(pool, Some(cas_pool), |sealer| async {
+        ctx.run_store(pool, Some(cas_pool), |sealer| async move {
             // `roots` narrows the mirror; empty means the whole workspace.
             let mut seeds: Vec<String> = self.sync.roots.clone();
             seeds.sort();
@@ -76,13 +76,38 @@ impl DataProcessor for NotionIngest {
                 attachments: self.sync.attachments,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
-                sealer: Some(sealer),
-                ..ingest::FetchOptions::new(db)
+                sealer: Some(sealer.clone()),
+                ..ingest::FetchOptions::new(db.clone())
             })
             .await?;
+            let allows = ctx.allows();
+            let documents = if allows.is_empty() {
+                Default::default()
+            } else {
+                db.remote_media_documents(ctx.name).await?
+            };
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
+                ingest::schema_raw::NotionRemoteMediaRow,
+            >(
+                datalib_etl_web::remote_media::Options::of_run(
+                    db.pool(),
+                    db.cas(),
+                    ctx,
+                    &allows,
+                    Some(&sealer),
+                ),
+                |page_id: &str| documents.get(page_id).cloned(),
+            )
+            .await?;
             Ok(format!(
-                "pages(listed={}/new={}/upd={}) bodies={} comments={} requests={}",
-                s.listed, s.new_pages, s.upd_pages, s.bodies, s.comments, s.official_requests,
+                "pages(listed={}/new={}/upd={}) bodies={} comments={} requests={} {}",
+                s.listed,
+                s.new_pages,
+                s.upd_pages,
+                s.bodies,
+                s.comments,
+                s.official_requests,
+                media.line(),
             ))
         })
         .await

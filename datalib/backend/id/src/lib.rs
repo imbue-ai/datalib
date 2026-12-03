@@ -1,6 +1,6 @@
 //! The one place datalib mints an entity id.
 //!
-//! Every `grid_rows.uuid`, `markdown_uuid` and `data-section-uuid` anchor is
+//! Every `grid_rows.uuid`, `document_uuid` and `data-section-uuid` anchor is
 //! minted here from one recipe under one root namespace, so "could these
 //! two ids collide?" has one answer read off one file: the configured
 //! source is a component of every id, so two sources never can. What
@@ -32,7 +32,7 @@ pub const DATALIB_ID_NS: Uuid = Uuid::from_bytes([
 ///
 /// **These values are frozen.** Each one is hashed into every id that
 /// provider has ever minted, so changing one re-keys every
-/// `grid_rows.uuid`, `markdown_uuid` and `data-section-uuid` it
+/// `grid_rows.uuid`, `document_uuid` and `data-section-uuid` it
 /// produced, and orphans every link handed out naming them. The only
 /// supported way to change one is to bump that provider's
 /// `RENDER_VERSION` in the same commit: the next render of each of that
@@ -92,6 +92,8 @@ pub enum IdNamespace {
     Gitlab,
     /// Drive's file ids, and the comment ids each file mints.
     GoogleDrive,
+    /// Granola's meeting ids (UUIDs it mints for each note).
+    Granola,
     GoogleTakeout,
     /// A Lightroom catalog's images, by the `id_global` it mints for each.
     Lightroom,
@@ -108,10 +110,9 @@ pub enum IdNamespace {
     Todoist,
     Whatsapp,
     Yolink,
-    /// Not a provider: datalib's own measurements of a source's mirror,
-    /// which are minted by this recipe like anything else. Kept in its
-    /// own namespace so a storage row can never collide with a row from
-    /// the source it measures. See `datalib_step::introspect`.
+    /// Not a provider: what Datalib makes itself, such as the Library
+    /// tree's own areas (`datalib_uri::library::Area`), kept apart so it
+    /// can never collide with a source's rows.
     Datalib,
 }
 
@@ -247,7 +248,7 @@ impl Minter {
 /// The configured source's id is the second component, so rows rendered
 /// by two sources cannot share an id whatever they hold: each source
 /// has its own name, and that is the whole collision story. Which
-/// source a row came from is `markdowns.source_id`; finding the same
+/// source a row came from is `documents.source_id`; finding the same
 /// upstream thing across two sources is a query over the backpointer
 /// columns, not something the id does.
 ///
@@ -396,21 +397,21 @@ pub fn entity_id_str(
 /// source end's (the anchor's, else the document's), so the edges a
 /// render writes beside a message land in the leaf its row does.
 pub fn edge_id(
-    src_markdown_uuid: &str,
+    src_document_uuid: &str,
     src_anchor_uuid: Option<&str>,
-    dst_markdown_uuid: &str,
+    dst_document_uuid: &str,
     dst_anchor_uuid: Option<&str>,
     label: Option<&str>,
 ) -> String {
     let recipe = format!(
-        "edge\u{1f}{src_markdown_uuid}\u{1f}{}\u{1f}{dst_markdown_uuid}\u{1f}{}\u{1f}{}",
+        "edge\u{1f}{src_document_uuid}\u{1f}{}\u{1f}{dst_document_uuid}\u{1f}{}\u{1f}{}",
         src_anchor_uuid.unwrap_or(""),
         dst_anchor_uuid.unwrap_or(""),
         label.unwrap_or(""),
     );
     let at = src_anchor_uuid
         .and_then(stamp_of)
-        .or_else(|| stamp_of(src_markdown_uuid));
+        .or_else(|| stamp_of(src_document_uuid));
     time_prefixed(Uuid::new_v5(&DATALIB_ID_NS, recipe.as_bytes()), at)
         .as_hyphenated()
         .to_string()

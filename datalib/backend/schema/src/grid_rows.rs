@@ -28,22 +28,16 @@ use serde::{Deserialize, Serialize};
     // wants an index here, and an index no key uses costs every write
     // for nothing: `every_filter_key_is_served_by_an_index` names both.
     // A key whose value many rows share ends in `source_id`, so the same
-    // key in one source reads no row of any other; a conversation does,
-    // because `at:<label>` reads every one filed there.
+    // key in one source reads no row of any other.
     index = "grid_rows_by_touched:touched_at_utc,is_document,uuid",
     index = "grid_rows_by_source_id:source_id,touched_at_utc,is_document,uuid",
     index = "grid_rows_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_channel:channel,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_conversation:conversation_uuid,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_subject:conversation_name,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_account:account,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_project:project,touched_at_utc,is_document,uuid,source_id",
     index = "grid_rows_by_notion_page:notion_page_uuid,touched_at_utc,is_document,uuid",
     index = "grid_rows_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id",
     index = "grid_rows_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
     // Its last two columns are what a search narrowed to documents reads,
     // so it reads no row (`DOCUMENTS_INDEX` in unified_grid_and_search_index).
-    index = "grid_rows_by_is_document:is_document,touched_at_utc,uuid,source_id,markdown_uuid",
+    index = "grid_rows_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid",
     // `place:<cell>` and `near:<cell>` are ranges of this column
     // (datalib/backend/h3/README.md).
     index = "grid_rows_by_h3:h3",
@@ -81,43 +75,40 @@ pub struct GridRow {
     /// Null means the source has no timestamp — some entities aren't
     /// event-shaped, and we never fabricate one.
     ///
-    /// `created_at_utc` and `created_offset` are derived from this at index
-    /// time and live in the DB but not on this struct. The Created column
-    /// sorts on `created_at_utc`, where one zone and a fixed width make
-    /// lexical order match chronological order; `created_offset` recovers
-    /// the local wall-clock for display. This column itself stays as the
-    /// source wrote it — it is the record's stamp — which is why it is
-    /// not `created_at_utc` + `tz_offset` like the stamps we mint
-    /// (AGENTS.md, "Timestamp convention").
+    /// `created_at_utc` is derived from this at index time and lives in the
+    /// DB but not on this struct. The Created column sorts on it, where one
+    /// zone and a fixed width make lexical order match chronological order.
+    /// This column itself stays as the source wrote it, offset and all — it
+    /// is the record's stamp, and the wall clock it was written on is read
+    /// from it (a `Z` names none) — which is why it is not
+    /// `created_at_utc` + `tz_offset` like the stamps we mint (AGENTS.md,
+    /// "Timestamp convention").
     #[col(sql = "VARCHAR(40)", search, sort_by = "created_at_utc")]
     #[derived(name = "created_at_utc", sql = "VARCHAR(40)")]
-    #[derived(name = "created_offset", sql = "VARCHAR(8)")]
     pub created_at: Option<String>,
     /// When the thing this row describes last changed, as the source wrote
     /// it. For a document row the latest moment in it — the last message
     /// of a thread, a PR's `updated_at`, a page's `last_edited_time`. For
     /// an inner row, the edit stamp where the source keeps one, else null:
     /// null means "not known to have changed since `created_at`", never a
-    /// copy of it. Same form and the same derived twins as `created_at`.
+    /// copy of it. Same form and the same derived twin as `created_at`.
     #[col(sql = "VARCHAR(40)", search, sort_by = "modified_at_utc")]
     #[derived(name = "modified_at_utc", sql = "VARCHAR(40)")]
-    #[derived(name = "modified_offset", sql = "VARCHAR(8)")]
     pub modified_at: Option<String>,
     /// When the record was last active, as the source wrote it: what the
     /// grid's newest-first order sorts on and what `before:`/`after:`
     /// filter on. `modified_at`, else `created_at`, unless the provider
     /// knows better — a calendar event is active when it happens, so its
     /// `touched_at` is its start, ahead of now for a meeting to come. Same
-    /// form and derived twins as `created_at`; a null row is excluded by
+    /// form and derived twin as `created_at`; a null row is excluded by
     /// `before:`/`after:`.
     #[col(sql = "VARCHAR(40)", search, sort_by = "touched_at_utc")]
     #[derived(name = "touched_at_utc", sql = "VARCHAR(40)")]
-    #[derived(name = "touched_offset", sql = "VARCHAR(8)")]
     pub touched_at: Option<String>,
     /// True on the one row per rendered markdown document that *is* that
     /// document — the thread, the conversation, the PR, the page, the PDF
     /// — and false on every row inside it. Every row carries a
-    /// `markdown_uuid`, so this is not "has a document": it is "opening
+    /// `document_uuid`, so this is not "has a document": it is "opening
     /// this row opens a whole document rather than a place in one". A
     /// Browse of a source starts on these rows (`is:document` in the
     /// search bar), and the render store refuses a document with any
@@ -125,8 +116,10 @@ pub struct GridRow {
     #[col(sql = "INTEGER", is = "document")]
     pub is_document: bool,
     /// Display name of the author: the model slug for LLM responses, the
-    /// account for user input, the real name for Slack. Searched through
-    /// the search terms (`from:`, an `author` term), not by its own key.
+    /// account for user input, the real name for Slack. Null where no one
+    /// wrote the row: a heading such as "Description" or a file's name, a
+    /// count of reactors, a device. Searched through the search terms
+    /// (`from:`, an `author` term), not by its own key.
     #[col(sql = "VARCHAR(255)")]
     pub author: Option<String>,
     /// The author as an identifier (`datalib_handle`: `email:…`, `tel:…`,
@@ -150,41 +143,14 @@ pub struct GridRow {
     /// without its country code. Null on every row that is not a contact.
     #[col(sql = "VARCHAR(64)")]
     pub phone: Option<String>,
-    /// Whose mirror this row came from — the login's email where the
-    /// source stores one, else its name, else the provider's own id.
-    /// Null for a source with no login (a PDF folder, an address book).
-    /// Drives the `account:` filter.
-    #[col(sql = "VARCHAR(96)", search, uuid)]
-    pub account: Option<String>,
-    /// Claude project name, or the repo full name for github/gitlab. Null
-    /// for providers with no notion of a project.
-    #[col(sql = "VARCHAR(96)", search, uuid)]
-    pub project: Option<String>,
-    /// The organization a login lives inside: Claude's Anthropic org,
-    /// which disambiguates conversations that share a login but live in
-    /// different orgs (a personal Max plan vs a Team workspace), or
-    /// Slack's workspace (`T…`). Opaque and stable; pair with `org_name`
-    /// for display. Null for every other provider.
-    #[col(sql = "VARCHAR(96)")]
-    pub org_uuid: Option<String>,
-    /// Display name for `org_uuid`, shown in the Org column.
-    #[col(sql = "VARCHAR(255)", search)]
-    pub org_name: Option<String>,
-    /// Where the row is filed, when that is not its subject: a contact's
-    /// address book, an event's calendar, a sensor's device. Null for a
-    /// chat, whose conversation is its subject.
-    #[col(sql = "VARCHAR(255)", search)]
-    pub channel: Option<String>,
-    /// The row's subject: the conversation, thread, page, event or card it
-    /// belongs to, carried onto every child row so a grid row stands alone
-    /// without a join. For a document's own row this is its own title.
-    /// Searched by name as `subject:`; `datalib_document_id:` names it by id.
-    #[col(sql = "TEXT", search = "subject", alias = "conversation")]
-    pub conversation_name: Option<String>,
-    /// The parent thread, so the preview pane knows what to open. Equals
-    /// `uuid` for thread-level rows.
-    #[col(sql = "VARCHAR(96)", search = "datalib_document_id", uuid)]
-    pub conversation_uuid: String,
+    /// The row's own name, where it is a named thing: a document's title,
+    /// a channel's or a folder's name on the row the index writes for its
+    /// node. Null on a row inside a document, whose names are its nodes'
+    /// (`data_nodes.name`), read up `parent_uuid`. `subject:` finds the
+    /// node of a name instead, and `datalib_node_id:` a node by its id
+    /// (`unified_grid_and_search_index::under_node`).
+    #[col(sql = "TEXT")]
+    pub name: Option<String>,
     /// The container this row lives in, a `data_nodes.uuid`: the chat, thread,
     /// page or session that holds it. Null where no container holds it.
     /// Its siblings are the rows and data_nodes with the same parent.
@@ -212,9 +178,6 @@ pub struct GridRow {
     /// renders messages. Null for thread-level rows.
     #[col(sql = "INT")]
     pub message_index: Option<i64>,
-    /// Preview-pane path for the whole thread: `/chat/{conversation_uuid}`.
-    #[col(sql = "VARCHAR(255)")]
-    pub entire_chat: String,
     /// The start of the row's body as plain text on one line: what the grid's
     /// Contents column shows when there is no search term. Cut from the
     /// body the producer hands the builder (`GridRowBuilder::body`); the
@@ -225,11 +188,10 @@ pub struct GridRow {
     /// blake3 of the whole body, hex. A change past the preview still
     /// changes the row, so a diff and doltlite's own dedup both see it.
     #[col(sql = "VARCHAR(64)")]
-    pub content_hash: String,
+    pub body_hash_blake3: String,
     /// The id of the configured source the row is filed under: its
     /// group's directory under the data root, never the name a person gave
-    /// it. A storage row is filed under `datalib` whatever source it
-    /// measures ([`filed_under`]). Set when the row is written
+    /// it. Set when the row is written
     /// (`grid_index::apply_one`), not by a renderer; the `source:` filter
     /// compares it.
     #[col(sql = "VARCHAR(96)", search = "source", alias = "source_id")]
@@ -245,11 +207,11 @@ pub struct GridRow {
     /// The key `uuid` was minted from: the upstream's own id for the
     /// record, verbatim, where it has one (a Slack `ts`, a Message-ID, a
     /// CTS URN); the key datalib chose where it composes the row (a period
-    /// render unit's period, a storage report's path). `uuid` is a one-way
+    /// render unit's period). `uuid` is a one-way
     /// hash, so this is what lets a row be taken back to the provider.
     ///
     /// With `upstream_entity_kind`, `upstream_account`, `created_at_utc`
-    /// and the document's `markdowns.source_id` this is the whole
+    /// and the document's `documents.source_id` this is the whole
     /// `entity_id` recipe minus the provider, so
     /// `entity_id(provider, source_id, upstream_account, upstream_entity_kind, upstream_id, stamp) == uuid`
     /// holds by construction, with `stamp` the row's `created_at_utc` or
@@ -277,10 +239,7 @@ pub struct GridRow {
     /// one that is sometimes there — and never a secret, since it is
     /// stored in the clear. NULL when the record names no account.
     ///
-    /// Not `account`: that is the login the mirror was fetched under —
-    /// configuration, prettified for display, driving the `account:`
-    /// filter. This is data, and must not be prettified. The two agree
-    /// only where the login *is* what the record names (email).
+    /// This is data, and must not be prettified.
     #[col(sql = "VARCHAR(96)")]
     pub upstream_account: Option<String>,
     /// Notion only. The datalib id of the page this row lives in, so the
@@ -291,18 +250,19 @@ pub struct GridRow {
     /// or the block a discussion hangs off. Null for page-level rows.
     #[col(sql = "VARCHAR(96)")]
     pub notion_block_uuid: Option<String>,
-    /// FK into `markdowns`: every rendered document gets a row there, and
+    /// FK into `documents`: every rendered document gets a row there, and
     /// every grid row inside that document points at it. Many-to-one,
     /// because a provider may shard one conversation across documents
-    /// (beeper renders one per period). The addressing primitive behind `/api/chat/{uuid}`, and
-    /// what drives incremental re-render.
+    /// (beeper renders one per period). What a document is served by
+    /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`), and
+    /// what the index replaces and removes a document's rows by.
     ///
     /// NULL only on a row the grid index writes for a data node that no
     /// document has a row for (`etl/render/src/grid_index/nodes.rs`). A
     /// document's own rows must name it: the index refuses a document
     /// holding a row that does not (`grid_index::misfiled`).
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: Option<String>,
+    pub document_uuid: Option<String>,
     /// How many bytes the thing this row describes occupies. A file's
     /// size on disk, a store's size, a chat message's body in UTF-8, a
     /// conversation's messages summed. NULL when the row describes
@@ -315,8 +275,10 @@ pub struct GridRow {
     pub byte_size: Option<i64>,
     /// How many things this row counts: rows in a table, files under a
     /// directory, messages in a conversation. 1 when the row is one of
-    /// the things a collection counts (a message); NULL when it is a
-    /// single thing that is not counted by anything (a reaction).
+    /// the things a collection counts (a message), or how many reacted
+    /// on a reaction row that counts reactors without naming them; NULL
+    /// when it is a single thing that is not counted by anything (one
+    /// person's reaction).
     ///
     /// Deliberately unitless — what is being counted is `kind`'s job to
     /// say, not this column's.
@@ -341,6 +303,14 @@ pub struct GridRow {
     /// terms are its indexed form, one row per term.
     #[col(sql = "TEXT")]
     pub supplied_terms: Option<String>,
+    /// Who the row names besides its author, with the name shown beside
+    /// each: who it was addressed to, who it mentions, and on a
+    /// document's own row who the conversation is with.
+    /// [`crate::row_people::encode_people`]'s JSON, NULL for nobody. The
+    /// row's person search terms are derived from it, and the index keeps
+    /// it as `row_people`, one line per person.
+    #[col(sql = "TEXT")]
+    pub people: Option<String>,
     /// The picture this row shows, as a name (`datalib:photo/<uuid>`):
     /// what the grid draws a thumbnail from. Which server hands out the
     /// bytes is decided when it is drawn, so moving them moves no row.

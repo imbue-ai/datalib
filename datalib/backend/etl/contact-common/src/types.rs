@@ -10,15 +10,16 @@ use datalib_schema::problems::Problem;
 #[derive(Debug, Clone)]
 pub struct ContactDoc {
     pub contact: NormalizedContact,
-    /// The document's id: its `markdown_uuid` and grid row `uuid`,
+    /// The document's id: its `document_uuid` and grid row `uuid`,
     /// minted by the provider through `datalib_id` from `contact.key`.
     pub doc_uuid: String,
-    /// The address book, or LinkedIn's single "connections" list, the
+    /// The address book, or LinkedIn's single "Connections" list, the
     /// card is filed in: the grid's `channel`, and nowhere else.
     pub group_label: String,
     /// The address book as a container, a place, where upstream keeps
-    /// one; `None` leaves the card at the top of its source. Its
-    /// `markdown_uuid` and place in the tree are filled at render.
+    /// one, or the source's `People` place ([`crate::render::people_node`]);
+    /// `None` leaves the card at the top of its source. Its
+    /// `document_uuid` and place in the tree are filled at render.
     pub address_book: Option<DataNodeRow>,
     /// The groups the card is filed under, each a place in its address
     /// book, described as every card naming it describes it

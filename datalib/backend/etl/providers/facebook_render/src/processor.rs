@@ -7,13 +7,14 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use datalib_contact_schema::NormalizedContact;
 use datalib_etl::processor::PlanContext;
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::render::ChatRenderer;
 use datalib_etl_chat_common::types::{AuthorKind, NormalizedChat};
 use datalib_etl_chat_common::{render_batched, ChatBlobs};
-use datalib_etl_contact_common::{render_all as contact_render_all, ContactDoc};
+use datalib_etl_contact_common::{
+    people_node, render_all as contact_render_all, ContactDoc, PEOPLE_RENDER_UNIT,
+};
 use datalib_etl_facebook::ingest::schema_raw::{
     ALBUMS_TABLE, COMMENTS_TABLE, COMMENT_EDITS_TABLE, FRIENDS_TABLE, GROUPS_JOINED_TABLE,
     GROUP_COMMENTS_TABLE, GROUP_POSTS_TABLE, MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE,
@@ -21,13 +22,15 @@ use datalib_etl_facebook::ingest::schema_raw::{
 };
 use datalib_etl_facebook::ingest::{db_path_for, RawDb};
 use datalib_etl_facebook_config::FacebookRenderConfig;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::not_read::{self, tables_not_read, tables_not_read_row};
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_handle::Handle;
+use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::providers::Provider;
 use serde_json::Value;
 
 use crate::activity::{build_comments, build_reactions, comments_profile, reactions_profile};
@@ -49,9 +52,9 @@ pub fn plan_render(
 }
 
 /// Whose export this is: the configured source it renders under, the
-/// name every item is written under, the `account` label every row
-/// carries, and the profile rows both came from, which every document
-/// therefore declares.
+/// name every item is written under, the `account` its documents' front
+/// matter names, and the profile rows both came from, which every
+/// document therefore declares.
 #[derive(Debug, Clone, Default)]
 pub struct Owner {
     /// The source's group id — a component of every id minted here.
@@ -98,19 +101,15 @@ impl Owner {
         }
     }
 
-    /// The owner as the account's own source contact: their name's
-    /// handle (`me:self` when the store names nobody) and the profile's
-    /// address, so search reads both as `me`.
-    pub fn contact(&self) -> Option<NormalizedContact> {
+    /// The owner's handles: their name's (`me:self` when the store names
+    /// nobody) and the profile's address, so search reads both as `me`.
+    pub fn account_handles(&self) -> Vec<Handle> {
         let shown = match self.name_kind {
             AuthorKind::Account => Some(Handle::me()),
             _ => self.handle.clone(),
         };
         let address = self.account.as_deref().and_then(Handle::email);
-        datalib_etl_chat_common::people::account_contact(
-            &self.source_id,
-            shown.into_iter().chain(address),
-        )
+        shown.into_iter().chain(address).collect()
     }
 
     /// The owner as the author of what they posted, commented or reacted.
@@ -137,6 +136,10 @@ pub struct Outcome {
     pub new_head: Option<String>,
     /// Stored tables no feed reads, with their rows.
     pub not_read: Vec<(String, i64)>,
+    /// The store holds a friend, so the source has a `People` place.
+    pub lists_people: bool,
+    /// Every inbox a conversation is in and every group a post is in.
+    pub places: Vec<DataNodeRow>,
 }
 
 /// The bundle key a chat's media is looked up under.
@@ -169,21 +172,38 @@ const ALL_TABLES: &[&str] = &[
 /// Everything one render run reads off the store, built and narrowed. Media
 /// bytes are not among it: render reads those a batch at a time.
 struct Loaded {
-    owner: Owner,
     posts: Vec<NormalizedChat>,
     albums: Vec<NormalizedChat>,
     comments: Vec<NormalizedChat>,
     reactions: Vec<NormalizedChat>,
     conversations: Vec<NormalizedChat>,
     friends: Vec<ContactDoc>,
+    lists_people: bool,
+    places: Vec<DataNodeRow>,
     render_units: RenderUnits,
     head: String,
 }
 
+/// Every inbox and group above a post or a conversation, once, over every
+/// row the store holds, whichever this pass renders.
+fn places(posts: &[NormalizedChat], conversations: &[NormalizedChat]) -> Vec<DataNodeRow> {
+    let mut places: Vec<DataNodeRow> = posts
+        .iter()
+        .chain(conversations)
+        .flat_map(|chat| chat.containers.iter().cloned())
+        .collect();
+    places.sort_by(|a, b| a.uuid.cmp(&b.uuid));
+    places.dedup_by(|a, b| a.uuid == b.uuid);
+    places
+}
+
+/// The render unit the inboxes and groups are emitted under.
+const PLACES_RENDER_UNIT: &str = "inboxes and groups";
+
 pub fn render_source(
     source: &Source<'_>,
     progress: &Progress,
-    on_doc: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<Outcome> {
     let db_path = db_path_for(source.raw_dir);
     if !db_path.exists() {
@@ -248,6 +268,8 @@ async fn load(db: &RawDb, source: &Source<'_>) -> Result<Loaded> {
         &owner,
     );
     let mut friends = build_friends(rows(FRIENDS_TABLE), &owner);
+    let lists_people = !friends.is_empty();
+    let places = places(&posts, &conversations);
 
     let mut render_units = RenderUnits::new();
     // Which post an edit is of is decided over every post and every
@@ -279,13 +301,14 @@ async fn load(db: &RawDb, source: &Source<'_>) -> Result<Loaded> {
     }
     render_units.extend(narrow_contacts(&mut friends, changed.as_ref(), range));
     Ok(Loaded {
-        owner,
         posts,
         albums,
         comments,
         reactions,
         conversations,
         friends,
+        lists_people,
+        places,
         render_units,
         head: pin.commit().to_string(),
     })
@@ -296,15 +319,18 @@ fn render_loaded(
     loaded: Loaded,
     source: &Source<'_>,
     progress: &Progress,
-    on_doc: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<Outcome> {
     let mut outcome = Outcome {
         render_units: loaded.render_units,
         new_head: Some(loaded.head),
         not_read: Vec::new(),
+        lists_people: loaded.lists_people,
+        places: loaded.places,
     };
     let projection = |_: &NormalizedChat| MEDIA_PROJECTION;
     let blobs = ChatBlobs::new(db.pool(), db.cas(), &projection);
+    let blob_step = datalib_etl::blob_cas::step_of_tree(source.raw_dir);
     for (profile, chats) in [
         (posts_profile(), &loaded.posts),
         (albums_profile(), &loaded.albums),
@@ -315,6 +341,7 @@ fn render_loaded(
         let mut renderer = ChatRenderer::new(
             &profile,
             source.name,
+            &blob_step,
             chats.iter().map(|c| c.render_units.len()).sum(),
             progress,
             &mut *on_doc,
@@ -324,7 +351,7 @@ fn render_loaded(
         outcome.render_units.extend(renderer.finish().render_units);
     }
     let s = contact_render_all(
-        &friends_profile(&loaded.owner),
+        &friends_profile(),
         &loaded.friends,
         source.name,
         progress,
@@ -428,6 +455,36 @@ impl SourceRender for FacebookRender {
         };
         let outcome =
             render_source(&source, ctx.progress, &mut on_doc).context("facebook render")?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: PEOPLE_RENDER_UNIT,
+                reads: &[FRIENDS_TABLE],
+                provider: Provider::Facebook,
+                source_label: crate::common::SOURCE_LABEL,
+                render_version: RENDER_VERSION,
+            },
+            || {
+                Ok(outcome
+                    .lists_people
+                    .then(|| people_node(ctx.name, crate::ids::people(ctx.name).uuid))
+                    .into_iter()
+                    .collect())
+            },
+        )?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: PLACES_RENDER_UNIT,
+                reads: &[
+                    MESSENGER_THREADS_TABLE,
+                    GROUP_POSTS_TABLE,
+                    GROUPS_JOINED_TABLE,
+                ],
+                provider: Provider::Facebook,
+                source_label: crate::common::SOURCE_LABEL,
+                render_version: RENDER_VERSION,
+            },
+            || Ok(outcome.places.clone()),
+        )?;
         // Every render unit looked at, named first with nothing and then, for
         // the rendered ones, with what they read — in that order, so a
         // render unit no feed rendered ends declared with nothing and its

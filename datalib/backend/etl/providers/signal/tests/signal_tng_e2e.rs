@@ -4,13 +4,16 @@
 //! render path, and assert on both the doltlite row counts and the
 //! rendered markdown.
 
+// Signal's backup format is SHA-256 (AGENTS.md §"Hashes").
+#![allow(clippy::disallowed_types)]
+
 use std::path::Path;
 
 use anyhow::Result;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::section::join;
 use datalib_etl_signal::ingest::{self, FetchOptions};
 use datalib_etl_signal_render::render::{parse_raw_dir, render_all};
@@ -170,15 +173,16 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     );
 
     let progress = Progress::noop();
-    let mut rendered_docs: Vec<RenderedMarkdown> = Vec::new();
+    let mut rendered_docs: Vec<RenderedDocument> = Vec::new();
     {
-        let mut on_doc_complete = |doc: RenderedMarkdown| -> Result<()> {
+        let mut on_doc_complete = |doc: RenderedDocument| -> Result<()> {
             rendered_docs.push(doc);
             Ok(())
         };
         let render_summary = render_all(
             &parsed,
             "signal-tng",
+            &datalib_etl::blob_cas::step_of_tree(&raw_db_path),
             &progress,
             &mut on_doc_complete,
             // One render unit's attachments a batch.
@@ -205,7 +209,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     // off `data-page-title-uuid`.
     assert!(
         md.contains("class=\"page-title\"") && md.contains(">Will Riker<"),
-        "page-title H1 with markdown_uuid hook present in:\n{md}"
+        "page-title H1 with document_uuid hook present in:\n{md}"
     );
     assert!(md.contains("Make it so."), "Picard's order rendered");
     // Signal renders through `chat-common`, so a message is the same
@@ -222,19 +226,18 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
 
     // PNG attachment surfaces as an inline image under the "Make it
     // so." message, with the upstream filename as the alt text, linked
-    // at its address in the source's blob store.
-    let png_hash = datalib_etl::blob_cas::blake3_hex(TINY_PNG);
+    // by its key in the source's blob store.
     assert!(
-        md.contains(&format!(
-            "![delta-shield.png](/data/raw/signal/blob/{png_hash})"
-        )),
+        md.contains("![delta-shield.png](/data/raw/signal/ref/chat_item_attachments/"),
         "expected the image attachment to link the blob store in:\n{md}"
     );
     let cas = datalib_etl::blob_cas::BlobCas::open_reader(&datalib_etl::blob_cas::cas_path_for(
         &datalib_etl::doltlite_raw::db_path_for(&raw_db_path),
     ))
     .await?;
-    let stored = cas.get(&png_hash).await?;
+    let stored = cas
+        .get(&datalib_etl::blob_cas::blake3_hex(TINY_PNG))
+        .await?;
     cas.close().await;
     assert_eq!(
         stored.map(|o| o.bytes).as_deref(),
@@ -245,18 +248,18 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     // 1 chat-level row + 4 message-level rows = 5 grid rows.
     assert_eq!(doc.rows.len(), 5, "1 chat row + 4 message rows");
 
-    // Subject: every row — chat-level and message-level — carries the
-    // bare chat name (the recipient display); a chat is filed nowhere
-    // else, so `channel` stays empty.
+    // The chat's row carries the bare chat name (the recipient
+    // display); a message's row carries none of its own.
+    let names: Vec<_> = doc
+        .rows
+        .iter()
+        .map(|r| (r.is_document, r.name.as_deref()))
+        .collect();
     assert!(
-        doc.rows
+        names
             .iter()
-            .all(|r| r.conversation_name.as_deref() == Some("Will Riker") && r.channel.is_none()),
-        "every Signal grid row's subject is the chat name, and none has a channel, got: {:?}",
-        doc.rows
-            .iter()
-            .map(|r| (&r.conversation_name, &r.channel))
-            .collect::<Vec<_>>()
+            .all(|&(is_document, name)| name == is_document.then_some("Will Riker")),
+        "{names:?}"
     );
 
     // ── Second pass: prove the docs_skipped path works ─────────────
@@ -301,12 +304,13 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
         "second parse should report one skipped chat"
     );
 
-    let mut rendered_docs_second_pass: Vec<RenderedMarkdown> = Vec::new();
+    let mut rendered_docs_second_pass: Vec<RenderedDocument> = Vec::new();
     let render_summary_2 = render_all(
         &parsed2,
         "signal-tng",
+        &datalib_etl::blob_cas::step_of_tree(&raw_db_path),
         &progress,
-        &mut |doc: RenderedMarkdown| -> Result<()> {
+        &mut |doc: RenderedDocument| -> Result<()> {
             rendered_docs_second_pass.push(doc);
             Ok(())
         },
@@ -758,6 +762,7 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
     render_all(
         &parsed,
         "signal-tng",
+        &datalib_etl::blob_cas::step_of_tree(&store),
         &Progress::noop(),
         &mut |doc| {
             mds.push(join(&doc.sections));
@@ -766,10 +771,14 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
         1,
     )?;
     assert_eq!(mds.len(), 1);
-    let png_hash = datalib_etl::blob_cas::blake3_hex(TINY_PNG);
+    let key = datalib_blob_store::ref_address(
+        &datalib_etl::blob_cas::step_of_tree(&store),
+        "chat_item_attachments",
+        &media_name,
+    );
     assert!(
-        mds[0].contains("![delta-shield.png](") && mds[0].contains(&format!("/blob/{png_hash})")),
-        "the attachment links the old phone's bytes in:\n{}",
+        mds[0].contains(&format!("![delta-shield.png]({key})")),
+        "the attachment names the key whose edge holds the old phone's bytes in:\n{}",
         mds[0]
     );
     Ok(())
@@ -1437,7 +1446,7 @@ async fn read_marks(store: &Path) -> Result<Vec<(String, i64)>> {
 async fn render_signal(
     store: &Path,
     cursor: Option<String>,
-) -> Result<(Vec<RenderedMarkdown>, Option<String>)> {
+) -> Result<(Vec<RenderedDocument>, Option<String>)> {
     let store = store.to_path_buf();
     tokio::task::spawn_blocking(move || {
         // From a cursor, the driver is taken to have found nothing stale
@@ -1454,8 +1463,9 @@ async fn render_signal(
         render_all(
             &parsed,
             "signal-tng",
+            &datalib_etl::blob_cas::step_of_tree(&store),
             &Progress::noop(),
-            &mut |d: RenderedMarkdown| {
+            &mut |d: RenderedDocument| {
                 docs.push(d);
                 Ok(())
             },
@@ -1467,7 +1477,7 @@ async fn render_signal(
 }
 
 /// The messages a document draws unread, by their wrappers.
-fn unread_in(doc: &RenderedMarkdown) -> Vec<String> {
+fn unread_in(doc: &RenderedDocument) -> Vec<String> {
     let md = join(&doc.sections);
     md.split(r#"<div id="m-"#)
         .skip(1)
@@ -1476,10 +1486,10 @@ fn unread_in(doc: &RenderedMarkdown) -> Vec<String> {
         .collect()
 }
 
-fn chat_of(doc: &RenderedMarkdown) -> &str {
+fn chat_of(doc: &RenderedDocument) -> &str {
     doc.rows
         .iter()
-        .find_map(|r| r.conversation_name.as_deref())
+        .find_map(|r| r.name.as_deref())
         .unwrap_or_default()
 }
 
@@ -1698,7 +1708,7 @@ async fn a_chat_spanning_two_months_is_one_document() -> Result<()> {
     let (docs, _) = render_signal(&store, None).await?;
     assert_eq!(docs.len(), 1);
     let chat = datalib_etl_signal_render::render::ids::chat("signal-tng", BRIDGE).uuid;
-    assert_eq!(docs[0].markdown_uuid, chat);
+    assert_eq!(docs[0].document_uuid, chat);
     let md = join(&docs[0].sections);
     assert!(
         md.contains("Status report.") && md.contains("All decks green."),

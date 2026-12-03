@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 #[derive(
     Debug, Clone, Default, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow,
 )]
-#[portable_table(table = "sections", primary_key = "markdown_uuid, seq")]
+#[portable_table(table = "sections", primary_key = "document_uuid, seq")]
 pub struct SectionRow {
     #[col(sql = "VARCHAR(96)")]
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// Its place in the document, from 0.
     #[col(sql = "INTEGER")]
     pub seq: i64,
@@ -36,7 +36,10 @@ pub struct SectionRow {
     /// for a piece kept whole.
     #[col(sql = "TEXT")]
     pub form: Option<String>,
-    /// Who wrote the item, as its header shows them; null for nobody.
+    /// Who wrote the item, as its header shows them, or what the header
+    /// shows in their place for an item no one wrote ("Description", "3
+    /// people"); null for a header that shows neither. Unlike the row's
+    /// `author`, which names only a writer.
     #[col(sql = "TEXT")]
     pub author: Option<String>,
     /// Who wrote it, as a handle (`Handle::as_str`), where the source

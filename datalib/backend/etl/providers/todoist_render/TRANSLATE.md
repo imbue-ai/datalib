@@ -74,13 +74,15 @@ document goes (`exclude_render_unit`).
 
 ## Grid rows
 
-| kind | one per | `created_at` | `modified_at` | `channel` | `item_count` |
-|---|---|---|---|---|---|
-| Todoist Project | project; the document row | the earliest stamp in the document | the latest | — | its tasks and comments |
-| Todoist Task | task, open or completed | `added_at` | `updated_at`, when it differs from `added_at` | the section | 1 |
-| Todoist Comment | comment on a task or a project | `posted_at` | — | the task's section | 1 |
+| kind | one per | `created_at` | `modified_at` | `item_count` |
+|---|---|---|---|---|
+| Todoist Project | project; the document row | the earliest stamp in the document | the latest | its tasks and comments |
+| Todoist Task | task, open or completed | `added_at` | `updated_at`, when it differs from `added_at` | 1 |
+| Todoist Comment | comment on a task or a project | `posted_at` | — | 1 |
 
-`account` is the account's email from the `user` row. A task's author
+A task's or a comment's section is no column: it is the `Todoist
+section` node above the row, where there is one (below). The account's email from the `user` row is the
+`upstream_account` of the project's node and of each section's. A task's author
 is whoever added it (`added_by_uid`, else the task's `user_id`); a
 comment's is `posted_uid`. Either is named from the `user` row or the
 `collaborators`, with their email as the handle; a user neither names
@@ -95,12 +97,13 @@ id and `added_at`; a comment by its id and `posted_at`, task and
 project comments as two kinds.
 
 **Where a row sits** (`grid_rows.md` §"`parent_uuid`…"). A project is
-read together and a place, inside the project above it (`parent_id`);
+read together and a place, of kind `Todoist Project`, which `project:`
+finds by name, inside the project above it (`parent_id`);
 a project's document carries its own node alone, since each project
 above it is its own document. One above it that is no document (Todoist
 deleted it, or the store holds no row of it) is emitted on its own,
 under the render unit `projects above a project`. A section is a
-container in its project, keyed by its id. A task sits in its parent
+container in its project, of kind `Todoist section`, keyed by its id. A task sits in its parent
 task where Todoist names one in the project, else in its section, else
 in the project; a comment sits in its task, or in the project. Sections
 and tasks sort among their siblings by Todoist's own order

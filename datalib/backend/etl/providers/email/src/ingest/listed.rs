@@ -593,21 +593,9 @@ pub async fn save_token_in_tx(
     scope: &str,
     token: &str,
 ) -> Result<()> {
-    let stamp = datalib_time::split_stamp(token);
-    sql!(
-        "email.listed.upsert_scope_token",
-        "INSERT INTO sync_scope_state (scope, last_seen_at_utc, tz_offset) VALUES (?, ?, ?)
-         ON CONFLICT(scope) DO UPDATE SET last_seen_at_utc = excluded.last_seen_at_utc,
-            tz_offset = excluded.tz_offset"
-    )
-    .query()
-    .bind(scope)
-    .bind(&stamp.utc)
-    .bind(&stamp.tz_offset)
-    .execute(&mut **tx)
-    .await
-    .with_context(|| format!("save the token {scope}"))?;
-    Ok(())
+    datalib_etl::doltlite_raw::upsert_scope_token(&mut **tx, scope, token)
+        .await
+        .with_context(|| format!("save the token {scope}"))
 }
 
 /// The delta has nothing to continue from: no token, or one upstream can

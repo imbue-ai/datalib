@@ -1,6 +1,6 @@
 //! Golden of what a reader gets of each TNG source's containers: every
 //! `nodes` row with the grid row written for it, every level of the tree
-//! as `GET /places/{uuid}` lists it from the source's top, and what `at:`
+//! as the Library tree's route lists it from the source's top, and what `at:`
 //! finds at each place. One snapshot per source, over `:ingested_tng` and
 //! the Lightroom fixture. Recorded before documents stopped carrying a
 //! copy of every container above them, so its diff is what that changed.
@@ -22,7 +22,7 @@ use crate::fixture_terms_snapshot::lightroom_index_path;
 use datalib_sql::test_sql;
 
 /// A data root holding a copy of `index`, where the applet reads it.
-fn library(index: &Path) -> Arc<PathBuf> {
+pub(crate) fn library(index: &Path) -> Arc<PathBuf> {
     let root = unique_db_path().parent().unwrap().to_path_buf();
     let to = datalib_core::layout::grid_index_db(&root);
     std::fs::create_dir_all(to.parent().unwrap()).expect("make the index's directory");
@@ -46,23 +46,24 @@ fn line(row: &sqlx::sqlite::SqliteRow) -> String {
 async fn answers(index: &Path, prefix: &str) {
     let root = library(index);
     let pool = open_readonly(&datalib_core::layout::grid_index_db(&root)).await;
-    let sources: Vec<String> = test_sql!("SELECT DISTINCT source_id FROM nodes ORDER BY source_id")
-        .query_scalar()
-        .fetch_all(&pool)
-        .await
-        .expect("list the sources with nodes");
+    let sources: Vec<String> =
+        test_sql!("SELECT DISTINCT source_id FROM data_nodes ORDER BY source_id")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .expect("list the sources with nodes");
     assert!(!sources.is_empty(), "the index holds nodes");
     let repo = DoltRepo::open(root.clone()).await.expect("open the repo");
     for source in sources {
         let mut out = String::new();
         writeln!(out, "# nodes, and the grid row each has").unwrap();
         let nodes = test_sql!(
-            "SELECT n.*, g.markdown_uuid AS row_markdown_uuid, g.is_document AS row_is_document, \
+            "SELECT n.*, g.document_uuid AS row_document_uuid, g.is_document AS row_is_document, \
                     g.kind AS row_kind, g.provider AS row_provider, \
-                    g.source_label AS row_source_label, g.conversation_name AS row_name, \
+                    g.source_label AS row_source_label, g.name AS row_name, \
                     g.parent_uuid AS row_parent_uuid, g.place_uuid AS row_place_uuid, \
                     g.read_uuid AS row_read_uuid \
-               FROM nodes n LEFT JOIN grid_rows g ON g.uuid = n.uuid \
+               FROM data_nodes n LEFT JOIN grid_rows g ON g.uuid = n.uuid \
               WHERE n.source_id = ? ORDER BY n.uuid"
         )
         .query()
@@ -78,11 +79,15 @@ async fn answers(index: &Path, prefix: &str) {
             writeln!(out, "{}", line(row)).unwrap();
         }
 
-        writeln!(out, "\n# GET /places, level by level").unwrap();
+        writeln!(out, "\n# The Library tree's places, level by level").unwrap();
         let mut levels = vec![format!("source:{source}")];
         while let Some(parent) = levels.pop() {
+            let of = match parent.strip_prefix("source:") {
+                Some(id) => Parent::SourceTop(id.to_string()),
+                None => Parent::Node(parent.clone()),
+            };
             let page = repo
-                .places(&Parent::parse(&parent), &Key::default(), 10_000)
+                .places(&of, &Key::default(), 10_000)
                 .await
                 .unwrap_or_else(|e| panic!("places in {parent}: {e}"));
             assert_eq!(page.after, None, "{parent}: one page holds the level");
@@ -95,8 +100,8 @@ async fn answers(index: &Path, prefix: &str) {
             for p in &page.places {
                 writeln!(
                     out,
-                    "  {} {:?} {} sort_key={:?} markdown_uuid={:?} places_below={}",
-                    p.uuid, p.name, p.kind, p.sort_key, p.markdown_uuid, p.places_below
+                    "  {} {:?} {} sort_key={:?} document_uuid={:?} places_below={}",
+                    p.uuid, p.name, p.kind, p.sort_key, p.document_uuid, p.places_below
                 )
                 .unwrap();
             }

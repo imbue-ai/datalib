@@ -2,12 +2,47 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
+=== whatsapp 00000000-0000-83c4-ab92-3f0a7e9fbe71 William Riker
+--- chunk 0
+title: William Riker | text: Source: WhatsApp
+Group: People
+
+# William Riker <+17015550101>
+
+Phone:
+
++17015550101
+
+=== whatsapp 00000000-0000-84b6-89f5-797c4490cbc1 Data
+--- chunk 0
+title: Data | text: Source: WhatsApp
+Group: People
+
+# Data <+17015550102>
+
+Second Officer · Starfleet
+
+Phone:
+
++17015550102
+
 === whatsapp 00000000-0000-84f0-8faa-a404dacb63b6 WhatsApp user …0108
 --- chunk 0
 title: WhatsApp user …0108 | text: WhatsApp user …0108 — Sat 11 Apr 2364 00:16
 
 Is this the Enterprise? Wrong number, sorry.
 
+
+=== whatsapp 00000000-0000-8570-b2d4-01ddb9a0aaad Geordi La Forge
+--- chunk 0
+title: Geordi La Forge | text: Source: WhatsApp
+Group: People
+
+# Geordi La Forge <+17015550103>
+
+Phone:
+
++17015550103
 
 === whatsapp 00000000-0000-8891-ab80-dd17e867538b Bridge Crew
 --- chunk 0
@@ -89,12 +124,31 @@ title: Data | text: Me — Sat 11 Apr 2364 00:15
 Ask away, Data.
 
 
+--- chunk 2
+title: Data | text: Me — Sat 11 Apr 2364 00:15
+
+bridge-viewscreen.jpg
+
+
 === whatsapp 00000000-0000-8b1c-9241-3a10a9e8b6d0 Worf
 --- chunk 0
 title: Worf | text: Worf <+17015550104> — Sat 11 Apr 2364 00:17
 
 Sir, I request permission to run a tactical drill.
 
+
+=== whatsapp 00000000-0000-8cc8-ac11-3319a56c424a Deanna Troi
+--- chunk 0
+title: Deanna Troi | text: Source: WhatsApp
+Group: People
+
+# Deanna Troi <+17015550105>
+
+Counselor · Starfleet
+
+Phone:
+
++17015550105
 
 === whatsapp 00000000-0000-8d08-85b0-d2533cc3a460 William Riker
 --- chunk 0
@@ -112,31 +166,16 @@ Come in, Number One.
 --- chunk 2
 title: William Riker | text: William Riker <+17015550101> — Sat 11 Apr 2364 00:12
 
-🖼 *[holodeck-poker-night.jpg (not yet fetched)]*
-*(source: Media/WhatsApp Images/holodeck-poker-night.jpg)*
+holodeck-poker-night.jpg
 
 
-=== whatsapp 00000000-0000-8f4c-b365-c0f656f665bf whatsapp storage
+=== whatsapp 00000000-0000-8fd1-a5d1-576e1cc4df4e Worf
 --- chunk 0
-title: whatsapp storage | text: Source: whatsapp
+title: Worf | text: Source: WhatsApp
+Group: People
 
-# whatsapp — storage
+# Worf <+17015550104>
 
-Measured Tue Apr 15th, 2369 at 00:00.
+Phone:
 
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `whatsapp/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `whatsapp/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `whatsapp/ingest/blobs.sqlite#cas_objects` |  | 3 rows | `00000000` |
-| Store | ingest | `whatsapp/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#chat` |  | 5 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#jid` |  | 10 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#jid_map` |  | 2 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#lid_display_name` |  | 1 row | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#message` |  | 18 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#message_add_on` |  | 6 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#message_add_on_reaction` |  | 6 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#message_media` |  | 4 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#message_text` |  | 0 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#wa_db_contacts` |  | 5 rows | `00000000` |
-| Table | ingest | `whatsapp/ingest/entities.doltlite_db#wa_media_files` |  | 3 rows | `00000000` |
++17015550104

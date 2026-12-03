@@ -7,23 +7,27 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::processor::RunCtx;
 use datalib_etl::progress::Progress;
-use datalib_schema::problems::{Severity, METRIC};
+use datalib_schema::problems::{metric_label, Severity, METRIC};
 
 use crate::events::{Emitter, OutputClaim};
 use crate::planned_source::{PlannedSource, Processors};
 
 pub fn run<'a>(
     planned: &'a PlannedSource,
+    data_root: &'a Path,
     tree_rel: &'a str,
     now: &'a str,
     control: &'a datalib_etl::control::DownloadControl,
     emitter: &'a Emitter,
 ) -> BoxFuture<'a, Result<Vec<OutputClaim>>> {
-    Box::pin(run_unboxed(planned, tree_rel, now, control, emitter))
+    Box::pin(run_unboxed(
+        planned, data_root, tree_rel, now, control, emitter,
+    ))
 }
 
 async fn run_unboxed(
     planned: &PlannedSource,
+    data_root: &Path,
     tree_rel: &str,
     now: &str,
     control: &datalib_etl::control::DownloadControl,
@@ -60,6 +64,16 @@ async fn run_unboxed(
         control.stop.clone(),
     );
 
+    let allows = std::sync::Arc::new(
+        datalib_core::asked_for::allow_rows(data_root)
+            .await
+            .context("read what a person let this source load or fetch")?,
+    );
+    let kept = std::sync::Arc::new(
+        datalib_core::asked_for::kept(data_root)
+            .await
+            .context("read what the server's retired remote-media proxy kept")?,
+    );
     let body = async {
         for proc in processors {
             let ctx = RunCtx::new(
@@ -69,7 +83,9 @@ async fn run_unboxed(
                 &progress,
                 control,
                 metrics.clone(),
-            );
+            )
+            .with_allows(allows.clone())
+            .with_kept(kept.clone());
             let summary = proc
                 .run(&ctx)
                 .await
@@ -149,7 +165,7 @@ async fn report_problems(progress: &Progress, raw_path: &Path) {
             for severity in [Severity::Error, Severity::Warning] {
                 progress.metric(
                     METRIC,
-                    &[severity.metric_label()],
+                    &[metric_label(severity)],
                     counts.get(&severity).copied().unwrap_or(0),
                 );
             }

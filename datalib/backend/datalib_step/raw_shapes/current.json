@@ -1,8 +1,8 @@
 {
   "airvisual": {
-    "schema_hash": "0ee31d7f0195e505cdbc58f37d4be98bd92e1dce17e6f9dcc60a562e09e34e4e",
+    "schema_hash": "468996630a209a20e9dca3f8343d40049f24942e46172557baa5ee101bcb4ef5",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE airvisual_clock_changes( device_id TEXT NOT NULL, archive INTEGER NOT NULL, previous_wall_s INTEGER NOT NULL, after_wall_s INTEGER NOT NULL, after_timezone TEXT NULL, PRIMARY KEY(device_id, archive))",
       "CREATE TABLE airvisual_devices( id TEXT PRIMARY KEY, name TEXT NOT NULL, model TEXT NULL, mac_address TEXT NULL, app_version TEXT NULL, system_version TEXT NULL, timezone TEXT NULL, last_ts_ms INTEGER NULL)",
@@ -12,35 +12,35 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "apple_messages": {
-    "schema_hash": "a24d528ec24cf364ff6db19467ee6983845e271b98c51ffa74b4f1399fb944c5",
+    "schema_hash": "ca07bf6c7ba0d5319fa3531fd40989fe57d6035726c8bc50564cb3865091a82e",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "apple_photos": {
-    "schema_hash": "a24d528ec24cf364ff6db19467ee6983845e271b98c51ffa74b4f1399fb944c5",
+    "schema_hash": "ca07bf6c7ba0d5319fa3531fd40989fe57d6035726c8bc50564cb3865091a82e",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "baby_connect": {
-    "schema_hash": "e5fee51331f639f00a4d65ad91fef5fe415dc02e8d00d64436e22d8d68c8c3d4",
+    "schema_hash": "512cb2b058a5d9a0e4877b87b88154c29cf8fb515933420954c4064c9104db7b",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
       "CREATE TABLE entries( id TEXT PRIMARY KEY, payload TEXT NULL)",
@@ -50,27 +50,29 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE users( id TEXT PRIMARY KEY, payload TEXT NULL)",
       "CREATE TABLE users_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)"
     ]
   },
   "beeper": {
-    "schema_hash": "f08ff425d122e619923dc2b812298175fb216e3a6e22ef27dbe7792ba65609ac",
-    "schema_version": 1,
-    "shared_schema_version": 1,
+    "schema_hash": "338d5d99b6719dd4e1f59938c52ee0ad30e4348368d167de82d354692da944ff",
+    "schema_version": 2,
+    "shared_schema_version": 2,
     "sql": [
-      "CREATE TABLE beeper_media_files( rel_path TEXT PRIMARY KEY, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, CHECK(length(blake3) = 64))",
+      "CREATE TABLE beeper_media_files( id TEXT PRIMARY KEY, server TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE INDEX beeper_media_files_by_rel_path ON beeper_media_files(rel_path, blake3)",
+      "CREATE INDEX beeper_media_files_by_server ON beeper_media_files(server)",
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "calendar": {
-    "schema_hash": "3f166df783a1490937864f3fb610ddc5d05914b00fcb248cb9a9aa5337966bbe",
+    "schema_hash": "94317c2eaf299eb3943551f4228bcd61ce11d25cfd1ee4c32426ba26738347ec",
     "schema_version": 1,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE accounts( id TEXT PRIMARY KEY, method TEXT NOT NULL, server_url TEXT NULL, principal_href TEXT NULL, login TEXT NULL)",
       "CREATE TABLE accounts_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -96,18 +98,22 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "chatgpt": {
-    "schema_hash": "5a38ac17bb6098453d364a9982480c669d2ae36c964b36019656534877e48b00",
-    "schema_version": 1,
-    "shared_schema_version": 1,
+    "schema_hash": "ee1a4664505e0d512e53c904b680e76acb3dc5d725e5b1a480ac278a9a8d751e",
+    "schema_version": 2,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE chatgpt_attachments( id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE chatgpt_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX chatgpt_attachments_by_conversation_id ON chatgpt_attachments(conversation_id)",
       "CREATE INDEX chatgpt_attachments_by_file_id ON chatgpt_attachments(file_id, blake3)",
+      "CREATE TABLE chatgpt_remote_media( id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE chatgpt_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX chatgpt_remote_media_by_conversation_id ON chatgpt_remote_media(conversation_id)",
+      "CREATE INDEX chatgpt_remote_media_by_url ON chatgpt_remote_media(url, blake3)",
       "CREATE TABLE conversations( id TEXT PRIMARY KEY, payload TEXT NULL, title TEXT NULL, update_time TEXT NULL)",
       "CREATE TABLE conversations_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX conversations_by_gizmo ON conversations(json_extract(payload, '$.gizmo_id'))",
@@ -118,18 +124,22 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "claude": {
-    "schema_hash": "d567d49cb64618be138ff83d158583d15591030a0ebe3f822f02bc7d348380cc",
-    "schema_version": 2,
-    "shared_schema_version": 1,
+    "schema_hash": "e4debba59986d53799dd5f77ee3026c1845dfb238ecc32dfa7b44e2a1879ee7f",
+    "schema_version": 3,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE claude_attachments( id TEXT PRIMARY KEY, conversation_uuid TEXT NOT NULL, file_uuid TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE claude_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX claude_attachments_by_conversation_uuid ON claude_attachments(conversation_uuid)",
       "CREATE INDEX claude_attachments_by_file_uuid ON claude_attachments(file_uuid, blake3)",
+      "CREATE TABLE claude_remote_media( id TEXT PRIMARY KEY, conversation_uuid TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE claude_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX claude_remote_media_by_conversation_uuid ON claude_remote_media(conversation_uuid)",
+      "CREATE INDEX claude_remote_media_by_url ON claude_remote_media(url, blake3)",
       "CREATE TABLE conversations( id TEXT PRIMARY KEY, payload TEXT NULL, org_uuid TEXT NULL, org_name TEXT NULL, name TEXT NULL, updated_at TEXT NULL)",
       "CREATE TABLE conversations_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX conversations_by_project ON conversations(json_extract(payload, '$.project.uuid'))",
@@ -153,15 +163,15 @@
       "CREATE TABLE projects_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX projects_org ON projects(org_uuid)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE users( id TEXT PRIMARY KEY, payload TEXT NULL, email TEXT NULL, full_name TEXT NULL)",
       "CREATE TABLE users_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)"
     ]
   },
   "claude_code": {
-    "schema_hash": "bf7c742d50574002df7f3c88f32957fe6638263155507df8f4259215a384cb9c",
-    "schema_version": 2,
-    "shared_schema_version": 1,
+    "schema_hash": "9c799f0a1ddb15720ee3962675e9ebd84f9e56c6b03bb3b284f8469a30d4d24c",
+    "schema_version": 3,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
@@ -169,17 +179,21 @@
       "CREATE TABLE record_blobs( id TEXT PRIMARY KEY, transcript_id TEXT NOT NULL, ref_id TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE INDEX record_blobs_by_ref_id ON record_blobs(ref_id, blake3)",
       "CREATE INDEX record_blobs_by_transcript_id ON record_blobs(transcript_id)",
+      "CREATE TABLE record_remote_media( id TEXT PRIMARY KEY, transcript_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE record_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX record_remote_media_by_transcript_id ON record_remote_media(transcript_id)",
+      "CREATE INDEX record_remote_media_by_url ON record_remote_media(url, blake3)",
       "CREATE TABLE records( id TEXT NOT NULL, payload TEXT NULL, transcript_id TEXT NOT NULL, PRIMARY KEY(transcript_id, id))",
       "CREATE UNIQUE INDEX records_by_id ON records(id)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE transcripts( id TEXT PRIMARY KEY, payload TEXT NULL, session_id TEXT NOT NULL, agent_id TEXT NULL, cwd TEXT NULL, git_branch TEXT NULL, title TEXT NULL, started_at TEXT NULL, updated_at TEXT NULL, rel_path TEXT NOT NULL)"
     ]
   },
   "codex": {
-    "schema_hash": "6daa07fe2d7b68237451aa502660f7fb01bcaebc1c5d293b76aefb74c930e280",
-    "schema_version": 1,
-    "shared_schema_version": 1,
+    "schema_hash": "20c4ea892ddb95723b0154d5df122539919ed14754be2f81d623231cdb57685d",
+    "schema_version": 2,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
@@ -187,17 +201,21 @@
       "CREATE TABLE record_blobs( id TEXT PRIMARY KEY, transcript_id TEXT NOT NULL, ref_id TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE INDEX record_blobs_by_ref_id ON record_blobs(ref_id, blake3)",
       "CREATE INDEX record_blobs_by_transcript_id ON record_blobs(transcript_id)",
+      "CREATE TABLE record_remote_media( id TEXT PRIMARY KEY, transcript_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE record_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX record_remote_media_by_transcript_id ON record_remote_media(transcript_id)",
+      "CREATE INDEX record_remote_media_by_url ON record_remote_media(url, blake3)",
       "CREATE TABLE records( id TEXT PRIMARY KEY, payload TEXT NULL, transcript_id TEXT NOT NULL, line_no INTEGER NOT NULL)",
       "CREATE INDEX records_transcript ON records(transcript_id)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE transcripts( id TEXT PRIMARY KEY, payload TEXT NULL, parent_thread_id TEXT NULL, cwd TEXT NULL, git_branch TEXT NULL, title TEXT NULL, started_at TEXT NULL, updated_at TEXT NULL, rel_path TEXT NOT NULL)"
     ]
   },
   "contacts": {
-    "schema_hash": "70375d603dce04fe7840178b07e313a625674c2a5d2e61e35a984a71506f836d",
+    "schema_hash": "3f114ce352a86c31e9db2d7ce02e950a3571e59537dac8cc5b04b6df488e5dea",
     "schema_version": 5,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE accounts( id TEXT PRIMARY KEY, server_url TEXT NULL, principal_href TEXT NULL, addressbook_home_set TEXT NULL, login TEXT NULL)",
       "CREATE TABLE accounts_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -232,13 +250,13 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "discord": {
-    "schema_hash": "6dfd90833b98c4ede6ecc518db699eb0b6a266206d0ee7f8273083a0625711e9",
+    "schema_hash": "18254c74d329d6b3ac013ea5be4f5477728f6287ba7be54c43183ea29e42c903",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE account( id TEXT PRIMARY KEY, payload TEXT NULL)",
       "CREATE TABLE account_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -264,15 +282,15 @@
       "CREATE TABLE roles_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX roles_by_guild ON roles(guild_id)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE users( id TEXT PRIMARY KEY, payload TEXT NULL)",
       "CREATE TABLE users_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)"
     ]
   },
   "email": {
-    "schema_hash": "ed3595e34b0583507363ed83279e459e883dd5eda28bc6b32765064c830a5de0",
-    "schema_version": 9,
-    "shared_schema_version": 1,
+    "schema_hash": "67ea574d56eb944ac39c33e533c8b8451d23959bcc1cc23acf155266e868c3fb",
+    "schema_version": 12,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE accounts( id TEXT PRIMARY KEY, payload TEXT NULL, name TEXT NULL, email_address TEXT NULL, is_personal INTEGER NULL, is_read_only INTEGER NULL)",
       "CREATE TABLE accounts_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -286,6 +304,11 @@
       "CREATE TABLE email_mailboxes( id TEXT PRIMARY KEY, email_id TEXT NOT NULL, mailbox_id TEXT NOT NULL)",
       "CREATE INDEX email_mailboxes_by_email ON email_mailboxes(email_id)",
       "CREATE INDEX email_mailboxes_by_mailbox ON email_mailboxes(mailbox_id)",
+      "CREATE TABLE email_remote_media( id TEXT PRIMARY KEY, email_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE email_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX email_remote_media_by_email_id ON email_remote_media(email_id)",
+      "CREATE INDEX email_remote_media_by_url ON email_remote_media(url, blake3)",
+      "CREATE TABLE email_remote_scans( email_id TEXT PRIMARY KEY NOT NULL, eml_blake3 TEXT NOT NULL)",
       "CREATE TABLE emails( id TEXT PRIMARY KEY, payload TEXT NULL, account_id TEXT NOT NULL, thread_id TEXT NOT NULL, blob_id TEXT NOT NULL, message_id TEXT NULL, in_reply_to TEXT NULL, references_header TEXT NULL, received_at TEXT NULL, sent_at TEXT NULL, size INTEGER NULL, subject TEXT NULL, from_json TEXT NULL, to_json TEXT NULL, cc_json TEXT NULL, has_attachment INTEGER NULL, label_ids TEXT NULL, preview TEXT NULL)",
       "CREATE TABLE emails_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX emails_by_account_received ON emails(account_id, received_at)",
@@ -301,7 +324,7 @@
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE read_marks( id TEXT PRIMARY KEY, read_through TEXT NULL, read INTEGER NULL, muted INTEGER NULL)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE thread_members(id TEXT PRIMARY KEY, thread_id TEXT NOT NULL)",
       "CREATE INDEX thread_members_by_thread ON thread_members(thread_id)",
       "CREATE TABLE threads( id TEXT PRIMARY KEY, payload TEXT NULL, account_id TEXT NOT NULL, email_count INTEGER NULL, upstream_email_count INTEGER NULL)",
@@ -309,9 +332,9 @@
     ]
   },
   "facebook": {
-    "schema_hash": "d8457a901259c8f664975523840cb94a2cb695298be34a6319fc926e1465eff4",
+    "schema_hash": "db33585fcc1ef1f8a3129c5862adc81f5c4f6cc3d100e3ace81a687f48b3a32e",
     "schema_version": 1,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
       "CREATE TABLE media_blobs( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, uri TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
@@ -321,13 +344,13 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "file_inventory": {
-    "schema_hash": "c84f0621a86f85c7d70e9e755d1044b3611eb3a3d1c9800d314814a6f1fb4831",
+    "schema_hash": "60c0bba6e278e820e9bbbe1e15b3c4d3722f07d9cba5c59b78576c13bc85dfad",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE dirs( id TEXT PRIMARY KEY, size INTEGER NOT NULL, entries INTEGER NOT NULL, blake3 BLOB NOT NULL, identity_uuid TEXT NULL)",
       "CREATE TABLE files( id TEXT PRIMARY KEY, kind TEXT NOT NULL, size INTEGER NOT NULL, blake3 BLOB NOT NULL, symlink_target TEXT NULL)",
@@ -336,13 +359,13 @@
       "CREATE TABLE scan_meta( id TEXT PRIMARY KEY, abs_path TEXT NOT NULL, os TEXT NOT NULL, case_sensitive INTEGER NOT NULL, inode_stable INTEGER NOT NULL, options_fingerprint TEXT NOT NULL, scanner_version TEXT NOT NULL)",
       "CREATE TABLE scan_meta_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "garmin": {
-    "schema_hash": "2a709721e21642929e0504ae7496805ac4f2050d36a2aa4e9da2fbec9c621ed1",
+    "schema_hash": "f19ffba6598af2e3d472e9a5ececcc74737dfb4a7a00b26f9c316a94413558fa",
     "schema_version": 1,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
       "CREATE TABLE garmin_account( id TEXT PRIMARY KEY, payload TEXT NULL, display_name TEXT NULL)",
@@ -374,15 +397,23 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "github": {
-    "schema_hash": "bb1604a47c5ffc8c2921a746bb39eba9d50a6b68b60b443e6530ca733e1230f2",
-    "schema_version": 1,
-    "shared_schema_version": 1,
+    "schema_hash": "ec796db8bcece7d994f05173ba2f30541cffb94b05fd24781cd70ce0cd0fd037",
+    "schema_version": 2,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
+      "CREATE TABLE github_attachments( id TEXT PRIMARY KEY, pull_request_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE github_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX github_attachments_by_pull_request_id ON github_attachments(pull_request_id)",
+      "CREATE INDEX github_attachments_by_url ON github_attachments(url, blake3)",
+      "CREATE TABLE github_remote_media( id TEXT PRIMARY KEY, pull_request_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE github_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX github_remote_media_by_pull_request_id ON github_remote_media(pull_request_id)",
+      "CREATE INDEX github_remote_media_by_url ON github_remote_media(url, blake3)",
       "CREATE TABLE issue_comments( id TEXT PRIMARY KEY, payload TEXT NULL, repo_full_name TEXT NOT NULL, pr_number INTEGER NOT NULL, html_url TEXT NULL, user_login TEXT NULL, created_at TEXT NULL, updated_at TEXT NULL)",
       "CREATE TABLE issue_comments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX issue_comments_by_pr ON issue_comments(repo_full_name, pr_number)",
@@ -401,18 +432,26 @@
       "CREATE TABLE self_identity( id TEXT PRIMARY KEY, payload TEXT NULL, login TEXT NULL, html_url TEXT NULL)",
       "CREATE TABLE self_identity_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "gitlab": {
-    "schema_hash": "6efb6d2f29f92e80426b8bdbc9279e65726552a99a61df91845129d13d8ca8c4",
-    "schema_version": 1,
-    "shared_schema_version": 1,
+    "schema_hash": "b56a278f26baeff69a1ca57503592913a997dc524ae075d96d0c643d8722ac33",
+    "schema_version": 2,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
       "CREATE TABLE discussions( id TEXT PRIMARY KEY, payload TEXT NULL, project_full_path TEXT NOT NULL, mr_iid INTEGER NOT NULL, discussion_id TEXT NOT NULL, individual_note INTEGER NULL, max_note_updated_at TEXT NULL)",
       "CREATE TABLE discussions_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX discussions_by_mr ON discussions(project_full_path, mr_iid)",
+      "CREATE TABLE gitlab_attachments( id TEXT PRIMARY KEY, merge_request_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE gitlab_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX gitlab_attachments_by_merge_request_id ON gitlab_attachments(merge_request_id)",
+      "CREATE INDEX gitlab_attachments_by_url ON gitlab_attachments(url, blake3)",
+      "CREATE TABLE gitlab_remote_media( id TEXT PRIMARY KEY, merge_request_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE gitlab_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX gitlab_remote_media_by_merge_request_id ON gitlab_remote_media(merge_request_id)",
+      "CREATE INDEX gitlab_remote_media_by_url ON gitlab_remote_media(url, blake3)",
       "CREATE TABLE listed_change_requests(id TEXT PRIMARY KEY, updated_at TEXT NULL)",
       "CREATE TABLE merge_requests( id TEXT PRIMARY KEY, payload TEXT NULL, project_full_path TEXT NOT NULL, mr_iid INTEGER NOT NULL, state TEXT NULL, web_url TEXT NULL, head_sha TEXT NULL, base_sha TEXT NULL, start_sha TEXT NULL, source_branch TEXT NULL, target_branch TEXT NULL, updated_at TEXT NULL, merged_at TEXT NULL)",
       "CREATE TABLE merge_requests_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -422,13 +461,13 @@
       "CREATE TABLE self_identity( id TEXT PRIMARY KEY, payload TEXT NULL, username TEXT NULL, web_url TEXT NULL)",
       "CREATE TABLE self_identity_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "google_drive": {
-    "schema_hash": "0c0fa9acba700a5049483c19801af51fd96da59ba98b3a261b1730bfd43e37b0",
-    "schema_version": 0,
-    "shared_schema_version": 1,
+    "schema_hash": "b225f740020b287bde3e49b16295e6c6aa7e20ae21d43c3acdf3d8b980344d29",
+    "schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE capture_parts( id TEXT PRIMARY KEY, capture_id TEXT NOT NULL, part TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE capture_parts_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -458,17 +497,17 @@
       "CREATE TABLE revisions_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX revisions_by_file ON revisions(file_id)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "google_takeout": {
-    "schema_hash": "df79c1a1b55a3f14872b4ebabb8a12e74b7eaedfeeed51b886419b35faea8560",
-    "schema_version": 4,
-    "shared_schema_version": 1,
+    "schema_hash": "7d96b319f58464e90cb6dec84af790bad005f07dc9d88b666bc2d9e141a3c683",
+    "schema_version": 6,
+    "shared_schema_version": 2,
     "sql": [
-      "CREATE TABLE chat_attachments( id TEXT PRIMARY KEY, message_id TEXT NOT NULL, export_name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE chat_attachments( id TEXT PRIMARY KEY, message_id TEXT NOT NULL, attachment TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE chat_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
-      "CREATE INDEX chat_attachments_by_export_name ON chat_attachments(export_name, blake3)",
+      "CREATE INDEX chat_attachments_by_attachment ON chat_attachments(attachment, blake3)",
       "CREATE INDEX chat_attachments_by_message_id ON chat_attachments(message_id)",
       "CREATE TABLE chat_groups( id TEXT PRIMARY KEY, payload TEXT NULL)",
       "CREATE TABLE chat_groups_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -479,12 +518,16 @@
       "CREATE TABLE chat_users_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE gemini_activity( id TEXT PRIMARY KEY, payload TEXT NULL, when_ts TEXT NULL)",
       "CREATE TABLE gemini_activity_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
-      "CREATE TABLE gemini_attachments( id TEXT PRIMARY KEY, activity_id TEXT NOT NULL, filename TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE gemini_attachments( id TEXT PRIMARY KEY, activity_id TEXT NOT NULL, attachment TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE gemini_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX gemini_attachments_by_activity_id ON gemini_attachments(activity_id)",
-      "CREATE INDEX gemini_attachments_by_filename ON gemini_attachments(filename, blake3)",
+      "CREATE INDEX gemini_attachments_by_attachment ON gemini_attachments(attachment, blake3)",
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
-      "CREATE TABLE maps_photos( id TEXT PRIMARY KEY, payload TEXT NULL, when_ts TEXT NULL, blake3 TEXT NULL)",
+      "CREATE TABLE maps_photo_files( id TEXT PRIMARY KEY, photo_id TEXT NOT NULL, file TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE maps_photo_files_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX maps_photo_files_by_file ON maps_photo_files(file, blake3)",
+      "CREATE INDEX maps_photo_files_by_photo_id ON maps_photo_files(photo_id)",
+      "CREATE TABLE maps_photos( id TEXT PRIMARY KEY, payload TEXT NULL, when_ts TEXT NULL)",
       "CREATE TABLE maps_photos_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE maps_reviews( id TEXT PRIMARY KEY, payload TEXT NULL, when_ts TEXT NULL)",
       "CREATE TABLE maps_reviews_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -502,7 +545,7 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE voice_attachments( id TEXT PRIMARY KEY, message_id TEXT NOT NULL, ref_name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE voice_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX voice_attachments_by_message_id ON voice_attachments(message_id)",
@@ -519,21 +562,38 @@
       "CREATE TABLE youtube_watch_history_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)"
     ]
   },
-  "lightroom": {
-    "schema_hash": "a24d528ec24cf364ff6db19467ee6983845e271b98c51ffa74b4f1399fb944c5",
+  "granola": {
+    "schema_hash": "e927b7d5a7303f98471ea5bd47886465115f7d3f688596cf77a5ca0352ec3b10",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
+    "sql": [
+      "CREATE TABLE account( id TEXT PRIMARY KEY, payload TEXT NULL)",
+      "CREATE TABLE account_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE TABLE meetings( id TEXT PRIMARY KEY, payload TEXT NULL)",
+      "CREATE TABLE meetings_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
+      "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
+      "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
+      "CREATE TABLE transcripts( id TEXT PRIMARY KEY, payload TEXT NULL)",
+      "CREATE TABLE transcripts_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)"
+    ]
+  },
+  "lightroom": {
+    "schema_hash": "ca07bf6c7ba0d5319fa3531fd40989fe57d6035726c8bc50564cb3865091a82e",
+    "schema_version": 0,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "linear": {
-    "schema_hash": "e2eb9279cf1d0dbf817848aa04b728b45c673ce24298fea810616c1442b9bbca",
+    "schema_hash": "5a8ababa6b8ea38076f992b992e6a7732db57df2fb76f8bc278c65b1aa03c14c",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE attachments( id TEXT PRIMARY KEY, payload TEXT NULL)",
       "CREATE TABLE attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -563,7 +623,7 @@
       "CREATE TABLE projects( id TEXT PRIMARY KEY, payload TEXT NULL)",
       "CREATE TABLE projects_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE teams( id TEXT PRIMARY KEY, payload TEXT NULL)",
       "CREATE TABLE teams_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE users( id TEXT PRIMARY KEY, payload TEXT NULL)",
@@ -573,20 +633,20 @@
     ]
   },
   "linkedin": {
-    "schema_hash": "a24d528ec24cf364ff6db19467ee6983845e271b98c51ffa74b4f1399fb944c5",
+    "schema_hash": "ca07bf6c7ba0d5319fa3531fd40989fe57d6035726c8bc50564cb3865091a82e",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "markdown": {
-    "schema_hash": "58c835be2670fca9260cc5807fa9bdc529d64dc5f38251d77318169ae793bae0",
+    "schema_hash": "b67103db12779a748d3f77f6dbbb52420307eb4a41d7305a8a7fce2ed3c2e68b",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
       "CREATE TABLE markdown_files( id TEXT PRIMARY KEY, blake3 TEXT NOT NULL, size INTEGER NOT NULL, modified_at TEXT NULL, text TEXT NOT NULL)",
@@ -596,13 +656,13 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "media": {
-    "schema_hash": "ac30f0a24094ce7143dc19339a86158635949d61aae82ac72886a171f488e285",
+    "schema_hash": "b99ae5c026ead7a538d5f752572adce047a71701d83c464aef3cf78b63831110",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE INDEX idx_media_audio_album ON media_audio(album)",
       "CREATE INDEX idx_media_audio_artist ON media_audio(artist)",
@@ -626,13 +686,13 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "notion": {
-    "schema_hash": "074340908b5e5653a0c32697f1f14f913d3debe39bc1b336d75e91118ec4b59f",
-    "schema_version": 3,
-    "shared_schema_version": 1,
+    "schema_hash": "345c06b58d76d6f6d7596b242608f83ff1fd42c58267b7e936a121316ee20624",
+    "schema_version": 4,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE comment_anchors( id TEXT PRIMARY KEY, page_id TEXT NULL, block_type TEXT NULL, plain_text TEXT NULL)",
       "CREATE TABLE comment_anchors_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -646,6 +706,10 @@
       "CREATE TABLE notion_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX notion_attachments_by_page_id ON notion_attachments(page_id)",
       "CREATE INDEX notion_attachments_by_ref_id ON notion_attachments(ref_id, blake3)",
+      "CREATE TABLE notion_remote_media( id TEXT PRIMARY KEY, page_id TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE notion_remote_media_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX notion_remote_media_by_page_id ON notion_remote_media(page_id)",
+      "CREATE INDEX notion_remote_media_by_url ON notion_remote_media(url, blake3)",
       "CREATE TABLE page_comments(id TEXT PRIMARY KEY)",
       "CREATE TABLE page_comments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE page_markdown( id TEXT PRIMARY KEY, markdown TEXT NULL, truncated INTEGER NOT NULL DEFAULT 0, unresolved_block_ids TEXT NULL)",
@@ -657,7 +721,7 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE tree( id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NULL, parent_type TEXT NULL, parent_id TEXT NULL, created_time TEXT NULL)",
       "CREATE TABLE tree_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE users( id TEXT PRIMARY KEY, name TEXT NULL, payload TEXT NULL)",
@@ -665,9 +729,9 @@
     ]
   },
   "pdf": {
-    "schema_hash": "78f20cdba6a8c620d05b2604bdf517ae8de6e79a13094d826441627e6a641770",
+    "schema_hash": "fe56f16540e66cf196762882b38e6b04d238d90b2ce5f58b0fc52929e6898f2d",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE INDEX idx_pdf_documents_content ON pdf_documents(content_blake3)",
       "CREATE INDEX idx_pdf_documents_pdf_id ON pdf_documents(pdf_id_permanent)",
@@ -682,13 +746,13 @@
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "signal": {
-    "schema_hash": "0536686d2fd33bb44122896e1f4b5db469e73a0b2626752fa0cec9b191fe36fb",
+    "schema_hash": "89aba94917040ce2ba25233f1b41c5404d04cf018287e6572fd31571986bae28",
     "schema_version": 1,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE account( id TEXT PRIMARY KEY, payload TEXT NULL)",
       "CREATE TABLE account_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -709,13 +773,13 @@
       "CREATE TABLE recipients( id TEXT PRIMARY KEY, payload TEXT NULL, identifier TEXT NULL, display_name TEXT NULL)",
       "CREATE TABLE recipients_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "slack": {
-    "schema_hash": "5d5aa0a46a15dc0e36204ddd8d227c085220833e4c6a79d7dafb5a5258f4c64e",
+    "schema_hash": "3cd9f2c4bcd77fbe7cf8b145776d7ed4b279d78216ae0f6fd6e27677db98e803",
     "schema_version": 3,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE bookmarks( id TEXT PRIMARY KEY, payload TEXT NULL, channel_id TEXT NOT NULL)",
       "CREATE TABLE bookmarks_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -745,7 +809,7 @@
       "CREATE INDEX slack_attachments_by_file_id ON slack_attachments(file_id, blake3)",
       "CREATE INDEX slack_attachments_by_message_uuid ON slack_attachments(message_uuid)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE threads(id TEXT PRIMARY KEY)",
       "CREATE TABLE threads_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE users( id TEXT PRIMARY KEY, payload TEXT NULL, team_id TEXT NULL, name TEXT NULL, real_name TEXT NULL, display_name TEXT NULL)",
@@ -755,9 +819,9 @@
     ]
   },
   "sms_backup_restore": {
-    "schema_hash": "a71ac286d2402f4914c4cc3fe643c1437ca808f42dda63c83abadfb4df2ad5c0",
-    "schema_version": 1,
-    "shared_schema_version": 1,
+    "schema_hash": "c1d56e2f8f505d083a0e0db0bd6eb472ea0da857bc5924036d641057d2f23102",
+    "schema_version": 2,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
@@ -772,13 +836,13 @@
       "CREATE TABLE sms_messages( id TEXT PRIMARY KEY, payload TEXT NULL, conversation_key TEXT NULL, when_ts TEXT NULL, kind TEXT NULL, box_kind TEXT NULL)",
       "CREATE TABLE sms_messages_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)"
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
   "todoist": {
-    "schema_hash": "11450ad3f42da7e2041af3ad1cf639dd4b079277a1d69d5561b4739dc9cb949e",
+    "schema_hash": "5805aacad97dee895fcfa152aea163212965e8b82893bfd1596510c7f06713aa",
     "schema_version": 0,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE collaborators( id TEXT PRIMARY KEY, payload TEXT NULL)",
       "CREATE TABLE collaborators_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
@@ -800,35 +864,37 @@
       "CREATE TABLE sections( id TEXT PRIMARY KEY, payload TEXT NULL)",
       "CREATE TABLE sections_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE sync_state(id TEXT PRIMARY KEY, sync_token TEXT NOT NULL, full_sync_date_utc TEXT NULL)",
       "CREATE TABLE user( id TEXT PRIMARY KEY, payload TEXT NULL)",
       "CREATE TABLE user_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)"
     ]
   },
   "whatsapp": {
-    "schema_hash": "7436c7754f45e1e5e5eb9ba86537e74e8c6a035380826a2a172a8d3a44a44f7c",
-    "schema_version": 0,
-    "shared_schema_version": 1,
+    "schema_hash": "331b7e89843c4b1caf1b3a20f9ba56151d2add0b291e1d3b9546b1181284ac7b",
+    "schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE wa_db_contacts( jid TEXT PRIMARY KEY, rows TEXT NOT NULL)",
-      "CREATE TABLE wa_media_files( blake3 TEXT PRIMARY KEY, relative_path TEXT NOT NULL, size_bytes INTEGER NOT NULL, mime_type TEXT, CHECK(length(blake3) = 64))"
+      "CREATE TABLE wa_media_files( id TEXT PRIMARY KEY, folder TEXT NOT NULL, relative_path TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE INDEX wa_media_files_by_folder ON wa_media_files(folder)",
+      "CREATE INDEX wa_media_files_by_relative_path ON wa_media_files(relative_path, blake3)"
     ]
   },
   "yolink": {
-    "schema_hash": "d51ec12e715b59ddf94f26c89c5888c3358db912c53f375d39da5c3ea610fbc1",
+    "schema_hash": "1e49ea651e116441db1cff2ad46378bbe90b88cb3d6e9e200f6f716f643016a2",
     "schema_version": 1,
-    "shared_schema_version": 1,
+    "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
-      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, last_seen_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE yolink_devices( id TEXT PRIMARY KEY, family_device_id TEXT NOT NULL, kind TEXT NOT NULL, start_ms INTEGER NOT NULL)",
       "CREATE TABLE yolink_devices_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE yolink_readings( id TEXT PRIMARY KEY, payload TEXT NULL, device_name TEXT NOT NULL, ts_ms INTEGER NOT NULL, metric TEXT NOT NULL, value REAL NOT NULL)",

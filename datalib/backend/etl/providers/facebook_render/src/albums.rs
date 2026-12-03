@@ -81,7 +81,7 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
     let album = ids::album(&owner.source_id, row_id);
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: owner.contact().into_iter().collect(),
+        account_handles: owner.account_handles(),
         inputs: inputs.declared(),
         id: id.clone(),
         containers: Vec::new(),
@@ -95,11 +95,9 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
         external_id: Some(album.natural_key),
         source_url: None,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: album.uuid,
+            document_uuid: album.uuid,
             source_ref: None,
             items,
         }],

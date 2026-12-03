@@ -1,15 +1,83 @@
-# The TNG corpus's curated stores: what Picard curated, checked in and
-# carried forward by each change that moves their shape. Laid over the
-# TNG root by //datalib/backend/curated_overlay:tng_overlay_test; how to
-# change them is datalib/backend/curated_overlay/README.md.
+load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+# The TNG corpus's curated stores: what Picard and an agent say about the
+# corpus, made through the applets' routes by `curate_tng.py` over the
+# TNG root, so the demo, `dev_tng` and the overlay test take what this
+# build's routes write. How they are checked, and the stores each earlier
+# shape left, frozen under `shapes/`: datalib/backend/curated_overlay/README.md.
 filegroup(
     name = "python_sources",
     srcs = glob(["*.py"]),
     visibility = ["//visibility:public"],
 )
 
+# The stores each release left, by release: `shapes/<X.Y.Z>/datalib_curated/`.
 filegroup(
-    name = "tng",
-    srcs = glob(["datalib_curated/**/*.doltlite_db"]),
+    name = "shapes",
+    srcs = glob(["shapes/*/datalib_curated/*/*.doltlite_db"]),
     visibility = ["//datalib:__subpackages__"],
+)
+
+py_binary(
+    name = "make_curated",
+    srcs = [
+        "curate_tng.py",
+        "curate_tng_annotations.py",
+        "curated_client.py",
+        "make_curated.py",
+    ],
+    main = "make_curated.py",
+)
+
+# `datalib_curated.tar`: the stores, under `datalib_curated/`. The
+# applet and the fixture are `srcs`, not `tools`, for the reason
+# `//tests/fixtures:ingested_tng` gives.
+genrule(
+    name = "tng",
+    srcs = [
+        "//datalib/backend/applets:datalib_applet",
+        "//datalib/backend/etl/providers/file_inventory:tng_fixture",
+        "//tests/fixtures:ingested/config_body.toml",
+        "//tests/fixtures:ingested/inference_cache.sqlite",
+        "//tests/fixtures:ingested/library.tar",
+        "//tests/fixtures:ingested/rendered.tar",
+        "//tests/fixtures:ingested/search_index.sqlite",
+        "//tests/fixtures:ingested/time_series.tar",
+        "//tests/fixtures:ingested/vectors.1.f16",
+        "//tests/fixtures:lay_tng_root.sh",
+        "//third-party/embedding_models:embeddinggemma",
+    ],
+    outs = ["datalib_curated.tar"],
+    tools = [
+        ":make_curated",
+        "//tests/fixtures:quiet.sh",
+    ],
+    cmd = " ".join([
+        "$(execpath //tests/fixtures:quiet.sh) $(RULEDIR)/curated_tng.log",
+        "$(execpath :make_curated)",
+        "$@",
+        "$(execpath //tests/fixtures:lay_tng_root.sh)",
+        "$(execpath //datalib/backend/applets:datalib_applet)",
+        "$(execpath //tests/fixtures:ingested/search_index.sqlite)",
+        "$(execpath //tests/fixtures:ingested/inference_cache.sqlite)",
+        "$(execpath //tests/fixtures:ingested/vectors.1.f16)",
+        "$(execpath //tests/fixtures:ingested/rendered.tar)",
+        "$(execpath //tests/fixtures:ingested/time_series.tar)",
+        "$(execpath //tests/fixtures:ingested/config_body.toml)",
+        "$(execpath //tests/fixtures:ingested/library.tar)",
+        "$(execpath //third-party/embedding_models:embeddinggemma)",
+        # The one file of the file_inventory fixture its tree is found by.
+        "$$(printf '%s\\n' $(execpaths //datalib/backend/etl/providers/file_inventory:tng_fixture) | grep '/[.]file_inventory[.]toml$$')",
+    ]),
+    visibility = ["//visibility:public"],
+)
+
+# `bazelisk run :freeze -- <X.Y.Z>`: the stores `:tng` makes, frozen under
+# `shapes/<X.Y.Z>/` as the set that release leaves.
+sh_binary(
+    name = "freeze",
+    srcs = ["freeze.sh"],
+    data = [":tng"],
+    deps = ["@bazel_tools//tools/bash/runfiles"],
 )

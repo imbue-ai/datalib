@@ -79,12 +79,15 @@ and `ui/tests/e2e/chat-header-layout.spec.ts` checks it there: the
 fold, a linked chip readable on the line, and a long message's pinned
 header hiding the line as it scrolls beneath.
 
-Each document also carries a `NormalizedContact` per handle in it
-(`src/people.rs`): authors with what they wrote, recipients and
-reactors with nothing, merged with any source contact the provider gives in
-`NormalizedChat::contacts`. A provider needs no code for the baseline.
-What source contacts are and who reads them is `docs/dev/contacts.md`
-§"Source contacts: `NormalizedContact`".
+A chat carries no record of a person. Each row names who wrote it, and
+its `people` who it went to, who it mentions and who reacted, each with
+the name shown beside them; a document's own row adds who the
+conversation is with and the handles of the account that holds it
+(`NormalizedChat::account_handles`; `src/people.rs` has the stand-in
+"Me" and address). The index weighs those names
+(`docs/dev/contacts.md` §"How much someone wrote"). A source that lists
+its people writes them as cards under `People` instead, one per person
+(`datalib_etl_contact_common::emit_directory`).
 
 ## Branches: the versions a conversation left fold in where they forked
 
@@ -123,10 +126,14 @@ author is nobody `with:` finds.
 
 Where a provider has no person to show, it shows a stand-in: "Me" for
 the account's own messages, "Unknown" for a sender the source does not
-name, a heading on a page whose sections have no author. Say so with
-the item's `author_kind` (a reaction's `reactor_kind`): `Account` or
-`Unknown` rather than `Named`. The label is still drawn, but it is not
-a participant; only a handle behind it is. Whatever stand-in the source
+name. Say so with the item's `author_kind` (a reaction's
+`reactor_kind`): `Account` or `Unknown` rather than `Named`. Where no
+one wrote the item at all, the label says what it is instead: a heading
+("Description", a file's name) on a page whose sections have no author,
+or how many reacted ("3 people") where the source names no one. That is
+`NoAuthor`, and its row's `author` stays empty; a count's row keeps the
+count in `item_count`. Every one of these labels is still drawn, but
+none is a participant; only a handle behind it is. Whatever stand-in the source
 uses for the account, chat-common writes "Me", by the `me:self` handle
 where the source gave none, which is not a participant either
 (`the_account_as_me`). A phone's backup names the account as the
@@ -220,7 +227,8 @@ message just before it, at most five minutes later, continues that
 run: its box carries `msg--cont` and it has no `##` header, only its
 time and `↗`, which the UI shows on hover. The same person means the
 same handle; with no handle, the same name, and never two stand-ins
-(`AuthorKind::Unknown`), which may be two people. A system event, a
+(`AuthorKind::Unknown`), which may be two people, and never two
+headings (`NoAuthor`). A system event, a
 fold or the first unread message starts a new run. A divider for each
 day is the UI's (`decorateChatDays` in `ui/src/cards/dates.ts`), since
 where a day ends depends on the reader's clock.
@@ -375,6 +383,25 @@ so markup that gets past the sanitizer still cannot run.
 `ui/tests/e2e/document-sandbox.spec.ts` checks this by writing script
 straight into a document's frame. The UI's own code still reaches into
 the frame, so the `data-section-uuid` wrappers still work.
+
+An attachment with a `key` (`NormalizedAttachment::key`, the CAS edge
+its download records it in) is linked at its key address,
+`datalib_blob_store::ref_address(<step>, <edge table>, <ref>)`, whether
+or not its bytes are held, so the document does not change when they
+land. `<step>` is the step whose raw store the render read, which every
+caller passes to `ChatRenderer::new` (`blob_cas::step_of_tree`). The
+page asks `POST /api/data/held` which keys a body names hold bytes and
+draws the rest as `<span class="file-missing" data-key="…">name — not
+downloaded</span>`; its right-click menu offers **Fetch this file**
+(`ui/src/cards/fetchFile.ts`). That writes a `record` allow row naming
+the key's group and ref, which the source's next ingest run reads
+(`datalib_core::asked_for`), and opens a sync from the key's step.
+
+An attachment with no key (Beeper's, WhatsApp's, Takeout's Chat and
+Gemini files) is linked at its bytes' hash address when the bundle
+holds them, and otherwise drawn as `<span class="file-missing">name —
+size, not downloaded</span>` by `datalib_etl_render::html::missing_file`,
+which Notion's render also uses for an upload it does not hold.
 
 No `<iframe>` survives the sanitizer, and the frame's policy frames
 nothing. Every attachment at its `/data/…` address, whatever type it

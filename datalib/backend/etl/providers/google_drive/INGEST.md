@@ -168,7 +168,7 @@ Drive's:
 | `revisions` | `{file}#{revision}` | each revision Drive listed: number, time, author, its `exportLinks` |
 | `comments` | `{file}#{comment}` | each thread with its replies inline, deleted ones marked `deleted` |
 | `captures` | `{file}#{version}` | one row per version captured: the listing's `modifiedTime`, the native JSON's own `revisionId` (Docs and Slides), and the newest Drive revision listed |
-| `capture_parts` | `{capture}#{part}` | a CAS edge per part: `native.json.gz`, `export.<ext>`, `image:<JSON pointer>` |
+| `capture_parts` | `{capture}#{part}` | a CAS edge per part: `native.json.gz`, `export.<ext>`, `image:<file id><JSON pointer>` (rung 1 of the ladder added the file id, so a page's key for an image is the file's own) |
 | `revision_exports` | `{file}#{revision}#export.<ext>` | a CAS edge per old revision's export, NULL `blake3` for one Drive no longer has |
 | `folders` | folder id | `{id, name, parents, driveId}` as listed, `parents` sorted; My Drive's root among them |
 | `drives` | drive id | `{id, name}`, each shared drive the account belongs to |

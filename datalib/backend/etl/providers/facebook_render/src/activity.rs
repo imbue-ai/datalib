@@ -357,7 +357,7 @@ fn feed_chat(
     let feed = ids::feed(&owner.source_id, id);
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: owner.contact().into_iter().collect(),
+        account_handles: owner.account_handles(),
         inputs: inputs.declared(),
         id: id.to_string(),
         containers: Vec::new(),
@@ -371,11 +371,9 @@ fn feed_chat(
         external_id: Some(feed.natural_key),
         source_url: None,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: feed.uuid,
+            document_uuid: feed.uuid,
             source_ref: None,
             items,
         }],
@@ -430,7 +428,7 @@ mod tests {
         let [doc] = chats[0].render_units.as_slice() else {
             panic!("one document: {:?}", chats[0].render_units)
         };
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         let first = &doc.items[0];
         assert_eq!(
             first.text.as_deref(),

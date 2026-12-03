@@ -300,7 +300,9 @@ function percentEncode(value) {
 }
 
 /** The group or step a `datalib:group/<id>` or `datalib:step/<id>` URI
- *  names, or null. Mirrors `datalib_columns::Entity::parse`.
+ *  names, or null. Plain JavaScript (above), so it cannot use `uri.ts`;
+ *  what reads a name to act on it (the Library, the router) goes through
+ *  `uri.ts` and `datalib_uri::Name`, which check the id.
  *  @param {string} href
  *  @returns {{ kind: "group" | "step", id: string } | null} */
 export function entityFromUri(href) {
@@ -318,7 +320,8 @@ export function uriFromEntity(kind, id) {
 }
 
 /** The contact a `datalib:contact/<id>` URI names, or null. Mirrors
- *  `datalib_contacts::contact_uri`.
+ *  `datalib_uri::Name::Contact` and `uri.ts::parseContact`, which
+ *  check the id; this plain JavaScript cannot use `uri.ts`.
  *  @param {string} href
  *  @returns {string | null} */
 export function contactFromUri(href) {
@@ -349,20 +352,9 @@ export function writeContactPage(page) {
  *  address in running text is left alone — its token says so — so a
  *  signature's address stays an address. With `env.chipMark`, each mark
  *  is signed with it in `data-chip-mark`, for the sanitizer to tell this
- *  plugin's chips from ones the body's own HTML claims to be. With
- *  `env.messageHeader`, the fragment is one message's inside, and a link
- *  that opens its first line, an `h2`, is its author as the message
- *  itself named them (`data-chip-header`): nothing the message carries
- *  can come before its header.
+ *  plugin's chips from ones the body's own HTML claims to be.
  *  @param {import("markdown-it").MarkdownIt} md */
 export function chipLinks(md) {
-  md.core.ruler.push("chip_header", (state) => {
-    if (!state.env?.messageHeader) return;
-    const [open, inline] = state.tokens;
-    if (open?.type !== "heading_open" || open.tag !== "h2") return;
-    const first = inline?.type === "inline" ? inline.children?.[0] : undefined;
-    if (first?.type === "link_open") first.attrSet("data-chip-header", "");
-  });
   const fallback =
     md.renderer.rules.link_open ||
     ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));

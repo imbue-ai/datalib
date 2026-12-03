@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 #[portable_table(table = "source_cursors", primary_key = "source_id")]
 pub struct SourceCursorRow {
     /// The source's id — its group, the same value
-    /// `markdowns.source_id` carries.
+    /// `documents.source_id` carries.
     #[col(sql = "VARCHAR(64)")]
     pub source_id: String,
     /// The render store's `dolt_log()` HEAD at the moment the index
@@ -18,7 +18,7 @@ pub struct SourceCursorRow {
     /// That commit's tree (`dolt_hashof_db`). When the step's `--compact`
     /// has squashed the render store's history into one commit, so
     /// `store_commit` no longer exists, the next run diffs from the
-    /// commit that holds this tree.
+    /// commit that holds this tree, and the document viewer reads there.
     #[col(sql = "VARCHAR(64)")]
     pub store_tree: Option<String>,
     /// When this cursor was last advanced, in UTC.

@@ -295,6 +295,24 @@ LIGHTROOM_DB_DIFF_COMMIT = "733187a5216ccf631a92969a8fc147a4885353df"
     ]
 ]
 
+# The sample library each release published (docs/user/sample_library.md),
+# as `(version, sha256)`, the sha256 the release's `.sha256` sidecar holds
+# once its attestation is checked (.claude/skills/release/SKILL.md step
+# 12). //datalib/backend/dag:sample_upgrade_test upgrades each, and its
+# `SAMPLES` names each `@sample_library_<X_Y_Z>//file`. Releases before
+# the first to publish one have none.
+SAMPLE_LIBRARIES = []
+
+[
+    http_file(
+        name = "sample_library_%s" % version.replace(".", "_"),
+        urls = ["https://github.com/imbue-ai/datalib/releases/download/v%s/star_trek_tng_demo_library.zip" % version],
+        sha256 = sha,
+        downloaded_file_path = "star_trek_tng_demo_library.zip",
+    )
+    for version, sha in SAMPLE_LIBRARIES
+]
+
 # Catalog 03 again, from the later commit that added its previews and
 # `previews.db`, with the original photos it points at: what the
 # lightroom render and the photos applet are tested against. A second pin,
@@ -796,4 +814,12 @@ crate.from_cargo(
         "x86_64-unknown-nixos-gnu",
     ],
 )
-use_repo(crate, "datalib_crates")
+use_repo(
+    crate,
+    "datalib_crates",
+    # The libsqlite3-sys build script's output directory holds the
+    # bindings the crate compiles, which
+    # //datalib/backend/header_check:sqlite compiles against doltlite's
+    # `sqlite3.h`. The version is libsqlite3-sys's, moved with it.
+    "datalib_crates__libsqlite3-sys-0.40.0",
+)

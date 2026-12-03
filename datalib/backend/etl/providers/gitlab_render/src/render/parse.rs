@@ -17,13 +17,13 @@ use datalib_etl_gitlab::ingest::db::{db_path_for, LoadedRaw, RawDb};
 use datalib_etl_gitlab::ingest::schema_raw::mr_pk_recipe;
 
 use datalib_etl_forge_render_common::{
-    opt_str, str_field, ChangeRequest, Comment, Container, Parsed, Section,
+    opt_str, str_field, ChangeRequest, Comment, Container, Parsed, Section, ACCOUNT_TABLE,
 };
 
 use super::ids::KIND_NOTE;
 
 /// Every table an MR's document reads; the forward scan diffs each.
-const TABLES: [&str; 2] = ["merge_requests", "discussions"];
+const TABLES: [&str; 3] = ["merge_requests", "discussions", ACCOUNT_TABLE];
 
 pub fn parse_api_dir(path: &Path, source_id: &str, range: RawRange<'_>) -> Result<Parsed> {
     let db_path = db_path_for(path);
@@ -177,9 +177,9 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
             } else {
                 Section::General
             };
-            let created_at = str_field(n, "created_at");
+            let created_at = opt_str(n, "created_at");
             out.comments.push(Comment {
-                uuid: super::ids::note(source_id, &proj, id, Some(&created_at)).uuid,
+                uuid: super::ids::note(source_id, &proj, id, created_at.as_deref()).uuid,
                 table: "discussions",
                 row_id: d.id.clone(),
                 parent_row_id: mr_pk_recipe(&proj, iid),

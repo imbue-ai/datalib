@@ -17,8 +17,12 @@ use datalib_etl_chat_common::types::{
 };
 use datalib_etl_chat_common::{RecordStampPrecision, RenderProfile, TextFormat};
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
-use datalib_etl_render::grid_index::{apply_one, open_index, RenderedMarkdown, WriteLock};
+use datalib_etl_render::grid_index::{
+    apply_nodes, apply_one, open_index, RenderedDocument, RenderedNode, WriteLock,
+};
 use datalib_handle::Handle;
+use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::kinds::{Kind, NodeKey};
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::SearchTermKind;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -69,12 +73,7 @@ fn message(uuid: &str, author: &str, handle: Handle, at: i64, text: &str) -> Nor
 }
 
 /// A chat rendered whole into one document, whose id is the chat's own.
-fn chat(
-    uuid: &str,
-    display: &str,
-    account: Option<&str>,
-    item: NormalizedChatItem,
-) -> NormalizedChat {
+fn chat(uuid: &str, display: &str, item: NormalizedChatItem) -> NormalizedChat {
     NormalizedChat {
         named_after: Vec::new(),
         id: uuid.into(),
@@ -83,21 +82,19 @@ fn chat(
         chat_uuid: uuid.into(),
         display: display.into(),
         title: None,
-        account: account.map(String::from),
+        account: None,
         author: None,
         project: None,
         external_id: None,
         upstream_account: None,
         source_url: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: uuid.into(),
+            document_uuid: uuid.into(),
             source_ref: None,
             items: vec![item],
             orphan_reactions: Vec::new(),
         }],
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: Vec::new(),
     }
 }
@@ -107,18 +104,20 @@ fn chat_profile(
     label: &str,
     thread: &'static str,
     message: &'static str,
+    reaction: &'static str,
 ) -> RenderProfile {
     RenderProfile {
         provider,
         source_label: label.into(),
         chat_kind: datalib_schema::kinds::Kind::new(thread),
         message_kind: datalib_schema::kinds::Kind::new(message),
-        reaction_kind: datalib_schema::kinds::Kind::interned(format!("{label} Reaction")),
+        reaction_kind: datalib_schema::kinds::Kind::new(reaction),
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     }
 }
 
@@ -126,6 +125,16 @@ fn chat_profile(
 /// Claude conversation's is, written bare and in capitals as some sources
 /// write one. Every spelling of it finds the thread.
 const RIKER_THREAD_ID: &str = "1701D000ABCD4E00A0000000000000EF";
+
+/// Picard's mailbox, which the email source emits once, as `account:`
+/// finds it.
+fn mailbox() -> DataNodeRow {
+    let account = Kind::new("Email Account").found_by(NodeKey::Account);
+    DataNodeRow::new("", "picard-mailbox", "mail", account)
+        .named(Some("picard@enterprise.org".to_string()))
+        .place()
+        .owning_itself()
+}
 
 /// Riker writes to Picard, copying Troi, in Picard's mailbox.
 fn riker_email() -> NormalizedChat {
@@ -152,19 +161,11 @@ fn riker_email() -> NormalizedChat {
     ];
     item.labels = vec!["Inbox".into(), "Away Missions".into()];
     item.source_ref = Some(UpstreamRef::new("email", "M-ncc1701-0042"));
-    let mut thread = chat(
-        "riker-thread",
-        "Away team roster",
-        Some("picard@enterprise.org"),
-        item,
-    );
+    let mut thread = chat("riker-thread", "Away team roster", item);
+    thread.containers = vec![mailbox()];
     thread.external_id = Some(RIKER_THREAD_ID.into());
     // The mailbox is Picard's, so his address is the account's own.
-    let mut picard =
-        NormalizedContact::new("mail", "email:picard@enterprise.org", ContactKind::Person);
-    picard.handles = vec![ContactHandle::email(None, "picard@enterprise.org")];
-    picard.account = true;
-    thread.contacts = vec![picard];
+    thread.account_handles = vec![Handle::email("picard@enterprise.org").unwrap()];
     thread
 }
 
@@ -180,7 +181,7 @@ fn picard_text() -> NormalizedChat {
     );
     item.author_handle = None;
     item.author_kind = AuthorKind::Account;
-    chat("text-thread", "Number One", None, item)
+    chat("text-thread", "Number One", item)
 }
 
 /// Worf asks Data, by an @-mention, for a diagnostic; Q, whom the
@@ -204,7 +205,7 @@ fn worf_slack() -> NormalizedChat {
         date_ms: Some(T0 + 2 * HOUR),
         source_ref: None,
     }];
-    chat("bridge-thread", "#bridge", None, item)
+    chat("bridge-thread", "#bridge", item)
 }
 
 /// Worf writes to Data in a direct message, which Slack names after Data;
@@ -217,7 +218,7 @@ fn worf_to_data() -> NormalizedChat {
         T0 + 4 * HOUR,
         "The diagnostic is overdue.",
     );
-    let mut dm = chat("dm-thread", "@Data", None, item);
+    let mut dm = chat("dm-thread", "@Data", item);
     dm.named_after = vec![NamedPerson {
         shown: "Data".into(),
         handle: Some(slack_user("U0000002")),
@@ -294,11 +295,13 @@ async fn render_cast(root: &Path) -> HashSet<(String, SearchTermKind, String)> {
 
 /// Commits every document to the root's grid index the way the
 /// `unified_grid_and_search_index` step does.
-async fn index(root: &Path, docs: &[RenderedMarkdown]) {
+async fn index(root: &Path, docs: &[RenderedDocument]) {
     let pool = open_index(&datalib_runtime::layout::grid_index_db(root))
         .await
         .unwrap();
     let lock = WriteLock::for_index(pool.clone());
+    let mailbox = RenderedNode::new(mailbox(), Provider::Email, "Email", "accounts", 1);
+    apply_nodes(&lock, &[mailbox]).await.unwrap();
     for md in docs {
         apply_one(&lock, md).await.unwrap();
     }
@@ -306,27 +309,41 @@ async fn index(root: &Path, docs: &[RenderedMarkdown]) {
     pool.close().await;
 }
 
-fn cast_documents() -> Vec<RenderedMarkdown> {
-    let mut docs: Vec<RenderedMarkdown> = Vec::new();
-    let mut keep = |md: RenderedMarkdown| -> anyhow::Result<()> {
+fn cast_documents() -> Vec<RenderedDocument> {
+    let mut docs: Vec<RenderedDocument> = Vec::new();
+    let mut keep = |md: RenderedDocument| -> anyhow::Result<()> {
         docs.push(md);
         Ok(())
     };
     let none = HashMap::new();
     let progress = Progress::noop();
     datalib_etl_chat_common::render_all(
-        &chat_profile(Provider::Email, "Mail", "Email Thread", "Email"),
+        &chat_profile(
+            Provider::Email,
+            "Mail",
+            "Email Thread",
+            "Email",
+            "Mail Reaction",
+        ),
         &[riker_email()],
         "mail",
+        "mail/ingest",
         &none,
         &progress,
         &mut keep,
     )
     .unwrap();
     datalib_etl_chat_common::render_all(
-        &chat_profile(Provider::Slack, "Slack", "Slack Thread", "Slack Message"),
+        &chat_profile(
+            Provider::Slack,
+            "Slack",
+            "Slack Thread",
+            "Slack Message",
+            "Slack Reaction",
+        ),
         &[worf_slack(), worf_to_data()],
         "slack",
+        "slack/ingest",
         &none,
         &progress,
         &mut keep,
@@ -338,9 +355,11 @@ fn cast_documents() -> Vec<RenderedMarkdown> {
             "Messages",
             "Messages Chat",
             "Message",
+            "Messages Reaction",
         ),
         &[picard_text()],
         "messages",
+        "messages/ingest",
         &none,
         &progress,
         &mut keep,
@@ -354,7 +373,6 @@ fn cast_documents() -> Vec<RenderedMarkdown> {
             source_label: "Contacts".into(),
             contact_kind: datalib_schema::kinds::Kind::new(kind),
             contact_entity_kind: "contact",
-            account: None,
             render_version: 1,
         };
         datalib_etl_contact_common::render_all(&profile, &[doc], "contacts", &progress, &mut keep)
@@ -372,10 +390,8 @@ async fn how_it_is_filed(
     root: &Path,
     supplied: &HashSet<(String, SearchTermKind, String)>,
 ) -> String {
-    const COLUMNS: [&str; 8] = [
+    const COLUMNS: [&str; 6] = [
         "kind",
-        "channel",
-        "account",
         "contact",
         "email",
         "phone",
@@ -517,6 +533,10 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         ("cc:troi", vec!["riker-email"]),
         ("recipient:troi", vec!["riker-email"]),
         ("mention:slack:T1701/U0000002", vec!["worf-slack"]),
+        // A mention holds Data's handle alone, but the DM with him showed
+        // his name, so the name reaches the mention; the "Data" written in
+        // Riker's email is text, which no key reads.
+        ("mention:data", vec!["worf-slack"]),
         // with: is any role on a message, taking part in a conversation
         // (on its document's own row), or who a card is about.
         (
@@ -592,6 +612,7 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
                 "captain-text",
                 "dm-message",
                 "dm-thread",
+                "picard-mailbox",
                 "q-reaction",
                 "senior-staff-card",
                 "text-thread",
@@ -610,20 +631,23 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         (r#"label:"Away Missions""#, vec!["riker-email"]),
         (r#"label:"Away""#, vec!["riker-email"]),
         // A pasted address with no key is looked up as a handle in every
-        // role: the thread finds it as a participant. The mailbox's
-        // account is a `name` term, not a handle, and plays no part.
+        // role: the thread finds it as a participant. The mailbox is found
+        // by its name, which is the address.
         (
             "picard@enterprise.org",
-            vec!["picard-card", "riker-email", "riker-thread"],
+            vec![
+                "picard-card",
+                "picard-mailbox",
+                "riker-email",
+                "riker-thread",
+            ],
         ),
         // A column key is the whole value as stored, case and all: unlike
         // the terms keys, never in part and never case-blind.
         ("kind:Email", vec!["riker-email"]),
         (r#"kind:"Email Thread""#, vec!["riker-thread"]),
-        // A chat's conversation is its subject: `subject:` finds it by
-        // name, its rows and the thread's own, and `conversation:` is
-        // the same key. Channel is where a row is filed when that is not
-        // its subject (an address book, below), so a chat has none.
+        // A chat is a document: `subject:` finds it by name, its rows
+        // and the thread's own, and `conversation:` is the same key.
         (
             "subject:#bridge",
             vec!["bridge-thread", "q-reaction", "worf-slack"],
@@ -637,14 +661,15 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
             vec!["riker-email", "riker-thread"],
         ),
         (
-            r#"channel:"Address Book""#,
-            vec!["picard-card", "senior-staff-card"],
-        ),
-        (
             "account:picard@enterprise.org",
+            vec!["picard-mailbox", "riker-email", "riker-thread"],
+        ),
+        // A node, and every row under it; `datalib_document_id:` is the
+        // same key.
+        (
+            "datalib_node_id:riker-thread",
             vec!["riker-email", "riker-thread"],
         ),
-        // A document, and every row in it.
         (
             "datalib_document_id:riker-thread",
             vec!["riker-email", "riker-thread"],
@@ -664,7 +689,7 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         ("id:1701D000abcd4E00A0000000000000ef", vec!["riker-thread"]),
         (
             "account:picard@enterprise.org -id:1701D000ABCD4E00A0000000000000EF",
-            vec!["riker-email"],
+            vec!["picard-mailbox", "riker-email"],
         ),
         // Keys combine with AND.
         ("with:picard kind:Email", vec!["riker-email"]),
@@ -683,14 +708,11 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         r#"from:"Jean-Luc Picard""#,
         // Troi was copied, not addressed.
         "to:troi",
-        // A mention holds Data's handle and not his name, and the "Data"
-        // written in Riker's email is text, which no key reads.
-        "mention:data",
         // A quoted label is whole words of it.
         r#"label:"Miss""#,
         // Column keys: the whole value, case and all.
         "kind:email",
-        "datalib_document_id:riker",
+        "datalib_node_id:riker",
         // `id:` is the source's id, whole: not part of it, not datalib's.
         "id:ncc1701",
         "id:riker-email",
@@ -698,8 +720,10 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         // Only a uuid is read in another spelling; any other id is exact.
         "id:m-ncc1701-0042",
         "id:Mncc17010042",
-        // A chat's conversation is not its channel.
+        // `channel:` finds a channel's node: a chat named for one is
+        // none, nor is an address book.
         "channel:#bridge",
+        r#"channel:"Address Book""#,
         // Troi's one role on the email is Cc.
         "with:troi kind:Email -cc:troi",
         // Nobody mentioned Picard, and a label is never a person.
@@ -709,7 +733,7 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
     }
 
-    // `convo:` was `datalib_document_id:`'s old name, and is gone; so are
+    // `convo:` was `datalib_node_id:`'s old name, and is gone; so are
     // `contact:`, `email:` and `phone:`, which read a card's own columns
     // (`with:` finds a card): each refused by name.
     for (q, key) in [
@@ -738,7 +762,7 @@ async fn a_row_links_to_its_page_at_the_row() {
     let r = search(&s, "with:troi", None, 50, None).await;
     let link_of = |uuid: &str| {
         let row = r.rows.iter().find(|row| row.uuid == uuid).unwrap();
-        (row.markdown_uuid.clone().unwrap(), row.link.clone())
+        (row.document_uuid.clone().unwrap(), row.link.clone())
     };
     let (page, link) = link_of("riker-email");
     assert_eq!(link, Some(format!("datalib:doc/{page}#riker-email")));
@@ -750,9 +774,9 @@ async fn a_row_links_to_its_page_at_the_row() {
 /// Picard's number as each kind of source hands it over, each in its own
 /// spelling: a text from him, a WhatsApp message to him, and his card; and
 /// a second card that writes it the way it is dialled at home.
-fn one_number_in_every_source() -> Vec<RenderedMarkdown> {
-    let mut docs: Vec<RenderedMarkdown> = Vec::new();
-    let mut keep = |md: RenderedMarkdown| -> anyhow::Result<()> {
+fn one_number_in_every_source() -> Vec<RenderedDocument> {
+    let mut docs: Vec<RenderedDocument> = Vec::new();
+    let mut keep = |md: RenderedDocument| -> anyhow::Result<()> {
         docs.push(md);
         Ok(())
     };
@@ -767,9 +791,16 @@ fn one_number_in_every_source() -> Vec<RenderedMarkdown> {
         "Make it so.",
     );
     datalib_etl_chat_common::render_all(
-        &chat_profile(Provider::SmsBackupRestore, "Texts", "SMS Thread", "SMS"),
-        &[chat("text-thread", "Jean-Luc Picard", None, text)],
+        &chat_profile(
+            Provider::SmsBackupRestore,
+            "Texts",
+            "SMS Thread",
+            "SMS",
+            "Texts Reaction",
+        ),
+        &[chat("text-thread", "Jean-Luc Picard", text)],
         "texts",
+        "texts/ingest",
         &none,
         &progress,
         &mut keep,
@@ -790,9 +821,16 @@ fn one_number_in_every_source() -> Vec<RenderedMarkdown> {
         drawn: true,
     }];
     datalib_etl_chat_common::render_all(
-        &chat_profile(Provider::Whatsapp, "WhatsApp", "WhatsApp Chat", "WhatsApp"),
-        &[chat("whatsapp-thread", "Jean-Luc Picard", None, to_him)],
+        &chat_profile(
+            Provider::Whatsapp,
+            "WhatsApp",
+            "WhatsApp Chat",
+            "WhatsApp",
+            "WhatsApp Reaction",
+        ),
+        &[chat("whatsapp-thread", "Jean-Luc Picard", to_him)],
         "whatsapp",
+        "whatsapp/ingest",
         &none,
         &progress,
         &mut keep,
@@ -808,7 +846,6 @@ fn one_number_in_every_source() -> Vec<RenderedMarkdown> {
         source_label: "Contacts".into(),
         contact_kind: datalib_schema::kinds::Kind::new("Contact"),
         contact_entity_kind: "contact",
-        account: None,
         render_version: 1,
     };
     datalib_etl_contact_common::render_all(

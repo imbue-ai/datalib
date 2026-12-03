@@ -2,13 +2,15 @@
 //! a document: its markdown page and grid row, for every source about
 //! people (vCards, LinkedIn connections, Facebook friends).
 
+pub mod directory;
 pub mod kinds;
 pub mod render;
 pub mod samples;
 pub mod types;
 
+pub use directory::emit_directory;
 pub use render::{
-    card_node, chip_handle, field_rows, render_all, render_into, ContactRenderProfile, FieldRow,
-    RenderSummary,
+    card_node, chip_handle, field_rows, people_node, render_all, render_into, ContactRenderProfile,
+    FieldRow, RenderSummary, PEOPLE_RENDER_UNIT,
 };
 pub use types::ContactDoc;

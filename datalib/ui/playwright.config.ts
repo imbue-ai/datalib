@@ -194,9 +194,10 @@ command = "'${APPLET_BIN}' unified_grid_and_search_index"
   );
   return root;
 }
-// The fixture root with the contacts app beside the search applet, for
-// the spec that links handles to contacts. Its own root, because a link
-// is a write: on the shared root every other spec's chips would resolve.
+// The fixture root with the contacts and Annotations apps beside the
+// search applet, for the spec that links handles to contacts and labels
+// them. Its own root, because a link is a write: on the shared root every
+// other spec's chips would resolve.
 function contactsRoot(prefix: string): string {
   const root = materializeRoot(prefix);
   appendFileSync(
@@ -205,6 +206,10 @@ function contactsRoot(prefix: string): string {
 [[applets]]
 id = "datalib_contacts"
 command = "'${APPLET_BIN}' datalib_contacts"
+
+[[applets]]
+id = "datalib_annotations"
+command = "'${APPLET_BIN}' datalib_annotations"
 `,
   );
   return root;
@@ -253,8 +258,6 @@ const SANDBOX_ENV: Record<string, Record<string, string>> = {
         DATALIB_HTTP_PLAYBACK_HOLD: playbackHold("DATALIB_TEST_E2E_SYNC_PLAYBACK_HOLD"),
       }
     : {},
-  // Its stand-in for a sender's host is on this machine.
-  "remote-images-load": { DATALIB_REMOTE_MEDIA_ALLOW_PRIVATE: "1" },
 };
 
 // Where a spec holds and releases its tapes, one file per spec, named

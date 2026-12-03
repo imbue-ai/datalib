@@ -11,7 +11,7 @@ import { GRID, openRowByUuid, docBody } from "./grid-helpers";
 // legend turns lines off and on, and that a zoom asks the applet for the
 // narrower range — not what the fixture's store holds.
 
-type Row = { uuid: string; kind: string; source_id: string; markdown_uuid: string | null };
+type Row = { uuid: string; kind: string; source_id: string; document_uuid: string | null };
 
 const listed = (id: string, i: number) => ({
   time_series_id: id,
@@ -48,9 +48,9 @@ async function openYolinkCharts(page: Page, request: APIRequestContext) {
   const { rows } = (await resp.json()) as { rows: Row[] };
   const pageRow = rows.find((r) => r.kind === "Sensor Timeseries" && r.source_id === "yolink");
   expect(pageRow, "the TNG fixture must contain the yolink page row").toBeTruthy();
-  const mdUuid = pageRow!.markdown_uuid ?? pageRow!.uuid;
+  const mdUuid = pageRow!.document_uuid ?? pageRow!.uuid;
 
-  const chat = await request.get(`/applet/unified_grid_and_search_index/chat/${mdUuid}`);
+  const chat = await request.get(`/applet/unified_grid_and_search_index/doc/${mdUuid}`);
   const body = ((await chat.json()) as { body: string }).body;
   const charts = [...body.matchAll(/data-time-series="([^"]*)"/g)].map((m) => m[1]!.split(" "));
   // Temperature, humidity, and volume as two charts: consumption, and the

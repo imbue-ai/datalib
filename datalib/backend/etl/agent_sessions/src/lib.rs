@@ -6,6 +6,7 @@
 //! schedule, and outliving that is half the point of a mirror.
 
 pub mod blobs;
+pub mod remote_media;
 
 use std::path::PathBuf;
 
@@ -14,7 +15,7 @@ use datalib_problems::{Outcome, Problem, Reason};
 use serde::Serialize;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
-use datalib_etl::blob_cas::BlobCas;
+use datalib_etl::blob_cas::{BlobCas, CasEdgeRow as _};
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, BulkUpsertable};
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::run_problems::RunProblems;
@@ -26,6 +27,7 @@ pub use blobs::{
     move_stored_images, ImageRung, MovedImages, RecordBlobRow, SessionBlob,
     RECORD_BLOBS_PROJECTION, REF_KEY,
 };
+pub use remote_media::{RecordRemoteMediaRow, TranscriptMedia, REMOTE_MEDIA};
 
 /// The two tables every agent-session raw store keeps: `transcripts`,
 /// one row per session file, and `records`, one per line it keeps from
@@ -44,6 +46,10 @@ pub fn raw_ddl(transcripts: String, records: String, records_indexes: Vec<String
     let mut ddl = vec![transcripts, records];
     ddl.extend(records_indexes);
     ddl.push(file_checkpoint::INGESTED_FILES_DDL.to_string());
+    ddl.extend(RecordRemoteMediaRow::all_ddl());
+    ddl.push(datalib_etl::doltlite_raw::bookkeeping_ddl_for(
+        RecordRemoteMediaRow::TABLE,
+    ));
     ddl
 }
 
@@ -147,6 +153,7 @@ pub struct ParsedSession<T, R> {
     pub records: Vec<R>,
     /// The bytes the records no longer carry, by the refs they now name.
     pub blobs: Vec<SessionBlob>,
+    pub remote_media: TranscriptMedia,
     pub counts: SessionCounts,
 }
 
@@ -163,6 +170,7 @@ struct Batch<T, R> {
     transcripts: Vec<T>,
     records: Vec<R>,
     blobs: Vec<SessionBlob>,
+    remote_media: Vec<TranscriptMedia>,
     files: u64,
     bytes: u64,
 }
@@ -173,6 +181,7 @@ impl<T: BulkUpsertable, R: BulkUpsertable> Batch<T, R> {
             transcripts: Vec::new(),
             records: Vec::new(),
             blobs: Vec::new(),
+            remote_media: Vec::new(),
             files: 0,
             bytes: 0,
         }
@@ -190,6 +199,15 @@ impl<T: BulkUpsertable, R: BulkUpsertable> Batch<T, R> {
         }
         bulk_upsert_entity_in_tx(tx, &self.transcripts).await?;
         bulk_upsert_entity_in_tx(tx, &self.records).await?;
+        for media in &self.remote_media {
+            datalib_etl::remote_media::list::<RecordRemoteMediaRow>(
+                tx,
+                &media.transcript_id,
+                &media.urls,
+                true,
+            )
+            .await?;
+        }
         bar.did(self.files);
         *self = Self::new();
         Ok(())
@@ -337,6 +355,7 @@ pub async fn read_changed<T: BulkUpsertable, R: BulkUpsertable>(
                     batch.transcripts.push(session.transcript);
                     batch.records.extend(session.records);
                     batch.blobs.extend(session.blobs);
+                    batch.remote_media.push(session.remote_media);
                     file_problem(lossy, counts.skipped, counts.undecodable_images)
                 }
             };

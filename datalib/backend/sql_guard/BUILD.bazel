@@ -10,7 +10,7 @@ rust_library(
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
     deps = [
-        "@datalib_crates//:sqlx",
+        "@datalib_crates//:rusqlite",
     ],
 )
 

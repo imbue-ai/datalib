@@ -1,33 +1,48 @@
-// What agents suggested for the contacts that waits for the person
-// (`GET /applet/datalib_contacts/suggestions`), and how a suggestion is
-// put to them: the contacts card's suggestions and a person's page say
-// it the same way. None of it is a contact, a link or a label anything
-// else reads until Yes. docs/dev/contacts.md § "Agents propose, a person
-// decides".
+// What agents suggested about people that waits for the person: links and
+// contacts, from the contacts app (`GET /applet/datalib_contacts/
+// suggestions`), and labels on a contact or a sender, from the
+// Annotations app (`GET /applet/datalib_annotations/suggestions`), put
+// together by whom they are about. The contacts card's suggestions and a
+// person's page say them the same way. None of it is a contact, a link or
+// a label anything else reads until Yes. docs/dev/contacts.md § "Agents
+// propose, a person decides".
 
-import { CONTACTS_APPLET } from "./contacts";
+import { parseContact, parseHandle } from "@/uri";
+import {
+  AnnotationsError,
+  review as reviewAnnotations,
+  suggestions as annotationSuggestions,
+  type Annotation,
+} from "./annotations";
+import { CONTACTS_APPLET, confirmReview, rejectReview } from "./contacts";
 
-/** `datalib_contacts::REAL`, hand-kept: the label agents curate, in when
- *  someone or something is not spam. */
+/** The role of the label agents curate, in when someone or something is
+ *  not spam (`datalib_annotations::Role::Real`). */
 export const REAL = "real";
 
-export type SuggestedLabel = { label: string; applies: boolean };
+/** A label an agent says a person or sender is under, or is not. `real`
+ *  is the label with that role, whatever it is called. */
+export type SuggestedLabel = { label: string; applies: boolean; real?: boolean };
 
-/** One suggestion, as the applet serves it. */
+/** One suggestion: the contacts app's, with the Annotations app's labels
+ *  on the same person put beside it. */
 export type Suggestion = {
-  /** What Yes (`/review/confirm`) and No (`/review/reject`) are sent for. */
+  /** What Yes (`/review/confirm`) and No (`/review/reject`) are sent for
+   *  on the contacts app: a contact as `contact:<id>`, a handle as itself. */
   subject: string;
   contact_id: string | null;
   name: string | null;
   /** The agent made the contact, and none of it is the person's yet. */
   new_contact: boolean;
   /** The handle the labels are about, for a handle's own labels. */
-  handle: string | null;
+  handle?: string | null;
   /** The handles the agent says are this contact's. */
   handles: string[];
   /** What the contact has already. */
   held: string[];
-  labels: SuggestedLabel[];
+  labels?: SuggestedLabel[];
+  /** The Annotations app's suggestions behind `labels`, by uuid. */
+  annotations?: string[];
   agents: string[];
   runs: string[];
   reasons: string[];
@@ -37,7 +52,76 @@ export type Suggestion = {
 export async function loadSuggestions(): Promise<Suggestion[]> {
   const r = await fetch(`${CONTACTS_APPLET}/suggestions`);
   if (!r.ok) throw new Error(`suggestions → ${r.status}: ${await r.text()}`);
-  return ((await r.json()) as { suggestions: Suggestion[] }).suggestions;
+  const links = ((await r.json()) as { suggestions: Suggestion[] }).suggestions;
+  let labels: Annotation[] = [];
+  try {
+    labels = await annotationSuggestions();
+  } catch (e) {
+    // A root with no Annotations app has only the contacts app's to say.
+    if (!(e instanceof AnnotationsError && e.absent)) throw e;
+  }
+  return withLabels(links, labels);
+}
+
+/** The contacts app's suggestions with the Annotations app's waiting
+ *  filings on a contact or a handle put beside them: on the suggestion
+ *  about the same subject, else as one of their own. Anything else an
+ *  agent said waits in the Annotations card. */
+export function withLabels(links: Suggestion[], waiting: Annotation[]): Suggestion[] {
+  const out = links.map((s) => ({ ...s, labels: [...(s.labels ?? [])] }));
+  for (const a of waiting) {
+    if (a.kind !== "filing") continue;
+    const contact = parseContact(a.target);
+    const handle = contact ? null : parseHandle(a.target);
+    if (!contact && !handle) continue;
+    const subject = contact ? `contact:${contact}` : handle!;
+    let s = out.find((x) => x.subject === subject);
+    if (!s) {
+      s = {
+        subject,
+        contact_id: contact,
+        name: contact ? a.shown_as : null,
+        new_contact: false,
+        handle,
+        handles: [],
+        held: [],
+        labels: [],
+        agents: [],
+        runs: [],
+        reasons: [],
+        confidence: null,
+      };
+      out.push(s);
+    }
+    s.labels!.push({
+      label: a.label_role === "real" ? REAL : (a.label_path ?? []).join(" \u203a "),
+      applies: a.value !== 0,
+      ...(a.label_role === "real" ? { real: true } : {}),
+    });
+    s.annotations = [...(s.annotations ?? []), a.annotation_uuid];
+    for (const [v, into] of [
+      [a.agent, s.agents],
+      [a.run, s.runs],
+      [a.reason, s.reasons],
+    ] as const) {
+      if (v && !into.includes(v)) into.push(v);
+    }
+    if (a.confidence !== null && (s.confidence === null || a.confidence < s.confidence)) {
+      s.confidence = a.confidence;
+    }
+  }
+  return out;
+}
+
+/** Say Yes or No to each of `answered`: its links on the contacts app,
+ *  its labels on the Annotations app. How many were answered. */
+export async function answerSuggestions(answered: Suggestion[], yes: boolean): Promise<number> {
+  const links = answered.filter((s) => s.handles.length > 0 || s.new_contact).map((s) => s.subject);
+  const labels = answered.flatMap((s) => s.annotations ?? []);
+  let n = 0;
+  if (links.length) n += await (yes ? confirmReview(links) : rejectReview(links));
+  if (labels.length) n += await reviewAnnotations(labels, yes);
+  return n;
 }
 
 /** A suggestion in words: a sentence around the name it is about, why,
@@ -59,13 +143,13 @@ function these(n: number): string {
 }
 
 export function labelPhrase(l: SuggestedLabel): string {
-  if (l.label === REAL) return l.applies ? "real" : "not real (spam)";
+  if (l.real || l.label === REAL) return l.applies ? "real" : "not real (spam)";
   return l.applies ? `in “${l.label}”` : `not in “${l.label}”`;
 }
 
 export function said(s: Suggestion): Said {
   const n = s.handles.length;
-  const labels = s.labels.map(labelPhrase).join(", ");
+  const labels = (s.labels ?? []).map(labelPhrase).join(", ");
   const runs = s.runs.length ? ` (${s.runs.join(", ")})` : "";
   const why = {
     because: s.reasons.length ? s.reasons.map((r) => r.replace(/[.\s]+$/, "")).join("; ") : null,

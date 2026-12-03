@@ -64,7 +64,8 @@ pub const BLOBS_DB: &str = "blobs.sqlite";
 /// `sqlite3` reads it.
 pub const DISK_STATS_DB: &str = "disk_stats.sqlite";
 pub const REMOTE_MEDIA_DB: &str = "remote_media.doltlite_db";
-/// The download CAS: one file per fetched URL, named by its sha256.
+/// What the server's retired remote-media proxy kept: one file per URL it
+/// fetched, named by its sha256. Nothing writes it; a download reads it.
 pub const REMOTE_MEDIA_DIR: &str = "remote_media";
 /// The run store's own directory, relative to `system/`: the store and
 /// the WAL SQLite keeps beside it are then one tree to whatever
@@ -112,7 +113,7 @@ pub fn package_dir_rel(manifest_sha256: &str) -> String {
 }
 
 // The top-level directories no step may write live with the code that
-// enforces them: `datalib_dag::config::RESERVED_DIRS`, checked on the
+// enforces them: `datalib_config::RESERVED_DIRS`, checked on the
 // path every entry point already takes. `datalib-pipeline` deliberately
 // doesn't depend on this crate, so the policy lives where it is applied
 // and the path constants stay here.
@@ -134,7 +135,7 @@ pub fn index_step_dir(data_root: &Path) -> PathBuf {
 }
 
 /// `data_root/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`: the
-/// grid_rows/markdowns/edges index. Resolved from `data_root` alone by
+/// grid_rows/documents/edges index. Resolved from `data_root` alone by
 /// both the step that writes it and the applet that reads it, so this
 /// helper is the contract between them.
 pub fn grid_index_db(data_root: &Path) -> PathBuf {
@@ -156,6 +157,8 @@ pub fn time_series_index_db(data_root: &Path) -> PathBuf {
 
 /// The inference cache: each chunk's vector, in a file of its own so it
 /// outlives the search index and the grid index it shares a file with.
+/// The vectors themselves are in the vectors file beside it
+/// (`datalib_search_index::vector_file`).
 pub fn inference_cache_db(data_root: &Path) -> PathBuf {
     unified_grid_and_search_index_dir(data_root)
         .join(SEARCH_INDEX_DIR)

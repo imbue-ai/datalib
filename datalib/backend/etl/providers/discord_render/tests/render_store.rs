@@ -12,7 +12,7 @@ use datalib_etl_discord::ingest::{self, db_path_for, RawDb};
 use datalib_etl_discord::synthesize::write_world;
 use datalib_etl_discord_config::DiscordSync;
 use datalib_etl_discord_render::{ids, render, store};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::PageSize;
 use datalib_etl_web::playback;
@@ -101,7 +101,7 @@ async fn download(root: &Path, name: &str, world: &Value) -> String {
 }
 
 struct Rendered {
-    docs: BTreeMap<String, RenderedMarkdown>,
+    docs: BTreeMap<String, RenderedDocument>,
     /// The servers and channels, as `(name, parent's name)`.
     containers: Vec<(Option<String>, Option<String>)>,
     /// Each conversation's declared inputs, as `table id`.
@@ -122,7 +122,7 @@ fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
         PageSize::DEFAULT,
         &Progress::noop(),
         &mut |md| {
-            docs.insert(md.markdown_uuid.clone(), md);
+            docs.insert(md.document_uuid.clone(), md);
             Ok(())
         },
         &mut |page| {
@@ -154,11 +154,11 @@ fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
     }
 }
 
-fn text(md: &RenderedMarkdown) -> String {
+fn text(md: &RenderedDocument) -> String {
     md.sections.iter().map(|s| s.md.as_str()).collect()
 }
 
-fn doc<'a>(r: &'a Rendered, channel: &str) -> &'a RenderedMarkdown {
+fn doc<'a>(r: &'a Rendered, channel: &str) -> &'a RenderedDocument {
     &r.docs[&ids::conversation("discord", channel).uuid]
 }
 
@@ -173,7 +173,7 @@ async fn each_conversation_is_a_document_and_declares_what_it_read() {
     let md = text(bridge);
     for wanted in [
         "The core is failing.",
-        "/data/discord/ingest/blob/",
+        "/data/discord/ingest/ref/discord_attachments/",
         "↪ [Will Riker](datalib:handle/discord/1702",
         "Eject it, [@Will Riker](datalib:handle/discord/1702",
     ] {
@@ -181,9 +181,7 @@ async fn each_conversation_is_a_document_and_declares_what_it_read() {
     }
     assert!(!md.contains("cdn.discordapp.com"), "a signed link: {md}");
     let top = bridge.rows.iter().find(|r| r.is_document).unwrap();
-    assert_eq!(top.conversation_name.as_deref(), Some("#bridge"));
-    assert_eq!(top.org_name.as_deref(), Some("USS Enterprise"));
-    assert_eq!(top.account.as_deref(), Some("picard@enterprise.starfleet"));
+    assert_eq!(top.name.as_deref(), Some("bridge"));
     assert_eq!(top.item_count, Some(2));
     assert!(bridge.problems.is_empty(), "{:?}", bridge.problems);
 
@@ -202,11 +200,11 @@ async fn each_conversation_is_a_document_and_declares_what_it_read() {
     assert_eq!(
         containers,
         [
+            (Some("USS Enterprise".to_string()), None),
             (
-                Some("#bridge".to_string()),
+                Some("bridge".to_string()),
                 Some("USS Enterprise".to_string())
             ),
-            (Some("USS Enterprise".to_string()), None),
         ]
     );
 
@@ -267,7 +265,7 @@ async fn a_rename_reaches_a_page_through_what_it_declared() {
     let md = text(doc(&r, BRIDGE));
     assert!(md.contains("William T. Riker"), "{md}");
     let top = doc(&r, BRIDGE).rows.iter().find(|r| r.is_document).unwrap();
-    assert_eq!(top.conversation_name.as_deref(), Some("#main-bridge"));
+    assert_eq!(top.name.as_deref(), Some("main-bridge"));
 }
 
 /// A new message names its own conversation and no other.

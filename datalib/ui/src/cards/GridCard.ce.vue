@@ -187,9 +187,9 @@ const props = defineProps<{
   // What the empty search bar suggests typing.
   placeholder?: string;
   // The view a search opens in when the card source insists on one
-  // (a Browse names columns, which only the table has). Without it the
-  // search opens on the view picked last; the persisted state's wins
-  // over both.
+  // (a Browse opens on the list, so a click shows the document). Without
+  // it the search opens on the view picked last; the persisted state's
+  // wins over both.
   view?: SearchViewId;
   // The search is one source's, drawn in that source's card: no row of
   // every source's chips to narrow it by.
@@ -357,9 +357,9 @@ const indexStateAsked = new Set<string>();
 const indexStateInflight = new Set<AbortController>();
 
 // True when either index-state column is on screen. Both are hidden by
-// default, and asking about a document costs a file read + a SHA-256
-// server-side, so this is what keeps the feature free for everyone who
-// isn't using it.
+// default, and asking about documents costs opening the search index
+// and two queries over it server-side, so this is what keeps the feature
+// free for everyone who isn't using it.
 function indexColumnsVisible(): boolean {
   if (!vueGrid) return false;
   return vueGrid.slickGrid
@@ -473,14 +473,14 @@ function indexFlag(v: boolean | null | undefined): string {
 // The index state for a row's document, or undefined before the first
 // /index_state response lands.
 function docIndexState(row: Row | null | undefined): DocIndexState | undefined {
-  if (!row?.markdown_uuid) return undefined;
-  return indexState.value.get(row.markdown_uuid);
+  if (!row?.document_uuid) return undefined;
+  return indexState.value.get(row.document_uuid);
 }
 
 function indexFlagTooltip(row: Row | null | undefined, which: "indexed" | "embedded"): string {
   if (!row) return "";
-  if (!row.markdown_uuid) return "This row has no rendered document.";
-  const st = indexState.value.get(row.markdown_uuid);
+  if (!row.document_uuid) return "This row has no rendered document.";
+  const st = indexState.value.get(row.document_uuid);
   if (!st) return "Checking the search index…";
   if (st.note) return st.note;
   const v = which === "indexed" ? st.indexed : st.embedded;
@@ -840,12 +840,7 @@ function buildFilterCtx(colId: string, data: Row): FilterCtx | null {
   // conversation's from its own cell.
   const shown = row[colId];
   const label =
-    colId !== "author_ref" &&
-    colId !== "account" &&
-    spec.search.field !== colId &&
-    typeof shown === "string"
-      ? shown
-      : "";
+    colId !== "author_ref" && spec.search.field !== colId && typeof shown === "string" ? shown : "";
   return {
     key: spec.search.key,
     header: spec.header,
@@ -1323,12 +1318,11 @@ const ADAPTIVE_FIELDS: Record<string, keyof SearchRow> = {
   image: "image",
   score: "score",
   kind: "kind",
-  channel: "channel",
-  subject_ref: "conversation_name",
+  subject_ref: "document_uuid",
+  above_ref: "above_uuid",
   touched_at: "touched_at",
   author_ref: "author",
   contact_ref: "contact",
-  account: "account",
 };
 
 /// The preset's columns, or null when this card has none — or when the
@@ -1525,11 +1519,6 @@ function openInNewTab(row: Row) {
   window.open(href, "_blank", "noopener");
 }
 
-/// A cell's text, never its markup.
-const textFormatter: Formatter<Row> = (_r, _c, value) => ({
-  text: typeof value === "string" ? value : "",
-});
-
 /// The Author cell: a chip where the author has a handle, drawn from
 /// what `people` has answered so far; otherwise the name as shown.
 const authorFormatter: Formatter<Row> = (_r, _c, _v, _col, row) => {
@@ -1545,8 +1534,7 @@ const authorFormatter: Formatter<Row> = (_r, _c, _v, _col, row) => {
 const columnOverrides: Record<string, Partial<Column<Row>>> = {
   source_ref: { width: 150 },
   kind: { width: 110 },
-  conversation_name: { width: 200 },
-  channel: { width: 130 },
+  above_ref: { width: 130 },
   contact_ref: { width: 180 },
   email: { width: 200 },
   phone: { width: 130 },
@@ -1573,24 +1561,6 @@ const columnOverrides: Record<string, Partial<Column<Row>>> = {
       collapsed: false,
     },
   },
-  account: {
-    formatter: textFormatter,
-    grouping: {
-      getter: (row: Row) => row.account ?? "",
-      formatter: groupTitle("Account"),
-      collapsed: false,
-    },
-  },
-  // Cell renders the human-readable org_name; the row also carries
-  // org_uuid (shown on hover) so filtering / scripts can target the
-  // stable opaque key.
-  org_name: {
-    width: 130,
-    formatter: (_r, _c, value, _col, row) => ({
-      text: value == null ? "" : String(value),
-      toolTip: row?.org_uuid ?? "",
-    }),
-  },
 };
 
 // Which applet serves pictures is in the frontend manifest, which may land
@@ -1609,7 +1579,7 @@ watch(frontendManifest, () => vueGrid?.slickGrid.invalidate());
 const extraColumns: Column[] = [
   {
     id: "search_indexed",
-    field: "markdown_uuid",
+    field: "document_uuid",
     name: "Indexed",
     hidden: true,
     toolTip: "Whether this row's rendered document is in the keyword index, at its current content",
@@ -1622,7 +1592,7 @@ const extraColumns: Column[] = [
   },
   {
     id: "search_embedded",
-    field: "markdown_uuid",
+    field: "document_uuid",
     name: "Embedded",
     hidden: true,
     toolTip:
@@ -1782,15 +1752,15 @@ function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
   // Optional "Filter by Notion Page" entries, populated when the right-
   // clicked row has a non-empty `notion_page_uuid`. Lets users zoom into
   // all rows on a single Notion page from any cell of any row on that
-  // page — useful because the page UUID isn't always the same as
-  // conversation_uuid (e.g. comment threads use the discussion UUID).
+  // page — useful because the page UUID isn't always the row's
+  // document's (e.g. comment threads use the discussion UUID).
   const page = anchor?.notion_page_uuid;
   const notionCtx: FilterCtx | null = page
     ? {
         key: "notion_page",
         header: "Notion Page",
         value: formatSlugUuid(
-          anchor?.conversation_uuid === page ? (anchor?.conversation_name ?? "") : "",
+          anchor?.document_uuid === page ? (anchor?.document_ref?.label ?? "") : "",
           page,
         ),
       }
@@ -1836,7 +1806,7 @@ const countSuffix = (n: number) => (n === 1 ? "" : ` (${n})`);
 /// of an address book.
 const cardsAmong = (m: MenuScope) =>
   hasContactsApp()
-    ? m.targets.filter((r) => r.contact_ref && rowKey(r) === r.markdown_uuid).map(rowKey)
+    ? m.targets.filter((r) => r.contact_ref && rowKey(r) === r.document_uuid).map(rowKey)
     : [];
 
 async function addCards(m: MenuScope) {
@@ -2111,7 +2081,7 @@ function changedColumns(row: Row | undefined): Set<string> {
   if (!names) return new Set();
   // The body is shown as Contents: its preview, or its hash when the
   // change is past the preview.
-  const asShown = (c: string) => (c === "preview" || c === "content_hash" ? "snippet" : c);
+  const asShown = (c: string) => (c === "preview" || c === "body_hash_blake3" ? "snippet" : c);
   return new Set(names.split("|").map(asShown));
 }
 

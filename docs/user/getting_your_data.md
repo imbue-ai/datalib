@@ -166,7 +166,7 @@ Every chat renders as one page, however long it runs.
   row `chat.db` holds is mirrored. Nothing changes it.
 - **Attachments are listed, not copied.** Each one shows its name, type,
   size and the path it had under `~/Library/Messages/Attachments/`, with
-  a "not yet fetched" placeholder; no bytes are kept. Cause: Datalib's
+  a "not downloaded" placeholder; no bytes are kept. Cause: Datalib's
   implementation (that folder is often tens of gigabytes, and nothing
   copies it yet). Nothing changes it.
 - **People appear as phone numbers and email addresses, not names.**
@@ -267,9 +267,9 @@ at that folder gives you their EXIF and content hashes.
   [local media](#media-local) source pointed at `<library>/originals`
   reads the files' metadata and hashes.
 - **Nothing is rendered: no photo appears in the grid or in search.**
-  Cause: Datalib's implementation; Apple Photos has no render. The grid
-  shows only Datalib's storage report for the source, and its item
-  count is the number of `ZASSET` rows. Every question about the library
+  Cause: Datalib's implementation; Apple Photos has no render. The
+  Manage screen's Items count for the source is the number of `ZASSET`
+  rows. Every question about the library
   has to be answered from the raw store with SQL.
 - **A photo deleted from the library leaves the current copy at the next
   sync, and only the store's history keeps it.** Cause: Datalib's
@@ -324,8 +324,8 @@ at that folder gives you their EXIF and content hashes.
 
 ### Reading the copy
 
-Apple Photos renders nothing: no documents, no grid rows of its own, no
-time series. The grid's only row for it is Datalib's storage report.
+Apple Photos renders nothing: no documents, no grid rows, no time
+series.
 
 The raw store, `<data_root>/<source id>/ingest/entities.doltlite_db`, is
 `Photos.sqlite` table for table, under Core Data's own names: `ZASSET`
@@ -410,7 +410,7 @@ was read stays in the copy.
 ### Reading the copy
 
 - One rendered document per child, titled with the child's name, holding every entry for that child: a heading per day, then each entry in clock order with its time, its kind, who logged it, Baby Connect's sentence for it (`Txt`) and the note typed with it (`n`). A child with no entry has no document.
-- Grid rows: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). The row's `channel` is the child's name and `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
+- Grid rows: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). Each entry is a row of its child's document, so the grid's Document column shows the child's name; `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
 - No time series and no occurrences are rendered: a weight or a temperature is an entry with text, not a number over time.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `entries` holds the entries, `kids` the children, `users` the people who logged them.
 - An entry's child is `payload.Kid`, and who logged it is `payload.By`; both are Baby Connect ids that join `kids.id` and `users.id` once cast to text. The ids are numbers larger than 2^53, so compare them as text, never as floating-point numbers.
@@ -521,6 +521,12 @@ mirroring it, so nothing is ever deleted from the copy.
   the app hides, drawn as a one-line note), or `<Network> <TYPE>` for
   any other type. Reactions are `<Network> Reaction` rows. No time
   series, no occurrences.
+- **Everyone in a chat that renders has a `Contact` card**, with their
+  names, the numbers and addresses Beeper lists for them, and the
+  avatar the app cached, under the source's one `People` place (kind
+  `People`), which has no record in Beeper. A person is known by a
+  number, an address or a Slack user; one Beeper knows only by their
+  Matrix id has no card. Your own card is marked as you.
 - **The raw store** is `<data_root>/<group>/ingest/entities.doltlite_db`.
   It holds the app's own tables under the app's own names and columns
   (`threads`, `participants`, `participant_identifiers`,
@@ -1051,8 +1057,12 @@ document of kind `Project`, with a `Project Knowledge` section per
 knowledge document. Inside a conversation, each message and each
 thinking or tool step is a row: `User Input` (what the account typed),
 `LLM Response` (by the conversation's model), `LLM Thinking` and `Tool
-Call`. A conversation in a Project sits inside that Project. Nothing is
-rendered as a time series or occurrences.
+Call`. A conversation in a Project sits inside that Project, which
+`project:` finds by name. A conversation or a Project the API
+downloaded sits under its organization, a node of kind `Claude
+Organization` that `org:` finds by name; one from an export names no
+organization and sits under none. Nothing is rendered as a time series
+or occurrences.
 
 The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`,
 with attachment bytes in `blobs.sqlite` beside it. Conversations are in
@@ -1158,10 +1168,10 @@ Each session file is one document, grid `kind` `Claude Code Session`: a
 session, or one subagent's transcript, which sits inside its session
 and is titled `<its title> — subagent of <session title>`. Sessions sit
 in a `Claude Code Project` named after the last part of their working
-directory. Each line is a row: `User Input` (what the person typed, by
-"Me"), `LLM Response` (by the model), `LLM Thinking`, `Tool Call`, `Tool
-Result`, `Harness Message` (what Claude Code wrote in the person's
-place), `Agent Prompt` (a subagent's brief) and `System`. Nothing is
+directory, which `project:` finds by that name. Each line is a row:
+`User Input` (what the person typed, by "Me"), `LLM Response` (by the
+model), `LLM Thinking`, `Tool Call`, `Tool Result`, `Harness Message`
+(what Claude Code wrote in the person's place), `Agent Prompt` (a subagent's brief) and `System`. Nothing is
 rendered as a time series or occurrences.
 
 The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`.
@@ -1261,9 +1271,9 @@ mirror.
 Each rollout is one document, grid `kind` `Codex Thread`. A sub-agent
 thread is a document of its own that sits inside its parent thread's,
 with the parent's title in its name. Threads sit in a `Codex Project`
-named after the last part of their working directory. Rows, in line
-order: `User Input` (what the person typed, by "Me"), `LLM Response`
-(by the turn's model), `LLM Thinking`, `Tool Call`, `Tool Result`,
+named after the last part of their working directory, which `project:`
+finds by that name. Rows, in line order: `User Input` (what the person
+typed, by "Me"), `LLM Response` (by the turn's model), `LLM Thinking`, `Tool Call`, `Tool Result`,
 `Harness Message` (what Codex put under the user or developer role) and
 `System` (a compaction note). Nothing is rendered as a time series or
 occurrences.
@@ -1428,9 +1438,10 @@ From `.vcf` files (`vcf`):
 - **One document per card.** A person's card renders with grid `kind`
   `Contact`; a group card (vCard 4 `KIND:group`, or Apple's and
   Fastmail's `X-ADDRESSBOOKSERVER-KIND:GROUP`) renders as `Contact
-  group`. The grid's `channel` is the address book's name, and each
-  contact is its own conversation. Nothing else is rendered: no time
-  series, no occurrences.
+  group`. Each card is its own document, under its address book where
+  the raw store names one: a node of kind `Address book`, whose name the
+  grid's In column shows. Nothing else is rendered: no time series, no
+  occurrences.
 - **The raw store** is `<data_root>/<source id>/ingest/entities.doltlite_db`.
   The cards are in `contacts`, one row per vCard, the whole card as text
   in `json_extract(payload, '$.vcard')`. Group membership is already
@@ -1552,7 +1563,10 @@ post, or a direct message, read as one transcript. Its grid rows are one
 `Discord Chat` row per document, one `Discord Message` row per message
 and `Discord Reaction` rows (the account's own reaction, and one row for
 everyone else's together). A server and a channel are places the rows
-sit in (`Discord Server`, `Discord Channel`); a DM sits in neither. No
+sit in (`Discord Server`, `Discord Channel`); a DM sits in neither.
+Every user the store holds has a `Contact` card, with their names, their
+avatar's address and, for you, your email, under the source's one
+`People` place (kind `People`), which has no record in Discord. No
 time series. The raw store is
 `<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`
 (keyed `<channel id>#<message id padded to 20 digits>`), conversations
@@ -1772,10 +1786,13 @@ description) and `Facebook Photo` rows; `Facebook Comments` with
 `Facebook Comment` and `Facebook Comment Version`; `Facebook Reactions`
 with `Facebook Reaction`; `Facebook Conversation` with `Facebook
 Message` (and `Facebook Reaction` for a reaction on a message); and
-`Contact` for a friend. A conversation's project says which Messenger
-folder Facebook filed it in (`Messenger`, `Messenger · requests`,
-`Messenger · filtered`, `Messenger · end-to-end encrypted`, …). It
-renders no time series.
+`Contact` for a friend, each under the source's one `People` place
+(kind `People`), which has no record in the export. A conversation
+sits under the Messenger folder Facebook filed it in, a node of kind
+`Facebook Inbox` (`Messenger`, `Messenger · requests`, `Messenger ·
+filtered`, `Messenger · end-to-end encrypted`, …), and a group post
+under its group, a node of kind `Facebook Group`; `project:` finds
+either by name (`project:Messenger`). It renders no time series.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`,
 and every JSON file of the export is a table in it, named after the
@@ -1979,7 +1996,7 @@ source's raw store.
 
 ### Reading the copy
 
-`file_inventory` renders no documents. Its only rows in the grid are the storage report Datalib writes about every source (provider `datalib`). Everything is in the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`: `files` has one row per file or symbolic link, `dirs` one per folder (the scan root is the row whose `id` is the empty string), and `scan_meta` one row naming the root that was scanned.
+`file_inventory` renders no documents and has no rows in the grid; the Manage screen counts its files. Everything is in the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`: `files` has one row per file or symbolic link, `dirs` one per folder (the scan root is the row whose `id` is the empty string), and `scan_meta` one row naming the root that was scanned.
 
 - **An `id` is a path relative to the scan root**, with `/` between parts and no leading `/`. The absolute path is `scan_meta.abs_path || '/' || id`.
 - **`blake3` is 32 raw bytes, not text.** Compare it as is, or show it with `hex(blake3)`, which prints uppercase hex; `lower(hex(blake3))` matches the hashes other sources store as text.
@@ -2088,7 +2105,7 @@ steps and activity; respiration and SpO₂; training and fitness), one
 daily log with a section per day, one page per activity, and one page
 of records. Grid `kind` values: `Garmin Weight` (the overview),
 `Garmin Device`, `Garmin Metrics`, `Garmin Daily Log`, `Garmin Day`,
-`Garmin Activity` (its type in `channel`), `Garmin Records`,
+`Garmin Activity` (its type on its text's second line), `Garmin Records`,
 `Garmin Record`, `Garmin Badge`, `Garmin Gear`, `Garmin Workout`,
 `Garmin Goal`.
 
@@ -2157,7 +2174,7 @@ latchkey auth set github -H "Authorization: Bearer $(pbpaste)"
 
 ### Reading the copy
 
-One rendered document per pull request, holding its description, reviews, general comments and inline review comments. In the grid, the pull request's own row has `kind = "GitHub PR"` and carries the description, so the description has no row of its own. Each comment gets a row of its own: `"GitHub Review"` for a review, `"GitHub PR Comment"` for a comment in the pull request's conversation, and `"GitHub Review Comment"` for an inline comment on the diff. Every row of one pull request shares its `conversation_uuid`. Nothing is rendered as a time series or as occurrences.
+One rendered document per pull request, holding its description, reviews, general comments and inline review comments. In the grid, the pull request's own row has `kind = "GitHub PR"` and carries the description, so the description has no row of its own. Each comment gets a row of its own: `"GitHub Review"` for a review, `"GitHub PR Comment"` for a comment in the pull request's conversation, and `"GitHub Review Comment"` for an inline comment on the diff. Every row of one pull request shares its `document_uuid`, and the pull request sits under its repository, a node of kind `GitHub repository` that `project:` finds by its full name. Nothing is rendered as a time series or as occurrences.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `pull_requests` holds one row per pull request. Its comments are in `issue_comments`, `pr_reviews` and `pr_review_comments`, each joined to it on `(repo_full_name, pr_number)`.
 
@@ -2192,7 +2209,7 @@ latchkey auth set gitlab -H "PRIVATE-TOKEN: $(pbpaste)"
 
 ### Reading the copy
 
-One rendered document per merge request, with its description and its discussions unrolled into separate notes. In the grid, the merge request's own row has `kind = "GitLab MR"` and carries the description. Each note a person wrote gets a row of its own: `"GitLab Inline Note"` for a note on the diff, and `"GitLab Discussion Note"` for any other note. Every note after the first in a discussion is a reply to that first note. Every row of one merge request shares its `conversation_uuid`. Nothing is rendered as a time series or as occurrences.
+One rendered document per merge request, with its description and its discussions unrolled into separate notes. In the grid, the merge request's own row has `kind = "GitLab MR"` and carries the description. Each note a person wrote gets a row of its own: `"GitLab Inline Note"` for a note on the diff, and `"GitLab Discussion Note"` for any other note. Every note after the first in a discussion is a reply to that first note. Every row of one merge request shares its `document_uuid`, and the merge request sits under its project, a node of kind `GitLab project` that `project:` finds by its full path. Nothing is rendered as a time series or as occurrences.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `merge_requests` holds one row per merge request. Its notes are not in a table of their own. Each `discussions` row is one thread, and the thread's notes are in the row's `payload` under `notes`, joined to the merge request on `(project_full_path, mr_iid)`. Use `json_each(payload, '$.notes')` to read them one by one, and skip notes whose `system` is true to get what a person wrote.
 
@@ -2457,16 +2474,10 @@ feed of. The Add source form ticks it; in a hand-written config, set
   wrote beside `messages.json` are stored. Cause: the export format,
   and this source makes no network requests.
 - **An attachment the export does not hold is a warning, looked for
-  again every run.** It is a `chat_attachments:<message>#<name>` row
+  again every run.** It is a `chat_attachments:<message>#<message>/<name>` row
   with reason `not_found`, and its `chat_attachments.blake3` stays NULL.
   Cause: the export format (Takeout sometimes names files it did not
   include).
-- **Two attachments with the same file name in two conversations,
-  read in one sync, can end up with the same bytes.** The bytes read in
-  one run are held by file name, so the later file of that name replaces
-  the earlier, and both messages' attachment rows point at it. Cause:
-  Datalib's implementation (an accidental limitation; not covered by a
-  test). Nothing in the config changes it.
 
 ## Google Contacts
 
@@ -2772,6 +2783,11 @@ and photos together). Grid `kind` values, document first:
 | `My Maps Map` | `My Maps Pin`, `My Maps Line`, `My Maps Shape`, `My Maps Placemark`, plus a `Note` or `Description` |
 | `Play Books Book` | `Play Books Note`, `Play Books Highlight`, `Play Books Bookmark`, `Play Books Listening Position`, `Play Books Entry`, plus a `Note` |
 
+Each document sits under its product, a node of kind `Google Product`
+named `Google Chat`, `Google Voice`, `Gemini`, `YouTube`, `Google Maps`,
+`My Maps` or `Play Books`, which `project:` finds by that name
+(`project:"Google Chat"`).
+
 It renders no time series. The raw store is
 `<data_root>/<group id>/ingest/entities.doltlite_db`, with attachment
 bytes in `blobs.sqlite` beside it. Chat is `chat_messages` (with
@@ -2826,6 +2842,73 @@ folder stays out unless `google_voice_include_spam = true`.
   newer export, and only after the sync has read every Voice file
   cleanly; if one would not read, nothing is deleted that run
   (`listing:removed_records`). Cause: the export format.
+
+## Granola
+
+`type = "granola"` — Granola's MCP server, the one it runs for AI
+clients, through latchkey's built-in `granola-mcp` (`mcp`). Copies your
+meetings and the ones shared with you: Granola's summary, the notes you
+typed, and the transcript. Each meeting becomes one document: who was
+there and when, the summary, your notes, then the transcript a turn at a
+time.
+
+Sign in once in the browser; Granola asks you to let latchkey read your
+notes:
+
+```sh
+latchkey auth browser granola-mcp
+```
+
+An empty `mcp` table copies every meeting Granola keeps. Set `since` (a
+day, an RFC 3339 instant, or an offset from the sync such as `"-90d"`)
+to copy only meetings from then on, by their calendar start. Each sync
+lists every meeting again, newest first, a hundred to a request, and
+fetches only the ones whose summary or content changed since the copy
+was made; a sync with nothing new is a request per hundred meetings and
+one more.
+
+Nothing is deleted from the copy: a meeting you delete in Granola, or
+one no longer shared with you, keeps its document. A transcript Granola
+has since deleted (its auto-deletion setting) keeps the copy Datalib
+made of it.
+
+### Limitations
+
+- **A meeting with no AI summary yet may not be copied until it has
+  one.** Granola's REST API lists only meetings with a summary; its MCP
+  server has not been seen to list one without, though that was not
+  tested. Cause: the service. Nothing in the config changes it; the
+  next sync after the summary is made copies it.
+- **Only the workspace selected in the Granola app is copied.** Granola's
+  MCP server answers for the active workspace alone. Cause: the
+  service's MCP server. Changes it: switch workspaces in the Granola
+  app, or add a second source signed in to the other one.
+- **On Granola's free plan only the last 30 days come, without
+  transcripts.** Cause: the service's plans. Nothing in the config
+  changes it.
+- **Notes your workspace made visible to everyone are left out unless
+  you asked for them.** A meeting comes when you made it, were invited
+  to it, or it was shared with you. Cause: Datalib's own implementation
+  (it reads the marks Granola gives each listed meeting). Changes it:
+  `workspace_notes = true` (default `false`).
+- **Photos and screenshots attached to a meeting are not downloaded.**
+  The meeting's `<attachments>` list is kept as Granola wrote it. Cause:
+  Datalib's own implementation. Nothing in the config changes it.
+- **Folders are kept but not shown.** A meeting's `<folders>` are in the
+  copy; the document does not list them. Cause: Datalib's own
+  implementation. Nothing in the config changes it.
+- **A second recording of one calendar event may be missed.** Granola
+  groups the captures of one event and lists one of them. Cause: the
+  service's MCP server. Nothing in the config changes it.
+- **No audio.** Granola deletes a meeting's audio once it is
+  transcribed. Cause: the service.
+
+### Reading the copy
+
+The raw store's tables and what they hold are in
+[raw stores § Granola](raw_stores.md#granola-granola). A meeting's
+document is in the app; its link to Granola is the note's own,
+`https://notes.granola.ai/d/<meeting id>`.
 
 ## IQAir AirVisual (Local)
 
@@ -2919,7 +3002,7 @@ copy without it, and `name` to override what the device says.
 The render writes one page for the whole source: a chart per quantity
 (particulates, AQI, CO₂, temperature, humidity, VOC) and a section per
 monitor. Grid `kind` values: `Sensor Timeseries` (the page) and
-`Sensor Device` (one row per monitor, its name in `channel`).
+`Sensor Device` (one row per monitor, its text starting with its name).
 
 The `render_time_series` step writes one time series per monitor and
 column, named `<serial>/<column>` (for example `<serial>/co2_ppm`),
@@ -2992,9 +3075,10 @@ then mirrors the catalog on top.
   and a problem says so until a newer backup arrives.
 - **A photo whose camera recorded no time zone is shown as if taken in
   UTC.** Cause: the file format: most older cameras record none, and the
-  offset Lightroom keeps lives only in each photo's XMP. Each such photo
-  carries a warning. `capture_time_zone` on the render step (unset
-  unless given) names the zone to use instead.
+  offset Lightroom keeps lives only in each photo's XMP. The source
+  carries one warning saying how many photos were read as UTC, and
+  `time_zone:unknown` finds them. `capture_time_zone` on the render step
+  (unset unless given) names the zone to use instead.
 - **A capture time edited in Lightroom keeps the offset from before the
   edit, and a time with no seconds or a bare date gives the photo no
   capture time at all.** Cause: Datalib's implementation: the render
@@ -3199,10 +3283,9 @@ into Linear (`uploads.linear.app` links) are not copied.
 
 ### Reading the copy
 
-Nothing is rendered: Linear has no documents, no grid rows of its own
-and nothing in search. The grid shows only the source's storage report
-(rows of kind `Source Size`, `Store` and `Table`), whose Items count is
-the number of rows in `issues`. The copy is the raw store,
+Nothing is rendered: Linear has no documents, no grid rows and nothing
+in search. Its Items count on the Manage screen is the number of rows in
+`issues`. The copy is the raw store,
 `<data_root>/<source id>/ingest/entities.doltlite_db`: one table per
 kind of Linear object, each row `(id, payload)`, `payload` the object
 as Linear's GraphQL API returned it. The main records are in `issues`,
@@ -3352,7 +3435,8 @@ shows a profile only to someone signed in.
   it (or per post you only commented on); one contact page per
   connection; and one "LinkedIn skills" page. Grid `kind` values:
   `LinkedIn Chat` and `LinkedIn Message`; `LinkedIn Post` and
-  `LinkedIn Post Message`; `Contact` (channel `Connections`);
+  `LinkedIn Post Message`; `Contact`, each under the source's one
+  `People` place (kind `People`);
   `LinkedIn Skills` and `LinkedIn Skill`. No time series, no
   occurrences.
 - **The raw store** is `<data_root>/<group id>/ingest/entities.doltlite_db`.
@@ -3367,7 +3451,8 @@ shows a profile only to someone signed in.
   conversations.
 - **Who is "me"**: your posts and comments are written as "Me" under the
   primary address in `email_addresses` (else the first listed, else your
-  name from `profile`); that label is also the `account` of every row.
+  name from `profile`); that label is also the `account` in each
+  conversation's and post's front matter.
   In messages nothing marks you: find your messages by your own profile
   link in `SENDER PROFILE URL`.
 
@@ -3470,7 +3555,7 @@ retagging. Query the raw store directly with `datalib-doltlite`:
 
 ### Limitations
 
-- **Nothing in the library is searchable or shown in the grid.** `media` renders no documents; its only grid rows are the storage report Datalib writes about every source. Everything it learns is in the raw store, for SQL. Cause: Datalib's own implementation (no render side is built). Nothing changes it.
+- **Nothing in the library is searchable or shown in the grid.** `media` renders no documents and has no rows in the grid; the Manage screen counts its files. Everything it learns is in the raw store, for SQL. Cause: Datalib's own implementation (no render side is built). Nothing changes it.
 - **Only files with a known extension are looked at.** Audio: `mp3 flac wav wave aif aiff aifc m4a m4b aac alac ogg oga opus wma`. Images: `jpg jpeg jpe png gif tif tiff dng cr2 cr3 nef arw orf raf rw2 heic heif avif webp bmp`. Video: `mp4 m4v mov avi mkv webm wmv mpg mpeg m2ts mts 3gp`. Playlists: `m3u m3u8`. The match ignores case. Anything else (`.mp2`, `.ape`, `.jxl`, `.ts`) is not seen. Cause: Datalib's own implementation. Nothing changes it.
 - **Many files are recorded with little or no metadata.** What a file is comes from its first bytes, so a file whose bytes match no format Datalib parses has `container = 'unknown'`. Tags and EXIF are read where the format allows; when a reader fails, the file is still recorded, without those fields and without any `problems` row. Cause: Datalib's own implementation (a metadata read failure is only logged at debug level). Nothing changes it.
 - **Keywords, ratings, faces and other XMP or IPTC fields are not read.** Only EXIF fields (camera, lens, exposure, GPS, capture time, `ImageDescription`, `UserComment`) and audio tags (title, artist, album, album artist, composer, genre, date, track and disc numbers) are kept. Cause: Datalib's own implementation (no XMP reader). Nothing changes it.
@@ -3697,8 +3782,10 @@ checked against its pinned sha256 on every load.
   the chapters sit under in the source's tree) and one per chapter per edition (`kind`
   `Chapter (<edition id>)`, such as `Chapter (perseus-grc2)`). Each
   section of a chapter is a grid row of its own, `kind`
-  `Section (<edition id>)`. Every row has `source_label` `Perseus` and
-  `project` `Thucydides, Histories`. No time series, no occurrences.
+  `Section (<edition id>)`. Every row has `source_label` `Perseus`, and
+  every document sits under the work, a node of kind `Work` named
+  `Thucydides, Histories`; a chapter sits in its edition (kind
+  `Edition`) inside the work. No time series, no occurrences.
 - **A chapter or section row links to the same passage on
   scaife.perseus.org** (`source_url`).
 - **Editions are linked to one another only for the pairs in
@@ -3841,7 +3928,12 @@ params name.
 - **One rendered document per chat**: a one-to-one chat, a group, or
   Note to Self, with every message in it. Grid rows have kind
   `Signal Chat` (the document) and `Signal Message` (one per message
-  shown). No time series and no other row kinds.
+  shown). No time series.
+- **Everyone the backup holds a number or an account id for has a
+  `Contact` card**, with the name the backup shows and both, under the
+  source's one `People` place (kind `People`), which has no record in
+  Signal. A group has no card, and neither have you: the backup does not
+  say your number.
 - The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`;
   attachment bytes are in `blobs.sqlite` beside it. Messages are in
   `chat_items`, chats in `chats`, people and groups in `recipients`.
@@ -4000,7 +4092,10 @@ message and one `Slack Reaction` row per reaction; the workspace, and the
 channel or DM, are places the rows sit in (`Slack Workspace`,
 `Slack Channel`, `Slack DM`). Every DM and group DM of a workspace sits
 under one place of its own, `DMs` (`Slack DMs`), which has no record in
-Slack. No time series. The raw store is
+Slack. Everyone Slack lists in the workspace has a `Contact` card, with
+their names, email where Slack gives it, title and avatar's address,
+under the workspace's `People` place (kind `People`), which has no
+record in Slack either. No time series. The raw store is
 `<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`,
 conversations in `channels`, people in `users`, bots in `bots`.
 
@@ -4219,9 +4314,11 @@ section's completed tasks, newest first, folded under "✓ N completed".
 Tasks in no section, or in a deleted section, come first, under no
 heading. A subtask whose parent is completed, deleted or in another
 project is shown at the top level. Grid rows have the kinds
-`Todoist Project` (the document), `Todoist Task` and `Todoist Comment`;
-a task or comment row's `channel` is its section's name. Nothing is
-rendered as a time series.
+`Todoist Project` (the document), `Todoist Task` and `Todoist Comment`.
+A task in a section sits under the section, a node of kind `Todoist
+section`; a project sits under the project above it; `project:` finds a
+project by name, with everything under it. Nothing is rendered as a
+time series.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`.
 Open tasks are in `items`; completed tasks are in `completed_items`,
@@ -4380,6 +4477,12 @@ its age. Its grid rows carry the kinds `WhatsApp Chat` (the chat),
 `WhatsApp Message` and `WhatsApp Reaction`. No time series and no
 occurrences.
 
+Everyone the phone's address book lists, where the backup has its
+`wa.db`, has a `Contact` card, with every name the book gives and the
+name they set themselves, their company and title, under the source's
+one `People` place (kind `People`), which has no record in WhatsApp. A
+group has no card.
+
 The raw store, `<data_root>/<group>/ingest/entities.doltlite_db`, holds
 WhatsApp's own message database (`msgstore.db`) table for table, under
 WhatsApp's table names (`jid`, `chat`, `message`, `message_media`, …),
@@ -4469,7 +4572,7 @@ The render writes one page for the whole source: a chart per quantity
 (temperature, relative humidity, liquid volume, with the water meter's
 lifetime total on a second chart), and a section per device. Grid
 `kind` values: `Sensor Timeseries` (the page) and `Sensor Device` (one
-row per device, its name in `channel`). Plots convert to SI (°C,
+row per device, its text starting with its name). Plots convert to SI (°C,
 litres); the raw store and the time series keep the unit YoLink sent.
 
 The `render_time_series` step writes one time series per device and

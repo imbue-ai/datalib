@@ -139,9 +139,11 @@ jobs:
   # The image's demo library: the TNG library, which `:ingested_tng`
   # syncs from the fixtures (tests/fixtures/README.md). Its own job, beside
   # `build` rather than a step of it, so a fixture that fails costs the
-  # images and nothing else. One leg: the stores are the same bytes on
-  # either architecture. The image jobs copy the archive into their build
-  # context, and the image unpacks it.
+  # images and the sample library and nothing else. One leg: the stores are
+  # the same bytes on either architecture. The image jobs copy the archive
+  # into their build context, and the image unpacks it. The same job builds
+  # the sample library the release publishes (`:sample_library`,
+  # docs/user/sample_library.md), with its sidecar.
   tng-library:
     name: tng-library
     runs-on: ubuntu-24.04
@@ -161,16 +163,28 @@ jobs:
       - name: Build the TNG library
         run: |
           set -euo pipefail
-          bazel build //tests/fixtures:ingested_tng -c opt --build_metadata=ROLE=CI
-          mkdir -p "${RUNNER_TEMP}/tng-library"
+          bazel build //tests/fixtures:ingested_tng //tests/fixtures/curated:tng //tests/fixtures:sample_library -c opt --build_metadata=ROLE=CI
+          mkdir -p "${RUNNER_TEMP}/tng-library" "${RUNNER_TEMP}/sample-library"
           cp bazel-bin/tests/fixtures/ingested/library.tar \
-             bazel-bin/tests/fixtures/ingested/config_body.toml "${RUNNER_TEMP}/tng-library/"
+             bazel-bin/tests/fixtures/ingested/config_body.toml \
+             bazel-bin/tests/fixtures/curated/datalib_curated.tar "${RUNNER_TEMP}/tng-library/"
+          cp bazel-bin/tests/fixtures/sample/star_trek_tng_demo_library.zip "${RUNNER_TEMP}/sample-library/"
+          cd "${RUNNER_TEMP}/sample-library"
+          sha256sum star_trek_tng_demo_library.zip > star_trek_tng_demo_library.zip.sha256
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tng-library
           overwrite: true
           path: ${{ runner.temp }}/tng-library
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-library
+          overwrite: true
+          path: ${{ runner.temp }}/sample-library
           if-no-files-found: error
           retention-days: 7
 
@@ -1119,6 +1133,7 @@ jobs:
     needs:
       - runtime
       - build
+      - tng-library
       - macos-app-verify
       - docker-publish
       - cuda
@@ -1148,6 +1163,10 @@ jobs:
         with:
           name: macos-app-dmg
           path: ${{ runner.temp }}/release-artifacts/macos-app-dmg
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sample-library
+          path: ${{ runner.temp }}/release-artifacts/sample-library
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: docker-image-digest
@@ -1230,6 +1249,7 @@ jobs:
     needs:
       - runtime
       - build
+      - tng-library
       - macos-app-verify
       - docker-publish
       - cuda
@@ -1255,6 +1275,10 @@ jobs:
         with:
           name: macos-app-dmg
           path: ${{ runner.temp }}/release-artifacts/macos-app-dmg
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sample-library
+          path: ${{ runner.temp }}/release-artifacts/sample-library
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: docker-image-digest

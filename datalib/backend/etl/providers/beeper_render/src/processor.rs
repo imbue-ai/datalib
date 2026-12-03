@@ -5,7 +5,11 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_beeper_config::BeeperRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_contact_common::{emit_directory, PEOPLE_RENDER_UNIT};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+};
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
 pub fn plan_render(
@@ -43,15 +47,28 @@ impl SourceRender for BeeperRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        use crate::render::{parse::parse, render::render_all};
+        use crate::render::{parse::parse, people, render::render_all};
         let parsed = parse(
             raw_path,
             ctx.name,
             self.networks.as_deref(),
             ctx.raw_range(),
+            ctx.raw_range().is_stale(PEOPLE_RENDER_UNIT),
         )
         .with_context(|| format!("beeper parse {}", raw_path.display()))?;
         let raw_db_path = datalib_etl::doltlite_raw::db_path_for(raw_path);
+        emit_directory(
+            ctx,
+            &Containers {
+                render_unit_key: PEOPLE_RENDER_UNIT,
+                reads: people::PEOPLE_READ,
+                provider: Provider::Beeper,
+                source_label: people::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            &people::people_profile(),
+            || people::directory(ctx.name, &parsed.directory, &raw_db_path),
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let summary = render_all(
             &parsed,
@@ -73,7 +90,7 @@ impl SourceRender for BeeperRender {
             ),
         )?;
         for u in &summary.unrendered {
-            ctx.report_document_failed(&u.markdown_uuid, &u.why, Some(self.render_version()))?;
+            ctx.report_document_failed(&u.document_uuid, &u.why, Some(self.render_version()))?;
         }
         // A room this run looked at that has no event left builds no
         // chat, so chat-common never sees it: it is declared with no

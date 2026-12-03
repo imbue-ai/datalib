@@ -192,8 +192,7 @@ const PHOTOS: Sql = test_sql!(
      JOIN google_photos_bookkeeping b ON b.id = p.id WHERE p.blake3 IS NOT NULL ORDER BY p.id"
 );
 const PROBLEMS: Sql = test_sql!("SELECT scope_key FROM problems ORDER BY scope_key");
-const TOKEN: Sql =
-    test_sql!("SELECT last_seen_at_utc FROM sync_scope_state WHERE scope LIKE '%:sync_token'");
+const TOKEN: Sql = test_sql!("SELECT token FROM sync_scope_state WHERE scope LIKE '%:sync_token'");
 
 fn dirs(d: &tempfile::TempDir, n: usize) -> (Vec<PathBuf>, PathBuf) {
     let tapes: Vec<PathBuf> = (0..n).map(|i| d.path().join(format!("run{i}"))).collect();
@@ -827,4 +826,80 @@ async fn another_account_replaces_the_one_before() {
         "{third:?}"
     );
     assert_eq!(strings(&store, TOKEN).await, ["s1"]);
+}
+
+/// The step's download filled no keys for the photos it stored, so a
+/// contact's page, which links its photo by key, drew it as not
+/// downloaded. Run as the step runs it, every stored photo has its key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_steps_download_gives_every_photo_its_key() {
+    use datalib_etl::control::DownloadControl;
+    use datalib_etl::download_metrics::DownloadMetrics;
+    use datalib_etl::processor::{PlanContext, RunCtx};
+    use datalib_etl::progress::Progress;
+
+    let d = tempfile::tempdir().unwrap();
+    let (tapes, store) = dirs(&d, 1);
+    fixture(
+        &tapes[0],
+        &connections_url(None, None),
+        page(
+            vec![
+                person(
+                    "c1",
+                    "William T. Riker",
+                    Some(&link("riker-1")),
+                    &["myContacts"],
+                ),
+                person("c3", "Tasha Yar", Some(&link("yar-1")), &["myContacts"]),
+            ],
+            None,
+            Some("s1"),
+        ),
+    );
+    photo(&tapes[0], &link("riker-1"), 200, "image/png");
+    photo(&tapes[0], &link("yar-1"), 200, "image/png");
+
+    let mut config: ContactsConfig = serde_json::from_value(json!({"google": {}})).unwrap();
+    config.common.resolve_paths(store.clone());
+    let planned = datalib_etl_contacts::processor::plan_ingest(
+        PlanContext {
+            name: "contacts".into(),
+        },
+        config,
+    )
+    .unwrap();
+    let (progress, control, now) = (
+        Progress::noop(),
+        DownloadControl::default(),
+        "2026-05-21T12:00:00+00:00".to_string(),
+    );
+    let ctx = RunCtx::new(
+        "contacts",
+        &store,
+        &now,
+        &progress,
+        &control,
+        DownloadMetrics::new(),
+    );
+    playback::scope(&tapes[0], planned[0].run(&ctx))
+        .await
+        .unwrap();
+
+    let db = RawDb::open(&db_path_for(&store)).await.unwrap();
+    let stored: Vec<String> =
+        test_sql!("SELECT photo_source FROM google_photos WHERE blake3 IS NOT NULL ORDER BY 1")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+    let keyed: Vec<String> =
+        test_sql!("SELECT ref FROM refs WHERE edge = 'google_photos' ORDER BY 1")
+            .query_scalar()
+            .fetch_all(db.cas().unwrap().pool())
+            .await
+            .unwrap();
+    db.close().await;
+    assert_eq!(stored.len(), 2, "both photos are stored");
+    assert_eq!(keyed, stored, "every stored photo has its key");
 }

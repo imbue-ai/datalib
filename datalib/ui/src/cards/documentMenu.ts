@@ -3,14 +3,14 @@
 // document's chip offers the part of it a chip can do
 // (documentChip.ts). Pure; the card showing the document does what an
 // entry names (DocCard.ce.vue).
-import type { ChatResponse } from "@/api";
+import type { DocumentResponse } from "@/api";
 import { filePathFromUrl } from "@/desktop";
 import { outsideLink } from "@/outsideLink";
 import { writeDoc } from "@/uri";
 
 export type DocumentAbout = Pick<
-  ChatResponse,
-  "markdown_uuid" | "name" | "source_label" | "source_url" | "source_ref"
+  DocumentResponse,
+  "document_uuid" | "name" | "source_label" | "source_url" | "source_ref"
 >;
 
 export type DocumentAction =
@@ -47,12 +47,12 @@ export function documentTitle(doc: DocumentAbout): string {
 
 /** `datalib:doc/<Title>-<uuid>`, what the title bar's 🔗 copies. */
 export function documentLink(doc: DocumentAbout): string {
-  return writeDoc({ page: doc.markdown_uuid, section: null }, doc.name ?? "");
+  return writeDoc({ page: doc.document_uuid, section: null }, doc.name ?? "");
 }
 
 /** `Title (datalib:doc/<uuid>)`, as a group chip copies itself. */
 export function documentCopyText(doc: DocumentAbout): string {
-  const name = writeDoc({ page: doc.markdown_uuid, section: null });
+  const name = writeDoc({ page: doc.document_uuid, section: null });
   return `${documentTitle(doc)} (${outsideLink(name)})`;
 }
 

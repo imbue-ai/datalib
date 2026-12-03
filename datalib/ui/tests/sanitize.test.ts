@@ -154,6 +154,71 @@ describe("sanitizeRenderedHtml", () => {
     const chart = `<div class="time-series-chart" data-time-series="a-1 b-2"></div>`;
     expect(sanitizeRenderedHtml(chart)).toBe(chart);
   });
+
+  it("draws a file key not held as its name, and drops its player", () => {
+    const key = "/data/slack/ingest/ref/slack_attachments/F0DELTA";
+    const html =
+      `<p><img src="${key}" alt="shield"></p>` +
+      `<audio controls src="${key}"></audio><p><a href="${key}">shield.png</a> — 2 KiB</p>`;
+    const drawn = sanitize(html, { held: () => false });
+    expect(drawn.keys).toEqual([key, key, key]);
+    const root = document.createElement("div");
+    root.innerHTML = drawn.html;
+    expect(root.querySelector("img, audio, a")).toBeNull();
+    expect(Array.from(root.querySelectorAll("span.file-missing"), (s) => s.textContent)).toEqual([
+      "shield — not downloaded",
+      "shield.png — not downloaded",
+    ]);
+    const held = sanitize(html, { held: () => true });
+    expect(held.html).toContain(`<img src="${key}" alt="shield">`);
+  });
+
+  it("holds back a third party's image named by its key until the key is held", () => {
+    const url = "https://cdn.example/a.png";
+    const key = `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(url)}`;
+    const html = `<p><img src="${key}" alt="shield"></p>`;
+
+    const unheld = sanitize(html, { held: () => false });
+    expect(unheld.keys).toEqual([key]);
+    expect(unheld.remote).toEqual([
+      { url, host: "cdn.example", kind: "image", loaded: false, key },
+    ]);
+    const root = document.createElement("div");
+    root.innerHTML = unheld.html;
+    const img = root.querySelector("img")!;
+    expect(img.getAttribute("src")).toBeNull();
+    expect(img.getAttribute("data-remote-src")).toBe(url);
+    expect(img.classList.contains("remote-blocked")).toBe(true);
+    expect(img.classList.contains("remote-waiting")).toBe(false);
+    expect(root.querySelector("span.file-missing")).toBeNull();
+
+    const letLoad = sanitize(html, { held: () => false, accept: (u) => u === url });
+    expect(letLoad.html).toContain("remote-waiting");
+    expect(letLoad.html).not.toContain("/api/remote_media");
+
+    const held = sanitize(html, { held: () => true });
+    expect(held.html).toContain(`<img src="${key}" alt="shield">`);
+    expect(held.remote).toEqual([{ url, host: "cdn.example", kind: "image", loaded: true, key }]);
+  });
+
+  it("holds back a srcset of third parties' keys unless every one is held", () => {
+    const key = (u: string) =>
+      `/data/mail/ingest/ref/email_remote_media/${encodeURIComponent(`https://cdn.example/${u}`)}`;
+    const srcset = `${key("a1.png")} 1x, ${key("a2.png")} 2x`;
+    const html = `<img srcset="${srcset}">`;
+    const half = sanitize(html, { held: (k) => k === key("a1.png") });
+    expect(half.keys).toEqual([key("a1.png"), key("a2.png")]);
+    expect(half.html).toContain(
+      `data-remote-srcset="https://cdn.example/a1.png 1x, https://cdn.example/a2.png 2x"`,
+    );
+    expect(half.html).not.toContain(" srcset=");
+    expect(sanitize(html, { held: () => true }).html).toContain(`srcset="${srcset}"`);
+  });
+
+  it("drops a missing file's id a body writes itself", () => {
+    const missing = `<span class="file-missing" data-ref="F_DELTA_SHIELD" data-key="/data/a/ingest/ref/b/c">delta_shield.png</span>`;
+    expect(sanitize(missing).html).toBe(`<span class="file-missing">delta_shield.png</span>`);
+  });
 });
 
 /// Every URL in the rendered body the browser would fetch on its own,

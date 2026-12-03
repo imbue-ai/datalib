@@ -6,9 +6,9 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 # cannot produce a plain SQLite file).
 genrule(
     name = "tng_library",
-    srcs = ["//tests/fixtures:make_apple_photos_library.py"],
     outs = ["tng_library/Tng.photoslibrary/database/Photos.sqlite"],
-    cmd = "python3 $(execpath //tests/fixtures:make_apple_photos_library.py) $@",
+    cmd = "$(execpath //tests/fixtures:make_apple_photos_library) $@",
+    tools = ["//tests/fixtures:make_apple_photos_library"],
     visibility = ["//datalib:__subpackages__"],
 )
 

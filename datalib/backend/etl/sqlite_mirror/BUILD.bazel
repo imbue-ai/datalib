@@ -16,9 +16,9 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 # exactly this: fixture / test-pipeline tooling.
 genrule(
     name = "tng_catalog",
-    srcs = ["//tests/fixtures:make_lightroom_catalog.py"],
     outs = ["tng_catalog/TngCatalog.lrcat"],
-    cmd = "python3 $(execpath //tests/fixtures:make_lightroom_catalog.py) $@",
+    cmd = "$(execpath //tests/fixtures:make_lightroom_catalog) $@",
+    tools = ["//tests/fixtures:make_lightroom_catalog"],
     visibility = [
         "//datalib:__subpackages__",
         "//tests/fixtures:__pkg__",

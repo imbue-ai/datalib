@@ -61,7 +61,12 @@ published from a local machine — the tag is the trigger.
    `bazel run //datalib/backend/datalib_step:raw_shapes.update`, and if
    `datalib/backend/datalib_step/raw_shapes/current.json` differs from
    the newest `<version>.json` beside it, copy it to `X.Y.Z.json`
-   (`raw_shapes/README.md`).
+   (`raw_shapes/README.md`). Do the same for the curated stores:
+   `bazel run //tests/fixtures/curated:freeze -- X.Y.Z`, then
+   `bazel test //datalib/backend/curated_overlay:tng_overlay_test`; if
+   it says the new set is in the shape of the one before, delete
+   `tests/fixtures/curated/shapes/X.Y.Z/`
+   (`datalib/backend/curated_overlay/README.md` §"At a release").
 4. Run `tools/repin_cargo.sh` to refresh
    `datalib/backend/Cargo.lock`. Do **not** rely on
    `CARGO_BAZEL_REPIN=1 bazel test //...` for this — when every target
@@ -219,6 +224,24 @@ published from a local machine — the tag is the trigger.
     DOCKER_CONFIG="$D" uv run python scripts/release/pin_release.py vX.Y.Z
     rm -rf "$D"
     ```
+    In the same PR, pin the release's sample library for the upgrade
+    test (`docs/dev/plans/sample_library.md`), once its attestation
+    checks out:
+
+    ```sh
+    gh release download vX.Y.Z -p 'star_trek_tng_demo_library.zip*' -D /tmp/sample-vX.Y.Z
+    gh attestation verify /tmp/sample-vX.Y.Z/star_trek_tng_demo_library.zip \
+      --repo imbue-ai/datalib \
+      --signer-workflow imbue-ai/datalib/.github/workflows/release.yml \
+      --source-ref refs/tags/vX.Y.Z
+    cat /tmp/sample-vX.Y.Z/star_trek_tng_demo_library.zip.sha256
+    ```
+
+    Add `("X.Y.Z", "<that sha256>")` to `SAMPLE_LIBRARIES` in
+    `MODULE.bazel`, and `"X.Y.Z=$(rlocationpath
+    @sample_library_X_Y_Z//file)"` to `SAMPLES`, with the label in
+    `data`, on `//datalib/backend/dag:sample_upgrade_test`. Run that test
+    before you push.
 13. Bump the pin in DWT, `imbue-ai/default-workspace-template`
     (§"Updating DWT"). Only after step 11 — every pin there is a
     tag-relative URL that has to resolve when a workspace first uses

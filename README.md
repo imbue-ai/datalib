@@ -46,6 +46,21 @@ Three ways in, from least to most hands-on:
    `datalib-step help` prints it and every doc it links to, no checkout
    needed; [`AGENTS.md`](AGENTS.md) is for one working on the code.
 
+Just looking? Every release publishes a
+[**sample library**](docs/user/sample_library.md),
+`star_trek_tng_demo_library.zip`: made-up data from the world of *Star
+Trek: The Next Generation* across 27 sources, already synced. Unzip it
+and open the folder in the app to try search, the documents, contacts
+and annotations without handing Datalib anything of yours; syncing it
+reaches nothing outside the folder.
+
+The sample library also shows that a library is nothing but its files.
+A release's build machine syncs it and zips the folder; you unzip it on
+another computer, at whatever path you like, and it opens with nothing
+to rebuild. Backing up, moving and restoring your own library is the
+same copy, made while the app is quit
+([Backing up a library](docs/user/backing_up.md)).
+
 Cautious? The [Docker image](docs/user/docker.md) keeps the binaries
 and your credentials inside a container that sees only the folders
 you mount, and it comes with a demo library already loaded, so you can
@@ -152,6 +167,7 @@ welcome.
     <td align="center" width="16%"><a href="docs/user/getting_your_data.md#gitlab"><img src="datalib/ui/src/assets/gitlab.svg" width="40" height="40" alt=""><br><b>GitLab</b></a></td>
   </tr>
   <tr>
+    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#granola"><img src="datalib/ui/src/assets/granola.svg" width="40" height="40" alt=""><br><b>Granola</b></a></td>
     <td align="center" width="16%"><a href="docs/user/getting_your_data.md#todoist"><img src="datalib/ui/src/assets/todoist.svg" width="40" height="40" alt=""><br><b>Todoist</b></a></td>
     <td align="center" width="16%"><a href="docs/user/getting_your_data.md#yolink"><img src="datalib/ui/src/assets/yolink.png" width="40" height="40" alt=""><br><b>YoLink</b></a></td>
   </tr>
@@ -269,6 +285,10 @@ Near term, we want to be able to ingest and understand many data sources:
   one's schema rather than forcing it into ours.
 - **Local-first** — file-based storage; views and processing work
   offline.
+- **Portable** — a library is one folder, so copying the folder backs
+  it up, moves it to another machine, or restores it. Every release's
+  sample library is such a copy, made on the build machine and opened
+  on yours.
 - **Incremental** — cheap to keep up to date.
 - **Stable identity** — a message keeps its id through content edits, so
   links to it survive.
@@ -317,6 +337,8 @@ the commit history and per-sync diffs in
 
 - [**First-time user guide**](docs/user/first_time_user.md) — install
   the CLI and mirror your own data.
+- [**Sample library**](docs/user/sample_library.md) — made-up data to
+  try the app on, published with every release.
 - [**Getting your data**](docs/user/getting_your_data.md) — per-source
   credentials and exports.
 - [**Backing up a library**](docs/user/backing_up.md) — what to copy,

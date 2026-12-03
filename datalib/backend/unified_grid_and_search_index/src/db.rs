@@ -3,20 +3,11 @@
 //! [`crate::dolt_repo::DoltRepo`].
 
 use crate::group::like_pattern;
-use crate::query::{Field, FilterTerm, ParsedQuery};
+use crate::query::{Field, FilterTerm, ParsedQuery, SaidRows};
 use crate::terms_keys::{self, Cells, TermsKey, TermsValue};
 use datalib_query::table::{Column, FreeText, SearchTable};
 use datalib_schema::grid_rows::{GridRowColumn, INDEXES as GRID_ROWS_INDEXES};
-use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTermKind, FROM_THE_DOCUMENT};
-
-/// The source id datalib's own rows are filed under — the storage
-/// reports, which describe a source's mirror rather than belonging to
-/// it. Same spelling as their `provider` tag, because that tag is what
-/// the filter and the Source column both test.
-pub fn datalib_source_id() -> &'static str {
-    Provider::Datalib.as_str()
-}
 
 /// Per-conversation header data read from `grid_rows`. The chat preview
 /// renders the markdown body verbatim and pulls the page header from here —
@@ -27,9 +18,9 @@ pub struct ChatMeta {
     /// document view keys its per-source settings on.
     pub source_id: Option<String>,
     pub name: Option<String>,
-    pub account: Option<String>,
-    pub project: Option<String>,
-    pub channel: Option<String>,
+    /// The nodes above the document, top first: its channel and
+    /// workspace, its folders.
+    pub above: Vec<crate::search::AboveNode>,
     pub created_at: Option<String>,
     pub source_label: Option<String>,
     /// Canonical web URL back to the provider, used for the page-level
@@ -51,6 +42,7 @@ fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
     let starts_at_a_key = q.terms.iter().any(|t| match t.field {
         Field::Column(key) => !t.negate && t.value != ANY_VALUE && starts_an_index(key.column),
         Field::At => !t.negate,
+        Field::Under(_) => !t.negate && t.value != ANY_VALUE,
         Field::Before
         | Field::After
         | Field::Is(_)
@@ -102,6 +94,7 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
             Field::Names => names_clause(set, term),
             Field::Text => text_clause(set, pk, term),
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
+            Field::Under(under) => crate::under_node::clause(under, &term.value, term.negate),
             Field::Before | Field::After | Field::Is(_) | Field::Column(_) => {
                 (String::new(), Vec::new())
             }
@@ -203,8 +196,8 @@ pub const DOCUMENTS_INDEX: &str = "grid_rows_by_is_document";
 
 /// What [`matching_sql`] reads of each row kept: the row, its document and
 /// whether it is the document's own; or each document once.
-pub const KEPT_ROWS: &str = "r.uuid AS uuid, d.uuid AS markdown_uuid, r.is_document AS is_document";
-pub const KEPT_DOCUMENTS: &str = "DISTINCT d.uuid AS markdown_uuid";
+pub const KEPT_ROWS: &str = "r.uuid AS uuid, d.uuid AS document_uuid, r.is_document AS is_document";
+pub const KEPT_DOCUMENTS: &str = "DISTINCT d.uuid AS document_uuid";
 
 /// The `columns` of every row of a document that `q`'s terms keep, and
 /// the values to bind: what a search narrows by before it ranks. The
@@ -245,7 +238,8 @@ fn documents_and_sources_only(q: &ParsedQuery<GridRowColumn>) -> bool {
             | Field::Terms(_)
             | Field::Text
             | Field::Names
-            | Field::At => false,
+            | Field::At
+            | Field::Under(_) => false,
         })
 }
 
@@ -267,7 +261,7 @@ fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<Str
             "{set}{pk} {not}IN (SELECT s.uuid FROM search_fts f \
              JOIN search_sections s ON s.section_id = f.rowid \
              WHERE search_fts MATCH ? AND s.uuid IS NOT NULL \
-             UNION SELECT d.markdown_uuid FROM search_fts f \
+             UNION SELECT d.document_uuid FROM search_fts f \
              JOIN search_sections s ON s.section_id = f.rowid \
              JOIN search_documents d ON d.doc_id = s.doc_id WHERE search_fts MATCH ?)"
         ),
@@ -311,13 +305,96 @@ fn codes(kinds: &[SearchTermKind]) -> String {
         .join(", ")
 }
 
-/// The rows whose search terms of `key`'s kinds hold `value`, as one
-/// clause over `pk` and the values it binds. The kinds are the enum's own
-/// codes, so they are written in; the value is bound.
+/// The rows whose search terms of `key`'s kinds hold `value`, or that
+/// what a person said matching it is about ([`FilterTerm::said`]), as one
+/// clause and the values it binds. The kinds are the enum's own codes, so
+/// they are written in; the value is bound.
 fn terms_clause<C>(set: &str, key: &TermsKey, term: &FilterTerm<C>) -> (String, Vec<String>) {
     if let Some(clause) = cell_clause(key, term) {
         return (clause, Vec::new());
     }
+    let said = term.said.as_ref().map(|rows| said_clause(set, rows));
+    let kinds = key.kinds();
+    let indexed = (!kinds.is_empty()).then(|| indexed_terms_clause(set, key, term));
+    let not = if term.negate { "NOT " } else { "" };
+    match (indexed, said) {
+        (Some(indexed), None) => indexed,
+        (indexed, said) => {
+            let mut arms: Vec<String> = Vec::new();
+            let mut bound: Vec<String> = Vec::new();
+            for (clause, values) in [indexed.map(|(c, v)| (unnegated(c), v)), said]
+                .into_iter()
+                .flatten()
+                .filter(|(c, _)| !c.is_empty())
+            {
+                arms.push(clause);
+                bound.extend(values);
+            }
+            let any = match arms.as_slice() {
+                [] => "0".to_string(),
+                [one] => one.clone(),
+                _ => format!("({})", arms.join(" OR ")),
+            };
+            (format!("{not}{any}"), bound)
+        }
+    }
+}
+
+/// An indexed terms clause as the rows it keeps, whatever its term's `-`.
+fn unnegated(clause: String) -> String {
+    clause.replacen("rowid NOT IN ", "rowid IN ", 1)
+}
+
+/// The rows what a person said is about: a document's rows, a row
+/// itself, what is directly in or filed under a place, and every row with
+/// one of a person's handles in any part; each arm only where it has
+/// anything, so a search asks only of the indexes it needs.
+fn said_clause(set: &str, rows: &SaidRows) -> (String, Vec<String>) {
+    let json = |v: &[String]| serde_json::Value::from(v.to_vec()).to_string();
+    let mut arms: Vec<String> = Vec::new();
+    let mut bound: Vec<String> = Vec::new();
+    if !rows.documents.is_empty() {
+        arms.push("document_uuid IN (SELECT value FROM json_each(?))".to_string());
+        bound.push(json(&rows.documents));
+    }
+    if !rows.rows.is_empty() {
+        arms.push("uuid IN (SELECT value FROM json_each(?))".to_string());
+        bound.push(json(&rows.rows));
+    }
+    if !rows.places.is_empty() {
+        arms.push(
+            "(place_uuid IN (SELECT value FROM json_each(?)) OR document_uuid IN \
+             (SELECT node_uuid FROM filings INDEXED BY filings_by_under \
+              WHERE under_uuid IN (SELECT value FROM json_each(?))))"
+                .to_string(),
+        );
+        bound.extend([json(&rows.places), json(&rows.places)]);
+    }
+    if !rows.handles.is_empty() {
+        let people: Vec<SearchTermKind> =
+            terms_keys::key("with").map_or_else(Vec::new, |k| k.kinds());
+        arms.push(format!(
+            "{set}rowid IN (SELECT t.row_id FROM terms t WHERE t.kind IN ({}) \
+             AND t.val_id IN (SELECT val_id FROM vals \
+                              WHERE value IN (SELECT value FROM json_each(?))))",
+            codes(&people)
+        ));
+        bound.push(json(&rows.handles));
+    }
+    let clause = match arms.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        _ => format!("({})", arms.join(" OR ")),
+    };
+    (clause, bound)
+}
+
+/// The rows whose search terms of `key`'s kinds hold `value`.
+fn indexed_terms_clause<C>(
+    set: &str,
+    key: &TermsKey,
+    term: &FilterTerm<C>,
+) -> (String, Vec<String>) {
     let (matched, bound) = match terms_keys::value_of(key, &term.value, term.quoted, ANY_VALUE) {
         TermsValue::Any => (String::new(), Vec::new()),
         // `vals_nocase` and `names_by_name` serve each `=`: a whole value,
@@ -555,27 +632,25 @@ mod tests {
     /// with none, an empty one included; nothing is bound.
     #[test]
     fn a_star_is_any_value_and_its_negation_none() {
-        let (sql, params) = build_where(&parse_query("project:* -channel:*"));
+        let (sql, params) = build_where(&parse_query("kind:* -diff_changed_columns:*"));
         assert_eq!(
             sql,
-            " WHERE (project IS NOT NULL AND project != '') AND (channel IS NULL OR channel = '')"
+            " WHERE (kind IS NOT NULL AND kind != '') AND (diff_changed_columns IS NULL OR diff_changed_columns = '')"
         );
         assert!(params.is_empty(), "{params:?}");
     }
 
-    /// What a row's `source_id` is, storage rows filed under datalib
-    /// included, is decided once when the row is written
-    /// (`grid_rows::filed_under`); the filter only compares, so the
-    /// `(source_id, …)` index can serve it.
+    /// A row's `source_id` is set once when the row is written; the filter
+    /// only compares, so the `(source_id, …)` index can serve it.
     #[test]
     fn source_id_filter_is_equality_on_the_column() {
         let (sql, params) = build_where(&parse_query("source:slack_work"));
         assert_eq!(sql, " WHERE source_id = ?");
         assert_eq!(params, vec!["slack_work"]);
 
-        let (sql, params) = build_where(&parse_query("-source:datalib"));
+        let (sql, params) = build_where(&parse_query("-source:slack_work"));
         assert_eq!(sql, " WHERE (source_id IS NULL OR source_id != ?)");
-        assert_eq!(params, vec!["datalib"]);
+        assert_eq!(params, vec!["slack_work"]);
     }
 
     /// A person key reads the attached search terms: a handle by its one
@@ -648,8 +723,8 @@ mod tests {
 
     #[test]
     fn negated_filter_keeps_nulls() {
-        let (sql, _) = build_where(&parse_query("-channel:announce"));
-        assert!(sql.contains("(channel IS NULL OR channel != ?)"));
+        let (sql, _) = build_where(&parse_query("-kind:Note"));
+        assert!(sql.contains("(kind IS NULL OR kind != ?)"), "{sql}");
     }
 
     /// `change:` is `diff_status`; negated it keeps NULL, so
@@ -672,8 +747,9 @@ mod tests {
     /// since the column keeps the source's spelling. Any other id as typed.
     #[test]
     fn a_uuid_value_is_compared_as_it_is_stored() {
-        let (sql, params) = build_where(&parse_query("account:1701D000abcd4e00A0000000000000ef"));
-        assert_eq!(sql, " WHERE account = ?");
+        let (sql, params) =
+            build_where(&parse_query("notion_page:1701D000abcd4e00A0000000000000ef"));
+        assert_eq!(sql, " WHERE notion_page_uuid = ?");
         assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"]);
         let (sql, params) = build_where(&parse_query("id:1701D000abcd4e00A0000000000000ef"));
         assert_eq!(

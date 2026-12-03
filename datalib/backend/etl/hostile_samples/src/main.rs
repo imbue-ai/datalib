@@ -35,7 +35,8 @@ use datalib_etl_chat_common::{
 };
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_github_render::render::PROFILE as GITHUB;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::MessageHeader;
@@ -180,7 +181,7 @@ fn header_and_title() -> Vec<Document> {
     let title = Title {
         text: &text,
         suffix: Some(&suffix),
-        markdown_uuid: Some("00000000-0000-8000-8000-000000000001"),
+        document_uuid: Some("00000000-0000-8000-8000-000000000001"),
         source_url: None,
     }
     .render();
@@ -199,9 +200,9 @@ fn header_and_title() -> Vec<Document> {
 }
 
 /// Each document as `(name, markdown)`, named by its family and uuid.
-fn named(docs: Vec<RenderedMarkdown>, family: &str) -> Vec<(String, String)> {
+fn named(docs: Vec<RenderedDocument>, family: &str) -> Vec<(String, String)> {
     docs.into_iter()
-        .map(|d| (format!("{family}: {}", d.markdown_uuid), join(&d.sections)))
+        .map(|d| (format!("{family}: {}", d.document_uuid), join(&d.sections)))
         .collect()
 }
 
@@ -218,6 +219,7 @@ fn chat_common() -> Result<Vec<Document>> {
         render_version: 1,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     };
     let item = |uuid: &str, author: String, text: Option<String>| NormalizedChatItem {
         reply_to: None,
@@ -261,6 +263,7 @@ fn chat_common() -> Result<Vec<Document>> {
         byte_len: Some(1701),
         source_url: url,
         ref_id: None,
+        key: None,
     };
 
     let mut said = item(
@@ -295,7 +298,7 @@ fn chat_common() -> Result<Vec<Document>> {
     ];
     let chat = NormalizedChat {
         named_after: Vec::new(),
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: Vec::new(),
         id: "hostile-chat".into(),
         containers: Vec::new(),
@@ -309,10 +312,8 @@ fn chat_common() -> Result<Vec<Document>> {
         external_id: Some(f.hostile("chat external id")),
         upstream_account: None,
         source_url: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
+            document_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
             source_ref: None,
             items: vec![said, system, files],
             orphan_reactions: vec![OrphanReactions {
@@ -330,6 +331,7 @@ fn chat_common() -> Result<Vec<Document>> {
         &profile,
         &[chat],
         "hostile",
+        "hostile/ingest",
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {
@@ -496,7 +498,6 @@ fn contacts() -> Result<Vec<Document>> {
         source_label: "Contacts".into(),
         contact_kind: datalib_schema::kinds::Kind::new("Contact"),
         contact_entity_kind: "contact",
-        account: None,
         render_version: 1,
     };
     let mut docs = Vec::new();
@@ -544,6 +545,9 @@ fn forge() -> Result<Vec<Document>> {
         to_ref_key: "base_ref",
         number_sigil: '#',
         reviews: true,
+        hosts: GITHUB.hosts,
+        attachments: GITHUB.attachments,
+        remote_media: GITHUB.remote_media,
         render_version: 1,
     };
     let cr = ChangeRequest {
@@ -585,7 +589,7 @@ fn forge() -> Result<Vec<Document>> {
         path: Some(f.hostile("comment path")),
         line: Some(3),
         commit_sha: None,
-        created_at: f.hostile("comment created at"),
+        created_at: Some(f.hostile("comment created at")),
         updated_at: None,
         state: Some(f.hostile("comment state")),
     };
@@ -599,6 +603,7 @@ fn forge() -> Result<Vec<Document>> {
         &profile,
         &parsed,
         "hostile",
+        "github/ingest",
         &Progress::noop(),
         &mut |doc| {
             docs.push(doc);

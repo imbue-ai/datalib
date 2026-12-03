@@ -15,17 +15,18 @@ use serde_json::Value;
 use datalib_etl_github::ingest::db::{db_path_for, LoadedChild, LoadedRaw, RawDb};
 
 use datalib_etl_forge_render_common::{
-    opt_str, str_field, ChangeRequest, Comment, Container, Parsed, Section,
+    opt_str, str_field, ChangeRequest, Comment, Container, Parsed, Section, ACCOUNT_TABLE,
 };
 
 use super::ids::{KIND_ISSUE_COMMENT, KIND_PR_REVIEW, KIND_PR_REVIEW_COMMENT};
 
 /// Every table a PR's document reads; the forward scan diffs each.
-const TABLES: [&str; 4] = [
+const TABLES: [&str; 5] = [
     "pull_requests",
     "issue_comments",
     "pr_reviews",
     "pr_review_comments",
+    ACCOUNT_TABLE,
 ];
 
 /// Read raw payloads out of the doltlite DB. `path` may be either a
@@ -212,7 +213,7 @@ fn push_children(
             continue;
         }
         let p = &c.payload;
-        let created_at = str_field(p, child.created_at);
+        let created_at = opt_str(p, child.created_at);
         let inline = child.section == Section::Inline;
         let review = child.section == Section::Review;
         out.push(Comment {
@@ -221,7 +222,7 @@ fn push_children(
                 &c.repo_full_name,
                 child.entity,
                 id,
-                Some(&created_at),
+                created_at.as_deref(),
             )
             .uuid,
             table: child.table,
@@ -266,7 +267,7 @@ fn login(p: &Value) -> Option<String> {
 }
 
 #[cfg(test)]
-mod no_data_tests {
+mod tests {
     use super::*;
 
     /// A source that has never been downloaded renders as empty, not
@@ -290,5 +291,69 @@ mod no_data_tests {
         assert_eq!(before.uuid, after.uuid);
         assert_eq!(before.upstream_id, "1701");
         assert_eq!(before.entity_kind, "repository");
+    }
+
+    /// A review its author has not submitted yet is `PENDING`, and
+    /// GitHub sends it with `submitted_at: null`. It renders with no time
+    /// rather than as an empty stamp, which the grid row refused as a
+    /// `created_at` that would not parse.
+    #[test]
+    fn a_pending_review_has_no_time_and_no_problem() {
+        use datalib_etl_github::ingest::db::LoadedPullRequest;
+        use serde_json::json;
+
+        let raw = LoadedRaw {
+            pull_requests: vec![LoadedPullRequest {
+                id: "enterprise-d/warp#7".into(),
+                repo_full_name: "enterprise-d/warp".into(),
+                pr_number: 7,
+                payload: json!({
+                    "number": 7,
+                    "title": "Realign the nacelles",
+                    "created_at": "2364-02-11T11:33:35Z",
+                    "user": {"login": "geordi"},
+                }),
+            }],
+            pr_reviews: vec![LoadedChild {
+                id: "1701".into(),
+                repo_full_name: "enterprise-d/warp".into(),
+                pr_number: 7,
+                payload: json!({
+                    "id": 1701,
+                    "state": "PENDING",
+                    "submitted_at": null,
+                    "body": "",
+                    "user": {"login": "data"},
+                }),
+            }],
+            ..LoadedRaw::default()
+        };
+        let parsed = parse_loaded("gh", raw);
+        let mut docs = Vec::new();
+        crate::render::render_github(
+            &parsed,
+            "gh",
+            "gh/ingest",
+            &datalib_etl::progress::Progress::noop(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let doc = &docs[0];
+        let fields: Vec<Option<&str>> = doc.problems.iter().map(|p| p.field.as_deref()).collect();
+        assert_eq!(fields, Vec::<Option<&str>>::new());
+        let review = doc
+            .rows
+            .iter()
+            .find(|r| r.upstream_entity_kind.as_deref() == Some("pr_review"))
+            .expect("the review has a row");
+        assert_eq!(review.created_at, None);
+        let markdown: String = doc.sections.iter().map(|s| s.md.as_str()).collect();
+        assert!(
+            markdown.contains("PENDING</span> <span class=\"msg-ts\">(no timestamp)</span>"),
+            "{markdown}"
+        );
     }
 }

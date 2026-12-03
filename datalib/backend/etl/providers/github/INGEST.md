@@ -14,6 +14,8 @@ their conversation from `api.github.com` into one doltlite raw store,
 | `pr_review_comments` | `/repos/{repo}/pulls/{n}/comments` |
 | `listed_change_requests` | every PR a search named, at the `updated_at` it gave |
 | `coverage` | the stretch of `updated_at` each search scope has looked at |
+| `github_attachments` | each image uploaded to a PR's bodies, and its copy in `blobs.sqlite` |
+| `github_remote_media` | each image a PR's bodies load from another host |
 
 The sync (the searches, what is owed, the fetch loop, child pruning,
 what a failure costs) is shared with GitLab in
@@ -107,6 +109,30 @@ A store written before the listing existed is carried over on open
 `updated_at` its record carries and held at it when its last fetch
 landed whole, each scope's cursor becomes the top of a span from the
 beginning of time, and the warning rows a cap wrote go.
+
+## Images in a pull request's bodies
+
+Each time a PR is stored, every image its description, comments,
+reviews and review comments load is listed, owned by the PR
+(`datalib_etl_forge_ingest_common::media`). One uploaded to GitHub, an
+address under `github.com/user-attachments/assets/` (an older one
+under `github.com/<repo>/assets/` or on `user-images.githubusercontent.com`),
+goes on `github_attachments`; any other is remote media, on
+`github_remote_media`, fetched only once a person lets it load
+(`datalib/backend/etl/README.md` §"A document's remote media"). Rung 2
+of the ladder lists them for the PRs a store already holds.
+
+After the PRs, the download fetches every upload it does not hold, with
+no allow row (`src/ingest/uploads.rs`). latchkey signs no request to
+`github.com`, and a private repository's upload answers only a
+signed-in browser, so each is fetched as GitHub's own pages fetch it:
+the PR's bodies are read again with
+`Accept: application/vnd.github.full+json`, whose `body_html` names a
+copy of each upload on `private-user-images.githubusercontent.com`, by
+the same uuid, with a token in its URL good for five minutes. That copy
+is fetched by `datalib_remote_fetch` with nothing but its URL, and only
+an image, audio or video is kept. What was read is used for four
+minutes, then read again.
 
 ## When part of a sync fails
 

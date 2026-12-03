@@ -5,19 +5,17 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::Result;
-use datalib_contact_schema::NormalizedContact;
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::progress::Progress;
 use datalib_etl::read_marks;
-use datalib_etl_chat_common::people::account_contact;
 use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, Recipient, RecipientRole, UpstreamRef,
 };
 use datalib_etl_chat_common::unread::{is_unread, Marks, ReadMark};
-use datalib_etl_chat_common::{render_changed_batched, ChatBlobs, RenderTarget};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_chat_common::{render_changed_batched, ChatBlobs, FileKey, RenderTarget};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use serde_json::Value;
 
@@ -70,6 +68,7 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
     }
 }
 
@@ -81,7 +80,7 @@ pub fn render(
     raw_dir: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     range: RawRange<'_>,
     blob_bytes: u64,
 ) -> Result<RenderOutcome> {
@@ -102,6 +101,7 @@ pub fn render(
         blob_bytes,
         RenderTarget {
             source_id,
+            blob_step: &datalib_etl::blob_cas::step_of_store(&db_path),
             progress,
             on_doc_complete,
         },
@@ -288,14 +288,14 @@ fn build_chats(
         }];
         let conversation = ids::conversation(source_id, &id);
         let whole = NormalizedDoc {
-            markdown_uuid: conversation.uuid.clone(),
+            document_uuid: conversation.uuid.clone(),
             source_ref: None,
             items,
             orphan_reactions: Vec::new(),
         };
         chats.push(NormalizedChat {
             named_after,
-            contacts: account(source_id, &rows).into_iter().collect(),
+            account_handles: account(&rows),
             inputs: inputs.declared(),
             id: id.clone(),
             containers: Vec::new(),
@@ -309,8 +309,6 @@ fn build_chats(
             source_url: None,
             upstream_account: None,
             title: None,
-            org_uuid: None,
-            org_name: None,
             render_units: vec![whole],
         });
     }
@@ -330,7 +328,7 @@ fn mms_sender(v: &Value) -> Option<Handle> {
 
 /// The account, by the numbers it sent an MMS from: the sender of an MMS
 /// the account sent is the account.
-fn account(source_id: &str, rows: &[&Value]) -> Option<NormalizedContact> {
+fn account(rows: &[&Value]) -> Vec<Handle> {
     let mut numbers: Vec<Handle> = Vec::new();
     let sent = rows
         .iter()
@@ -341,9 +339,9 @@ fn account(source_id: &str, rows: &[&Value]) -> Option<NormalizedContact> {
         }
     }
     if numbers.is_empty() {
-        return None;
+        return Vec::new();
     }
-    account_contact(source_id, std::iter::once(Handle::me()).chain(numbers))
+    std::iter::once(Handle::me()).chain(numbers).collect()
 }
 
 /// An MMS `<addr>`'s `type` for its sender (the PDU's `From` header).
@@ -438,6 +436,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                         href: None,
                         byte_len: None,
                         source_url: None,
+                        key: Some(FileKey::of::<SmsAttachmentRow>(&ref_name)),
                         ref_id: Some(ref_name),
                     }
                 })
@@ -629,7 +628,7 @@ mod tests {
             "one document, not one a month"
         );
         let doc = &chats[0].render_units[0];
-        assert_eq!(doc.markdown_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         assert!(doc.source_ref.is_none(), "the chat's own backpointer");
         let natives: Vec<_> = doc
             .items
@@ -755,19 +754,12 @@ mod tests {
             mms("e", false, "+12025550101"),
         ];
         let rows: Vec<&Value> = rows.iter().collect();
-        let me = account("sms", &rows).expect("the account");
-        assert!(me.account);
-        let handles: Vec<&str> = me
-            .handles
+        let handles: Vec<String> = account(&rows)
             .iter()
-            .filter_map(|h| h.handle.as_ref().map(|h| h.as_str()))
+            .map(|h| h.as_str().to_string())
             .collect();
         assert_eq!(handles, ["me:self", "tel:+12025550100", "tel:+12025550198"]);
-        assert_eq!(
-            account("sms", &rows[3..]),
-            None,
-            "a token and a received MMS"
-        );
+        assert!(account(&rows[3..]).is_empty(), "a token and a received MMS");
     }
 
     /// `from:<number>` means sent from that number: an MMS is by the

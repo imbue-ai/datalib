@@ -106,7 +106,7 @@ async fn every_photo_becomes_a_document_row() {
         assert!(row.is_document);
         assert_eq!(row.kind, "Photo");
         assert_eq!(row.item_count, Some(1));
-        assert_eq!(row.markdown_uuid.as_deref(), Some(row.uuid.as_str()));
+        assert_eq!(row.document_uuid.as_deref(), Some(row.uuid.as_str()));
         assert_eq!(row.image, Some(format!("datalib:photo/{}", row.uuid)));
         assert_eq!(b.photo.kind, MediaKind::Photo);
     }
@@ -143,10 +143,7 @@ async fn the_golden_gate_photo_says_what_the_catalog_holds() {
     assert!(b.problems.is_empty(), "{:?}", b.problems);
 
     let row = b.row.as_ref().unwrap();
-    assert_eq!(
-        row.conversation_name.as_deref(),
-        Some("Golden Gate Bridge 001")
-    );
+    assert_eq!(row.name.as_deref(), Some("Golden Gate Bridge 001"));
     assert_eq!(row.created_at, p.captured_at);
     assert_eq!(
         row.touched_at, p.captured_at,
@@ -249,14 +246,19 @@ async fn faces_keyword_trees_and_albums() {
     assert_eq!(terms(king, SearchTermKind::Rating), ["5"]);
 }
 
-/// A photo whose metadata records no offset is read as UTC and carries a
-/// warning, until the source names a zone.
+/// A photo whose metadata records no offset is read as UTC and answers to
+/// `time_zone:unknown`, until the source names a zone. The warning that
+/// counts such photos is the source's, not the photo's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
     let assumed = photos(None).await;
     let hesse = &assumed["Hermann_Hesse_2.jpg"];
     assert_eq!(hesse.photo.offset_from, Some(OffsetFrom::AssumedUtc));
-    assert_eq!(hesse.problems.len(), 1, "{:?}", hesse.problems);
+    assert!(hesse.problems.is_empty(), "{:?}", hesse.problems);
+    assert_eq!(
+        terms(hesse, SearchTermKind::TimeZone),
+        [photo::UNKNOWN_TIME_ZONE]
+    );
 
     let configured = photos(Some("Europe/Berlin")).await;
     let hesse = &configured["Hermann_Hesse_2.jpg"];
@@ -266,6 +268,7 @@ async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
         Some("2020-06-01T01:49:28+02:00")
     );
     assert!(hesse.problems.is_empty());
+    assert!(terms(hesse, SearchTermKind::TimeZone).is_empty());
 }
 
 /// Every folder the catalog lists is keyed by the catalog's id for it,

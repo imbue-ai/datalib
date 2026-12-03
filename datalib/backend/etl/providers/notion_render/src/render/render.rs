@@ -10,11 +10,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use anyhow::{Context, Result};
-use datalib_etl::blob_cas::BlobBundle;
+use anyhow::Result;
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
 use datalib_etl_render::inputs::{Lookup, RenderUnit, RenderUnits};
 use datalib_etl_render::message::MessageHeader;
@@ -26,11 +25,10 @@ use serde_json::Value;
 
 use super::enhanced;
 use super::grid_rows::{comment_author_handle, gather_documents, PageDocument, ThreadDocument};
-use super::parse::{in_trash, ParsedNotion, ATTACHMENTS_PROJECTION_SQL};
+use super::parse::{in_trash, ParsedNotion};
 use super::tree;
-use datalib_etl_notion::ingest::db::{RawDb, TreeRow};
+use datalib_etl_notion::ingest::db::TreeRow;
 use datalib_etl_notion::ingest::schema_raw::TreeKind;
-use datalib_etl_render::pages::batches;
 
 /// v4: ids are minted through `datalib_id` instead of passing Notion's
 ///     through, every row carries its backpointer, and a page's or
@@ -59,7 +57,14 @@ use datalib_etl_render::pages::batches;
 ///      and a page or a thread carries its own node alone.
 /// v19: a page's node and its row are of one kind, `Notion Page`, and a
 ///      discussion's `Notion Comment Thread`.
-pub const RENDER_VERSION: u32 = 19;
+/// v20: an upload the blob store does not hold is a `span.file-missing`,
+///      not its unsigned slot.
+/// v21: a date mention Notion wrote in `Z` keeps it.
+/// v22: an upload is linked by its key, held or not.
+/// v23: a link to another page is its `datalib:doc/…` name, and one to a
+///      node its `datalib:node/…` name, not a `/chat/` or `/name/` path.
+/// v24: a remote image or video the body loads is linked by its key.
+pub const RENDER_VERSION: u32 = 25;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -87,34 +92,13 @@ pub fn notion_thread_url(
     url
 }
 
-/// Rewrite attachment slots to where the bundle says the bytes are.
-///
-/// The stored markdown references each attachment by slot — the
-/// unsigned upstream URL — because that is the only identifier that
-/// survives Notion re-signing the link on every fetch. A slot with no
-/// bytes in the CAS is left as-is: an upstream link still beats a
-/// broken one.
-fn localize_attachments(markdown: &str, bundle: &BlobBundle) -> String {
-    let mut out = markdown.to_string();
-    let slots: Vec<String> = bundle
-        .iter()
-        .map(|(ref_id, _)| ref_id.to_string())
-        .collect();
-    for slot in slots {
-        if let Some(href) = bundle.href_for(&slot) {
-            out = out.replace(&slot, &href);
-        }
-    }
-    out
-}
-
 /// A page's front matter: its ids, its times, and the link back to Notion.
-fn page_front(title: &str, markdown_uuid: &str, page_id: &str, page: &Value) -> Front {
+fn page_front(title: &str, document_uuid: &str, page_id: &str, page: &Value) -> Front {
     let field = |k: &str| page.get(k).and_then(|x| x.as_str());
     Front::new()
         .name("title", title)
         .plain("provider", Provider::Notion)
-        .plain("markdown_uuid", markdown_uuid)
+        .plain("document_uuid", document_uuid)
         .text("page_id", page_id)
         .text_if("created_at", field("created_time"))
         .text_if("last_edited_at", field("last_edited_time"))
@@ -123,10 +107,10 @@ fn page_front(title: &str, markdown_uuid: &str, page_id: &str, page: &Value) -> 
 }
 
 /// The page's title line.
-fn title_line(title: &str, markdown_uuid: &str, page: &Value) -> String {
+fn title_line(title: &str, document_uuid: &str, page: &Value) -> String {
     Title {
         text: title,
-        markdown_uuid: Some(markdown_uuid),
+        document_uuid: Some(document_uuid),
         suffix: None,
         source_url: page.get("url").and_then(|x| x.as_str()),
     }
@@ -152,14 +136,18 @@ fn breadcrumb(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>, stanza:
             break;
         };
         if let Some(title) = tree::shown_title(row) {
-            let page = || super::ids::page(stanza, &id, row.created_time.as_deref()).uuid;
+            let page = || {
+                datalib_etl_notion::ingest::ids::page(stanza, &id, row.created_time.as_deref()).uuid
+            };
             let href = match row.kind {
-                Some(TreeKind::Page) => Some(format!("/chat/{}", page())),
-                Some(TreeKind::UnmirroredPage) => Some(format!("/name/node/{}", page())),
-                Some(TreeKind::Database) => Some(format!(
-                    "/name/node/{}",
-                    super::ids::database(stanza, &id).uuid
-                )),
+                Some(TreeKind::Page) => Some(datalib_uri::Name::doc(&page(), None).write()),
+                Some(TreeKind::UnmirroredPage) => Some(datalib_uri::Name::node(&page()).write()),
+                Some(TreeKind::Database) => Some(
+                    datalib_uri::Name::node(
+                        &datalib_etl_notion::ingest::ids::database(stanza, &id).uuid,
+                    )
+                    .write(),
+                ),
                 Some(TreeKind::Block) | None => None,
             };
             let name = escape_name_inline(title);
@@ -346,7 +334,7 @@ fn thread_sections(
     }
     let mut sections = vec![Section::unkeyed(std::mem::take(&mut out))];
     for c in members {
-        let uuid = super::ids::comment(
+        let uuid = datalib_etl_notion::ingest::ids::comment(
             stanza,
             c.get("id").and_then(|v| v.as_str()).unwrap_or(""),
             c.get("created_time").and_then(|v| v.as_str()),
@@ -380,141 +368,15 @@ fn thread_sections(
     (front, sections)
 }
 
-/// Where a pass reads its pages' attachment bytes: what each page's
-/// weigh, and the bundles of a batch of pages.
-pub trait PageBlobs {
-    fn weights(&self, pages: &[&str]) -> Result<Vec<u64>>;
-    fn load(&self, pages: &[&str]) -> Result<HashMap<String, BlobBundle>>;
-}
-
-/// Bundles already in hand.
-impl PageBlobs for HashMap<String, BlobBundle> {
-    fn weights(&self, pages: &[&str]) -> Result<Vec<u64>> {
-        Ok(pages
-            .iter()
-            .map(|p| self.get(*p).map_or(0, |b| b.total_bytes()))
-            .collect())
-    }
-
-    fn load(&self, pages: &[&str]) -> Result<HashMap<String, BlobBundle>> {
-        Ok(pages
-            .iter()
-            .filter_map(|p| Some((p.to_string(), self.get(*p)?.clone())))
-            .collect())
-    }
-}
-
-/// The bytes behind `parsed.refs_by_page`, read from the raw store at the
-/// commit the parse read and the blob store beside it, open until
-/// [`StorePageBlobs::close`].
-pub struct StorePageBlobs<'a> {
-    db: RawDb,
-    refs_by_page: &'a HashMap<String, Vec<String>>,
-}
-
-impl<'a> StorePageBlobs<'a> {
-    /// `None` when the parse read no store, or no page has bytes.
-    pub fn open(parsed: &'a ParsedNotion) -> Result<Option<Self>> {
-        let (Some(db_path), Some(head)) = (&parsed.db_path, &parsed.head) else {
-            return Ok(None);
-        };
-        if parsed.refs_by_page.is_empty() {
-            return Ok(None);
-        }
-        let Some(db) = block_on(RawDb::open_reader(db_path, Some(head)))? else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            db,
-            refs_by_page: &parsed.refs_by_page,
-        }))
-    }
-
-    fn refs<'p>(&self, pages: &[&'p str]) -> Vec<(&'p str, Vec<String>)> {
-        pages
-            .iter()
-            .map(|p| (*p, self.refs_by_page.get(*p).cloned().unwrap_or_default()))
-            .collect()
-    }
-
-    pub fn close(self) {
-        block_on(self.db.close());
-    }
-}
-
-impl PageBlobs for StorePageBlobs<'_> {
-    fn weights(&self, pages: &[&str]) -> Result<Vec<u64>> {
-        let sizes = block_on(BlobBundle::sizes_many(
-            self.db.pool(),
-            Some(self.db.cas()),
-            ATTACHMENTS_PROJECTION_SQL,
-            self.refs(pages),
-        ))?;
-        Ok(pages
-            .iter()
-            .map(|p| sizes.get(p).copied().unwrap_or(0))
-            .collect())
-    }
-
-    fn load(&self, pages: &[&str]) -> Result<HashMap<String, BlobBundle>> {
-        let bundles = block_on(BlobBundle::load_many(
-            self.db.pool(),
-            Some(self.db.cas()),
-            ATTACHMENTS_PROJECTION_SQL,
-            self.refs(pages),
-        ))
-        .context("load attachments")?;
-        Ok(bundles
-            .into_iter()
-            .map(|(page, bundle)| (page.to_string(), bundle))
-            .collect())
-    }
-}
-
-fn block_on<F: std::future::Future>(f: F) -> F::Output {
-    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
-}
-
-/// [`render_notion`] with each page's bytes read from the store the parse
-/// read, a batch of at most `blob_bytes` at a time.
-pub fn render_from_store(
-    parsed: &ParsedNotion,
-    stanza: &str,
-    progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
-    blob_bytes: u64,
-) -> Result<RenderSummary> {
-    match StorePageBlobs::open(parsed)? {
-        Some(blobs) => {
-            let rendered = render_notion(
-                parsed,
-                stanza,
-                progress,
-                on_doc_complete,
-                &blobs,
-                blob_bytes,
-            );
-            blobs.close();
-            rendered
-        }
-        None => render_notion(
-            parsed,
-            stanza,
-            progress,
-            on_doc_complete,
-            &HashMap::new(),
-            blob_bytes,
-        ),
-    }
-}
-
+/// Renders `parsed`. `blob_step` is the step whose blob store holds the
+/// pages' uploads, the one whose raw store they were read from
+/// ([`datalib_etl::blob_cas::step_of_tree`]).
 pub fn render_notion(
     parsed: &ParsedNotion,
     stanza: &str,
+    blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
-    blobs: &dyn PageBlobs,
-    blob_bytes: u64,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary::default();
     if parsed.pages.is_empty() && parsed.comments.is_empty() {
@@ -529,86 +391,77 @@ pub fn render_notion(
         .collect();
     progress.set_length(Some((docs.pages.len() + docs.threads.len()) as u64));
 
-    let empty_bundle = BlobBundle::default();
-    let page_ids: Vec<&str> = docs.pages.iter().map(|d| d.page_uuid.as_str()).collect();
-    let weights = blobs.weights(&page_ids)?;
-    for range in batches(&weights, blob_bytes) {
-        let bundles = blobs.load(&page_ids[range.clone()])?;
-        for doc in &docs.pages[range] {
-            let PageDocument {
-                page_uuid,
-                markdown_uuid,
-                page_title,
-                inputs,
-                ..
-            } = doc;
-            let Some(page) = pages_by_id.get(page_uuid.as_str()) else {
-                continue;
-            };
-            if let Some(ids) = parsed.attachment_ids_by_page.get(page_uuid) {
-                inputs.read_all("notion_attachments", ids.iter().map(String::as_str));
-            }
-            let bundle = bundles.get(page_uuid).unwrap_or(&empty_bundle);
-            let cx = enhanced::Context {
-                stanza,
-                tree: inputs.lookup("tree", &parsed.tree),
-                users: inputs.lookup("users", &parsed.user_names),
-                emails: inputs.lookup("users", &parsed.user_emails),
-            };
-            let body = inputs
-                .lookup("page_markdown", &parsed.markdown_by_page)
-                .get(page_uuid)
-                .map(|m| enhanced::to_markdown(&localize_attachments(m, bundle), &cx))
-                .unwrap_or_default();
-            let body = if body.trim().is_empty() {
-                properties_table(page)
-            } else {
-                body
-            };
-            let front = page_front(page_title, markdown_uuid, page_uuid, page);
-            let mut out = title_line(page_title, markdown_uuid, page);
-            if in_trash(page) {
-                out.push_str("*This page is in Notion's trash.*\n\n");
-            }
-            out.push_str(&breadcrumb(
-                page_uuid,
-                inputs.lookup("tree", &parsed.tree),
-                stanza,
-            ));
-            out.push_str(&body);
-            let rows = doc.rows.clone();
-            // The page's text is one block, its row's: a hit on the page
-            // lands on it, and its front matter is layout around it.
-            let page_row = rows
-                .iter()
-                .find(|r| r.is_document)
-                .map_or(markdown_uuid.as_str(), |r| r.uuid.as_str());
-            let sections = vec![Section::frame(front.draw()), Section::keyed(page_row, out)];
-
-            on_doc_complete(RenderedMarkdown {
-                content_hash: None,
-                markdown_uuid: markdown_uuid.clone(),
-                source_id: stanza.to_string(),
-                upstream_cursor: None,
-                render_unit_key: Some(page_uuid.clone()),
-                render_version: RENDER_VERSION,
-                rows,
-                front,
-                sections,
-                edges: Vec::new(),
-                contacts: Vec::new(),
-                data_nodes: doc.data_nodes.clone(),
-                filings: Vec::new(),
-                photos: Vec::new(),
-                problems: doc.problems.clone(),
-            })?;
-            summary.render_units.push(RenderUnit {
-                key: page_uuid.clone(),
-                inputs: inputs.declared(),
-            });
-            summary.rendered += 1;
-            progress.inc(1);
+    for doc in &docs.pages {
+        let PageDocument {
+            page_uuid,
+            document_uuid,
+            page_title,
+            inputs,
+            ..
+        } = doc;
+        let Some(page) = pages_by_id.get(page_uuid.as_str()) else {
+            continue;
+        };
+        let cx = enhanced::Context {
+            stanza,
+            blob_step,
+            tree: inputs.lookup("tree", &parsed.tree),
+            users: inputs.lookup("users", &parsed.user_names),
+            emails: inputs.lookup("users", &parsed.user_emails),
+        };
+        let body = inputs
+            .lookup("page_markdown", &parsed.markdown_by_page)
+            .get(page_uuid)
+            .map(|m| enhanced::to_markdown(m, &cx))
+            .unwrap_or_default();
+        let body = if body.trim().is_empty() {
+            properties_table(page)
+        } else {
+            body
+        };
+        let front = page_front(page_title, document_uuid, page_uuid, page);
+        let mut out = title_line(page_title, document_uuid, page);
+        if in_trash(page) {
+            out.push_str("*This page is in Notion's trash.*\n\n");
         }
+        out.push_str(&breadcrumb(
+            page_uuid,
+            inputs.lookup("tree", &parsed.tree),
+            stanza,
+        ));
+        out.push_str(&body);
+        let rows = doc.rows.clone();
+        // The page's text is one block, its row's: a hit on the page
+        // lands on it, and its front matter is layout around it.
+        let page_row = rows
+            .iter()
+            .find(|r| r.is_document)
+            .map_or(document_uuid.as_str(), |r| r.uuid.as_str());
+        let sections = vec![Section::frame(front.draw()), Section::keyed(page_row, out)];
+
+        on_doc_complete(RenderedDocument {
+            text_hash_blake3: None,
+            document_uuid: document_uuid.clone(),
+            source_id: stanza.to_string(),
+            upstream_cursor: None,
+            render_unit_key: Some(page_uuid.clone()),
+            render_version: RENDER_VERSION,
+            rows,
+            front,
+            sections,
+            edges: Vec::new(),
+            contacts: Vec::new(),
+            data_nodes: doc.data_nodes.clone(),
+            filings: Vec::new(),
+            photos: Vec::new(),
+            problems: doc.problems.clone(),
+        })?;
+        summary.render_units.push(RenderUnit {
+            key: page_uuid.clone(),
+            inputs: inputs.declared(),
+        });
+        summary.rendered += 1;
+        progress.inc(1);
     }
 
     let mut by_disc: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
@@ -622,7 +475,7 @@ pub fn render_notion(
     for doc in &docs.threads {
         let ThreadDocument {
             discussion_uuid,
-            markdown_uuid,
+            document_uuid,
             page_title,
             inputs,
             ..
@@ -640,9 +493,9 @@ pub fn render_notion(
         let author_of = |c: &Value| comment_author_handle(c, emails);
         let (front, sections) = thread_sections(stanza, page_title, members, anchor, &author_of);
         let rows = doc.rows.clone();
-        on_doc_complete(RenderedMarkdown {
-            content_hash: None,
-            markdown_uuid: markdown_uuid.clone(),
+        on_doc_complete(RenderedDocument {
+            text_hash_blake3: None,
+            document_uuid: document_uuid.clone(),
             source_id: stanza.to_string(),
             upstream_cursor: None,
             render_unit_key: Some(discussion_uuid.clone()),
@@ -678,6 +531,7 @@ pub struct RenderSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_etl_notion::ingest::db::RawDb;
     use datalib_etl_render::section::{join, Kept};
     use serde_json::json;
     use tempfile::tempdir;
@@ -692,12 +546,13 @@ mod tests {
         join(&thread_sections(stanza, page_title, members, anchor, author_of).1)
     }
 
-    /// A page's attachments are read from the store its parse read, a
-    /// batch at a time, and the page links each where the blob store
-    /// holds it. Every other render test hands in
-    /// bundles already in memory; this is the one that reads a store.
+    /// A page links an upload by its key, and the key resolves to the bytes
+    /// the store holds; the page never names the upstream slot.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_stored_attachment_is_read_from_the_store_and_linked_there() {
+    async fn a_stored_upload_is_linked_by_its_key_which_resolves() {
+        use datalib_etl::blob_cas::{
+            cas_path_for, edges_of, step_of_store, sync_refs, BlobCas, Since,
+        };
         use datalib_etl_notion::ingest::db::{PageMarkdownUpsert, PageUpsert};
         const SLOT: &str =
             "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/9c/viewscreen.png";
@@ -754,26 +609,47 @@ mod tests {
             datalib_etl_render::inputs::RawRange::cold(),
         )
         .unwrap();
+        let step = step_of_store(&db_file);
         let mut pages = Vec::new();
-        render_from_store(
+        render_notion(
             &parsed,
             "notion",
+            &step,
             &Progress::noop(),
-            &mut |md: RenderedMarkdown| {
+            &mut |md: RenderedDocument| {
                 if md.rows.iter().any(|r| r.kind == crate::kinds::NOTION_PAGE) {
                     pages.push(join(&md.sections));
                 }
                 Ok(())
             },
-            1,
         )
         .unwrap();
         let md = pages.first().expect("the page rendered");
+        let key = datalib_blob_store::ref_address(&step, "notion_attachments", SLOT);
         assert!(
-            md.contains("](/data/") && md.contains(&format!("/blob/{blake3})")),
-            "linked in the blob store: {md}"
+            md.contains(&format!("![main viewer]({key})")),
+            "linked by its key: {md}"
         );
         assert!(!md.contains(SLOT), "not at the upstream slot: {md}");
+
+        // This fixture commits without a seal, so it fills the keys as the
+        // next `--prepare` would.
+        let raw = datalib_etl::doltlite_raw::open_bare(&db_file)
+            .await
+            .unwrap();
+        let cas = BlobCas::open(&cas_path_for(&db_file)).await.unwrap();
+        let edges = edges_of(&raw).await.unwrap();
+        sync_refs(&raw, cas.pool(), &edges, Since::Everything)
+            .await
+            .unwrap();
+        cas.close().await;
+        raw.close().await;
+        let held =
+            datalib_blob_store::read_ref(&cas_path_for(&db_file), "notion_attachments", SLOT, None)
+                .await
+                .unwrap()
+                .expect("the key resolves");
+        assert_eq!(datalib_etl::blob_cas::blake3_hex(&held.bytes), blake3);
     }
 
     fn node(kind: TreeKind, title: Option<&str>, parent: (&str, &str)) -> TreeRow {
@@ -815,11 +691,13 @@ mod tests {
         .collect();
         let inputs = datalib_etl_render::inputs::Inputs::default();
         let line = breadcrumb("row", inputs.lookup("tree", &tree), "notion");
-        let bridge = super::super::ids::page("notion", "bridge", None).uuid;
-        let db = super::super::ids::database("notion", "db").uuid;
+        let bridge = datalib_etl_notion::ingest::ids::page("notion", "bridge", None).uuid;
+        let db = datalib_etl_notion::ingest::ids::database("notion", "db").uuid;
         assert_eq!(
             line,
-            format!("[Bridge](/chat/{bridge}) › [Crew \\[manifest\\]](/name/node/{db})\n\n")
+            format!(
+                "[Bridge](datalib:doc/{bridge}) › [Crew \\[manifest\\]](datalib:node/{db})\n\n"
+            )
         );
         let read: Vec<String> = inputs.declared().into_iter().map(|i| i.id).collect();
         assert_eq!(read, ["bridge", "col", "db", "row"]);
@@ -852,10 +730,10 @@ mod tests {
         .map(|(id, row)| (id.to_string(), row))
         .collect();
         let inputs = datalib_etl_render::inputs::Inputs::default();
-        let wiki = super::super::ids::page("notion", "wiki", None).uuid;
+        let wiki = datalib_etl_notion::ingest::ids::page("notion", "wiki", None).uuid;
         assert_eq!(
             breadcrumb("debrief", inputs.lookup("tree", &tree), "notion"),
-            format!("[Wiki](/name/node/{wiki}) › Agenda\n\n")
+            format!("[Wiki](datalib:node/{wiki}) › Agenda\n\n")
         );
         let listed: Vec<String> = tree::containers("notion", &tree)
             .into_iter()
@@ -879,19 +757,18 @@ mod tests {
         )
     }
 
-    fn render(parsed: &ParsedNotion) -> (Vec<RenderedMarkdown>, RenderSummary) {
-        let mut emitted: Vec<RenderedMarkdown> = Vec::new();
-        let mut on_doc = |md: RenderedMarkdown| {
+    fn render(parsed: &ParsedNotion) -> (Vec<RenderedDocument>, RenderSummary) {
+        let mut emitted: Vec<RenderedDocument> = Vec::new();
+        let mut on_doc = |md: RenderedDocument| {
             emitted.push(md);
             Ok(())
         };
         let summary = render_notion(
             parsed,
             "notion",
+            "notion/ingest",
             &Progress::noop(),
             &mut on_doc,
-            &HashMap::new(),
-            1,
         )
         .unwrap();
         (emitted, summary)
@@ -1039,26 +916,25 @@ mod tests {
             })],
             ..Default::default()
         };
-        let mut emitted: Vec<RenderedMarkdown> = Vec::new();
-        let mut on_doc = |md: RenderedMarkdown| {
+        let mut emitted: Vec<RenderedDocument> = Vec::new();
+        let mut on_doc = |md: RenderedDocument| {
             emitted.push(md);
             Ok(())
         };
         render_notion(
             &parsed,
             "notion",
+            "notion/ingest",
             &Progress::noop(),
             &mut on_doc,
-            &HashMap::new(),
-            1,
         )
         .unwrap();
         assert_eq!(emitted.len(), 2, "a page and a thread");
         for md in &emitted {
             for r in &md.rows {
                 assert_eq!(
-                    r.markdown_uuid.as_deref(),
-                    Some(md.markdown_uuid.as_str()),
+                    r.document_uuid.as_deref(),
+                    Some(md.document_uuid.as_str()),
                     "row {}",
                     r.uuid
                 );

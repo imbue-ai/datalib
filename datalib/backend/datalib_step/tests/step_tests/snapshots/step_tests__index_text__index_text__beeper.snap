@@ -2,6 +2,50 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
+=== beeper 00000000-0000-8010-b006-a49061cc4723 Dr. Beverly Crusher
+--- chunk 0
+title: Dr. Beverly Crusher | text: Source: Beeper
+Group: People
+
+# Dr. Beverly Crusher <+15551234002>
+
+Phone:
+
++15551234002
+
+=== beeper 00000000-0000-81cb-929d-6d1493dc6613 William T. Riker
+--- chunk 0
+title: William T. Riker | text: Source: Beeper
+Group: People
+
+# William T. Riker <riker@enterprise.org>
+
+Email:
+
+riker@enterprise.org
+
+=== beeper 00000000-0000-81ef-b929-5946c4e64e75 Mr. Data
+--- chunk 0
+title: Mr. Data | text: Source: Beeper
+Group: People
+
+Mr. Data
+
+# Mr. Data <+15551234001>
+
+Phone:
+
++15551234001
+
+=== beeper 00000000-0000-8349-8150-bd1e31e3b559 Worf
+--- chunk 0
+title: Worf | text: Source: Beeper
+Group: People
+
+Worf
+
+# Worf
+
 === beeper 00000000-0000-8594-aca2-4aa5aabd1723 Dr. Beverly Crusher
 --- chunk 0
 title: Dr. Beverly Crusher | text: Dr. Beverly Crusher <+15551234002> — Wed 10 Apr 2024 19:00
@@ -45,6 +89,13 @@ title: William T. Riker | text: William T. Riker <riker@enterprise.org> — Wed 
 
 📎 away-team-report.pdf — 38 B
 
+
+=== beeper 00000000-0000-8861-8b04-0029f3283504 Jean-Luc Picard
+--- chunk 0
+title: Jean-Luc Picard | text: Source: Beeper
+Group: People
+
+# Jean-Luc Picard
 
 === beeper 00000000-0000-8b2d-bd38-e68431f325dd Bridge crew
 --- chunk 0
@@ -111,25 +162,3 @@ title: #bridge | text: Jean-Luc Picard — Thu 21 Mar 2024 17:01
 > ↪ in reply to `$tng-slack-001:beeper.com`
 
 Shields up. Red alert.
-
-
-=== beeper 00000000-0000-8e89-ade7-0034cbfbbf3b beeper storage
---- chunk 0
-title: beeper storage | text: Source: beeper
-
-# beeper — storage
-
-Measured Tue Apr 15th, 2369 at 00:00.
-
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `beeper/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `beeper/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `beeper/ingest/blobs.sqlite#cas_objects` |  | 4 rows | `00000000` |
-| Store | ingest | `beeper/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#beeper_media_files` |  | 4 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#message` |  | 11 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#mx_reactions` |  | 2 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#mx_room_messages` |  | 17 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#participant_identifiers` |  | 4 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#participants` |  | 11 rows | `00000000` |
-| Table | ingest | `beeper/ingest/entities.doltlite_db#threads` |  | 6 rows | `00000000` |

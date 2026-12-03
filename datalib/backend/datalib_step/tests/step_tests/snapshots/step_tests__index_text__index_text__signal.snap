@@ -23,26 +23,91 @@ Make it so.
 delta-shield.png
 
 
-=== signal 00000000-0000-8364-9834-5ee3a255888f signal storage
+=== signal 00000000-0000-82f2-b15a-8947f9199d6f Beverly Crusher
 --- chunk 0
-title: signal storage | text: Source: signal
+title: Beverly Crusher | text: Source: Signal
+Group: People
 
-# signal — storage
+# Beverly Crusher <+17015550106>
 
-Measured Tue Apr 15th, 2369 at 00:00.
+Phone:
 
-| Kind | Step | What | Size | Count | Id |
-| Source Size | ingest | `signal/ingest` | <size> | 3 files | `00000000` |
-| Store | ingest | `signal/ingest/blobs.sqlite` | <size> |  | `00000000` |
-| Table | ingest | `signal/ingest/blobs.sqlite#cas_objects` |  | 1 row | `00000000` |
-| Store | ingest | `signal/ingest/entities.doltlite_db` | <size> |  | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#account` |  | 0 rows | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#chat_item_attachments` |  | 1 row | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#chat_items` |  | 13 rows | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#chats` |  | 2 rows | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#ingested_backups` |  | 2 rows | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#read_marks` |  | 10 rows | `00000000` |
-| Table | ingest | `signal/ingest/entities.doltlite_db#recipients` |  | 11 rows | `00000000` |
++17015550106
+
+signal_aci:
+
+0195683a-d140-87f9-bdf6-234da6d68815
+
+=== signal 00000000-0000-866d-b68f-018ed9f3cd4a Worf Rozhenko
+--- chunk 0
+title: Worf Rozhenko | text: Source: Signal
+Group: People
+
+# Worf Rozhenko <+17015550104>
+
+Phone:
+
++17015550104
+
+signal_aci:
+
+0195683a-d140-87f9-bdf6-234da6d68813
+
+=== signal 00000000-0000-86b8-bc30-d95406ed8e13 Deanna Troi
+--- chunk 0
+title: Deanna Troi | text: Source: Signal
+Group: People
+
+# Deanna Troi <+17015550105>
+
+Phone:
+
++17015550105
+
+signal_aci:
+
+0195683a-d140-87f9-bdf6-234da6d68814
+
+=== signal 00000000-0000-8979-a683-4e4169c69ddd Geordi La Forge
+--- chunk 0
+title: Geordi La Forge | text: Source: Signal
+Group: People
+
+# Geordi La Forge <+17015550103>
+
+Phone:
+
++17015550103
+
+signal_aci:
+
+0195683a-d140-87f9-bdf6-234da6d68812
+
+=== signal 00000000-0000-8a7f-bba0-cf117e84c2d8 Data Soong
+--- chunk 0
+title: Data Soong | text: Source: Signal
+Group: People
+
+# Data Soong <+17015550102>
+
+Phone:
+
++17015550102
+
+signal_aci:
+
+0195683a-d140-87f9-bdf6-234da6d68811
+
+=== signal 00000000-0000-8bcf-ad08-4f3c51e38e4f Reginald Barclay
+--- chunk 0
+title: Reginald Barclay | text: Source: Signal
+Group: People
+
+# Reginald Barclay <+17015550107>
+
+Phone:
+
++17015550107
 
 === signal 00000000-0000-8dcb-b58e-bf4dc9fb57a8 Bridge Crew
 --- chunk 0
@@ -103,3 +168,26 @@ title: Bridge Crew | text: Guinan — Sat 11 Apr 2364 00:11
 title: Bridge Crew | text: Will Riker <+17015550101> — Sat 11 Apr 2364 23:46
 
 Captain, the new console is online.
+
+
+=== signal 00000000-0000-8e83-90ed-0739bc991138 Q
+--- chunk 0
+title: Q | text: Source: Signal
+Group: People
+
+# Q
+
+=== signal 00000000-0000-8f41-bbe5-5d4b70abca8b Will Riker
+--- chunk 0
+title: Will Riker | text: Source: Signal
+Group: People
+
+# Will Riker <+17015550101>
+
+Phone:
+
++17015550101
+
+signal_aci:
+
+0195683a-d140-87f9-bdf6-234da6d6880c

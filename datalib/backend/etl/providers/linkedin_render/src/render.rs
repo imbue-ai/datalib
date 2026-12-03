@@ -12,7 +12,7 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::TextFormat;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, keys_reading, Input, Inputs, RawRange, RenderUnit};
 use datalib_handle::Handle;
 use serde_json::Value;
@@ -54,7 +54,7 @@ use datalib_schema::providers::Provider;
 /// v17: the tables no feed reads are a note, not a warning.
 /// v18: a connection has no photo: the ones earlier builds fetched are
 ///      no longer read.
-pub const RENDER_VERSION: u32 = 18;
+pub const RENDER_VERSION: u32 = 19;
 
 fn profile() -> RenderProfile {
     RenderProfile {
@@ -68,6 +68,7 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
     }
 }
 
@@ -78,7 +79,7 @@ fn profile() -> RenderProfile {
 pub fn render(
     source: &Source<'_>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<FeedOutcome> {
     let Source {
         raw_dir,
@@ -136,6 +137,7 @@ pub fn render(
         &profile(),
         &chats,
         source_id,
+        &datalib_etl::blob_cas::step_of_tree(raw_dir),
         &blobs,
         progress,
         on_doc_complete,
@@ -163,6 +165,7 @@ pub(crate) fn narrow_docs<T>(
     let render = range.narrow(forward.as_ref());
     let outcome = FeedOutcome {
         new_head: Some(new_head),
+        lists_people: false,
         render_units: render
             .iter()
             .flatten()
@@ -257,7 +260,7 @@ fn build_chats(
         let conversation = ids::conversation(source_id, table, &conv);
         chats.push(NormalizedChat {
             named_after,
-            contacts: Vec::new(),
+            account_handles: Vec::new(),
             inputs: inputs.declared(),
             id: format!("{table}:{conv}"),
             containers: Vec::new(),
@@ -272,11 +275,9 @@ fn build_chats(
             // No public per-conversation URL in the message export.
             source_url: None,
             upstream_account: None,
-            org_uuid: None,
-            org_name: None,
             render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
-                markdown_uuid: conversation.uuid,
+                document_uuid: conversation.uuid,
                 source_ref: None,
                 items,
             }],

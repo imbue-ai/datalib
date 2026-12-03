@@ -176,10 +176,9 @@ export type CatalogEntry = {
   /// False → in the picker for completeness, but no form exists yet.
   wizard: boolean;
   /// False for a download-only provider, whose render step writes no
-  /// documents: only the storage report, which is all that puts such a
-  /// source in the grid. It always gets
-  /// that step, and the wizard offers no choice to render and no search
-  /// steps, since there is no markdown to search.
+  /// documents and only counts the source's items for the Manage screen.
+  /// It always gets that step, and the wizard offers no choice to render
+  /// and no search steps, since there is no markdown to search.
   rendersDocuments?: boolean;
   /// The latchkey service name, when the source needs credentials. The
   /// wizard shows its account row only while the params the form
@@ -1111,6 +1110,62 @@ export const CATALOG: CatalogEntry[] = [
         help:
           "How far back the first sync reads completed tasks. Empty reads back to the day " +
           "the account joined Todoist.",
+      },
+    ],
+  },
+
+  {
+    type: "granola",
+    method: "mcp",
+    label: "Granola",
+    blurb: "Copy your meeting notes: Granola's summaries, your notes and the transcripts.",
+    keywords: ["granola", "meetings", "meeting notes", "transcripts", "calls", "notes"],
+    kind: "api",
+    icon: "granola",
+    defaultName: "granola",
+    nameHint: "Work Granola",
+    wizard: true,
+    intro:
+      "Each meeting becomes a document you can read and search: Granola's summary, the " +
+      "notes you typed, and the transcript. On Granola's free plan only the last 30 days " +
+      "come, without transcripts.",
+    credentialService: "granola-mcp",
+    canProbe: true,
+    sections: [
+      {
+        heading: "Whose meetings?",
+        answers: [
+          {
+            label: "Mine and the ones shared with me",
+            sets: { "mcp.workspace_notes": false },
+          },
+          {
+            label: "Also every note my workspace can see",
+            help: "Brings colleagues' meetings you were not in.",
+            sets: { "mcp.workspace_notes": true },
+          },
+        ],
+      },
+      {
+        heading: "How far back?",
+        answers: [
+          { label: "Everything" },
+          { label: "Only meetings since a date I choose", fields: ["mcp.since"] },
+        ],
+      },
+    ],
+    fields: [
+      {
+        kind: "bool",
+        target: "mcp.workspace_notes",
+        label: "Copy the workspace's notes",
+        default: false,
+      },
+      {
+        kind: "date",
+        target: "mcp.since",
+        label: "Meetings since",
+        help: "Empty copies every meeting Granola keeps.",
       },
     ],
   },
@@ -2702,8 +2757,8 @@ export const CATALOG: CatalogEntry[] = [
         label: "Folder",
         help:
           "Records the path, kind, size and content hash of everything in this folder and the " +
-          "folders inside it. Files are not turned into pages: this source appears in Datalib " +
-          "as a storage report.",
+          "folders inside it. Files are not turned into pages: the Manage screen shows how " +
+          "many this source holds.",
       },
       {
         kind: "bool",

@@ -1,8 +1,9 @@
-//! `datalib-pipeline free-disk-space` over the real `datalib-step`: alone
+//! `datalib-pipeline compact` over the real `datalib-step`: alone
 //! it folds nothing; with `--drop-old-versions-on-derived-data` it folds a
 //! render store's history to one commit and keeps its content version;
 //! both give back what no commit reaches, and a raw store keeps its
-//! history either way.
+//! history either way. Either way the grid index, which has no history, is
+//! rewritten without its free pages.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -92,10 +93,10 @@ async fn enterprise(root: &Path) -> (PathBuf, PathBuf) {
     (render, raw)
 }
 
-/// `datalib-pipeline free-disk-space <root> <flags>`, and what it printed.
+/// `datalib-pipeline compact <root> <flags>`, and what it printed.
 fn dag(root: &Path, flags: &[&str]) -> String {
     let out = Command::new(bin("DATALIB_PIPELINE_BIN"))
-        .arg("free-disk-space")
+        .arg("compact")
         .arg(root)
         .args(flags)
         .arg("--binary-dir")
@@ -164,7 +165,7 @@ async fn dropping_old_versions_folds_a_render_store_and_collects_the_raw_store()
 /// Freeing disk space loses nothing: every store keeps every commit, a
 /// render store's included, and only what no commit reached goes.
 #[tokio::test]
-async fn freeing_disk_keeps_every_commit_and_gives_back_the_garbage() {
+async fn compacting_keeps_every_commit_and_gives_back_the_garbage() {
     let td = tempfile::tempdir().unwrap();
     let root = td.path();
     let (render, raw) = enterprise(root).await;
@@ -189,4 +190,73 @@ async fn freeing_disk_keeps_every_commit_and_gives_back_the_garbage() {
         stdout.contains("in all"),
         "says what it gave back: {stdout}"
     );
+}
+
+/// The grid index's free pages, read from its header.
+async fn free_pages(path: &Path) -> i64 {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect(&format!("sqlite://{}?mode=ro", path.display()))
+        .await
+        .unwrap();
+    let free = test_sql!("PRAGMA freelist_count")
+        .query_scalar()
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    free
+}
+
+/// The pass gave nothing back from the grid index, which is plain SQLite
+/// with no history to collect. A pass that deletes or refills its rows
+/// leaves their pages on the free list, scattered through the file, where
+/// one real index held 2.2 GB of its 5.7. Freeing space now rewrites it in
+/// order without them.
+#[tokio::test]
+async fn compacting_rewrites_the_grid_index_without_its_free_pages() {
+    let td = tempfile::tempdir().unwrap();
+    let root = td.path();
+    enterprise(root).await;
+    let mut config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+    config.push_str(
+        "\n[[groups]]\nid = \"unified_grid_and_search_index\"\n\n\
+         [[steps]]\nid = \"unified_grid_and_search_index/unified_grid_and_search_index\"\n\
+         command = \"datalib-step run unified_grid_and_search_index\"\n\
+         reads = \"pinned\"\ninputs = [\"*/render_markdown\"]\n",
+    );
+    std::fs::write(root.join("config.toml"), config).unwrap();
+    let index = datalib_runtime::layout::grid_index_db(root);
+    let pool = datalib_etl_render::grid_index::open_index(&index)
+        .await
+        .unwrap();
+    test_sql!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
+         INSERT INTO documents (document_uuid, source_id) \
+         SELECT 'md-' || i || hex(randomblob(48)), 'enterprise' FROM n"
+    )
+    .query()
+    .execute(&pool)
+    .await
+    .unwrap();
+    test_sql!("DELETE FROM documents")
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+    datalib_etl_render::grid_index::close_index(pool)
+        .await
+        .unwrap();
+    let was = size(&index);
+    assert!(
+        free_pages(&index).await > 0,
+        "the test's rows left no free pages"
+    );
+
+    let stdout = dag(root, &[]);
+
+    assert_eq!(free_pages(&index).await, 0, "{stdout}");
+    assert!(size(&index) < was, "the index gave nothing back: {stdout}");
 }

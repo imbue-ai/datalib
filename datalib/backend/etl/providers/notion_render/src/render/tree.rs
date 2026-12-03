@@ -19,8 +19,8 @@ use datalib_etl_notion::ingest::schema_raw::TreeKind;
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 
-use super::ids;
 use super::render::parent_of;
+use datalib_etl_notion::ingest::ids;
 
 /// The render unit the databases and unmirrored pages are emitted under.
 /// Every other Notion render unit is a Notion UUID.
@@ -109,13 +109,20 @@ pub fn containers(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<DataNode
 }
 
 /// A comment thread as a container of its page, read on its own.
-pub(super) fn thread(md: &str, stanza: &str, discussion_id: &str, in_page: &Placed) -> DataNodeRow {
+pub(super) fn thread(
+    md: &str,
+    stanza: &str,
+    discussion_id: &str,
+    name: &str,
+    in_page: &Placed,
+) -> DataNodeRow {
     DataNodeRow::new(
         md,
         ids::discussion(stanza, discussion_id).uuid,
         stanza,
         crate::kinds::NOTION_COMMENT_THREAD,
     )
+    .named(Some(name.to_string()))
     .upstream(ids::KIND_DISCUSSION, discussion_id, None)
     .read_together()
     .under(&in_page.inside)
@@ -257,7 +264,7 @@ mod tests {
         assert_eq!(at.page.parent_uuid.as_deref(), Some(db.uuid.as_str()));
         assert_eq!(at.inside.read_uuid.as_deref(), Some(own.uuid.as_str()));
 
-        let disc = thread("md", "notion", "d1", &at);
+        let disc = thread("md", "notion", "d1", "Make it so.", &at);
         assert_eq!(disc.parent_uuid.as_deref(), Some(own.uuid.as_str()));
         assert_eq!(disc.place_uuid.as_deref(), Some(own.uuid.as_str()));
         assert!(disc.read_together);

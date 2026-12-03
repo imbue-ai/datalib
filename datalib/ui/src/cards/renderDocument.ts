@@ -36,7 +36,7 @@ const md = new MarkdownIt({
 });
 md.use(chipLinks);
 
-export type RenderOptions = Pick<SanitizeOptions, "accept" | "context">;
+export type RenderOptions = Pick<SanitizeOptions, "accept" | "held">;
 
 type Signed = SanitizeOptions & { chipMark: string };
 
@@ -82,16 +82,17 @@ export function renderDocument(
   return typeof body === "string" ? renderWhole(body, signed) : renderNodes(body, signed);
 }
 
-function renderWhole(body: string, options: Signed, messageHeader = false): Sanitized {
-  return sanitizeRenderedHtml(
-    md.render(body, { chipMark: options.chipMark, messageHeader }),
-    options,
-  );
+function renderWhole(body: string, options: Signed): Sanitized {
+  return sanitizeRenderedHtml(md.render(body, { chipMark: options.chipMark }), options);
 }
 
 function renderNodes(nodes: readonly BodyNode[], options: Signed): Sanitized {
   const drawn = nodes.map((n) => (isFold(n) ? renderFold(n, options) : renderPiece(n, options)));
-  return { html: drawn.map((d) => d.html).join(""), remote: drawn.flatMap((d) => d.remote) };
+  return {
+    html: drawn.map((d) => d.html).join(""),
+    remote: drawn.flatMap((d) => d.remote),
+    keys: drawn.flatMap((d) => d.keys),
+  };
 }
 
 /// A fold, drawn here around its pieces, so no piece opens or closes it;
@@ -102,6 +103,7 @@ function renderFold(fold: BodyFold, options: Signed): Sanitized {
   return {
     html: `${foldOpen(fold)}<summary>${summary.html}</summary>${inside.html}</details>`,
     remote: [...summary.remote, ...inside.remote],
+    keys: [...summary.keys, ...inside.keys],
   };
 }
 
@@ -112,9 +114,10 @@ function renderFold(fold: BodyFold, options: Signed): Sanitized {
 /// message holds.
 function renderPiece(piece: BodyPiece, options: Signed): Sanitized {
   if (piece.uuid === null || !piece.class) return renderWhole(piece.md, options);
-  const inside = renderWhole(piece.md, options, true);
+  const inside = renderWhole(piece.md, options);
   return {
     html: `${boxOpen(piece.uuid, piece.class)}${inside.html}</div>`,
     remote: inside.remote,
+    keys: inside.keys,
   };
 }

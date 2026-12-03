@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
 use datalib_etl_render::grid_index::{build_grid_index_for, open_index, IndexProgress};
-use datalib_schema::problems::{Severity, METRIC};
+use datalib_schema::problems::{metric_label, Severity, METRIC};
 use serde::Deserialize;
 
 use crate::events::{Emitter, OutputClaim};
@@ -77,8 +77,9 @@ fn render_inputs(inputs: &[String]) -> Vec<String> {
 
 /// The load's status line, and how far it has read each source's render
 /// store, as `read{from=<that render step>}`: the runner takes it off the
-/// queue it keeps for this step from that render, so a pass over one large
-/// seal shows its queue falling and an ETA while it runs.
+/// queue it keeps for this step from that render. The pass's own queue is
+/// in bytes of text (`queued_bytes`, `done_bytes_total`), which the Queue
+/// and ETA cells read while it runs.
 struct Loading<'a> {
     progress: &'a Progress,
     inputs: &'a [String],
@@ -95,6 +96,24 @@ impl IndexProgress for Loading<'_> {
             self.progress
                 .metric(datalib_metrics::READ, &[("from", &from)], documents as i64);
         }
+    }
+
+    /// Said where the Sources card shows it, and counted, so a row whose
+    /// queue stands still while the indexes are made reads as working,
+    /// not stalled.
+    fn search_indexes_built(&self, built: usize, of: usize) {
+        self.progress
+            .set_message(&datalib_etl_render::grid_index::building_search_indexes(
+                built, of,
+            ));
+        self.progress
+            .metric("search_indexes_built", &[], built as i64);
+    }
+
+    fn bytes(&self, done: i64, total: i64) {
+        self.progress
+            .metric(datalib_metrics::QUEUED_BYTES, &[], total - done);
+        self.progress.metric(datalib_metrics::DONE_BYTES, &[], done);
     }
 }
 
@@ -149,19 +168,22 @@ async fn run_unboxed(
         // `read` is the one that says whether the cursors are working:
         // it is how many documents were pulled out of the per-source
         // stores at all, and on a steady-state run it should be 0.
-        read = summary.markdowns_total,
-        loaded = summary.markdowns_loaded,
-        removed = summary.markdowns_removed,
+        read = summary.documents_read,
+        loaded = summary.documents_loaded,
+        removed = summary.documents_removed,
         rows = summary.rows_inserted,
+        problem_groups_read = summary.problems.groups_read,
+        problems_put = summary.problems.rows_put,
+        problems_removed = summary.problems.rows_removed,
         "the index is built"
     );
 
     // What this pass did, not a running total: the next pass reports
     // its own, so each is a gauge, and its name says which pass.
     for (name, n) in [
-        ("last_pass_markdowns_read", summary.markdowns_total),
-        ("last_pass_markdowns_loaded", summary.markdowns_loaded),
-        ("last_pass_markdowns_removed", summary.markdowns_removed),
+        ("last_pass_documents_read", summary.documents_read),
+        ("last_pass_documents_loaded", summary.documents_loaded),
+        ("last_pass_documents_removed", summary.documents_removed),
         ("last_pass_rows_inserted", summary.rows_inserted),
         ("last_pass_search_terms_written", summary.terms_written),
         (
@@ -177,7 +199,7 @@ async fn run_unboxed(
     for severity in [Severity::Error, Severity::Warning] {
         progress.metric(
             METRIC,
-            &[severity.metric_label()],
+            &[metric_label(severity)],
             counts.get(&severity).copied().unwrap_or(0),
         );
     }

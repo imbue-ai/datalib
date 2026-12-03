@@ -4,7 +4,7 @@
 // it came from, a link to it, and a ⋯ menu of everything else
 // (`documentMenu.ts`). It draws; the card does what is picked.
 import { computed, onBeforeUnmount, ref, watchEffect } from "vue";
-import type { ChatResponse } from "@/api";
+import type { DocumentResponse } from "@/api";
 import { iconUrl } from "@/config/icons";
 import ChipMenu from "./ChipMenu.ce.vue";
 import { people as resolver, peopleTitle } from "./contacts";
@@ -17,7 +17,7 @@ import {
 } from "./documentMenu";
 
 const props = defineProps<{
-  doc: ChatResponse;
+  doc: DocumentResponse;
   preview: boolean;
   revealLabel: string | null;
   // Who the document is titled by, drawn as their chips: a contact's

@@ -9,10 +9,11 @@ mod paged;
 pub use paged::{render_paged, titles, PagedOutcome, ReadClock, SessionRender};
 
 use datalib_etl::blob_cas::extension_for_content_type;
+use datalib_etl_agent_sessions::blobs::RecordBlobRow;
 use datalib_etl_chat_common::normalize::json_pretty_sorted;
 use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
+    AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
 };
 use datalib_etl_render::html::{escape_text, md_code_block};
 use datalib_etl_render::processor::{Containers, RenderCtx};
@@ -59,7 +60,7 @@ pub const TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL: &str = "
 ";
 
 /// `it`, with `images` attached: each a `(ref, media type)` the download
-/// filed an image's bytes under in the blob store.
+/// filed an image's bytes under in the blob store, linked by its key.
 pub fn with_images<'a>(
     mut it: NormalizedChatItem,
     images: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
@@ -79,6 +80,7 @@ pub fn with_images<'a>(
                 byte_len: None,
                 source_url: None,
                 ref_id: Some(ref_id.to_string()),
+                key: Some(FileKey::of::<RecordBlobRow>(ref_id)),
             }
         })
         .collect();
@@ -132,6 +134,50 @@ pub fn details(summary: &str, body: &str) -> String {
         format!("<details><summary>{summary}</summary>\n\n</details>")
     } else {
         format!("<details><summary>{summary}</summary>\n\n{body}\n\n</details>")
+    }
+}
+
+/// Text the harness put into a session in the person's place (a
+/// skill's instructions, a hook's note, a reminder), folded like a tool
+/// step so its own headings stay shut until someone opens it.
+pub fn harness_details(text: &str) -> String {
+    details(&harness_summary(text), text)
+}
+
+/// What a harness message's fold says: the tag it opens with, the skill
+/// it loaded, or its first line.
+fn harness_summary(text: &str) -> String {
+    const SKILL: &str = "Base directory for this skill:";
+    const MAX_CHARS: usize = 80;
+    let text = text.trim_start();
+    if let Some(tag) = text
+        .strip_prefix('<')
+        .and_then(|rest| rest.split_once('>'))
+        .map(|(tag, _)| tag)
+        .filter(|tag| {
+            !tag.is_empty()
+                && tag.len() <= 40
+                && tag
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' '))
+        })
+    {
+        return tag.to_string();
+    }
+    let first = text.lines().next().unwrap_or_default();
+    if let Some(dir) = first.strip_prefix(SKILL) {
+        let name = dir.trim().trim_end_matches('/').rsplit('/').next();
+        if let Some(name) = name.filter(|n| !n.is_empty()) {
+            return format!("Skill: {name}");
+        }
+    }
+    let line = first.trim_start_matches('#').trim();
+    if line.is_empty() {
+        return "(no text)".to_string();
+    }
+    match line.char_indices().nth(MAX_CHARS) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line.to_string(),
     }
 }
 
@@ -299,6 +345,51 @@ mod tests {
         let f = fenced("a\n```\nb");
         assert!(f.starts_with("````\n"), "{f}");
         assert!(f.ends_with("\n````"), "{f}");
+    }
+
+    /// A loaded skill's instructions showed in full, headings and all,
+    /// in an opened tool group, where every tool step shows one line.
+    #[test]
+    fn a_harness_message_folds_under_what_it_is() {
+        let summary = |t: &str| {
+            let out = harness_details(t);
+            assert!(out.starts_with("<details><summary>"), "{out}");
+            assert!(out.contains(t.trim()), "the whole text opens: {out}");
+            out.split("</summary>").next().unwrap()["<details><summary>".len()..].to_string()
+        };
+        assert_eq!(
+            summary(
+                "Base directory for this skill: /a/skills/built-in-browser\n\n# Built-in browser"
+            ),
+            "Skill: built-in-browser"
+        );
+        assert_eq!(
+            summary("<task-notification>\n<task-id>b1</task-id>"),
+            "task-notification"
+        );
+        assert_eq!(
+            summary("<permissions instructions>\nSandbox"),
+            "permissions instructions"
+        );
+        assert_eq!(
+            summary("<collaboration_mode># Collaboration Mode"),
+            "collaboration_mode"
+        );
+        assert_eq!(
+            summary("# AGENTS.md instructions for /src\n\nRules"),
+            "AGENTS.md instructions for /src"
+        );
+        assert_eq!(
+            summary("You are operating in a git worktree.\nPath: /x"),
+            "You are operating in a git worktree."
+        );
+        let long = "x".repeat(100);
+        assert_eq!(summary(&long), format!("{}…", "x".repeat(80)));
+        assert_eq!(summary("<b>bold</b> text"), "b");
+        assert_eq!(
+            summary("<a href=\"x\">link</a>"),
+            "&lt;a href=\"x\"&gt;link&lt;/a&gt;"
+        );
     }
 
     #[test]

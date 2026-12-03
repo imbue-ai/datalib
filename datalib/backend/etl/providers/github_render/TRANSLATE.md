@@ -40,7 +40,12 @@ description and each comment open with the one message header every
 renderer writes (`datalib_etl_render::message::MessageHeader`): who
 wrote it, a chip where GitHub names the account and `@user` otherwise,
 the review's state and `reply` as tags, the time, and `↗` to it on
-GitHub; then its body as its author wrote it.
+GitHub; then its body as its author wrote it, but for each image it
+loads, which names its key: `…/ref/github_attachments/<url>` for an
+upload, `…/ref/github_remote_media/<url>` for any other host
+(`forge-render-common/src/markdown.rs`). The page draws an upload once
+the download holds it, and holds back another host's until a person
+lets it load.
 
 ## Rows
 
@@ -50,14 +55,14 @@ GitHub; then its body as its author wrote it.
 - Then one row per comment, in the document's order (Reviews → General
   → Inline by `(path, line)`), with `message_index` counting from 0.
 
-Every row shares the PR's `conversation_uuid` and
-`markdown_uuid`. `upstream_id` is (repo, PR number) for the PR's row and
-(repo, comment or review id) for the rest. A row that will not validate
+Every row shares the PR's `document_uuid`. `upstream_id` is (repo, PR
+number) for the PR's row and (repo, comment or review id) for the rest. A row that will not validate
 is dropped and recorded as a problem rather than failing the render.
 
 **Where a row sits** (`grid_rows.md` §"`parent_uuid`…"). The repository
-is a place, keyed by the id GitHub gives it on the PR's `base.repo`,
-which a rename keeps (its full name where the payload has no id),
+is a place of kind `GitHub repository`, named by its full name and
+found by `project:`, keyed by the id GitHub gives it on the PR's
+`base.repo`, which a rename keeps (its full name where the payload has no id),
 emitted once for every repository a stored PR is in (render unit
 `repositories`). The PR is read together inside it, and its own row is the container's: the
 description is that row's text, so it has no row of its own. Every

@@ -126,17 +126,40 @@ for every document of a source; `--document <id>` for one, `--at
 The keys for what a row is and where it lives are `source:` (a
 source by its id in the config; also `source_id:`), `kind:` (`Email`,
 `Slack Message`, …), `subject:` (also `conversation:`), `channel:`,
-`account:`, `project:`, `id:` (a row by the id its source gave it),
-`datalib_document_id:` (a document by Datalib's id for it, and every
-row in it), `at:` (what is directly in a place, below), and the id of any
-other column the grid shows (`org_name:`, `created_at:`, …) but a contact
-card's name, email and phone: `with:` finds a card by any of those (below). These match the whole value as stored, case and all: `kind:Email`,
-not `kind:email`. A uuid is the one exception: 32 hex digits, with or
-without the four dashes, match the same uuid however it is written and
-however its source stored it, dashed or not, in capitals or not.
-`datalib_document_id:` and `notion_page:` also take their uuid at the
-end of a slug or a link, so a Notion page's link can follow
-`notion_page:` as it is.
+`account:` (an email account), `project:` (a project, a repository, a
+folder a source files its conversations in), `id:` (a row by the id its
+source gave it),
+`datalib_node_id:` (anything in the Library by Datalib's id for it, and
+everything under it; also `datalib_document_id:`), `at:` (what is
+directly in a place, below), `org:` (an organization: a Claude org, a
+Slack workspace, a Discord server; also `org_name:`), and the id of any
+other column the grid shows (`created_at:`, …) but a contact card's name, email
+and phone: `with:` finds a card by any of those (below). These match the
+whole value as stored, case and all: `kind:Email`, not `kind:email`. A
+uuid is the one exception: 32 hex digits, with or without the four
+dashes, match the same uuid however it is written and however its
+source stored it, dashed or not, in capitals or not.
+`datalib_node_id:` and `notion_page:` also take their uuid at the end of
+a slug or a link, so a Notion page's link can follow `notion_page:` as
+it is.
+
+`channel:` and `subject:` find things by name and keep everything under
+them, however deep. `channel:bridge` keeps every Slack or Discord
+channel named `bridge` (written without its `#`), its threads, their
+messages and their reactions; a calendar or an address book of that
+name is no channel. `subject:` keeps a document of that name and every
+row in it: a thread, a conversation, a page and its comments. A Slack
+thread, and a Notion comment thread, is named for its first line.
+`channel:*` keeps everything under any channel, and `-channel:*`
+everything under none.
+
+`project:`, `org:` and `account:` work the same way, each on its own
+kind of thing. `project:` finds a Claude, Claude Code or Codex
+project, a GitHub repository or GitLab project, a Todoist project, a
+Google Takeout product (`project:"Google Chat"`) or a Facebook inbox or
+group (`project:Messenger`). `org:` finds a Claude organization, a Slack
+workspace or a Discord server, and `account:` an email account, each by
+the name the source shows.
 
 `id:` takes the id as the source spells it: an email's id in Gmail or
 on a JMAP server (not its `Message-ID` header), a Notion page's id, a
@@ -154,11 +177,10 @@ Slack message is `<channel>#<ts>`, a GitHub comment
 `id:` is the exact match, unlike an id pasted as free text (above):
 the rows whose source id is that value, and nothing else.
 
-`datalib_document_id:` takes the id Datalib gave a document (a thread,
-a conversation, a page) and keeps that document and every row in it,
-over every month of a chat; Keep only on a Subject cell writes it. A
-message's own id finds nothing, since a message is a row inside a
-document.
+`datalib_node_id:` takes the id Datalib gave anything in the Library (a
+channel, a thread, a conversation, a page) and keeps it and everything
+under it, over every month of a chat; Keep only on a Subject cell writes
+it. A message's own id keeps that message alone.
 
 `at:` takes a **place** (a channel, a label, a folder, a page with pages
 in it) by its id, or the link its chip copies, and keeps what is
@@ -166,8 +188,8 @@ directly in it: a channel's threads and their messages, the threads
 filed under a label, a page and the pages in it. It also takes a thread
 or a chat, for what is in that. What is in a place below it is not
 directly in it, so a Slack workspace, which holds only channels, finds
-no thread. The Library lists a place with it; `GET /places/{uuid}`
-([the route](applets.md#places)) lists the ids.
+no thread. The Library lists a place with it; `GET
+/library/children` ([the route](applets.md#places)) lists the ids.
 
 ### Writing a time
 
@@ -210,12 +232,15 @@ A person is found by the part they played:
 | `mention:` | was mentioned, where the source marks mentions up |
 | `with:` (also `involves:`) | played any of those parts, or took part in the conversation the row is or is named after (a direct message's other party, even where only you wrote), or is who an address-book card is about, or is tagged in a photo |
 | `pictured:` | is tagged in a photo, on a face or by a person keyword. A tag is a name and no address, so the value matches the name |
-| `label:` (also `in:`, as Gmail writes `in:sent`) | (not a person) an email's labels and mailboxes; a photo's keywords (and the keywords above them), the people tagged in it and its albums |
+| `label:` (also `in:`, as Gmail writes `in:sent`) | (not a person) an email's labels and mailboxes; a photo's keywords (and the keywords above them), the people tagged in it and its albums; and what you filed under a label of your own, or a label inside it, in the Annotations app (below) |
 | `place:` | (not a person) where a photo was taken: a city or a landmark; or, given an [H3](https://h3geo.org) cell at any resolution (`place:86283082fffffff`), every row whose location falls in it |
 | `near:` | (not a person) given an H3 cell, every row in it or in one of its six neighbours: what the photo card's "photos in this area" writes. `place:` with a cell can miss a row just inside the cell's edge, because H3's coarse cells do not exactly hold their finer ones; `near:` never does, and also finds some rows just outside |
 | `caption:` | (not a person) a photo's caption. Free text finds it too, on the photo's page, unless the photo's source is in `not_searched` |
 | `keyword:` (also `tag:`) | (not a person) a photo's keywords, and the keywords above them in the keyword tree |
-| `rating:` | (not a person) a photo's stars, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
+| `rating:` | (not a person) a photo's stars, and the stars you gave anything, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
+| `pick:` | (not a person) `pick:up` or `pick:down`: a Lightroom photo picked or rejected, and what you gave a thumbs up or down |
+| `comment:` | (not a person) what you wrote a comment on whose words hold the value: `comment:"warp nine"` |
+| `time_zone:` | (not a person) `time_zone:unknown`: a photo whose camera recorded no time zone, in a source that names none (Lightroom's `capture_time_zone`), so its time was read as UTC. The one value it takes |
 | `collection:` (also `album:`) | (not a person) the collections a photo is in: in Lightroom its collections, the Quick Collection, a saved book, slideshow, print or web gallery, and a publish service's collections (Flickr, Hard Drive, …). A collection inside a set answers to its own name, each set's name above it, and its whole path, `"Trips › Japan"`. A smart collection is a saved search, not a list of photos, and is not one |
 
 The value can be:
@@ -240,6 +265,20 @@ The value can be:
   contacts app. The app writes this for
   you when you pick a person from the search box's suggestions.
 - **`me`**: you. See below.
+
+## What you said
+
+The labels you make in the Annotations app, the stars and thumbs you
+give, and your comments are found by `label:`, `rating:`, `pick:` and
+`comment:` beside what the sources said, as you make them: nothing is
+indexed again. A label inside another is a kind of it, so `label:Work`
+finds what you filed under "Clients" inside "Work". What you said is
+about a thing, and finds the rows of that thing: a document's rows, a
+message, a photo, what is in a place, and, for a contact or an address,
+every row they took part in under any of their handles. An agent's
+suggestion finds nothing until you say Yes to it. The app draws what you
+said with ✊, so it is told from a source's own
+([the Annotations app](annotations_app.md)).
 
 ## `me`
 
@@ -273,8 +312,8 @@ your number finds only your MMS.
 | Slack | the signed-in user, and the address on their profile | `to:me`: Slack has no recipients; use `mention:me` or `with:me` |
 | Discord | the signed-in user | `to:me`: Discord has no recipients; use `mention:me` or `with:me` |
 | Beeper | the account's own person, by the handles Beeper lists | |
-| GitHub, GitLab | the signed-in user, on pull and merge requests they opened or commented on | |
-| Google Drive | the account's address, on comments it wrote | |
+| GitHub, GitLab | the signed-in user | |
+| Google Drive | the account's address | |
 | Google Takeout (Chat) | the account's address | |
 | LinkedIn | the owner's main address, on their posts and comments | their messages, which LinkedIn files under their profile link |
 | Facebook | the owner's name and their profile's first address | |

@@ -2,10 +2,17 @@
 
 *Proposal (2026-11-28), revised 2026-11-29. Of it, §"What a node is"
 is built (#2119), and so are order-of-work steps 1 (§1, status on
-every chip), 2 (every group chip's menu is its Sources row's) and 3
-(one route answers every level of the tree, for the kinds of node the
-tree has now); the rest of §2 to §4 is not. What the screens do now was
-seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
+every chip), 2 (every group chip's menu is its Sources row's), 3 (one
+route answers every level of the tree), 4 (§2's areas, a source's
+steps and the Manage area) and 5 (§3's folders and links under
+*Home*, kept simpler than §3 first said; what was left is under step
+5), and 6 (§4, pinning any node, with the Sources pin moved to
+*Manage*), and 8 (§2 revised 2026-11-30: a source's data under
+*Sources*, its group and steps under *Manage › Sources*). Step 7's
+first part is built; how a search reads everything under a node is
+decided (2026-12-03): a walk of the tree, built in #2241.
+What the screens did was seen by using the TNG demo
+(`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections
 they settle; §"Questions" lists what is still open.*
@@ -217,12 +224,9 @@ areas Datalib fills, and one the person fills (§3):
 
 ```
 Library                      (Datalib's; fixed)
-├── Sources
-│   ├── google-takeout ✓ 1 6
-│   │   ├── Import  1 6      (its steps first)
-│   │   ├── Render markdown
-│   │   ├── Semantic indexing
-│   │   └── Gemini Activity  (then its places)
+├── Data                     (each source's data; was *Sources*)
+│   ├── google-takeout ✓ 1 6 (its group's status and counts, then its places)
+│   │   └── Gemini Activity
 │   ├── slack
 │   └── …
 ├── Applets                  (decided 2026-11-28)
@@ -233,8 +237,13 @@ Library                      (Datalib's; fixed)
 │   └── Work                 (a folder the person made)
 │       ├── → google-takeout (a link to the source)
 │       └── → #bridge        (a link to a Slack channel)
-└── Manage
-    ├── Sources              a leaf: its pane is the Sources table
+└── Manage                   (the config and the state)
+    ├── Sources              its pane is the Sources table
+    │   ├── google-takeout ✓ 1 6
+    │   │   ├── Import  1 6
+    │   │   ├── Render markdown
+    │   │   └── Semantic indexing
+    │   └── …
     ├── Comparisons          tng_contacts-diff, slack-diff, with their steps
     ├── Indexes              Grid and Search Index, Time Series Index
     ├── Applets
@@ -249,19 +258,50 @@ Applets* keeps what is about running them: their state, their
 settings, their log. An applet that only serves other screens (the
 grid and search index) has no node under *Applets*.
 
-**A source's steps are its first children** (decided 2026-11-28),
-drawn as step chips with their status, before its places. Steps are
-nodes like any other: a step has a name (`datalib:step/<id>`), a
-parent (its group), a status and a menu, so it sits in the tree where
-it belongs rather than in a separate screen.
+**A source is three things, kept in two places** (decided 2026-11-30,
+replacing 2026-11-28's "a source's steps are its first children"):
 
-- **Picking *Manage › Sources* shows the Sources table in the pane.**
+1. **its data**: the places and documents its steps brought in;
+2. **its config**: its `[[groups]]` entry and its steps' `[[steps]]`
+   entries;
+3. **its state**: each step's status, last run, log and problems.
+
+The data is under *Data*, the top-level area called *Sources* until
+then. The config and the state are under
+*Manage › Sources*: the source's group, with its steps under it, as
+each comparison and index is under *Manage*. Before, a source's steps
+were its first children under *Sources*, ahead of its places: three
+or four rows of machinery before Slack's one workspace, and Garmin's
+four steps with no data beside them.
+
+- **The group keeps its name**, `datalib:group/<id>`, which names the
+  config entry, and so lives under *Manage › Sources*; each step,
+  `datalib:step/<id>`, lives under it.
+- **A source's data is a node of its own**, `datalib:node/<uuid>`, its
+  uuid minted from the source's id by the one rule
+  ([`entity_ids.md`](../entity_ids.md)), as an area's is from its key
+  (`datalib_uri::library::source_data_uuid`). It opens on the source's
+  top places. Its row in the tree names its source (`source` in the
+  route's answer), so the UI knows which group's chip to draw.
+- **The data shows a summary of the state** (decided 2026-11-30): its
+  chip is its group's chip, with the worst-step status, the problem
+  counts and the Sources row's menu. That menu's *Show in canonical
+  location* goes to the group under *Manage › Sources*, where the
+  step that has the problem is.
+- **A link or a pin made before names the group**, so it now opens on
+  the group's steps under *Manage*, not on its places. Nothing
+  rewrites it: the group's name always named the config entry, and the
+  person can link the data node instead.
+
+- **Picking *Manage › Sources* shows the Sources table in the pane**,
+  and opening it lists the groups, in config order.
   The columns a tree row cannot hold (Items, Modal spend, Size, the
   Actions) and Sync everything, Add source, Packages stay there. A tree
   of one name column cannot replace a table for comparing sizes, so it
   does not try.
-- **Picking a group shows its source card** (Documents | Sync), and
-  picking a step its part of the Sync tab.
+- **Picking a source's data shows its source card on the Documents
+  tab; picking its group, the same card on the Sync tab**, and picking
+  a step its part of the Sync tab.
 - **Every chip of a group has the same menu**, the Sources row's, in
   the tree too. Edit settings opens the form as it does now.
 - **Manage keeps config order**, and its grip keeps reordering the
@@ -273,12 +313,11 @@ it belongs rather than in a separate screen.
   what people read it for, so each column it has is a question for
   later: does the tree draw it, or does nobody need it?
 
-**A source lives in one place, *Sources***, in config order, with its
-steps and places under it; anywhere else it appears, it is a link.
-*Manage › Sources* does not list the sources again: it is one node
-whose pane is the table, for comparing them side by side. The groups
-that are not sources (the comparisons, the indexes) are listed under
-*Manage*.
+**Each of a source's two nodes lives in one place**: its data under
+*Data*, its group under *Manage › Sources*, each in config order;
+anywhere else either appears, it is a link. The groups that are not
+sources (the comparisons, the indexes) are under *Manage* as before,
+each with its steps and whatever places it holds.
 
 ## 3. Folders and links
 
@@ -352,10 +391,11 @@ nodes, told apart by where their row is, not by their name:
 - **A link is a node too**, as a symlink is a file: its entry has a
   uuid, and opening `datalib:node/<link uuid>` opens what it points
   at.
-- **The four areas** (*Sources*, *Applets*, *Home*, *Manage*) are
-  nodes with fixed uuids, minted once by the rule in
-  [`entity_ids.md`](../entity_ids.md) from their names, so a pin of
-  *Manage* names `datalib:node/<uuid>` like any other.
+- **The areas** (*Sources*, *Applets*, *Home*, *Manage* and what
+  *Manage* holds) are nodes whose uuids are minted by the rule in
+  [`entity_ids.md`](../entity_ids.md) from their keys, in Rust
+  (`datalib_uri::library::Area`), the UI's copy generated from it; so a
+  pin of *Manage* names `datalib:node/<uuid>` like any other.
 - Sources, steps, contacts and documents keep the kinds they have
   (`group/`, `step/`, `contact/`, `doc/`): each is already one name for
   one thing, and opens its own card.
@@ -393,9 +433,9 @@ datalib:node/<uuid>                       (the same node as either, if the uuid 
 
 ### Where the arrangement is kept
 
-Recommended: **a store of its own under `datalib_curated/`**,
-`datalib_curated/datalib_library/library.doltlite_db`, beside the
-contacts and the problem mutes.
+Built (step 5) as **a store of its own under `datalib_curated/`**,
+`datalib_curated/datalib_home/home.doltlite_db`, beside the contacts
+and the problem mutes (`datalib/backend/home/README.md`).
 
 - It is a person's work, which no step can rebuild, and resets never
   touch `datalib_curated/`.
@@ -403,19 +443,22 @@ contacts and the problem mutes.
   drag is a revert.
 - Agents read and change it through the same routes the UI does.
 
-One table is enough:
+One table is enough, and it was made as small as a directory listing
+(decided 2026-11-30: "as simple and efficient as possible"):
 
 | column | |
 |---|---|
 | `uuid` | the entry's id: `datalib:node/<uuid>` |
 | `parent_uuid` | its folder; null directly under *Home* |
-| `kind` | `folder` or `link` |
-| `name` | a folder's name; null for a link |
+| `name` | a folder's name, or a link's target's name when it was made, shown once the target is gone |
 | `target` | the `datalib:` name a link points at; null for a folder |
-| `last_label` | the target's name when the link was made, for a gone one |
-| `sort_key` | the person's order within the folder |
 
-Its one writer would be the grid-and-search applet, which already
+A folder is an entry with no target, so there is no `kind`; a link's
+`name` is what a `last_label` would have held; and there is no
+`sort_key`: a folder lists its folders, then its links, each by name,
+as a file manager does.
+
+Its one writer is the grid-and-search applet, which already
 answers `/places`, so that one route can answer "the children of this
 node" for every kind (step 3 below). The alternatives, and why not:
 
@@ -466,14 +509,273 @@ Each step is one PR and is useful alone.
    it did before. A source's steps, the areas and Manage are added to it
    in step 4; a chip's status is still the chip's own to ask for.
 4. **The Manage area** (§2), its pane the Sources table; the Sources
-   pin moves to it.
+   pin moves to it. Built, but for the pin: the top is *Sources*,
+   *Applets* and *Manage*, and the tree opens on *Sources* the first
+   time; a source's steps lead its places, each its step chip named as
+   the Sources table names it; *Applets* holds *Contacts* and *Time
+   series* where the config runs their applets; *Manage* holds the
+   Sources table, the comparisons, the indexes, every applet, the
+   Packages dialog and `config.toml`. Picking a node shows its card:
+   a source its source card, a step that card's Sync tab at its
+   section (`library.ts::paneSource`). Left for later:
+   - **The Sources pin** moves with step 6, since a pin of *Manage* is
+     `libraryTreeView({ root })`, which step 6 adds.
+   - ***Home*** comes with step 5's folders; empty, it would only be a
+     node that never opens.
+   - **An applet under *Manage › Applets*** is its id as plain text:
+     `datalib:step/` names no applet, so it has no chip, no status and
+     no menu, and its pane is its screen where it has one. The Sources
+     table still shows an applet's state. A `datalib:applet/` name, or
+     the step name taking applets, would give it all three.
+   - **A package's applets** are under *Manage › Applets* but not
+     under *Applets*: which applets have a screen is a table in
+     `library.rs` (`SCREENS`), kept with
+     `cardSources.ts::appletBrowseSource`, and nothing yet tells the
+     route which card a package's applet opens.
 5. **Folders and links** (§3): the store, its routes, *Home*, the
    menu items, drag and drop (check what `vs-tree`'s vendored drag support gives
    first), and a test that a link to a place survives a re-render.
-6. **Pin a node** (§4): `libraryTreeView` takes a `root`.
+   Built: the store (`datalib/backend/home/`), `POST
+   /library/folder`, `/link`, `/rename`, `/move` and `/remove` on the
+   grid applet, *Home* at the top between *Applets* and *Manage*, a
+   link opening onto what lies under what it names and marked gone
+   when that is, New folder…, Rename…, Remove and *Add a link to Home*
+   on the tree's menu, and dragging (upstream's own drag and drop,
+   passed through `<vs-tree>`'s `dragAndDrop`) to move Home's own
+   entries or link anything with a name, a chip from a document
+   included. The TNG fixture checks a Home store in, and the curated
+   overlay test finds each of its links' places on a root rendered
+   afresh. Left for later:
+   - **Undo.** Removing a folder with anything in it asks first
+     instead; each change is a commit, so Undo is a revert when it
+     comes.
+   - ***Make link in…* and *Reveal original*.** *Add a link to Home*
+     and a drag do the first; the second waits for step 6's `root`.
+   - **A folder's own name opens nothing.** `datalib:node/<uuid>`
+     names a folder or a link, and the tree opens it, but `GET
+     /node/<uuid>` answers only the index's nodes, so
+     `/name/node/<folder uuid>` finds nothing. Step 6, which pins a
+     node by that name, needs it.
+   - **The areas have no uuids yet**, so a link to *Sources* or
+     *Manage* cannot be made; step 6 mints them.
+   - **A link to a contact or a contact label**: Home takes them as
+     soon as each has a `datalib:` name the store's `Target` reads.
+   - **`docs/dev/plans/datalib_uris.md`'s §"One name for a node"** is
+     not in its Claude Doc yet.
+6. **Pin a node** (§4): `libraryTreeView` takes a `root`. Built: `root`
+   is any node's `datalib:` name, a source's, an applet's or a node's;
+   each area Datalib makes is named `datalib:node/<uuid>` like any
+   other (see the cleanup after step 7), can be linked from *Home*, and
+   opens from a `/name/node/` address. The route answers each node's
+   `name` and, at `GET /library/node`, a node itself. *Pin to sidebar*
+   is on the tree's menu; the default pins are the Dashboard, Search,
+   *Manage* (whose own card is now the Sources table, which "Open
+   Sources" shows), *Contacts* and the whole Library. Pins count by
+   position (`pinsGiven`), so a layout that already had the Sources and
+   Contacts cards pinned keeps them and is given the Library; a new one
+   gets *Manage* and *Contacts* as Library nodes. *Reveal original*
+   came with step 7.
 7. **Later**: a folder as a search scope (`in:Work` searches every
    source a link in it names); folders Datalib makes from a saved
-   search (§"Questions").
+   search (§"Questions"). The first part is built: *Reveal original*,
+   named *Show in canonical location* (Finder says "Show Original",
+   Lightroom "Go to Folder in Library", `realpath(3)` the "canonicalized
+   absolute pathname"), on any source's, step's, node's or document's
+   chip, over `GET /library/path`, which answers a node's one place in
+   the tree and follows a link of *Home* to what it names. Next:
+   `in:<folder>` is everything under each node the folder's links
+   resolve to, never a refiling, as a symlink is resolved rather than
+   copied. How a search reads everything under a node is below; a path
+   on every row, decided on 2026-11-30, waits on a measurement. `in:`
+   is already the search's other spelling of `label:` (Gmail's
+   `in:sent`), so a folder's scope
+   joins that key rather than taking it over; how is
+   [`annotations.md`](annotations.md) § "Searching". A
+   source's own filings (an
+   email thread under each of its labels) are links of the same kind
+   and resolve the same way. Folders filled from a saved search stay
+   "Not now".
+
+   **Everything under a node: a walk of the tree first, a stored path
+   only if the walk is too slow (2026-12-03).** Several searches ask
+   for every row under a node, at any depth:
+   - `in:<folder>`, here;
+   - a label's filings, in [`annotations.md`](annotations.md) step 5;
+   - the name keys (`channel:bridge`) and `datalib_node_id:`, in
+     [`containers_as_nodes.md`](containers_as_nodes.md) step 4.
+
+   `at:` does not answer them: it reads only the rows directly under a
+   node (`place_uuid`, `unified_grid_and_search_index/src/at_node.rs`).
+
+   1. **The walk.** Each row of `data_nodes` names its parent in
+      `parent_uuid`; that is an adjacency list. One statement answers
+      "everything under these nodes":
+      1. find the starting nodes (by uuid, or by name and kind);
+      2. `WITH RECURSIVE` from them down `data_nodes.parent_uuid`,
+         through an index `data_nodes_by_parent (parent_uuid, uuid)`,
+         to every node below them;
+      3. keep the grid rows that are one of those nodes, or whose
+         `parent_uuid` is one, through an index `grid_rows_by_parent
+         (parent_uuid, touched_at_utc, is_document, uuid, source_id)`.
+
+      Every node is a grid row and every other row's parent is a node,
+      so step 3 misses nothing. `in:<folder>` starts from every node
+      its links name; a link to a source adds that `source_id`. The
+      search keys `channel:`, `subject:` and `datalib_node_id:` are
+      built this way (`unified_grid_and_search_index/src/under_node.rs`,
+      #2241):
+
+      ```sql
+      WITH RECURSIVE below(uuid) AS (
+        SELECT uuid FROM data_nodes WHERE name = ? AND search_key = 'channel'
+        UNION
+        SELECT c.uuid FROM data_nodes c JOIN below ON c.parent_uuid = below.uuid
+      )
+      -- the rows under it: the starting nodes' own rows, and every row
+      -- whose parent is one of the nodes found
+      ```
+
+      `UNION`, over the uuid alone, also makes the walk end on a cycle
+      of parents: each node comes out of it once. `UNION ALL`, or a
+      `depth` column beside the uuid, would loop forever on one.
+   2. **Why not store a path on every row first.** Lightroom's catalog
+      keeps on each keyword the ids of the keywords above it, so
+      everything under one is a prefix of a text column, one range of
+      an index. The same could be done here (point 5). Three reasons
+      to start without it:
+      - **It is a second copy of the tree.** `parent_uuid` already says
+        where every row sits; a path says the same thing again, and the
+        index has to keep it in step on every load, every deletion and
+        every move upstream. Code that misses one case (a node moved
+        while its documents were not re-rendered, say) leaves rows whose
+        path still names the old place. A search under the new place
+        then returns fewer rows than it should, with no error, and
+        nothing a person sees says that rows are missing. The walk
+        reads `parent_uuid` itself, so there is nothing to fall out of
+        step.
+      - **It costs a re-render.** A path is a new `GridRow` field, which
+        changes every render store's shape (`grid_rows.md` §"Adding a
+        column"), so every source renders again once on upgrade.
+      - **It is faster by a constant, not by kind.** Both ways read
+        every row under the node and then sort them newest first; the
+        path saves the walk's one index lookup per node. Measured on a
+        synthetic plain-SQLite index of 930,000 rows, one channel
+        holding 300,000 of them in 20,000 threads: newest 50 under the
+        channel took 90 ms by the walk and 21 ms by the path, and the
+        count 66 ms and 10 ms.
+   3. **Measure the walk where it is weakest before deciding.** The
+      walk costs one lookup per node below the start, and every
+      document is a node, so it costs most where each document has few
+      rows: a Lightroom or PDF folder has one row per node, email about
+      two, a chat channel about fifteen.
+
+      **Measured 2026-12-03** on a synthetic index of 1.2 million rows
+      in a cloud container, through `DoltRepo::ordered_uuids` (what the
+      grid runs, which returns every uuid in order) and a `count(*)`,
+      each the best of three. Each node holds about 300,000 rows. `at:`
+      reads the same rows off one index with no walk, so it is what
+      listing them costs at best:
+
+      | node | `at:` listing | walk listing | walk count | path listing | path count |
+      |---|---|---|---|---|---|
+      | chat channel, 15 rows a node | 1.5 s | 2.5 s | 0.16 s | 2.7 s | 0.23 s |
+      | email mailbox, 2 rows a node | 1.8 s | 3.0 s | 0.46 s | 2.8 s | 0.32 s |
+      | photo folder, 1 row a node | 1.5 s | 3.5 s | 0.85 s | 2.6 s | 0.25 s |
+
+      The walk's columns are for the walk as `under_node.rs` runs it;
+      the path's, for a stored path over the same rows. Timings moved by up to a
+      third from one run to the next. What they show:
+      - **Listing every row under a large node is slow however the rows
+        are found.** `ordered_uuids` sorts and returns all 300,000
+        uuids, which takes 1.5 s off a single index. The walk adds
+        about 1 to 2 s to that; a path would add about 1 s. Making a
+        large listing fast means not listing every uuid, which is a
+        question for the grid's listing, not for the walk.
+      - **The path wins on counts where nodes hold one row each**:
+        0.25 s against 0.85 s for the photo folder. Where nodes hold
+        fifteen, the walk is as fast or faster.
+      - **The walk must be built once.** A first version's clause was
+        `uuid IN (walk) OR parent_uuid IN (walk)`, and SQLite built the
+        walk once for each side. Every node below the start has its
+        parent in the walk, so `uuid IN (the starting nodes) OR
+        parent_uuid IN (walk)` finds the same rows with one walk, which
+        is how `under_node.rs` writes it. That halved the count for
+        email and photos (0.84 s to 0.46 s, 1.71 s to 0.85 s) and cut
+        the listing by up to a fifth.
+
+      **The bar**, on a large real library as `search.md`
+      §"Measuring" measures it: listing everything under the largest
+      node of each source costs at most twice what `at:` costs for the
+      same rows, and the count stays under a second. A fixed time for
+      the listing is no bar while listing the same rows off one index
+      already takes over a second. On the synthetic index the photo
+      folder misses it: its walk listing is 2.3 times its `at:` listing.
+   4. **If the walk meets the bar, nothing more is built.** The path
+      below stays a design.
+   5. **If it does not, the path replaces the walk's clause in
+      `under_node.rs`**, and nothing else changes: the keys, the
+      starting nodes and `in:` stay as they are. Its design:
+      - **A node's path** is its parent's path, then a number the index
+        gives the node, in base62 (`0-9A-Za-z`, which is also ASCII
+        order), then `/`. The top of a source is `/`. A row's `path` is
+        its parent node's path.
+      - **Everything under node N** is one range: from N's path up to
+        N's path with its last `/` changed to `0`, since `/` sorts just
+        before `0`. A sibling whose number starts with N's falls after
+        the end. Written as that range, never `LIKE`, which ignores
+        case where base62 does not.
+      - **Stored in the grid index only**: a table `node_paths (number
+        INTEGER PRIMARY KEY AUTOINCREMENT, uuid UNIQUE, path)` and a
+        `path` field on `GridRow`, filled by the index as `source_id`
+        is, with an index `grid_rows_by_path` shaped like
+        `grid_rows_by_parent`.
+      - **Numbers never leave the index**: they follow the order the
+        index first saw each node, so a rebuilt index numbers
+        differently. Links, saved searches and URLs keep uuids;
+        `store_diff` compares a path by the uuids it names.
+      - **Filled** in `nodes::rewrite_touched`, after each source's
+        load and in the same transaction. A node whose path changed
+        rewrites everything under its old range with one statement per
+        table.
+      - **Checked against the walk**: a test over the TNG library
+        asserts that, for every node, the range and the walk find the
+        same rows. That test is what keeps the second copy honest.
+
+   **Cleanup after a review (2026-11-30).** One way to name a node:
+   the tree's three routes take and answer only `datalib:` names, and a
+   route-only spelling (`source:<id>`, `contacts:label:<label>`) is a
+   400 that says how to name one. `datalib_uri::Name` reads and writes
+   `group`, `step` and `applet` names too, the one reader of them in
+   Rust (`datalib_columns::Entity` is gone), and `ui/src/uri.ts` the
+   same, over shared fixtures. The areas' uuids are minted in Rust and
+   generated for the UI (no build had released the step-6 uuids, so
+   none was kept). A label a person gave contacts is a node,
+   `datalib:node/<uuid>` minted from the label by the contacts crate,
+   placed under the contacts applet's node. The grid applet reads the
+   labels from the contacts store itself, read-only, as `datalib-http`
+   reads the mutes: decided 2026-11-30 that this is fine while we own
+   both applets. The question comes back when an applet we do not own (a
+   package's) wants to place nodes: then either the UI asks each node's
+   owner for its children, or `datalib-http` asks the applets for the
+   tree. The tree's rows are ided by
+   the names from its top down to them, as a file's path is. A node
+   with no name is labelled by one function wherever it is shown. A second
+   review's leftovers: `GET /places` and `/sources_with_places` are
+   retired for the tree route; a node card takes its node by name, and
+   reads the bare uuid or `source:<id>` a layout saved by 0.56–0.58
+   holds; a contacts label is still keyed by its text, for now, since
+   labels are to move to an Annotations applet, with ids of their own
+   ([`annotations.md`](annotations.md)); the order a
+   `datalib:node/` uuid is looked up in, and its cost, is written at
+   `library.rs::kept`.
+
+8. **A source's data apart from its config and state** (§2, decided
+   2026-11-30): *Data*, the area that was *Sources*, holds each
+   source's data node, opening on its
+   places and drawn as its group's chip; *Manage › Sources* opens on
+   the groups, each on its steps; a source's group and steps answer
+   their place under *Manage* at `GET /library/path`, and its places
+   theirs under its data node.
 
 `docs/dev/plans/datalib_uris.md`, whose Claude Doc is the source of
 truth, gets §"One name for a node" (a person's folder, a link and each
@@ -509,6 +811,18 @@ Settled on 2026-11-29:
 - a `node` name carries its kind and name as words before the uuid,
   which a reader skips (`datalib:node/folder-Work-<uuid>`); not a path
   segment and not a query.
+
+Settled on 2026-11-30:
+
+- a source's data is apart from its config and state: the data under
+  *Sources*, the group and its steps under *Manage › Sources*; this
+  replaces "a source's steps are its children" and "*Manage › Sources*
+  is one node";
+- the data node shows a summary of the state, its group's chip;
+- the top-level *Sources* is renamed *Data*, so that it and *Manage ›
+  Sources* are not two nodes of one name holding different things. Its
+  uuid stays the one minted from the key `sources`, which pins and links
+  of *Home* already name.
 
 Not now (decided 2026-11-28): a home for agents beside the person's;
 folders Datalib fills from a saved search, grouped by column values.

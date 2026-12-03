@@ -20,7 +20,9 @@ use datalib_etl_render::indexed_markdown::{self, index_key, IndexedMarkdownStore
 use datalib_runtime::layout;
 #[cfg(test)]
 use datalib_search_index::text::{self, Piece, INDEX_TEXT_VERSION};
-use datalib_search_index::{ChunkedDoc, FiledChunk, Index, IndexDoc, InferenceCache};
+use datalib_search_index::{
+    ChunkedDoc, FiledChunk, Index, IndexDoc, IndexKey, InferenceCache, ReadAt,
+};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::modal::{self, Reply, Route, SignIn};
@@ -156,13 +158,12 @@ pub(crate) async fn update_keywords(
 
 /// Where a pass over `store` reads: its commit, and the text version
 /// every document is drawn with. `None` with no store to read.
-fn read_at(store: Option<&IndexedMarkdownStore>) -> Option<String> {
+fn read_at(store: Option<&IndexedMarkdownStore>) -> Option<ReadAt> {
     let pin = store?.pin()?;
-    Some(format!(
-        "{}{}",
-        pin.commit(),
-        datalib_search_index::text::key_suffix()
-    ))
+    Some(ReadAt {
+        commit: pin.commit().to_string(),
+        text_version: datalib_search_index::text::INDEX_TEXT_VERSION,
+    })
 }
 
 async fn keyword_pass(
@@ -181,11 +182,11 @@ async fn keyword_pass(
         None => BTreeMap::new(),
         Some(store) => {
             let store = Arc::clone(store);
-            let rows = tokio::task::spawn_blocking(move || store.markdown_rows())
+            let rows = tokio::task::spawn_blocking(move || store.document_rows())
                 .await
                 .context("render store read panicked")??;
             rows.into_iter()
-                .map(|r| (r.markdown_uuid.clone(), r))
+                .map(|r| (r.document_uuid.clone(), r))
                 .collect()
         }
     };
@@ -193,7 +194,7 @@ async fn keyword_pass(
     // is never taken for a finished one.
     index.set_read_at(group, None).await?;
     let indexed = index.indexed(group).await?;
-    let mut current: BTreeMap<String, String> = BTreeMap::new();
+    let mut current: BTreeMap<String, IndexKey> = BTreeMap::new();
     for (uuid, row) in &rows {
         match index_key(row) {
             Some(key) => {
@@ -225,7 +226,7 @@ async fn keyword_pass(
     index.remove(&owed.remove).await?;
     done.removed = owed.remove.len();
     if !cut_short && done.left_for_next_pass == 0 {
-        index.set_read_at(group, reading.as_deref()).await?;
+        index.set_read_at(group, reading.as_ref()).await?;
     }
     Ok(done)
 }
@@ -338,7 +339,7 @@ async fn embed_with<E: EmbedPrompt>(
 }
 
 /// Cuts into chunks, and files, every document of `group` the keyword
-/// index holds (`indexed`, `markdown_uuid → content_hash`) that was not
+/// index holds (`indexed`, `document_uuid → key`) that was not
 /// cut from the rendering it holds, and deletes the filed chunks of the
 /// ones it no longer holds once its keyword pass has `finished`: a pass
 /// cut short, over an index emptied for a new shape, has not put back
@@ -349,7 +350,7 @@ async fn cut_owed(
     cache: &InferenceCache,
     root: &Path,
     group: &str,
-    indexed: &BTreeMap<String, String>,
+    indexed: &BTreeMap<String, IndexKey>,
     finished: bool,
     cutter: impl FnOnce() -> Result<Cutter> + Send + 'static,
     progress: &Progress,
@@ -386,7 +387,7 @@ async fn cut_owed(
         // cut once the keyword pass has taken that rendering.
         let in_indexed_rendering: Vec<IndexDoc> = drawn
             .into_iter()
-            .filter(|d| indexed.get(&d.markdown_uuid) == Some(&d.content_hash))
+            .filter(|d| indexed.get(&d.document_uuid) == Some(&d.key))
             .collect();
         done.left_for_next_pass += batch.len() - in_indexed_rendering.len();
         let cut = cut_batch(Arc::clone(&cutter), in_indexed_rendering).await?;
@@ -417,7 +418,7 @@ async fn cut_batch(cutter: Arc<Cutter>, docs: Vec<IndexDoc>) -> Result<Vec<Chunk
                             };
                             let prompted = doc
                                 .prompted(&**cutter)
-                                .with_context(|| format!("cut document {}", doc.markdown_uuid))?;
+                                .with_context(|| format!("cut document {}", doc.document_uuid))?;
                             mine.push((i, ChunkedDoc::from_prompted(doc, &prompted)));
                         }
                     })
@@ -436,9 +437,9 @@ async fn cut_batch(cutter: Arc<Cutter>, docs: Vec<IndexDoc>) -> Result<Vec<Chunk
     .context("cutting panicked")?
 }
 
-/// Each owed hash once, under the first document that names it: `markdown_uuid
+/// Each owed hash once, under the first document that names it: `document_uuid
 /// → (the rendering it was cut from, its chunks to embed)`.
-type OwedByDoc = BTreeMap<String, (String, Vec<FiledChunk>)>;
+type OwedByDoc = BTreeMap<String, (IndexKey, Vec<FiledChunk>)>;
 
 /// Every chunk of `group` filed in the cache with no vector, embedded and
 /// cached. `open` is called only when one is owed here.
@@ -497,7 +498,7 @@ async fn embed_into<E: EmbedPrompt>(
     let owing: Vec<String> = by_doc.keys().cloned().collect();
     'docs: for uuids in owing.chunks(DOCUMENT_BATCH) {
         for doc in draw_batch(root, group, uuids.to_vec()).await? {
-            let Some(prompts) = prompts_for(&doc, &by_doc[doc.markdown_uuid.as_str()])? else {
+            let Some(prompts) = prompts_for(&doc, &by_doc[doc.document_uuid.as_str()])? else {
                 done.left_for_next_pass += 1;
                 continue;
             };
@@ -607,7 +608,7 @@ async fn embed_on_modal(
                 if stop.requested() {
                     break 'docs;
                 }
-                let Some(prompts) = prompts_for(&doc, &by_doc[doc.markdown_uuid.as_str()])? else {
+                let Some(prompts) = prompts_for(&doc, &by_doc[doc.document_uuid.as_str()])? else {
                     left_for_next_pass += 1;
                     continue;
                 };
@@ -740,9 +741,9 @@ async fn embed_on_modal(
 /// again.
 fn prompts_for(
     doc: &IndexDoc,
-    (cut_from, owed): &(String, Vec<FiledChunk>),
+    (cut_from, owed): &(IndexKey, Vec<FiledChunk>),
 ) -> Result<Option<Vec<(String, String)>>> {
-    if doc.content_hash != *cut_from {
+    if doc.key != *cut_from {
         return Ok(None);
     }
     let spans: Vec<_> = owed.iter().map(|f| f.chunk).collect();
@@ -822,7 +823,7 @@ pub fn model_file(models_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_render::grid_index::RenderedMarkdown;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::section::{join, Section};
     use datalib_schema::grid_rows::GridRow;
     use datalib_schema::providers::Provider;
@@ -843,28 +844,26 @@ mod tests {
     }
 
     /// A document as a renderer hands it over.
-    fn rendered_doc(uuid: &str, sections: Vec<Section>) -> RenderedMarkdown {
+    fn rendered_doc(uuid: &str, sections: Vec<Section>) -> RenderedDocument {
         rendered_doc_of(GROUP, uuid, sections)
     }
 
-    fn rendered_doc_of(group: &str, uuid: &str, sections: Vec<Section>) -> RenderedMarkdown {
+    fn rendered_doc_of(group: &str, uuid: &str, sections: Vec<Section>) -> RenderedDocument {
         let row = GridRow::builder()
             .uuid(uuid)
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
-            .conversation_uuid(uuid)
-            .conversation_name(Some("Ten Forward".to_string()))
-            .entire_chat(format!("/chat/{uuid}"))
+            .name(Some("Ten Forward".to_string()))
             .body("body")
-            .markdown_uuid(Some(uuid.to_string()))
+            .document_uuid(Some(uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
             .build()
             .unwrap();
-        RenderedMarkdown {
-            content_hash: None,
-            markdown_uuid: uuid.to_string(),
+        RenderedDocument {
+            text_hash_blake3: None,
+            document_uuid: uuid.to_string(),
             source_id: group.to_string(),
             upstream_cursor: None,
             render_unit_key: None,
@@ -891,11 +890,11 @@ mod tests {
         ]
     }
 
-    fn commit(root: &Path, docs: &[RenderedMarkdown], removed: &[String]) {
+    fn commit(root: &Path, docs: &[RenderedDocument], removed: &[String]) {
         commit_of(root, GROUP, docs, removed)
     }
 
-    fn commit_of(root: &Path, group: &str, docs: &[RenderedMarkdown], removed: &[String]) {
+    fn commit_of(root: &Path, group: &str, docs: &[RenderedDocument], removed: &[String]) {
         let store = IndexedMarkdownStore::open(&render_root_of(root, group)).unwrap();
         for d in docs {
             store.put_document(d).unwrap();
@@ -925,11 +924,11 @@ mod tests {
             .unwrap()
     }
 
-    async fn indexed(root: &Path) -> BTreeMap<String, String> {
+    async fn indexed(root: &Path) -> BTreeMap<String, IndexKey> {
         indexed_of(root, GROUP).await
     }
 
-    async fn indexed_of(root: &Path, group: &str) -> BTreeMap<String, String> {
+    async fn indexed_of(root: &Path, group: &str) -> BTreeMap<String, IndexKey> {
         let index = Index::open(&layout::grid_index_db(root)).await.unwrap();
         let out = index.indexed(group).await.unwrap();
         index.close().await;
@@ -1061,7 +1060,7 @@ mod tests {
     async fn keyword_progress_counts_the_documents_owed() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
-        let docs: Vec<RenderedMarkdown> = ["d-tea", "d-hush"]
+        let docs: Vec<RenderedDocument> = ["d-tea", "d-hush"]
             .into_iter()
             .map(|u| rendered_doc(u, thread(u)))
             .collect();
@@ -1306,10 +1305,10 @@ mod tests {
         let text = join(&tea.sections);
         assert_eq!(
             held["d-tea"],
-            format!(
-                "{}.t{INDEX_TEXT_VERSION}",
-                blake3::hash(text.as_bytes()).to_hex()
-            )
+            IndexKey {
+                text_hash_blake3: blake3::hash(text.as_bytes()).to_hex().to_string(),
+                text_version: INDEX_TEXT_VERSION,
+            }
         );
 
         assert_eq!(update(root).await, Done::default(), "nothing changed");
@@ -1348,7 +1347,7 @@ mod tests {
         .await
         .unwrap();
         for sql in [
-            test_sql!("ALTER TABLE markdowns DROP COLUMN content_hash"),
+            test_sql!("ALTER TABLE documents DROP COLUMN text_hash_blake3"),
             test_sql!(
                 "UPDATE _datalib_meta SET value = 'an-older-shape' WHERE key = 'schema_hash'"
             ),
@@ -1425,8 +1424,8 @@ mod tests {
     fn a_chunk_the_document_no_longer_draws_is_not_embedded() {
         let doc = IndexDoc {
             source_id: GROUP.into(),
-            markdown_uuid: "d".into(),
-            content_hash: "h".into(),
+            document_uuid: "d".into(),
+            key: IndexKey::drawn_now("h"),
             title: "T".into(),
             head: None,
             sections: text::draw(
@@ -1444,11 +1443,18 @@ mod tests {
             hash: drawn[0].hash.clone(),
         };
         assert_eq!(
-            prompts_for(&doc, &("h".into(), vec![filed.clone()])).unwrap(),
+            prompts_for(&doc, &(IndexKey::drawn_now("h"), vec![filed.clone()])).unwrap(),
             Some(vec![(drawn[0].hash.clone(), drawn[0].prompt.clone())])
         );
         assert_eq!(
-            prompts_for(&doc, &("another rendering".into(), vec![filed.clone()])).unwrap(),
+            prompts_for(
+                &doc,
+                &(
+                    IndexKey::drawn_now("another rendering"),
+                    vec![filed.clone()]
+                )
+            )
+            .unwrap(),
             None
         );
         let misfiled = FiledChunk {
@@ -1456,7 +1462,7 @@ mod tests {
             ..filed
         };
         assert_eq!(
-            prompts_for(&doc, &("h".into(), vec![misfiled])).unwrap(),
+            prompts_for(&doc, &(IndexKey::drawn_now("h"), vec![misfiled])).unwrap(),
             None
         );
     }
@@ -1667,7 +1673,7 @@ mod tests {
         panic!("the local model was loaded for a run that owed it nothing")
     }
 
-    /// Each cached vector, by hash.
+    /// Each cached vector, by hash, as the cache keeps it.
     async fn cached(root: &Path) -> BTreeMap<String, Vec<f32>> {
         let opts = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(layout::inference_cache_db(root))
@@ -1679,23 +1685,19 @@ mod tests {
             .connect_with(opts)
             .await
             .unwrap();
-        let rows: Vec<(String, Vec<u8>)> = test_sql!("SELECT hash, vector FROM vectors")
-            .query_as()
+        let hashes: Vec<String> = test_sql!("SELECT hash FROM vectors")
+            .query_scalar()
             .fetch_all(&pool)
             .await
             .unwrap();
         pool.close().await;
-        rows.into_iter()
-            .map(|(hash, blob)| {
-                let floats = blob
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|w| f32::from_le_bytes(*w))
-                    .collect();
-                (hash, floats)
-            })
-            .collect()
+        let model = datalib_search_index::model_key();
+        let cache = InferenceCache::open(&layout::inference_cache_db(root))
+            .await
+            .unwrap();
+        let got = cache.get(&model, &hashes).await.unwrap();
+        cache.close().await;
+        got.into_iter().collect()
     }
 
     /// Over the threshold, every owed chunk goes to Modal: one Sandbox per
@@ -1725,10 +1727,16 @@ mod tests {
         assert_eq!(done.embedded, 5);
         assert!(done.prompt_bytes > 0);
         assert_eq!(unembedded(root, GROUP).await, 0);
-        // fake_embed_prompts answers [prompt length, 1].
+        // fake_embed_prompts answers [prompt length, 1], which the cache
+        // keeps at unit length.
         for (hash, vector) in cached(root).await {
             assert_eq!(vector.len(), 2, "{hash}");
-            assert_eq!(vector[1], 1.0, "{hash}");
+            assert!(
+                vector[0] > vector[1] && vector[1] > 0.0,
+                "{hash}: {vector:?}"
+            );
+            let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
+            assert!((norm - 1.0).abs() < 1e-3, "{hash}: {vector:?}");
         }
         let made = fake.sandboxes();
         assert_eq!(made.len(), 3, "5 prompts, 2 a slice: {made:?}");

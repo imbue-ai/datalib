@@ -17,7 +17,7 @@ use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc,
 };
 use datalib_etl_chat_common::RenderTarget;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Inputs, RawRange, RenderUnit};
 use datalib_etl_render::pages::PageSize;
 use datalib_handle::Handle;
@@ -30,12 +30,12 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
-    clamp, details, fenced, item, json_block, parent_session_node, project_node, project_of,
-    render_paged, str_of, with_images, PagedOutcome, ReadClock, SessionRender,
+    clamp, details, fenced, harness_details, item, json_block, parent_session_node, project_node,
+    project_of, render_paged, str_of, with_images, PagedOutcome, ReadClock, SessionRender,
     TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
-use crate::ids;
+use datalib_etl_codex::ids;
 use datalib_sql::sql;
 
 /// v3: the account's own messages are "Me", as every chat source writes
@@ -49,7 +49,9 @@ use datalib_sql::sql;
 /// v9: the project is emitted once, not copied into every thread.
 /// v10: an image in a prompt or a tool's output is drawn from the blob
 ///     store.
-pub const RENDER_VERSION: u32 = 10;
+/// v11: an image is linked by its key, held or not.
+/// v12: so is an image on another host a message loads.
+pub const RENDER_VERSION: u32 = 14;
 
 /// Who the harness's own rows are by: its notes, a tool's result. A tool's
 /// name is not a person, and `from:` must not find it as one.
@@ -68,6 +70,7 @@ pub fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: Some(datalib_etl_codex::ingest::REMOTE_MEDIA),
     }
 }
 
@@ -78,7 +81,7 @@ pub fn render(
     raw_dir: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     on_render_units: &mut dyn FnMut(&[RenderUnit]) -> Result<()>,
     range: RawRange<'_>,
     size: PageSize,
@@ -94,6 +97,7 @@ pub fn render(
         size,
         RenderTarget {
             source_id,
+            blob_step: &datalib_etl::blob_cas::step_of_tree(raw_dir),
             progress,
             on_doc_complete,
         },
@@ -344,17 +348,15 @@ fn build_chat(
         external_id: Some(id.natural_key.clone()),
         source_url: None,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: id.uuid,
+            document_uuid: id.uuid,
             // One document per thread, keyed on the thread's own id and
             // kind, so the row's backpointer is the chat's.
             source_ref: None,
             items,
         }],
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: inputs.declared(),
     }
 }
@@ -417,7 +419,7 @@ fn response_item(
             // is cut like a tool output: the store keeps it, the page
             // keeps this much.
             if aside {
-                text = clamp(&text, max_bytes);
+                text = harness_details(&clamp(&text, max_bytes));
             }
             Some(with_images(
                 NormalizedChatItem {
@@ -982,12 +984,13 @@ mod tree_tests {
     const SRC: &str = "codex";
 
     /// What chat-common makes of `chats`: each document's data_nodes and rows.
-    fn rendered(chats: &[NormalizedChat]) -> Vec<RenderedMarkdown> {
+    fn rendered(chats: &[NormalizedChat]) -> Vec<RenderedDocument> {
         let mut docs = Vec::new();
         datalib_etl_chat_common::render::render_all(
             &profile(),
             chats,
             SRC,
+            "src/ingest",
             &HashMap::new(),
             &Progress::noop(),
             &mut |d| {
@@ -1000,7 +1003,7 @@ mod tree_tests {
     }
 
     /// Each node's (uuid, parent, read together, place).
-    fn tree(doc: &RenderedMarkdown) -> Vec<(String, Option<String>, bool, bool)> {
+    fn tree(doc: &RenderedDocument) -> Vec<(String, Option<String>, bool, bool)> {
         doc.data_nodes
             .iter()
             .map(|n| {
@@ -1019,12 +1022,12 @@ mod tree_tests {
     /// inside the session, its messages in it. The session's document and
     /// the sub-agent's agree on the session.
     fn assert_project_session_subagent(
-        docs: &[RenderedMarkdown],
+        docs: &[RenderedDocument],
         project: &str,
         session: &str,
         subagent: &str,
     ) {
-        let doc = |uuid: &str| docs.iter().find(|d| d.markdown_uuid == uuid).unwrap();
+        let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
         let s = |x: &str| x.to_string();
         // Each document carries its own node alone; the project is emitted
         // once, and the session is its own document.

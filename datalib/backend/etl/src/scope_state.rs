@@ -11,7 +11,7 @@ use sqlx::SqlitePool;
 pub async fn snapshot(pool: &SqlitePool) -> Result<HashMap<String, String>> {
     let rows: Vec<(String, String)> = sql!(
         "etl.scope_state.list_last_seen",
-        "SELECT scope, last_seen_at_utc FROM sync_scope_state"
+        "SELECT scope, COALESCE(token, last_seen_at_utc) FROM sync_scope_state"
     )
     .query_as()
     .fetch_all(pool)

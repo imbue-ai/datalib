@@ -2,7 +2,6 @@
 //! grid_rows into the source's render store.
 
 /// Every entity id this provider mints. See `docs/dev/entity_ids.md`.
-pub mod ids;
 pub mod parse;
 // `render/render.rs` inside `render/` is the layout the providers'
 // render crates share: the directory is the render stage, and the file

@@ -13,12 +13,12 @@ use clap::CommandFactory;
 const SECRET: &str = "a-gate-test-secret";
 const DEADLINE: Duration = Duration::from_secs(30);
 
-/// Every subcommand but `search`, which serves nothing.
+/// Every subcommand but `search` and `tree`, which serve nothing.
 fn applets() -> Vec<String> {
     crate::Cli::command()
         .get_subcommands()
         .map(|c| c.get_name().to_string())
-        .filter(|name| name != "search")
+        .filter(|name| name != "search" && name != "tree")
         .collect()
 }
 
@@ -37,8 +37,11 @@ fn start(applet: &str, root: &std::path::Path, secret_file: &std::path::Path) ->
     let mut child = Command::new(std::fs::canonicalize(bin).expect("the applet binary"))
         .args([applet, "-p", "0"])
         .env(crate::gate::ENV_SECRET_FILE, secret_file)
-        .env(datalib_env::DATALIB_DAG_DATA_ROOT, root)
-        .env(datalib_env::DATALIB_DAG_PARAMS, params.to_string())
+        .env(datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT, root)
+        .env(
+            datalib_step_protocol::env::DATALIB_DAG_PARAMS,
+            params.to_string(),
+        )
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

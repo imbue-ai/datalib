@@ -24,8 +24,8 @@ mod tree;
 /// edge's "cross-language" label with the destination language
 /// itself ("Greek" / "English") so the UI's outgoing-destinations
 /// list reads as a human would expect. v11 puts the language into
-/// the chapter / section rows' `conversation_name` (and therefore
-/// the canonical `markdowns.title`) so "Thucydides 1.1 (Greek)" vs.
+/// the chapter / section rows' `name` (and therefore
+/// the document row's title) so "Thucydides 1.1 (Greek)" vs.
 /// "Thucydides 1.1 (English)" stays distinguishable everywhere the
 /// title surfaces, not just in `kind`. v12 reduces the book doc to
 /// a pure navigation entry — empty body, no `## Chapters` table —
@@ -41,7 +41,7 @@ mod tree;
 /// from the hardcoded grc+eng pair to N independent editions: every
 /// `tlg0003.tlg001.<id>.xml` under `input_path` renders its own
 /// per-(chapter, edition) doc, `kind` carries the edition id
-/// (`"Chapter (perseus-grc2)"`), `conversation_name` carries the
+/// (`"Chapter (perseus-grc2)"`), `name` carries the
 /// CTS-derived edition title, and within-section sentence alignment is
 /// opt-in per edition *pair* (the `alignment_pairs` config), off by
 /// default — so most editions render with section-level anchors only.

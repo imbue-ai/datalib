@@ -10,16 +10,15 @@ import { EVERY_ROW, openRowByUuid, docBody } from "./grid-helpers";
 // `message_index` were off by one.
 //
 // Selection is keyed off `data-section-uuid` (== the row's `uuid`):
-// the grid opens `documentView(markdown_uuid, row.uuid)` and the doc
+// the grid opens `documentView(document_uuid, row.uuid)` and the doc
 // card highlights the section whose `data-section-uuid` matches. The
 // invariant: whichever section ends up with `.selected`, its
 // `data-section-uuid` must equal the clicked row's `uuid`.
 
 type Row = {
   uuid: string;
-  conversation_uuid: string;
-  markdown_uuid: string | null;
-  conversation_name: string | null;
+  document_uuid: string | null;
+  document_ref?: { label: string } | null;
   source_id: string | null;
   kind: string;
   message_index: number | null;
@@ -58,7 +57,7 @@ test("clicked grid row highlights the section with the matching uuid", async ({
     const cached = bodyCache.get(conv);
     if (cached !== undefined) return cached;
     const r = await request.get(
-      `/applet/unified_grid_and_search_index/chat/${encodeURIComponent(conv)}`,
+      `/applet/unified_grid_and_search_index/doc/${encodeURIComponent(conv)}`,
     );
     if (!r.ok()) {
       bodyCache.set(conv, "");
@@ -72,19 +71,20 @@ test("clicked grid row highlights the section with the matching uuid", async ({
   const candidates: Row[] = [];
   const seenConvs = new Set<string>();
   const perSource = new Map<string, number>();
-  const isRepro = (r: Row) => r.conversation_name === REPRO;
+  const isRepro = (r: Row) => r.document_ref?.label === REPRO;
   const rows = [...data.rows.filter(isRepro), ...data.rows.filter((r) => !isRepro(r))];
   for (const r of rows) {
     if (r.kind === "Chat") continue;
     if (r.message_index == null) continue;
-    if (seenConvs.has(r.conversation_uuid)) continue;
+    if (r.document_uuid == null) continue;
+    if (seenConvs.has(r.document_uuid)) continue;
     const taken = perSource.get(r.source_id ?? "") ?? 0;
     if (taken >= CONVERSATIONS_PER_SOURCE) continue;
-    const body = await bodyFor(r.conversation_uuid);
+    const body = await bodyFor(r.document_uuid);
     if (!body) continue;
     if (!body.includes(`id="m-${r.uuid}"`)) continue;
     candidates.push(r);
-    seenConvs.add(r.conversation_uuid);
+    seenConvs.add(r.document_uuid);
     perSource.set(r.source_id ?? "", taken + 1);
   }
   expect(candidates.some(isRepro), `${REPRO} is sampled`).toBe(true);
@@ -112,7 +112,7 @@ test("clicked grid row highlights the section with the matching uuid", async ({
     // for the opened row's markdown being in place before reading
     // the selection.
     const card = page.locator(
-      `.chat-preview[data-markdown-uuid="${pick.markdown_uuid ?? pick.uuid}"]`,
+      `.chat-preview[data-document-uuid="${pick.document_uuid ?? pick.uuid}"]`,
     );
     await card.waitFor({ timeout: 10_000 });
 
@@ -153,7 +153,7 @@ test("clicked grid row highlights the section with the matching uuid", async ({
     if (selectedSectionUuid !== pick.uuid) {
       mismatches.push({
         uuid: pick.uuid,
-        conv: pick.conversation_uuid,
+        conv: pick.document_uuid!,
         messageIndex: pick.message_index!,
         selectedId: selectedSectionUuid,
       });

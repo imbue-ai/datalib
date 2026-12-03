@@ -9,7 +9,7 @@ use datalib_etl_calendar::ingest::db::{LoadedAccount, LoadedGoogleEvent};
 use datalib_etl_calendar_common::{
     calendar_node, render_all as cc_render_all, CalendarRenderProfile, NormalizedEvent,
 };
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{keys_reading, Input, RawRange, RenderUnit, RenderUnits};
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
@@ -26,8 +26,9 @@ use super::{calendly, google, ics, ids};
 /// start rather than its last edit; 10 when a Windows zone name or a
 /// `GMT-0700` `TZID` began to resolve; 11 when an iCalendar description
 /// written as HTML began to read as text; 12 when each calendar was
-/// emitted once rather than copied into every event.
-pub const RENDER_VERSION: u32 = 12;
+/// emitted once rather than copied into every event; 13 when an "Added"
+/// or "Last changed" the service wrote in `Z` kept it.
+pub const RENDER_VERSION: u32 = 13;
 
 /// A calendar as its events need it.
 #[derive(Debug, Clone)]
@@ -100,7 +101,7 @@ pub fn render_all(
     source_id: &str,
     progress: &Progress,
     range: RawRange<'_>,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<Rendered> {
     let profile = CalendarRenderProfile {
         provider: Provider::Calendar,
@@ -166,9 +167,10 @@ fn gone_keys(
         return Vec::new();
     };
     let minted: HashSet<&str> = events.iter().map(|e| e.event_uuid.as_str()).collect();
+    // The calendars' own unit is minted by no event, and is never gone.
     let mut gone: Vec<String> = render
         .iter()
-        .filter(|key| !minted.contains(key.as_str()))
+        .filter(|key| key.as_str() != CONTAINERS_RENDER_UNIT && !minted.contains(key.as_str()))
         .cloned()
         .collect();
     gone.sort();
@@ -373,6 +375,18 @@ mod tests {
             "Bridge#garbled",
             "not iCalendar",
         ));
+        assert!(gone_keys(Some(&asked), &events, &parsed).is_empty());
+    }
+
+    /// An incremental render asked for the calendars' own unit dropped what
+    /// that unit reads, as a key no event mints, right after declaring it:
+    /// a later change to `accounts` or `calendars` alone then rendered
+    /// nothing. Found by the sample library's upgrade test.
+    #[test]
+    fn the_calendars_unit_is_never_gone() {
+        let parsed = tng();
+        let events = normalize_all(&parsed, "tng_calendar");
+        let asked: HashSet<String> = [CONTAINERS_RENDER_UNIT.to_string()].into();
         assert!(gone_keys(Some(&asked), &events, &parsed).is_empty());
     }
 }

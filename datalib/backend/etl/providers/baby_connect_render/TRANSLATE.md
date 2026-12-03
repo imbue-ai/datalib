@@ -31,7 +31,7 @@ each document carries a warning problem row
 | row | kind | notes |
 |---|---|---|
 | the child | `Child` | the document; created and modified are its first and last entry |
-| an entry | the kind's name (`Nursing`, `Diary`, …) | `author` who logged it, with an `email:` handle when the account names their address; `channel` the child; the body is the sentence and the note |
+| an entry | the kind's name (`Nursing`, `Diary`, …) | `author` who logged it, with an `email:` handle when the account names their address; the body is the sentence and the note. Its child is the document it sits in (below) |
 
 ## The tree
 

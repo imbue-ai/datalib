@@ -52,7 +52,7 @@ describe("browseColumns", () => {
 
   /// An address book reads as one: the contact as a chip (its subject),
   /// how to reach them, what the card says, and the address book it is
-  /// filed in last, as the channel — never as the name of the row.
+  /// filed in last — never as the name of the row.
   it("browses an address book by who", () => {
     expect(browseColumns("contacts")).toEqual([
       "subject_ref",
@@ -61,7 +61,7 @@ describe("browseColumns", () => {
       "snippet",
       "touched_at",
       "kind",
-      "channel",
+      "above_ref",
     ]);
   });
 
@@ -101,14 +101,12 @@ describe("browseColumns", () => {
     expect(browseColumns("slack")).not.toContain("byte_size");
   });
 
-  /// Columns that would be dead weight for a source never appear, which
-  /// the adaptive rule cannot do on its own: it hides what is empty, not
-  /// what is meaningless.
-  it("keeps irrelevant columns out per type", () => {
-    expect(browseColumns("github")).not.toContain("channel");
-    expect(browseColumns("whatsapp")).not.toContain("project");
-    expect(browseColumns("claude")).toContain("org_name");
-    expect(browseColumns("slack")).not.toContain("org_name");
+  /// Where a row sits is one column for every source, whatever the
+  /// source calls the place: a channel, a project, a folder.
+  it("shows where each source's rows sit in one column", () => {
+    for (const type of [...browsePresetTypes(), "some_type_we_never_heard_of"]) {
+      expect(browseColumns(type)).toContain("above_ref");
+    }
   });
 
   /// One stamp per browse: when a document was last touched, except a
@@ -128,14 +126,13 @@ describe("browseColumns", () => {
   });
 
   /// A chat's conversation is its subject, and nothing else repeats it:
-  /// no Channel, no Conversation, no Contact beside the Subject.
+  /// no Document, no Contact beside the Subject.
   it("names a chat once, by its subject", () => {
     for (const type of ["slack", "whatsapp", "signal", "email", "facebook", "linkedin"]) {
       const cols = browseColumns(type)!;
       expect(cols).toContain("subject_ref");
-      expect(cols).not.toContain("conversation_name");
+      expect(cols).not.toContain("document_ref");
       expect(cols).not.toContain("contact_ref");
-      if (type !== "linkedin") expect(cols).not.toContain("channel");
     }
   });
 });

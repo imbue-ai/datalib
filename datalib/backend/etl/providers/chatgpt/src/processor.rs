@@ -94,9 +94,9 @@ impl DataProcessor for ChatgptIngest {
             )?),
             None => None,
         };
-        ctx.run_store(pool, Some(cas_pool), |sealer| async {
+        ctx.run_store(pool, Some(cas_pool), |sealer| async move {
             let s = ingest::fetch(ingest::FetchOptions {
-                db,
+                db: db.clone(),
                 latchkey: self.latchkey.clone(),
                 max_listing_pages: self.sync.max_listing_pages.map(|v| v as usize),
                 max_conversations_per_run: self.sync.max_conversations_per_run.map(|v| v as usize),
@@ -112,10 +112,10 @@ impl DataProcessor for ChatgptIngest {
                 when_deleted_upstream: self.when_deleted_upstream,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
-                sealer: Some(sealer),
+                sealer: Some(sealer.clone()),
             })
             .await?;
-            Ok(format!(
+            let line = format!(
                 "fetched={} skipped={} out_of_scope={} errors={} listing={} pruned={} \
                  kept_deleted_upstream={} blobs_from_export={} requests={}",
                 s.fetched,
@@ -127,7 +127,21 @@ impl DataProcessor for ChatgptIngest {
                 s.kept_deleted_upstream,
                 s.blobs_from_export,
                 s.requests,
-            ))
+            );
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
+                ingest::schema_raw::ChatgptRemoteMediaRow,
+            >(
+                datalib_etl_web::remote_media::Options::of_run(
+                    db.pool(),
+                    db.cas(),
+                    ctx,
+                    &ctx.allows(),
+                    Some(&sealer),
+                ),
+                |id| Some(crate::ids::conversation(ctx.name, id).uuid),
+            )
+            .await?;
+            Ok(format!("{line} {}", media.line()))
         })
         .await
     }
@@ -162,7 +176,7 @@ impl DataProcessor for ChatgptExportIngest {
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
         ctx.run_store(pool, Some(cas_pool), |_| async {
             let s = ingest::export::ingest(ingest::export::IngestOptions {
-                db,
+                db: db.clone(),
                 input_path: self.input_path.clone(),
                 reading: self.reading,
                 when_deleted_upstream: self.when_deleted_upstream,
@@ -175,7 +189,7 @@ impl DataProcessor for ChatgptExportIngest {
             if s.export_unchanged {
                 return Ok("export unchanged since it was last read".to_string());
             }
-            Ok(format!(
+            let line = format!(
                 "conversations={} unchanged={} pruned={} kept_deleted_upstream={} new_blobs={} \
                  skipped_blobs={} not_in_export={}",
                 s.conversations,
@@ -185,7 +199,21 @@ impl DataProcessor for ChatgptExportIngest {
                 s.new_blobs,
                 s.skipped_blobs,
                 s.not_in_export,
-            ))
+            );
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
+                ingest::schema_raw::ChatgptRemoteMediaRow,
+            >(
+                datalib_etl_web::remote_media::Options::of_run(
+                    db.pool(),
+                    db.cas(),
+                    ctx,
+                    &ctx.allows(),
+                    None,
+                ),
+                |id| Some(crate::ids::conversation(ctx.name, id).uuid),
+            )
+            .await?;
+            Ok(format!("{line} {}", media.line()))
         })
         .await
     }

@@ -14,6 +14,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_contact_schema::ContactHandle;
 use datalib_etl::doltlite_raw;
+use datalib_etl_beeper::ingest::MediaFileRow;
 use datalib_etl_render::inputs::{changed_rows, Inputs, RawRange};
 use datalib_handle::Handle;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
@@ -31,11 +32,11 @@ const FORWARD_TABLES: &[&str] = &[
     "mx_reactions",
 ];
 
-const MEDIA_FILES: &str = "beeper_media_files";
+pub(crate) const MEDIA_FILES: &str = "beeper_media_files";
 
 /// A person's phone numbers and addresses; its key leads with no room,
 /// so a change reaches the rooms its person is in.
-const IDENTIFIERS: &str = "participant_identifiers";
+pub(crate) const IDENTIFIERS: &str = "participant_identifiers";
 
 #[derive(Debug, Clone)]
 pub struct Room {
@@ -63,8 +64,9 @@ pub struct Person {
     /// Every way the source knows to reach them, `handle` among them.
     pub handles: Vec<ContactHandle>,
     pub is_self: bool,
-    /// blake3 of their avatar in the blob CAS, where the app had cached it.
-    pub avatar: Option<String>,
+    /// Their avatar where the app had cached it and the download copied
+    /// it: its path under `media/`, its key, and the blake3 of its bytes.
+    pub avatar: Option<(String, String)>,
 }
 
 impl Person {
@@ -108,6 +110,9 @@ impl Event {
 #[derive(Debug, Clone)]
 pub struct Blob {
     pub slot: String,
+    /// Where the app caches the file under `media/`: its key on
+    /// `beeper_media_files`, held or not.
+    pub path: Option<String>,
     pub content_type: Option<String>,
     pub byte_len: Option<i64>,
     /// blake3 hex of the CAS object holding the bytes, when copied.
@@ -151,6 +156,9 @@ pub struct ParsedBeeper {
     /// Chats holding messages on an account no bridge here reads, by what
     /// the account id says it is.
     pub unlisted_chats: BTreeMap<String, usize>,
+    /// Everyone in a room this source renders, one per Matrix id, when
+    /// the directory was asked for.
+    pub directory: Vec<Person>,
 }
 
 /// Open the raw store beside `input` and produce one [`DocRenderUnit`] per
@@ -160,6 +168,7 @@ pub fn parse(
     source_id: &str,
     networks: Option<&[String]>,
     range: RawRange<'_>,
+    with_directory: bool,
 ) -> Result<ParsedBeeper> {
     let db_path = doltlite_raw::db_path_for(input);
     if !db_path.is_file() {
@@ -186,6 +195,7 @@ pub fn parse(
                     networks,
                     range,
                     reader.pin(),
+                    with_directory,
                 )
                 .await
             } else {
@@ -206,6 +216,7 @@ async fn load(
     networks: Option<&[String]>,
     range: RawRange<'_>,
     pin: &datalib_etl::pin::Pin,
+    with_directory: bool,
 ) -> Result<ParsedBeeper> {
     let mut unlisted_chats: BTreeMap<String, usize> = BTreeMap::new();
     for account in sql!(
@@ -440,7 +451,24 @@ async fn load(
         ))
     });
 
+    let directory = if with_directory {
+        let every_room: Vec<&str> = rooms.keys().map(String::as_str).collect();
+        let by_room = self::people(
+            pool,
+            &serde_json::to_string(&every_room)?,
+            &rooms,
+            &media,
+            &mut HashMap::new(),
+        )
+        .await?;
+        let by_room: BTreeMap<String, Vec<Person>> = by_room.into_iter().collect();
+        one_per_person(by_room.into_values().flatten())
+    } else {
+        Vec::new()
+    };
+
     Ok(ParsedBeeper {
+        directory,
         unlisted_chats,
         docs: render_unit(events.into_iter().map(|(room, _, e)| (room, e))),
         people,
@@ -523,12 +551,15 @@ async fn people(
             }
             acc
         });
-        let files = read.lookup(MEDIA_FILES, &media.blake3_by_path);
+        let files = read.lookup(MEDIA_FILES, &media.blake3_by_id);
         let avatar = r
             .try_get::<Option<String>, _>("img_url")?
             .as_deref()
             .and_then(media_path)
-            .and_then(|path| files.get(&path).cloned());
+            .and_then(|path| {
+                let blake3 = files.get(&MediaFileRow::id_of(&path)).cloned()?;
+                Some((path, blake3))
+            });
         out.entry(room_id).or_default().push(Person {
             handle: handles.iter().find_map(|h| h.handle.clone()),
             mxid,
@@ -539,6 +570,36 @@ async fn people(
         });
     }
     Ok(out)
+}
+
+/// Each Matrix id once, with every name, handle and avatar its rooms
+/// gave it, the first room's first; the account wherever any room said
+/// so. In Matrix id order.
+fn one_per_person(people: impl Iterator<Item = Person>) -> Vec<Person> {
+    let mut by_mxid: BTreeMap<String, Person> = BTreeMap::new();
+    for p in people {
+        match by_mxid.get_mut(&p.mxid) {
+            None => {
+                by_mxid.insert(p.mxid.clone(), p);
+            }
+            Some(held) => {
+                for name in p.names {
+                    if !held.names.contains(&name) {
+                        held.names.push(name);
+                    }
+                }
+                for handle in p.handles {
+                    if !held.handles.contains(&handle) {
+                        held.handles.push(handle);
+                    }
+                }
+                held.handle = held.handle.take().or(p.handle);
+                held.avatar = held.avatar.take().or(p.avatar);
+                held.is_self |= p.is_self;
+            }
+        }
+    }
+    by_mxid.into_values().collect()
 }
 
 /// The Slack user a bridged Slack account's Matrix id names. The bridge
@@ -574,15 +635,17 @@ fn render_unit(events: impl Iterator<Item = (String, Event)>) -> Vec<DocRenderUn
 /// The cached files the store holds, by path under `media/`, with what
 /// the blob store knows of each one's bytes.
 struct MediaIndex {
-    blake3_by_path: HashMap<String, String>,
+    /// Each cached file's hash by its row id, the key a diff of the table
+    /// names it by (`MediaFileRow::id_of`).
+    blake3_by_id: HashMap<String, String>,
     bytes_of: HashMap<String, (Option<String>, Option<i64>)>,
 }
 
 impl MediaIndex {
     async fn read(pool: &SqlitePool, db_path: &Path) -> Result<Self> {
-        let blake3_by_path = sql!(
+        let blake3_by_id = sql!(
             "beeper_render.list_media_files",
-            "SELECT rel_path, blake3 FROM beeper_media_files"
+            "SELECT id, blake3 FROM beeper_media_files WHERE blake3 IS NOT NULL"
         )
         .query_as::<(String, String)>()
         .fetch_all(pool)
@@ -610,7 +673,7 @@ impl MediaIndex {
                 .collect();
         }
         Ok(Self {
-            blake3_by_path,
+            blake3_by_id,
             bytes_of,
         })
     }
@@ -621,7 +684,7 @@ impl MediaIndex {
 /// problem on the message.
 fn attachments(message: &Value, media: &MediaIndex, read: &Inputs) -> (Vec<Blob>, Vec<Problem>) {
     let (mut blobs, mut problems) = (Vec::new(), Vec::new());
-    let files = read.lookup(MEDIA_FILES, &media.blake3_by_path);
+    let files = read.lookup(MEDIA_FILES, &media.blake3_by_id);
     let listed = message.pointer("/attachments").and_then(Value::as_array);
     for (i, att) in listed.into_iter().flatten().enumerate() {
         let slot = str_at(att, "/fileName").unwrap_or_else(|| format!("attachment_{i}"));
@@ -629,8 +692,9 @@ fn attachments(message: &Value, media: &MediaIndex, read: &Inputs) -> (Vec<Blob>
             problems.push(Problem::field("attachments.id", Reason::NoIdentity, &slot));
             continue;
         };
-        let blake3 = match media_path(&id) {
-            Some(path) => files.get(&path).cloned(),
+        let path = media_path(&id);
+        let blake3 = match &path {
+            Some(path) => files.get(&MediaFileRow::id_of(path)).cloned(),
             None => {
                 problems.push(Problem::field("attachments.id", Reason::UncoveredType, &id));
                 None
@@ -642,6 +706,7 @@ fn attachments(message: &Value, media: &MediaIndex, read: &Inputs) -> (Vec<Blob>
             .unwrap_or_default();
         blobs.push(Blob {
             slot,
+            path,
             content_type: stored_type.or_else(|| str_at(att, "/mimeType")),
             byte_len,
             blake3,

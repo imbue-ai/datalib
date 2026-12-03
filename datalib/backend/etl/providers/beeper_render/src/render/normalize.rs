@@ -7,10 +7,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use datalib_contact_schema::{ContactKind, NormalizedContact, Photo};
+use datalib_etl_beeper::ingest::MediaFileRow;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedDoc, NormalizedReaction, OrphanReactions, UpstreamRef,
+    AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem, NormalizedDoc, NormalizedReaction, OrphanReactions, UpstreamRef,
 };
 use datalib_etl_chat_common::RenderProfile;
 use datalib_etl_chat_common::TextFormat;
@@ -21,9 +21,6 @@ use datalib_schema::providers::Provider;
 use super::ids;
 use super::parse::{Blob, DocRenderUnit, Event, ParsedBeeper, Person, Room};
 use super::RENDER_VERSION;
-
-/// Each avatar the blob store holds as an image, by blake3.
-pub type Avatars = HashMap<String, Photo>;
 
 /// Everything one network's chats need to render: the profile that
 /// names its grid-row taxonomy, and the chats themselves.
@@ -36,16 +33,12 @@ pub struct NetworkChats {
 /// `problems` row on that document rather than a skip nobody sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unrendered {
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     pub why: String,
 }
 
 /// Every room's chat, grouped by network.
-pub fn to_networks(
-    parsed: &ParsedBeeper,
-    source_id: &str,
-    avatars: &Avatars,
-) -> (Vec<NetworkChats>, Vec<Unrendered>) {
+pub fn to_networks(parsed: &ParsedBeeper, source_id: &str) -> (Vec<NetworkChats>, Vec<Unrendered>) {
     let mut by_network: BTreeMap<String, Vec<NormalizedChat>> = BTreeMap::new();
     let mut unrendered = Vec::new();
 
@@ -55,7 +48,7 @@ pub fn to_networks(
         // on its document, and the rest of the run goes on.
         let Some(room) = parsed.rooms.get(&doc.room_uuid) else {
             unrendered.push(Unrendered {
-                markdown_uuid: ids::room(source_id, &doc.room_uuid).uuid,
+                document_uuid: ids::room(source_id, &doc.room_uuid).uuid,
                 why: format!(
                     "its events name room {}, which the parse did not read",
                     doc.room_uuid
@@ -73,7 +66,7 @@ pub fn to_networks(
         by_network
             .entry(room.network.clone())
             .or_default()
-            .push(to_chat(source_id, room, people, avatars, doc, inputs));
+            .push(to_chat(source_id, room, people, doc, inputs));
     }
 
     let networks = by_network
@@ -111,6 +104,7 @@ pub fn profile_for(network: &str) -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
     }
 }
 
@@ -118,7 +112,6 @@ fn to_chat(
     source_id: &str,
     room: &Room,
     people: &[Person],
-    avatars: &Avatars,
     doc: &DocRenderUnit,
     inputs: &Inputs,
 ) -> NormalizedChat {
@@ -177,10 +170,7 @@ fn to_chat(
 
     NormalizedChat {
         named_after,
-        contacts: people
-            .iter()
-            .filter_map(|p| contact(source_id, p, avatars))
-            .collect(),
+        account_handles: Vec::new(),
         inputs: inputs.declared(),
         id: bundle_key(doc),
         containers: Vec::new(),
@@ -199,10 +189,8 @@ fn to_chat(
         external_id: Some(room.native_room_id.clone()),
         upstream_account: None,
         source_url: room.source_url.clone(),
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
-            markdown_uuid: ids::room(source_id, &room.native_room_id).uuid,
+            document_uuid: ids::room(source_id, &room.native_room_id).uuid,
             source_ref: None,
             items,
             orphan_reactions,
@@ -300,19 +288,6 @@ fn to_item(
     }
 }
 
-/// The person as Beeper knows them, for a person with a handle: their
-/// names, every number and address it lists, and their avatar where the
-/// app had cached it.
-fn contact(source_id: &str, p: &Person, avatars: &Avatars) -> Option<NormalizedContact> {
-    let handle = p.handle.as_ref()?;
-    let mut c = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
-    c.names = p.names.clone();
-    c.handles = p.handles.clone();
-    c.photo = p.avatar.as_ref().and_then(|h| avatars.get(h)).cloned();
-    c.account = p.is_self;
-    Some(c)
-}
-
 fn to_attachment(m: &Event, b: &Blob) -> NormalizedAttachment {
     NormalizedAttachment {
         // chat-common fills this in once it has materialized the bytes.
@@ -332,6 +307,7 @@ fn to_attachment(m: &Event, b: &Blob) -> NormalizedAttachment {
         byte_len: b.byte_len,
         source_url: None,
         ref_id: b.blake3.clone(),
+        key: b.path.as_deref().map(FileKey::of::<MediaFileRow>),
     }
 }
 
@@ -424,12 +400,12 @@ mod tests {
             ],
             ..ParsedBeeper::default()
         };
-        let (networks, unrendered) = to_networks(&parsed, "beeper", &Avatars::new());
+        let (networks, unrendered) = to_networks(&parsed, "beeper");
         assert_eq!(networks.len(), 1);
         assert_eq!(networks[0].chats.len(), 1);
         assert_eq!(unrendered.len(), 1);
         assert_eq!(
-            unrendered[0].markdown_uuid,
+            unrendered[0].document_uuid,
             ids::room("beeper", "!enterprise:beeper.local").uuid
         );
     }

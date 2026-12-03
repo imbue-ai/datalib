@@ -123,7 +123,7 @@ A <b>red or yellow number</b> after a name counts the errors and warnings that s
 found in its last run; a source's is the sum of its steps'. A row with none shows
 nothing. <b>Double-click the number</b> for the list.
 While a row has work queued, its Status goes on to say how much the step says is
-still ahead of it (<i>1,204 to go</i>), and when
+still ahead of it (<i>1,204 to go</i>; the search index says it in bytes of text, <i>1.4 GB to go</i>), and when
 that work is done (<i>3m left</i>) at the pace work has come off the queue over the last two minutes
 (since the step started, when nothing came off in those two) — or a word when there
 is no pace to go by: <i>stalled</i> (nothing has moved for a minute),
@@ -131,7 +131,8 @@ is no pace to go by: <i>stalled</i> (nothing has moved for a minute),
 step reads in passes climbs as work arrives and falls to nothing when a pass ends,
 so its ETA holds steady through the climb rather than reading it as growth. A group shows no queue, since its steps
 count different things, and waits on its slowest step; a stall anywhere under it shows. Hover either for how it
-was reached. Once a row is at rest, its Status says what its last run saw waiting and did not get to — a sync
+was reached. A running step's Status ends with what the step says it is doing
+(<i>building the search indexes: 7 of 20 done</i>), which moves when its queue cannot. Once a row is at rest, its Status says what its last run saw waiting and did not get to — a sync
 stopped, given up or failed part way (<i>412 owed</i>); the next sync starts on it, and a group shows its
 first step that owes. The <b>chart button</b> in a row's Actions — or <b>Show sync dashboard</b> on its
 menu — opens the group's

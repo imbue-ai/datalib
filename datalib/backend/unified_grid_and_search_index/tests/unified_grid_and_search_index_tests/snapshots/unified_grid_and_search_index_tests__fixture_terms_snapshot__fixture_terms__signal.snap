@@ -2,6 +2,8 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-84c7-91f8-bd39d614956a  People
+  title: People
 00000000-0000-8039-8a5b-241873b9eef9  Signal Chat
   title: Will Riker
   participant: tel:+17015550101
@@ -16,6 +18,35 @@ expression: source.render()
 0b50e814-6560-8ce9-95d3-09adf89d904d  Signal Message
   from: me:self
   author: Me
+00000000-0000-82f2-b15a-8947f9199d6f  Contact
+  title: Beverly Crusher
+  about: Beverly Crusher
+  about: signal_aci:0195683a-d140-87f9-bdf6-234da6d68815
+  about: tel:+17015550106
+00000000-0000-866d-b68f-018ed9f3cd4a  Contact
+  title: Worf Rozhenko
+  about: Worf Rozhenko
+  about: signal_aci:0195683a-d140-87f9-bdf6-234da6d68813
+  about: tel:+17015550104
+00000000-0000-86b8-bc30-d95406ed8e13  Contact
+  title: Deanna Troi
+  about: Deanna Troi
+  about: signal_aci:0195683a-d140-87f9-bdf6-234da6d68814
+  about: tel:+17015550105
+00000000-0000-8979-a683-4e4169c69ddd  Contact
+  title: Geordi La Forge
+  about: Geordi La Forge
+  about: signal_aci:0195683a-d140-87f9-bdf6-234da6d68812
+  about: tel:+17015550103
+00000000-0000-8a7f-bba0-cf117e84c2d8  Contact
+  title: Data Soong
+  about: Data Soong
+  about: signal_aci:0195683a-d140-87f9-bdf6-234da6d68811
+  about: tel:+17015550102
+00000000-0000-8bcf-ad08-4f3c51e38e4f  Contact
+  title: Reginald Barclay
+  about: Reginald Barclay
+  about: tel:+17015550107
 00000000-0000-8dcb-b58e-bf4dc9fb57a8  Signal Chat
   title: Bridge Crew
   participant: Guinan
@@ -65,3 +96,12 @@ expression: source.render()
   from: tel:+17015550101
   to: me:self
   author: Will Riker
+00000000-0000-8e83-90ed-0739bc991138  Contact
+  title: Q
+  about: Q
+  about: signal_aci:0195683a-d140-87f9-bdf6-234da6d6880f
+00000000-0000-8f41-bbe5-5d4b70abca8b  Contact
+  title: Will Riker
+  about: Will Riker
+  about: signal_aci:0195683a-d140-87f9-bdf6-234da6d6880c
+  about: tel:+17015550101

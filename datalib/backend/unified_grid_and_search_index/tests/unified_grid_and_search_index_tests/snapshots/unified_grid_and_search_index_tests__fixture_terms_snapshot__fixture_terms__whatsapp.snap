@@ -2,6 +2,18 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-8b53-b80c-0df195d664b4  People
+  title: People
+00000000-0000-83c4-ab92-3f0a7e9fbe71  Contact
+  title: William Riker
+  about: Number One
+  about: Will Riker (Starfleet)
+  about: William Riker
+  about: tel:+17015550101
+00000000-0000-84b6-89f5-797c4490cbc1  Contact
+  title: Data
+  about: Data
+  about: tel:+17015550102
 00000000-0000-84f0-8faa-a404dacb63b6  WhatsApp Chat
   title: WhatsApp user …0108
   participant: whatsapp:100000000000108
@@ -10,6 +22,10 @@ expression: source.render()
   from: whatsapp:100000000000108
   to: me:self
   author: WhatsApp user …0108
+00000000-0000-8570-b2d4-01ddb9a0aaad  Contact
+  title: Geordi La Forge
+  about: Geordi La Forge
+  about: tel:+17015550103
 00000000-0000-8891-ab80-dd17e867538b  WhatsApp Chat
   title: Bridge Crew
   participant: tel:+17015550101
@@ -81,6 +97,9 @@ expression: source.render()
 0b50e819-e3a0-8671-a627-5f3eb75b189a  WhatsApp Message
   from: me:self
   author: Me
+0b50e81a-58d0-88ef-81ea-f65ca9d5aac0  WhatsApp Message
+  from: me:self
+  author: Me
 00000000-0000-8b1c-9241-3a10a9e8b6d0  WhatsApp Chat
   title: Worf
   participant: tel:+17015550104
@@ -89,6 +108,10 @@ expression: source.render()
   from: tel:+17015550104
   to: me:self
   author: Worf
+00000000-0000-8cc8-ac11-3319a56c424a  Contact
+  title: Deanna Troi
+  about: Deanna Troi
+  about: tel:+17015550105
 00000000-0000-8d08-85b0-d2533cc3a460  WhatsApp Chat
   title: William Riker
   participant: tel:+17015550101
@@ -110,3 +133,7 @@ expression: source.render()
   from: tel:+17015550101
   to: me:self
   author: William Riker
+00000000-0000-8fd1-a5d1-576e1cc4df4e  Contact
+  title: Worf
+  about: Worf
+  about: tel:+17015550104

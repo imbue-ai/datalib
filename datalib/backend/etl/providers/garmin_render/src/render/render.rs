@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::escape_md_inline;
 use datalib_etl_render::message::stamp_text_html;
 use datalib_etl_render::section::{Pieces, Section, PAGE_PART};
@@ -42,7 +42,7 @@ const KIND_ACTIVITY: &str = "activity";
 const KIND_LISTINGS: &str = "listings";
 const KIND_ITEM: &str = "item";
 
-/// The page's `markdown_uuid`: one page per source and no Garmin-side
+/// The page's `document_uuid`: one page per source and no Garmin-side
 /// object behind it, so its key is the source id. No stamp: the page's
 /// `created_at` is its first weigh-in, not the page's own.
 pub fn document_uuid(source_id: &str) -> String {
@@ -131,7 +131,7 @@ pub struct RenderSummary {
 struct Out<'a> {
     source_id: &'a str,
     render_unit: String,
-    on_doc: &'a mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc: &'a mut dyn FnMut(RenderedDocument) -> Result<()>,
 }
 
 impl Out<'_> {
@@ -145,9 +145,9 @@ impl Out<'_> {
         let mut problems: Vec<ProblemRow> = Vec::new();
         let mut rows = build_rows(&mut problems);
         let data_nodes = place(self.source_id, kind, m_uuid, &mut rows);
-        (self.on_doc)(RenderedMarkdown {
-            content_hash: None,
-            markdown_uuid: m_uuid.to_string(),
+        (self.on_doc)(RenderedDocument {
+            text_hash_blake3: None,
+            document_uuid: m_uuid.to_string(),
             source_id: self.source_id.to_string(),
             // Not the raw HEAD: it moves on every ingest, and a row whose
             // content did not change may carry nothing per-run.
@@ -179,7 +179,7 @@ fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [GridRow]) -> Vec
     };
     debug_assert_eq!(doc.kind, kind, "a document's node is its own row's kind");
     let mut node = DataNodeRow::new(m_uuid, m_uuid, source_id, kind)
-        .named(doc.conversation_name.clone())
+        .named(doc.name.clone())
         .read_together();
     if let (Some(kind), Some(id)) = (&doc.upstream_entity_kind, &doc.upstream_id) {
         node = node.upstream(kind.clone(), id.clone(), doc.upstream_account.clone());
@@ -197,7 +197,7 @@ fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [GridRow]) -> Vec
 /// matter drawn, then the title.
 fn head(m_uuid: &str, source_id: &str, title: &str, created_at: Option<&str>) -> (Front, String) {
     let front = Front::new()
-        .plain("markdown_uuid", m_uuid)
+        .plain("document_uuid", m_uuid)
         .plain("source_id", source_id)
         .plain("provider", Provider::Garmin)
         .name("title", title)
@@ -208,7 +208,7 @@ fn head(m_uuid: &str, source_id: &str, title: &str, created_at: Option<&str>) ->
         &Title {
             suffix: None,
             text: title,
-            markdown_uuid: Some(m_uuid),
+            document_uuid: Some(m_uuid),
             source_url: None,
         }
         .render(),
@@ -233,7 +233,7 @@ pub fn render_all(
     parsed: &ParsedGarmin,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let families: Vec<Family> = Family::ALL
         .into_iter()
@@ -366,11 +366,9 @@ fn render_family(
                 .created_at(created_at.clone())
                 .modified_at(modified_at.clone())
                 .author(parsed.full_name.clone())
-                .conversation_name(Some(title.clone()))
-                .conversation_uuid(m_uuid.clone())
-                .entire_chat(format!("/chat/{m_uuid}"))
+                .name(Some(title.clone()))
                 .body(text)
-                .markdown_uuid(Some(m_uuid.clone()))
+                .document_uuid(Some(m_uuid.clone()))
                 .upstream_id(Some(family.slug().to_string()))
                 .upstream_entity_kind(Some(KIND_METRIC_PAGE.to_string()))
                 .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
@@ -430,11 +428,9 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
             .created_at(first.as_deref().and_then(|d| day_iso(days, d)))
             .modified_at(last.as_deref().and_then(|d| day_iso(days, d)))
             .author(parsed.full_name.clone())
-            .conversation_name(Some(title.clone()))
-            .conversation_uuid(m_uuid.clone())
-            .entire_chat(format!("/chat/{m_uuid}"))
+            .name(Some(title.clone()))
             .body(format!("{title}\n{count} days"))
-            .markdown_uuid(Some(m_uuid.clone()))
+            .document_uuid(Some(m_uuid.clone()))
             .upstream_id(Some(source_id.to_string()))
             .upstream_entity_kind(Some(KIND_DAILY_LOG.to_string()))
             .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
@@ -453,14 +449,11 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
                     .source_label("Garmin")
                     .created_at(day_iso(days, date))
                     .author(parsed.full_name.clone())
-                    .conversation_name(Some(title.clone()))
-                    .conversation_uuid(m_uuid.clone())
                     .message_index(Some(idx as i64))
-                    .entire_chat(format!("/chat/{m_uuid}"))
                     .body(format!("{date}\n{}", text.join("\n")))
                     .upstream_id(Some((*date).clone()))
                     .upstream_entity_kind(Some(KIND_DAY.to_string()))
-                    .markdown_uuid(Some(m_uuid.clone()))
+                    .document_uuid(Some(m_uuid.clone()))
                     .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems),
             );
         }
@@ -502,12 +495,9 @@ fn render_activity(
                 .item_count(Some(1))
                 .created_at(created_at.clone())
                 .author(parsed.full_name.clone())
-                .channel(Some(a.type_label()))
-                .conversation_name(Some(name.clone()))
-                .conversation_uuid(m_uuid.clone())
-                .entire_chat(format!("/chat/{m_uuid}"))
+                .name(Some(name.clone()))
                 .body(activities::row_text(a))
-                .markdown_uuid(Some(m_uuid.clone()))
+                .document_uuid(Some(m_uuid.clone()))
                 .upstream_id(Some(a.id.clone()))
                 .upstream_entity_kind(Some(KIND_ACTIVITY.to_string()))
                 .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
@@ -567,11 +557,9 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
             .is_document(true)
             .item_count(Some(count as i64))
             .author(parsed.full_name.clone())
-            .conversation_name(Some(title.clone()))
-            .conversation_uuid(m_uuid.clone())
-            .entire_chat(format!("/chat/{m_uuid}"))
+            .name(Some(title.clone()))
             .body(format!("{title}\n{count} entries"))
-            .markdown_uuid(Some(m_uuid.clone()))
+            .document_uuid(Some(m_uuid.clone()))
             .upstream_id(Some(source_id.to_string()))
             .upstream_entity_kind(Some(KIND_LISTINGS.to_string()))
             .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
@@ -586,14 +574,11 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
                     .source_label("Garmin")
                     .created_at(item.created_at())
                     .author(parsed.full_name.clone())
-                    .conversation_name(Some(title.clone()))
-                    .conversation_uuid(m_uuid.clone())
                     .message_index(Some(idx as i64))
-                    .entire_chat(format!("/chat/{m_uuid}"))
                     .body(format!("{name}\n{said}"))
                     .upstream_id(Some(item.id.clone()))
                     .upstream_entity_kind(Some(KIND_ITEM.to_string()))
-                    .markdown_uuid(Some(m_uuid.clone()))
+                    .document_uuid(Some(m_uuid.clone()))
                     .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems),
             );
         }
@@ -749,11 +734,9 @@ fn build_grid_rows(
                 .and_then(|w| iso(w.timestamp_gmt_ms)),
         )
         .author(parsed.full_name.clone())
-        .conversation_name(Some(title.clone()))
-        .conversation_uuid(m_uuid.to_string())
-        .entire_chat(format!("/chat/{m_uuid}"))
+        .name(Some(title.clone()))
         .body(text)
-        .markdown_uuid(Some(m_uuid.to_string()))
+        .document_uuid(Some(m_uuid.to_string()))
         .upstream_id(Some(source_id.to_string()))
         .upstream_entity_kind(Some(KIND_PAGE.to_string()))
         .build_or_record(source_id, m_uuid, RENDER_VERSION, problems)
@@ -767,15 +750,11 @@ fn build_grid_rows(
                 .kind(crate::kinds::GARMIN_DEVICE)
                 .source_label("Garmin")
                 .created_at(d.last_sync.as_deref().and_then(garmin_stamp_to_iso))
-                .channel(Some(d.name.clone()))
-                .conversation_name(Some(title.clone()))
-                .conversation_uuid(m_uuid.to_string())
                 .message_index(Some(idx as i64))
-                .entire_chat(format!("/chat/{m_uuid}"))
                 .body(format!("{} (device {})", d.name, d.id))
                 .upstream_id(Some(d.id.clone()))
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))
-                .markdown_uuid(Some(m_uuid.to_string()))
+                .document_uuid(Some(m_uuid.to_string()))
                 .build_or_record(source_id, m_uuid, RENDER_VERSION, problems),
         );
     }
@@ -865,12 +844,10 @@ mod tests {
                 .kind(datalib_schema::kinds::Kind::new("k"))
                 .source_label("Garmin")
                 .is_document(doc)
-                .conversation_uuid("page".to_string())
-                .entire_chat("/chat/page".to_string())
                 .body("b".to_string())
                 .upstream_id(Some("g".to_string()))
                 .upstream_entity_kind(Some(KIND_PAGE.to_string()))
-                .markdown_uuid(Some("page".to_string()))
+                .document_uuid(Some("page".to_string()))
                 .build()
                 .unwrap()
         };

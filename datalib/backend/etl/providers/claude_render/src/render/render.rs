@@ -21,7 +21,7 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::{render_batched_at, TextFormat};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{
     escape_md_block, escape_md_inline, escape_text, md_code_block, md_code_span, md_link_dest,
 };
@@ -29,14 +29,14 @@ use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::sources::Source;
 use datalib_handle::Handle;
 
-use super::ids;
 use super::parse::{
     shred, AttachmentRow, ContentBlockRow, MessageRow, ParsedExport, ProjectRow,
     ShreddedConversation, ATTACHMENTS_PROJECTION_SQL,
 };
 use datalib_etl_chat_common::kinds as chat_kinds;
+use datalib_etl_claude::ids;
 use datalib_id::Identity;
-use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::kinds::Kind;
 use datalib_schema::providers::Provider;
 
@@ -74,7 +74,10 @@ use datalib_schema::providers::Provider;
 ///     item of its own, where it was written, not joined to the answer.
 /// v17: a conversation carries no copy of its project: a stored one's
 ///     page owns its node, and one with no page is emitted once.
-pub const RENDER_VERSION: u32 = 17;
+/// v18: a project's description, instructions and files have no `author`:
+///     their headings name no one.
+/// v19: an image on another host a message loads is named by its key.
+pub const RENDER_VERSION: u32 = 19;
 
 pub const SOURCE_LABEL: &str = "Claude";
 
@@ -91,6 +94,7 @@ fn profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: Some(datalib_etl_claude::ingest::schema_raw::REMOTE_MEDIA),
     }
 }
 
@@ -117,6 +121,7 @@ fn project_profile() -> RenderProfile {
         render_version: RENDER_VERSION,
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: None,
     }
 }
 
@@ -139,9 +144,10 @@ impl Default for RenderOptions {
 pub fn render_all(
     parsed: &ParsedExport,
     source_id: &str,
+    blob_step: &str,
     options: RenderOptions,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     blob_bytes: u64,
 ) -> Result<RenderUnits> {
     let elapsed_ms = parsed.scan.scan_elapsed.map(|d| d.as_millis() as u64);
@@ -177,6 +183,7 @@ pub fn render_all(
     let mut renderer = ChatRenderer::new(
         &profile,
         source_id,
+        blob_step,
         chats.iter().map(|c| c.render_units.len()).sum(),
         progress,
         &mut *on_doc_complete,
@@ -210,6 +217,7 @@ pub fn render_all(
             &project_profile(),
             &project_chats,
             source_id,
+            blob_step,
             &no_blobs,
             progress,
             on_doc_complete,
@@ -343,7 +351,6 @@ fn build_chat(
                     .and_then(Value::as_str);
                 body_parts.push(render_extracted_attachment(name.unwrap_or(""), extracted));
             } else if let Some(id) = id {
-                // Downloadable file → chat-common materializes via ref_id.
                 norm_atts.push(NormalizedAttachment {
                     href: None,
                     file_name: name.map(str::to_string),
@@ -351,6 +358,9 @@ fn build_chat(
                     byte_len: None,
                     source_url: None,
                     ref_id: Some(id.to_string()),
+                    key: Some(datalib_etl_chat_common::FileKey::of::<
+                        datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow,
+                    >(id)),
                 });
             }
         }
@@ -491,11 +501,15 @@ fn build_chat(
     // declared as they are.
     inputs.read("users", &conv.account_uuid);
     let project_names = inputs.lookup("projects", project_names);
-    let containers = conv
+    let org = conv
+        .org_uuid
+        .as_deref()
+        .map(|org| org_node(source_id, org, conv.org_name.clone()));
+    let project = conv
         .project_uuid
-        .iter()
-        .map(|uuid| project_node(source_id, uuid, project_names.get(uuid).cloned()))
-        .collect();
+        .as_deref()
+        .map(|uuid| project_node(source_id, uuid, project_names.get(uuid).cloned()));
+    let containers = org.into_iter().chain(project).collect();
     NormalizedChat {
         named_after: Vec::new(),
         id: chat_uuid.clone(),
@@ -518,20 +532,13 @@ fn build_chat(
         external_id: Some(conv_uuid.clone()),
         source_url: Some(source_url(&conv.raw_json, &conv_uuid)),
         upstream_account: None,
-        org_uuid: conv.org_uuid.clone(),
-        org_name: conv.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: chat_uuid,
+            document_uuid: chat_uuid,
             source_ref: None,
             items,
         }],
-        contacts: stand_in_account(
-            source_id,
-            parsed.account_label(&conv.account_uuid).as_deref(),
-        )
-        .into_iter()
-        .collect(),
+        account_handles: stand_in_account(parsed.account_label(&conv.account_uuid).as_deref()),
         inputs: inputs.declared(),
     }
 }
@@ -561,20 +568,49 @@ fn project_node(source_id: &str, project_uuid: &str, name: Option<String>) -> Da
         .owning_itself()
 }
 
-/// The render unit the projects with no page are emitted under: which
-/// projects conversations are in, less the ones the store holds.
-pub const CONTAINERS_RENDER_UNIT: &str = "projects with no page";
+/// The organization a conversation or a project is in: a place a person
+/// switches to on claude.ai. It owns itself and is emitted once
+/// ([`containers`]). An organization no row names is called by its uuid.
+fn org_node(source_id: &str, org_uuid: &str, name: Option<String>) -> DataNodeRow {
+    let id = ids::organization(source_id, org_uuid);
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::ORGANIZATION)
+        .named(Some(name.unwrap_or_else(|| org_uuid.to_string())))
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+        .owning_itself()
+}
+
+/// The render unit the organizations and the projects with no page are
+/// emitted under: which organizations and projects conversations are in,
+/// less the projects the store holds.
+pub const CONTAINERS_RENDER_UNIT: &str = "organizations and projects with no page";
 pub const CONTAINERS_READ: &[&str] = &["conversations", "projects"];
 
-/// Each project a stored conversation is in that the store holds no row
-/// of, so no page, once. Its name is on the project's row, so it has none.
+/// Each organization, then each project a stored conversation is in that
+/// the store holds no row of, so no page, once, in the organization one
+/// of its conversations is in. Such a project's name is on the project's
+/// row, so it has none.
 pub fn containers(parsed: &ParsedExport, source_id: &str) -> Vec<DataNodeRow> {
-    parsed
+    let orgs: HashMap<&str, DataNodeRow> = parsed
+        .orgs
+        .iter()
+        .map(|(org, name)| (org.as_str(), org_node(source_id, org, name.clone())))
+        .collect();
+    let projects = parsed
         .conversation_projects
         .iter()
-        .filter(|p| !parsed.stored_projects.contains(*p))
-        .map(|p| project_node(source_id, p, None))
-        .collect()
+        .filter(|(p, _)| !parsed.stored_projects.contains(p))
+        .map(|(p, org)| {
+            let at = org
+                .as_deref()
+                .and_then(|org| orgs.get(org))
+                .map_or_else(Lineage::top, |org| Lineage::top().below(org));
+            project_node(source_id, p, None).under(&at)
+        })
+        .collect::<Vec<_>>();
+    let mut orgs: Vec<DataNodeRow> = orgs.into_values().collect();
+    orgs.sort_by(|a, b| a.uuid.cmp(&b.uuid));
+    orgs.into_iter().chain(projects).collect()
 }
 
 fn build_project_page(
@@ -649,7 +685,7 @@ fn build_project_page(
             reply_to: None,
             message_uuid: doc_id.uuid.clone(),
             author_handle: None,
-            author_kind: AuthorKind::Unknown,
+            author_kind: AuthorKind::NoAuthor,
             author_display: label,
             date_ms: ms,
             date_offset_secs: None,
@@ -682,7 +718,12 @@ fn build_project_page(
     NormalizedChat {
         named_after: Vec::new(),
         id: page_uuid.clone(),
-        containers: Vec::new(),
+        containers: project
+            .org_uuid
+            .as_deref()
+            .map(|org| org_node(source_id, org, project.org_name.clone()))
+            .into_iter()
+            .collect(),
         filed_under: Vec::new(),
         chat_uuid: page_uuid.clone(),
         display: name.clone(),
@@ -695,23 +736,19 @@ fn build_project_page(
         // created it: a shared Team project is here because of the same
         // login every conversation is.
         account: parsed.viewer_account_label(),
-        // A project's own `project` column is itself, so the grid groups
-        // the project page together with its conversations.
         project: Some(name),
         // The project's own UUID — same round-trip role as a
         // conversation's, see `build_chat`.
         external_id: Some(project_uuid.clone()),
         source_url: Some(format!("https://claude.ai/project/{project_uuid}")),
         upstream_account: None,
-        org_uuid: project.org_uuid.clone(),
-        org_name: project.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: page_uuid,
+            document_uuid: page_uuid,
             source_ref: None,
             items,
         }],
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: project.inputs.declared(),
     }
 }
@@ -746,7 +783,7 @@ fn project_item(id: Identity, heading: &str, kind_label: Kind, text: String) -> 
         reply_to: None,
         message_uuid: id.uuid,
         author_handle: None,
-        author_kind: AuthorKind::Unknown,
+        author_kind: AuthorKind::NoAuthor,
         author_display: heading.to_string(),
         date_ms: id.at,
         date_offset_secs: None,
@@ -1580,6 +1617,7 @@ mod tree_tests {
         render_all(
             &parsed,
             "cl",
+            "cl/ingest",
             RenderOptions::default(),
             &Progress::noop(),
             &mut |d| {
@@ -1590,7 +1628,7 @@ mod tree_tests {
         )
         .unwrap();
         let project = ids::project("cl", "p1").uuid;
-        let doc = |uuid: &str| docs.iter().find(|d| d.markdown_uuid == uuid).unwrap();
+        let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
         let roles = |n: &DataNodeRow| (n.parent_uuid.clone(), n.read_together, n.is_place);
 
         let page = doc(&project);
@@ -1616,7 +1654,7 @@ mod tree_tests {
         };
         assert_eq!(roles(chat), (Some(unstored.clone()), true, false));
         let parsed = ParsedExport {
-            conversation_projects: vec!["p1".into(), "p2".into()],
+            conversation_projects: vec![("p1".into(), None), ("p2".into(), None)],
             ..parsed
         };
         let [above] = containers(&parsed, "cl")

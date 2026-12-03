@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_inline, md_code_span};
 use datalib_etl_render::processor::RenderCtx;
 use datalib_etl_render::section::{Section, PAGE_PART};
@@ -102,7 +102,7 @@ pub struct RenderSummary {
 }
 
 impl PageProfile {
-    /// The page's `markdown_uuid`. There is exactly one page per source
+    /// The page's `document_uuid`. There is exactly one page per source
     /// and nothing upstream behind it, so its key is the source id. No
     /// stamp: the page's `created_at` is its earliest value, not the
     /// page's own.
@@ -184,7 +184,7 @@ pub fn render_all(
     page: &Page<'_>,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary {
         devices: page.devices.len(),
@@ -241,14 +241,14 @@ pub fn write_page(
     render_version: u32,
     data_nodes: Vec<DataNodeRow>,
     build_rows: impl FnOnce(&mut Vec<ProblemRow>) -> Vec<GridRow>,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let mut problems: Vec<ProblemRow> = Vec::new();
     let rows = build_rows(&mut problems);
 
-    on_doc_complete(RenderedMarkdown {
-        content_hash: None,
-        markdown_uuid: m_uuid.to_string(),
+    on_doc_complete(RenderedDocument {
+        text_hash_blake3: None,
+        document_uuid: m_uuid.to_string(),
         source_id: source_id.to_string(),
         // Not the raw HEAD: it moves on every ingest, and a row whose
         // content did not change may carry nothing per-run.
@@ -346,7 +346,7 @@ fn render_markdown(
     let title = profile.page_title(source_id);
 
     let front = Front::new()
-        .plain("markdown_uuid", m_uuid)
+        .plain("document_uuid", m_uuid)
         .plain("source_id", source_id)
         .plain("provider", profile.tag)
         .name("title", &title)
@@ -358,7 +358,7 @@ fn render_markdown(
         &Title {
             suffix: None,
             text: &title,
-            markdown_uuid: Some(m_uuid),
+            document_uuid: Some(m_uuid),
             source_url: None,
         }
         .render(),
@@ -579,11 +579,9 @@ fn build_grid_rows(
         .item_count(Some(page.sample_count))
         .created_at(earliest_ts_ms(page.series).and_then(iso))
         .modified_at(latest_ts_ms(page.series).and_then(iso))
-        .conversation_name(Some(title.clone()))
-        .conversation_uuid(m_uuid.to_string())
-        .entire_chat(format!("/chat/{m_uuid}"))
+        .name(Some(title.clone()))
         .body(doc_text)
-        .markdown_uuid(Some(m_uuid.to_string()))
+        .document_uuid(Some(m_uuid.to_string()))
         .upstream_id(Some(source_id.to_string()))
         .upstream_entity_kind(Some(KIND_PAGE.to_string()))
         .build_or_record(source_id, m_uuid, version, problems)
@@ -612,16 +610,11 @@ fn build_grid_rows(
                 .kind(crate::kinds::SENSOR_DEVICE)
                 .source_label(profile.source_label)
                 .created_at(when)
-                .author(Some(dev.name.clone()))
-                .channel(Some(dev.name.clone()))
-                .conversation_name(Some(title.clone()))
-                .conversation_uuid(m_uuid.to_string())
                 .message_index(Some(idx as i64))
-                .entire_chat(format!("/chat/{m_uuid}"))
                 .body(text)
                 .upstream_id(Some(dev.key.clone()))
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))
-                .markdown_uuid(Some(m_uuid.to_string()))
+                .document_uuid(Some(m_uuid.to_string()))
                 .lineage(&in_page)
                 .build_or_record(source_id, m_uuid, version, problems),
         );

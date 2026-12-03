@@ -2,21 +2,25 @@
 //! twice — the render units that moved between two raw commits, at the later
 //! one and then at the earlier — into a collecting sink, the two sides
 //! subtracted (`datalib_etl_render::diff`), and the result written as
-//! one ordinary render tree. `docs/dev/data_architecture_parse_and_render.md`
-//! §"Rendering the delta itself".
+//! one ordinary render tree, with the containers above what changed.
+//! `docs/dev/data_architecture_parse_and_render.md` §"Rendering the delta
+//! itself".
 
 use futures::future::BoxFuture;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use datalib_dag::events::Event;
 use datalib_etl::progress::Progress;
 use datalib_etl_render::diff::{diff_document, Counts};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_etl_render::processor::{Emitted, Input, RenderCtx, RenderProcessor, RenderUnitEnd};
 use datalib_etl_render::section::Section;
+use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::diff_status::DiffStatus;
+use datalib_schema::grid_rows::GridRow;
+use datalib_schema::providers::Provider;
 use datalib_schema::render_cursor::RenderCursorRow;
 
 use crate::events::{Emitter, OutputClaim};
@@ -176,7 +180,6 @@ async fn run_unboxed(
         // Each side is collected whole anyway, under its own cap.
         page_size: datalib_etl_render::pages::PageSize::DEFAULT,
         // A diff group has no store of its own to measure.
-        storage: None,
         raw_db: Some(datalib_etl::doltlite_raw::db_path_for(&raw_path)),
         progress: progress.clone(),
     };
@@ -191,10 +194,7 @@ async fn run_unboxed(
             // The cap is advice as much as an error: say what to do
             // where a person reads the run, like an auth failure does.
             if let Some(cap) = too_large(&e) {
-                emitter.event(&Event::Hint {
-                    step: String::new(), // re-tagged by the runner
-                    msg: cap.to_string(),
-                });
+                emitter.hint(cap.to_string());
             }
             return Err(e);
         }
@@ -212,6 +212,9 @@ async fn run_unboxed(
 #[derive(Default)]
 struct Side {
     docs: BTreeMap<String, Collected>,
+    /// The nodes it emitted on their own: its containers, every one, since
+    /// a side runs with `RenderCtx::emitting_every_container`.
+    nodes: BTreeMap<String, RenderedNode>,
     render_units: BTreeMap<String, Vec<Input>>,
     /// Set once the sink refused a document past the cap. The refusal
     /// is an error the processor sees too, but a processor is entitled
@@ -223,7 +226,7 @@ struct Side {
 /// One emitted document with its markdown as sections, read off the
 /// file the renderer just wrote when it declared none.
 struct Collected {
-    md: RenderedMarkdown,
+    md: RenderedDocument,
     sections: Vec<Section>,
 }
 
@@ -291,6 +294,7 @@ pub fn render_diff_source(
     let mut unchanged_docs = 0usize;
     let mut totals = Counts::default();
     let mut emitted: BTreeSet<String> = BTreeSet::new();
+    let mut changed: Vec<Changed> = Vec::new();
     let uuids: BTreeSet<&String> = to_side.docs.keys().chain(from_side.docs.keys()).collect();
     store.begin_batch()?;
     let written = (|| -> Result<()> {
@@ -313,14 +317,20 @@ pub fn render_diff_source(
             totals.removed += diff.counts.removed;
             totals.modified += diff.counts.modified;
             totals.unchanged += diff.counts.unchanged;
+            let carried = nodes_inside(uuid, to, from);
+            changed.push(Changed {
+                document_uuid: uuid.to_string(),
+                status: document_status(from.is_some(), to.is_some()),
+                parents: parents_outside(uuid, &diff.rows, &carried),
+            });
             // The source's processors ran under the diff group's name, so
             // every id here is already the diff's own — a diff row is
             // about the source's entity but is not it, and the source's
             // own row keeps its uuid. `upstream_id` is the backpointer to
             // the real thing, which is what a person copying it wants.
-            let doc = RenderedMarkdown {
-                content_hash: None,
-                markdown_uuid: uuid.to_string(),
+            let doc = RenderedDocument {
+                text_hash_blake3: None,
+                document_uuid: uuid.to_string(),
                 source_id: name.clone(),
                 upstream_cursor: base.md.upstream_cursor.clone(),
                 render_unit_key: base.md.render_unit_key.clone(),
@@ -331,18 +341,24 @@ pub fn render_diff_source(
                 edges: base.md.edges.clone(),
                 // The people are the source's; a diff row only compares.
                 contacts: Vec::new(),
-                data_nodes: Vec::new(),
+                data_nodes: carried,
                 filings: Vec::new(),
                 photos: Vec::new(),
                 problems: base.md.problems.clone(),
             };
             store
                 .put_document(&doc)
-                .with_context(|| format!("store diff document {}", doc.markdown_uuid))?;
-            emitted.insert(doc.markdown_uuid.clone());
+                .with_context(|| format!("store diff document {}", doc.document_uuid))?;
+            emitted.insert(doc.document_uuid.clone());
             docs += 1;
             progress.metric("documents_rendered_total", &[], docs as i64);
         }
+        let known = known_nodes(&to_side, &from_side);
+        let containers = containers_above(&changed, &emitted, &known)?;
+        store
+            .put_nodes(&containers)
+            .context("store the containers above what changed")?;
+        emitted.extend(containers.iter().map(|n| n.uuid().to_string()));
         // Every render unit either side rendered, with what the `to` side
         // read — the declaration a later run's reverse lookup would use,
         // and what the sweep below keys on.
@@ -390,7 +406,6 @@ pub fn render_diff_source(
             sweep: true,
             keep: &emitted,
             render_units: &render_units,
-            storage: None,
             cursor: Some(&pair.to)
                 .filter(|to| {
                     stored_cursor
@@ -429,9 +444,7 @@ pub fn render_diff_source(
         .with_context(|| format!("commit diff render store for {}", name))?;
     let versions = store.render_versions()?;
     let problems = store.own_problem_counts()?;
-    // No storage report in a diff store (`RunEnd::storage` is `None`
-    // above), so nothing is excluded from the count.
-    let holdings = store.holdings(None)?;
+    let holdings = store.holdings()?;
     let head = store.content_version()?;
     store.close();
     every_stored_version_must_be_declared(&name, &rendered_root, &versions, declared.as_ref())?;
@@ -466,14 +479,16 @@ fn collect(
     max_documents: usize,
 ) -> Result<Side> {
     let mut side = Side::default();
-    // A diff compares documents; the nodes a side emits on their own are
-    // its tree, which a diff group does not carry (`fixture_tree_snapshot`).
     let mut on_doc = |out: Emitted| -> Result<()> {
-        let Emitted::Document(md) = out else {
-            return Ok(());
+        let md = match out {
+            Emitted::Document(md) => md,
+            Emitted::Node(node) => {
+                side.nodes.insert(node.uuid().to_string(), node);
+                return Ok(());
+            }
         };
         if side.capped
-            || (side.docs.len() >= max_documents && !side.docs.contains_key(&md.markdown_uuid))
+            || (side.docs.len() >= max_documents && !side.docs.contains_key(&md.document_uuid))
         {
             side.capped = true;
             return Err(DiffTooLarge {
@@ -484,7 +499,7 @@ fn collect(
         }
         let sections = md.sections.clone();
         side.docs
-            .insert(md.markdown_uuid.clone(), Collected { md, sections });
+            .insert(md.document_uuid.clone(), Collected { md, sections });
         Ok(())
     };
     // A side that could not build a render unit has no document for it, and
@@ -521,7 +536,8 @@ fn collect(
             &mut on_doc,
             &mut on_declare,
             &mut on_problems,
-        );
+        )
+        .emitting_every_container();
         futures::executor::block_on(proc.run(&ctx))
             .with_context(|| format!("processor {} at {pin}", proc.id()))?;
     }
@@ -533,6 +549,189 @@ fn collect(
         .into());
     }
     Ok(side)
+}
+
+/// A document of the diff, and what it names above itself.
+struct Changed {
+    document_uuid: String,
+    status: DiffStatus,
+    parents: BTreeSet<String>,
+}
+
+/// How a document differs as a whole, for the containers above it to sum:
+/// it changed, or the diff would not hold it.
+fn document_status(at_from: bool, at_to: bool) -> DiffStatus {
+    match (at_from, at_to) {
+        (false, _) => DiffStatus::Added,
+        (_, false) => DiffStatus::Removed,
+        _ => DiffStatus::Modified,
+    }
+}
+
+/// What two things under one container add up to.
+fn combine(a: DiffStatus, b: DiffStatus) -> DiffStatus {
+    if a == b {
+        a
+    } else {
+        DiffStatus::Modified
+    }
+}
+
+/// The nodes a diff document carries: its own, and the ones inside it (a
+/// Google Doc's comment), from either side. The containers above it are
+/// emitted on their own instead ([`containers_above`]), each with how
+/// what lies under it differs.
+fn nodes_inside(
+    document_uuid: &str,
+    to: Option<&Collected>,
+    from: Option<&Collected>,
+) -> Vec<DataNodeRow> {
+    let mut out: Vec<DataNodeRow> = Vec::new();
+    for side in [to, from].into_iter().flatten() {
+        let held = &side.md.data_nodes;
+        let by_uuid: HashMap<&str, &DataNodeRow> =
+            held.iter().map(|n| (n.uuid.as_str(), n)).collect();
+        let inside = |node: &DataNodeRow| {
+            let mut at = Some(node.uuid.as_str());
+            for _ in 0..=held.len() {
+                match at {
+                    Some(uuid) if uuid == document_uuid => return true,
+                    Some(uuid) => at = by_uuid.get(uuid).and_then(|n| n.parent_uuid.as_deref()),
+                    None => return false,
+                }
+            }
+            false
+        };
+        for node in held.iter().filter(|n| inside(n)) {
+            if !out.iter().any(|n| n.uuid == node.uuid) {
+                out.push(node.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The parents a diff document names that are none of its own rows or
+/// nodes: where it sits, and anywhere a row of it sits outside it.
+fn parents_outside(
+    document_uuid: &str,
+    rows: &[GridRow],
+    carried: &[DataNodeRow],
+) -> BTreeSet<String> {
+    let own: HashSet<&str> = std::iter::once(document_uuid)
+        .chain(rows.iter().map(|r| r.uuid.as_str()))
+        .chain(carried.iter().map(|n| n.uuid.as_str()))
+        .collect();
+    rows.iter()
+        .map(|r| &r.parent_uuid)
+        .chain(carried.iter().map(|n| &n.parent_uuid))
+        .flatten()
+        .filter(|p| !own.contains(p.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// A node either side knows, and what its row is written with.
+struct Known {
+    node: DataNodeRow,
+    provider: Provider,
+    source_label: String,
+    render_unit_key: String,
+    render_version: u32,
+}
+
+/// Every node either side emitted on its own or a document of it holds,
+/// the `to` side's where both know one. A node a document holds takes its
+/// row's facts from that document's own row.
+fn known_nodes(to: &Side, from: &Side) -> HashMap<String, Known> {
+    let mut known: HashMap<String, Known> = HashMap::new();
+    for side in [to, from] {
+        for n in side.nodes.values() {
+            known.entry(n.uuid().to_string()).or_insert_with(|| Known {
+                node: n.node.clone(),
+                provider: n.provider,
+                source_label: n.source_label.clone(),
+                render_unit_key: n.render_unit_key.clone(),
+                render_version: n.render_version,
+            });
+        }
+        for doc in side.docs.values() {
+            let md = &doc.md;
+            let Some(row) = md.rows.iter().find(|r| r.is_document) else {
+                continue;
+            };
+            let Some(provider) = Provider::parse(&row.provider) else {
+                continue;
+            };
+            for node in &md.data_nodes {
+                known.entry(node.uuid.clone()).or_insert_with(|| Known {
+                    node: node.clone(),
+                    provider,
+                    source_label: row.source_label.clone(),
+                    render_unit_key: md
+                        .render_unit_key
+                        .clone()
+                        .unwrap_or_else(|| md.document_uuid.clone()),
+                    render_version: md.render_version,
+                });
+            }
+        }
+    }
+    known
+}
+
+/// Each container between a changed document and the top of the source,
+/// once, as the node it is in the source but owning itself, with how what
+/// lies under it differs: added or removed when everything under it was,
+/// modified otherwise. A container with no change under it is left out.
+/// A parent no side knows fails the diff by name rather than leave a
+/// row pointing nowhere.
+fn containers_above(
+    changed: &[Changed],
+    documents: &BTreeSet<String>,
+    known: &HashMap<String, Known>,
+) -> Result<Vec<RenderedNode>> {
+    let mut status: BTreeMap<&str, DiffStatus> = BTreeMap::new();
+    for doc in changed {
+        for parent in &doc.parents {
+            let mut at = Some(parent.as_str());
+            let mut steps = 0usize;
+            while let Some(uuid) = at.filter(|u| !documents.contains(*u)) {
+                let k = known.get(uuid).with_context(|| {
+                    format!(
+                        "diff document {} sits under {uuid}, which neither side's render \
+                         emitted or holds",
+                        doc.document_uuid
+                    )
+                })?;
+                status
+                    .entry(k.node.uuid.as_str())
+                    .and_modify(|s| *s = combine(*s, doc.status))
+                    .or_insert(doc.status);
+                steps += 1;
+                anyhow::ensure!(
+                    steps <= known.len(),
+                    "the containers above diff document {} name each other in a loop",
+                    doc.document_uuid
+                );
+                at = k.node.parent_uuid.as_deref();
+            }
+        }
+    }
+    Ok(status
+        .into_iter()
+        .map(|(uuid, s)| {
+            let k = &known[uuid];
+            RenderedNode::new(
+                k.node.clone(),
+                k.provider,
+                k.source_label.clone(),
+                k.render_unit_key.clone(),
+                k.render_version,
+            )
+            .differing(s)
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -587,9 +786,9 @@ mod tests {
             }
             async fn run(&self, ctx: &RenderCtx<'_>) -> Result<String> {
                 for i in 0..self.0 {
-                    let emitted = ctx.emit_doc(RenderedMarkdown {
-                        content_hash: None,
-                        markdown_uuid: format!("d{i}"),
+                    let emitted = ctx.emit_doc(RenderedDocument {
+                        text_hash_blake3: None,
+                        document_uuid: format!("d{i}"),
                         source_id: "s".into(),
                         upstream_cursor: None,
                         render_unit_key: None,
@@ -645,6 +844,154 @@ mod tests {
             assert!(text.contains("more than 3 document(s)"), "{text}");
             assert!(text.contains("max_documents"), "{text}");
         }
+    }
+
+    fn known(uuid: &str, parent: Option<&str>) -> (String, Known) {
+        let node = DataNodeRow::new(
+            "",
+            uuid,
+            "s-diff",
+            datalib_schema::kinds::Kind::new("Folder"),
+        )
+        .named(Some(uuid.to_string()))
+        .place()
+        .under(&datalib_schema::data_nodes::Lineage {
+            parent_uuid: parent.map(str::to_string),
+            ..Default::default()
+        })
+        .owning_itself();
+        let k = Known {
+            node,
+            provider: Provider::Test,
+            source_label: "Test".into(),
+            render_unit_key: "folders".into(),
+            render_version: 1,
+        };
+        (uuid.to_string(), k)
+    }
+
+    fn changed(uuid: &str, status: DiffStatus, parent: &str) -> Changed {
+        Changed {
+            document_uuid: uuid.into(),
+            status,
+            parents: [parent.to_string()].into(),
+        }
+    }
+
+    /// A diff emits each container above a changed document once, up to
+    /// the top, saying added or removed only when everything under it
+    /// was; a container with nothing changed under it is left out.
+    #[test]
+    fn a_diff_keeps_the_containers_above_what_changed() {
+        let known: HashMap<String, Known> = [
+            known("top", None),
+            known("grown", Some("top")),
+            known("emptied", Some("top")),
+            known("quiet", Some("top")),
+        ]
+        .into_iter()
+        .collect();
+        let docs = [
+            changed("a", DiffStatus::Added, "grown"),
+            changed("b", DiffStatus::Modified, "grown"),
+            changed("c", DiffStatus::Removed, "emptied"),
+            changed("d", DiffStatus::Removed, "emptied"),
+        ];
+        let documents: BTreeSet<String> = ["a", "b", "c", "d"].map(String::from).into();
+        let emitted = containers_above(&docs, &documents, &known).unwrap();
+        let got: Vec<(&str, Option<&str>, DiffStatus, &str)> = emitted
+            .iter()
+            .map(|n| {
+                (
+                    n.uuid(),
+                    n.node.parent_uuid.as_deref(),
+                    n.diff_status.unwrap(),
+                    n.node.owner_uuid.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("emptied", Some("top"), DiffStatus::Removed, "emptied"),
+                ("grown", Some("top"), DiffStatus::Modified, "grown"),
+                ("top", None, DiffStatus::Modified, "top"),
+            ]
+        );
+
+        let only_added = [changed("a", DiffStatus::Added, "grown")];
+        let emitted = containers_above(&only_added, &documents, &known).unwrap();
+        assert!(
+            emitted
+                .iter()
+                .all(|n| n.diff_status == Some(DiffStatus::Added)),
+            "everything under it added: {emitted:?}"
+        );
+    }
+
+    /// A parent no side knows fails the diff by name, rather than leave a
+    /// row pointing at nothing.
+    #[test]
+    fn a_parent_no_side_knows_fails_the_diff() {
+        let known: HashMap<String, Known> = [known("top", None)].into_iter().collect();
+        let docs = [changed("a", DiffStatus::Added, "elsewhere")];
+        let err = containers_above(&docs, &BTreeSet::new(), &known)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("diff document a sits under elsewhere"),
+            "{err}"
+        );
+    }
+
+    /// A document carries its own node and those inside it, from either
+    /// side; the containers above it are left to `containers_above`.
+    #[test]
+    fn a_document_carries_its_own_node_and_what_is_inside_it() {
+        let node = |uuid: &str, parent: Option<&str>| {
+            DataNodeRow::new("doc", uuid, "s", datalib_schema::kinds::Kind::new("Node")).under(
+                &datalib_schema::data_nodes::Lineage {
+                    parent_uuid: parent.map(str::to_string),
+                    ..Default::default()
+                },
+            )
+        };
+        let collected = |nodes: Vec<DataNodeRow>| Collected {
+            md: RenderedDocument {
+                text_hash_blake3: None,
+                document_uuid: "doc".into(),
+                source_id: "s".into(),
+                upstream_cursor: None,
+                render_unit_key: None,
+                render_version: 1,
+                rows: vec![],
+                sections: vec![],
+                front: Default::default(),
+                edges: vec![],
+                contacts: Vec::new(),
+                data_nodes: nodes,
+                filings: Vec::new(),
+                photos: Vec::new(),
+                problems: vec![],
+            },
+            sections: vec![],
+        };
+        let to = collected(vec![
+            node("book", None),
+            node("doc", Some("book")),
+            node("comment", Some("doc")),
+        ]);
+        let from = collected(vec![
+            node("book", None),
+            node("doc", Some("book")),
+            node("gone", Some("comment-gone")),
+            node("comment-gone", Some("doc")),
+        ]);
+        let uuids: Vec<String> = nodes_inside("doc", Some(&to), Some(&from))
+            .into_iter()
+            .map(|n| n.uuid)
+            .collect();
+        assert_eq!(uuids, ["doc", "comment", "gone", "comment-gone"]);
     }
 
     #[test]

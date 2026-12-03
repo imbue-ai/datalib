@@ -2,24 +2,38 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-83a2-93ac-5ffa5d0a6517  Google Product
+  title: Google Maps
+00000000-0000-879f-be1b-506b3721eefe  Google Product
+  title: YouTube
+00000000-0000-88d5-a111-c25fbb2476b5  Google Product
+  title: Google Chat
+00000000-0000-8aa4-95a1-d195f9da4f12  Google Product
+  title: My Maps
+00000000-0000-8c29-87ec-7f4986b06e12  Google Product
+  title: Google Voice
+00000000-0000-8eb9-9585-5981e7bd8726  Google Product
+  title: Gemini
+00000000-0000-8f21-b6be-b4c9ed605b1b  Google Product
+  title: Play Books
 00000000-0000-811b-999e-be378270a4c8  Google Voice Conversation
   title: Jean-Luc Picard
   participant: tel:+12025550101
   subject: tel:+12025550101
-0b50188d-4280-875d-b6ae-81fe30608308  Google Voice Message
+0b50188d-4280-8806-a7ae-85bb8e0a53a1  Google Voice Message
   from: tel:+12025550101
   to: me:self
   author: Jean-Luc Picard
-  upstream_id: 6978700b-ab8e-59c5-9c0c-033cfffb1f34
-0b50188e-a210-834f-a043-6506959b931b  Google Voice Message
+  upstream_id: e709f9c4-ff51-5472-9675-21ec5de3cc84
+0b50188e-a210-8985-8487-de07c63f26e0  Google Voice Message
   from: me:self
   author: Me
-  upstream_id: 1865ae6d-4a3c-5064-9445-59322960fa1b
-0b501890-01a0-8621-aed0-ae4ef59b0e09  Google Voice Message
+  upstream_id: 1fde8f27-ff7d-55fb-bf85-143566bae8cd
+0b501890-01a0-8b0e-bab6-0e9f17cd3e37  Google Voice Message
   from: tel:+12025550101
   to: me:self
   author: Jean-Luc Picard
-  upstream_id: 277c030b-72f5-5f8b-9d26-834e392aef4b
+  upstream_id: 084eaa26-c764-54c1-8dcb-c5d32c26eddf
 0b501dea-8d00-8ed9-8a44-2b8899d19c0e  Google Voice Message
   from: tel:+12025550101
   to: me:self
@@ -49,6 +63,20 @@ expression: source.render()
   from: me:self
   author: Me
   upstream_id: 6151578d-5375-56bb-ad36-218693bf6747
+00000000-0000-834d-9821-4417ae4affd7  Google Voice Conversation
+  title: Group Conversation
+  participant: tel:+12025550101
+  participant: tel:+12025550142
+0b50324d-0e80-87a0-ae26-a0230da46b52  Google Voice Message
+  from: tel:+12025550142
+  to: me:self
+  author: Wesley Crusher
+  upstream_id: d6d72f1d-e02c-51cb-aea3-1fe63f032db5
+0b50324e-e340-83b7-a14c-92db2079a19e  Google Voice Message
+  from: tel:+12025550101
+  to: me:self
+  author: Jean-Luc Picard
+  upstream_id: 6b1b3a9b-92b3-5d09-99b1-abca1abe29b3
 00000000-0000-842f-b9a6-cc14dbeb0fbc  Play Books Book
   title: The Art of Diplomacy
   author: Me
@@ -105,6 +133,7 @@ expression: source.render()
   upstream_id: 0d18490f-618d-5ec5-89ac-829bc22f3ea4
 00000000-0000-8841-8b6d-116feade3563  Google Chat
   title: Jean-Luc Picard, William Riker
+  participant: email:data@enterprise.starfleet
   participant: email:picard@enterprise.starfleet
   participant: email:riker@enterprise.starfleet
   subject: email:picard@enterprise.starfleet
@@ -122,6 +151,9 @@ expression: source.render()
 0195683a-d140-87f9-bdf6-234da6d6880c  Google Chat Message
   from: email:riker@enterprise.starfleet
   author: William Riker
+01956840-4f80-8afb-8f82-3320564eac1a  Google Chat Message
+  from: email:data@enterprise.starfleet
+  author: Data
 00000000-0000-885c-86c6-d4a3cb9a45c2  Google Maps List
   title: Away team favourites
   author: Me
@@ -196,20 +228,6 @@ expression: source.render()
   label: Patrol routes
   author: Me
   upstream_id: 75cfdca6-5aa6-5cad-8d8b-c47569150936
-00000000-0000-89f3-bd53-77e4883722ea  Google Voice Conversation
-  title: Group Conversation
-  participant: tel:+12025550101
-  participant: tel:+12025550142
-0b50324d-0e80-8f77-b992-697e37f1313b  Google Voice Message
-  from: tel:+12025550142
-  to: me:self
-  author: Wesley Crusher
-  upstream_id: 63e8b914-0d91-5b88-b713-b818c3a79abc
-0b50324e-e340-8ff5-ad85-73a0a4b3a34d  Google Voice Message
-  from: tel:+12025550101
-  to: me:self
-  author: Jean-Luc Picard
-  upstream_id: 9d7c3803-17f2-5f73-a950-5bddcae75208
 00000000-0000-8a29-a97a-3aa759a898ef  Google Voice Conversation
   title: Wesley Crusher
   subject: tel:+12025550142
@@ -253,6 +271,7 @@ expression: source.render()
   author: Me
 00000000-0000-8e5f-8eb1-967f63ffb4eb  Google Chat
   title: Ten Forward regulars
+  participant: Ship's Computer
   participant: email:data@enterprise.starfleet
   participant: email:guinan@tenforward.example
   participant: email:riker@enterprise.starfleet
@@ -272,6 +291,8 @@ expression: source.render()
 01957dfe-b780-8745-b772-ee23e83e0948  Google Chat Message
   from: email:guinan@tenforward.example
   author: Guinan
+01957eda-7180-835e-8d00-e3ef1db0aa42  Google Chat Message
+  author: Ship's Computer
 00000000-0000-8ee7-a23a-b6a9b64eb3fb  Google Voice Conversation
   title: Lieutenant Worf, Son of Mogh, Chief of Security
   participant: tel:+12025550160
@@ -281,3 +302,12 @@ expression: source.render()
   to: me:self
   author: Lieutenant Worf, Son of Mogh, Chief of Security
   upstream_id: 0cdf8f65-7c17-5c3b-9e6c-fe492d3d0b2b
+00000000-0000-8fd5-be55-fabeaf291ce0  Google Voice Conversation
+  title: Reginald E Barclay
+  participant: tel:+12025550148
+  subject: tel:+12025550148
+0b503818-3600-867e-92f3-78e2d3e191c6  Google Voice Message
+  from: tel:+12025550148
+  to: me:self
+  author: Reginald E Barclay
+  upstream_id: 56f58160-a9a8-550a-8b79-0c03bce27c1c

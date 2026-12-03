@@ -5,9 +5,10 @@ Datalib could open the TNG library's stores, read the tables, and understand
 the system without a diagram. The data is a tree: sources hold containers,
 containers hold documents, documents hold items. Wherever a table fails to
 say that plainly, it is listed here. The read was made at `d20b86be2`.
-**Re-checked at `4c028aa98`, after #2135: one finding fixed, below, and the
-rest still open.** Read the tables and the code before repeating one as
-current.
+**Re-checked at `4c028aa98`, after #2135, and again at `3ffc91f81`, after
+#2134, #2137 and #2138: two findings fixed, below, one new one in §2, and
+the rest still open.** Read the tables and the code before repeating one
+as current.
 
 **What was read.**
 
@@ -54,11 +55,13 @@ copies disagree.
 
 ## Fixed since the read
 
-| finding | at `d20b86be2` | at `4c028aa98` |
+| finding | at `d20b86be2` | fixed by |
 |---|---|---|
-| sources copied their containers into every document | 280 `data_nodes` rows for 252 nodes: `tng_contacts` 11 copies, `tng_calendar` 7, `codex` 4, `claude-code` 3, and 1 each for `claude-api`, `github` and `gitlab`. On four nodes the copies disagreed on `sort_key` (`''` in one, a stamp in another), so what `nodes` held depended on which copy `nodes.rs` picked | 252 rows for 252 nodes; each container is emitted once (#2135) |
-| `rendered_nodes.uuid`'s comment said its `data_nodes` row is filed under it "as its `markdown_uuid`" | stale since #2124 renamed the column | says `owner_uuid` |
-| `grid_rows.md` said a sub-agent's transcript carries its session's `conversation_uuid` | the Claude Code and Codex sub-agents carry their own | the doc says they carry their own |
+| sources copied their containers into every document | 280 `data_nodes` rows for 252 nodes: `tng_contacts` 11 copies, `tng_calendar` 7, `codex` 4, `claude-code` 3, and 1 each for `claude-api`, `github` and `gitlab`. On four nodes the copies disagreed on `sort_key` (`''` in one, a stamp in another), so what `nodes` held depended on which copy `nodes.rs` picked | #2135: 252 rows for 252 nodes; each container is emitted once |
+| a node and its own grid row spelled its kind two ways | 30 nodes: `Storage report` (×26) against `Source Size`, `Notion page` against `Notion Page`, `Notion discussion` against `Notion Comment Thread`, `Google Doc comment thread` against `Google Doc Comment` | #2138: 0. A kind is a constant in its crate's `kinds.rs`, and a row and its node take the same one. Outside tests, no code builds a kind from a string anywhere else |
+| `markdowns.kind` was a third vocabulary | its `chat` covered 39 grid kinds, among them Contact, Event and YouTube History | #2138: it is the document row's own kind, 47 kinds over 207 documents |
+| `rendered_nodes.uuid`'s comment said its `data_nodes` row is filed under it "as its `markdown_uuid`" | stale since #2124 renamed the column | #2135: says `owner_uuid` |
+| `grid_rows.md` said a sub-agent's transcript carries its session's `conversation_uuid` | the Claude Code and Codex sub-agents carry their own | #2135: the doc says they carry their own |
 
 ## Still open, most important first
 
@@ -89,28 +92,34 @@ search alias over `markdown_uuid`, because people type it. `read_uuid` and
 calls them copies of what `nodes` says. `fixture_tree_snapshot` already
 checks that they agree.
 
-### 2. The same node has a different kind in `nodes` and in `grid_rows`
+### 2. A document is described in three tables, and `markdowns` is now a copy of its row
 
-For 30 nodes, the node's `kind` differs from the `kind` of its own grid
-row:
+\#2138 made the three kinds agree by having one constant written into all
+three columns: `nodes.kind`, `grid_rows.kind` and `markdowns.kind`. The
+three columns are still there. Measured at `3ffc91f81`, joining each
+`markdowns` row to the grid row of the same uuid:
 
-| `nodes.kind` | `grid_rows.kind` |
+| `markdowns` column | equal to its grid row's, of 207 |
 |---|---|
-| Storage report (×26) | Source Size |
-| Notion page | Notion Page |
-| Notion discussion | Notion Comment Thread |
-| Google Doc comment thread | Google Doc Comment |
+| `kind` | 207 (`grid_rows.kind`) |
+| `title` | 207 (`grid_rows.conversation_name`) |
+| `created_at`, `modified_at` | 207 |
+| `provider` | 207 |
+| `item_count` | 207 |
 
-For 5 nodes `upstream_account` differs too: the node has one and the row
-has null. These are the Drive doc and its comment threads, and LinkedIn
-Skills.
+199 of the 207 also have a `nodes` row, with the same kind; the other 8
+are the diff sources' (§6). A newcomer reading `markdowns` finds a second
+copy of the document's row. What only `markdowns` holds is how the
+document was rendered: `renderer_version`, `render_unit_key`,
+`content_hash`, `upstream_cursor` and `front`.
 
-`markdowns.kind` is a third list of kinds. Its `chat` covers 39 grid
-kinds, among them Contact, Event, Garmin Weight, Google Doc and YouTube
-History.
+For 5 nodes `upstream_account` differs between the node and its row: the
+node has one and the row has null. These are the Drive doc and its three
+comment threads, and LinkedIn Skills. #2138 did not touch it.
 
-**Fix:** a node has one kind, and its grid row copies it.
-`markdowns.kind` either says something true or goes.
+**Fix:** `markdowns` keeps the render's own columns and drops the ones it
+copies from the row. A node's kind and account are written once, on the
+node, and its grid row is where the index copies them for the grid.
 
 ### 3. Containers are still copied onto every row, as text
 
@@ -245,6 +254,43 @@ labels at all.
 - **The contacts app's `labels.subject`** is a contact (`contact:<id>`) on
   some rows and a bare handle on others. Spam is spelled `label = 'real'`,
   `applies = 0`.
+
+## The PRs since the read, measured against these tables
+
+The re-check at `3ffc91f81` rebuilt `:ingested_tng` and ran the same
+checks. Apart from the kinds, the tree it printed is the same as at
+`4c028aa98`, row for row.
+
+- **#2138, one constant per kind.** It removed the disagreement where it
+  starts, in the code: a kind can no longer be typed as a string where a
+  row or a node is built. It kept the three columns, though, and made
+  `markdowns.kind` agree with the others instead of dropping it (§2). Two
+  more things:
+  - It renamed two kinds people search by. Perseus's `Chapter
+    (perseus-grc2)` and `Section (perseus-grc2)` are now `Chapter` and
+    `Section`, and an unknown Baby Connect entry's `Entry (<code>)` is now
+    `Entry`. The PR says a saved `kind:"Chapter (perseus-grc2)"` search
+    now finds nothing. AGENTS.md §"Keep a forward path for existing data"
+    asks for an alias in that case, because a person typed the search. No
+    alias was added.
+  - Nothing checks its rule that only a crate's `kinds.rs` calls
+    `Kind::interned`. Today no code outside tests breaks it.
+- **#2137, one route for the Library tree.** Each level of places is now
+  read from `nodes` on the server, which is what this audit says the tree
+  is. The top level, though, puts the contacts app's labels beside the
+  sources, and in TNG that shows one group in two places:
+  - "Senior staff", a label on 7 contacts in the contacts app's store,
+    added by `tests/fixtures/curated/curate_tng.py`;
+  - "Senior Staff", a "Contact group" node under `tng_contacts`, with 2
+    `filings`.
+
+  Who is in a group is kept in `filings` for a source's group and in
+  `labels` for a person's. The tree draws the two differently. That is
+  §4's third copy of a group, now on screen.
+  - The route names a place by its name, else the first line of its text,
+    else its kind. It needs the fallback because 3 nodes have no name: the
+    two Notion discussions and one Drive comment thread (§8).
+- **#2134, the chip menu.** It changes the UI only and touches no table.
 
 ## What reads clearly
 

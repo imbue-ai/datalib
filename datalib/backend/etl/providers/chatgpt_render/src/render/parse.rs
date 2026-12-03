@@ -147,8 +147,6 @@ pub struct ScanResult {
 pub struct ParsedChatGPTApi {
     pub accounts: Vec<OAAccountRow>,
     pub conversations: Vec<ChatGPTConversation>,
-    /// Count of conversations `dolt_diff` reported as unchanged.
-    pub docs_skipped: usize,
     /// Scan diagnostics propagated up to render so it can write the
     /// cursor + log elapsed_ms.
     pub scan: ScanResult,
@@ -585,19 +583,14 @@ async fn parse_open(
     let (me_row_id, me) = load_me_payload(&pool).await?;
     let mut unparsed: Vec<Unparsed> = Vec::new();
     let all_convs = load_conversations(&pool, &mut unparsed).await?;
-    let total_convs = all_convs.len();
     let scan = scan_diff(&pool, source_id, range, &pin, &all_convs).await?;
 
-    let (filtered, docs_skipped): (Vec<LoadedConversation>, usize) = match &scan.render {
-        None => (all_convs, 0usize),
-        Some(changed) => {
-            let kept: Vec<LoadedConversation> = all_convs
-                .into_iter()
-                .filter(|c| changed.contains(&c.id))
-                .collect();
-            let skipped = total_convs.saturating_sub(kept.len());
-            (kept, skipped)
-        }
+    let filtered: Vec<LoadedConversation> = match &scan.render {
+        None => all_convs,
+        Some(changed) => all_convs
+            .into_iter()
+            .filter(|c| changed.contains(&c.id))
+            .collect(),
     };
 
     let raw = LoadedRaw {
@@ -611,7 +604,6 @@ async fn parse_open(
         .fetch_all(&pool)
         .await
         .context("list the projects and custom GPTs")?;
-    parsed.docs_skipped = docs_skipped;
     parsed.scan = scan;
     parsed.unparsed.append(&mut unparsed);
 
@@ -782,7 +774,7 @@ async fn scan_diff(
         .iter()
         .map(|c| {
             (
-                super::ids::conversation(source_id, &c.id).uuid,
+                datalib_etl_chatgpt::ids::conversation(source_id, &c.id).uuid,
                 c.id.as_str(),
             )
         })

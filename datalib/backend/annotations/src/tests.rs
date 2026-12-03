@@ -1,0 +1,483 @@
+use super::*;
+use datalib_sql::test_sql;
+
+const RIKER: &str = "4b1d0000-0000-4000-8000-000000000005";
+const THREAD: &str = "7d000000-0000-4000-8000-000000000001";
+
+fn riker() -> String {
+    format!("datalib:contact/{RIKER}")
+}
+
+fn thread() -> String {
+    format!("datalib:doc/{THREAD}")
+}
+
+fn named(name: &str) -> LabelRef {
+    LabelRef {
+        label: Some(name.into()),
+        ..Default::default()
+    }
+}
+
+fn by_uuid(uuid: &str) -> LabelRef {
+    LabelRef {
+        label_uuid: Some(uuid.into()),
+        ..Default::default()
+    }
+}
+
+fn names(labels: &[Label]) -> Vec<String> {
+    labels.iter().map(|l| l.path.join(" › ")).collect()
+}
+
+/// The first open makes the label for `real` and *Bookmarks*, once:
+/// removed, *Bookmarks* stays gone. Labels nest, keep their
+/// names unique among siblings whatever the case, rename and move without
+/// changing their uuid, never go inside themselves, and a label with
+/// labels in it, or with a role, is not removed.
+#[tokio::test]
+async fn labels_nest_and_keep_their_uuid() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    assert_eq!(names(&store.labels().await.unwrap()), ["Bookmarks", "Real"]);
+    let work = store.make_label(" Work ", None).await.unwrap().unwrap();
+    let clients = store
+        .make_label("Clients", Some(&work))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(store.make_label("work", None).await.unwrap().is_err());
+    assert!(store
+        .make_label("clients", Some(&work))
+        .await
+        .unwrap()
+        .is_err());
+    assert!(store.make_label("Clients", None).await.unwrap().is_ok());
+    assert_eq!(
+        names(&store.labels().await.unwrap()),
+        ["Bookmarks", "Clients", "Real", "Work", "Work › Clients"]
+    );
+    assert!(store
+        .move_label(&work, Some(&clients))
+        .await
+        .unwrap()
+        .is_err());
+    store.rename_label(&work, "Day job").await.unwrap().unwrap();
+    let held = store.label(&clients).await.unwrap().unwrap();
+    assert_eq!(held.path, ["Day job", "Clients"]);
+    assert_eq!(held.node, format!("datalib:node/{clients}"));
+    assert!(store.remove_label(&work).await.unwrap().is_err());
+    let labels = store.labels().await.unwrap();
+    let real = labels.iter().find(|l| l.role == Some(Role::Real)).unwrap();
+    assert!(store.remove_label(&real.label_uuid).await.unwrap().is_err());
+    store.move_label(&clients, None).await.unwrap().unwrap_err();
+    let bookmarks = labels.iter().find(|l| l.name == BOOKMARKS).unwrap();
+    store
+        .remove_label(&bookmarks.label_uuid)
+        .await
+        .unwrap()
+        .unwrap();
+    store.close().await;
+    let store = Store::open(root.path()).await.unwrap();
+    assert!(
+        !names(&store.labels().await.unwrap()).contains(&BOOKMARKS.to_string()),
+        "made once"
+    );
+    store.close().await;
+}
+
+/// A person files in, out and unknown again; one rating and one pick a
+/// thing; comments as many as are written, a reply on a comment; and
+/// what is filed under a label counts only what is in.
+#[tokio::test]
+async fn a_person_files_rates_picks_and_comments() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    let away = named("Away team");
+    assert_eq!(
+        store
+            .file(&[riker()], &away, Some(true), None)
+            .await
+            .unwrap(),
+        Ok(1)
+    );
+    assert_eq!(
+        store
+            .file(&[riker()], &away, Some(true), None)
+            .await
+            .unwrap(),
+        Ok(0),
+        "saying it again changes nothing"
+    );
+    let label = store
+        .labels()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == "Away team")
+        .unwrap();
+    assert_eq!(label.filed, 1);
+    assert_eq!(
+        store
+            .file(&[thread()], &by_uuid(&label.label_uuid), Some(false), None)
+            .await
+            .unwrap(),
+        Ok(1)
+    );
+    let under = store.filed_under(&label.label_uuid).await.unwrap();
+    assert_eq!(
+        under.iter().map(|a| a.target.as_str()).collect::<Vec<_>>(),
+        [riker().as_str()],
+        "an out filing is in no listing"
+    );
+
+    assert_eq!(store.rate(&[thread()], Some(4), None).await.unwrap(), Ok(1));
+    assert_eq!(store.rate(&[thread()], Some(5), None).await.unwrap(), Ok(1));
+    assert!(store
+        .rate(&[thread()], Some(6), None)
+        .await
+        .unwrap()
+        .is_err());
+    assert_eq!(
+        store.pick(&[thread()], Some(-1), None).await.unwrap(),
+        Ok(1)
+    );
+    let first = store
+        .comment(&thread(), "  Make it so ", None)
+        .await
+        .unwrap()
+        .unwrap();
+    let reply = store
+        .comment(&format!("datalib:annotation/{first}"), "Aye", None)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .comment(&thread(), "Engage", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(store
+        .comment("not a name", "x", None)
+        .await
+        .unwrap()
+        .is_err());
+
+    let said = store.about(&[thread()]).await.unwrap();
+    let kinds: Vec<(AnnotationKind, Option<i64>, Option<&str>)> = said
+        .iter()
+        .map(|a| (a.kind, a.value, a.text.as_deref()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (AnnotationKind::Filing, Some(0), None),
+            (AnnotationKind::Rating, Some(5), None),
+            (AnnotationKind::Pick, Some(-1), None),
+            (AnnotationKind::Comment, None, Some("Make it so")),
+            (AnnotationKind::Comment, None, Some("Engage")),
+        ]
+    );
+    assert_eq!(said[0].label_path, ["Away team"]);
+    store
+        .edit_comment(&reply, "Aye, sir")
+        .await
+        .unwrap()
+        .unwrap();
+    let replies = store
+        .about(&[format!("datalib:annotation/{first}")])
+        .await
+        .unwrap();
+    assert_eq!(replies[0].text.as_deref(), Some("Aye, sir"));
+    assert!(replies[0].edited_at_utc.is_some());
+
+    assert_eq!(store.rate(&[thread()], None, None).await.unwrap(), Ok(1));
+    assert_eq!(
+        store
+            .file(&[thread()], &by_uuid(&label.label_uuid), None, None)
+            .await
+            .unwrap(),
+        Ok(1)
+    );
+    store.remove(&first).await.unwrap().unwrap();
+    let left: Vec<AnnotationKind> = store
+        .about(&[thread()])
+        .await
+        .unwrap()
+        .iter()
+        .map(|a| a.kind)
+        .collect();
+    assert_eq!(left, [AnnotationKind::Pick, AnnotationKind::Comment]);
+    store.close().await;
+}
+
+/// An agent's word waits for a person and is in no listing until Yes; a
+/// person's word stands against a later batch; a No flips a filing, keeps
+/// a rating with no value so it is not suggested again, and removes a
+/// comment.
+#[tokio::test]
+async fn an_agent_suggests_and_a_person_decides() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    let batch = |annotations: serde_json::Value| -> Proposals {
+        serde_json::from_value(serde_json::json!({
+            "agent": "sorter", "run": "r1", "annotations": annotations,
+        }))
+        .unwrap()
+    };
+    let got = store
+        .propose(&batch(serde_json::json!([
+            {"target": "email:riker@enterprise.org", "kind": "filing", "role": "real",
+             "reason": "wrote back", "confidence": 0.9},
+            {"target": riker(), "kind": "filing", "label": "Bridge crew"},
+            {"target": thread(), "kind": "rating", "value": 3},
+            {"target": thread(), "kind": "comment", "text": "Looks like a distress call"},
+            {"target": thread(), "kind": "pick"},
+            {"target": "nowhere", "kind": "pick", "value": 1},
+        ])))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.written, 4);
+    assert_eq!(got.skipped.len(), 2, "{:?}", got.skipped);
+    let waiting = store.suggestions().await.unwrap();
+    assert_eq!(waiting.len(), 4);
+    assert!(waiting.iter().all(|a| a.awaiting));
+    assert_eq!(waiting[0].target, "mailto:riker@enterprise.org");
+    let crew = store
+        .labels()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == "Bridge crew")
+        .unwrap();
+    assert_eq!(crew.filed, 0, "a suggestion is filed nowhere until Yes");
+
+    let uuid_of = |kind| {
+        waiting
+            .iter()
+            .find(|a| a.kind == kind && a.target != "mailto:riker@enterprise.org")
+            .unwrap()
+            .annotation_uuid
+            .clone()
+    };
+    let filing = uuid_of(AnnotationKind::Filing);
+    let rating = uuid_of(AnnotationKind::Rating);
+    let comment = uuid_of(AnnotationKind::Comment);
+    assert_eq!(
+        store
+            .review(std::slice::from_ref(&filing), true)
+            .await
+            .unwrap(),
+        Ok(1)
+    );
+    assert_eq!(
+        store
+            .review(&[rating.clone(), comment.clone()], false)
+            .await
+            .unwrap(),
+        Ok(2)
+    );
+    let crew = store.label(&crew.label_uuid).await.unwrap().unwrap();
+    assert_eq!(crew.filed, 1);
+    let about = store.about(&[thread()]).await.unwrap();
+    assert_eq!(about.len(), 1, "the comment went: {about:?}");
+    assert_eq!(
+        (about[0].kind, about[0].value),
+        (AnnotationKind::Rating, None)
+    );
+
+    let again = store
+        .propose(&batch(serde_json::json!([
+            {"target": thread(), "kind": "rating", "value": 3},
+            {"target": riker(), "kind": "filing", "label": "bridge CREW"},
+        ])))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.written, 0);
+    assert_eq!(again.already, 1);
+    assert_eq!(again.skipped.len(), 1, "a No stands: {:?}", again.skipped);
+    store.close().await;
+}
+
+/// The first open copies the contacts app's labels at the commit it read
+/// and records that it did; the next open copies nothing again. Each
+/// label keeps the uuid the tree gave it, and `real` goes under the label
+/// with that role.
+#[tokio::test]
+async fn the_first_open_copies_the_contact_labels_once() {
+    let root = tempfile::tempdir().unwrap();
+    let contacts = datalib_contacts::store_path(root.path());
+    let pool = doltlite_raw::open_curated(
+        &contacts,
+        datalib_contacts::schema::DDL,
+        StoreKind::Contacts,
+        datalib_contacts::LADDER,
+    )
+    .await
+    .unwrap();
+    for (subject, label, applies) in [
+        (format!("contact:{RIKER}"), "Away team", 1),
+        ("email:offers@ferengi.test".to_string(), "real", 0),
+    ] {
+        test_sql!(
+            "INSERT INTO labels (subject, label, applies, decided_how, decided_at_utc, \
+             reviewed_at_utc, tz_offset) VALUES (?, ?, ?, 'manual', 't', 't', '+00:00')"
+        )
+        .query()
+        .bind(subject)
+        .bind(label)
+        .bind(applies)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    doltlite_raw::commit_run(&pool, "labels").await.unwrap();
+    pool.close().await;
+
+    let store = Store::open(root.path()).await.unwrap();
+    let away = store
+        .label(&contact_label_uuid("Away team"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(away.filed, 1);
+    let said = store.said().await.unwrap();
+    assert_eq!(
+        said.filed_out_of(Role::Real)
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["mailto:offers@ferengi.test"]
+    );
+    store.remove_label(&away.label_uuid).await.unwrap().unwrap();
+    store.close().await;
+
+    let store = Store::open(root.path()).await.unwrap();
+    assert!(
+        store
+            .label(&contact_label_uuid("Away team"))
+            .await
+            .unwrap()
+            .is_none(),
+        "copied once, not again"
+    );
+    store.close().await;
+}
+
+/// What a search reads: a filing answers to its label and every label it
+/// is inside; a rating to its stars; a pick to up or down; a comment to
+/// its text. Out filings and suggestions answer to nothing.
+#[tokio::test]
+async fn what_a_person_said_reads_as_search_terms() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    let work = store.make_label("Work", None).await.unwrap().unwrap();
+    let clients = store
+        .make_label("Clients", Some(&work))
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .file(&[thread()], &by_uuid(&clients), Some(true), None)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .file(&[riker()], &by_uuid(&clients), Some(false), None)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .rate(&[riker()], Some(5), None)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .pick(&[thread()], Some(1), None)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .comment(&thread(), "Red alert", None)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .propose(&Proposals {
+            agent: "sorter".into(),
+            run: None,
+            annotations: vec![Proposed {
+                target: riker(),
+                shown_as: None,
+                kind: AnnotationKind::Pick,
+                label: LabelRef::default(),
+                value: Some(-1),
+                text: None,
+                reason: None,
+                confidence: None,
+            }],
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    store.close().await;
+
+    let reader = read::AnnotationsReader::open(root.path())
+        .await
+        .unwrap()
+        .unwrap();
+    let terms: Vec<(String, AnnotationKind, String)> = reader
+        .said()
+        .await
+        .unwrap()
+        .terms()
+        .into_iter()
+        .map(|t| (t.target, t.kind, t.value))
+        .collect();
+    reader.close().await;
+    let t = thread();
+    let r = riker();
+    assert_eq!(
+        terms,
+        [
+            (r.clone(), AnnotationKind::Rating, "5".to_string()),
+            (t.clone(), AnnotationKind::Filing, "Clients".to_string()),
+            (t.clone(), AnnotationKind::Filing, "Work".to_string()),
+            (t.clone(), AnnotationKind::Pick, "up".to_string()),
+            (t.clone(), AnnotationKind::Comment, "Red alert".to_string()),
+        ]
+    );
+}
+
+/// strum and serde spell every kind and role alike.
+#[test]
+fn strum_and_serde_agree() {
+    for k in AnnotationKind::VARIANTS {
+        assert_eq!(
+            serde_json::to_value(k).unwrap(),
+            serde_json::Value::from(k.as_str())
+        );
+        assert_eq!(AnnotationKind::parse(k.as_str()), Some(*k));
+    }
+    for r in Role::VARIANTS {
+        assert_eq!(
+            serde_json::to_value(r).unwrap(),
+            serde_json::Value::from(r.as_str())
+        );
+        assert_eq!(Role::parse(r.as_str()), Some(*r));
+    }
+}
+
+/// A target is kept in one spelling: a name as `datalib_uri` writes it,
+/// a stored handle as its link.
+#[test]
+fn a_target_is_kept_in_one_spelling() {
+    assert_eq!(
+        target_name("email:Riker@Enterprise.org").as_deref(),
+        Some("mailto:riker@enterprise.org")
+    );
+    assert_eq!(target_name(&riker()), Some(riker()));
+    assert_eq!(target_name("datalib:contact/riker"), None);
+    assert_eq!(target_name("riker"), None);
+}

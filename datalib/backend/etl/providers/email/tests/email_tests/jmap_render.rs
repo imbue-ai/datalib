@@ -11,7 +11,7 @@ use datalib_etl_email::ingest::db::{EmailJoins, LoadedAttachment, LoadedEmail};
 use datalib_etl_email_render::render::ids;
 use datalib_etl_email_render::render::parse::{EmailThreadRenderUnit, Shared};
 use datalib_etl_email_render::render::render::{render_all, OutlinkFormat};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::section::join;
 use serde_json::json;
 
@@ -72,12 +72,13 @@ fn one_thread(
 }
 
 /// Every document rendering `parsed` as source `source` completes.
-fn render(parsed: &ParsedEmail, source: &str, outlink: OutlinkFormat) -> Vec<RenderedMarkdown> {
+fn render(parsed: &ParsedEmail, source: &str, outlink: OutlinkFormat) -> Vec<RenderedDocument> {
     let mut docs = Vec::new();
     render_all(
         &parsed.shared,
         &parsed.docs,
         source,
+        &format!("{source}/ingest"),
         Some(outlink),
         &Progress::noop(),
         &mut |doc| {
@@ -90,7 +91,7 @@ fn render(parsed: &ParsedEmail, source: &str, outlink: OutlinkFormat) -> Vec<Ren
 }
 
 /// The markdown of the one document in `docs`.
-fn only_page(docs: &[RenderedMarkdown]) -> String {
+fn only_page(docs: &[RenderedDocument]) -> String {
     let [doc] = docs else {
         panic!("expected exactly one document, got {}", docs.len())
     };
@@ -100,11 +101,11 @@ fn only_page(docs: &[RenderedMarkdown]) -> String {
 /// The decoded bytes of the attachment `make_loaded` lists.
 const PDF: &[u8] = b"hello-pdf-12";
 
-/// Where a page finds the part of `eml` whose decoded bytes are `part`.
-fn part_address(eml: &str, part: &[u8]) -> String {
+/// Where a page finds the part whose decoded bytes are `part`, inside the
+/// `.eml` stored under `blob_id`: by the `.eml`'s key.
+fn part_address(blob_id: &str, part: &[u8]) -> String {
     format!(
-        "/data/{STEP}/blob/{}/part/{}",
-        blake3_hex(eml.as_bytes()),
+        "/data/{STEP}/ref/email_blobs/{blob_id}/part/{}",
         blake3_hex(part)
     )
 }
@@ -193,7 +194,7 @@ fn render_smoke_produces_one_page_and_its_rows() {
     );
     assert!(md.contains("Alice"), "sender in a message header");
     assert!(
-        md.contains(&format!("[doc.pdf]({})", part_address(EML_E2, PDF))),
+        md.contains(&format!("[doc.pdf]({})", part_address("B-eml-2", PDF))),
         "the attachment is listed at its part's address: {md}"
     );
     assert!(
@@ -233,21 +234,18 @@ fn render_smoke_produces_one_page_and_its_rows() {
         "root email row outlink"
     );
 
-    assert_eq!(doc.markdown_uuid, tuid);
+    assert_eq!(doc.document_uuid, tuid);
     assert_eq!(rows.len(), 3, "1 thread + 2 emails");
     assert_eq!(rows[0].kind, "Email Thread");
     assert_eq!(rows[1].kind, "Email");
     assert_eq!(rows[2].kind, "Email");
     assert_eq!(rows[0].provider, "email");
     assert_eq!(rows[0].source_label, "Mail");
-    // The JMAP account id (`A1`) resolves to the address in the account
-    // object's `name`; the object itself carries no `id`, so this has to
-    // come from the row's key.
-    assert!(
-        rows.iter()
-            .all(|r| r.account.as_deref() == Some("thad@example.com")),
-        "every row names the mailbox's address: {:?}",
-        rows.iter().map(|r| r.account.clone()).collect::<Vec<_>>()
+    let thread = doc.data_nodes.iter().find(|n| n.uuid == tuid).unwrap();
+    assert_eq!(
+        thread.parent_uuid,
+        Some(ids::account("fastmail", "A1").uuid),
+        "the thread sits under its account"
     );
 }
 
@@ -356,10 +354,9 @@ fn make_two_copy(eml: String, att_type: &str, att_name: &str, payload: &str) -> 
 /// into the body as well, as a broken `![](…)` image.
 #[test]
 fn calendar_invite_is_linked_once() {
-    let eml = invite_eml();
     let parsed = make_invite();
     let md = only_page(&render(&parsed, "gmail", OutlinkFormat::Gmail));
-    let address = part_address(&eml, ICS.as_bytes());
+    let address = part_address("B-eml-9", ICS.as_bytes());
     assert_eq!(
         md.matches("/part/").count(),
         1,
@@ -385,7 +382,7 @@ fn inline_image_that_is_also_an_attachment_keeps_its_preview() {
     let eml = two_copy_eml("image/png", "image/png", "shot.png", PNG);
     let parsed = make_two_copy(eml.clone(), "image/png", "shot.png", PNG);
     let md = only_page(&render(&parsed, "fastmail", OutlinkFormat::Fastmail));
-    let address = part_address(&eml, PNG.as_bytes());
+    let address = part_address("B-eml-9", PNG.as_bytes());
     assert!(
         md.contains(&format!("![]({address})")),
         "inline image preview survives: {md}"
@@ -445,7 +442,7 @@ fn one_email(eml: &str, subject: &str, atts: Vec<LoadedAttachment>) -> ParsedEma
     one_thread("T5", emails, joins, bundle)
 }
 
-fn rendered_page(parsed: &ParsedEmail) -> (String, Vec<RenderedMarkdown>) {
+fn rendered_page(parsed: &ParsedEmail) -> (String, Vec<RenderedDocument>) {
     let docs = render(parsed, "fastmail", OutlinkFormat::Fastmail);
     (only_page(&docs), docs)
 }

@@ -18,8 +18,9 @@ pub enum ItemKind {
 /// allowed (albums, multi-file messages).
 #[derive(Debug, Clone, Serialize)]
 pub struct NormalizedAttachment {
-    /// Where the markdown link / `<img src=…>` points: the bytes'
-    /// address in their source's blob store
+    /// Where the markdown link / `<img src=…>` points. The renderer sets
+    /// it: an attachment with a [`key`](Self::key) gets its key address,
+    /// and one without gets its bytes' address from the bundle
     /// (`/data/<group>/<function>/blob/<hash>`, or `…/part/<hash>` for a
     /// part of a stored email).
     pub href: Option<String>,
@@ -36,12 +37,33 @@ pub struct NormalizedAttachment {
     /// `source_url`). Surfaced when `href` is missing so a reader
     /// can still trace where the bytes were supposed to come from.
     pub source_url: Option<String>,
-    /// Upstream ref_id of the attachment bytes — the same key the
-    /// provider hands to its per-chat [`BlobBundle`] in `parse`. When
-    /// chat-common's renderer resolves it in the render unit's bundle it sets
-    /// `href` from there. Unknown ref_ids fall through to the
-    /// "(not yet fetched)" placeholder.
+    /// The id the provider hands its per-chat `BlobBundle` for this
+    /// attachment's bytes. The bundle says whether the blob store lost
+    /// them, and, for an attachment with no `key`, where they are.
     pub ref_id: Option<String>,
+    /// The CAS edge the download keeps for this file. The document names
+    /// the file by it, held or not, so the page stays the same when the
+    /// bytes land.
+    pub key: Option<FileKey>,
+}
+
+/// A file's key: the edge table the download records it in, and the
+/// value of that table's ref column, the source's own id for the file.
+/// Written as `datalib_blob_store::ref_address`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileKey {
+    pub edge: &'static str,
+    pub file: String,
+}
+
+impl FileKey {
+    /// `file`'s key in `E`'s edge table.
+    pub fn of<E: datalib_etl::blob_cas::CasEdgeRow>(file: impl Into<String>) -> Self {
+        Self {
+            edge: E::TABLE,
+            file: file.into(),
+        }
+    }
 }
 
 impl NormalizedAttachment {
@@ -62,9 +84,13 @@ pub enum AuthorKind {
     Named,
     /// The account itself, under a stand-in such as "Me" or "User".
     Account,
-    /// Nobody the source names: a stand-in such as "Unknown", or a
-    /// heading where a page's sections have no author.
+    /// Someone the source does not name, under a stand-in such as
+    /// "Unknown".
     Unknown,
+    /// No one: the label says what the section is ("Description", a
+    /// file's name) or how many reacted ("3 people"). Drawn where an
+    /// author would be, and never written as a row's `author`.
+    NoAuthor,
 }
 
 /// One reaction (emoji + reactor) on an item.
@@ -360,7 +386,7 @@ pub struct OrphanReactions {
 #[derive(Debug, Clone, Serialize)]
 pub struct NormalizedDoc {
     /// The chat's own uuid for the whole chat.
-    pub markdown_uuid: String,
+    pub document_uuid: String,
     /// What this document is upstream, for the document row's backpointer
     /// columns, when it is not simply the chat: a subagent's transcript. `None` means the row
     /// takes the chat's (`external_id`, `RenderProfile::chat_entity_kind`).
@@ -392,17 +418,17 @@ pub struct NormalizedChat {
     /// all when it owns itself, as above.
     pub filed_under: Vec<Vec<datalib_schema::data_nodes::DataNodeRow>>,
     /// Human-readable label that goes into the chat-level grid_row's
-    /// `conversation_name` (and the page title when `title` is unset).
+    /// `name` (and the page title when `title` is unset).
     /// E.g. "Will Riker" or "Bridge Crew".
     pub display: String,
     /// Optional first-class page title (the `<h1>`). When set, it
     /// replaces the derived `"{source_label} · {display}"` heading —
-    /// e.g. Slack's "#channel: <root snippet>". `conversation_name`
+    /// e.g. Slack's "#channel: <root snippet>". `name`
     /// still comes from `display`. `None` falls back to the derived
     /// heading — the default for anything that doesn't set it.
     pub title: Option<String>,
-    /// Whose mirror this is, surfaced in the chat-level grid_row's
-    /// `account` column: the login's email where the raw store has it
+    /// Whose mirror this is, written as `account` in each document's
+    /// front matter: the login's email where the raw store has it
     /// (see [`crate::account_label`]), never who wrote the thing — a
     /// page someone else created still belongs to the account that
     /// downloaded it. `None` for a source with no login at all.
@@ -431,13 +457,6 @@ pub struct NormalizedChat {
     /// `None` for backup-based providers with no public per-chat URL —
     /// the default for anything that doesn't set it.
     pub source_url: Option<String>,
-    /// Optional owning-org identity, surfaced in every grid_row's
-    /// `org_uuid` / `org_name` columns: the organization a login lives
-    /// inside — Claude's Anthropic org (a personal plan or a Team
-    /// workspace), Slack's workspace. `None` for everything else — the
-    /// default.
-    pub org_uuid: Option<String>,
-    pub org_name: Option<String>,
     /// Its documents: one for most chats.
     pub render_units: Vec<NormalizedDoc>,
     /// Who `display` names, when the chat has no title of its own and is
@@ -446,12 +465,13 @@ pub struct NormalizedChat {
     /// row carries them as `subject` terms, and the grid's Subject cell
     /// draws them as chips in place of the name.
     pub named_after: Vec<NamedPerson>,
-    /// The provider's own account of people in this chat: what only its
-    /// raw tables know, such as a Slack profile's title and email. Each
-    /// document carries the ones whose handles its authors wrote under,
-    /// merged with what chat-common saw (`people::document_contacts`).
+    /// The handles the account holding this chat goes by: its address,
+    /// and `me:self` where the source shows the owner as "Me". Each
+    /// document's own row names them (`PersonRole::Account`), which is
+    /// how search reads them as `me`. Empty where the source does not
+    /// know them.
     #[serde(skip)]
-    pub contacts: Vec<datalib_contact_schema::NormalizedContact>,
+    pub account_handles: Vec<datalib_handle::Handle>,
     /// Every raw row this chat was built from, found or not — what the
     /// processor declares through `RenderCtx::declare_render_unit` so a
     /// change to any of them renders this chat again. Empty only for a

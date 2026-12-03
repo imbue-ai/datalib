@@ -16,8 +16,8 @@ use datalib_unified_grid_and_search_index::search_index::HeldVectors;
 fn doc(source: &str, uuid: &str, messages: &[(&str, &str)]) -> IndexDoc {
     IndexDoc {
         source_id: source.into(),
-        markdown_uuid: uuid.into(),
-        content_hash: format!("h-{uuid}"),
+        document_uuid: uuid.into(),
+        key: datalib_search_index::IndexKey::drawn_now(format!("h-{uuid}")),
         title: uuid.into(),
         head: None,
         sections: messages
@@ -161,8 +161,8 @@ async fn a_chunk_of_text_that_is_no_rows_is_its_documents_row() {
     let root = tmp.path();
     let page = IndexDoc {
         source_id: "drive".into(),
-        markdown_uuid: "page".into(),
-        content_hash: "h-page".into(),
+        document_uuid: "page".into(),
+        key: datalib_search_index::IndexKey::drawn_now("h-page"),
         title: "page".into(),
         head: None,
         sections: [(None, "the warp core design"), (Some("c1"), "a comment")]
@@ -210,8 +210,8 @@ async fn a_filtered_meaning_search_ranks_by_the_kept_messages() {
     let root = tmp.path();
     let thread = IndexDoc {
         source_id: "mail".into(),
-        markdown_uuid: "thread".into(),
-        content_hash: "h-thread".into(),
+        document_uuid: "thread".into(),
+        key: datalib_search_index::IndexKey::drawn_now("h-thread"),
         title: "thread".into(),
         head: None,
         sections: ["m1", "m2"]
@@ -313,10 +313,12 @@ async fn held_vectors_are_read_again_when_the_index_moves() {
 }
 
 /// The index shares the grid index's file, which the grid writes far more
-/// often than the index moves. A write that changes no document of the
-/// index reads none again: every document held is the one held before.
+/// often than the index moves. A write of the grid alone reads nothing
+/// again, not even the list of documents: on a library of a million
+/// chunks that list took five seconds, and the applet read it after every
+/// write the grid made during a sync.
 #[tokio::test]
-async fn a_write_that_changes_no_document_reads_none_again() {
+async fn a_write_of_the_grid_alone_reads_nothing_again() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     write(
@@ -327,6 +329,7 @@ async fn a_write_that_changes_no_document_reads_none_again() {
     let held = HeldVectors::default();
     let before = held.current(root).await.unwrap().unwrap();
 
+    let grid_before = datalib_unified_grid_and_search_index::search_index::stamps(root).0;
     let grid = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
         .idle_timeout(None)
@@ -342,7 +345,83 @@ async fn a_write_that_changes_no_document_reads_none_again() {
         .await
         .unwrap();
     grid.close().await;
+    let grid_after = datalib_unified_grid_and_search_index::search_index::stamps(root).0;
+    assert_ne!(
+        grid_before, grid_after,
+        "set up: the grid index's file moved"
+    );
     let after = held.current(root).await.unwrap().unwrap();
-    assert!(!Arc::ptr_eq(&before, &after), "the file moved: read again");
-    assert!(Arc::ptr_eq(&before.docs["first"], &after.docs["first"]));
+    assert!(Arc::ptr_eq(&before, &after), "nothing of search moved");
+}
+
+/// A write of the search index's documents, or of the inference cache,
+/// is read again, and a document neither moved is the one held before.
+#[tokio::test]
+async fn a_write_of_the_index_or_the_cache_is_read_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let first = doc("mail", "first", &[("a", "one")]);
+    write(root, &[(first.clone(), [1.0, 0.0, 0.0])]).await;
+    let held = HeldVectors::default();
+    let before = held.current(root).await.unwrap().unwrap();
+
+    let second = doc("mail", "second", &[("b", "two")]);
+    let index = Index::open(&layout::grid_index_db(root)).await.unwrap();
+    index.put(std::slice::from_ref(&second)).await.unwrap();
+    index.close().await;
+    let indexed = held.current(root).await.unwrap().unwrap();
+    assert!(
+        !Arc::ptr_eq(&before, &indexed),
+        "the index moved: read again"
+    );
+    assert!(Arc::ptr_eq(&before.docs["first"], &indexed.docs["first"]));
+    assert_eq!(indexed.chunks(), 1, "second is not embedded yet");
+
+    write(root, &[(second, [0.0, 1.0, 0.0])]).await;
+    let embedded = held.current(root).await.unwrap().unwrap();
+    assert_eq!(embedded.chunks(), 2, "the cache moved: read again");
+    assert!(Arc::ptr_eq(&before.docs["first"], &embedded.docs["first"]));
+}
+
+/// Tables of the search index emptied and made again, as the grid's
+/// writer does when their shape moves, start from another generation
+/// than before: a reader that held the old one must not mistake the new
+/// documents for the ones it holds.
+#[tokio::test]
+async fn an_index_made_again_does_not_start_from_the_same_generation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("db.sqlite");
+    let generation = |path: std::path::PathBuf| async move {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&path))
+            .await
+            .unwrap();
+        let g: i64 = test_sql!("SELECT generation FROM search_state")
+            .query_scalar()
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        g
+    };
+    Index::open(&path).await.unwrap().close().await;
+    let first = generation(path.clone()).await;
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&path))
+        .await
+        .unwrap();
+    test_sql!("DROP TABLE search_state")
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    Index::open(&path).await.unwrap().close().await;
+    assert_ne!(generation(path).await, first);
 }

@@ -1,6 +1,6 @@
 //! Doltlite-backed raw store for the GitHub provider.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -19,7 +19,7 @@ use super::schema_raw::{
 };
 use datalib_sql::{sql, sql_id, Sql};
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
 impl RawDb {
     // ── self_identity ───────────────────────────────────────────────
@@ -141,6 +141,30 @@ impl RawDb {
         Ok(out)
     }
 
+    /// `pull request → its document's uuid`, for each whose bodies load
+    /// remote media the store does not hold.
+    pub async fn remote_media_documents(&self, source_id: &str) -> Result<HashMap<String, String>> {
+        let rows: Vec<(String, String, i64, Option<String>)> = sql!(
+            "github.remote_media.list_unheld_pull_requests",
+            "SELECT DISTINCT p.id, p.repo_full_name, p.pr_number, \
+                    json_extract(json(p.payload), '$.created_at') \
+               FROM github_remote_media r JOIN pull_requests p ON p.id = r.pull_request_id \
+              WHERE r.blake3 IS NULL"
+        )
+        .query_as()
+        .fetch_all(self.pool())
+        .await
+        .context("list the pull requests of the remote media not held")?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, repo, num, created)| {
+                let uuid =
+                    crate::ids::pull_request(source_id, &repo, num as u32, created.as_deref());
+                (id, uuid.uuid)
+            })
+            .collect())
+    }
+
     pub async fn any_pull_requests(&self) -> Result<bool> {
         let row = sql!(
             "github.has_any_pull_request",
@@ -175,8 +199,8 @@ pub struct LoadedChild {
     pub payload: Value,
 }
 
-/// Bag returned to the synchronous render path. GitHub doesn't ship
-/// any binary blobs, so there's no blob handle here.
+/// Bag returned to the synchronous render path. A body's images are
+/// named by their keys, so the render reads no blob.
 #[derive(Clone, Default)]
 pub struct LoadedRaw {
     pub self_identity: Option<Value>,

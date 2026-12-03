@@ -24,8 +24,7 @@ struct Placed {
     source_id: String,
     kind: String,
     name: Option<String>,
-    conversation_uuid: String,
-    is_document: bool,
+    document_uuid: Option<String>,
     parent_uuid: Option<String>,
     read_uuid: Option<String>,
     place_uuid: Option<String>,
@@ -57,14 +56,17 @@ impl Tree {
             .connect_with(SqliteConnectOptions::new().filename(path).read_only(true))
             .await
             .unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
-        let placed: Vec<Placed> = test_sql!("SELECT uuid, source_id, kind, conversation_name AS name, conversation_uuid, is_document, \
+        let placed: Vec<Placed> = test_sql!(
+            "SELECT uuid, source_id, kind, name, document_uuid, \
                     parent_uuid, read_uuid, place_uuid, diff_status \
-               FROM grid_rows ORDER BY parent_uuid, sort_key, uuid").query_as()
+               FROM grid_rows ORDER BY parent_uuid, sort_key, uuid"
+        )
+        .query_as()
         .fetch_all(&pool)
         .await
         .expect("read where the rows sit");
         let roles: Vec<(String, bool, bool)> =
-            test_sql!("SELECT uuid, read_together, is_place FROM nodes")
+            test_sql!("SELECT uuid, read_together, is_place FROM data_nodes")
                 .query_as()
                 .fetch_all(&pool)
                 .await
@@ -165,7 +167,7 @@ impl Tree {
             let read_there = self
                 .rows
                 .get(node)
-                .is_some_and(|row| row.conversation_uuid == *node);
+                .is_some_and(|row| row.document_uuid.as_deref().is_none_or(|d| d == node));
             let is_place = self.roles.get(node).is_some_and(|r| r.is_place);
             if !read_there || is_place {
                 out.push(format!(
@@ -216,13 +218,9 @@ impl Tree {
     fn draw(&self, row: &Placed, depth: usize, out: &mut String) {
         let indent = "  ".repeat(depth);
         write!(out, "{indent}{}", row.kind).unwrap();
-        // A message repeats its conversation's name; a document or a
-        // container is the one whose name it is.
         let roles = self.roles.get(&row.uuid);
-        if row.is_document || roles.is_some() {
-            if let Some(name) = row.name.as_deref().filter(|n| !n.is_empty()) {
-                write!(out, " {name:?}").unwrap();
-            }
+        if let Some(name) = row.name.as_deref().filter(|n| !n.is_empty()) {
+            write!(out, " {name:?}").unwrap();
         }
         write!(out, "  {}", row.uuid).unwrap();
         if let Some(roles) = roles {

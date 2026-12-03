@@ -1,8 +1,7 @@
 // What a link on another site can reach. A browser attaches the session
 // cookie to a top-level navigation from anywhere, so any page the person
-// has open could send them to a route of the server: `GET
-// /api/remote_media` then fetched and kept a URL of the page's choosing,
-// and `GET /api/packages` started its fetches. A link may open a page of
+// has open could send them to a route of the server: `GET /api/packages`
+// started its fetches. A link may open a page of
 // the app and nothing else, and only the browser's own `Sec-Fetch-Site`
 // says which requests those are, so this runs in WebKit too, the desktop
 // app's engine.
@@ -47,8 +46,6 @@ for (const [from, otherOrigin, site] of [
       expect(signedIn?.status()).toBe(200);
     });
 
-    // Not `/api/remote_media`: with no allow row on this shared root it refuses
-    // whoever asks, so it would pass with no gate at all. `http_tests` has a row.
     for (const path of [
       "/api/packages",
       "/api/config",

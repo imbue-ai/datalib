@@ -17,12 +17,16 @@ GitLab `ForgeProfile` (`src/render/mod.rs`). What differs:
   comments**, grouped by `(path, line)`; every other note is **General
   discussion**. Every note after a discussion's first is shown as a
   reply to it. Permalinks are `{mr.web_url}#note_{id}`.
+- **Images** name their keys on `gitlab_attachments` and
+  `gitlab_remote_media`, a path from the root read under the MR's
+  project.
 - **`system: true` notes are dropped** — label changes, draft toggles
   and the like are GitLab's audit log, not conversation.
 - **Rows**: the MR's own row is `kind = "GitLab MR"`; a note's is
   `"GitLab Discussion Note"` or `"GitLab Inline Note"`.
-- **The project** is the place, keyed by the MR's `project_id`, which a
-  rename or a move keeps, emitted once for every project a stored MR is
+- **The project** is the place, of kind `GitLab project`, named by its
+  full path and found by `project:`, keyed by the MR's `project_id`,
+  which a rename or a move keeps, emitted once for every project a stored MR is
   in (render unit `repositories`). A note after a discussion's first is a
   `ReplyTo` edge to that first note.
 

@@ -96,10 +96,9 @@ leaves the stored contacts as they were, as a missing `Media/` does.
 Render names a jid by the first of: its address-book name, its
 `lid_display_name`, the name the person set, its phone number, the raw
 jid — each looked up under the jid and, for a linked id, under the phone
-number `jid_map` gives it. The same rows are each author's account of
-the person in the chat's contacts (`NormalizedChat::contacts`): every
-name the entries give, the name they set, company and title, keyed by
-the number.
+number `jid_map` gives it. The same rows are each person's card under
+the source's `People` (`JidNames::directory`): every name the entries
+give, the name they set, company and title, keyed by the number.
 
 Profile photos are not in any backup: `wa_contacts` has only their
 timestamps (`photo_ts`, `thumb_ts`), and the images stay in the app's
@@ -141,10 +140,12 @@ named in `MirrorOptions::sidecar_tables`.
 `wa_media_files.relative_path` is anchored at the backup root, with the
 `Media/` prefix, because that is exactly how `message_media.file_path`
 spells it and the join is the only thing linking a message to its bytes.
-A backup pulled without `Media/` mirrors fine and renders every
-attachment as a placeholder; copying `Media/` in later and re-running
-fills them in — render's diff scan follows a changed registry row back
-to its message.
+The table is an edge of the blob store's, one row per path (rung 1 of
+`schema_raw::LADDER` gave it the shape, keeping every row), so a
+document links each attachment by its key, the path, whether or not the
+file is held. A backup pulled without `Media/` mirrors fine and every
+attachment is drawn as not downloaded; copying `Media/` in later and
+re-running fills them in, under the links the documents already have.
 
 ## When part of a backup will not read
 

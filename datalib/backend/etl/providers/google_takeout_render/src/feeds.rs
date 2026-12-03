@@ -4,8 +4,8 @@
 
 use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
 use datalib_etl_chat_common::types::{
-    own_stamp_ms, AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedDoc, UpstreamRef,
+    own_stamp_ms, AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem, NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_render::inputs::Inputs;
 use datalib_id::Identity;
@@ -99,6 +99,7 @@ pub fn profile(chat_id: &str) -> RenderProfile {
         // Each feed builds its markdown itself, escaping what it quotes.
         text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     }
 }
 
@@ -200,8 +201,9 @@ pub fn with_attachments(
 }
 
 /// An attachment whose bytes the feed's bundle holds under `ref_id`,
-/// shown as `name`; its type is read off `file`, the name in the export.
-pub fn attachment(ref_id: String, name: &str, file: &str) -> NormalizedAttachment {
+/// shown as `name` and linked by `key`; its type is read off `file`, the
+/// name in the export.
+pub fn attachment(ref_id: String, name: &str, file: &str, key: FileKey) -> NormalizedAttachment {
     NormalizedAttachment {
         href: None,
         file_name: Some(name.to_string()),
@@ -209,6 +211,7 @@ pub fn attachment(ref_id: String, name: &str, file: &str) -> NormalizedAttachmen
         byte_len: None,
         source_url: None,
         ref_id: Some(ref_id),
+        key: Some(key),
     }
 }
 
@@ -264,10 +267,13 @@ pub fn feed_chat(
     let feed = ids::feed(source_id, chat_id);
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: inputs.declared(),
         id: chat_id.to_string(),
-        containers: Vec::new(),
+        containers: vec![crate::render::product_node(
+            source_id,
+            &profile(chat_id).source_label,
+        )],
         filed_under: Vec::new(),
         chat_uuid: feed.uuid.clone(),
         display: display.to_string(),
@@ -278,11 +284,9 @@ pub fn feed_chat(
         external_id: Some(feed.natural_key),
         source_url: None,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            markdown_uuid: feed.uuid,
+            document_uuid: feed.uuid,
             source_ref: None,
             items,
         }],

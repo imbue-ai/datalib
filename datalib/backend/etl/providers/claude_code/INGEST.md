@@ -163,8 +163,10 @@ block a `Tool Result` aside, so chat-common folds every run of tool
 traffic into one collapsed block. What the harness wrote in the
 person's place (an `isMeta` or compaction-summary record, one whose
 `origin` is not a person, a `<system-reminder>` span inside a prompt)
-is a `Harness Message` aside by `Claude Code`, not by "Me"; a
-subagent's brief is an `Agent Prompt`. A `system` record is a `System` item only when
+is a `Harness Message` aside by `Claude Code`, not by "Me", and each
+one is folded into a collapsed block of its own inside the tool group,
+titled by the tag it opens with, the skill it loaded (`Skill:
+<name>`), or its first line; a subagent's brief is an `Agent Prompt`. A `system` record is a `System` item only when
 it carries hook output or errors; the usual empty stop-hook summary
 adds nothing. An assistant record whose only blocks are tool calls adds
 no empty response.
@@ -185,8 +187,10 @@ A subagent's transcript is its own document, titled
 `<its title> — subagent of <parent title>`. No `edges` row links it to
 the parent's `Agent` call.
 
-The grid's `project` column is the last component of the session's
-`cwd` — what a person would call the project. A session bridged to a
+A session sits under its project, a node of kind `Claude Code Project`
+keyed by the session's `cwd` and named by its last component — what a
+person would call the project — which `project:` finds by that name. A
+session bridged to a
 cloud session gets `https://claude.ai/code/<cse_id>` as its link.
 
 ## Identity

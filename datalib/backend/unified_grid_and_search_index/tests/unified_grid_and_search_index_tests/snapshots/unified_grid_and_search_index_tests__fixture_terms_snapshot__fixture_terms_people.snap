@@ -42,10 +42,10 @@ discord:170100000000000016	Boothby
 discord:170100000000000016	boothby
 discord:170100000000000017	AutoMod
 email:annika.hansen@raven.fed	Seven of Nine
+email:barclay@enterprise.starfleet	Reginald Barclay
 email:beverly.crusher@enterprise.starfleet.invalid	Beverly Crusher
 email:brand@starfleet.test	Admiral Brand
 email:command@starfleet.gov	Starfleet Command
-email:command@starfleet.gov	Starfleet Command <command@starfleet.gov>
 email:data@enterprise.starfleet	Data
 email:data@enterprise.starfleet.invalid	Data
 email:data@enterprise.starfleet.test	Me
@@ -54,26 +54,20 @@ email:geordi.laforge@enterprise.starfleet.invalid	Geordi La Forge
 email:glaforge@enterprise.starfleet	Geordi La Forge
 email:guinan@tenforward.example	Guinan
 email:hello@risa.tourism	Risa Tourism Board
-email:hello@risa.tourism	Risa Tourism Board <hello@risa.tourism>
 email:jean-luc.picard@enterprise.starfleet.invalid	Jean-Luc Picard
 email:jlpicard@enterprise.starfleet	Jean-Luc Picard
-email:jlpicard@enterprise.starfleet.test	Me
 email:jlpicard@starfleet.gov	Jean-Luc Picard
 email:laforge@enterprise.starfleet	Geordi La Forge
-email:laforge@enterprise.starfleet	Geordi La Forge <laforge@enterprise.starfleet>
 email:laforge@enterprise.test	Geordi La Forge
 email:lcars@enterprise.starfleet	LCARS Status
-email:lcars@enterprise.starfleet	LCARS Status <lcars@enterprise.starfleet>
 email:locutus@unicomplex.borg	Locutus of Borg
 email:marie@labarre.earth	Marie Picard
 email:picard@enterprise.starfleet	Captain Picard
 email:picard@enterprise.starfleet	Jean-Luc Picard
-email:picard@enterprise.starfleet	Jean-Luc Picard <picard@enterprise.starfleet>
 email:picard@enterprise.starfleet	jlpicard
 email:picard@enterprise.starfleet	picard
 email:picard@enterprise.test	Jean-Luc Picard
 email:prizes@quarks.example	Quark's Bar
-email:prizes@quarks.example	Quark's Bar <prizes@quarks.example>
 email:riker@enterprise.org	William T. Riker
 email:riker@enterprise.starfleet	William Riker
 email:riker@enterprise.starfleet	William T. Riker
@@ -125,6 +119,8 @@ signal_aci:0195683a-d140-87f9-bdf6-234da6d68814	Deanna Troi
 signal_aci:0195683a-d140-87f9-bdf6-234da6d68815	Beverly Crusher
 slack:T1701D/U0PICARD	Jean-Luc Picard
 slack:T1701D/U0WORF	Worf
+slack:T_NCC1701D/USLACKBOT	Slackbot
+slack:T_NCC1701D/USLACKBOT	slackbot
 slack:T_NCC1701D/U_DATA	Data
 slack:T_NCC1701D/U_DATA	Lt. Cmdr. Data
 slack:T_NCC1701D/U_DATA	data
@@ -144,6 +140,7 @@ tel:+12025550103	Deanna Troi
 tel:+12025550104	Geordi La Forge
 tel:+12025550142	Wesley Crusher
 tel:+12025550147	+12025550147
+tel:+12025550148	Reginald E Barclay
 tel:+12025550153	Lieutenant Commander Geordi La Forge, Chief Engineer
 tel:+12025550160	Lieutenant Worf, Son of Mogh, Chief of Security
 tel:+12025550190	Ferengi Commerce Authority
@@ -161,6 +158,7 @@ tel:+17015550104	Worf Rozhenko
 tel:+17015550105	+17015550105
 tel:+17015550105	Deanna Troi
 tel:+17015550106	Beverly Crusher
+tel:+17015550107	Reginald Barclay
 tel:+33380550101	Robert Picard
 whatsapp:100000000000108	WhatsApp user …0108
 
@@ -178,6 +176,8 @@ github	github:jlpicard
 gitlab	gitlab:gitlab.com/jlpicard
 google-drive	email:picard@enterprise.starfleet
 google-takeout	email:picard@enterprise.starfleet
+granola	email:picard@enterprise.starfleet
+granola	me:self
 linkedin	email:data@enterprise.starfleet.test
 slack	email:picard@enterprise.starfleet
 slack	slack:T_NCC1701D/U_PICARD

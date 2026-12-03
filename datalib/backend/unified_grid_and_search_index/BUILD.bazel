@@ -21,12 +21,9 @@ rust_library(
     ],
     deps = [
         "//datalib/backend/sql:datalib_sql",
-        "//datalib/backend/step_problems:datalib_step_problems",
-        "//datalib/backend/table:datalib_table",
         "//datalib/backend/columns:datalib_columns",
         "//datalib/backend/contact_schema:datalib_contact_schema",
         "//datalib/backend/core:datalib_core",
-        "//datalib/backend/dag:datalib_dag",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/h3:datalib_h3",
         "//datalib/backend/handle:datalib_handle",
@@ -43,7 +40,6 @@ rust_library(
         "@datalib_crates//:sqlx",
         "@datalib_crates//:strum",
         "@datalib_crates//:tokio",
-        "@datalib_crates//:tracing",
     ],
 )
 
@@ -70,6 +66,7 @@ rust_library(
     visibility = ["//datalib/backend/applets:__pkg__"],
     deps = [
         "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/search_index:datalib_search_index",
         "@datalib_crates//:runfiles",
     ],
 )
@@ -95,8 +92,8 @@ rust_test(
         "@datalib_crates//:h3o",
         ":search_fixture",
         "//datalib/backend/contact_schema:datalib_contact_schema",
+        "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/core:datalib_core",
-        "//datalib/backend/dag:datalib_dag",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/query:datalib_query",
@@ -112,7 +109,6 @@ rust_test(
         "@datalib_crates//:insta",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:serde_json",
-        "@datalib_crates//:sha2",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",

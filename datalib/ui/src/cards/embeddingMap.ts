@@ -6,14 +6,13 @@
 import type { MapPoint } from "@/api";
 import { stepToml } from "@/config/sourceSteps";
 
-export type ColorBy = "provider" | "source" | "kind" | "year" | "account";
+export type ColorBy = "provider" | "source" | "kind" | "year";
 
 export const COLOR_BY: { key: ColorBy; label: string }[] = [
   { key: "provider", label: "Type" },
   { key: "source", label: "Source" },
   { key: "kind", label: "Kind" },
   { key: "year", label: "Year" },
-  { key: "account", label: "Account" },
 ];
 
 export function parseColorBy(s: string | null | undefined): ColorBy {
@@ -179,29 +178,47 @@ export class PointGrid {
 
 /// The opening of a document's body as plain text, for a hover card:
 /// markup and markdown syntax dropped, whitespace folded, cut at a word.
+// Every pattern here runs over a whole body, which may be megabytes, so
+// each must be linear: a class never spans its own opening character
+// (`[^<>]`, not `[^>]`), and nothing is two quantifiers over one class.
 export function previewText(body: string, max = 360): string {
-  const text = body
-    .replace(/<[^>]*>/g, " ")
+  const unmarked = body
+    .replace(/<[^<>]*>/g, " ")
     .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
-    // A table's rule rows go, and its cells run on separated by a dot.
-    .replace(/^[\s|:-]*-{3,}[\s|:-]*$/gm, "")
+    .replace(/&amp;/g, "&")
+    .replace(/!\[[^[\]]*\]\([^()]*\)/g, " ")
+    .replace(/\[([^[\]]*)\]\([^()]*\)/g, "$1")
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "");
+  // A table's rule rows go, and its cells run on separated by a dot.
+  const cells = unmarked
+    .split("\n")
+    .filter((line) => !isTableRule(line))
+    .join("\n")
     .replace(/(\s*\|\s*)+/g, " · ")
     .replace(/[*_`~]+/g, "")
-    .replace(/\s+/g, " ")
-    .replace(/^(\s*·\s*)+|(\s*·\s*)+$/g, "")
-    .trim();
+    .replace(/\s+/g, " ");
+  const text = trimSeparators(cells);
   if (text.length <= max) return text;
   const cut = text.slice(0, max);
   const space = cut.lastIndexOf(" ");
   return `${space > max * 0.6 ? cut.slice(0, space) : cut}…`;
+}
+
+function isTableRule(line: string): boolean {
+  return /^[\s|:-]*$/.test(line) && line.includes("---");
+}
+
+function trimSeparators(text: string): string {
+  const isSeparator = (c: string) => c === "·" || c.trim() === "";
+  let from = 0;
+  let to = text.length;
+  while (from < to && isSeparator(text[from])) from++;
+  while (to > from && isSeparator(text[to - 1])) to--;
+  return text.slice(from, to);
 }
 
 /// What the card keeps across a re-run: the filter, the colouring and

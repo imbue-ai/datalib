@@ -9,7 +9,9 @@ does the same thing behind a folder picker, and the
 [Docker image](docker.md) keeps everything inside a container that
 sees only the folders you mount, with a demo library already loaded.
 The sections on credentials (step 2) and on getting your data back out
-(step 8) apply to all three.
+(step 8) apply to all three. To look around before bringing your own
+data, open the [sample library](sample_library.md) each release
+publishes.
 
 > 🛑 **WITH GREAT POWER COMES GREAT RESPONSIBILITY** 🛑
 >
@@ -652,8 +654,8 @@ faster.
 │   └── …
 ├── datalib_curated/                # what you made by hand: contacts, muted problems
 ├── unified_grid_and_search_index/                  # the shared indexes, rebuildable
-│   ├── unified_grid_and_search_index/db.sqlite  #   grid rows + markdowns + edges + the search index
-│   └── search_index/inference_cache.sqlite  #   each passage's vector, for search by meaning
+│   ├── unified_grid_and_search_index/db.sqlite  #   grid rows + documents + edges + the search index
+│   └── search_index/                #   each passage's vector, for search by meaning
 └── system/                         # everything that isn't a source
     ├── supervisor.sqlite           # syncs asked for, and which steps are up to date
     ├── api-token                   # the running server's bearer token
@@ -671,8 +673,8 @@ faster.
 > would otherwise say they are still there.
 > [Backing up a library](backing_up.md) says what to keep and why.
 
-A per-step report prints when the run finishes, and a machine-readable
-`run_summary` event lands on `datalib-pipeline`'s stderr (NDJSON — tee
+A per-step report prints when the sync finishes, and a machine-readable
+`request_end` event lands on `datalib-pipeline`'s stderr (NDJSON — tee
 stderr if you want to keep it). The exit code is non-zero if any step
 failed.
 

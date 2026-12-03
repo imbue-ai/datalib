@@ -7,7 +7,7 @@
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{
     escape_attr, escape_name_inline, escape_name_text, escape_text, without_bidi_controls,
 };
@@ -47,9 +47,6 @@ pub struct ContactRenderProfile {
     /// `entity_kind` component of the `datalib_id` recipe that minted
     /// `doc_uuid`.
     pub contact_entity_kind: &'static str,
-    /// Whose mirror this is — the `account` column on every row. A
-    /// LinkedIn export names its owner; a `.vcf` file names nobody.
-    pub account: Option<String>,
     /// Bumped by the provider when its contact rendering changes
     /// meaningfully; stamped into the store so a re-run invalidates
     /// stale docs.
@@ -75,7 +72,7 @@ pub fn render_all(
     contacts: &[ContactDoc],
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary {
         contacts_total: contacts.len(),
@@ -101,7 +98,7 @@ pub fn render_into(
     contacts: &[ContactDoc],
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     for doc in contacts {
         summary.documents.push(doc.doc_uuid.clone());
@@ -124,7 +121,7 @@ fn render_one(
     profile: &ContactRenderProfile,
     doc: &ContactDoc,
     source_id: &str,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let m_uuid = &doc.doc_uuid;
     let contact = &doc.contact;
@@ -158,9 +155,9 @@ fn render_one(
 
     // `row` reaches the index through `on_doc_complete` below; the
     // renderer writes no projection of its own.
-    on_doc_complete(RenderedMarkdown {
-        content_hash: None,
-        markdown_uuid: m_uuid.clone(),
+    on_doc_complete(RenderedDocument {
+        text_hash_blake3: None,
+        document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: contact
             .modified_at
@@ -224,6 +221,22 @@ fn tree(
     }
     (data_nodes, filings, at)
 }
+
+/// The `People` place a source files its cards under, minted by the
+/// source (`uuid`). It has no record upstream, and owns itself: the
+/// source emits it once (`RenderCtx::emit_containers`, under
+/// [`PEOPLE_RENDER_UNIT`] or with its other containers), and each card
+/// names it as its `address_book`.
+pub fn people_node(source_id: &str, uuid: String) -> DataNodeRow {
+    DataNodeRow::new("", uuid, source_id, crate::kinds::PEOPLE)
+        .named(Some("People".to_string()))
+        .place()
+        .owning_itself()
+}
+
+/// The render unit a source with no other containers emits its `People`
+/// place under.
+pub const PEOPLE_RENDER_UNIT: &str = "people";
 
 /// A card as a container, read on its own, not yet placed. A group's card
 /// is a place too: its members are filed under it. A provider describes a
@@ -416,7 +429,7 @@ fn summary(contact: &NormalizedContact) -> String {
 fn front(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> Front {
     let contact = &doc.contact;
     let mut front = Front::new()
-        .plain("markdown_uuid", &doc.doc_uuid)
+        .plain("document_uuid", &doc.doc_uuid)
         .plain("source_id", source_id)
         .plain("provider", profile.provider)
         .text("group", &doc.group_label);
@@ -607,8 +620,6 @@ fn build_grid_row(
 ) -> Option<GridRow> {
     let contact = &doc.contact;
     let title = display_or_id(doc).to_string();
-    // The contact is the document, so it is its own conversation; the
-    // address book it is filed in is the channel.
     GridRow::builder()
         .uuid(doc.doc_uuid.clone())
         .provider(profile.provider)
@@ -621,17 +632,13 @@ fn build_grid_row(
         .contact(Some(title.clone()))
         .email(first_value(contact, Medium::Email).map(str::to_string))
         .phone(first_value(contact, Medium::Phone).map(str::to_string))
-        .account(profile.account.clone())
-        .channel(Some(doc.group_label.clone()))
-        .conversation_name(Some(title))
-        .conversation_uuid(doc.doc_uuid.clone())
-        .entire_chat(format!("/contact/{}", doc.doc_uuid))
+        .name(Some(title))
         .body(summary(contact))
         .source_url(contact.source_url.clone())
         .upstream_id(Some(contact.key.clone()).filter(|k| !k.is_empty()))
         .upstream_entity_kind(Some(profile.contact_entity_kind.to_string()))
         .upstream_account(doc.upstream_account.clone())
-        .markdown_uuid(Some(doc.doc_uuid.clone()))
+        .document_uuid(Some(doc.doc_uuid.clone()))
         .build_or_record(source_id, &doc.doc_uuid, profile.render_version, problems)
 }
 
@@ -713,7 +720,6 @@ mod tests {
             source_label: "LinkedIn".to_string(),
             contact_kind: crate::kinds::CONTACT,
             contact_entity_kind: "contact",
-            account: Some("jlp@enterprise.test".to_string()),
             render_version: 1,
         }
     }
@@ -771,6 +777,40 @@ mod tests {
         assert_eq!(row.parent_uuid.as_deref(), Some("book"));
         assert_eq!(row.place_uuid.as_deref(), Some("book"));
         assert_eq!(row.read_uuid, None);
+    }
+
+    /// A card in its source's `People` sits under that place but does not
+    /// carry it: the source emits it once, so no card can rename it.
+    #[test]
+    fn a_card_in_people_points_at_it_and_carries_only_itself() {
+        let mut doc = mk_contact();
+        doc.address_book = Some(people_node("linkedin", "people".to_string()));
+        let mut docs = Vec::new();
+        render_all(
+            &mk_profile(),
+            &[doc.clone()],
+            "linkedin",
+            &Progress::noop(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let rendered = &docs[0];
+        let md = doc.doc_uuid.as_str();
+        let carried: Vec<(&str, Option<&str>)> = rendered
+            .data_nodes
+            .iter()
+            .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref()))
+            .collect();
+        assert_eq!(carried, vec![(md, Some("people"))]);
+        let row = &rendered.rows[0];
+        assert_eq!(row.parent_uuid.as_deref(), Some("people"));
+        assert_eq!(row.place_uuid.as_deref(), Some("people"));
+        let people = people_node("linkedin", "people".to_string());
+        assert!(people.is_place && people.owns_itself());
+        assert_eq!(people.kind, crate::kinds::PEOPLE.label());
     }
 
     /// A card is filed under each of its groups, a place in its address
@@ -977,17 +1017,14 @@ mod tests {
             "the name is the Contact cell"
         );
         assert!(row.preview.contains("Starfleet"));
-        assert_eq!(row.conversation_name.as_deref(), Some("Jean-Luc Picard"));
+        assert_eq!(row.name.as_deref(), Some("Jean-Luc Picard"));
         assert_eq!(
-            row.conversation_uuid, row.uuid,
+            row.document_uuid.as_deref(),
+            Some(row.uuid.as_str()),
             "the contact is the document"
         );
-        assert_eq!(row.channel.as_deref(), Some("LinkedIn Connections"));
         assert_eq!(row.contact.as_deref(), Some("Jean-Luc Picard"));
         assert_eq!(row.author, None, "nobody wrote a contact");
-        // The profile's account, not the source name: a source name is
-        // not a login and polluted every `account:` filter.
-        assert_eq!(row.account.as_deref(), Some("jlp@enterprise.test"));
     }
 
     fn stored(content_type: &str) -> Photo {
@@ -1012,8 +1049,8 @@ mod tests {
         let mut opaque = mk_contact();
         opaque.doc_uuid = "44444444-4444-4444-4444-444444444444".to_string();
         opaque.contact.photo = Some(stored("application/octet-stream"));
-        let mut got: Vec<RenderedMarkdown> = Vec::new();
-        let mut sink = |r: RenderedMarkdown| -> Result<()> {
+        let mut got: Vec<RenderedDocument> = Vec::new();
+        let mut sink = |r: RenderedDocument| -> Result<()> {
             got.push(r);
             Ok(())
         };
@@ -1030,7 +1067,7 @@ mod tests {
             .map(|r| r.contacts[0].photo_url.clone())
             .collect();
         assert_eq!(urls, [Some(address.clone()), None, None]);
-        let page = |r: &RenderedMarkdown| join(&r.sections);
+        let page = |r: &RenderedDocument| join(&r.sections);
         assert!(page(&got[0]).contains(&format!("]({address})")));
         assert!(page(&got[2]).contains(&format!("]({address})")));
         assert!(!page(&got[1]).contains("contact-photo"));
@@ -1046,7 +1083,7 @@ mod tests {
             datalib_schema::problems::Reason::BlobMissing,
             &"ab".repeat(32),
         )];
-        let mut got: Vec<RenderedMarkdown> = Vec::new();
+        let mut got: Vec<RenderedDocument> = Vec::new();
         render_all(
             &mk_profile(),
             &[doc],
@@ -1239,7 +1276,7 @@ mod tests {
     /// logged and left out.
     #[test]
     fn a_sink_that_refuses_fails_the_render() {
-        let mut refuse = |_: RenderedMarkdown| -> Result<()> { anyhow::bail!("no room") };
+        let mut refuse = |_: RenderedDocument| -> Result<()> { anyhow::bail!("no room") };
         let err = render_all(
             &mk_profile(),
             &[mk_contact()],

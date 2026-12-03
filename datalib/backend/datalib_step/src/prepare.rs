@@ -37,12 +37,13 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
     if env.function == Function::UnifiedGridAndSearchIndex {
         rewrite_inference_cache(env, data_root, emitter).await?;
     }
-    let Some((store, want)) = derived_store(env, data_root, &tree) else {
+    let Some(derived) = derived_store(env, data_root, &tree) else {
         tracing::debug!(step = %env.step, "prepare: nothing of ours to bring up to date");
         return Ok(Vec::new());
     };
-    let standing = bring_to_shape(env, emitter, &store, &want).await?;
-    if standing == Standing::IndexesOnly {
+    let store = derived.path.clone();
+    let standing = bring_to_shape(env, emitter, &derived).await?;
+    if matches!(standing, Standing::IndexesOnly | Standing::Climbs) {
         reopen(env.function, &tree, &store).await?;
     }
     // Only some of the grid index's parts moved: they are emptied now, so
@@ -55,7 +56,10 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
             tracing::info!(step = %env.step, "prepare: emptied the index's moved parts; the rest stays readable");
         }
     }
-    let readable = matches!(standing, Standing::Current | Standing::IndexesOnly);
+    let readable = matches!(
+        standing,
+        Standing::Current | Standing::IndexesOnly | Standing::Climbs
+    );
     if env.function == Function::UnifiedGridAndSearchIndex
         && readable
         && drawn_by_another_version(env, data_root).await?
@@ -65,6 +69,21 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
             "prepare: a source was drawn into the search index by another version; it needs a rerun"
         );
         emitter.needs_rerun();
+    } else if env.function == Function::UnifiedGridAndSearchIndex && readable {
+        let sources = crate::index_steps::groups_from_inputs(&env.inputs);
+        let moved = datalib_etl_render::grid_index::sources_read_in_another_shape(
+            &store, data_root, &sources,
+        )
+        .await?;
+        if !moved.is_empty() {
+            tracing::info!(
+                step = %env.step,
+                sources = %moved.join(", "),
+                "prepare: the index read these render stores in a shape this build does not \
+                 read; it needs a rerun"
+            );
+            emitter.needs_rerun();
+        }
     }
     Ok(Vec::new())
 }
@@ -267,21 +286,23 @@ fn delete(found: &Leftovers) -> (usize, u64) {
     (entries, bytes)
 }
 
-/// The one thing of the inference cache's shape prepare moves itself: its
-/// page size, which no reader reads around. Every source's `embed` writes
-/// the cache, but there is one `unified_grid_and_search_index` step, so
-/// its `--prepare` run rewrites it.
+/// What of the inference cache's shape prepare moves itself, keeping
+/// every vector: its vectors, from the table where builds before the
+/// vectors file kept them into that file, and its page size; no reader
+/// reads around either. Every source's `embed` writes the cache, but there
+/// is one `unified_grid_and_search_index` step, so its `--prepare` run
+/// rewrites it.
 async fn rewrite_inference_cache(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<()> {
     use datalib_search_index::cache;
     let path = datalib_core::layout::inference_cache_db(data_root);
-    if !path.exists() || !cache::in_other_pages(&path).await? {
+    if !path.exists() || !cache::needs_rewrite(&path).await? {
         return Ok(());
     }
     meta_of(&path).await?;
     const REWRITING: &str = "rewriting the stored embeddings so search loads them faster";
     tracing::info!(step = %env.step, "prepare: {REWRITING}");
     emitter.progress().set_message(REWRITING);
-    cache::rewrite_pages(&path).await
+    cache::rewrite(&path).await
 }
 
 /// The map is one JSON file, every byte of it a layout of the search
@@ -306,11 +327,15 @@ fn prepare_embedding_map(
 }
 
 /// The store a derived step writes, and the shape this build writes it in.
-fn derived_store(
-    env: &StepEnv,
-    data_root: &Path,
-    tree: &Path,
-) -> Option<(std::path::PathBuf, datalib_store_meta::Shape)> {
+struct Derived {
+    path: PathBuf,
+    want: datalib_store_meta::Shape,
+    /// The shape this build records at each rung of the store's ladder,
+    /// for a store that keeps one.
+    at_rung: Option<fn(u32) -> datalib_store_meta::Shape>,
+}
+
+fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived> {
     use datalib_etl::doltlite_raw::StoreKind;
     use datalib_etl_render::{grid_index, indexed_markdown};
     use datalib_etl_time_series::store as time_series;
@@ -320,8 +345,14 @@ fn derived_store(
             time_series::shape(kind),
         )
     };
-    Some(match env.function {
-        Function::RenderMarkdown => (indexed_markdown::path_for(tree), indexed_markdown::shape()),
+    if env.function == Function::RenderMarkdown {
+        return Some(Derived {
+            path: indexed_markdown::path_for(tree),
+            want: indexed_markdown::shape(),
+            at_rung: Some(indexed_markdown::shape_at),
+        });
+    }
+    let (path, want) = match env.function {
         Function::UnifiedGridAndSearchIndex => (
             datalib_core::layout::grid_index_db(data_root),
             grid_index::shape(),
@@ -332,7 +363,14 @@ fn derived_store(
             datalib_etl::layout::render_occurrences_db(data_root, &env.group),
             datalib_etl_calendar_render::occurrences::store::shape(),
         ),
-        Function::Ingest | Function::Embed | Function::EmbeddingMap => return None,
+        Function::RenderMarkdown | Function::Ingest | Function::Embed | Function::EmbeddingMap => {
+            return None
+        }
+    };
+    Some(Derived {
+        path,
+        want,
+        at_rung: None,
     })
 }
 
@@ -523,10 +561,47 @@ pub(crate) async fn require_raw_shape(raw_db: &Path, source_type: &str) -> Resul
     datalib_store_meta::require(raw_db, step.as_deref(), meta.as_ref(), &want)
 }
 
-/// The source's own migration, then its older problems named.
+/// The source's own migration, then its older problems named, then the
+/// keys of what it holds.
 async fn bring_raw_store_up_to_date(source_type: &str, group: &str, tree: &Path) -> Result<()> {
     crate::dispatch::migrate(source_type, tree).await?;
-    adopt_sourceless_problems(group, tree).await
+    adopt_sourceless_problems(group, tree).await?;
+    fill_keys(tree).await
+}
+
+/// Fills the blob store's `refs` from every edge of the raw store that
+/// holds its bytes, a page at a time, so a document naming one of what an
+/// older build stored finds it, and a seal whose keys did not land is
+/// made whole. A source with no blob store has no keys.
+async fn fill_keys(tree: &Path) -> Result<()> {
+    let cas_path = datalib_etl::blob_cas::cas_path_for(&entities_db(tree));
+    if !cas_path.is_file() {
+        return Ok(());
+    }
+    let raw = datalib_etl::doltlite_raw::open_bare(&entities_db(tree)).await?;
+    let cas = match datalib_etl::blob_cas::BlobCas::open(&cas_path).await {
+        Ok(cas) => cas,
+        Err(e) => {
+            raw.close().await;
+            return Err(e);
+        }
+    };
+    let filled = async {
+        let edges = datalib_etl::blob_cas::edges_of(&raw).await?;
+        datalib_etl::blob_cas::sync_refs(
+            &raw,
+            cas.pool(),
+            &edges,
+            datalib_etl::blob_cas::Since::Everything,
+        )
+        .await
+    }
+    .await;
+    cas.close().await;
+    raw.close().await;
+    let n = filled.with_context(|| format!("fill the keys of {}", cas_path.display()))?;
+    tracing::debug!(keys = n, "prepare: filled the blob store's keys");
+    Ok(())
 }
 
 /// Name the source on the problems an older build wrote naming none, so
@@ -570,6 +645,9 @@ enum Standing {
     /// Its tables are this build's and its indexes are not: its owner's
     /// open makes them, which costs creating them rather than a rebuild.
     IndexesOnly,
+    /// It records the shape this build writes at a lower rung of the
+    /// store's ladder: its owner's open climbs the rest, in place.
+    Climbs,
     /// Its tables are another shape, or it records none: its step
     /// rebuilds it.
     Other,
@@ -578,11 +656,18 @@ enum Standing {
 fn standing(
     have: Option<&datalib_store_meta::Shape>,
     want: &datalib_store_meta::Shape,
+    at_rung: Option<fn(u32) -> datalib_store_meta::Shape>,
 ) -> Standing {
     match have {
         Some(have) if have == want => Standing::Current,
         Some(have) if have.tables == want.tables && have.versions == want.versions => {
             Standing::IndexesOnly
+        }
+        Some(have)
+            if have.versions.schema < want.versions.schema
+                && at_rung.is_some_and(|at| at(have.versions.schema) == *have) =>
+        {
+            Standing::Climbs
         }
         _ => Standing::Other,
     }
@@ -591,18 +676,18 @@ fn standing(
 /// How `store` stands against `want`, reporting `needs_rerun` when only
 /// its step can bring it there. The caller opens it when only its indexes
 /// moved.
-async fn bring_to_shape(
-    env: &StepEnv,
-    emitter: &Emitter,
-    store: &Path,
-    want: &datalib_store_meta::Shape,
-) -> Result<Standing> {
+async fn bring_to_shape(env: &StepEnv, emitter: &Emitter, derived: &Derived) -> Result<Standing> {
+    let store = &derived.path;
     if !store.exists() {
         tracing::debug!(step = %env.step, "prepare: no store yet");
         return Ok(Standing::Absent);
     }
     let meta = meta_of(store).await?;
-    let standing = standing(meta.map(|m| m.shape()).as_ref(), want);
+    let standing = standing(
+        meta.map(|m| m.shape()).as_ref(),
+        &derived.want,
+        derived.at_rung,
+    );
     match standing {
         Standing::Other => {
             tracing::info!(step = %env.step, "prepare: the store is in another shape; it needs a rerun");
@@ -610,6 +695,12 @@ async fn bring_to_shape(
         }
         Standing::IndexesOnly => {
             tracing::info!(step = %env.step, "prepare: making the store's new indexes")
+        }
+        Standing::Climbs => {
+            emitter
+                .progress()
+                .set_message("updating the store for this build; nothing is rendered again");
+            tracing::info!(step = %env.step, "prepare: bringing the store up to date in place")
         }
         Standing::Current | Standing::Absent => {
             tracing::debug!(step = %env.step, "prepare: the store is in this build's shape")
@@ -805,20 +896,25 @@ mod tests {
     /// Insert a row whose every column holds a value of its declared type.
     /// A column named for a stamp holds one; other text is `{}`, which
     /// passes a JSON check, and on a second try 64 hex digits, which pass
-    /// a hash-length check.
+    /// a hash-length check. A third try leaves every nullable column but
+    /// a stamp null, for a check that one of two columns is empty
+    /// (`sync_scope_state`'s token or time).
     async fn one_row(pool: &sqlx::SqlitePool, table: &str) {
-        let columns: Vec<(String, String)> =
-            test_sql!("SELECT name, upper(type) FROM pragma_table_info(?) ORDER BY cid")
-                .query_as()
-                .bind(table)
-                .fetch_all(pool)
-                .await
-                .unwrap();
+        let columns: Vec<(String, String, bool)> = test_sql!(
+            "SELECT name, upper(type), \"notnull\" = 1 OR pk > 0 \
+             FROM pragma_table_info(?) ORDER BY cid"
+        )
+        .query_as()
+        .bind(table)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        let hex = format!("'{}'", "a".repeat(64));
         let mut last_error = None;
-        for text in ["'{}'", &format!("'{}'", "a".repeat(64))] {
+        for (text, nulls) in [("'{}'", false), (hex.as_str(), false), ("'{}'", true)] {
             let values: Vec<String> = columns
                 .iter()
-                .map(|(name, ty)| match ty.as_str() {
+                .map(|(name, ty, required)| match ty.as_str() {
                     _ if name.ends_with("_at") || name.ends_with("_utc") => {
                         "'2024-03-20T18:28:51Z'".to_string()
                     }
@@ -826,11 +922,12 @@ mod tests {
                     t if t.contains("REAL") || t.contains("FLOA") || t.contains("DOUB") => {
                         "1.5".to_string()
                     }
+                    _ if nulls && !required => "NULL".to_string(),
                     t if t.contains("BLOB") => "x'00'".to_string(),
                     _ => text.to_string(),
                 })
                 .collect();
-            let names: Vec<String> = columns.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+            let names: Vec<String> = columns.iter().map(|(n, _, _)| format!("\"{n}\"")).collect();
             let sql = Sql::dynamic(
                 test_sql_id!(),
                 format!(
@@ -903,58 +1000,98 @@ mod tests {
     /// release and the source type, instead of in someone's data root.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn every_recorded_raw_shape_migrates_to_this_build() {
-        let mut failures = Vec::new();
+        // One case per distinct (source type, shape); the first release
+        // that recorded a shape names it.
+        let mut cases: Vec<(String, String, Shape)> = Vec::new();
         for (release, shapes) in recorded(&shapes_dir()) {
             for (source_type, shape) in shapes {
                 if SourceType::parse(&source_type).is_none() {
-                    // A source type this build dropped has nothing to open it.
                     continue;
                 }
-                let (_fresh_dir, fresh_raw) = fresh(&source_type).await;
-                let want = columns_of(&entities_db(&fresh_raw)).await;
-                let dir = tempfile::tempdir().unwrap();
-                let raw = store_at(dir.path(), &shape, &release).await;
-                if let Err(e) = bring_raw_store_up_to_date(&source_type, "enterprise", &raw).await {
-                    failures.push(format!("{source_type} from {release}: {e:#}"));
-                    continue;
-                }
-                let got = columns_of(&entities_db(&raw)).await;
-                for (object, columns) in &want {
-                    if got.get(object) != Some(columns) {
-                        failures.push(format!(
-                            "{source_type} from {release}: {object} migrated to {:?}, this build \
-                             creates {columns:?}",
-                            got.get(object)
-                        ));
-                    }
-                }
-                for object in got.keys().filter(|o| !want.contains_key(*o)) {
-                    failures.push(format!(
-                        "{source_type} from {release}: {object} is left over; this build has none"
-                    ));
-                }
-                let (got, want) = (
-                    shape_of(&entities_db(&raw)).await,
-                    shape_of(&entities_db(&fresh_raw)).await,
-                );
-                if got.schema_hash != want.schema_hash {
-                    failures.push(format!(
-                        "{source_type} from {release}: recorded shape {}, this build's {}",
-                        got.schema_hash, want.schema_hash
-                    ));
-                }
-                if (got.schema_version, got.shared_schema_version)
-                    != (want.schema_version, want.shared_schema_version)
+                if !cases
+                    .iter()
+                    .any(|(t, _, s)| *t == source_type && *s == shape)
                 {
-                    failures.push(format!(
-                        "{source_type} from {release}: ladders at {:?}, this build's at {:?}",
-                        (got.schema_version, got.shared_schema_version),
-                        (want.schema_version, want.shared_schema_version)
-                    ));
+                    cases.push((source_type, release.clone(), shape));
                 }
             }
         }
+        let mut wants: BTreeMap<String, (BTreeMap<String, Vec<String>>, Shape)> = BTreeMap::new();
+        for (source_type, _, _) in &cases {
+            if !wants.contains_key(source_type) {
+                let (_dir, fresh_raw) = fresh(source_type).await;
+                let db = entities_db(&fresh_raw);
+                wants.insert(
+                    source_type.clone(),
+                    (columns_of(&db).await, shape_of(&db).await),
+                );
+            }
+        }
+        let wants = std::sync::Arc::new(wants);
+        let limit = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+        let mut set = tokio::task::JoinSet::new();
+        for (source_type, release, shape) in cases {
+            let (wants, limit) = (wants.clone(), limit.clone());
+            set.spawn(async move {
+                let _permit = limit.acquire_owned().await.unwrap();
+                let (want, want_shape) = &wants[&source_type];
+                migrated_shape_failures(&source_type, &release, &shape, want, want_shape).await
+            });
+        }
+        let mut failures = Vec::new();
+        while let Some(f) = set.join_next().await {
+            failures.extend(f.unwrap());
+        }
+        failures.sort();
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    async fn migrated_shape_failures(
+        source_type: &str,
+        release: &str,
+        shape: &Shape,
+        want: &BTreeMap<String, Vec<String>>,
+        want_shape: &Shape,
+    ) -> Vec<String> {
+        let mut failures = Vec::new();
+        let dir = tempfile::tempdir().unwrap();
+        let raw = store_at(dir.path(), shape, release).await;
+        if let Err(e) = bring_raw_store_up_to_date(source_type, "enterprise", &raw).await {
+            failures.push(format!("{source_type} from {release}: {e:#}"));
+            return failures;
+        }
+        let got = columns_of(&entities_db(&raw)).await;
+        for (object, columns) in want {
+            if got.get(object) != Some(columns) {
+                failures.push(format!(
+                    "{source_type} from {release}: {object} migrated to {:?}, this build \
+                     creates {columns:?}",
+                    got.get(object)
+                ));
+            }
+        }
+        for object in got.keys().filter(|o| !want.contains_key(*o)) {
+            failures.push(format!(
+                "{source_type} from {release}: {object} is left over; this build has none"
+            ));
+        }
+        let (got, want) = (shape_of(&entities_db(&raw)).await, want_shape);
+        if got.schema_hash != want.schema_hash {
+            failures.push(format!(
+                "{source_type} from {release}: recorded shape {}, this build's {}",
+                got.schema_hash, want.schema_hash
+            ));
+        }
+        if (got.schema_version, got.shared_schema_version)
+            != (want.schema_version, want.shared_schema_version)
+        {
+            failures.push(format!(
+                "{source_type} from {release}: ladders at {:?}, this build's at {:?}",
+                (got.schema_version, got.shared_schema_version),
+                (want.schema_version, want.shared_schema_version)
+            ));
+        }
+        failures
     }
 
     /// A contacts store every past release left holds cards whose photos
@@ -1090,6 +1227,54 @@ mod tests {
         pool.close().await;
     }
 
+    /// What an older build stored has no keys; the prepare pass that brings
+    /// its store to this build fills them from the edges that hold their
+    /// bytes, so a document naming one finds it before the next download.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn prepare_fills_the_keys_of_what_an_older_build_stored() {
+        let root = tempfile::tempdir().unwrap();
+        let tree = root.path().join("mail/ingest");
+        crate::dispatch::migrate("email", &tree).await.unwrap();
+        let cas_path = datalib_etl::blob_cas::cas_path_for(&entities_db(&tree));
+        // Written as a download writes, but with no keys: an older build's.
+        let db = datalib_etl_email::ingest::RawDb::open(&entities_db(&tree))
+            .await
+            .unwrap();
+        let eml = db
+            .cas()
+            .put(
+                b"Subject: Away team\r\n\r\nMake it so.",
+                Some("message/rfc822"),
+            )
+            .await
+            .unwrap();
+        let mut edge = datalib_etl_email::ingest::schema_raw::EmlBlobRow::new("e1", "b1");
+        edge.blake3 = Some(eml);
+        let mut tx = db.pool().begin().await.unwrap();
+        datalib_etl_email::ingest::db::write_eml_edges_in_tx(&mut tx, &[edge])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "an older build stored an email")
+            .await
+            .unwrap();
+        db.close().await;
+        let read = || datalib_blob_store::read_ref(&cas_path, "email_blobs", "b1", None);
+        assert_eq!(
+            read().await.unwrap(),
+            None,
+            "no key before the prepare pass"
+        );
+
+        super::bring_raw_store_up_to_date("email", "mail", &tree)
+            .await
+            .unwrap();
+        assert_eq!(
+            read().await.unwrap().map(|s| s.content_type),
+            Some(Some("message/rfc822".to_string()))
+        );
+    }
+
     /// A render reads a raw store only in this build's shape: one this
     /// build opened passes on that alone, one another build wrote in the
     /// same shape passes on the comparison, and one in another shape is
@@ -1209,7 +1394,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             crate::hints::classify(&err),
-            datalib_dag::FailureKind::Incompatible,
+            datalib_step_protocol::FailureKind::Incompatible,
             "{err:#}"
         );
         assert_eq!(
@@ -1240,7 +1425,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             crate::hints::classify(&err),
-            datalib_dag::FailureKind::Incompatible
+            datalib_step_protocol::FailureKind::Incompatible
         );
     }
 
@@ -1318,7 +1503,7 @@ mod tests {
         .unwrap();
         let db = datalib_etl_render::indexed_markdown::path_for(&tree);
         let pool = plain_pool(&db).await;
-        test_sql!("DROP INDEX markdowns_by_render_unit")
+        test_sql!("DROP INDEX documents_by_render_unit")
             .query()
             .execute(&pool)
             .await
@@ -1346,7 +1531,7 @@ mod tests {
         let pool = plain_pool(&db).await;
         let made: i64 = test_sql!(
             "SELECT count(*) FROM sqlite_master WHERE type = 'index' \
-             AND name = 'markdowns_by_render_unit'"
+             AND name = 'documents_by_render_unit'"
         )
         .query_scalar()
         .fetch_one(&pool)
@@ -1354,6 +1539,142 @@ mod tests {
         .unwrap();
         pool.close().await;
         assert_eq!(made, 1);
+    }
+
+    /// A render store from before `document_sizes` climbs to it in
+    /// prepare, which fills it from the sections the store holds, rather
+    /// than rendering every document of the source again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_render_store_below_its_ladders_top_climbs_without_a_rerun() {
+        use datalib_etl_render::indexed_markdown;
+        let root = tempfile::tempdir().unwrap();
+        let env = env_of("mail/render_markdown", Function::RenderMarkdown);
+        let tree = root.path().join(&env.step);
+        tokio::task::spawn_blocking({
+            let tree = tree.clone();
+            move || {
+                indexed_markdown::IndexedMarkdownStore::open(&tree)
+                    .unwrap()
+                    .close()
+            }
+        })
+        .await
+        .unwrap();
+        let db = indexed_markdown::path_for(&tree);
+        let pool = plain_pool(&db).await;
+        let below = indexed_markdown::shape_at(0);
+        test_sql!("DROP TABLE document_sizes")
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (key, value) in [
+            ("schema_hash", below.tables.clone()),
+            ("schema_version", "0".to_string()),
+        ] {
+            test_sql!("UPDATE _datalib_meta SET value = ? WHERE key = ?")
+                .query()
+                .bind(value)
+                .bind(key)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        test_sql!("SELECT dolt_commit('-Am', 'a build before the sizes')")
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        let meta = datalib_store_meta::guard::read_at(&db).await.unwrap();
+        assert_eq!(
+            meta.map(|m| m.shape()),
+            Some(below),
+            "set up as that build left it"
+        );
+
+        let emitter = Emitter::new(env.step.clone());
+        run(&env, root.path(), &emitter).await.unwrap();
+        assert!(!emitter.reported_needs_rerun());
+        let meta = datalib_store_meta::guard::read_at(&db).await.unwrap();
+        assert_eq!(meta.map(|m| m.shape()), Some(indexed_markdown::shape()));
+    }
+
+    /// The document viewer reads a document at the commit the index read.
+    /// Once a store it read is in another shape, the index's prepare
+    /// reports `needs_rerun`, so the upgrade has it read that store again
+    /// before the library opens.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_index_that_read_a_store_now_in_another_shape_reports_needs_rerun() {
+        use datalib_etl_render::{grid_index, indexed_markdown};
+        let root = tempfile::tempdir().unwrap();
+        let env = StepEnv {
+            inputs: vec!["mail/render_markdown".into()],
+            ..env_of(
+                "unified_grid_and_search_index/unified_grid_and_search_index",
+                Function::UnifiedGridAndSearchIndex,
+            )
+        };
+        let rendered = datalib_etl::layout::render_markdown_root(root.path(), "mail");
+        let db = indexed_markdown::path_for(&rendered);
+        tokio::task::spawn_blocking({
+            let rendered = rendered.clone();
+            move || {
+                let store = indexed_markdown::IndexedMarkdownStore::open(&rendered).unwrap();
+                store.commit("an empty render").unwrap();
+                store.close()
+            }
+        })
+        .await
+        .unwrap();
+        let grid = datalib_core::layout::grid_index_db(root.path());
+        let pool = grid_index::open_index(&grid).await.unwrap();
+        grid_index::build_grid_index_for(
+            &pool,
+            root.path(),
+            &["mail".to_string()],
+            |_: &str| {},
+            None,
+            &datalib_etl::stop::StopFlag::new(),
+        )
+        .await
+        .unwrap();
+        grid_index::close_index(pool).await.unwrap();
+        let run_prepare = || async {
+            let emitter = Emitter::new(env.step.clone());
+            run(&env, root.path(), &emitter).await.unwrap();
+            emitter.reported_needs_rerun()
+        };
+        assert!(
+            !run_prepare().await,
+            "it read the store in this build's shape"
+        );
+
+        let store = plain_pool(&db).await;
+        test_sql!("UPDATE _datalib_meta SET value = 'another' WHERE key = 'schema_hash'")
+            .query()
+            .execute(&store)
+            .await
+            .unwrap();
+        test_sql!("SELECT dolt_commit('-Am', 'another shape')")
+            .query()
+            .execute(&store)
+            .await
+            .unwrap();
+        store.close().await;
+        let read = datalib_etl::doltlite_raw::head_commit_at_path(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let index = plain_pool(&grid).await;
+        test_sql!("UPDATE source_cursors SET store_commit = ? WHERE source_id = 'mail'")
+            .query()
+            .bind(read)
+            .execute(&index)
+            .await
+            .unwrap();
+        index.close().await;
+        assert!(run_prepare().await, "it read the store in another shape");
     }
 
     /// Only the indexes moving is made good in place; tables or ladders
@@ -1373,20 +1694,46 @@ mod tests {
             f(&mut s);
             s
         };
-        assert_eq!(standing(Some(&want), &want), Standing::Current);
+        assert_eq!(standing(Some(&want), &want, None), Standing::Current);
         assert_eq!(
-            standing(Some(&with(&|s| s.indexes = None)), &want),
+            standing(Some(&with(&|s| s.indexes = None)), &want, None),
             Standing::IndexesOnly
         );
         assert_eq!(
-            standing(Some(&with(&|s| s.tables = "older".into())), &want),
+            standing(Some(&with(&|s| s.tables = "older".into())), &want, None),
             Standing::Other
         );
         assert_eq!(
-            standing(Some(&with(&|s| s.versions.shared = 0)), &want),
+            standing(Some(&with(&|s| s.versions.shared = 0)), &want, None),
             Standing::Other
         );
-        assert_eq!(standing(None, &want), Standing::Other);
+        assert_eq!(standing(None, &want, None), Standing::Other);
+    }
+
+    /// A store at a lower rung of its ladder climbs in place when it
+    /// records exactly what this build wrote at that rung; otherwise its
+    /// step rebuilds it.
+    #[test]
+    fn a_store_on_a_lower_rung_of_this_builds_ladder_climbs() {
+        fn at(rung: u32) -> datalib_store_meta::Shape {
+            datalib_store_meta::Shape {
+                tables: format!("t{rung}"),
+                indexes: Some("i".into()),
+                versions: Versions {
+                    schema: rung,
+                    shared: 1,
+                },
+            }
+        }
+        let want = at(2);
+        assert_eq!(standing(Some(&at(1)), &want, Some(at)), Standing::Climbs);
+        assert_eq!(standing(Some(&at(0)), &want, Some(at)), Standing::Climbs);
+        let other = datalib_store_meta::Shape {
+            tables: "older".into(),
+            ..at(1)
+        };
+        assert_eq!(standing(Some(&other), &want, Some(at)), Standing::Other);
+        assert_eq!(standing(Some(&at(1)), &want, None), Standing::Other);
     }
 
     /// The same for the grid index, whose store sits at its own fixed path.
@@ -1539,10 +1886,10 @@ mod tests {
             sql.query().execute(&pool).await.unwrap();
         }
         pool.close().await;
-        assert!(cache::in_other_pages(&path).await.unwrap(), "set up");
+        assert!(cache::needs_rewrite(&path).await.unwrap(), "set up");
 
         run_prepare().await;
-        assert!(!cache::in_other_pages(&path).await.unwrap());
+        assert!(!cache::needs_rewrite(&path).await.unwrap());
         let kept = InferenceCache::open(&path).await.unwrap();
         let missing = kept.missing("gemma", &["a".to_string()]).await.unwrap();
         kept.close().await;
@@ -1581,15 +1928,15 @@ mod tests {
             !run_prepare().await,
             "a grid in this build's shape, nothing searched yet"
         );
-        let put = |key: String| async {
+        let put = |key: datalib_search_index::IndexKey| async {
             let path = datalib_core::layout::grid_index_db(root.path());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let index = datalib_search_index::Index::open(&path).await.unwrap();
             index
                 .put(&[datalib_search_index::IndexDoc {
                     source_id: "mail".into(),
-                    markdown_uuid: "d".into(),
-                    content_hash: key,
+                    document_uuid: "d".into(),
+                    key,
                     title: "Ten Forward".into(),
                     head: None,
                     sections: Vec::new(),
@@ -1598,9 +1945,13 @@ mod tests {
                 .unwrap();
             index.close().await;
         };
-        put("h.t0".to_string()).await;
+        put(datalib_search_index::IndexKey {
+            text_hash_blake3: "h".into(),
+            text_version: 0,
+        })
+        .await;
         assert!(run_prepare().await, "drawn by an older version");
-        put(format!("h{}", datalib_search_index::text::key_suffix())).await;
+        put(datalib_search_index::IndexKey::drawn_now("h")).await;
         assert!(!run_prepare().await, "this build's version");
     }
 
@@ -1745,8 +2096,8 @@ mod tests {
     /// The index's group as a build before the grid index was plain SQLite
     /// left it: the doltlite store and its locks, the search terms file,
     /// the search index's own file, and the retired aggregator's tree with
-    /// its link to the shared models. They go; the index, the cache and
-    /// the models stay. A second prepare finds nothing.
+    /// its link to the shared models. They go; the index, the cache, its
+    /// vectors file and the models stay. A second prepare finds nothing.
     #[test]
     fn the_index_loses_the_files_earlier_builds_kept() {
         let root = tempfile::tempdir().unwrap();
@@ -1758,6 +2109,7 @@ mod tests {
             "unified_grid_and_search_index/db.sqlite",
             "unified_grid_and_search_index/db.sqlite-wal",
             "search_index/inference_cache.sqlite",
+            "search_index/vectors.1.f16",
         ] {
             touch(&group, kept, 1);
         }
@@ -1784,6 +2136,7 @@ mod tests {
             [
                 "search_index",
                 "search_index/inference_cache.sqlite",
+                "search_index/vectors.1.f16",
                 "unified_grid_and_search_index",
                 "unified_grid_and_search_index/db.sqlite",
                 "unified_grid_and_search_index/db.sqlite-wal",

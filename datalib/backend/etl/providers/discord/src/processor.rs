@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use datalib_etl::processor::{DataProcessor, PlanContext, RunCtx};
 use datalib_etl_discord_config::{DiscordConfig, DiscordSync};
 use datalib_etl_web::http::LatchkeySettings;
+use datalib_etl_web::owed_files::SizeLimit;
 
 use crate::ingest;
 
@@ -60,7 +61,10 @@ impl DataProcessor for DiscordIngest {
             let s = ingest::fetch(ingest::FetchOptions {
                 latchkey: self.latchkey.clone(),
                 sync: self.sync.clone(),
-                blob_size_limit_bytes: self.blob_size_limit_bytes,
+                size_limit: SizeLimit {
+                    bytes: self.blob_size_limit_bytes,
+                    asked_for: ctx.files_asked_for(),
+                },
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
                 sealer: Some(sealer),

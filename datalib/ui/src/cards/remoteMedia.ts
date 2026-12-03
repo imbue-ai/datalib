@@ -2,20 +2,21 @@
 // src="https://…">` in an email, a video in a chat, a CSS background —
 // and what the page does with them. Loading one tells its host who
 // opened the document and when (a tracking pixel is exactly that), so
-// unless the server says an allow row covers it the sanitizer strips
-// the reference, keeps it on the element as `data-remote-<attr>`, and
-// the document view draws a placeholder naming the host. A covered
-// reference is rewritten to `/api/remote_media?url=…` instead: the
-// server checks the row again, fetches once into its download CAS and
-// serves from there, so the app's CSP can forbid the page from
-// reaching a remote host at all. Which rows cover what is decided on
-// the server only (`http/src/remote_media.rs`); nothing here reads
-// the rows. The rules are pure so they are unit-testable; only
-// `decorateRemoteMedia` touches a DOM, and `rewriteStyleUrls` borrows
-// the browser's CSS parser.
-import { remoteMediaUrl, type RemoteContext } from "@/api";
-
-export type { RemoteContext };
+// the sanitizer strips every one, keeps it on the element as
+// `data-remote-<attr>`, and the document view draws a placeholder naming
+// the host. The app's CSP forbids the page from reaching a remote host
+// at all.
+//
+// A body that names a remote image by its key (an email's, on
+// `…/ref/email_remote_media/<url>`) loads it from the source's own blob
+// store once its download has fetched it, which an allow row lets it do;
+// one an allow row covers is marked as waiting for that download. Which
+// rows cover what is decided on the server only
+// (`http/src/remote_media.rs`); nothing here reads the rows. A body that
+// names a remote image only by its URL is one its source keeps no copy
+// of: it is shown by its host and never loads. The rules are pure so
+// they are unit-testable; only `decorateRemoteMedia` touches a DOM, and
+// `rewriteStyleUrls` borrows the browser's CSS parser.
 
 export type RemoteKind = "image" | "media" | "style";
 
@@ -23,8 +24,10 @@ export type RemoteRef = {
   url: string;
   host: string;
   kind: RemoteKind;
-  /** Whether it was let through (proxied) rather than held. */
+  /** Whether it loads: its key held. */
   loaded: boolean;
+  /** The key address the body names it by, if it names one. */
+  key?: string;
 };
 
 /** A URL on a host other than this page: `http:`, `https:`, or
@@ -46,12 +49,6 @@ export function hostOf(value: string): string {
   } catch {
     return "";
   }
-}
-
-export const NO_CONTEXT: RemoteContext = { document: null, source: null };
-
-export function proxied(value: string, ctx: RemoteContext): string {
-  return remoteMediaUrl(absoluteRemote(value), ctx);
 }
 
 // ── Rewriting ──────────────────────────────────────────────────────────
@@ -144,6 +141,16 @@ export function kindOf(nodeName: string, attr: string): RemoteKind {
 
 const BLOCKED_PREFIX = "data-remote-";
 export const BLOCKED_CLASS = "remote-blocked";
+/** On a held-back element a person has let load, whose key the source's
+ *  download has not fetched yet. */
+export const WAITING_CLASS = "remote-waiting";
+/** On a held-back element its body names only by its URL: no source
+ *  keeps a copy, so it never loads. */
+export const NOT_KEPT_CLASS = "remote-not-kept";
+/** The URL of the first reference held back on an element that its body
+ *  names by a key: what its placeholder offers to load, though a bare URL
+ *  sits in an earlier attribute. */
+export const KEYED_ATTR = "data-remote-keyed";
 export const CHIP_CLASS = "remote-media";
 
 /** Take a remote reference off the element, keeping it for the
@@ -183,9 +190,9 @@ export function isTrackingPixel(el: Element): boolean {
 }
 
 /** A placeholder before every blocked image or media element: what it
- *  is and where it would load from, the full URL on hover, and a
- *  click to let it load. Idempotent: an element that already has its
- *  placeholder gets no second one. */
+ *  is and where it would load from, the full URL on hover, and a click
+ *  to let it load, but for one no source keeps a copy of. Idempotent: an
+ *  element that already has its placeholder gets no second one. */
 export function decorateRemoteMedia(root: ParentNode): void {
   for (const el of Array.from(
     root.querySelectorAll<Element>(
@@ -193,16 +200,25 @@ export function decorateRemoteMedia(root: ParentNode): void {
     ),
   )) {
     if (el.previousElementSibling?.classList.contains(CHIP_CLASS)) continue;
-    const url = primaryUrl(el);
+    const notKept = el.classList.contains(NOT_KEPT_CLASS);
+    const url = (notKept ? null : el.getAttribute(KEYED_ATTR)) ?? primaryUrl(el);
     if (!url) continue;
     const doc = el.ownerDocument;
-    const chip = doc.createElement("button");
-    chip.type = "button";
+    const chip = doc.createElement(notKept ? "span" : "button");
+    // Not `instanceof`: the body is in the document frame, another realm.
+    if (!notKept) chip.setAttribute("type", "button");
     chip.className = CHIP_CLASS;
     const pixel = isTrackingPixel(el);
     if (pixel) chip.classList.add(`${CHIP_CLASS}--pixel`);
-    chip.dataset.remoteUrl = url;
-    chip.title = `${absoluteRemote(url)}\nClick to load it from ${hostOf(url) || "its host"}.`;
+    const waiting = el.classList.contains(WAITING_CLASS);
+    if (waiting) chip.classList.add(`${CHIP_CLASS}--waiting`);
+    if (notKept) chip.classList.add(`${CHIP_CLASS}--not-kept`);
+    else chip.dataset.remoteUrl = url;
+    chip.title = notKept
+      ? `${absoluteRemote(url)}\nThis source keeps no copy of it, so it is not shown.`
+      : waiting
+        ? `${absoluteRemote(url)}\nLet load: it shows once this source's next download has fetched it.`
+        : `${absoluteRemote(url)}\nClick to load it from ${hostOf(url) || "its host"}.`;
     const icon = doc.createElement("span");
     icon.className = `${CHIP_CLASS}-icon`;
     icon.setAttribute("aria-hidden", "true");

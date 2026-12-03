@@ -4,7 +4,7 @@
 // opens what the name names. This file decides what that is; the router
 // fetches what it needs and opens it.
 
-import { parseDoc, parseNode, parsePhoto, splitLibrary } from "@/uri";
+import { parseContact, parseDoc, parseNode, parsePhoto, splitLibrary } from "@/uri";
 
 export const NAME_PATH = "/name/";
 
@@ -22,7 +22,8 @@ export function pathOfLink(link: string): string | null {
 export type Named =
   | { kind: "doc"; page: string; section: string | null }
   | { kind: "node"; id: string }
-  | { kind: "photo"; id: string };
+  | { kind: "photo"; id: string }
+  | { kind: "contact"; id: string };
 
 /** What a link opens here, or why it opens nothing. */
 export type NameRoute = { open: Named } | { refused: string };
@@ -45,5 +46,7 @@ export function routeOfLink(link: string, here: string | null): NameRoute {
   if (node) return { open: { kind: "node", id: node } };
   const photo = parsePhoto(split.name);
   if (photo) return { open: { kind: "photo", id: photo } };
+  const contact = parseContact(split.name);
+  if (contact) return { open: { kind: "contact", id: contact } };
   return { refused: `This build of Datalib does not know what ${split.name} names` };
 }

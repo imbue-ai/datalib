@@ -18,8 +18,8 @@
 //! ends it); `spin`; and the endings `ok [version]`, `fail <kind>`,
 //! `exit <code>`, `crash` (abort), `kill` (SIGKILL itself).
 
-use std::ffi::CString;
-use std::io::Write;
+use std::fs::File;
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::OnceLock;
 
@@ -29,51 +29,51 @@ const EXIT: i32 = 2;
 
 static ON_STOP: AtomicI32 = AtomicI32::new(GRACEFUL);
 static STOP_CODE: AtomicI32 = AtomicI32::new(0);
-static ACK_FD: AtomicI32 = AtomicI32::new(-1);
-/// Built before the handler is installed, so the handler only writes.
+/// Opened, and the stop's ack built, before the handler is installed, so
+/// the handler only writes.
+static ACKS: OnceLock<File> = OnceLock::new();
 static STOP_ACK: OnceLock<Vec<u8>> = OnceLock::new();
 
 const CANCELLED: &[u8] = b"{\"event\":\"outcome\",\"failure\":\"cancelled\"}\n";
 
-/// Only async-signal-safe calls: `write` and `_exit`.
+/// Only async-signal-safe calls: `write(2)`, which is all rustix's `write`
+/// makes, and `_exit`.
 extern "C" fn on_sigint(_: libc::c_int) {
     let ack = STOP_ACK.get().expect("set before the handler");
-    let fd = ACK_FD.load(Ordering::SeqCst);
-    // SAFETY: writes of buffers that live for the process.
-    unsafe {
-        libc::write(fd, ack.as_ptr().cast(), ack.len());
-        match ON_STOP.load(Ordering::SeqCst) {
-            GRACEFUL => {
-                libc::write(1, CANCELLED.as_ptr().cast(), CANCELLED.len());
-                libc::_exit(130);
-            }
-            EXIT => libc::_exit(STOP_CODE.load(Ordering::SeqCst)),
-            _ => {}
+    let acks = ACKS.get().expect("set before the handler");
+    let _ = rustix::io::write(acks, ack);
+    let exit = match ON_STOP.load(Ordering::SeqCst) {
+        GRACEFUL => {
+            let _ = rustix::io::write(rustix::stdio::stdout(), CANCELLED);
+            130
         }
-    }
+        EXIT => STOP_CODE.load(Ordering::SeqCst),
+        _ => return,
+    };
+    // SAFETY: `_exit` runs nothing of this process on its way out, which
+    // is what makes it callable from a handler.
+    unsafe { libc::_exit(exit) }
 }
 
-fn open(path: &str, flags: libc::c_int) -> i32 {
-    let c = CString::new(path).unwrap();
-    // SAFETY: a NUL-terminated path.
-    let fd = unsafe { libc::open(c.as_ptr(), flags) };
-    assert!(fd >= 0, "open {path}: {}", std::io::Error::last_os_error());
-    fd
+fn open(path: &str, write: bool) -> File {
+    std::fs::OpenOptions::new()
+        .read(!write)
+        .write(write)
+        .open(path)
+        .unwrap_or_else(|e| panic!("open {path}: {e}"))
 }
 
-/// One line from `fd`, a byte at a time; `None` at end of file.
-fn read_line(fd: i32) -> Option<String> {
+/// One line from `from`, a byte at a time; `None` at end of file.
+fn read_line(mut from: &File) -> Option<String> {
     let mut line = Vec::new();
     loop {
-        let mut b = 0u8;
-        // SAFETY: one byte into a local.
-        let n = unsafe { libc::read(fd, (&mut b as *mut u8).cast(), 1) };
-        match n {
-            1 if b == b'\n' => return Some(String::from_utf8_lossy(&line).into_owned()),
-            1 => line.push(b),
-            0 => return None,
-            _ if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
-            _ => panic!("read: {}", std::io::Error::last_os_error()),
+        let mut b = [0u8];
+        match from.read(&mut b) {
+            Ok(1) if b[0] == b'\n' => return Some(String::from_utf8_lossy(&line).into_owned()),
+            Ok(1) => line.push(b[0]),
+            Ok(_) => return None,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => panic!("read: {e}"),
         }
     }
 }
@@ -81,15 +81,14 @@ fn read_line(fd: i32) -> Option<String> {
 struct Puppet {
     step: String,
     pid: u32,
-    ack_fd: i32,
     tree: std::path::PathBuf,
 }
 
 impl Puppet {
     fn ack(&self, what: &str) {
         let line = format!("{} {} {}\n", self.step, self.pid, what.replace('\n', " "));
-        // SAFETY: a write of a live buffer; under PIPE_BUF, so atomic.
-        unsafe { libc::write(self.ack_fd, line.as_ptr().cast(), line.len()) };
+        // One write, under PIPE_BUF, so atomic.
+        let _ = ACKS.get().expect("opened in main").write(line.as_bytes());
     }
 
     fn say(&self, event: serde_json::Value) {
@@ -181,9 +180,9 @@ impl Puppet {
             "stall" => {
                 self.ack("did stall");
                 loop {
-                    // SAFETY: waits for a signal; the handler ends the
-                    // process unless it is ignoring stops.
-                    unsafe { libc::pause() };
+                    // Waits for a signal; the handler ends the process
+                    // unless it is ignoring stops.
+                    rustix::event::pause();
                 }
             }
             "spin" => {
@@ -217,8 +216,10 @@ impl Puppet {
             }
             "kill" => {
                 self.ack("did kill");
-                // SAFETY: signals this process.
-                unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+                let _ = rustix::process::kill_process(
+                    rustix::process::getpid(),
+                    rustix::process::Signal::KILL,
+                );
                 unreachable!("SIGKILL returned");
             }
             other => panic!("no instruction {other:?}"),
@@ -234,11 +235,10 @@ fn main() {
     let attempt = std::env::var("DATALIB_DAG_ATTEMPT").unwrap_or_default();
     let puppet = Puppet {
         pid: std::process::id(),
-        ack_fd: open(&format!("{dir}/acks"), libc::O_WRONLY),
         tree: std::path::Path::new(&root).join(&step),
         step,
     };
-    ACK_FD.store(puppet.ack_fd, Ordering::SeqCst);
+    let _ = ACKS.set(open(&format!("{dir}/acks"), true));
     let _ = STOP_ACK.set(format!("{} {} sigint\n", puppet.step, puppet.pid).into_bytes());
     // SAFETY: installs a handler that only writes and exits. No
     // SA_RESTART, so a read blocked on the next instruction is
@@ -250,12 +250,12 @@ fn main() {
         libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut());
     }
     let fifo = format!("{dir}/{}.in", puppet.step.replace('/', "__"));
-    let instructions = open(&fifo, libc::O_RDONLY);
+    let instructions = open(&fifo, false);
     puppet.ack(&format!("started {attempt}"));
     if std::env::args().any(|a| a == "--reset") {
         puppet.ack("reset");
     }
-    while let Some(line) = read_line(instructions) {
+    while let Some(line) = read_line(&instructions) {
         puppet.obey(&line);
     }
     panic!("the harness closed {fifo}");

@@ -6,6 +6,19 @@ conventions that aren't obvious from the code. If you are an agent
 *using* Datalib (running syncs, querying a user's mirror, writing a
 custom step), start with [`agent_user.md`](docs/agent_user.md) instead.
 
+## Names and places: the web's links, the file system's tree
+
+Datalib organizes everything with two ideas most people already know.
+From the web: everything has an address you can point at, a `datalib:`
+link ([`uri/README.md`](datalib/backend/uri/README.md)). From the file
+system: everything sits somewhere in one tree, the Library, where a
+person makes folders and keeps links in them, as a symlink is kept, and
+a symlink is just such an address
+([`home/README.md`](datalib/backend/home/README.md)). When something new
+needs naming or arranging, give it a `datalib:` name and a place in that
+tree; don't build a second way (a bookmark list, a tag store, another
+hierarchy).
+
 ## Doc map
 
 Where to start for each area. Only the docs directly under `docs/dev/`
@@ -56,6 +69,7 @@ merge conflict waiting to happen.
 - [`docs/dev/search.md`](docs/dev/search.md) — how search works: what it reads, what it does, its SQL and which index answers it, how to measure it. **Start here** before adding a search key or an index, or chasing a slow search.
 - [`docs/dev/time_series.md`](docs/dev/time_series.md) — numbers over time: a source's time-series store, the chunk encoding, UCUM units, the index that points at the stores. **Start here** for anything about time series.
 - [`docs/dev/contacts.md`](docs/dev/contacts.md) — who a handle is: handles, each source's record of a person (`NormalizedContact`), the contacts app, and the chips that draw them. **Start here** for anything about a person; read before adding a handle kind.
+- [`datalib/backend/annotations/README.md`](datalib/backend/annotations/README.md) — what a person says about anything: labels they make and nest, filings, stars, picks, comments, an agent's suggestions, and how search reads them beside a source's own. **Start here** for anything about a label or a rating a person gives.
 - [`docs/dev/edges.md`](docs/dev/edges.md), [`docs/dev/entity_ids.md`](docs/dev/entity_ids.md) — cross-document edges; the one rule for minting a uuid (read before any `*_uuid` recipe).
 - [`docs/dev/doltlite.md`](docs/dev/doltlite.md) — what the engine does (branches, locks, reads, diffs, plans, write cost, gc), inspecting `.doltlite_db` files, exporting to plain SQLite; tutorial in [`doltlite_codelab.md`](docs/dev/doltlite_codelab.md).
 - [`docs/dev/app_stores.md`](docs/dev/app_stores.md) — the stores `datalib-http` owns and where every store lives under a data root.
@@ -113,7 +127,13 @@ it properly — then bring the existing data along:
   §"The retired shapes").
 - **A derived store** (a render store, the grid or search index) can be
   rebuilt from the raw stores; a change that costs a re-render or
-  re-index is fine.
+  re-index is fine. A table a render store can fill from what it holds
+  gets a rung on its own ladder instead (`indexed_markdown::LADDER`).
+- **Every release publishes a sample library**, the TNG library synced
+  (`docs/user/sample_library.md`), and
+  `//datalib/backend/dag:sample_upgrade_test` syncs each release's with
+  this build and compares every store with the same library made from
+  nothing (`datalib/backend/store_diff/README.md`).
 
 Where no migration can be written, a reset (`datalib-pipeline reset
 <data_root> <step>`) is the last resort; say so, and why, in the commit message.
@@ -270,7 +290,18 @@ datalib/
                    `//datalib/backend:bin` stages every shipped binary
                    under its public `datalib-*` name in one directory
                    (`:dist`); build that whenever you need to actually
-                   run a pipeline.
+                   run a pipeline. `src/config_check.rs` turns a
+                   config's steps into the graph it runs.
+    config/        `datalib_config`: the config file, `config.toml`. Its
+                   entries, reading and checking its text, the
+                   diagnostics, and editing it as text. The runner, the
+                   server, `datalib-step` and `datalib-migrate-config`
+                   link it; it links none of them.
+    supervisor_store/ `datalib_supervisor_store`: what the server and the
+                   loop say to each other — `system/supervisor.sqlite`
+                   (requests, jobs, turn-offs, each step's record), the
+                   announcements, `ServeEvent`, `runner-lock`. Nothing of
+                   the loop; the runner and `datalib-http` both link it.
     datalib_step/  `datalib-step`: the step program Datalib ships. A
                    step runs it with `command = "datalib-step run
                    <function> <type>"`, and it reads its params from
@@ -279,6 +310,12 @@ datalib/
                    `lib/` (`datalib_step_lib`) holds the rest and may
                    depend on no provider, so a provider change
                    recompiles `src/` alone.
+    step_protocol/ `datalib_step_protocol`: the step's side of the step
+                   protocol for a step written in Rust: what the runner
+                   hands a step, every line a step prints, and the
+                   problems' closed sets. No first-party deps; the
+                   runner reads a step's stdout with it and
+                   `datalib-step` writes its own with it (README.md).
     etl/           shared ingest machinery (raw stores, blob CAS, render
                    cursors) — the download side, and where a
                    downloader's dependencies stop.
@@ -348,9 +385,15 @@ datalib/
                    walked many rows for few. Every binary that opens a
                    store installs it.
     sql_guard/     reads SQL a caller wrote, and nothing else: a
-                   read-only open over SQLite's C API, the authorizer,
+                   read-only open through rusqlite, the authorizer,
                    deadline and one-statement check, parameters by name
                    or position; behind the search applet's `POST /sql`.
+    header_check/  compiles the C declarations a Rust file makes against
+                   the header they bind, as a `cc_test`: the SQLite
+                   bindings against doltlite's, the embedder's against
+                   its shim's (header_check/README.md). Rust reaches
+                   SQLite's C API only through `libsqlite3-sys`'s
+                   bindings or rusqlite, never a declaration of its own.
     blob_store/    the blob store's shape and its reader: the one table
                    of a step's data `datalib-http` serves.
     core/          the app stores plus re-exports of `runtime`.
@@ -372,9 +415,13 @@ datalib/
                    written lowercase with dashes; the one reader. No deps.
     store_dump/    a store's tables as the text of a golden, one row a
                    line; only tests link it.
-    curated_overlay/ a checked-in `datalib_curated/` laid over a root and
-                   checked to fit; the TNG test and the live bake share
-                   it. Only tests link it.
+    store_diff/    whether two stores hold the same thing: doltlite's
+                   diff of their content tables, in one file or two,
+                   and the stamps a dump redacts; the bake and the
+                   upgrade test link it (store_diff/README.md).
+    curated_overlay/ a `datalib_curated/` laid over a root and checked
+                   to fit: the TNG stores each build makes and each
+                   release left, and the live bake's. Only tests link it.
     contact_schema/ `NormalizedContact`: a person as one source describes
                    them. Only the shape; contact-common renders it.
     photo_schema/  `NormalizedPhoto`: a photo or video as one source
@@ -385,6 +432,10 @@ datalib/
                    Only the shape.
     contacts/      the contacts app's store under `datalib_curated/`;
                    the `datalib_contacts` applet is its one writer.
+    annotations/   the Annotations app's store under `datalib_curated/`:
+                   labels a person makes and what a person or an agent
+                   says about things; the `datalib_annotations` applet is
+                   its one writer (annotations/README.md).
     problems/      `datalib_problems`: the `problems` table every store
                    carries, one row per thing a step could not fully do
                    to one record, and its vocabulary.
@@ -395,6 +446,10 @@ datalib/
                    `datalib_curated/`; the
                    `unified_grid_and_search_index` applet is its one
                    writer, `datalib-http` reads it.
+    home/          *Home* in the Library tree: the folders a person made
+                   and the links in them, under `datalib_curated/`; the
+                   `unified_grid_and_search_index` applet is its one
+                   writer and reader.
     unified_grid_and_search_index/ the grid index, the search index's
                    query side, the query language over them. Linked by
                    datalib-step and datalib-applet — never by
@@ -409,7 +464,7 @@ datalib/
                    API token (src/auth.rs): read
                    `<root>/system/api-token`, send
                    `Authorization: Bearer <token>`.
-    schema/        `grid_rows`/`edges`/`markdowns` row structs;
+    schema/        `grid_rows`/`edges`/`documents` row structs;
     app_schema/    disk usage, remote media, runs; both derive
                    DDL via `#[derive(PortableTable)]`.
   ui/          Vue frontend; every grid is SlickGrid, kept behind a few
@@ -430,6 +485,41 @@ A provider's config schema is its own crate (`<p>_config`, serde
 structs and nothing else) so anything that needs to *understand* a
 config can link it without the machinery. The `<p>_render` split is the same move (see §"Ingest and render are
 separate crates").
+
+## Three programs, one repo
+
+**`datalib-http`, `datalib-pipeline` and `datalib-step` are separate
+programs that happen to live in one repo.** The runner,
+`datalib-pipeline`, names no program at all: everything it does with a
+step comes from the step's config entry and the step protocol
+(`docs/dev/step_protocol.md`), and lint check 23 refuses the string
+`datalib-step` in `datalib/backend/dag/src` outside tests. New
+behaviour is a protocol extension (a config key, a verb, an event or an
+environment variable) that any program may adopt, and the program that
+needs it is then taught to use it.
+
+The server and the UI give `datalib-step` nothing a package's program
+could not get the same way, except what is listed here:
+
+1. **The sources it offers.** The "Add source" forms
+   (`datalib/ui/src/config/catalog.ts`), the steps each source gets and
+   how each reads and locks (`datalib/ui/src/config/sourceSteps.ts`),
+   and how each is probed.
+2. **Finding it by name.** The server runs `datalib-step probe <type>`
+   for "Check connection", finding the program through
+   `$DATALIB_STEP_BIN` or next to its own binary, and the wizard writes
+   `datalib-step run …` commands.
+3. **The starter config** (`datalib/backend/http/src/starter.rs`): its
+   `[[programs]]` entry for `datalib-step` and the shared steps every
+   source feeds.
+4. **What its configs give meaning to.** The Manage screen sorts steps
+   by `datalib-step`'s function names and treats a `diff` group and the
+   time-series index specially (`datalib/backend/http/src/manage/`), and
+   the UI's views call Datalib's own applets by id.
+
+Lint check 24 lists the server files that name `datalib-step`; a file
+off that list may not. Anything beyond these four is a protocol
+extension, not a fifth exception.
 
 ## The sync pipeline
 
@@ -539,7 +629,7 @@ never parses it back. Structured fields come from
 the renderer emits — those two attributes are load-bearing
 (`ui/src/cards/chatSections.js::messageAncestor`). Where each message
 begins comes from the projection too: a renderer hands its document over
-as `RenderedMarkdown::sections`, and the render store keeps their
+as `RenderedDocument::sections`, and the render store keeps their
 layout
 ([`data_architecture_parse_and_render.md`](docs/dev/data_architecture_parse_and_render.md)
 §"One section cannot reach the next"). If you find yourself writing a
@@ -779,8 +869,9 @@ Three neighbours of the same mistake:
   add a process-local counter to the pid. An environment variable is
   the same trap — one test's `set_var` is every test's, and outlives
   it. Prefer passing the value in (`models_dir_under` in
-  `embedding_models`); where the variable itself is what's under test, take
-  a lock and restore on drop (`EnvGuard` in `node_runtime.rs`).
+  `embedding_models`, `RuntimeEnv` in `node_runtime.rs`); where the
+  variable itself is what's under test, take a lock and restore on drop
+  (`EnvGuard` in `dag/src/subprocess.rs`'s tests).
 - **A test that takes more than a third of its timeout on CI is a
   flake waiting to happen** once the runner is busy. Tag it `cpu:N`
   or `exclusive` so bazel schedules it alone, or raise the timeout and
@@ -902,27 +993,29 @@ contact-common's `Contact`). The `GridRow` builder and
 `DataNodeRow::new` take only a `Kind`, so a row and its node cannot
 spell one kind two ways. A kind composed from what upstream names
 (Beeper's network and event type) is made with `Kind::interned` in its
-crate's `kinds.rs`. A document's `markdowns.kind` is its own row's.
+crate's `kinds.rs`.
 
 | vocabulary | type | home |
 |---|---|---|
-| what a step is doing in a run | `RunState` | `dag/src/run_state.rs` |
+| what a step is doing in a run | `RunState` | `supervisor_store/src/run_state.rs` (`datalib_supervisor_store`) |
 | what a run is for | `RunKind` | `app_schema/src/runs/run.rs` |
-| why a step failed | `FailureKind` | `dag/src/step.rs` |
+| why a step failed | `FailureKind` | `step_protocol/src/outcome.rs` (`datalib_step_protocol`) |
+| what the runner asks of a step besides a run (`--reset`, …) | `Verb` | `step_protocol/src/invocation.rs` (`datalib_step_protocol`) |
 | what the run store names | `LiveState` | `runs/src/lib.rs` |
-| a log line's severity and pipe | `LogLevel`, `Stream` | `app_schema/src/runs/log.rs` |
-| what the loop made of a step (`steps.state`) | `StateKind` | `dag/src/supervisor/tick.rs` |
-| what a waiting step waits for (`steps.waiting_for`) | `WaitKind` | `dag/src/supervisor/tick.rs` |
-| how a sync request ended | `RequestOutcome` | `dag/src/supervisor/store.rs` |
+| a log line's severity | `LogLevel` | `step_protocol/src/event.rs` (`datalib_step_protocol`), re-exported by `app_schema` |
+| which pipe a log line came from | `Stream` | `app_schema/src/runs/log.rs` |
+| what the loop made of a step (`steps.state`) | `StateKind` | `supervisor_store/src/state.rs` (`datalib_supervisor_store`) |
+| what a waiting step waits for (`steps.waiting_for`) | `WaitKind` | `supervisor_store/src/state.rs` (`datalib_supervisor_store`) |
+| how a sync request ended | `RequestOutcome` | `supervisor_store/src/store.rs` (`datalib_supervisor_store`) |
 | where a step stands for one sync request | `RequestStepPhase` | `http/src/request_progress.rs` |
 | a browser-login attempt, and what it is doing | `ConnectState`, `ConnectPhase` | `http/src/connect.rs` |
 | who names a latchkey account a browser login adds | `AccountNaming` | `http/src/connect.rs` |
 | what kind of trouble a sign-in or probe ran into | `IssueKind` | `probe/src/issue.rs` (`datalib_probe`) |
 | a probe the wizard polls | `ProbeState` | `http/src/probe.rs` |
-| how a pass (the prepare pass at a start, a wipe that frees disk) stands with one step | `PassState` | `dag/src/supervisor/pass.rs` |
+| how a pass (the prepare pass at a start, a wipe that frees disk) stands with one step | `PassState` | `supervisor_store/src/pass.rs` (`datalib_supervisor_store`) |
 | the list a picker loads | `ProbeList` | `probe/src/lib.rs` (`datalib_probe`) |
 | the `grid_rows.provider` tag | `Provider` | `schema/src/providers.rs` |
-| what a step could not fully do to a record | `Outcome`, `Reason`, `ScopeKind`, `Severity`, `Stage` | `problems/src/lib.rs` (`datalib_problems`) |
+| what a step could not fully do to a record | `Outcome`, `Reason`, `ScopeKind`, `Severity`, `Stage` | `step_protocol/src/problems.rs` (`datalib_step_protocol`), re-exported by `datalib_problems` |
 | a configured entry upstream does not have; a listing or phase a run could not do | `ProblemReason`, `RunProblemKind` | `etl/src/download_problems.rs` |
 | how a diff group's row differs between two renders | `DiffStatus` | `schema/src/diff_status.rs` |
 | what an edge means, stored as its number | `EdgeKind` | `schema/src/edges.rs` (`datalib_schema`) |
@@ -938,6 +1031,8 @@ crate's `kinds.rs`. A document's `markdowns.kind` is its own row's.
 | which picture of a photo the applet serves | `Size` | `applets/src/photos/pictures.rs` |
 | what a call to a contacts-app route means | `RouteKind` | `applets/src/datalib_contacts/api.rs` |
 | who made a link or a label: a person, or an agent waiting for one | `DecidedHow` | `contacts/src/lib.rs` (`datalib_contacts`) |
+| what an annotation says: a filing, stars, a pick, a comment | `AnnotationKind` | `annotations/src/lib.rs` (`datalib_annotations`) |
+| what the Annotations app made a label for (`real`) | `Role` | `annotations/src/lib.rs` (`datalib_annotations`) |
 | what linking a handle another contact has does: refuse, share it, or move it | `WhenHeld` | `contacts/src/lib.rs` (`datalib_contacts`) |
 | who muted a problem row: a person, or an agent | `MutedHow` | `problem_mutes/src/lib.rs` (`datalib_problem_mutes`) |
 | what a contact's field says | `FieldKind` | `contacts/src/lib.rs` (`datalib_contacts`) |
@@ -947,7 +1042,8 @@ unions in `datalib/ui/src/generated/enums.ts`, written from the Rust by
 `bazel run //datalib/backend/http:ui_enums.update`; a test in
 `datalib_http` fails when it drifts. Add an enum to that generator
 rather than hand-writing a union in `api.ts`. The environment variables
-one process sets for another live once, in `datalib/backend/env`.
+one process sets for another live once, in `datalib/backend/env`; the
+ones the runner sets for a step are in `datalib_step_protocol::env`.
 
 ## A `deps` entry you don't use is a build error
 
@@ -996,12 +1092,33 @@ download could not do goes into the one `RunProblems` its `fetch` is
 handed (`run_problems::collecting`;
 [`data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md)
 §"Error handling"). A record render could not fully project goes on its
-document's `RenderedMarkdown::problems`, or through
+document's `RenderedDocument::problems`, or through
 `RenderCtx::report_*` when there is no document yet. Each step keeps
 its rows in its own stores, and a person sees them there, as the Manage
 row's count and the banner above the document
 ([`etl/README.md`](datalib/backend/etl/README.md) §"Problems stay in
 the step that found them"). A `warn!` alone reaches nobody.
+
+## While an upgrade runs, the app may show less
+
+**During an upgrade, what the app shows may be incomplete, and that is
+accepted.** When a new build finds a render store or the grid index
+in another shape, the step that wrote it runs again from what is
+already downloaded (`datalib/backend/dag/README.md` §"Upgrading a
+root"), which can take half an hour on a large library. The app stays
+open meanwhile: a document from a source still in another shape is
+refused, and search and the grid answer from what the index holds so
+far. Once the pass has found a step to run again, a line under the
+toolbar says, until the upgrade is over, that results in the app may be
+incomplete or broken, and the upgrade
+pill beside the sync indicator says how far it has got.
+
+So **don't make app code read a store in a shape an older build
+left** to show more during an upgrade: no second query for the old
+tables, no probe for a missing column, no "older store" branch. The
+refusal is the right answer, and the line under the toolbar is all the
+warning a person gets: no card needs its own. Nor put a screen in front
+of the library to hide the gap.
 
 ## Every statement is a named `Sql`
 
@@ -1073,17 +1190,37 @@ keep the single string.
 **A stamp that belongs to the record stays as the source wrote it**
 (`grid_rows.created_at`, `emails.received_at`): the offset is information.
 Where such a column needs to sort it gets a derived UTC twin
-(`created_at_utc` + `created_offset`) rather than being rewritten. If you
+(`created_at_utc`) rather than being rewritten: the twin is what
+compares, and the stamp is what a reader shows, on the clock it was
+written on. No offset is split out of the stamp, since a `Z` would come
+out as `+00:00` (`grid_rows.md` §"`created_at`, `modified_at` and
+`touched_at`"). If you
 find yourself writing `strftime("%Y-%m-%dT%H:%M:%SZ")`, stop —
 `isoformat()` in Python, `to_rfc3339()` here.
 
 **`Z` means the clock is unknown; `+00:00` means it was UTC** (RFC
 9557). `-00:00`, RFC 3339's old spelling of "unknown", is read and never
 written. A rendered time whose source names no clock (a Unix stamp, a
-service's own `Z`) is written `Z` (`datalib_time::with_unknown_offset`);
+service's own `Z`) is written `Z` (`IsoOffsetTimestamp::to_rfc9557_secs`);
 a stamp we mint, whose clock we know, never ends in `Z`. Why, and which
 clock each source's messages are on:
 [`rendered_documents.md`](docs/user/rendered_documents.md#a-time).
+
+## Hashes: BLAKE3, unless someone else chose
+
+**A hash Datalib picks for itself is BLAKE3**, written as lowercase hex:
+a content address, a file name, an id recipe, a cookie name, a cache key.
+SHA-256 stays only where a format or an upstream fixes it: a backup
+format's crypto (Signal, WhatsApp), and a checksum someone else publishes
+for what we fetch (a model pin, a release asset, a package pin, a Docker
+digest, Bazel's and pip's hashes). The files the retired remote-media
+proxy kept (`system/remote_media/<sha256>`) are named by SHA-256 too;
+nothing writes them, a download reads them, and a later release deletes
+them.
+
+`clippy.toml` refuses `sha2::Sha256`; each place above allows it with
+`#[allow(clippy::disallowed_types)]` and a line saying which. A new one
+needs the same reason.
 
 ## Auth (web API)
 

@@ -6,11 +6,11 @@
 // loaded. So naming a column a provider only sometimes fills costs
 // nothing — an empty one disappears on its own. What a preset does is
 // keep columns that are *meaningless* for a source from ever appearing:
-// no Channel on a GitHub browse, no Project on WhatsApp.
+// no Size on a Slack browse, no Contents on a photo library.
 //
-// The sets come from what each provider's render crate puts in each
-// column (the rules are `docs/dev/grid_rows.md` § "Column conventions"),
-// checked against a real index.
+// Where a row sits (a channel and its workspace, a project and its
+// organization, a file's folders) is one column for every source, In:
+// the names above the row's document, read up the tree.
 
 import type { SearchRow } from "@/api";
 
@@ -27,9 +27,9 @@ export type BrowseColumn = keyof SearchRow;
 /// called and what it says, so the text is on screen at any width. One
 /// stamp: a Browse is one row per document, and when it was last touched
 /// is what tells a live thread from a dead one. Unlike Modified, Touched
-/// is never empty on a row that has a stamp at all. A type can swap the
-/// stamp (`STAMP`) or leave a column out (`OMIT`).
-const ALWAYS: BrowseColumn[] = ["kind", "subject_ref", "snippet", "touched_at"];
+/// is never empty on a row that has a stamp at all. Then where it sits.
+/// A type can swap the stamp (`STAMP`) or leave a column out (`OMIT`).
+const ALWAYS: BrowseColumn[] = ["kind", "subject_ref", "snippet", "touched_at", "above_ref"];
 
 /// The stamp a type shows in place of `touched_at`.
 const STAMP: Record<string, BrowseColumn> = {
@@ -45,39 +45,29 @@ const EXTRA: Record<string, BrowseColumn[]> = {
   discord: ["author_ref"],
   whatsapp: ["author_ref"],
   signal: ["author_ref"],
-  beeper: ["author_ref", "account", "project"],
-  google_takeout: ["author_ref", "project"],
-  sms_backup_restore: ["author_ref", "project"],
+  beeper: ["author_ref"],
+  google_takeout: ["author_ref"],
+  sms_backup_restore: ["author_ref"],
   apple_messages: ["author_ref"],
-  // A connection's row is filed in the connections list, its channel.
-  linkedin: ["email", "channel", "author_ref", "account"],
-  // Posts, albums, comments, reactions and friends, all the owner's own:
-  // `author` is who wrote it, `account` whose export it is.
-  facebook: ["author_ref", "account"],
+  linkedin: ["email", "author_ref"],
+  facebook: ["author_ref"],
 
   // Mail: a correspondent; the thread is the subject.
-  email: ["author_ref", "account"],
-  // A calendar and the organizer.
-  calendar: ["channel", "author_ref", "account"],
+  email: ["author_ref"],
+  // The organizer.
+  calendar: ["author_ref"],
 
-  // Assistant chats. `project` is Claude's project name and `org_name`
-  // is the owning Anthropic organization — the only provider with one.
-  claude: ["project", "org_name", "account", "author_ref"],
-  chatgpt: ["account", "author_ref"],
-
-  // Code review: `project` is the repo (GitHub) or the project path
-  // (GitLab). Neither has a channel.
-  github: ["project", "author_ref"],
-  gitlab: ["project", "author_ref"],
-
-  notion: ["account", "author_ref"],
-  // A note has no author, account, channel or project: its title, its
-  // text and when it was last edited say what it is.
+  claude: ["author_ref"],
+  chatgpt: ["author_ref"],
+  github: ["author_ref"],
+  gitlab: ["author_ref"],
+  notion: ["author_ref"],
+  // A note has no author: its title, its text and when it was last
+  // edited say what it is.
   markdown: [],
   perseus: ["author_ref"],
-  yolink: ["channel"],
-  // `channel` is a device row's device and an activity's type.
-  garmin: ["channel", "author_ref"],
+  yolink: [],
+  garmin: ["author_ref"],
 
   // The one source with a real per-row size and count: a document's
   // bytes, and its page count. Everywhere else those two are non-null
@@ -89,13 +79,13 @@ const EXTRA: Record<string, BrowseColumn[]> = {
 /// `ALWAYS` does not fit it: its columns whole, in order.
 const WHOLE: Record<string, BrowseColumn[]> = {
   // An address book: who (the subject, a chip), how to reach them, what
-  // the card says. The address book a card is filed in is the channel,
-  // last, and shown only when there is more than one.
-  contacts: ["subject_ref", "phone", "email", "snippet", "touched_at", "kind", "channel"],
-  // A photo library: the picture beside what it is called; its folder is
-  // the channel, its creator the author. The caption is in the photo's
-  // card, and a person can show it as Contents.
-  lightroom: ["kind", "image", "subject_ref", "touched_at", "channel", "author_ref"],
+  // the card says. The address book a card is filed in is last, and
+  // shown only when there is more than one.
+  contacts: ["subject_ref", "phone", "email", "snippet", "touched_at", "kind", "above_ref"],
+  // A photo library: the picture beside what it is called, its folder,
+  // its creator. The caption is in the photo's card, and a person can
+  // show it as Contents.
+  lightroom: ["kind", "image", "subject_ref", "touched_at", "above_ref", "author_ref"],
 };
 
 /// Columns of `ALWAYS` a source type leaves out.
@@ -122,7 +112,7 @@ export function browseColumns(type: string | null): BrowseColumn[] | null {
   if (!type) return null;
   if (type === DIFF_TYPE) return DIFF_COLUMNS;
   if (WHOLE[type]) return WHOLE[type];
-  const extra = EXTRA[type] ?? ["channel", "author_ref", "account", "project"];
+  const extra = EXTRA[type] ?? ["author_ref"];
   const omit = OMIT[type] ?? [];
   const stamp = STAMP[type] ?? "touched_at";
   const always = ALWAYS.filter((c) => !omit.includes(c)).map((c) =>
@@ -143,7 +133,7 @@ const DIFF_COLUMNS: BrowseColumn[] = [
   "kind",
   "subject_ref",
   "snippet",
-  "channel",
+  "above_ref",
   "author_ref",
   "touched_at",
 ];

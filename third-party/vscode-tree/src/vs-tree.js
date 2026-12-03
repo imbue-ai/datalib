@@ -5,7 +5,8 @@
 // says what is open by id, so a page can save and restore it. It fires
 // `select` as the selection moves, `open` on a double-click or Enter and
 // `menu` on a right-click. A page may draw a row's label itself
-// (`renderLabel`) and bring its own styles in (`extraCss`).
+// (`renderLabel`), bring its own styles in (`extraCss`), and say what may
+// be dragged and dropped where (`dragAndDrop`).
 // What it relies on upstream is in README.md §"Facts", each a test.
 
 import { AsyncDataTree } from 'vscode/src/vs/base/browser/ui/tree/asyncDataTree.js';
@@ -19,10 +20,12 @@ const ROW_HEIGHT = 22;
 
 // VS Code's light theme for a tree, each colour a CSS variable a page can
 // set; the defaults upstream are its dark one. Upstream writes each value
-// into its CSS as it is, so a `var()` works wherever a colour does.
+// into its CSS as it is, so a `var()` works wherever a colour does. The
+// focus is an outline and no fill: a click on a twistie focuses a row
+// that is not selected, and a filled one reads as a second selection.
 const THEMED = {
   ...unthemedListStyles,
-  listFocusBackground: 'var(--vs-tree-focus-bg, #e8f0fe)',
+  listFocusBackground: undefined,
   listFocusForeground: 'var(--vs-tree-fg, #1f2328)',
   listActiveSelectionBackground: 'var(--vs-tree-selected-bg, #0060c0)',
   listActiveSelectionForeground: 'var(--vs-tree-selected-fg, #ffffff)',
@@ -34,7 +37,7 @@ const THEMED = {
   listInactiveSelectionBackground: 'var(--vs-tree-inactive-selected-bg, #e4e6f1)',
   listInactiveSelectionIconForeground: undefined,
   listHoverBackground: 'var(--vs-tree-hover, #f0f0f0)',
-  listDropOverBackground: 'var(--vs-tree-focus-bg, #d6ebff)',
+  listDropOverBackground: 'var(--vs-tree-drop-bg, #d6ebff)',
   treeIndentGuidesStroke: 'var(--vs-tree-guide, #a9a9a9)',
   treeInactiveIndentGuidesStroke: 'var(--vs-tree-guide-faint, #a9a9a966)',
 };
@@ -115,6 +118,14 @@ export class VsTree extends HTMLElement {
   #extra;
   // `(node, el) => void`: fills a row's label element in place of its text.
   renderLabel = null;
+  // `{ uri(node), over(target, nodes, event), drop(target, nodes, event) }`.
+  // `uri` is what a row carries when dragged, as text; a row it gives
+  // none for cannot be dragged. `over` says what a drop on `target` would
+  // do, `'move'`, `'copy'` or null for none; `drop` does it. `nodes` are
+  // the rows dragged from this tree, or null for a drag from elsewhere,
+  // whose `event.dataTransfer` holds what it carries. `target` is null
+  // below the last row.
+  dragAndDrop = null;
 
   constructor() {
     super();
@@ -172,6 +183,21 @@ export class VsTree extends HTMLElement {
     await this.#tree?.updateChildren(node ?? ROOT, true);
   }
 
+  // Opens `node`, a node the tree holds, loading its children if need be.
+  async expand(node) {
+    await this.#tree?.expand(node);
+  }
+
+  // Selects and focuses `node`, a node the tree holds and draws (its
+  // parents open), and scrolls it into view; fires `select`.
+  select(node) {
+    const tree = this.#tree;
+    if (!tree) return;
+    tree.setFocus([node]);
+    tree.setSelection([node]);
+    tree.reveal(node);
+  }
+
   connectedCallback() {
     this.#resize = new ResizeObserver(() => this.#tree?.layout(this.clientHeight, this.clientWidth));
     this.#resize.observe(this);
@@ -204,6 +230,7 @@ export class VsTree extends HTMLElement {
           getAriaLabel: (n) => n.label,
           getWidgetAriaLabel: () => this.getAttribute('aria-label') ?? 'Tree',
         },
+        dnd: this.#dnd(),
         renderIndentGuides: 'always',
         enableStickyScroll: true,
         stickyScrollMaxItemCount: 4,
@@ -239,6 +266,28 @@ export class VsTree extends HTMLElement {
       this.#reopenUnder(tree, ROOT);
       this.#emit('ready');
     });
+  }
+
+  // Upstream's drag and drop, asking the page's `dragAndDrop` at each
+  // step, so a page may set it before or after the tree is built.
+  #dnd() {
+    const nodesOf = (data) => (Array.isArray(data?.elements) ? data.elements : null);
+    return {
+      getDragURI: (node) => this.dragAndDrop?.uri(node) ?? null,
+      getDragLabel: (nodes) => nodes.map((n) => n.label).join(', '),
+      onDragOver: (data, target, _index, _sector, event) => {
+        const effect = this.dragAndDrop?.over(target ?? null, nodesOf(data), event) ?? null;
+        if (!effect) return { accept: false };
+        // VS Code's own numbers: ListDragOverEffectType.Copy is 0, Move 1;
+        // TreeDragOverBubble.Down is 0, which lights the target's rows.
+        const type = effect === 'copy' ? 0 : 1;
+        return { accept: true, bubble: 0, autoExpand: true, effect: { type, position: 'drop-target' } };
+      },
+      drop: (data, target, _index, _sector, event) => {
+        this.dragAndDrop?.drop(target ?? null, nodesOf(data), event);
+      },
+      dispose() {},
+    };
   }
 
   #drawLabel(node, el) {

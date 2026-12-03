@@ -68,16 +68,32 @@ carry the browser's `event` too (none for Enter), so a page can tell
 which part of a row was clicked. The element sizes itself to its box,
 so give it one.
 
+`refresh(node)` reads `node`'s children again, and every open level
+under it (no node: the whole tree); `expand(node)` opens one;
+`select(node)` selects and focuses one whose parents are open, scrolls
+it into view and fires `select`. Each takes the node object the tree was
+handed, not one like it.
+
+A page says what may be dragged and where it may land by setting
+`dragAndDrop` to `{ uri(node), over(target, nodes, event), drop(target,
+nodes, event) }`. `uri` is the text a dragged row carries, and a row it
+gives none for cannot be dragged; `over` answers `'move'`, `'copy'` or
+null for a drop on `target` (null below the last row), and `drop` does
+it. `nodes` are the rows dragged from this tree, or null for a drag from
+elsewhere, whose `event.dataTransfer` holds what it carries. Hovering
+over a closed row that takes the drop opens it.
+
 A page draws a row's label itself by setting `renderLabel`, a function
 `(node, el)` that fills `el`; the element empties `el` first. CSS for
 what it draws goes in `extraCss`, since a page's styles do not reach
 into the element's shadow root, and `redraw()` draws every row again
 once what `renderLabel` reads has changed.
 
-Its colours default to VS Code's light theme, and each is a CSS
-variable a page can set on the element: `--vs-tree-fg`, `--vs-tree-bg`,
-`--vs-tree-hover`, `--vs-tree-focus` (the focus outline),
-`--vs-tree-focus-bg`, `--vs-tree-selected-bg`, `--vs-tree-selected-fg`,
+Its colours default to VS Code's light theme, except that the focused
+row is outlined and not filled, and each is a CSS variable a page can
+set on the element: `--vs-tree-fg`, `--vs-tree-bg`, `--vs-tree-hover`,
+`--vs-tree-focus` (the focus outline), `--vs-tree-drop-bg` (a row a
+drag would drop on), `--vs-tree-selected-bg`, `--vs-tree-selected-fg`,
 `--vs-tree-inactive-selected-bg`, `--vs-tree-guide`,
 `--vs-tree-guide-faint`, and `--vs-tree-font`.
 
@@ -140,6 +156,10 @@ test, then whatever in `src/vs-tree.js` leaned on it.
   that clears the focus, does not wait for it, then reveals the cleared
   focus: an uncaught `TypeError` once the focus is on a page's last
   row. The element handles PageUp and PageDown itself and waits.
+- `a_twistie_click_moves_the_focus` — a click on a row's twistie opens
+  or closes it and moves the focus to it, and leaves the selection where
+  it was. The element draws the focus as an outline only, so the focused
+  row is not taken for a second selection.
 
 ### What `<vs-tree>` does
 
@@ -167,6 +187,13 @@ test, then whatever in `src/vs-tree.js` leaned on it.
   row again.
 - `a_right_click_names_its_node` — a right-click fires `menu` with the
   node, at the pointer.
+- `a_row_drags_onto_a_folder` — a row dragged onto a row the page takes
+  drops on calls `drop` with both nodes and the text the row carries; a
+  row the page refuses takes nothing.
+- `focus_is_an_outline_only` — the focused row is outlined and not
+  filled; the selected row is filled.
+- `a_page_selects_a_node` — `select(node)` on a node deep in a wide
+  level selects it, scrolls it into view and fires `select` with it.
 - `view_state_round_trips` — the open nodes, the selection and the
   scroll position read from one mount come back on the next, which asks
   once for the top level and once for each open node.

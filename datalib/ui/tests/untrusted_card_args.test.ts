@@ -228,6 +228,7 @@ describe("a grid or table card", () => {
   const hostile = [
     "/data/0123abcd",
     "/applet/unified_grid_and_search_index/chat/x",
+    "/applet/unified_grid_and_search_index/doc/x",
     "/applet/unified_grid_and_search_index/problems/../../../data/x",
     "/applet/unified_grid_and_search_index/problems?q=x",
     "/api/manage/rows/../../data/x",
@@ -258,7 +259,6 @@ describe("a grid or table card", () => {
     for (const url of [
       "/api/manage/rows",
       "/api/remote_media/allow",
-      "/api/remote_media/fetched",
       "/applet/unified_grid_and_search_index/problems",
     ]) {
       expect(() => tableView({ url }), url).not.toThrow();
@@ -268,7 +268,7 @@ describe("a grid or table card", () => {
 
 describe("a document card", () => {
   /// `documentView(uuid)` put its argument into
-  /// `/applet/unified_grid_and_search_index/chat/${uuid}` unchecked.
+  /// `/applet/unified_grid_and_search_index/doc/${uuid}` unchecked.
   const UUID = "0192f6a0-1111-7000-8000-00000000abcd";
   const hostile = [
     "../../api/manage/rows?refresh=1&",

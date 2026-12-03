@@ -14,6 +14,7 @@ rust_library(
     visibility = ["//datalib:__subpackages__"],
     deps = [
         "//datalib/backend/contact_schema:datalib_contact_schema",
+        "//datalib/backend/etl/contact-common:datalib_etl_contact_common",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/chat-common:datalib_etl_chat_common",
         "//datalib/backend/etl/providers/discord:datalib_etl_discord",

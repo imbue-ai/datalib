@@ -43,35 +43,76 @@ FAKE_SERVICES_ENV = {
     "NODE_RLOC": "$(rlocationpath @nodejs_host//:node_bin)",
 }
 
-# Every downloader against the fakes, in one binary;
+# Every downloader against the fakes, in one crate;
 # `tests/fake_services_tests/main.rs` lists the modules. Each test signs
 # the process in to its own fakes through the environment latchkey reads,
-# which is process-wide, so the tests run one at a time.
-rust_test(
-    name = "fake_services_tests",
+# which is process-wide, so within one process the tests run one at a
+# time: about 300 s on a CI runner, much of it rate-limit windows and
+# backoffs waited out. So the crate runs as four targets, each with a
+# filter, that bazel runs side by side. (rules_rust has no `shard_count`.)
+FAKE_SERVICES_TEST_DEPS = [
+    ":datalib_fake_services",
+    "//datalib/backend/etl:datalib_etl",
+    "//datalib/backend/etl/providers/calendar:datalib_etl_calendar",
+    "//datalib/backend/etl/providers/email:datalib_etl_email",
+    "//datalib/backend/etl/providers/linear:datalib_etl_linear",
+    "//datalib/backend/etl/providers/linear_config:datalib_etl_linear_config",
+    "//datalib/backend/etl/providers/slack:datalib_etl_slack",
+    "//datalib/backend/etl/providers/slack_config:datalib_etl_slack_config",
+    "//datalib/backend/probe:datalib_probe",
+    "//datalib/backend/sql:datalib_sql",
+    "//datalib/backend/time:datalib_time",
+    "@datalib_crates//:anyhow",
+    "@datalib_crates//:chrono",
+    "@datalib_crates//:serde_json",
+    "@datalib_crates//:tempfile",
+    "@datalib_crates//:tokio",
+]
+
+# A test no filter names runs in `fake_services_tests_rest`, so a new or
+# renamed test is never left out; these lists only balance the targets.
+FAKE_SERVICES_TEST_GROUPS = {
+    "google_linear": ["calendar::", "gmail::", "linear::"],
+    "slack_a": [
+        "slack::a_reply_search_over_more_channels_than_one_query_names_finds_every_reply",
+        "slack::an_edited_reply_in_a_quiet_thread_is_not_re_read",
+        "slack::an_edited_root_inside_the_refresh_window_lands_on_the_next_sync",
+        "slack::a_reaction_added_inside_the_window_lands_on_the_next_sync",
+    ],
+    "slack_b": [
+        "slack::a_sync_through_slacks_faults_ends_with_a_whole_mirror",
+        "slack::a_direct_message_opened_after_the_first_sync_is_mirrored_on_the_next",
+        "slack::a_second_sync_picks_up_new_roots_replies_and_channels_and_re_reads_only_the_threads_that_moved",
+        "slack::every_public_channel_is_mirrored_when_membership_is_not_required",
+        "slack::more_than_a_page_of_roots_and_of_replies_is_read_whole",
+    ],
+}
+
+[rust_test(
+    name = "fake_services_tests_" + group,
     size = "large",
     srcs = glob(["tests/fake_services_tests/*.rs"]),
-    args = ["--test-threads=1"],
+    args = ["--test-threads=1"] + filters,
     crate_root = "tests/fake_services_tests/main.rs",
     data = FAKE_SERVICES_DATA,
     edition = "2021",
     env = FAKE_SERVICES_ENV,
-    deps = [
-        ":datalib_fake_services",
-        "//datalib/backend/etl:datalib_etl",
-        "//datalib/backend/etl/providers/calendar:datalib_etl_calendar",
-        "//datalib/backend/etl/providers/email:datalib_etl_email",
-        "//datalib/backend/etl/providers/linear:datalib_etl_linear",
-        "//datalib/backend/etl/providers/linear_config:datalib_etl_linear_config",
-        "//datalib/backend/etl/providers/slack:datalib_etl_slack",
-        "//datalib/backend/etl/providers/slack_config:datalib_etl_slack_config",
-        "//datalib/backend/probe:datalib_probe",
-        "//datalib/backend/sql:datalib_sql",
-        "//datalib/backend/time:datalib_time",
-        "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
-        "@datalib_crates//:serde_json",
-        "@datalib_crates//:tempfile",
-        "@datalib_crates//:tokio",
+    deps = FAKE_SERVICES_TEST_DEPS,
+) for group, filters in FAKE_SERVICES_TEST_GROUPS.items()]
+
+rust_test(
+    name = "fake_services_tests_rest",
+    size = "large",
+    srcs = glob(["tests/fake_services_tests/*.rs"]),
+    args = ["--test-threads=1"] + [
+        arg
+        for filters in FAKE_SERVICES_TEST_GROUPS.values()
+        for f in filters
+        for arg in ["--skip", f]
     ],
+    crate_root = "tests/fake_services_tests/main.rs",
+    data = FAKE_SERVICES_DATA,
+    edition = "2021",
+    env = FAKE_SERVICES_ENV,
+    deps = FAKE_SERVICES_TEST_DEPS,
 )

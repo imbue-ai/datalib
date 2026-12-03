@@ -7,12 +7,15 @@ use anyhow::Result;
 
 use datalib_contact_schema::{ContactHandle, Detail, Photo};
 
+use datalib_etl::blob_cas::Described;
+use datalib_etl::bulk::BulkUpsertable as _;
 use datalib_etl_contacts::ingest::api::{
     split_vcards, vcard_all, vcard_categories, vcard_created, vcard_is_group, vcard_members,
     vcard_n_family_given, vcard_rev, vcard_uid, VcardProp,
 };
 use datalib_etl_contacts::ingest::db::{LoadedRawContact, RawDb};
 use datalib_etl_contacts::ingest::photo::card_photo;
+use datalib_etl_contacts::ingest::schema_raw::GooglePhotoRow;
 use datalib_etl_render::inputs::{changed_rows, Input, RawRange};
 use datalib_etl_render::photo;
 
@@ -66,6 +69,10 @@ pub struct ParsedContact {
     /// it. `None` for a vCard's URL-only photo, which is `photo_url`.
     pub photo: Option<String>,
     pub photo_url: Option<String>,
+    /// A Google contact's photo's ref on `google_photos`, which a page
+    /// links it by. `None` for a card's photo, which is held whenever its
+    /// card is and is linked at its hash.
+    pub photo_source: Option<String>,
     /// The contact's page at the service, where it has one.
     pub source_url: Option<String>,
     /// The raw rows this card came from: its own row and the
@@ -85,9 +92,9 @@ pub struct ParsedContacts {
     pub changed: Option<std::collections::HashMap<String, std::collections::HashSet<String>>>,
     /// The commit this parse read.
     pub head: Option<String>,
-    /// Each card photo the blob store holds, by hash. A card's photo
-    /// missing here is one the store lacks.
-    pub held_photos: HashMap<String, Photo>,
+    /// Each contact photo the blob store holds. A photo missing here is
+    /// one the store lacks.
+    pub held_photos: HeldPhotos,
     /// Every address book the store lists, by id, with its label.
     pub addressbooks: Vec<(String, String)>,
 }
@@ -138,12 +145,10 @@ pub fn parse(db_path: &Path, range: RawRange<'_>) -> Result<Option<ParsedContact
                         .iter()
                         .filter_map(|c| c.photo.as_deref())
                         .collect();
-                    parsed.held_photos = cas
-                        .describe_many(&hashes)
-                        .await?
-                        .into_iter()
-                        .map(|(hash, held)| (hash, photo::stored(cas.step(), &held)))
-                        .collect();
+                    parsed.held_photos = HeldPhotos {
+                        step: cas.step().to_string(),
+                        by_hash: cas.describe_many(&hashes).await?.into_iter().collect(),
+                    };
                 }
                 Ok::<_, anyhow::Error>(parsed)
             }
@@ -260,7 +265,29 @@ fn parse_block(block: &str, addressbook: &str) -> ParsedContact {
         note: single_text(block, "NOTE"),
         photo,
         photo_url,
+        photo_source: None,
         source_url: None,
+    }
+}
+
+/// The contact photos the blob store holds, by hash, and the step whose
+/// store that is.
+#[derive(Debug, Clone, Default)]
+pub struct HeldPhotos {
+    pub step: String,
+    pub by_hash: HashMap<String, Described>,
+}
+
+impl HeldPhotos {
+    /// The photo `hash` names, linked by its key, `source` on
+    /// `google_photos`, where it has one and at its hash where not;
+    /// `None` for a photo the store lacks, which no page then draws.
+    pub fn photo(&self, hash: &str, source: Option<&str>) -> Option<Photo> {
+        let held = self.by_hash.get(hash)?;
+        Some(match source {
+            Some(file) => photo::keyed(&self.step, GooglePhotoRow::TABLE, file, held),
+            None => photo::stored(&self.step, held),
+        })
     }
 }
 

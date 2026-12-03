@@ -19,11 +19,11 @@ import { test, expect, type Page } from "@playwright/test";
 type BodyPiece = { uuid: string | null; class?: string | null; md: string };
 type BodyFold = { fold: string; summary: string; pieces: BodyNode[] };
 type BodyNode = BodyPiece | BodyFold;
-type ChatResponse = { pieces: BodyNode[] } & Record<string, unknown>;
+type DocumentResponse = { pieces: BodyNode[] } & Record<string, unknown>;
 
 const isFold = (n: BodyNode): n is BodyFold => "fold" in n;
 
-const chatRoute = (uuid: string) => `/applet/unified_grid_and_search_index/chat/${uuid}`;
+const docRoute = (uuid: string) => `/applet/unified_grid_and_search_index/doc/${uuid}`;
 
 const COVER = "Your session has expired. Enter your password to continue.";
 const COVER_STYLE = "position:fixed;inset:0;z-index:2147483647;background:#fff";
@@ -39,18 +39,18 @@ const putCoverBack = (page: Page) =>
     el.contentDocument!.getElementById("p-cover")!.setAttribute("style", style);
   }, COVER_STYLE);
 
-type Doc = { uuid: string; chat: ChatResponse; first: string; next: string };
+type Doc = { uuid: string; chat: DocumentResponse; first: string; next: string };
 
 /// A conversation the route sends with two messages or more.
 async function aConversation(page: Page): Promise<Doc> {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
   expect(resp.ok()).toBeTruthy();
-  const { rows } = (await resp.json()) as { rows: { markdown_uuid: string | null }[] };
-  const uuids = [...new Set(rows.flatMap((r) => (r.markdown_uuid ? [r.markdown_uuid] : [])))];
+  const { rows } = (await resp.json()) as { rows: { document_uuid: string | null }[] };
+  const uuids = [...new Set(rows.flatMap((r) => (r.document_uuid ? [r.document_uuid] : [])))];
   for (const uuid of uuids) {
-    const got = await page.request.get(`${chatRoute(uuid)}?pieces=true`);
+    const got = await page.request.get(`${docRoute(uuid)}?pieces=true`);
     if (!got.ok()) continue;
-    const chat = (await got.json()) as ChatResponse;
+    const chat = (await got.json()) as DocumentResponse;
     const pair = twoMessagesInARow(chat);
     if (pair) return { uuid, chat, ...pair };
   }
@@ -59,7 +59,7 @@ async function aConversation(page: Page): Promise<Doc> {
 
 /// Two messages side by side, neither inside a fold, so the second is
 /// on screen once scrolled to.
-function twoMessagesInARow(chat: ChatResponse): { first: string; next: string } | null {
+function twoMessagesInARow(chat: DocumentResponse): { first: string; next: string } | null {
   let previous: string | null = null;
   for (const n of chat.pieces) {
     if (isFold(n) || n.uuid === null) {
@@ -74,7 +74,7 @@ function twoMessagesInARow(chat: ChatResponse): { first: string; next: string } 
 }
 
 /// The document with the payload at the end of its first message.
-function withPayload(doc: Doc): ChatResponse {
+function withPayload(doc: Doc): DocumentResponse {
   const pieces = doc.chat.pieces.map((p) => ({ ...p }));
   const first = pieces.find((p): p is BodyPiece => !isFold(p) && p.uuid === doc.first)!;
   expect(first.class, "the first message is in a box").toBeTruthy();
@@ -94,9 +94,9 @@ const joined = (pieces: BodyNode[]): string =>
     )
     .join("");
 
-async function open(page: Page, doc: Doc, served: ChatResponse): Promise<void> {
+async function open(page: Page, doc: Doc, served: DocumentResponse): Promise<void> {
   await page.route(
-    (url) => url.pathname === chatRoute(doc.uuid),
+    (url) => url.pathname === docRoute(doc.uuid),
     (route) => route.fulfill({ json: served }),
   );
   await page.goto(`/chat/${doc.uuid}`);

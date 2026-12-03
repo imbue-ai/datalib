@@ -26,7 +26,6 @@ pub fn sample_profile() -> ContactRenderProfile {
         source_label: "Contacts".to_string(),
         contact_kind: crate::kinds::CONTACT,
         contact_entity_kind: "contact",
-        account: None,
         render_version: 1,
     }
 }
@@ -171,7 +170,7 @@ pub fn write_samples(out_dir: &Path) -> Result<Vec<String>> {
         "samples",
         &Progress::default(),
         &mut |doc| {
-            let path = out_dir.join(format!("{}.md", doc.markdown_uuid));
+            let path = out_dir.join(format!("{}.md", doc.document_uuid));
             std::fs::write(&path, join(&doc.sections))?;
             paths.push(path.display().to_string());
             Ok(())

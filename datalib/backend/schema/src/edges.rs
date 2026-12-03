@@ -1,9 +1,9 @@
 // Directed edges between source and destination anchors. An anchor is
-// either a whole rendered markdown document (identified by
-// markdown_uuid) or a span inside one (identified by markdown_uuid +
+// either a whole document (identified by document_uuid) or a span inside
+// one (identified by document_uuid +
 // anchor_uuid, where anchor_uuid is the same value emitted by the
 // renderer as `data-section-uuid` on the wrapping element). Edges are
-// how datalib records discovered linkages between documents — e.g.
+// how Datalib records discovered linkages between documents — e.g.
 // URL-in-slack-message → notion-page, or first-word-of-greek-section ↔
 // first-word-of-english-section. The table is intentionally generic:
 // src and dst are symmetric in shape (both can be whole docs or spans).
@@ -13,7 +13,7 @@ use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
 /// One directed edge from a source anchor to a destination anchor. Both
-/// anchors are described by (markdown_uuid, anchor_uuid?) where the
+/// anchors are described by (document_uuid, anchor_uuid?) where the
 /// anchor_uuid is null for whole-document anchors. The optional `label`
 /// carries a free-form discriminator (e.g. 'cross-language',
 /// 'url-target') that producers may set; the document card shows it as
@@ -22,33 +22,31 @@ use serde::{Deserialize, Serialize};
 #[portable_table(table = "edges", primary_key = "edge_uuid")]
 pub struct EdgeRow {
     /// Stable identifier for one edge. Producers SHOULD derive it as a
-    /// UUIDv5 over the canonical tuple (src_markdown_uuid,
-    /// src_anchor_uuid, dst_markdown_uuid, dst_anchor_uuid, label) so
-    /// re-ingest is idempotent. The renderer bakes this value into the
-    /// source markdown body as `data-edge-id` on the wrapping span (when
-    /// src_anchor_uuid is set) so the UI's click handler can resolve it
-    /// back to a destination.
+    /// UUIDv5 over the canonical tuple (src_document_uuid,
+    /// src_anchor_uuid, dst_document_uuid, dst_anchor_uuid, label) so
+    /// a re-render writes the same edge. The document card stamps it, as
+    /// `data-edge-id`, on the element its source anchor names (when
+    /// src_anchor_uuid is set), so a click resolves back to the edge.
     #[col(sql = "VARCHAR(96)")]
     pub edge_uuid: String,
-    /// FK into `markdowns.markdown_uuid` — the rendered document the
-    /// source anchor lives in. The Load step deletes-then-inserts edges
-    /// keyed by this column when a markdown is re-rendered, so this
-    /// column also drives cache invalidation.
+    /// FK into `documents.document_uuid` — the rendered document the
+    /// source anchor lives in. A re-render of that document replaces its
+    /// edges, found by this column.
     #[col(sql = "VARCHAR(96)")]
-    pub src_markdown_uuid: String,
-    /// Identifies the source anchor inside `src_markdown_uuid`. NULL
+    pub src_document_uuid: String,
+    /// Identifies the source anchor inside `src_document_uuid`. NULL
     /// means the source is the whole document. Otherwise this value MUST
     /// match a `data-section-uuid` attribute the renderer emits in the
     /// markdown body (either an existing grid_row section anchor, or a
     /// sub-section span the renderer wraps specifically for this edge).
     #[col(sql = "VARCHAR(96)")]
     pub src_anchor_uuid: Option<String>,
-    /// FK into `markdowns.markdown_uuid` — the rendered document the
+    /// FK into `documents.document_uuid` — the rendered document the
     /// destination anchor lives in. Cross-document edges have dst != src;
     /// same-document edges (allowed) have dst == src.
     #[col(sql = "VARCHAR(96)")]
-    pub dst_markdown_uuid: String,
-    /// Identifies the destination anchor inside `dst_markdown_uuid`. NULL
+    pub dst_document_uuid: String,
+    /// Identifies the destination anchor inside `dst_document_uuid`. NULL
     /// means the destination is the whole document and the UI just opens
     /// it. When set, the UI passes this value as `selectedSectionUuid` so
     /// ChatBody.vue scrolls to and highlights `[data-section-uuid=...]` —
@@ -66,10 +64,16 @@ pub struct EdgeRow {
     pub kind: i64,
 }
 
+/// The words beside `edges.kind`'s numbers, in the grid index alone: one
+/// row per [`EdgeKind`], written from the enum each time the index opens.
+pub const EDGE_KINDS_DDL: &str =
+    "CREATE TABLE IF NOT EXISTS edge_kinds (kind INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)";
+
 /// What an edge means. Stored as a number, since an index holds one per
 /// reply: each variant's number is fixed and never reused, and a number
 /// this build does not know parses to `None`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr, strum::VariantArray)]
+#[strum(serialize_all = "snake_case")]
 pub enum EdgeKind {
     /// A link a renderer drew between two places: an edition's chapter
     /// to its counterpart, a sentence to its translation.
@@ -82,6 +86,11 @@ pub enum EdgeKind {
 impl EdgeKind {
     pub fn as_i64(self) -> i64 {
         self as i64
+    }
+
+    /// The word for it, as the grid index's `edge_kinds` spells it.
+    pub fn name(self) -> &'static str {
+        self.into()
     }
 
     pub fn parse(n: i64) -> Option<Self> {

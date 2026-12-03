@@ -814,6 +814,11 @@ impl RawDb {
         .execute(&mut **tx)
         .await
         .with_context(|| format!("upsert page_markdown {}", body.id))?;
+        let remote = super::schema_raw::remote_urls(&body.markdown);
+        datalib_etl::remote_media::list::<super::schema_raw::NotionRemoteMediaRow>(
+            tx, &body.id, &remote, complete,
+        )
+        .await?;
         let mut keep: HashSet<String> = HashSet::new();
         for slot in slots {
             let id = NotionAttachmentRow::pk_recipe(&body.id, slot);
@@ -842,6 +847,28 @@ impl RawDb {
                 .await?;
         }
         Ok(())
+    }
+
+    /// `page id → its document` of each page with media the store does not
+    /// hold.
+    pub async fn remote_media_documents(&self, source_id: &str) -> Result<HashMap<String, String>> {
+        let rows: Vec<(String, Option<String>)> = sql!(
+            "notion.remote_media.list_unheld_pages",
+            "SELECT DISTINCT t.id, t.created_time
+               FROM notion_remote_media r JOIN tree t ON t.id = r.page_id
+              WHERE r.blake3 IS NULL"
+        )
+        .query_as()
+        .fetch_all(self.pool())
+        .await
+        .context("list the pages of the remote media not held")?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, created)| {
+                let uuid = super::ids::page(source_id, &id, created.as_deref()).uuid;
+                (id, uuid)
+            })
+            .collect())
     }
 
     /// An edge's bytes landed in the CAS under `blake3`.
@@ -1367,6 +1394,63 @@ mod tests {
             .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(edges(&db).await, [a]);
+    }
+
+    /// A body lists the remote media it loads, not its uploads or an
+    /// image inside code, and drops one it no longer loads only when the
+    /// body is whole.
+    #[tokio::test]
+    async fn a_body_lists_the_remote_media_it_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(&dir).await;
+        let slot = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/a.png";
+        let (shield, warp) = (
+            "https://cdn.example/shield.png",
+            "https://cdn.example/warp.mp4",
+        );
+        let body = |md: String| PageMarkdownUpsert {
+            id: "p1".into(),
+            markdown: md,
+            ..Default::default()
+        };
+        let edges = |db: &RawDb| {
+            let pool = db.pool().clone();
+            async move {
+                test_sql!("SELECT url FROM notion_remote_media ORDER BY url")
+                    .query_scalar::<String>()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        let store = |md: String, complete: bool| {
+            let db = db.clone();
+            async move {
+                let mut tx = db.pool().begin().await.unwrap();
+                db.store_body(&mut tx, &body(md), &[], complete)
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+            }
+        };
+        store(
+            format!(
+                "![a]({slot}) ![shield]({shield})\n<video src=\"{warp}\"></video>\n\
+                 `![not](https://cdn.example/code.png)`"
+            ),
+            true,
+        )
+        .await;
+        assert_eq!(edges(&db).await, [shield, warp]);
+
+        store(format!("![shield]({shield})"), false).await;
+        assert_eq!(
+            edges(&db).await,
+            [shield, warp],
+            "an incomplete body drops nothing"
+        );
+        store(format!("![shield]({shield})"), true).await;
+        assert_eq!(edges(&db).await, [shield]);
     }
 
     /// A page's comments listed whole replace what the store had for

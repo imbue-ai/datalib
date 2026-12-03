@@ -154,27 +154,23 @@ mod tests {
         assert_eq!(sql, " WHERE kind = ? AND author IS NULL");
         assert_eq!(params, ["Chat"]);
 
-        let (sql, params) = where_within(&parse_query("channel:bridge"), &within[..1]);
-        assert_eq!(sql, " WHERE channel = ? AND kind = ?");
+        let (sql, params) = where_within(&parse_query("source:bridge"), &within[..1]);
+        assert_eq!(sql, " WHERE source_id = ? AND kind = ?");
         assert_eq!(params, ["bridge", "Chat"]);
-
-        let (sql, params) = where_within(&parse_query("channel:bridge"), &[]);
-        assert_eq!(sql, " WHERE channel = ?");
-        assert_eq!(params, ["bridge"]);
     }
 
     #[test]
     fn values_hold_what_was_typed_most_rows_first() {
         assert_eq!(
-            values_sql("grid_rows", " WHERE kind = ?", GridRowColumn::Channel),
+            values_sql("grid_rows", " WHERE kind = ?", GridRowColumn::Author),
             format!(
-                "SELECT CAST(channel AS TEXT), count(*) FROM grid_rows WHERE kind = ? AND \
-                 channel IS NOT NULL AND channel != '' AND LOWER(CAST(channel AS TEXT)) LIKE ? \
+                "SELECT CAST(author AS TEXT), count(*) FROM grid_rows WHERE kind = ? AND \
+                 author IS NOT NULL AND author != '' AND LOWER(CAST(author AS TEXT)) LIKE ? \
                  ESCAPE '\\' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {MAX_VALUES}"
             )
         );
         assert!(
-            values_sql("grid_rows", "", GridRowColumn::Channel).contains("grid_rows WHERE channel")
+            values_sql("grid_rows", "", GridRowColumn::Author).contains("grid_rows WHERE author")
         );
         assert_eq!(like_pattern("Eng_50%"), "%eng\\_50\\%%");
         assert_eq!(like_pattern(""), "%%");

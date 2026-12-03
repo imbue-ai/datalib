@@ -13,6 +13,7 @@
 
 pub mod db;
 mod fetchers;
+pub mod ids;
 mod listing;
 pub mod markdown;
 pub mod official;

@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::escape_name_inline;
 use datalib_etl_render::inputs::{changed_rows, Input, Inputs, RenderUnit};
 use datalib_etl_render::section::{msg_class, Section};
@@ -27,14 +27,14 @@ const TITLE: &str = "LinkedIn skills";
 
 /// The skills document and the rows it read.
 pub struct SkillsDoc {
-    pub doc: RenderedMarkdown,
+    pub doc: RenderedDocument,
     pub inputs: Vec<Input>,
 }
 
 pub fn render_skills(
     source: &Source<'_>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<FeedOutcome> {
     let db_path = db_path_for(source.raw_dir);
     if !db_path.exists() {
@@ -69,7 +69,7 @@ pub fn render_skills(
     let mut outcome = narrow_docs(&mut docs, doc_key, changed, source.range, new_head);
     for SkillsDoc { doc, inputs } in docs {
         outcome.render_units.push(RenderUnit {
-            key: doc.markdown_uuid.clone(),
+            key: doc.document_uuid.clone(),
             inputs,
         });
         on_doc_complete(doc)?;
@@ -79,7 +79,7 @@ pub fn render_skills(
 }
 
 fn doc_key(d: &SkillsDoc) -> (&str, &[Input]) {
-    (d.doc.markdown_uuid.as_str(), d.inputs.as_slice())
+    (d.doc.document_uuid.as_str(), d.inputs.as_slice())
 }
 
 /// The one skills document, or `None` when the export lists no skill.
@@ -156,15 +156,11 @@ pub fn build(
             .kind(crate::kinds::LINKEDIN_SKILL)
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
-            .account(account.map(str::to_string))
-            .conversation_name(Some(TITLE.to_string()))
-            .conversation_uuid(doc_id.uuid.clone())
             .message_index(Some(index as i64))
-            .entire_chat(format!("/chat/{}", doc_id.uuid))
             .body(name.clone())
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
-            .markdown_uuid(Some(doc_id.uuid.clone()))
+            .document_uuid(Some(doc_id.uuid.clone()))
             .lineage(&in_doc)
             .build_or_record(source_id, row_id, RENDER_VERSION, &mut problems);
         rows_out.extend(row);
@@ -176,27 +172,24 @@ pub fn build(
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(skills.len() as i64))
-        .account(account.map(str::to_string))
-        .conversation_name(Some(TITLE.to_string()))
-        .conversation_uuid(doc_id.uuid.clone())
-        .entire_chat(format!("/chat/{}", doc_id.uuid))
+        .name(Some(TITLE.to_string()))
         .body(escaped.join("\n"))
         .upstream_id(Some(doc_id.natural_key.clone()))
         .upstream_entity_kind(Some(doc_id.entity_kind.to_string()))
-        .markdown_uuid(Some(doc_id.uuid.clone()))
+        .document_uuid(Some(doc_id.uuid.clone()))
         .build_or_record(source_id, TABLE, RENDER_VERSION, &mut problems);
     rows_out.splice(0..0, doc_row);
 
     Some(SkillsDoc {
-        doc: RenderedMarkdown {
-            markdown_uuid: doc_id.uuid.clone(),
+        doc: RenderedDocument {
+            document_uuid: doc_id.uuid.clone(),
             source_id: source_id.to_string(),
             upstream_cursor: None,
             render_unit_key: Some(doc_id.uuid.clone()),
             render_version: RENDER_VERSION,
             rows: rows_out,
             sections,
-            content_hash: None,
+            text_hash_blake3: None,
             edges: Vec::new(),
             contacts: Vec::new(),
             data_nodes: vec![node],
@@ -215,7 +208,7 @@ fn front(doc_id: &datalib_id::Identity) -> Front {
         .name("title", TITLE)
         .plain("provider", Provider::Linkedin)
         .text("source_label", SOURCE_LABEL)
-        .plain("markdown_uuid", &doc_id.uuid)
+        .plain("document_uuid", &doc_id.uuid)
 }
 
 fn head(doc_id: &datalib_id::Identity) -> String {
@@ -224,7 +217,7 @@ fn head(doc_id: &datalib_id::Identity) -> String {
         &Title {
             text: TITLE,
             suffix: None,
-            markdown_uuid: Some(&doc_id.uuid),
+            document_uuid: Some(&doc_id.uuid),
             source_url: None,
         }
         .render(),

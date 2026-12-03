@@ -10,6 +10,7 @@ import {
 import type { ManageRow } from "@/api";
 import {
   CHIP_ACTIONS,
+  annotationTarget,
   entityChipMenu,
   chipCardSource,
   chipDragQuery,
@@ -18,6 +19,7 @@ import {
   chipOf,
   everythingWith,
   justOpened,
+  locatedName,
   runChipAction,
   type Chip,
   type ChipAction,
@@ -78,11 +80,48 @@ describe("chipMenuOf", () => {
     }
   });
 
+  /** What a person can say something about ends its menu in Annotate…,
+   *  which opens the Annotations card on its name; a label a source drew is
+   *  the source's, and has none. */
+  it("offers Annotate… on what can be annotated", () => {
+    const last = (chip: Chip) => chipMenuOf(chip).at(-1)?.id;
+    for (const chip of [SLACK, INGEST, RIKER, LOG, BRIDGE]) expect(last(chip)).toBe("annotate");
+    expect(chipMenuOf(AWAY).some((e) => e.id === "annotate")).toBe(false);
+    expect(annotationTarget(RIKER.ref)).toMatch(/^mailto:/);
+    expect(annotationTarget(SLACK.ref)).toBe("datalib:group/slack");
+    const h = host();
+    void runChipAction("annotate", SLACK, h);
+    expect(h.openCard).toHaveBeenCalledWith(
+      'annotationsView({"target":"datalib:group/slack","name":"slack"})',
+    );
+  });
+
   it("opens first wherever the chip has a card", () => {
     expect(chipMenuOf(SLACK)[0].id).toBe("open");
     expect(chipMenuOf(INGEST)[0].id).toBe("open");
     expect(chipMenuOf(RIKER)[0].id).toBe("open");
     expect(chipMenuOf(LOG)[0].id).toBe("open");
+  });
+});
+
+describe("Show in canonical location", () => {
+  const ID = "4b1d0000-0000-4000-8000-000000000005";
+
+  /** A contact lives in the contacts app, and a contact's page where its
+   *  document does; a handle can be on several contacts, so it has no
+   *  place, and an id of another shape names none. */
+  it("is offered for what has a place in the tree", () => {
+    const has = (chip: Chip) => chipMenuOf(chip).some((e) => e.id === "locate");
+    const contact: Chip = { ref: { kind: "contact", id: ID }, shownAs: "Will Riker" };
+    const page: Chip = { ref: { kind: "page", page: LOG_PAGE }, shownAs: "Sonya Gomez" };
+    expect(locatedName(contact.ref)).toBe(`datalib:contact/${ID}`);
+    expect(locatedName(page.ref)).toBe(`datalib:doc/${LOG_PAGE}`);
+    expect(has(contact)).toBe(true);
+    expect(has(page)).toBe(true);
+    expect(has(LOG)).toBe(true);
+    expect(has(RIKER)).toBe(false);
+    expect(has(CONTACT), "an id that is no uuid").toBe(false);
+    expect(locatedName(RIKER.ref)).toBeNull();
   });
 });
 
@@ -167,8 +206,8 @@ describe("runChipAction", () => {
     await runChipAction("open", BRIDGE, node);
     await runChipAction("open", ROSTER, node);
     expect(node.openCard.mock.calls).toEqual([
-      [nodeSource({ node: BRIDGE_ID, name: "#bridge" })],
-      [nodeSource({ node: BRIDGE_ID, name: "Shift Roster", doc: BRIDGE_ID })],
+      [nodeSource({ node: `datalib:node/${BRIDGE_ID}`, name: "#bridge" })],
+      [nodeSource({ node: `datalib:node/${BRIDGE_ID}`, name: "Shift Roster", doc: BRIDGE_ID })],
     ]);
   });
 

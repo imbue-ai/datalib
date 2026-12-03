@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use anyhow::Result;
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_inline, md_code_span};
 use datalib_etl_timeseries_render::page::{Device, Page, PageProfile};
 use datalib_etl_timeseries_render::text::{stamp, thousands};
@@ -40,7 +40,7 @@ pub const PROFILE: PageProfile = PageProfile {
     render_version: RENDER_VERSION,
 };
 
-/// The page's `markdown_uuid`, keyed by the source id: there is no
+/// The page's `document_uuid`, keyed by the source id: there is no
 /// AirVisual-side object behind it.
 pub fn document_uuid(source_id: &str) -> String {
     PROFILE.document_uuid(source_id)
@@ -55,7 +55,7 @@ pub fn render_all(
     parsed: &ParsedAirvisual,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let page = Page {
         head: parsed.head.as_deref(),

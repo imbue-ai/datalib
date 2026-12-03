@@ -86,6 +86,11 @@ pub const LADDER: &[Migration] = &[
         name: "a record's images move to the blob store",
         apply: |conn| Box::pin(move_stored_images(conn, &IMAGE_RUNG)),
     },
+    Migration {
+        version: 3,
+        name: "the remote media each transcript's records load",
+        apply: |conn| Box::pin(datalib_etl_agent_sessions::remote_media::list_stored(conn)),
+    },
 ];
 
 /// Where a record's images are, for rung 2. `"base64"` unescaped is a
@@ -146,12 +151,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn full_ddl_covers_every_table_and_no_sidecar() {
+    fn full_ddl_covers_every_table_and_a_sidecar_only_for_remote_media() {
         let blob = full_ddl().join("\n");
         for t in DATA_TABLES {
             assert!(blob.contains(t), "missing DDL for {t}");
         }
-        assert!(!blob.contains("_bookkeeping"));
+        assert!(
+            !blob
+                .replace("record_remote_media_bookkeeping", "")
+                .contains("_bookkeeping"),
+            "a local file keeps no sidecar; a remote image fetched does"
+        );
         assert!(blob.contains("ingested_files"));
     }
 }

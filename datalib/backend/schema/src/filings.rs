@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// What is read together, filed under a container that does not hold it:
 /// an email thread under each of its labels, a photo under a keyword. The
-/// rows under it are those whose `conversation_uuid` it is.
+/// rows under it are those whose `document_uuid` it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "filings", primary_key = "owner_uuid, node_uuid, under_uuid")]
 pub struct FilingRow {

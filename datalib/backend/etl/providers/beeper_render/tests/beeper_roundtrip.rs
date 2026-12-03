@@ -13,8 +13,8 @@ use datalib_etl::run_problems;
 use datalib_etl::stop::StopFlag;
 use datalib_etl_beeper::ingest::{self, RawDb};
 use datalib_etl_beeper_render::render::parse::{parse, ParsedBeeper};
-use datalib_etl_beeper_render::render::{ids, render_all, RenderSummary};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_beeper_render::render::{ids, people, render_all, RenderSummary};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_etl_sqlite_mirror::mirror;
@@ -62,10 +62,10 @@ impl Fixture {
     }
 
     fn parse(&self, networks: Option<&[String]>) -> Result<ParsedBeeper> {
-        parse(&self.raw, "tng", networks, RawRange::cold())
+        parse(&self.raw, "tng", networks, RawRange::cold(), true)
     }
 
-    fn render(&self) -> Result<(RenderSummary, Vec<RenderedMarkdown>)> {
+    fn render(&self) -> Result<(RenderSummary, Vec<RenderedDocument>)> {
         let parsed = self.parse(None)?;
         let mut docs = Vec::new();
         let summary = render_all(
@@ -80,6 +80,30 @@ impl Fixture {
             1,
         )?;
         Ok((summary, docs))
+    }
+
+    /// Where a page finds the cached file at `rel` under `media/`.
+    fn key(&self, rel: &str) -> String {
+        let step = datalib_etl::blob_cas::step_of_store(&dr::db_path_for(&self.raw));
+        datalib_blob_store::ref_address(&step, ingest::MEDIA_FILES, rel)
+    }
+
+    /// Whether the key of the cached file at `rel` resolves, with the
+    /// blob store's keys filled as the next `--prepare` fills them: this
+    /// fixture commits without a seal.
+    async fn holds(&self, rel: &str) -> Result<bool> {
+        use datalib_etl::blob_cas::{cas_path_for, edges_of, sync_refs, BlobCas, Since};
+        let db_path = dr::db_path_for(&self.raw);
+        let raw = dr::open_bare(&db_path).await?;
+        let cas = BlobCas::open(&cas_path_for(&db_path)).await?;
+        let edges = edges_of(&raw).await?;
+        sync_refs(&raw, cas.pool(), &edges, Since::Everything).await?;
+        cas.close().await;
+        raw.close().await;
+        let read =
+            datalib_blob_store::read_ref(&cas_path_for(&db_path), ingest::MEDIA_FILES, rel, None)
+                .await?;
+        Ok(read.is_some())
     }
 
     async fn problems(&self) -> Result<Vec<(String, String)>> {
@@ -126,14 +150,14 @@ fn copy_tree(from: &Path, to: &Path) {
 
 /// Whether a document came through the bridge to `network` (its
 /// `source_label`, after `Beeper:`).
-fn bridged(doc: &RenderedMarkdown, network: &str) -> bool {
+fn bridged(doc: &RenderedDocument, network: &str) -> bool {
     let label = format!("Beeper:{network}");
     doc.rows.iter().any(|r| r.source_label == label)
 }
 
 /// The markdown of the document bridged to `network` that contains
 /// `needle`; any of its documents for `""`.
-fn md_of(docs: &[RenderedMarkdown], network: &str, needle: &str) -> String {
+fn md_of(docs: &[RenderedDocument], network: &str, needle: &str) -> String {
     docs.iter()
         .filter(|d| bridged(d, network))
         .map(|d| join(&d.sections))
@@ -175,7 +199,7 @@ async fn each_room_renders_one_document() -> Result<()> {
         .filter(|d| d.rows.iter().any(|r| r.uuid == room_uuid))
         .collect();
     assert_eq!(data_docs.len(), 1);
-    assert_eq!(data_docs[0].markdown_uuid, room_uuid);
+    assert_eq!(data_docs[0].document_uuid, room_uuid);
     let months: std::collections::BTreeSet<_> = data_docs[0]
         .rows
         .iter()
@@ -332,21 +356,29 @@ async fn a_reindexed_cache_commits_nothing() -> Result<()> {
 }
 
 /// A file the app caches after a run is copied by the next one, and the
-/// attachment that named it gets its bytes.
+/// attachment that named it gets its bytes. The attachment is linked by
+/// its key, its path under `media/`, before the file is held and after.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_cached_later_is_copied_by_the_next_run() -> Result<()> {
     let fx = Fixture::new();
     let schematic = fx.beeper.join(SCHEMATIC);
     let kept = fx._dir.path().join("TNGART01");
+    let rel = SCHEMATIC.strip_prefix("media/").unwrap();
+    let key = fx.key(rel);
     std::fs::rename(&schematic, &kept)?;
     fx.ingest().await?;
     assert_eq!(fx.render()?.0.blobs_materialized, 1);
     let march = md_of(&fx.render()?.1, "Signal", DATA_ROOM);
     assert!(march.contains("iconian-schematic.png"), "{march}");
+    assert!(march.contains(&key), "linked by its key: {march}");
+    assert!(!fx.holds(rel).await?, "not held yet");
 
     std::fs::rename(&kept, &schematic)?;
     assert!(fx.ingest().await?.is_some());
     assert_eq!(fx.render()?.0.blobs_materialized, 2);
+    let march = md_of(&fx.render()?.1, "Signal", DATA_ROOM);
+    assert!(march.contains(&key), "linked by the same key: {march}");
+    assert!(fx.holds(rel).await?, "and the key resolves");
     Ok(())
 }
 
@@ -433,37 +465,60 @@ async fn people_are_written_by_their_handles() -> Result<()> {
     Ok(())
 }
 
-/// Each person with a handle is a source contact, with their avatar
+/// Each person with a handle is a card under `People`, with their avatar
 /// linked where the app had cached it and the blob store holds it; a
 /// chat with no name of its own is called by its other person.
 #[tokio::test(flavor = "multi_thread")]
-async fn people_are_contacts_with_their_avatars() -> Result<()> {
+async fn people_are_cards_with_their_avatars() -> Result<()> {
     let fx = Fixture::new();
     fx.ingest().await?;
     let (_, docs) = fx.render()?;
-    let contact = |network: &str, key: &str| {
-        docs.iter()
-            .filter(|d| bridged(d, network))
+    let (places, cards) =
+        people::directory("tng", &fx.parse(None)?.directory, &dr::db_path_for(&fx.raw))?;
+    let place = ids::people("tng").uuid;
+    assert_eq!(
+        places.iter().map(|p| p.uuid.as_str()).collect::<Vec<_>>(),
+        [place.as_str()]
+    );
+    assert!(cards
+        .iter()
+        .all(|c| c.address_book.as_ref().map(|b| b.uuid.as_str()) == Some(place.as_str())));
+    let mut rendered = Vec::new();
+    datalib_etl_contact_common::render_all(
+        &people::people_profile(),
+        &cards,
+        "tng",
+        &Progress::noop(),
+        &mut |d| {
+            rendered.push(d);
+            Ok(())
+        },
+    )?;
+    let contact = |key: &str| {
+        rendered
+            .iter()
             .flat_map(|d| d.contacts.iter())
             .find(|c| c.key == key)
-            .unwrap_or_else(|| panic!("no contact {key} bridged to {network}"))
+            .unwrap_or_else(|| panic!("no card for {key}"))
     };
-    let worf = contact("Slack", "slack:T1701D/U0WORF");
+    assert!(
+        contact("slack:T1701D/U0PICARD").account,
+        "the account's own card is the account"
+    );
+    assert!(!contact("slack:T1701D/U0WORF").account);
+    let worf = contact("slack:T1701D/U0WORF");
     assert_eq!(worf.names, ["Worf"]);
     let url = worf.photo_url.as_deref().expect("Worf's avatar is served");
-    let hash = url
-        .strip_prefix("/data/")
-        .and_then(|rest| rest.rsplit_once("/blob/"))
-        .map(|(_, hash)| hash)
-        .expect("linked at its blob-store address");
-    assert_eq!(hash.len(), 64, "{url}");
+    let key = datalib_blob_store::parse_ref_address(url).expect("linked by its key");
+    assert_eq!(key.edge, ingest::MEDIA_FILES, "{url}");
+    assert!(fx.holds(&key.r).await?, "and the key resolves: {url}");
 
-    let data = contact("Signal", "tel:+15551234001");
+    let data = contact("tel:+15551234001");
     assert!(
         data.photo_url.is_some(),
         "Data's on-device avatar is served"
     );
-    let riker = contact("Google Chat", "email:riker@enterprise.org");
+    let riker = contact("email:riker@enterprise.org");
     assert_eq!(riker.photo_url, None, "Riker has no avatar");
 
     let data_md = md_of(&docs, "Signal", DATA_ROOM);

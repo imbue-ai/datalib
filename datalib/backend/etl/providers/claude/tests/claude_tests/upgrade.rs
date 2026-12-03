@@ -63,7 +63,8 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
     // were listed; p-holo's listing failed, so it has no marker.
     test_sql!(
         "INSERT INTO conversations (id, org_uuid, updated_at, payload) \
-         VALUES ('c-picard', 'org-a', ?, jsonb('{}'))"
+         VALUES ('c-picard', 'org-a', ?, \
+         jsonb('{\"chat_messages\": [{\"text\": \"![shield](https://cdn.example/shield.png)\"}]}'))"
     )
     .query()
     .bind(T1)
@@ -126,13 +127,10 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    dr::upsert_scope_state(
-        &pool,
-        "claude:sweep:project_docs:p-bridge",
-        "2369-02-01T00:00:00Z",
-    )
-    .await
-    .unwrap();
+    let swept = datalib_time::parse_strict("2369-02-01T00:00:00Z").unwrap();
+    dr::upsert_scope_stamp(&pool, "claude:sweep:project_docs:p-bridge", &swept)
+        .await
+        .unwrap();
     dr::commit_run(&pool, "an earlier build").await.unwrap();
     pool.close().await;
 
@@ -207,7 +205,21 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
             test_sql!("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
         )
         .await,
-        ["2"]
+        [datalib_etl_claude::ingest::schema_raw::LADDER
+            .len()
+            .to_string()]
+    );
+    assert_eq!(
+        strings(
+            pool,
+            test_sql!(
+                "SELECT conversation_uuid || ' ' || url FROM claude_remote_media \
+                 WHERE blake3 IS NULL"
+            )
+        )
+        .await,
+        ["c-picard https://cdn.example/shield.png"],
+        "rung 3 lists the remote media each stored conversation loads"
     );
     db.close().await;
 }
@@ -252,7 +264,7 @@ async fn cowork_events_keyed_by_id_open_keyed_by_session() {
     }
     test_sql!(
         "INSERT INTO cowork_events (id, payload, session_id, sequence_num) VALUES \
-         ('ev-9', jsonb('{\"text\": \"Engage.\"}'), 'cse-picard', 2), \
+         ('ev-9', jsonb('{\"text\": \"Engage. ![v](https://cdn.example/v.png)\"}'), 'cse-picard', 2), \
          ('ev-1', jsonb('{\"text\": \"Make it so.\"}'), 'cse-riker', 1), \
          ('ev-3', jsonb('{\"text\": \"Set a course.\"}'), 'cse-picard', 1)"
     )
@@ -306,7 +318,20 @@ async fn cowork_events_keyed_by_id_open_keyed_by_session() {
         .iter()
         .map(|e| e["text"].as_str().unwrap())
         .collect();
-    assert_eq!(texts, ["Set a course.", "Engage."], "one log, in order");
+    assert_eq!(
+        texts,
+        ["Set a course.", "Engage. ![v](https://cdn.example/v.png)"],
+        "one log, in order"
+    );
+    assert_eq!(
+        strings(
+            pool,
+            test_sql!("SELECT conversation_uuid || ' ' || url FROM claude_remote_media")
+        )
+        .await,
+        ["cse-picard https://cdn.example/v.png"],
+        "rung 3 lists a Cowork task's remote media by the task"
+    );
 
     // Audited: a constant statement of the crate under test.
     let explain = Sql::dynamic(
@@ -381,5 +406,10 @@ async fn a_store_from_before_the_project_index_lists_its_projects_once_opened() 
         datalib_etl_render::inputs::RawRange::cold(),
     )
     .unwrap();
-    assert_eq!(parsed.conversation_projects, ["p-bridge", "p-counsel"]);
+    let projects: Vec<&str> = parsed
+        .conversation_projects
+        .iter()
+        .map(|(p, _)| p.as_str())
+        .collect();
+    assert_eq!(projects, ["p-bridge", "p-counsel"]);
 }

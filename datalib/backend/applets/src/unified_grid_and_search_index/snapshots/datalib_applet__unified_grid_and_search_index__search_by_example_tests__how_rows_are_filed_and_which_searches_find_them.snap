@@ -39,21 +39,26 @@ dm-thread
     id         dm-thread                                derived
     title      @Data                                    derived
     participant slack:T1701/U0000003                     supplied
-    subject    slack:T1701/U0000002                     supplied
+    subject    slack:T1701/U0000002                     derived
 
 picard-card
   columns
     kind           Contact
-    channel        Address Book
     contact        Jean-Luc Picard
     email          picard@enterprise.org
   terms
     id         picard-card                              derived
     title      Jean-Luc Picard                          derived
-    name       Address Book                             derived
     about      Jean-Luc Picard                          supplied
     about      email:jean-luc@chateau-picard.example    supplied
     about      email:picard@enterprise.org              supplied
+
+picard-mailbox
+  columns
+    kind           Email Account
+  terms
+    id         picard-mailbox                           derived
+    title      picard@enterprise.org                    derived
 
 q-reaction
   columns
@@ -66,15 +71,13 @@ q-reaction
 riker-email
   columns
     kind           Email
-    account        picard@enterprise.org
     author         William Riker
     author_handle  email:riker@enterprise.org
   terms
     id         riker-email                              derived
     from       email:riker@enterprise.org               derived
-    name       picard@enterprise.org                    derived
-    to         email:picard@enterprise.org              supplied
-    cc         email:troi@enterprise.org                supplied
+    to         email:picard@enterprise.org              derived
+    cc         email:troi@enterprise.org                derived
     label      Away Missions                            supplied
     label      Inbox                                    supplied
     author     William Riker                            derived
@@ -82,11 +85,9 @@ riker-email
 riker-thread
   columns
     kind           Email Thread
-    account        picard@enterprise.org
   terms
     id         riker-thread                             derived
     title      Away team roster                         derived
-    name       picard@enterprise.org                    derived
     participant email:picard@enterprise.org              supplied
     participant email:riker@enterprise.org               supplied
     participant email:troi@enterprise.org                supplied
@@ -95,13 +96,11 @@ riker-thread
 senior-staff-card
   columns
     kind           Contact group
-    channel        Address Book
     contact        Senior Staff
     email          senior-staff@enterprise.org
   terms
     id         senior-staff-card                        derived
     title      Senior Staff                             derived
-    name       Address Book                             derived
     about      Senior Staff                             supplied
     about      email:senior-staff@enterprise.org        supplied
 
@@ -120,5 +119,5 @@ worf-slack
   terms
     id         worf-slack                               derived
     from       slack:T1701/U0000003                     derived
-    mention    slack:T1701/U0000002                     supplied
+    mention    slack:T1701/U0000002                     derived
     author     Worf                                     derived

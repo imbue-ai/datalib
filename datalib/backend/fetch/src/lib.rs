@@ -9,6 +9,9 @@
 //! An install that ships what it runs sets [`NO_FETCH_ENV`], and every
 //! fetch here then fails instead of going to the network.
 
+// A pin is the sha256 its upstream publishes (AGENTS.md §"Hashes").
+#![allow(clippy::disallowed_types)]
+
 mod cached_asset;
 pub mod cuda;
 pub mod runtime;

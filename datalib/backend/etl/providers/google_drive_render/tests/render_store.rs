@@ -117,7 +117,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
                 .await,
             },
             Part {
-                name: image_part(IMAGE_POINTER),
+                name: image_part(DOC, IMAGE_POINTER),
                 body: put(PNG.to_vec(), "image/png").await,
             },
         ],
@@ -173,7 +173,6 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
     );
     let capture = &listing.captures[DOC];
     let native = store::native(&db, capture).await.unwrap().unwrap();
-    let images = store::images(&db, capture).await.unwrap();
     let inputs = Inputs::default();
     let md = render_doc(
         "drive",
@@ -182,12 +181,13 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
             entry: &listing.docs[DOC],
             capture,
             native: Ok(&native),
-            images: &images,
+            blob_step: "drive/ingest",
             comments: &listing.comments[DOC],
             places: &listing.places,
         },
         &inputs,
-    );
+    )
+    .unwrap();
     db.close().await;
 
     assert!(
@@ -216,11 +216,34 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         .nth(1)
         .and_then(|rest| rest.split(')').next())
         .unwrap_or_else(|| panic!("no image link in {text}"));
-    let hash = datalib_etl::blob_cas::blake3_hex(PNG);
-    assert!(
-        image.starts_with("/data/") && image.ends_with(&format!("/ingest/blob/{hash}")),
-        "the image is linked in the blob store: {image}"
+    let part = image_part(DOC, IMAGE_POINTER);
+    assert_eq!(
+        image,
+        datalib_blob_store::ref_address("drive/ingest", "capture_parts", &part),
+        "the image is linked by its key"
     );
+    // The key resolves to the image's bytes, with the blob store's keys
+    // filled as the next `--prepare` fills them: this fixture commits
+    // without a seal.
+    {
+        use datalib_etl::blob_cas::{cas_path_for, edges_of, sync_refs, BlobCas, Since};
+        let raw = datalib_etl::doltlite_raw::open_bare(&store_path)
+            .await
+            .unwrap();
+        let cas = BlobCas::open(&cas_path_for(&store_path)).await.unwrap();
+        let edges = edges_of(&raw).await.unwrap();
+        sync_refs(&raw, cas.pool(), &edges, Since::Everything)
+            .await
+            .unwrap();
+        cas.close().await;
+        raw.close().await;
+        let held =
+            datalib_blob_store::read_ref(&cas_path_for(&store_path), "capture_parts", &part, None)
+                .await
+                .unwrap()
+                .expect("the key resolves");
+        assert_eq!(held.bytes, PNG);
+    }
     let heading = text.find("# Captain's log\n").expect(&text);
     let thread = text
         .find("<details class=\"comment-thread\">")
@@ -231,31 +254,17 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         "{text}"
     );
 
-    assert_eq!(md.markdown_uuid, ids::file("drive", DOC).uuid);
-    let kinds: Vec<(&str, Option<&str>, Option<&str>)> = md
+    assert_eq!(md.document_uuid, ids::file("drive", DOC).uuid);
+    let kinds: Vec<(&str, Option<&str>)> = md
         .rows
         .iter()
-        .map(|r| {
-            (
-                r.kind.as_str(),
-                r.author_handle.as_deref(),
-                r.account.as_deref(),
-            )
-        })
+        .map(|r| (r.kind.as_str(), r.author_handle.as_deref()))
         .collect();
     assert_eq!(
         kinds,
         vec![
-            (
-                "Google Doc",
-                Some("email:picard@enterprise.test"),
-                Some("picard@enterprise.test")
-            ),
-            (
-                "Google Doc Comment",
-                Some("google:name/Geordi La Forge"),
-                Some("picard@enterprise.test")
-            ),
+            ("Google Doc", Some("email:picard@enterprise.test")),
+            ("Google Doc Comment", Some("google:name/Geordi La Forge")),
         ]
     );
     assert!(md.problems.is_empty(), "{:?}", md.problems);
@@ -299,12 +308,13 @@ fn a_doc_whose_text_is_lost_renders_with_the_loss_on_it() {
                 parts: Vec::new(),
             },
             native: Err(&lost),
-            images: &Default::default(),
+            blob_step: "drive/ingest",
             comments: &[],
             places: &Default::default(),
         },
         &Inputs::default(),
-    );
+    )
+    .unwrap();
     let text = join(&md.sections);
     assert!(
         text.contains("Captain's log, supplemental") && text.contains("not in the mirror"),
@@ -340,7 +350,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
                 parts: Vec::new(),
             },
             native: Ok(&native()),
-            images: &Default::default(),
+            blob_step: "drive/ingest",
             comments: &[(format!("{DOC}#c1"), comment)],
             places: &tree::Places {
                 folders: HashMap::from([
@@ -364,7 +374,8 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
             },
         },
         &Inputs::default(),
-    );
+    )
+    .unwrap();
     // kind, name, is a place, read together, parent
     type Role<'a> = (&'a str, Option<&'a str>, bool, bool, Option<&'a str>);
     let roles: Vec<Role> = md
@@ -381,7 +392,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         })
         .collect();
     let folder = ids::folder("drive", "0BridgeLogs").uuid;
-    let file = md.markdown_uuid.as_str();
+    let file = md.document_uuid.as_str();
     let thread = md.rows[1].uuid.as_str();
     assert_eq!(
         roles,

@@ -1,5 +1,5 @@
-//! `datalib-pipeline` — run a DAG config file (see `datalib_dag::config`
-//! for the schema).
+//! `datalib-pipeline` — run a DAG config file (see `datalib_config` for
+//! the schema).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -24,10 +24,10 @@ const VERSION_RESOLVED: &str = {
     }
 };
 use datalib_dag::cli::{Cli, Verb};
-use datalib_dag::disk_space::human_bytes;
 use datalib_dag::subprocess::Shrink;
-use datalib_dag::supervisor::store::{JobKind, RequestOutcome, Store};
-use datalib_dag::{config, subprocess, NdjsonSink};
+use datalib_dag::{config_check, subprocess, NdjsonSink};
+use datalib_source_common::byte_size::human_bytes;
+use datalib_supervisor_store::store::{JobKind, RequestOutcome, Store};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -75,7 +75,7 @@ async fn main() -> Result<()> {
         }
     };
     let check_only = matches!(cli.verb, Verb::Check { .. });
-    let (config_path, sync_only, reset, shrink, by, run, run_id) = match cli.verb {
+    let (config_path, sync_only, reset, shrink, by, run, request_id) = match cli.verb {
         Verb::Serve { root, run } => {
             return serve(
                 &datalib_dag::cli::config_path(&root),
@@ -99,26 +99,34 @@ async fn main() -> Result<()> {
             steps,
             by,
             run,
-            run_id,
-        } => (root, steps, vec![], None, by, run, run_id),
+            request_id,
+        } => (root, steps, vec![], None, by, run, request_id),
         Verb::Reset {
             root,
             steps,
             run,
-            run_id,
-        } => (root, vec![], steps, None, String::new(), run, run_id),
-        Verb::FreeDiskSpace {
+            request_id,
+        } => (root, vec![], steps, None, String::new(), run, request_id),
+        Verb::Compact {
             root,
             drop_old_versions_on_derived_data,
             run,
-            run_id,
+            request_id,
         } => {
             let how = if drop_old_versions_on_derived_data {
                 Shrink::Compact
             } else {
                 Shrink::Collect
             };
-            (root, vec![], vec![], Some(how), String::new(), run, run_id)
+            (
+                root,
+                vec![],
+                vec![],
+                Some(how),
+                String::new(),
+                run,
+                request_id,
+            )
         }
         verb => return run_verb(verb).await,
     };
@@ -181,7 +189,7 @@ async fn main() -> Result<()> {
                     n => format!(", {n} entr{} dropped", if n == 1 { "y" } else { "ies" }),
                 },
             );
-            for line in config::expansion_lines(&checked.expansions) {
+            for line in config_check::expansion_lines(&checked.expansions) {
                 println!("{line}");
             }
         }
@@ -280,9 +288,17 @@ async fn main() -> Result<()> {
             Shrink::Compact => JobKind::Compact,
             Shrink::Collect => JobKind::Collect,
         };
-        Own::Job(store.open_job(kind, &[], CLI_OPENER).await?)
+        Own::Job(
+            store
+                .open_job_as(request_id.as_deref(), kind, &[], CLI_OPENER)
+                .await?,
+        )
     } else if !reset.is_empty() {
-        Own::Job(store.open_job(JobKind::Reset, &reset, CLI_OPENER).await?)
+        Own::Job(
+            store
+                .open_job_as(request_id.as_deref(), JobKind::Reset, &reset, CLI_OPENER)
+                .await?,
+        )
     } else {
         let roots: Vec<String> = if sync_only.is_empty() {
             graph
@@ -293,7 +309,11 @@ async fn main() -> Result<()> {
         } else {
             sync_only.clone()
         };
-        Own::Request(store.open_request(&roots, &by).await?)
+        Own::Request(
+            store
+                .open_request_as(request_id.as_deref(), &roots, &by)
+                .await?,
+        )
     };
     {
         // The stop goes through the store, like a stop from anywhere else.
@@ -316,8 +336,8 @@ async fn main() -> Result<()> {
         });
     }
 
-    let report = match follow_or_lock(&data_root, &store, &own).await? {
-        Taken::Closed => None,
+    match follow_or_lock(&data_root, &store, &own).await? {
+        Taken::Closed => {}
         Taken::Lock(_lock) => {
             let opts = datalib_dag::supervisor::serve::ServeOptions {
                 root: data_root.clone(),
@@ -325,7 +345,6 @@ async fn main() -> Result<()> {
                 now,
                 parallelism: parallelism.map(|n| n.get()),
                 events: Some(Arc::new(NdjsonSink::new(std::io::stderr()))),
-                run_id,
                 config: Some(config_path.clone()),
             };
             let _log = log_to_the_run_store(&data_root, Some(&cfg));
@@ -334,29 +353,23 @@ async fn main() -> Result<()> {
                 .map_err(|why| anyhow::anyhow!("{why}"))?
         }
     };
-    say_how_the_prepare_pass_went(&store).await?;
+    say_how_the_prepare_pass_went(&store, &graph, &data_root).await?;
 
     #[allow(clippy::disallowed_macros)]
     let code = match own {
         Own::Request(own) => {
-            for s in report.iter().flat_map(|r| &r.steps) {
+            // What the request did, as the loop that served it recorded it,
+            // in the order the steps run.
+            let order: std::collections::HashMap<&str, usize> = graph
+                .topo
+                .iter()
+                .enumerate()
+                .map(|(at, &i)| (graph.steps[i].id.as_str(), at))
+                .collect();
+            let mut steps = store.request_steps(&own).await?;
+            steps.sort_by_key(|s| order.get(s.step.as_str()).copied().unwrap_or(usize::MAX));
+            for s in &steps {
                 println!("{}", s.line());
-            }
-            // A dropped config entry is reported here as well as before
-            // the run, because the per-step report is the thing a person
-            // actually reads at the end — and an entry that was dropped
-            // has no row in it, so silence would read as "everything ran".
-            if dropped_entries > 0 {
-                println!(
-                    "\n{dropped_entries} config entr{} dropped and did not run; \
-                     see the diagnostics above, or run `datalib-pipeline check {}`",
-                    if dropped_entries == 1 {
-                        "y was"
-                    } else {
-                        "ies were"
-                    },
-                    config_path.display()
-                );
             }
             // Still open only when the loop was stopped under it: a
             // request nobody is waiting on must not be left for the next
@@ -370,7 +383,7 @@ async fn main() -> Result<()> {
                     Some(RequestOutcome::Stopped)
                 }
             };
-            exit_code(outcome, dropped_entries)
+            exit_code(outcome)
         }
         Own::Job(id) => {
             let error = match store.job(&id).await?.and_then(|j| j.closed) {
@@ -393,8 +406,26 @@ async fn main() -> Result<()> {
             }
         }
     };
+    // A dropped config entry is reported here as well as before the run,
+    // because the report above is the thing a person actually reads at
+    // the end, and an entry that was dropped has no row in it: silence
+    // would read as "everything ran", and a script checking the exit code
+    // would hear the same.
+    #[allow(clippy::disallowed_macros)]
+    if dropped_entries > 0 {
+        println!(
+            "\n{dropped_entries} config entr{} dropped and did not run; \
+             see the diagnostics above, or run `datalib-pipeline check {}`",
+            if dropped_entries == 1 {
+                "y was"
+            } else {
+                "ies were"
+            },
+            config_path.display()
+        );
+    }
     store.close().await;
-    std::process::exit(code);
+    std::process::exit(with_dropped(code, dropped_entries));
 }
 
 /// Who opens the jobs a `datalib-pipeline` verb writes.
@@ -409,7 +440,7 @@ enum Own {
 
 enum Taken {
     /// This process runs the loop.
-    Lock(datalib_dag::lock::RunnerLock),
+    Lock(datalib_supervisor_store::lock::RunnerLock),
     /// Another process ran it, and what this invocation wrote is done.
     Closed,
 }
@@ -420,14 +451,14 @@ enum Taken {
 /// landing, and then nobody is left to serve it but us. Its release is
 /// announced.
 async fn follow_or_lock(data_root: &Path, store: &Store, own: &Own) -> Result<Taken> {
-    let mut listener = datalib_dag::supervisor::announce::Listener::new(store, "datalib-pipeline");
+    let mut listener = datalib_supervisor_store::announce::Listener::new(store, "datalib-pipeline");
     let mut announced = false;
     let (what, id) = match own {
         Own::Request(id) => ("request", id),
         Own::Job(id) => ("job", id),
     };
     loop {
-        match datalib_dag::lock::try_acquire_runner(data_root) {
+        match datalib_supervisor_store::lock::try_acquire_runner(data_root) {
             Ok(lock) => return Ok(Taken::Lock(lock)),
             Err(e) if e.is_held() => {
                 if !announced {
@@ -455,9 +486,10 @@ async fn follow_or_lock(data_root: &Path, store: &Store, own: &Own) -> Result<Ta
                         .map(|e| e.map_or("done".to_string(), |why| format!("not done: {why}"))),
                 };
                 if let Some(said) = closed {
+                    // On stderr: stdout is the report, one line a step.
                     #[allow(clippy::disallowed_macros)]
                     {
-                        println!("{what} {id}: {said}");
+                        eprintln!("datalib-pipeline: {what} {id}: {said}");
                     }
                     return Ok(Taken::Closed);
                 }
@@ -468,30 +500,37 @@ async fn follow_or_lock(data_root: &Path, store: &Store, own: &Own) -> Result<Ta
     }
 }
 
-/// The steps the last prepare pass could not prepare, and those it found
-/// need to run again, one line each on stderr.
-async fn say_how_the_prepare_pass_went(store: &Store) -> Result<()> {
+/// The steps the last prepare pass could not prepare, one line each on
+/// stderr; and while the upgrade it began is not over and nothing re-runs
+/// what it marked, the command that finishes it.
+async fn say_how_the_prepare_pass_went(
+    store: &Store,
+    graph: &datalib_dag::Graph,
+    data_root: &Path,
+) -> Result<()> {
+    use datalib_dag::supervisor::{round::rerun_offer, serve::UPGRADE_REQUESTER, upgrade};
+    let Some(job) = store.latest_prepare_since("").await? else {
+        return Ok(());
+    };
     #[allow(clippy::disallowed_macros)]
-    {
-        if let Some(job) = store.latest_prepare_since("").await? {
-            for row in store.job_steps(&job.id).await? {
-                if let Some(error) = &row.error {
-                    eprintln!("datalib-pipeline: could not prepare {}: {error}", row.step);
-                }
-            }
+    for row in store.job_steps(&job.id).await? {
+        if let Some(error) = &row.error {
+            eprintln!("datalib-pipeline: could not prepare {}: {error}", row.step);
         }
-        for (step, rec) in store.load_state().await?.steps {
-            if rec.needs_rerun {
-                eprintln!(
-                    "datalib-pipeline: {step} needs to run again before it is up to date; sync it"
-                );
-            }
-        }
+    }
+    let open = store.open_requests().await?;
+    if job.closed.is_some() || open.iter().any(|r| r.opened_by == UPGRADE_REQUESTER) {
+        return Ok(());
+    }
+    let owed = rerun_offer(graph, &store.load_state().await?);
+    #[allow(clippy::disallowed_macros)]
+    if let Some(said) = upgrade::unfinished(data_root, &owed) {
+        eprintln!("datalib-pipeline: {said}");
     }
     Ok(())
 }
 
-/// `free-disk-space`'s lines: one per step whose tree it shrank, measured
+/// `compact`'s lines: one per step whose tree it shrank, measured
 /// from outside as directories since the runner never opens a step's
 /// store, and one per step that could not. `true` when some step could
 /// not.
@@ -547,7 +586,7 @@ async fn say_what_was_given_back(
 /// returns flushes as it is dropped.
 fn log_to_the_run_store(
     data_root: &Path,
-    cfg: Option<&config::DagConfig>,
+    cfg: Option<&datalib_config::DagConfig>,
 ) -> Option<Arc<datalib_runs::ProcessLogWriter>> {
     let commit = datalib_runs::git_hash_and_origin();
     let retention = cfg
@@ -592,11 +631,20 @@ fn tree_bytes(dir: &Path) -> u64 {
         .sum()
 }
 
-fn exit_code(outcome: Option<RequestOutcome>, dropped_entries: usize) -> i32 {
+fn exit_code(outcome: Option<RequestOutcome>) -> i32 {
     match outcome {
-        Some(RequestOutcome::Done) if dropped_entries == 0 => 0,
+        Some(RequestOutcome::Done) => 0,
         Some(RequestOutcome::Stopped) => 130,
         _ => 2,
+    }
+}
+
+/// A verb that did everything else it was asked still exits 2 when a
+/// config entry was dropped: part of what the config names never ran.
+fn with_dropped(code: i32, dropped_entries: usize) -> i32 {
+    match (code, dropped_entries) {
+        (0, 1..) => 2,
+        _ => code,
     }
 }
 
@@ -640,7 +688,7 @@ async fn serve(
         let (emit, runs) = (emit.clone(), datalib_runs::runs_path(&data_root));
         datalib_runs::after_every_write(move |store| {
             if store == runs {
-                emit(datalib_dag::supervisor::serve::ServeEvent::RunStoreWritten);
+                emit(datalib_supervisor_store::serve_event::ServeEvent::RunStoreWritten);
             }
         });
     }
@@ -680,7 +728,6 @@ async fn serve(
         now: run.now,
         parallelism: run.parallelism.map(|n| n.get()),
         events: None,
-        run_id: None,
         config: Some(config_path.to_path_buf()),
     };
     datalib_dag::supervisor::serve::run(&opts, emit, stop_rx).await;
@@ -700,7 +747,7 @@ async fn run_verb(verb: Verb) -> Result<()> {
         Verb::Check { .. }
         | Verb::Sync { .. }
         | Verb::Reset { .. }
-        | Verb::FreeDiskSpace { .. }
+        | Verb::Compact { .. }
         | Verb::Serve { .. } => unreachable!("main runs these itself"),
     };
     let config_path = datalib_dag::cli::config_path(root);
@@ -749,7 +796,7 @@ async fn run_verb(verb: Verb) -> Result<()> {
         | Verb::Check { .. }
         | Verb::Sync { .. }
         | Verb::Reset { .. }
-        | Verb::FreeDiskSpace { .. }
+        | Verb::Compact { .. }
         | Verb::Serve { .. } => unreachable!("returned above"),
         Verb::TurnOn { step, .. } => match store.turned_off().await?.get(step) {
             None => vec![format!("{step} was not off")],
@@ -769,10 +816,10 @@ async fn run_verb(verb: Verb) -> Result<()> {
 
 /// A config that is not there is most often a root not set up yet, so
 /// the error names the command that sets one up.
-fn load_config(path: &Path) -> Result<(config::ConfigCheck, std::path::PathBuf)> {
+fn load_config(path: &Path) -> Result<(config_check::ConfigCheck, std::path::PathBuf)> {
     if !path.exists() {
         let root = match (path.file_name(), path.parent()) {
-            (Some(name), Some(dir)) if name == config::CONFIG_FILE_NAME => {
+            (Some(name), Some(dir)) if name == datalib_config::CONFIG_FILE_NAME => {
                 dir.display().to_string()
             }
             _ => "<data_root>".to_string(),
@@ -782,12 +829,12 @@ fn load_config(path: &Path) -> Result<(config::ConfigCheck, std::path::PathBuf)>
             path.display()
         );
     }
-    config::load_graded(path)
+    config_check::load_graded(path)
 }
 
 #[allow(clippy::disallowed_macros)]
 fn init(data_root: &Path) -> Result<()> {
-    let path = config::root_config_path(data_root);
+    let path = datalib_config::root_config_path(data_root);
     if datalib_dag::starter::write_starter_config(data_root)
         .with_context(|| format!("write {}", path.display()))?
     {
@@ -826,8 +873,8 @@ async fn status_lines(store: &Store, data_root: &Path) -> Result<Vec<String>> {
     let running = store.running_invocations().await?;
     for inv in &running {
         lines.push(format!(
-            "running {}  since {}  in run {}",
-            inv.step, inv.started_at_utc, inv.run_id
+            "running {}  since {}  invocation {}",
+            inv.step, inv.started_at_utc, inv.id
         ));
     }
     // A running step's own queue says what is ahead of it now.
@@ -835,8 +882,8 @@ async fn status_lines(store: &Store, data_root: &Path) -> Result<Vec<String>> {
     for owed in datalib_runs::latest_metric(data_root, datalib_metrics::OWED).await? {
         if owed.value > 0 && at_rest(&owed.step) {
             lines.push(format!(
-                "owed {}  {}  as of run {}",
-                owed.step, owed.value, owed.run_id
+                "owed {}  {}  as of {}",
+                owed.step, owed.value, owed.reported_in
             ));
         }
     }

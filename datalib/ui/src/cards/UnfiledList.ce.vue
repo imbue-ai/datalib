@@ -15,15 +15,14 @@ import { personSource, searchSource } from "./cardSources";
 import {
   addedSummary,
   addPeople,
-  chipLook,
+  personName,
   contactsById,
   movesPeople,
   NOBODY,
   people,
-  setLabel,
   unfiledPeople,
 } from "./contacts";
-import { REAL } from "./suggestions";
+import { file } from "./annotations";
 import {
   filterUnfiled,
   LIST_SORTS,
@@ -91,13 +90,14 @@ function addSelected() {
   void add(grid.value?.selectedRows() ?? []);
 }
 
-/// Hide a sender: the person says they are not real (spam), so Unfiled
-/// leaves them out; or, shown again, says they are.
+/// Hide a sender: the person files them out of the Annotations app's
+/// label with the role `real` (spam), so Unfiled leaves them out; or,
+/// shown again, files them in.
 async function setReal(targets: UnfiledRow[], real: boolean) {
   try {
-    await setLabel(
+    await file(
       targets.map((r) => r.handle),
-      REAL,
+      { role: "real" },
       real,
     );
     await load();
@@ -113,7 +113,7 @@ function openPerson(row: UnfiledRow) {
 function menu(row: UnfiledRow, targets: UnfiledRow[]): MenuEntry[] {
   // The name the row's chip shows, not the index's: "Slack user" where
   // the index has only the id.
-  const name = chipLook(row.handle, row.person.label, people.get(row.handle) ?? NOBODY).text;
+  const name = personName(row.handle, row.person.label, people.get(row.handle) ?? NOBODY);
   return [
     {
       name: targets.length === 1 ? "Add to contacts" : `Add ${targets.length} to contacts`,

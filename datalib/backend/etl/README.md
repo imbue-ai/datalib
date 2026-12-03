@@ -93,7 +93,8 @@ Every store a step owns holds a `problems` table (`datalib_problems`,
 in every raw store's `SHARED_DDL`): one row per thing the step could
 not fully do to one record, with a severity, a deterministic id and a
 sweep key. The owner sweeps it — per document in a render store, per
-entity in a raw store — and nothing copies it. Raw and render stores
+entity in a raw store — and only the grid index copies it (reader 2
+below). Raw and render stores
 index it as `problems_by_scope` (`scope_kind, scope_key`), and a lookup
 for one record's rows names that index. A reader finds a step's
 problems in the stores directly in its folder, each read as its `main`
@@ -115,14 +116,14 @@ Render knows that row: for each record the download's problems name,
 it asks its processors which row the record is or belongs to
 (`RenderProcessor::item_of_entity`, else `upstream_of_entity` and the
 row with that upstream key) and, where its store holds that row, keeps
-the pair in its store's `entity_items`. A reader fills in a download
-problem's `item_uuid` from its source's `entity_items`
+the pair in its store's `entity_items`. The grid index's copy fills in
+a download problem's `item_uuid` from its source's `entity_items`
 (`datalib_step_problems::link`), so the problem opens the row's
 document and that document's banner lists it. Until render has run,
 the problem shows unlinked.
 
 Two steps besides the render keep problems of their own, each under a
-stage no other step writes (`datalib_problems::Stage::OWN_STORE`):
+stage no other step writes (`datalib_problems::OWN_STORE_STAGES`):
 `render_time_series`, a file whose time series could not be read
 (`time_series`), and `render_occurrences`, an event whose occurrences
 could not be listed (`occurrences`). Each finds every one of them again
@@ -131,39 +132,37 @@ on each run, so its rows replace the store's whole
 unchanged. `unified_grid_and_search_index` keeps only its own rows, about a render store
 it could not read, and drops a source's when it reads that store again.
 
-Three readers read problems, and each reads what its answer needs:
+Two readers read problems:
 
-1. **A document's banner** (`datalib_step_problems::of_document`)
-   opens only the stores of the document's own source's steps. In each
-   it looks up by `problems_by_scope` the rows about the document, then
-   the download rows of the raw records its rows were rendered from,
-   whose keys come from the render store's `entity_items`, looked up by
-   `entity_items_by_item`. A step's own `problems.sqlite` has no index, and only it
-   can hold an entity row that names its item (a `problem` line may
-   carry one), so it is read in one statement over the file.
-2. **The Manage counts** (`datalib_step_problems::counts_of_steps_but_writing`)
+1. **The Manage counts** (`datalib_step_problems::counts_of_steps_but_writing`)
    count each store's error and warning rows with one `COUNT … GROUP BY`,
    less the ones a person muted; no row is read. Which step a row
    counts toward, and why a count opens exactly the rows it counted, is
-   [`problem_mutes/README.md`](../problem_mutes/README.md).
-3. **The problems grid** keeps every step's rows on the
-   `unified_grid_and_search_index` applet's connection, a source at a
-   time, and reads a source's stores again only when one of them has
-   moved (`DoltRepo::pinned_problems`).
-
-The counts and the grid keep what they read of each file until the file
-changes, so a refresh reopens only what moved. No reader opens a
-`.doltlite_db` whose step is running (`steps.state` in
-`system/supervisor.sqlite`): such a store changes at every seal, so each
-refresh would reopen it, and reopening a large store during a sync has
-taken seconds ([`doltlite.md`](/docs/dev/doltlite.md#not-yet-measured)).
-What stands in for it is what that process last read of it; a banner
-whose source's render is running shows the rows the grid last read, and
-none if the grid has not read them. A step reports whole-store counts of
-the rows it found itself as `problems{severity=…}` metrics — a download
-at each seal, a render at each checkpoint, every step at its end — and
-those are what a running step's count is, and what a step that writes
-no rows (a package's own program) is drawn from, in grey.
+   [`problem_mutes/README.md`](../problem_mutes/README.md). A count
+   keeps what it read of each file until the file changes, so a refresh
+   reopens only what moved. It opens no `.doltlite_db` whose step is
+   running (`steps.state` in `system/supervisor.sqlite`): such a store
+   changes at every seal, so each refresh would reopen it, and reopening
+   a large store during a sync has taken seconds
+   ([`doltlite.md`](/docs/dev/doltlite.md#not-yet-measured)). A step
+   reports whole-store counts of the rows it found itself as
+   `problems{severity=…}` metrics — a download at each seal, a render at
+   each checkpoint, every step at its end — and those are what a running
+   step's count is, and what a step that writes no rows (a package's own
+   program) is drawn from, in grey.
+2. **The grid index** copies every step's rows into its `step_problems`
+   table, each with the group it came from, at the end of each
+   `unified_grid_and_search_index` run
+   (`datalib_etl_render::grid_index::step_problems::copy`). It opens a
+   group's stores again only when one of them has moved since the copy
+   last read them (their modification times and sizes, kept in
+   `step_problem_reads`), and replaces that group's rows with what it
+   read, linked. The problems grid and a document's banner read this
+   copy, by index, and open no store. So they show every step's problems
+   as of the index's last run: a step the index does not read as an
+   input (a source's `render_time_series`, `render_occurrences` or
+   `embed`, a package's step) shows a new problem in them only after the
+   index next runs, while its Manage count shows it at once.
 
 A test of any of these reads seeds problems the request has no business
 with and checks the request's statements against a
@@ -518,7 +517,7 @@ What that means here:
 - **Commit cadence is free until something runs `dolt_gc()`.** A sync
   runs it only in `sqlite_mirror` and `file_inventory`; every other store
   keeps every transaction's pages until a person frees disk
-  (`datalib-pipeline free-disk-space`, which hands each step `--collect`,
+  (`datalib-pipeline compact`, which hands each step `--collect`,
   `doltlite_raw::collect_garbage`, or `--compact`:
   [`step_protocol.md`](../../../docs/dev/step_protocol.md) §"Compact and
   collect").
@@ -527,7 +526,11 @@ What that means here:
   reclaim what only they reached, but a consumer whose cursor named one
   falls back to a full pass, and a reader pinned at one loses it. Squash
   only commits older than every consumer's cursor, with the writer lock
-  held.
+  held. The one exception is a render store's `--compact`, which folds
+  its whole history: the grid index records each cursor's tree beside
+  its commit, and it and every reader of what it read (the document
+  viewer) find the folded commit by that tree
+  (`doltlite_raw::open_reader_at_cursor`).
 
 ## Schema self-healing: additive changes land, anything else refuses
 
@@ -556,7 +559,11 @@ generated — not on its column names.
   has nothing to lose, so the next open rebuilds it to the new shape and
   the sync refills it. Derived stores (`open_derived`:
   render, index, CAS) always rebuild, since every row is a function of
-  another store.
+  another store. The render store also keeps a ladder
+  (`open_derived_laddered`, `indexed_markdown::LADDER`) for a table it
+  can fill from what it already holds, which a store then climbs to in
+  its step's `--prepare` rather than rendering again; a table on the
+  ladder is left out of what the render step folds into its params.
 
 ### The migration ladder
 
@@ -778,9 +785,9 @@ under any plan. A real store is not:
   plan held no `SCAN`, so a test that refuses one would have passed it.
   It now asks only for the nodes the pass touched, by uuid.
 - **The vector sweep.** Deleting the vectors no chunk names read the
-  whole `vectors` table, every page of it holding a 3 KB vector: 150 s
-  cold on a 2.7 GB cache, though the narrow `vectors_keys` index beside
-  it answers the same question in a quarter of the time.
+  whole `vectors` table when every page of it held a 3 KB vector: 150 s
+  cold on a 2.7 GB cache. The vectors have since moved into a file of
+  their own, and the table holds only keys and slots.
 
 So:
 
@@ -802,7 +809,7 @@ So:
   is walked whole, without an error, so the plan test below still
   applies. A named index has to exist wherever the statement runs: make
   it on every open, outside the store's shape hash when it changes no
-  row (`grid_index::AUTHORS_INDEX`, `data_nodes::BY_UUID_INDEX`,
+  row (`grid_index::AUTHORS_INDEX`, `data_nodes::BY_OWNER_INDEX`,
   `datalib_problems::BY_SCOPE_INDEX`).
 - **Don't reach for `ANALYZE`.** Its statistics are a guess drawn from
   whatever rows a store held when it ran, so two libraries can plan one
@@ -873,15 +880,17 @@ time").
 
 **A page links an attachment where the CAS holds it, and render never
 copies it.** The CAS's shape is a contract `datalib-http` reads
-(`datalib/backend/blob_store/README.md`): a page links an attachment at
-`/data/<group>/<function>/blob/<hash>` (`BlobBundle::href_for`), and the
-server answers that from the file. So `load_many` reads each blob's hash,
-size and type and leaves its bytes where they are; a blob remembers which
-step's CAS holds it (`Blob::held`, from where the file sits). Email
-alone reads the bytes (`load_many_with_bytes`), to render each message
-from its `.eml`. An attachment or inline image is a MIME part of that
-`.eml`, and the page links it inside the stored message, at
-`/data/<group>/<function>/blob/<eml hash>/part/<part hash>`
+(`datalib/backend/blob_store/README.md`): a page links a file by its
+key, `/data/<group>/<function>/ref/<edge table>/<ref>`, held or not, or,
+for a source not on keys yet, at `/data/<group>/<function>/blob/<hash>`
+(`BlobBundle::href_for`), and the server answers either from the file.
+So `load_many` reads each blob's hash, size and type and leaves its
+bytes where they are; a blob remembers which step's CAS holds it
+(`Blob::held`, from where the file sits). Email alone reads the bytes
+(`load_many_with_bytes`), to render each message from its `.eml`. An
+attachment or inline image is a MIME part of that `.eml`, and the page
+links it inside the stored message by the message's key,
+`/data/<group>/<function>/ref/email_blobs/<blob id>/part/<part hash>`
 (`BlobBundle::add_part`), where the part hash is the blake3 of the part's
 decoded bytes. A bundle holds only what a CAS holds, so render writes no
 file beside a page.
@@ -935,6 +944,55 @@ on the derived name does not: an `application/octet-stream` ref paired with a
 the candidate names (prefer one with an extension, then lexicographically
 smallest), never by `HashMap` iteration order, which would make the rendered
 tree nondeterministic.
+
+## A document's remote media
+
+An image a document loads from another host is fetched into its
+source's own blob store only once a person lets it load, and the page
+names it by its key either way. A source takes part with four pieces,
+all shared:
+
+1. **An edge table**, `<source>_remote_media (id, <owner>, url,
+   blake3)`, a `#[derive(CasEdgeRow)]`, in `full_ddl` with its
+   bookkeeping sidecar. The owner is whatever the source writes a text
+   with: a page, a conversation, a transcript.
+2. **A listing where the text is written**, in the same transaction:
+   `remote_media::list::<Edge>(tx, owner, &urls, whole)`. `urls` comes
+   from `remote_media::urls(Text::Markdown | Text::Html, text)` for a
+   text, or `list_json` for an owner stored as JSON records, whose
+   every string is read. Where a body's path from the root names a
+   file on the source's own site (GitLab's `/uploads/…`),
+   `Text::MarkdownUnder(base)` reads it as an address under `base`. `whole` says the list is everything the owner loads, so an
+   edge it no longer names goes; a body Notion cut short passes false.
+3. **A rung** that adds the table to a store that has data and lists
+   what it already holds: `remote_media::add_tables::<Edge>`, then the
+   listing, or `add_and_list_stored::<Edge>(conn, sql)` over `(owner,
+   payload)` rows. Left to the DDL, a new table clears every store-wide
+   cursor.
+4. **A fetch after the download**:
+   `datalib_etl_web::remote_media::fetch_allowed::<Edge>(Options::of_run(pool,
+   cas, ctx, &allows, sealer), document_of)`, where `document_of` names
+   the document an owner renders as, which a `document` allow row is
+   judged by. A URL the app server's retired proxy kept a copy of
+   (`RunCtx::kept`, read by `datalib_core::asked_for::kept`) is taken from
+   that copy rather than from its host.
+
+The render points each reference at
+`ref_address(blob_step, Edge::TABLE, url)` with
+`remote_media::rewrite`. It may only name what the download listed, or
+the page shows a key nothing will fetch: Notion's render rewrites only
+the URLs `remote_urls` finds in the same stored body, and a chat
+source's sets `RenderProfile::remote_media`, which rewrites a message's
+markdown, every string of which the download read.
+
+An image the source's own service holds, uploaded to a body (GitHub's
+and GitLab's), is read the same way but is the source's own file: it
+goes on `<source>_attachments`, an edge of the same shape, and the
+download fetches every one it does not hold with
+`remote_media::fetch_own::<Edge>(options, files)`, with no allow row.
+`files` is the source's `OwnFiles`, which says how one is fetched as
+the source's account; the listing's split between the two edges is
+`datalib_etl_forge_ingest_common::media::Hosts`.
 
 ## Event store: order is part of the contract
 

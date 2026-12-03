@@ -1,21 +1,53 @@
-// What is said of each data node, filed under its owner: a document's own
+// Every data node, one row each, under its one owner: a document's own
 // node under the document, a node a render emits on its own (a folder, a
-// label) under itself, and, for a source that does not emit its
-// containers yet, a copy of each container above a document under that
-// document. The index step combines them into one row per node, `nodes`,
-// which is what a reader reads.
+// label) under itself, and a node a document holds that is no document of
+// its own (a Google Doc's comment) under that document. A node has one
+// owner, so its uuid is the key: a store refuses a second owner of a node
+// whoever writes it. A render store holds its source's; the grid index
+// holds every source's, and every reader of the tree reads it there.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// A node's accounts by its uuid, the newest found with one seek however
-/// many documents name it. In the grid index alone, which combines them
-/// into `nodes`.
-pub const BY_UUID_INDEX: &str =
-    "CREATE INDEX IF NOT EXISTS data_nodes_by_uuid ON data_nodes (uuid, owner_uuid)";
+/// The nodes each owner holds, which a document's rewrite deletes and a
+/// render store reads back by.
+pub const BY_OWNER_INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_owner ON data_nodes (owner_uuid)";
+
+/// What the tree is read by, made in the grid index alone: nothing asks a
+/// render store for a place. A page of a level of places is one range of
+/// `data_nodes_places`, read in order.
+pub const TREE_INDEXES: &[&str] = &[
+    // `source_id` last, so a source's top is read off the index too.
+    "CREATE INDEX IF NOT EXISTS data_nodes_places \
+     ON data_nodes (parent_uuid, sort_key, uuid, source_id) WHERE is_place = 1",
+    "CREATE INDEX IF NOT EXISTS filings_by_under ON filings (under_uuid, node_uuid)",
+];
+
+/// What a key that walks down the tree (`channel:`, `subject:`,
+/// `datalib_node_id:`) reads: the nodes of a name to start from, each
+/// node's children, and the rows whose parent is one of them. In the grid
+/// index alone.
+pub const UNDER_INDEXES: &[&str] = &[
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_name ON data_nodes (name, search_key, uuid)",
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_parent ON data_nodes (parent_uuid, uuid)",
+    "CREATE INDEX IF NOT EXISTS grid_rows_by_parent \
+     ON grid_rows (parent_uuid, touched_at_utc, is_document, uuid, source_id)",
+];
+
+/// What `at:<node>` reads a place's rows off, newest first and from the
+/// index alone, as the indexes of the search's own keys are. In the grid
+/// index alone.
+pub const PLACE_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_place \
+     ON grid_rows (place_uuid, touched_at_utc, is_document, uuid, source_id)";
+
+/// What `at:` reads a document's rows off, and the rows of every document
+/// filed under a label, in the same way. In the grid index alone.
+pub const IN_DOCUMENT_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_in_document \
+     ON grid_rows (document_uuid, touched_at_utc, is_document, uuid, source_id)";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "data_nodes", primary_key = "owner_uuid, uuid")]
+#[portable_table(table = "data_nodes", primary_key = "uuid")]
 pub struct DataNodeRow {
     /// The data node that owns this row: the document that carries it, or
     /// the node itself when it owns itself (`rendered_nodes`).
@@ -30,6 +62,10 @@ pub struct DataNodeRow {
     pub kind: String,
     #[col(sql = "TEXT")]
     pub name: Option<String>,
+    /// The key that finds it by its name, from its kind
+    /// (`crate::kinds::NodeKey`): `channel`. Null for most.
+    #[col(sql = "VARCHAR(32)")]
+    pub search_key: Option<String>,
     /// The container this one lives in; null at the top of its source.
     #[col(sql = "VARCHAR(96)")]
     pub parent_uuid: Option<String>,
@@ -105,6 +141,7 @@ impl DataNodeRow {
             source_id: source_id.into(),
             kind: kind.label().to_string(),
             name: None,
+            search_key: kind.key().map(|k| k.as_str().to_string()),
             parent_uuid: None,
             sort_key: String::new(),
             read_together: false,

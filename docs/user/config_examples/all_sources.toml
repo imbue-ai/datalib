@@ -86,6 +86,13 @@ group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
 
+# The Annotations app: labels, stars, thumbs and comments on anything, the
+# contacts' labels among them. `datalib-step help annotations-app`.
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
+
 # The time-series index reads every source's time series, without copying
 # the points, for the charts.
 [[groups]]
@@ -235,8 +242,7 @@ gc = false           # collect unreachable chunks each run: a smaller store,
 path = "~/Pictures/Photos Library.photoslibrary"
 
 # Apple Photos renders no documents: query the raw store with
-# `datalib-doltlite`. This step writes the storage report every source
-# gets, which is what puts Apple Photos in the grid.
+# `datalib-doltlite`. This step counts its photos for the Manage screen.
 [[steps]]
 id = "apple_photos/render_markdown"
 command = "datalib-step run render_markdown apple_photos"
@@ -1516,8 +1522,7 @@ stamp = false  # true writes `.file_inventory.toml` UUID breadcrumbs into each d
 [steps.params.fswalk]
 path = "~/Documents/starfleet"  # the tree to scan; `~` is your home folder
 
-# Renders no documents, only the storage report every source gets, which
-# is what puts the source in the grid. No options.
+# Renders no documents; counts the files for the Manage screen. No options.
 [[steps]]
 id = "file_inventory/render_markdown"
 command = "datalib-step run render_markdown file_inventory"
@@ -1786,6 +1791,56 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
+# --- granola by `mcp` ---------------------------------------------------
+
+# Your Granola meeting notes over the MCP server Granola runs for AI
+# clients, signed in through latchkey's built-in `granola-mcp`, with every
+# option set.
+[[groups]]
+id = "granola"
+name = "Granola"
+type = "granola"
+
+[[steps]]
+id = "granola/ingest"
+command = "datalib-step run ingest granola"
+
+# When to give up on failed requests. The download retries and backs off
+# on its own; these only decide when to stop.
+[steps.params.common.download_params]
+maximum_time_without_progress_in_minutes = 30  # the default
+maximum_sequential_failed_requests = 50        # the default
+
+# Which stored latchkey account to use (`latchkey auth list`). Omit it to
+# use the only one.
+[steps.params.latchkey_settings]
+account = "picard@enterprise.starfleet"
+
+# `since` copies only meetings on or after a day ("2024-01-01"), an RFC
+# 3339 instant, or an offset back from each sync ("-90d"). Your meetings and
+# the ones shared with you always come; `workspace_notes = true` copies the
+# notes your workspace made visible to everyone, too.
+[steps.params.mcp]
+since = "2024-01-01"
+workspace_notes = true
+
+# One document per meeting: its summary, your notes and the transcript.
+# No options.
+[[steps]]
+id = "granola/render_markdown"
+command = "datalib-step run render_markdown granola"
+inputs = ["granola/ingest"]
+reads = "pinned"
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "granola/embed"
+command = "datalib-step run embed granola"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
+
 # --- lightroom by `catalog` ---------------------------------------------
 
 # An Adobe Lightroom Classic catalog (the `.lrcat` file) mirrored table for
@@ -1910,8 +1965,8 @@ account = "enterprise"
 teams = ["ENG"]                 # by key (any case) or by name
 projects = ["Warp core refit"]  # by name, as Linear shows it
 
-# Nothing renders as documents; this step writes the storage report that
-# puts the source in the grid and counts its issues.
+# Nothing renders as documents; this step counts its issues for the
+# Manage screen.
 [[steps]]
 id = "linear/render_markdown"
 command = "datalib-step run render_markdown linear"
@@ -2023,8 +2078,7 @@ skip_dataless = true           # skip cloud placeholders (Dropbox online-only, i
 path = "~/Music"  # the folder to scan
 
 # Media renders no documents: query the raw store with `datalib-doltlite`.
-# This step writes the storage report every source gets, which is what
-# puts Media in the grid.
+# This step counts its files for the Manage screen.
 [[steps]]
 id = "media/render_markdown"
 command = "datalib-step run render_markdown media"

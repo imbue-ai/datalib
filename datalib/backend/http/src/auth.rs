@@ -41,7 +41,6 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -117,22 +116,13 @@ fn from_another_site(headers: &HeaderMap) -> bool {
     )
 }
 
-/// A navigation a page started, as opposed to one the person asked the
-/// browser for or a client that sends no fetch metadata. Its URL, query
-/// string included, is what that page wrote.
-pub(crate) fn link_a_page_wrote(headers: &HeaderMap) -> bool {
-    fetch_header(headers, "sec-fetch-mode") == Some("navigate")
-        && !matches!(fetch_header(headers, "sec-fetch-site"), None | Some("none"))
-}
-
 /// In front of the routes `lib.rs` names above it: `/api/*`, `/metrics`,
 /// `/modules/*` and `/applet/*`. Not in front of the agent guides, `/data/*`
 /// or the fallback that serves the app's pages, which only read: a link
 /// from another site may open those, and nothing more. Some `GET`s it
-/// guards do more than read (`/api/remote_media` fetches and keeps a URL,
-/// `/api/packages` starts downloads), an applet's `GET` is whatever its
-/// author made it, and a route added above it later is covered without
-/// anyone remembering to.
+/// guards do more than read (`/api/packages` starts downloads), an
+/// applet's `GET` is whatever its author made it, and a route added above
+/// it later is covered without anyone remembering to.
 pub async fn only_from_this_site(req: Request<Body>, next: Next) -> Response {
     if from_another_site(req.headers()) {
         return forbidden(
@@ -199,7 +189,8 @@ impl ApiToken {
         // token gives every process its own slot. Truncated to 8 hex
         // chars: enough to not collide, and a preimage of the full
         // token it is not.
-        let digest = Sha256::digest(value.as_bytes());
+        let digest = blake3::hash(value.as_bytes());
+        let digest = digest.as_bytes();
         let cookie_name = format!(
             "datalib_token_{:02x}{:02x}{:02x}{:02x}",
             digest[0], digest[1], digest[2], digest[3]
