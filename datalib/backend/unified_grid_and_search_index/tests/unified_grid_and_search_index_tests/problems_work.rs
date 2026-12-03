@@ -6,7 +6,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_schema::grid_rows::GridRow;
@@ -225,14 +224,17 @@ fn ids(rows: &[ProblemRow]) -> Vec<&str> {
 
 /// Opening one document read every problem in the library and copied
 /// each into a table of the request's own, one `INSERT` a row: 3.8 s on a
-/// library of 114k problems, for a banner of none. Now it walks a few rows
-/// of its own source's stores, by index, and copies nothing.
+/// library of 114k problems, for a banner of none. Later it opened its
+/// own source's stores, and waited on one a running step was writing. It
+/// reads the few rows of the index's copy that are about the document,
+/// and opens no store.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_documents_problems_cost_its_problems_not_the_librarys() {
     let lib = library().await;
-    // Each store opened reads its catalog, some 80 rows; the problems
-    // themselves are a few rows.
-    let budget = Budget::rows_scanned(400).runs(LISTED, 0).runs(COPIED, 0);
+    let before = opened(&lib.stores);
+    // The first read checks the index's shape, some 120 rows; the
+    // problems themselves are a few.
+    let budget = Budget::rows_scanned(150).runs(LISTED, 0).runs(COPIED, 0);
     let (rows, _) = budget
         .check("a document's problems", lib.repo.document_problems("log-1"))
         .await;
@@ -248,129 +250,7 @@ async fn a_documents_problems_cost_its_problems_not_the_librarys() {
         .find(|r| r.problem_uuid == lib.linked.problem_uuid)
         .unwrap();
     assert_eq!(linked.item_uuid.as_deref(), Some("msg-1"));
-}
-
-/// A document's request opened every step's stores. It opens its own
-/// source's, once each, and no other source's.
-#[tokio::test(flavor = "multi_thread")]
-async fn opening_a_document_opens_only_its_own_sources_stores() {
-    let lib = library().await;
-    let before = opened(&lib.stores);
-    lib.repo.document_problems("log-1").await.unwrap();
-    let after = opened(&lib.stores);
-    let delta: Vec<usize> = after.iter().zip(&before).map(|(a, b)| a - b).collect();
-    assert_eq!(
-        delta,
-        [1, 1, 0, 0],
-        "the Enterprise's two stores once each, the Defiant's not at all: {:?}",
-        lib.stores
-    );
-}
-
-/// The loop's record, saying `step` is running.
-async fn mark_running(root: &Path, step: &str) {
-    use datalib_supervisor_store::record::{LoopState, StepRow};
-    use datalib_supervisor_store::state::StateKind;
-    let store = datalib_supervisor_store::store::Store::open(root)
-        .await
-        .unwrap();
-    let state = LoopState {
-        steps: [(
-            step.to_string(),
-            StepRow {
-                state: Some(StateKind::Running),
-                ..Default::default()
-            },
-        )]
-        .into(),
-    };
-    store
-        .save_state(&LoopState::default(), &state)
-        .await
-        .unwrap();
-}
-
-/// What the deadline below allows a request: far more than it takes, and
-/// far less than the gateway's 30 s, after which a person sees a 504.
-const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
-
-async fn answers<T>(what: &str, work: impl std::future::Future<Output = T>) -> T {
-    tokio::time::timeout(ANSWERS_WITHIN, work)
-        .await
-        .unwrap_or_else(|_| panic!("{what} did not answer within {ANSWERS_WITHIN:?}"))
-}
-
-/// During a sync a document request waited on a store being written and
-/// the gateway gave up after 30 s. While a step runs, no problems read
-/// opens its doltlite store: a document of its source, and each of the
-/// problems grid's reads, answer without it.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_running_steps_store_is_opened_by_no_read() {
-    let lib = library().await;
-    let running = "enterprise/render_markdown";
-    mark_running(&lib.root, running).await;
-    let store = lib.stores[1].clone();
-    // Its writer holds rows it has not sealed.
-    let writer = IndexedMarkdownStore::open(&lib.root.join(running)).unwrap();
-    writer
-        .put_document_problems(
-            "log-1",
-            &[problem(
-                "enterprise",
-                Stage::Render,
-                Scope::Markdown("log-1"),
-                "mid-write",
-            )],
-        )
-        .unwrap();
-    let before = datalib_step_problems::times_opened(&store);
-
-    let rows = answers("a document", lib.repo.document_problems("log-1"))
-        .await
-        .unwrap();
-    let mut want = vec![
-        lib.own.problem_uuid.as_str(),
-        lib.linked.problem_uuid.as_str(),
-    ];
-    want.sort();
-    assert_eq!(
-        ids(&rows),
-        want,
-        "the render's rows as last read, not the ones it is writing"
-    );
-    let q = ProblemsQuery::parse("");
-    let listing = answers(
-        "the problem keys",
-        lib.repo.problem_keys(&q, &Ids::Any, &[], &[]),
-    )
-    .await
-    .unwrap();
-    answers(
-        "problems by key",
-        lib.repo.problems_by_keys(&listing.uuids[..10]),
-    )
-    .await
-    .unwrap();
-    answers(
-        "the problem groups",
-        lib.repo
-            .problem_groups(&q, &Ids::Any, &[ProblemRowColumn::Severity]),
-    )
-    .await
-    .unwrap();
-    answers(
-        "a column's values",
-        lib.repo
-            .problem_value_counts(&q, ProblemRowColumn::SourceId, ""),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        datalib_step_problems::times_opened(&store),
-        before,
-        "a running step's store was opened"
-    );
-    writer.close();
+    assert_eq!(opened(&lib.stores), before, "a step's store was opened");
 }
 
 /// The problems grid copied every step's problems into a table of its

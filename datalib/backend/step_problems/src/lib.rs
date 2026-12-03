@@ -722,7 +722,7 @@ pub fn step_ids(data_root: &Path) -> Vec<String> {
 }
 
 /// The steps of one group, `<group>/<function>`, in order.
-pub fn steps_of_group(data_root: &Path, group: &str) -> Vec<String> {
+fn steps_of_group(data_root: &Path, group: &str) -> Vec<String> {
     sorted_dirs(&data_root.join(group))
         .iter()
         .filter_map(|f| f.file_name().and_then(|n| n.to_str()))
@@ -764,10 +764,7 @@ fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
 }
 
 mod counted;
-mod document;
 pub use counted::{counts_of_steps_but_writing, CountOfStep, Tallied, Tallies};
-pub use document::MAX_ROWS as MAX_DOCUMENT_ROWS;
-pub use document::{about_document, of_document, OfDocument};
 
 #[cfg(test)]
 mod tests;

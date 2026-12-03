@@ -1,6 +1,5 @@
-//! `GET /problems?q=…`: every step's `problems` rows, each read where its
-//! step keeps them and kept on the reader's connection, a source at a
-//! time (`DoltRepo::pinned_problems`), as a typed table the viewer draws —
+//! `GET /problems?q=…`: every step's `problems` rows, as the grid index's
+//! `step_problems` copy holds them, as a typed table the viewer draws —
 //! every error and warning a step recorded about a
 //! record, with the document it belongs to as a link. The Manage
 //! screen's errors/warnings cell opens this, filtered to one source. It

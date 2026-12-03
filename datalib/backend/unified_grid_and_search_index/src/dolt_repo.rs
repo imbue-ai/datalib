@@ -37,10 +37,26 @@ use datalib_sql::{sql, sql_id, Sql};
 
 /// The rows of one document, by the index the grid's document lookups
 /// use, with the source each is from.
-const DOCUMENT_ROWS_SQL: Sql = sql!(
-    "unified_grid_and_search_index.list_rows_of_document",
-    "SELECT uuid, source_id FROM grid_rows INDEXED BY grid_rows_by_document \
-     WHERE document_uuid = ?"
+/// The most rows one document's banner carries.
+const MAX_DOCUMENT_PROBLEMS: i64 = 10_000;
+
+/// A document's problems: those its own source's steps found with the
+/// document, and with one of its rows. A download's problem names the
+/// row it is about once the index has linked it.
+const DOCUMENT_PROBLEMS_SQL: Sql = sql!(
+    "unified_grid_and_search_index.list_problems_of_document",
+    "WITH source AS ( \
+       SELECT source_id FROM grid_rows INDEXED BY grid_rows_by_document \
+        WHERE document_uuid = ?1 AND source_id IS NOT NULL LIMIT 1) \
+     SELECT p.* FROM step_problems p INDEXED BY step_problems_by_document \
+      WHERE p.scope_key = ?1 AND p.scope_kind = ?2 \
+        AND p.group_id = (SELECT source_id FROM source) \
+     UNION \
+     SELECT p.* FROM grid_rows g INDEXED BY grid_rows_by_document \
+       JOIN step_problems p INDEXED BY step_problems_by_item ON p.item_uuid = g.uuid \
+      WHERE g.document_uuid = ?1 AND p.scope_kind = ?3 \
+        AND p.group_id = (SELECT source_id FROM source) \
+     ORDER BY changed_at_utc DESC, problem_uuid LIMIT ?4"
 );
 
 /// SQLite/doltlite-backed implementation of [`IndexRepo`].
@@ -53,7 +69,6 @@ pub struct DoltRepo {
     /// table the step commits later is there in the next transaction.
     pool: tokio::sync::Mutex<Option<Reader>>,
     db_path: PathBuf,
-    root: Arc<PathBuf>,
 }
 
 /// The pool of one read-only connection and the grid index file it
@@ -564,22 +579,7 @@ impl DoltRepo {
         Ok(Self {
             pool: tokio::sync::Mutex::new(None),
             db_path,
-            root,
         })
-    }
-
-    /// The steps the loop has running: their doltlite stores are being
-    /// written, so no read here opens them. A record that will not read
-    /// is said, and counts as none running.
-    async fn writing(&self) -> std::collections::BTreeSet<String> {
-        datalib_supervisor_store::record::running(&self.root)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(
-                    "could not read which steps are running, so every store is read: {e:#}"
-                );
-                Default::default()
-            })
     }
 
     /// The index at the generation it is at now, or `None` while the
@@ -1069,36 +1069,6 @@ impl At {
         Ok(out)
     }
 
-    /// The index's copy of `source`'s problems about `document_uuid` or
-    /// one of its rows, `items`.
-    async fn copied_problems_of(
-        &mut self,
-        source: &str,
-        document_uuid: &str,
-        items: &[String],
-    ) -> Result<Vec<ProblemRow>, RepoError> {
-        let items = serde_json::to_string(items).map_err(|e| RepoError::Internal(e.to_string()))?;
-        let rows = sql!(
-            "unified_grid_and_search_index.list_copied_problems_of_document",
-            "SELECT * FROM step_problems INDEXED BY step_problems_by_document \
-              WHERE scope_key = ?1 AND group_id = ?2 \
-             UNION ALL \
-             SELECT * FROM step_problems INDEXED BY step_problems_by_item \
-              WHERE item_uuid IN (SELECT value FROM json_each(?3)) AND group_id = ?2"
-        )
-        .query()
-        .bind(document_uuid)
-        .bind(source)
-        .bind(items)
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(|e| RepoError::Internal(format!("read the document's copied problems: {e}")))?;
-        rows.iter()
-            .map(ProblemRow::from_row)
-            .collect::<anyhow::Result<Vec<_>>>()
-            .map_err(|e| RepoError::Internal(format!("{e:#}")))
-    }
-
     /// `SELECT * FROM problems` in this read, with the caller's clause,
     /// as typed rows; a row this build cannot parse is an error.
     async fn problem_rows(
@@ -1566,47 +1536,25 @@ impl IndexRepo for DoltRepo {
         Ok(grouping(keys, samples, truncated, at.commit))
     }
 
-    /// The document's problems, read from the stores of its own source's
-    /// steps. While one of those steps runs, its doltlite stores change
-    /// at every seal and opening one has taken seconds, so the banner
-    /// reads the source's rows from the index's copy instead, as of the
-    /// index's last pass.
+    /// The index's copy of the problems of the document's own source
+    /// that are about the document or one of its rows.
     async fn document_problems(&self, document_uuid: &str) -> Result<Vec<ProblemRow>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
-        // The document's rows, and the source that rendered them.
-        let rows: Vec<(String, Option<String>)> = DOCUMENT_ROWS_SQL
-            .query_as()
+        let rows = DOCUMENT_PROBLEMS_SQL
+            .query()
             .bind(document_uuid)
+            .bind(ScopeKind::Markdown.as_str())
+            .bind(ScopeKind::Entity.as_str())
+            .bind(MAX_DOCUMENT_PROBLEMS)
             .fetch_all(&mut *at.tx)
             .await
-            .map_err(|e| RepoError::Internal(format!("read the document's rows: {e}")))?;
-        let Some(source) = rows.iter().find_map(|(_, s)| s.clone()) else {
-            return Ok(Vec::new());
-        };
-        let items: Vec<String> = rows.into_iter().map(|(uuid, _)| uuid).collect();
-        let writing = self.writing().await;
-        if datalib_step_problems::steps_of_group(&self.root, &source)
-            .iter()
-            .any(|step| writing.contains(step))
-        {
-            let copied = at
-                .copied_problems_of(&source, document_uuid, &items)
-                .await?;
-            return Ok(datalib_step_problems::about_document(
-                copied,
-                document_uuid,
-                &items,
-            ));
-        }
-        drop(at);
-        let found =
-            datalib_step_problems::of_document(&self.root, &source, document_uuid, &items).await;
-        for why in &found.unread {
-            tracing::warn!(source = %source, error = %why, "could not read a document's problems");
-        }
-        Ok(found.rows)
+            .map_err(|e| RepoError::Internal(format!("read the document's problems: {e}")))?;
+        rows.iter()
+            .map(ProblemRow::from_row)
+            .collect::<anyhow::Result<Vec<_>>>()
+            .map_err(|e| RepoError::Internal(format!("{e:#}")))
     }
 
     async fn list_docs(&self, limit: usize) -> Result<Vec<DocRow>, RepoError> {
