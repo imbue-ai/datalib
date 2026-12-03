@@ -168,6 +168,8 @@ pub const TERMS_KEYS: &[TermsKey] = &[
         ..plain("comment", &[], &[])
     },
     plain("collection", &["album"], &[Kind::Collection]),
+    // `time_zone:unknown`: a photo read as UTC for want of a zone.
+    plain("time_zone", &[], &[Kind::TimeZone]),
 ];
 
 /// The terms key a person typed, by its name or an alias.
@@ -543,5 +545,6 @@ mod tests {
         assert_eq!(key("pictured").unwrap().kinds(), [Kind::Pictured]);
         assert_eq!(key("collection").unwrap().kinds(), [Kind::Collection]);
         assert_eq!(key("album").map(|k| k.key), Some("collection"));
+        assert_eq!(key("time_zone").unwrap().kinds(), [Kind::TimeZone]);
     }
 }

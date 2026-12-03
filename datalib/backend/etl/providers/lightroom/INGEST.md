@@ -488,7 +488,9 @@ before the edit. Each file's modified date becomes the time of the save.
 `lightroom_render/src/photo.rs::capture_time` takes `captureTime` whole
 when it carries an offset; otherwise its clock time, with the offset
 from `exif:DateTimeOriginal`, else `xmp:CreateDate`, else
-`capture_time_zone`, else UTC. That is right for an unedited photo whose
+`capture_time_zone`, else UTC. The photos read as UTC are counted in one
+`capture_time_assumed_utc` warning on the source, not one each: setting
+`capture_time_zone` fixes them all. That is right for an unedited photo whose
 camera recorded an offset, and for an unedited video whose camera wrote
 true UTC, where `captureTime` and the `Z` are both UTC. For a photo or
 video whose time was edited, it uses the offset from before the edit (a
@@ -932,7 +934,9 @@ books, slideshows, prints and web galleries) and
 each with its `…Image` table of members. A smart collection has no
 member rows (its rules are in `AgLibraryCollectionContent`), so no photo
 is a `collection:` member of one. Keywords, people and collections are
-`label:` terms as well.
+`label:` terms as well. A photo whose time was read as UTC, for want of
+an offset in the photo and of `capture_time_zone`, is a
+`time_zone:unknown` term.
 
 ### Where a photo's facts are
 
