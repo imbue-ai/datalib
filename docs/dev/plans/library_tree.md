@@ -649,18 +649,50 @@ Each step is one PR and is useful alone.
         count 66 ms and 10 ms.
    3. **Measure the walk where it is weakest before deciding.** The
       walk costs one lookup per node below the start, and every
-      document is a node. The channel above has 15 rows per node; email
-      threads have one to three messages, and a Lightroom folder or a
-      PDF folder has one row per node, so the walk's share of the cost
-      is larger there. Measure:
-      - a source with one row per document (photos, PDFs) and one with
-        about two (email), as well as a chat;
-      - the largest node of each: a whole catalog, an email account, a
-        busy workspace;
-      - newest 50 under it, and the count.
+      document is a node, so it costs most where each document has few
+      rows: a Lightroom or PDF folder has one row per node, email about
+      two, a chat channel about fifteen.
 
-      **The bar:** each answers in under 200 ms on a warm mac, on a
-      large real library, as `search.md` §"Measuring" measures it.
+      **Measured 2026-12-03** on a synthetic index of 1.2 million rows
+      in a cloud container, through `DoltRepo::ordered_uuids` (what the
+      grid runs, which returns every uuid in order) and a `count(*)`,
+      each the best of three. Each node holds about 300,000 rows. `at:`
+      reads the same rows off one index with no walk, so it is what
+      listing them costs at best:
+
+      | node | `at:` listing | walk listing | walk count | path listing | path count |
+      |---|---|---|---|---|---|
+      | chat channel, 15 rows a node | 1.5 s | 2.5 s | 0.16 s | 2.7 s | 0.23 s |
+      | email mailbox, 2 rows a node | 1.8 s | 3.0 s | 0.46 s | 2.8 s | 0.32 s |
+      | photo folder, 1 row a node | 1.5 s | 3.5 s | 0.85 s | 2.6 s | 0.25 s |
+
+      The walk's columns are for the walk run once (below); the path's,
+      for a stored path over the same rows. Timings moved by up to a
+      third from one run to the next. What they show:
+      - **Listing every row under a large node is slow however the rows
+        are found.** `ordered_uuids` sorts and returns all 300,000
+        uuids, which takes 1.5 s off a single index. The walk adds
+        about 1 to 2 s to that; a path would add about 1 s. Making a
+        large listing fast means not listing every uuid, which is a
+        question for the grid's listing, not for the walk.
+      - **The path wins on counts where nodes hold one row each**:
+        0.25 s against 0.85 s for the photo folder. Where nodes hold
+        fifteen, the walk is as fast or faster.
+      - **The walk as #2241 writes it runs twice**: its clause is
+        `uuid IN (walk) OR parent_uuid IN (walk)`, and SQLite builds
+        the walk once for each side. Every node below the start has its
+        parent in the walk, so `uuid IN (the starting nodes) OR
+        parent_uuid IN (walk)` finds the same rows with one walk. That
+        halved the count for email and photos (0.84 s to 0.46 s, 1.71 s
+        to 0.85 s) and cut the listing by up to a fifth.
+
+      **The bar**, on a large real library as `search.md`
+      §"Measuring" measures it: listing everything under the largest
+      node of each source costs at most twice what `at:` costs for the
+      same rows, and the count stays under a second. A fixed time for
+      the listing is no bar while listing the same rows off one index
+      already takes over a second. On the synthetic index the photo
+      folder misses it: its walk listing is 2.3 times its `at:` listing.
    4. **If the walk meets the bar, nothing more is built.** The path
       below stays a design.
    5. **If it does not, the path replaces the walk's clause in
