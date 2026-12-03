@@ -297,8 +297,9 @@ the backend writes is shaped by one function,
 
 The viewer draws a chip for any explicit link whose href is a handle,
 whoever wrote it, so a `mailto:` link in an email's HTML body is drawn
-as a chip too. That is safe because a chip shows who the href resolves
-to, never the link text ([`chips.md`](chips.md) §"Trust").
+as a chip too. That is safe because a chip on none of your contacts
+shows the link text beside the address it points at, never alone
+([`chips.md`](chips.md) §"Trust").
 
 ## Source contacts: `NormalizedContact`
 
@@ -696,8 +697,9 @@ Everything is in `datalib/ui/src/cards/`:
   §"Drawing a chip"). Plain JavaScript, so the render preview runs it
   too. It mirrors `to_uri` and `from_uri` over the same test cases.
 - `contacts.ts` holds the pure rules, unit-tested in `contacts.test.ts`:
-  `chipLook` (what a chip shows, from the contact if there is one,
-  else the best-ranked source contact, else what the source showed; an
+  `chipLook` (what a chip shows: the contact's name if there is one,
+  else what the document showed beside the address, else the
+  best-ranked source contact's name beside it; an
   address several contacts share is one chip named for them, "Robert
   Picard & Marie Picard" or "Robert Picard & 2 others", led by its
   kind's mark rather than anyone's photo), `chipTooltip` (the chip's
@@ -856,10 +858,11 @@ contacts store (`ContactsReader::filing`, a detached read):
   on Subject (the contact's chip), Phone, Email, Contents (the note
   first), Touched, Type and Channel (`config/browsePresets.ts`).
 
-A chip ranks what the resolver returns: your contact first, then the source
-contacts as `/people` ranked them, then the text the source showed. A
-message's own header is the exception: it shows the name that message
-gave ([`chips.md`](chips.md) §"Trust").
+A chip shows your contact's name; on no contact of yours, the name its
+document showed, beside the address, and where it showed none, the
+source contacts' as `/people` ranked them ([`chips.md`](chips.md)
+§"Trust"). A person's card and its list of sources, where no document
+is shown, use the ranking.
 
 **A source's name for a person is not any one message's.** A chat
 source's record of a person is one row per document; `/people` merges
