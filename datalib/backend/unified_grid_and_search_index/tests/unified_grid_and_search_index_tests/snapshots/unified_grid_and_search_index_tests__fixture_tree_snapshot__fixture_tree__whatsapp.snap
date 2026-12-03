@@ -26,6 +26,12 @@ WhatsApp Chat "Data"  00000000-0000-8a99-9206-1d7e42e1b482 [read] [place]
   WhatsApp Message  0b50e81a-58d0-88ef-81ea-f65ca9d5aac0
 WhatsApp Chat "Worf"  00000000-0000-8b1c-9241-3a10a9e8b6d0 [read] [place]
   WhatsApp Message  0b50e81b-b860-83fd-88c2-2f8ca4d6ba7d
+People "People"  00000000-0000-8b53-b80c-0df195d664b4 [place]
+  Contact "William Riker"  00000000-0000-83c4-ab92-3f0a7e9fbe71 [read]
+  Contact "Data"  00000000-0000-84b6-89f5-797c4490cbc1 [read]
+  Contact "Geordi La Forge"  00000000-0000-8570-b2d4-01ddb9a0aaad [read]
+  Contact "Deanna Troi"  00000000-0000-8cc8-ac11-3319a56c424a [read]
+  Contact "Worf"  00000000-0000-8fd1-a5d1-576e1cc4df4e [read]
 WhatsApp Chat "William Riker"  00000000-0000-8d08-85b0-d2533cc3a460 [read] [place]
   WhatsApp Message  0b50e813-7b00-8228-997a-4b68f85a4eb0
   WhatsApp Message  0b50e814-6560-8132-8c89-474f38b638c6

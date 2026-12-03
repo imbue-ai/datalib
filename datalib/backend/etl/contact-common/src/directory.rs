@@ -19,12 +19,12 @@ pub fn emit_directory(
     ctx: &RenderCtx<'_>,
     unit: &Containers<'_>,
     profile: &ContactRenderProfile,
-    directory: impl FnOnce() -> (Vec<DataNodeRow>, Vec<ContactDoc>),
+    directory: impl FnOnce() -> Result<(Vec<DataNodeRow>, Vec<ContactDoc>)>,
 ) -> Result<()> {
     if !ctx.raw_range().is_stale(unit.render_unit_key) {
         return Ok(());
     }
-    let (places, cards) = directory();
+    let (places, cards) = directory()?;
     for place in places {
         ctx.emit_node(RenderedNode::new(
             place,

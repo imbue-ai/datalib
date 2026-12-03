@@ -166,7 +166,7 @@ fn emit_people(ctx: &RenderCtx<'_>, shared: &Shared) -> Result<()> {
             render_version: RENDER_VERSION,
         },
         &people_profile(shared),
-        || directory(ctx.name, shared),
+        || Ok(directory(ctx.name, shared)),
     )
 }
 
