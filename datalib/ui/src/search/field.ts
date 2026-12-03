@@ -42,7 +42,6 @@ import {
   contactHandles,
   contactLook,
   contactsById,
-  handleValue,
   people,
 } from "@/cards/contacts";
 import { dateCell } from "@/cards/dates";
@@ -195,7 +194,7 @@ function chipDom(chip: ChipRef, shown: string): HTMLAnchorElement {
     chip.kind === "entity"
       ? entityCell(chip.uri, shown, entities.get(chip.uri), null)
       : chip.kind === "person"
-        ? chipCell(chip.handle, handleValue(chip.handle), people.get(chip.handle))
+        ? chipCell(chip.handle, "", people.get(chip.handle))
         : contactCell(
             chip.id,
             shown.startsWith(CONTACT) ? "a contact" : shown,
@@ -340,10 +339,10 @@ const menuField = StateField.define<number | null>({
 });
 
 /// A field chip as `chipActions` takes it: the value typed stands for a
-/// group or step until the resolver answers, and a handle for a person.
+/// group or step until the resolver answers; a person, shown in no
+/// document here, goes by the name their sources give them.
 function asChip(chip: ChipRef, value: string): Chip {
-  const shownAs =
-    chip.kind === "entity" ? value : chip.kind === "person" ? handleValue(chip.handle) : "";
+  const shownAs = chip.kind === "entity" ? value : "";
   return { ref: chip, shownAs };
 }
 

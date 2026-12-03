@@ -1,6 +1,7 @@
 // Who a row names, and the name it showed beside each:
 // `grid_rows.people` in a render store, and `row_people` in the grid
-// index, where a row's author joins them. The person search terms (`To`,
+// index, where a row's author joins them, and the handles of the account
+// that holds a document. The person search terms (`To`,
 // `Cc`, `Bcc`, `Mention`, `Subject`) are derived from this list, so a
 // handle and the name shown beside it are written once, together.
 
@@ -38,6 +39,12 @@ pub enum PersonRole {
     /// On a document's own row: someone the conversation is with, as a
     /// DM's other party or a group's members.
     Member,
+    /// Reacted to it, with the name shown beside the reaction.
+    Reacted,
+    /// On a document's own row: a handle the account that holds the
+    /// document goes by. The index reads these as `me`
+    /// (`account_handles`), and a source's account handles as one person.
+    Account,
 }
 
 impl PersonRole {
@@ -60,6 +67,7 @@ impl PersonRole {
             PersonRole::Bcc => Some(SearchTermKind::Bcc),
             PersonRole::Mentioned => Some(SearchTermKind::Mention),
             PersonRole::Member => Some(SearchTermKind::Subject),
+            PersonRole::Reacted | PersonRole::Account => None,
         }
     }
 }
@@ -93,7 +101,7 @@ impl RowPerson {
     /// The term this person gives the row: their handle; for a member
     /// with none, the name shown, which is what the Subject cell draws.
     /// A recipient or a mention with no handle has nothing to match
-    /// exactly, and gives none.
+    /// exactly, and gives none; a reactor and the account give none.
     pub fn term(&self) -> Option<SearchTerm> {
         let kind = self.role.term_kind()?;
         let value = match (&self.handle, self.role) {
@@ -142,6 +150,13 @@ pub const ROW_PEOPLE_DDL: &[&str] = &[
      handle TEXT, name TEXT)",
     "CREATE INDEX IF NOT EXISTS row_people_by_row ON row_people (row_id)",
     "CREATE INDEX IF NOT EXISTS row_people_by_handle ON row_people (handle, name)",
+    // The numbers that may be one, read by the last digits they share
+    // (`datalib_handle::SHARED_DIGITS`), as the cards' are.
+    "CREATE INDEX IF NOT EXISTS row_people_by_last_digits ON row_people (substr(handle, -7)) \
+     WHERE substr(handle, 1, 4) = 'tel:'",
+    // Each document's account handles, which `account_handles` gathers.
+    "CREATE INDEX IF NOT EXISTS row_people_accounts ON row_people (handle, row_id) \
+     WHERE role = 'account'",
 ];
 
 #[cfg(test)]
@@ -198,6 +213,8 @@ mod tests {
             person(PersonRole::Member, Some("tel:+12025550101"), Some("Troi")),
             person(PersonRole::Member, None, Some("Guinan")),
             person(PersonRole::Author, Some("email:me@e.org"), Some("Me")),
+            person(PersonRole::Reacted, Some("tel:+12025550102"), Some("Data")),
+            person(PersonRole::Account, Some("me:self"), None),
         ]
         .iter()
         .filter_map(RowPerson::term)
@@ -213,6 +230,17 @@ mod tests {
             ]
         );
         assert_eq!(RowPerson::new(PersonRole::To, None, Some("  ")), None);
+    }
+
+    /// The partial index the account lines are read through names the
+    /// role as this build spells it.
+    #[test]
+    fn the_account_index_names_the_accounts_role() {
+        let wanted = format!("WHERE role = '{}'", PersonRole::Account.as_str());
+        assert!(
+            ROW_PEOPLE_DDL.iter().any(|d| d.contains(&wanted)),
+            "{wanted}"
+        );
     }
 
     /// The author joins the row's people in the index; a row with no

@@ -1,10 +1,9 @@
 //! The people the documents carry, as the grid index holds them: each
-//! distinct record of a person once, and a narrow row for each document
-//! that carries it. A render store keeps a whole record per document
-//! (`datalib_schema::source_contacts`), so a person in 30,000 email
-//! threads has 30,000 copies of one record; here it is stored once. How
-//! much they wrote is not here: the grid's rows say it
-//! (`grid_index::AUTHORS_INDEX`).
+//! distinct record of a person once, and a narrow row for the document
+//! that carries it, which is the person's own card (an address book's, a
+//! profile, a chat source's `People`). A chat carries no record of
+//! anyone; who it names is `row_people`. How much they wrote is not here
+//! either: the grid's rows say it (`grid_index::AUTHORS_INDEX`).
 
 use anyhow::{Context, Result};
 use datalib_contact_schema::NormalizedContact;
@@ -17,11 +16,8 @@ pub(super) const DDL: &[&str] = &[
      contact_json TEXT NOT NULL UNIQUE)",
     "CREATE TABLE IF NOT EXISTS contact_record_handles (record_id INTEGER NOT NULL, \
      handle TEXT NOT NULL, PRIMARY KEY (record_id, handle)) WITHOUT ROWID",
-    // `is_own_card`: the document is the contact's own card (an address
-    // book's card, a profile), not one that only names them.
     "CREATE TABLE IF NOT EXISTS document_contacts (document_uuid TEXT NOT NULL, \
-     record_id INTEGER NOT NULL, is_own_card INTEGER NOT NULL, \
-     PRIMARY KEY (document_uuid, record_id)) WITHOUT ROWID",
+     record_id INTEGER NOT NULL, PRIMARY KEY (document_uuid, record_id)) WITHOUT ROWID",
     // A number a record writes without its country code, which makes no
     // handle: its digits (`datalib_handle::home_digits`).
     "CREATE TABLE IF NOT EXISTS contact_record_numbers (record_id INTEGER NOT NULL, \
@@ -95,7 +91,7 @@ pub(super) const INDEXES: &[&str] = &[
      ON contact_record_handles (handle)",
     // And the documents that carry them.
     "CREATE INDEX IF NOT EXISTS document_contacts_by_record \
-     ON document_contacts (record_id, is_own_card)",
+     ON document_contacts (record_id)",
     // The numbers that may be one, read by the last digits they share
     // (`datalib_handle::SHARED_DIGITS`): the full ones, and those without
     // a country code.
@@ -122,9 +118,8 @@ pub(super) const ORPHANED: &[&str] = &[
 
 /// Record that each document carries each contact, `(document_uuid,
 /// contact)`: a record new to the index with its handles and numbers, and
-/// a row for each document that carries it, read against the document's
-/// own grid row, which is written first. Two accounts of one person in
-/// one document are one row, the later winning.
+/// a row for each document that carries it. Two accounts of one person
+/// in one document are one row, the later winning.
 pub(super) async fn insert_page(
     conn: &mut SqliteConnection,
     carried: &[(&str, &NormalizedContact)],
@@ -228,11 +223,9 @@ pub(super) async fn insert_page(
     datalib_sql::values::fetch(
         conn,
         sql_id!("etl.render.grid.upsert_document_contacts"),
-        "INSERT OR REPLACE INTO document_contacts (document_uuid, record_id, is_own_card) \
-         SELECT v.column1, v.column2, EXISTS (SELECT 1 FROM grid_rows g \
-           WHERE g.uuid = v.column1 AND g.contact IS NOT NULL) FROM (",
+        "INSERT OR REPLACE INTO document_contacts (document_uuid, record_id)",
         2,
-        ") AS v",
+        "",
         &carrying,
         |q, (md, id)| q.bind(*md).bind(*id),
     )

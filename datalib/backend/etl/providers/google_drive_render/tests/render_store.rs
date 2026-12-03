@@ -186,7 +186,8 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
             places: &listing.places,
         },
         &inputs,
-    );
+    )
+    .unwrap();
     db.close().await;
 
     assert!(
@@ -326,7 +327,8 @@ fn a_doc_whose_text_is_lost_renders_with_the_loss_on_it() {
             places: &Default::default(),
         },
         &Inputs::default(),
-    );
+    )
+    .unwrap();
     let text = join(&md.sections);
     assert!(
         text.contains("Captain's log, supplemental") && text.contains("not in the mirror"),
@@ -386,7 +388,8 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
             },
         },
         &Inputs::default(),
-    );
+    )
+    .unwrap();
     // kind, name, is a place, read together, parent
     type Role<'a> = (&'a str, Option<&'a str>, bool, bool, Option<&'a str>);
     let roles: Vec<Role> = md

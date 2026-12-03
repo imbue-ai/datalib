@@ -117,7 +117,7 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<
                 places: &listing.places,
             },
             &inputs,
-        );
+        )?;
         ctx.emit_doc(md)
             .with_context(|| format!("store the document for {file_id}"))?;
         render_units.push(RenderUnit {

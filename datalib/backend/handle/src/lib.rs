@@ -453,6 +453,24 @@ impl Handle {
         Self::slack(team?, user?)
     }
 
+    /// The name in what a header showed beside this handle: `Will Riker
+    /// <riker@enterprise.org>` names `Will Riker`, since the handle's own
+    /// value in angle brackets is the handle, and a quoted name loses its
+    /// quotes. Anything else is returned trimmed.
+    pub fn name_in<'a>(&self, shown: &'a str) -> &'a str {
+        let shown = shown.trim();
+        let suffix = format!("<{}>", self.value());
+        let name = match shown.len().checked_sub(suffix.len()) {
+            Some(at) if shown.is_char_boundary(at) && shown[at..].eq_ignore_ascii_case(&suffix) => {
+                shown[..at].trim()
+            }
+            _ => shown,
+        };
+        name.strip_prefix('"')
+            .and_then(|n| n.strip_suffix('"'))
+            .unwrap_or(name)
+    }
+
     /// The handle a display name spells out, when it is one rather than
     /// a name: an address, a number in international form, a handle's
     /// URI or its stored form. A name that spells someone's identifier
@@ -723,7 +741,27 @@ impl fmt::Display for Handle {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
+
+    #[test]
+    fn a_name_shown_with_its_address_is_the_name() {
+        let riker = Handle::email("riker@enterprise.org").unwrap();
+        assert_eq!(
+            riker.name_in("Will Riker <Riker@Enterprise.org>"),
+            "Will Riker"
+        );
+        assert_eq!(
+            riker.name_in("\"Riker, Will\" <riker@enterprise.org>"),
+            "Riker, Will"
+        );
+        assert_eq!(riker.name_in("<riker@enterprise.org>"), "");
+        assert_eq!(riker.name_in(" Number One "), "Number One");
+        assert_eq!(
+            riker.name_in("Q <q@continuum.test>"),
+            "Q <q@continuum.test>"
+        );
+    }
 
     #[test]
     fn a_name_spells_a_handle_only_when_it_is_one() {

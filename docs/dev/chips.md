@@ -117,16 +117,21 @@ member of a group of contacts that has a handle.
 What goes into the look is each kind's own rule, pure and unit-tested:
 
 - **A person** — `chipLook` and `chipTooltip` in `contacts.ts`: the
-  contact's name if a person linked one, else the best-ranked source's
-  name, else what the source showed. A message's own author, in its
-  header, shows the name that message gave instead of the source's
-  (see [Trust](#trust)). A name that spells out an address or another
-  handle the person does not hold is never shown; the chip shows its
-  own identifier instead. Nor is an id a service minted: a Slack,
-  Discord, Signal, Notion, WhatsApp, Facebook or Google account whose
-  only name is its id (a Slack user seen only in a reaction) is "Slack
-  user", and so on, its mark and tooltip saying which
-  (`contacts.ts::namedFor`). A chip not on a contact shows its kind's mark.
+  contact's name alone if a person linked one. Otherwise the name the
+  document or row showed beside the address or number it points at, as
+  a mail client writes a sender: `Will Riker <riker@enterprise.org>`,
+  `Deanna Troi (+15550123456)` (see [Trust](#trust)). Where it showed
+  no name, only the address or nothing at all (the search field, a
+  suggestion to link a handle), the name is the best-ranked source's;
+  with none, the chip is the address alone. An id a service minted
+  (Slack, Discord, Signal, Notion, WhatsApp, Facebook, Google), `me`
+  and an AI model carry no identifier beside the name: no reader
+  checks such an id by eye, and the tooltip has it. A name that spells
+  out an address or another handle the person does not hold is never
+  shown; the chip shows its own identifier instead. Nor is a minted id
+  shown as a name: an account whose only name is its id (a Slack user
+  seen only in a reaction) is "Slack user", and so on, its mark and
+  tooltip saying which (`contacts.ts::namedFor`). A chip not on a contact shows its kind's mark.
   One that is on a contact of yours is blue, and one that is not is
   grey (`chip.css`). Every chip of the contact you marked *This is me*
   carries a small "me" after its name (`ChipLook.me`, `.chip-me`),
@@ -165,25 +170,17 @@ no page styles.
 
 ## Trust
 
-**A chip shows what its href resolves to, never the link text**;
-[the contract](../user/rendered_documents.md#trust-the-href-never-the-text)
-says why. So a body's `[Picard](mailto:phisher@romulan.net)` is a chip
-for the phisher, under the name the sources know them by, with "Shown
-here as “Picard”" in its tooltip, and a link to `datalib:group/slack`
-shows that group's real name. Forging a link can only point at a real
-entity under its real name, which is what any link already does.
-
-**One exception: a message's own header shows the name that message
-gave its author**, as any mail client does, so a forged `From:` shows
-on the forged message and on no other. The source's name for the
-person is decided across everything they wrote, not by any one message
-([`contacts.md`](contacts.md) §"In the UI"). The viewer knows a header
-by its place: `renderDocument.ts` renders what is inside each message's
-box alone, and `chipLinks.js` marks a link opening
-that fragment's first line, an `h2`, with `data-chip-header`. Nothing a
-message carries comes before its header, and the sanitizer takes the
-attribute off any link the plugin did not sign. A body rendered whole,
-as one string rather than as its pieces, has no header chips.
+**A chip never lets a link's text pass for whom its href names**;
+[the contract](../user/rendered_documents.md#trust-the-href) says why.
+A person chip on no contact of yours shows the name its link gave with
+the address beside it, so a body's `[Picard](mailto:phisher@romulan.net)`
+reads "Picard <phisher@romulan.net>", grey, on that document alone. On
+a contact of yours it shows your contact's name, with "Shown here as
+“Picard”" in its tooltip. A forged `From:` is the same case: it shows
+on the forged message, beside the address it came from, and on no
+other. A link to `datalib:group/slack` shows that group's real name.
+Forging a link can only point at a real entity, which is what any link
+already does.
 
 ## Resolving
 

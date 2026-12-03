@@ -570,23 +570,30 @@ that moves to another document takes its terms with it, in one write.
 
 Who the row names besides its author, with the name it showed beside
 each: who an email went to (`to`, `cc`, `bcc`), who a message mentions
-(`mentioned`), and on a document's own row who the conversation is with
-(`member`: a DM's other party, an untitled group's members). A JSON
-array of `{role, handle, name}` (`datalib_schema::row_people`), sorted
-and each once; NULL for nobody. Either `handle` or `name` may be
-missing, not both: a mention carries its handle alone, and a member a
-source names without a handle carries only the name shown.
-chat-common writes it with `GridRow::set_people`, from the same list
-the page's recipients line (`sections.addressed`) is drawn from.
+(`mentioned`), who reacted to it (`reacted`), and on a document's own
+row who the conversation is with (`member`: a DM's other party, an
+untitled group's members) and the handles of the account that holds the
+document (`account`, no name). A JSON array of `{role, handle, name}`
+(`datalib_schema::row_people`), sorted and each once; NULL for nobody.
+Either `handle` or `name` may be missing, not both: a mention carries
+its handle alone, and a member a source names without a handle carries
+only the name shown. chat-common writes it with `GridRow::set_people`,
+from the same list the page's recipients line (`sections.addressed`) is
+drawn from; a render that is not a chat names its account with
+`RenderedDocument::name_account`.
 
 The row's person search terms come from it: `to`, `cc`, `bcc` and
-`mention` by handle, `subject` by handle else by the name shown. The
+`mention` by handle, `subject` by handle else by the name shown. A
+reactor and the account give none: `from:` finds a reaction by its own
+row, and `me` reads the account through `account_handles`. The
 grid index also keeps it as `row_people(row_id, role, handle, name)`,
 one line per person, with the row's author as an `author` line; the
 transaction that rewrites a row's terms rewrites its lines too, so a
 message added to a long chat writes only its own. The search's `names`
-table (every name a handle was seen under) and a conversation's
-Subject chips read those lines.
+table (every name a handle was seen under), `account_handles`, who
+`/people` says a handle is where no card holds it
+([`contacts.md`](contacts.md)) and a conversation's Subject chips read
+those lines.
 
 What may be a term:
 

@@ -98,7 +98,7 @@ pub fn to_chats(parsed: &ParsedSignal, source_id: &str) -> (Vec<NormalizedChat>,
                 source_ref: None,
                 items,
             }],
-            contacts: Vec::new(),
+            account_handles: Vec::new(),
             inputs: inputs.declared(),
         });
     }
