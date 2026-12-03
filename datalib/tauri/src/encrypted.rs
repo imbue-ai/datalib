@@ -215,7 +215,6 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn every_call_reads_the_passphrase_from_stdin() {
@@ -301,7 +300,7 @@ mod tests {
         // The Preboot volume, attached inside `/System/Volumes` on every Mac
         // since Big Sur. Not the Data volume: `/` and `/System/Volumes`
         // report its device too, through the firmlinks.
-        assert!(is_attached(&PathBuf::from("/System/Volumes/Preboot")));
+        assert!(is_attached(Path::new("/System/Volumes/Preboot")));
     }
 
     /// Every bit of the random bytes reaches the key, in letters that
