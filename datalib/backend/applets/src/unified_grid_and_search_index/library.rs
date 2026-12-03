@@ -720,11 +720,13 @@ async fn canonical(
             None => None,
             Some(Kept::Home(e)) if e.is_folder() => {
                 let mut path = vec![node_name(&uuid)];
-                let mut up = e.parent_uuid;
-                while let Some(parent) = up {
-                    up = s.home.entry(&parent).await?.and_then(|p| p.parent_uuid);
-                    path.push(node_name(&parent));
-                }
+                path.extend(
+                    s.home
+                        .folders_above(&uuid)
+                        .await?
+                        .iter()
+                        .map(|f| node_name(f)),
+                );
                 path.push(Area::Home.name().write());
                 path.reverse();
                 alone(path)

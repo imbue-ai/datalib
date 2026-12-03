@@ -223,15 +223,13 @@ impl Store {
         if let Err(why) = self.parent_ok(parent).await? {
             return Ok(Err(why));
         }
-        let mut up = parent.map(str::to_string);
-        while let Some(at) = up {
-            if at == uuid {
+        if let Some(parent) = parent {
+            if parent == uuid || self.folders_above(parent).await?.iter().any(|a| a == uuid) {
                 return Ok(Err(Refused(format!(
                     "{:?} cannot go into itself or a folder in it",
                     entry.name
                 ))));
             }
-            up = self.entry(&at).await?.and_then(|e| e.parent_uuid);
         }
         sql!(
             "home.move_entry",
@@ -257,7 +255,7 @@ impl Store {
             "home.remove_entries",
             "WITH RECURSIVE under(uuid) AS ( \
                  SELECT ?1 \
-                 UNION ALL \
+                 UNION \
                  SELECT c.uuid FROM entries c INDEXED BY entries_by_parent \
                  JOIN under u ON c.parent_uuid = u.uuid) \
              DELETE FROM entries WHERE uuid IN (SELECT uuid FROM under)"
@@ -270,6 +268,21 @@ impl Store {
         .rows_affected();
         self.commit(&format!("remove {:?}", entry.name)).await?;
         Ok(Ok(gone))
+    }
+
+    /// The folders above `uuid`, nearest first, up to *Home*. A folder
+    /// above itself is an error, never a walk that does not end.
+    pub async fn folders_above(&self, uuid: &str) -> Result<Vec<String>> {
+        let mut above: Vec<String> = Vec::new();
+        let mut up = self.entry(uuid).await?.and_then(|e| e.parent_uuid);
+        while let Some(at) = up {
+            if at == uuid || above.contains(&at) {
+                anyhow::bail!("Home's folders loop: {at} is above itself");
+            }
+            up = self.entry(&at).await?.and_then(|e| e.parent_uuid);
+            above.push(at);
+        }
+        Ok(above)
     }
 
     /// `name` trimmed, once `parent` is a folder (or *Home*) and the name
@@ -429,5 +442,49 @@ mod tests {
             assert_eq!(store.entry(&bridge).await.unwrap(), None);
             store.close().await;
         });
+    }
+
+    /// A store whose folders loop, each above the other, which nothing the
+    /// store does can make but a bug or a hand edit can leave: moving a
+    /// folder into the loop fails with an error naming it, and removing a
+    /// folder in it removes the loop. Without the checks, each walks the
+    /// loop forever.
+    #[test]
+    fn a_loop_of_folders_hangs_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        rt().block_on(async {
+            let store = Store::open(&store_path(tmp.path())).await.unwrap();
+            let a = store.make_folder(None, "A").await.unwrap().unwrap();
+            let b = store.make_folder(Some(&a), "B").await.unwrap().unwrap();
+            let c = store.make_folder(None, "C").await.unwrap().unwrap();
+            assert_eq!(store.folders_above(&b).await.unwrap(), [a.as_str()]);
+            datalib_sql::test_sql!("UPDATE entries SET parent_uuid = ? WHERE uuid = ?")
+                .query()
+                .bind(&b)
+                .bind(&a)
+                .execute(&store.pool)
+                .await
+                .unwrap();
+
+            let deadline = std::time::Duration::from_secs(10);
+            let moved = tokio::time::timeout(deadline, store.move_to(&c, Some(&a)))
+                .await
+                .expect("moving a folder into a loop of folders never finished");
+            let why = moved
+                .expect_err("a loop of folders is an error")
+                .to_string();
+            assert!(why.contains("loop"), "{why}");
+
+            let removed = tokio::time::timeout(deadline, store.remove(&a))
+                .await
+                .expect("removing a folder in a loop of folders never finished");
+            assert_eq!(removed.unwrap(), Ok(2));
+            assert_eq!(names_of(&store.children(None).await.unwrap()), ["C"]);
+            store.close().await;
+        });
+    }
+
+    fn names_of(level: &[Entry]) -> Vec<String> {
+        level.iter().map(|e| e.name.clone()).collect()
     }
 }

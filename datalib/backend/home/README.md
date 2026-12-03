@@ -39,6 +39,12 @@ A folder is an entry with no target. There is no order to keep: a folder
 lists its folders first, then its links, each by name as a person reads a
 list. The index on `parent_uuid` answers a folder's listing, whether it
 holds anything, and the walk that removes a folder with what is in it.
+A folder is never above itself: moving one into itself or a folder in it
+is refused. A store that holds such a loop anyway (a bug, a hand edit)
+hangs nothing: walking up from a folder in it fails with an error naming
+the loop (`Store::folders_above`), and removing a folder in it removes
+the loop, since the walk down keeps each entry once (`UNION`, never
+`UNION ALL`).
 Each change is one commit (`doltlite_raw::commit_run`), and the file is
 made by the first one. It is under `datalib_curated/`, so no reset, purge
 or re-download touches it.
