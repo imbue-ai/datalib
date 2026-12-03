@@ -412,10 +412,7 @@ fn book_grid_row(
         .item_count(Some(1))
         .created_at(Some(synth_stamp(&book.n, 0)))
         .author(Some("Thucydides".to_string()))
-        .account(Some("Perseus Digital Library".to_string()))
-        .project(Some(WORK_TITLE.to_string()))
-        .conversation_name(Some(book_title(&book.n)))
-        .conversation_uuid(bk_uuid.to_string())
+        .name(Some(book_title(&book.n)))
         .body(book_text_for_grid(book))
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{DEFAULT_EDITION_URN}:{}/",
@@ -450,10 +447,7 @@ fn chapter_grid_row(
         .item_count(Some(1))
         .created_at(Some(synth_stamp(&book.n, ci)))
         .author(Some("Thucydides".to_string()))
-        .account(Some("Perseus Digital Library".to_string()))
-        .project(Some(WORK_TITLE.to_string()))
-        .conversation_name(Some(conversation_name(&book.n, &chapter.n, edition)))
-        .conversation_uuid(ch_uuid.to_string())
+        .name(Some(conversation_name(&book.n, &chapter.n, edition)))
         .body(chapter_text_for_grid(chapter, edition))
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{WORK_URN}.{}:{bi}.{ci_u}/",
@@ -498,10 +492,6 @@ fn section_grid_row(
         .source_label("Perseus")
         .created_at(Some(created_at))
         .author(Some("Thucydides".to_string()))
-        .account(Some("Perseus Digital Library".to_string()))
-        .project(Some(WORK_TITLE.to_string()))
-        .conversation_name(Some(conversation_name(&book.n, &chapter.n, edition)))
-        .conversation_uuid(ch_uuid.to_string())
         .message_index(Some(idx))
         .body(text.to_string())
         .source_url(Some(format!(

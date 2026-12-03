@@ -187,8 +187,10 @@ A subagent's transcript is its own document, titled
 `<its title> — subagent of <parent title>`. No `edges` row links it to
 the parent's `Agent` call.
 
-The grid's `project` column is the last component of the session's
-`cwd` — what a person would call the project. A session bridged to a
+A session sits under its project, a node of kind `Claude Code Project`
+keyed by the session's `cwd` and named by its last component — what a
+person would call the project — which `project:` finds by that name. A
+session bridged to a
 cloud session gets `https://claude.ai/code/<cse_id>` as its link.
 
 ## Identity

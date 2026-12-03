@@ -252,12 +252,6 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
             "rendered at least 3 docs, got {}",
             docs.len()
         );
-        assert!(
-            docs.iter()
-                .flat_map(|d| d.rows.iter())
-                .all(|r| r.account.as_deref() == Some("data@enterprise.starfleet.test")),
-            "every message row names the export's owner as its account"
-        );
 
         // ── shares + comments → one thread per post ──────────────
         let mut post_docs: Vec<RenderedDocument> = Vec::new();
@@ -413,13 +407,6 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
             "every skill on the page: {md_skills}"
         );
         assert_eq!(skill_docs[0].rows.len(), 3, "the page and a row per skill");
-        assert!(
-            skill_docs[0]
-                .rows
-                .iter()
-                .all(|r| r.account.as_deref() == Some("data@enterprise.starfleet.test")),
-            "every skill row names the export's owner as its account"
-        );
 
         // ── connections → contacts ───────────────────────────────
         let mut contact_docs: Vec<RenderedDocument> = Vec::new();

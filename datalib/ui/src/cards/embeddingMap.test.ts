@@ -25,8 +25,6 @@ const point = (over: Partial<MapPoint> = {}): MapPoint => ({
   source_id: "slack",
   kind: "Slack Thread",
   created_at: "2025-03-04T05:06:07Z",
-  account: "",
-  channel: "",
   ...over,
 });
 
@@ -63,7 +61,7 @@ describe("legendFor", () => {
       point({ created_at: null }),
     ];
     expect(legendFor(pts, "year").map((e) => e.key)).toEqual(["2025", "2023", "(none)"]);
-    expect(categoryOf(point({ account: "" }), "account")).toBe("(none)");
+    expect(categoryOf(point({ kind: "" }), "kind")).toBe("(none)");
   });
 });
 

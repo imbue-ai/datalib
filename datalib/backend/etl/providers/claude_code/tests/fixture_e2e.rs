@@ -225,7 +225,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     let title_of = |d: &RenderedDocument| {
         d.rows
             .iter()
-            .find_map(|r| r.conversation_name.clone())
+            .find_map(|r| r.name.clone())
             .unwrap_or_default()
     };
     let by_title = |needle: &str| {
@@ -260,10 +260,10 @@ async fn the_tng_fixture_ingests_and_renders() {
     ] {
         assert!(kinds.contains(k), "missing {k} in {kinds:?}");
     }
-    assert!(s1
-        .rows
-        .iter()
-        .all(|r| r.project.as_deref() == Some("enterprise")));
+    assert!(
+        s1.data_nodes.iter().all(|n| n.parent_uuid.is_some()),
+        "the session sits under its project"
+    );
     assert!(
         s1.rows
             .iter()
@@ -394,7 +394,7 @@ async fn a_render_reads_a_page_at_a_time_and_only_what_changed() {
             STANZA,
             &progress,
             &mut |md| {
-                titles.extend(md.rows.iter().find_map(|r| r.conversation_name.clone()));
+                titles.extend(md.rows.iter().find_map(|r| r.name.clone()));
                 Ok(())
             },
             &mut |render_units| {

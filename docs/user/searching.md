@@ -126,12 +126,14 @@ for every document of a source; `--document <id>` for one, `--at
 The keys for what a row is and where it lives are `source:` (a
 source by its id in the config; also `source_id:`), `kind:` (`Email`,
 `Slack Message`, …), `subject:` (also `conversation:`), `channel:`,
-`account:`, `project:`, `id:` (a row by the id its source gave it),
+`account:` (an email account), `project:` (a project, a repository, a
+folder a source files its conversations in), `id:` (a row by the id its
+source gave it),
 `datalib_node_id:` (anything in the Library by Datalib's id for it, and
 everything under it; also `datalib_document_id:`), `at:` (what is
-directly in a place, below), and the id of any other column the grid
-shows (`created_at:`, …), `org:` (an organization: a Claude org, a
-Slack workspace, a Discord server; also `org_name:`) but a contact card's name, email
+directly in a place, below), `org:` (an organization: a Claude org, a
+Slack workspace, a Discord server; also `org_name:`), and the id of any
+other column the grid shows (`created_at:`, …) but a contact card's name, email
 and phone: `with:` finds a card by any of those (below). These match the
 whole value as stored, case and all: `kind:Email`, not `kind:email`. A
 uuid is the one exception: 32 hex digits, with or without the four
@@ -150,6 +152,14 @@ row in it: a thread, a conversation, a page and its comments. A Slack
 thread, and a Notion comment thread, is named for its first line.
 `channel:*` keeps everything under any channel, and `-channel:*`
 everything under none.
+
+`project:`, `org:` and `account:` work the same way, each on its own
+kind of thing. `project:` finds a Claude, Claude Code or Codex
+project, a GitHub repository or GitLab project, a Todoist project, a
+Google Takeout product (`project:"Google Chat"`) or a Facebook inbox or
+group (`project:Messenger`). `org:` finds a Claude organization, a Slack
+workspace or a Discord server, and `account:` an email account, each by
+the name the source shows.
 
 `id:` takes the id as the source spells it: an email's id in Gmail or
 on a JMAP server (not its `Message-ID` header), a Notion page's id, a

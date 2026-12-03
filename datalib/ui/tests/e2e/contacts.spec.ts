@@ -34,7 +34,6 @@ const CONTACT = "Number One";
 
 type Row = {
   uuid: string;
-  conversation_uuid: string;
   document_uuid: string | null;
   message_index: number | null;
 };
@@ -53,7 +52,7 @@ async function openMessageBy(page: Page, request: APIRequestContext, handle: str
   const message = rows.find((r) => r.document_uuid && r.message_index != null);
   expect(message, `the fixture must have a message by ${handle}`).toBeTruthy();
   await page.goto(EVERY_ROW);
-  await searchAndAwaitResults(page, `datalib_node_id:${message!.conversation_uuid}`);
+  await searchAndAwaitResults(page, `datalib_node_id:${message!.document_uuid}`);
   await untilGridLoaded(page);
   await openRowByUuid(page, message!.uuid);
 }
@@ -500,8 +499,8 @@ test("what you say about a document is found by search at once", async ({ page, 
     const r = await request.get(
       `/applet/unified_grid_and_search_index/search?q=${encodeURIComponent(q)}&limit=1000`,
     );
-    const rows = ((await r.json()) as { rows: { conversation_uuid: string }[] }).rows;
-    return rows.some((x) => `datalib:doc/${x.conversation_uuid}` === doc);
+    const rows = ((await r.json()) as { rows: { document_uuid: string | null }[] }).rows;
+    return rows.some((x) => `datalib:doc/${x.document_uuid}` === doc);
   };
   expect(await finds(`label:"${label}"`)).toBe(true);
   expect(await finds("rating:4")).toBe(true);

@@ -388,7 +388,7 @@ mod tests {
         assert!(kinds.contains(&Kind::From) && kinds.contains(&Kind::Cc));
         assert!(kinds.contains(&Kind::Author) && kinds.contains(&Kind::About));
         assert!(!key("from").unwrap().kinds().contains(&Kind::About));
-        assert!(!kinds.contains(&Kind::Label) && !kinds.contains(&Kind::Name));
+        assert!(!kinds.contains(&Kind::Label) && !kinds.contains(&Kind::Title));
         assert!(kinds.contains(&Kind::Bcc) && kinds.contains(&Kind::Mention));
         assert!(kinds.contains(&Kind::Pictured), "someone in a photo");
         assert!(!kinds.contains(&Kind::Keyword) && !kinds.contains(&Kind::Collection));

@@ -293,8 +293,6 @@ fn build_chat(
         external_id: Some(conv_id.clone()),
         source_url: Some(format!("https://chatgpt.com/c/{conv_id}")),
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: chat_uuid,

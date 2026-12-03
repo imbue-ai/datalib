@@ -13,6 +13,7 @@ use datalib_etl_facebook::ingest::schema_raw::{MESSENGER_MESSAGES_TABLE, MESSENG
 use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_link_dest};
 use datalib_etl_render::inputs::Inputs;
 use datalib_handle::Handle;
+use datalib_schema::data_nodes::DataNodeRow;
 use serde_json::Value;
 
 use datalib_schema::problems::{Problem, Reason, Severity};
@@ -182,24 +183,23 @@ fn conversation(
     note_senders_not_listed(&mut items, &participants);
 
     let chat = ids::conversation(&owner.source_id, row_id);
+    let folder = str_field(t, "folder").unwrap_or("inbox");
     NormalizedChat {
         named_after: named_after(thread, &participants, owner, &people),
         account_handles: owner.account_handles(),
         inputs: inputs.declared(),
         id: format!("conversation:{row_id}"),
-        containers: Vec::new(),
+        containers: vec![inbox_node(&owner.source_id, folder)],
         filed_under: Vec::new(),
         chat_uuid: chat.uuid.clone(),
         display: display(row_id, thread, &participants, owner),
         title: None,
         author: None,
         account: owner.account.clone(),
-        project: Some(folder_label(str_field(t, "folder").unwrap_or("inbox"))),
+        project: Some(folder_label(folder)),
         external_id: Some(chat.natural_key),
         source_url: None,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             document_uuid: chat.uuid,
             source_ref: None,
@@ -321,6 +321,18 @@ fn named_after(
             NamedPerson { shown, handle }
         })
         .collect()
+}
+
+/// The Messenger folder a conversation is filed in, as Facebook's own
+/// inboxes: a place a person opens. It owns itself, and is emitted once
+/// (`processor::places`).
+fn inbox_node(source_id: &str, folder: &str) -> DataNodeRow {
+    let id = ids::inbox(source_id, folder);
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::FACEBOOK_INBOX)
+        .named(Some(folder_label(folder)))
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+        .owning_itself()
 }
 
 fn folder_label(folder: &str) -> String {

@@ -6,14 +6,12 @@ expression: source.render()
   title: People
 00000000-0000-83c4-ab92-3f0a7e9fbe71  Contact
   title: William Riker
-  name: People
   about: Number One
   about: Will Riker (Starfleet)
   about: William Riker
   about: tel:+17015550101
 00000000-0000-84b6-89f5-797c4490cbc1  Contact
   title: Data
-  name: People
   about: Data
   about: tel:+17015550102
 00000000-0000-84f0-8faa-a404dacb63b6  WhatsApp Chat
@@ -26,7 +24,6 @@ expression: source.render()
   author: WhatsApp user …0108
 00000000-0000-8570-b2d4-01ddb9a0aaad  Contact
   title: Geordi La Forge
-  name: People
   about: Geordi La Forge
   about: tel:+17015550103
 00000000-0000-8891-ab80-dd17e867538b  WhatsApp Chat
@@ -113,7 +110,6 @@ expression: source.render()
   author: Worf
 00000000-0000-8cc8-ac11-3319a56c424a  Contact
   title: Deanna Troi
-  name: People
   about: Deanna Troi
   about: tel:+17015550105
 00000000-0000-8d08-85b0-d2533cc3a460  WhatsApp Chat
@@ -139,6 +135,5 @@ expression: source.render()
   author: William Riker
 00000000-0000-8fd1-a5d1-576e1cc4df4e  Contact
   title: Worf
-  name: People
   about: Worf
   about: tel:+17015550104

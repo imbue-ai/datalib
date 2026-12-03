@@ -33,14 +33,19 @@ function isRemoteHost(url: string): boolean {
   }
 }
 
-type EmailRow = { uuid: string; kind: string; conversation_name: string; document_uuid: string };
+type EmailRow = {
+  uuid: string;
+  kind: string;
+  document_ref?: { label: string } | null;
+  document_uuid: string;
+};
 
 async function marketingEmail(page: Page): Promise<EmailRow> {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=1000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: EmailRow[] };
   const email = rows.find(
-    (r) => r.kind === "Email" && r.conversation_name === "Your shore leave awaits!",
+    (r) => r.kind === "Email" && r.document_ref?.label === "Your shore leave awaits!",
   );
   expect(email, "the fixture's Risa marketing email").toBeDefined();
   return email!;

@@ -217,9 +217,7 @@ fn grid_row(
         // A grid of photos newest first means newest taken, not edited.
         .touched_at(photo.captured_at.clone().or(photo.edited_at_utc.clone()))
         .author(photo.creator.clone())
-        .channel(photo.folder.clone())
-        .conversation_name(Some(subject(photo)))
-        .conversation_uuid(photo.uuid.clone())
+        .name(Some(subject(photo)))
         .body(photo.caption.clone().unwrap_or_default())
         .document_uuid(Some(photo.uuid.clone()))
         .upstream_id(Some(image.id_global.clone()))

@@ -47,17 +47,17 @@ const RANKS: &[(&str, Rank)] = &[
     ("grid_rows_by_source_id", Rank::Source),
     ("grid_rows_by_is_document", Rank::Flag),
     ("grid_rows_by_kind", Rank::Many),
-    ("grid_rows_by_account", Rank::Many),
-    ("grid_rows_by_project", Rank::Many),
     ("grid_rows_by_diff_status", Rank::Many),
     ("grid_rows_by_place", Rank::Some),
     ("grid_rows_by_author", Rank::Some),
-    ("grid_rows_by_conversation", Rank::Few),
+    ("grid_rows_in_document", Rank::Few),
     ("grid_rows_by_parent", Rank::Few),
     ("grid_rows_by_notion_page", Rank::Few),
     ("grid_rows_by_h3", Rank::Few),
-    ("grid_rows_by_document", Rank::Few),
-    ("grid_rows_by_document_source", Rank::Few),
+    // Read by no search, only by name: said to hold more than
+    // `grid_rows_in_document`, whose order a search of a document's rows
+    // wants.
+    ("grid_rows_by_document", Rank::Some),
     ("grid_rows_by_upstream_id", Rank::One),
 ];
 
@@ -190,7 +190,7 @@ mod tests {
                 .unwrap();
             let rows = test_sql!(
                 "EXPLAIN QUERY PLAN SELECT author, count(*) FROM grid_rows \
-                 WHERE source_id = 'a' AND project = 'b' GROUP BY 1"
+                 WHERE source_id = 'a' AND kind = 'b' GROUP BY 1"
             )
             .query()
             .persistent(false)
@@ -199,18 +199,18 @@ mod tests {
             .unwrap();
             rows[0].get::<String, _>("detail")
         };
-        let by_project = "SEARCH grid_rows USING INDEX grid_rows_by_project (project=?)";
-        assert_eq!(plan().await, by_project);
+        let by_kind = "SEARCH grid_rows USING INDEX grid_rows_by_kind (kind=?)";
+        assert_eq!(plan().await, by_kind);
 
         let mut conn = writer.acquire().await.unwrap();
         crate::grid_index::drop_search_indexes(&mut conn)
             .await
             .unwrap();
-        assert_ne!(plan().await, by_project);
+        assert_ne!(plan().await, by_kind);
         crate::grid_index::create_search_indexes(&mut conn, &|_: &str| {})
             .await
             .unwrap();
-        assert_eq!(plan().await, by_project);
+        assert_eq!(plan().await, by_kind);
         drop(conn);
         reader.close().await;
         crate::grid_index::close_index(writer).await.unwrap();

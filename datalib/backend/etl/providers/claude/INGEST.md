@@ -302,10 +302,11 @@ load-bearing rather than merely absent: `render::parse::parse_loaded`
 reads it as "this payload is already export-shaped" and skips
 `normalize_to_export_shape`, which would otherwise stamp the row
 `_source: {via: "claude.ai/api", org_uuid: ""}` — a lie about its
-provenance and an empty org on every grid row. A conversation whose
-payload happens to carry its own `_source.org_uuid` (an export produced
-from our own API mirror) still gets its org onto the grid row: that is
-read from the payload, not the column.
+provenance, and an organization with an empty uuid above the
+conversation in the grid's tree. A conversation whose payload happens
+to carry its own `_source.org_uuid` (an export produced from our own API
+mirror) still sits under its organization: render reads that from the
+payload, not the column.
 
 Projects are the other way round — the render side reads a project's
 org from the **column** — so `_source.org_uuid` / `_source.org_name`
@@ -450,11 +451,12 @@ only ever enriched when the API *detail-fetches* it, and the whole point
 above is that it mostly won't.
 
   * **`org_uuid` / `org_name`.** An export carries no organization, so
-    those columns are NULL on export-ingested rows and the Org grid
-    column is empty for them. They fill in per conversation as the API
-    re-fetches it. This is not wrong — the row really did come from
-    somewhere with no org — but a mixed store shows Org only for the
-    part the API has touched.
+    those columns are NULL on export-ingested rows, and render puts such
+    a conversation under no organization node: the grid's In column
+    names none for it, and `org:` does not find it. They fill in per
+    conversation as the API re-fetches it. This is not wrong — the row
+    really did come from somewhere with no org — but in a mixed store
+    only the part the API has touched sits under its organization.
   * **Attachments.** Export rows have no CAS edges (there are no bytes
     in an export to hash), so their attachments keep rendering as
     un-fetched until the same re-fetch happens.

@@ -281,7 +281,6 @@ pub fn emit_people(
             source_label: profile.source_label.to_string(),
             contact_kind: datalib_etl_contact_common::kinds::CONTACT,
             contact_entity_kind: profile.user_entity_kind,
-            account: None,
             render_version: profile.render_version,
         },
         || Ok(account_directory(parsed.account.as_ref(), stanza, ids)),

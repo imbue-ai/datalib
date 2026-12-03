@@ -20,6 +20,7 @@ pub const KIND_THINKING: &str = "thinking_block";
 pub const KIND_TOOL_USE: &str = "tool_use";
 pub const KIND_TOOL_RESULT: &str = "tool_result";
 pub const KIND_BLOCK: &str = "content_block";
+pub const KIND_ORGANIZATION: &str = "organization";
 pub const KIND_PROJECT: &str = "project";
 pub const KIND_PROJECT_DESCRIPTION: &str = "project_description";
 pub const KIND_PROJECT_INSTRUCTIONS: &str = "project_instructions";
@@ -38,6 +39,12 @@ pub fn conversation(source_id: &str, conversation_uuid: &str) -> Identity {
         conversation_uuid.to_string(),
         None,
     )
+}
+
+/// An Anthropic organization a login belongs to: a personal plan or a
+/// Team workspace.
+pub fn organization(source_id: &str, org_uuid: &str) -> Identity {
+    IDS.mint(source_id, KIND_ORGANIZATION, org_uuid.to_string(), None)
 }
 
 pub fn message(source_id: &str, message_uuid: &str, date_ms: Option<i64>) -> Identity {

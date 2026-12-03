@@ -129,12 +129,13 @@ filters on:
 The stamp puts a key's rows in the order the grid shows, `is_document` and
 `uuid` let the listing be answered without the row, and `source_id` lets
 the key beside `source:` be too. A key whose one value many rows share
-(`kind`, `account`, `project`, `change`, and the place, the parent and
-the conversation `at:`, `channel:` and `subject:` read) ends in `source_id`; one whose
+(`kind`, `change`, and the place, the parent and the document `at:`,
+`channel:`, `project:`, `org:`, `account:` and `subject:` read) ends in
+`source_id`; one whose
 value names one thing (`id`, `notion_page`) has few rows to read. Each is
 about 0.1 GB on a 1.2M-row index, `source_id` about 22 MB of it.
 
-A filter with no index (`email:`, `org:`) and a negated key read
+A filter with no index (`email:`) and a negated key read
 every row of whatever else the search names, or of the table.
 
 ### What the planner is told
@@ -210,8 +211,8 @@ that changes one says which:
 It measures what a store holds when it runs, so two libraries plan one
 statement two ways ([`etl/README.md`](../../datalib/backend/etl/README.md)
 §"Indexes"), and it was measured to be wrong here. On a library of 1.2M
-rows in 21 sources it took 133 s over `grid_rows`, rated `channel` at
-64,760 rows a value against a source's 58,592, and so started at the
+rows in 21 sources it took 133 s over `grid_rows`, rated the
+`channel` column it then had at 64,760 rows a value against a source's 58,592, and so started at the
 source. The same plain statements, each given up at 30 s:
 
 | search | nothing said | `ANALYZE` | ranks |

@@ -47,9 +47,6 @@ pub struct ContactRenderProfile {
     /// `entity_kind` component of the `datalib_id` recipe that minted
     /// `doc_uuid`.
     pub contact_entity_kind: &'static str,
-    /// Whose mirror this is — the `account` column on every row. A
-    /// LinkedIn export names its owner; a `.vcf` file names nobody.
-    pub account: Option<String>,
     /// Bumped by the provider when its contact rendering changes
     /// meaningfully; stamped into the store so a re-run invalidates
     /// stale docs.
@@ -623,8 +620,6 @@ fn build_grid_row(
 ) -> Option<GridRow> {
     let contact = &doc.contact;
     let title = display_or_id(doc).to_string();
-    // The contact is the document, so it is its own conversation; the
-    // address book it is filed in is the channel.
     GridRow::builder()
         .uuid(doc.doc_uuid.clone())
         .provider(profile.provider)
@@ -637,10 +632,7 @@ fn build_grid_row(
         .contact(Some(title.clone()))
         .email(first_value(contact, Medium::Email).map(str::to_string))
         .phone(first_value(contact, Medium::Phone).map(str::to_string))
-        .account(profile.account.clone())
-        .channel(Some(doc.group_label.clone()))
-        .conversation_name(Some(title))
-        .conversation_uuid(doc.doc_uuid.clone())
+        .name(Some(title))
         .body(summary(contact))
         .source_url(contact.source_url.clone())
         .upstream_id(Some(contact.key.clone()).filter(|k| !k.is_empty()))
@@ -728,7 +720,6 @@ mod tests {
             source_label: "LinkedIn".to_string(),
             contact_kind: crate::kinds::CONTACT,
             contact_entity_kind: "contact",
-            account: Some("jlp@enterprise.test".to_string()),
             render_version: 1,
         }
     }
@@ -1026,17 +1017,14 @@ mod tests {
             "the name is the Contact cell"
         );
         assert!(row.preview.contains("Starfleet"));
-        assert_eq!(row.conversation_name.as_deref(), Some("Jean-Luc Picard"));
+        assert_eq!(row.name.as_deref(), Some("Jean-Luc Picard"));
         assert_eq!(
-            row.conversation_uuid, row.uuid,
+            row.document_uuid.as_deref(),
+            Some(row.uuid.as_str()),
             "the contact is the document"
         );
-        assert_eq!(row.channel.as_deref(), Some("LinkedIn Connections"));
         assert_eq!(row.contact.as_deref(), Some("Jean-Luc Picard"));
         assert_eq!(row.author, None, "nobody wrote a contact");
-        // The profile's account, not the source name: a source name is
-        // not a login and polluted every `account:` filter.
-        assert_eq!(row.account.as_deref(), Some("jlp@enterprise.test"));
     }
 
     fn stored(content_type: &str) -> Photo {

@@ -503,7 +503,6 @@ mod tests {
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Message"))
             .source_label("Test")
-            .conversation_uuid("chat")
             .body(text)
             .author(Some(author.to_string()))
             .build()

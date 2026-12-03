@@ -410,7 +410,7 @@ was read stays in the copy.
 ### Reading the copy
 
 - One rendered document per child, titled with the child's name, holding every entry for that child: a heading per day, then each entry in clock order with its time, its kind, who logged it, Baby Connect's sentence for it (`Txt`) and the note typed with it (`n`). A child with no entry has no document.
-- Grid rows: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). The row's `channel` is the child's name and `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
+- Grid rows: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). Each entry is a row of its child's document, so the grid's Document column shows the child's name; `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
 - No time series and no occurrences are rendered: a weight or a temperature is an entry with text, not a number over time.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `entries` holds the entries, `kids` the children, `users` the people who logged them.
 - An entry's child is `payload.Kid`, and who logged it is `payload.By`; both are Baby Connect ids that join `kids.id` and `users.id` once cast to text. The ids are numbers larger than 2^53, so compare them as text, never as floating-point numbers.
@@ -1057,8 +1057,12 @@ document of kind `Project`, with a `Project Knowledge` section per
 knowledge document. Inside a conversation, each message and each
 thinking or tool step is a row: `User Input` (what the account typed),
 `LLM Response` (by the conversation's model), `LLM Thinking` and `Tool
-Call`. A conversation in a Project sits inside that Project. Nothing is
-rendered as a time series or occurrences.
+Call`. A conversation in a Project sits inside that Project, which
+`project:` finds by name. A conversation or a Project the API
+downloaded sits under its organization, a node of kind `Claude
+Organization` that `org:` finds by name; one from an export names no
+organization and sits under none. Nothing is rendered as a time series
+or occurrences.
 
 The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`,
 with attachment bytes in `blobs.sqlite` beside it. Conversations are in
@@ -1164,10 +1168,10 @@ Each session file is one document, grid `kind` `Claude Code Session`: a
 session, or one subagent's transcript, which sits inside its session
 and is titled `<its title> — subagent of <session title>`. Sessions sit
 in a `Claude Code Project` named after the last part of their working
-directory. Each line is a row: `User Input` (what the person typed, by
-"Me"), `LLM Response` (by the model), `LLM Thinking`, `Tool Call`, `Tool
-Result`, `Harness Message` (what Claude Code wrote in the person's
-place), `Agent Prompt` (a subagent's brief) and `System`. Nothing is
+directory, which `project:` finds by that name. Each line is a row:
+`User Input` (what the person typed, by "Me"), `LLM Response` (by the
+model), `LLM Thinking`, `Tool Call`, `Tool Result`, `Harness Message`
+(what Claude Code wrote in the person's place), `Agent Prompt` (a subagent's brief) and `System`. Nothing is
 rendered as a time series or occurrences.
 
 The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`.
@@ -1267,9 +1271,9 @@ mirror.
 Each rollout is one document, grid `kind` `Codex Thread`. A sub-agent
 thread is a document of its own that sits inside its parent thread's,
 with the parent's title in its name. Threads sit in a `Codex Project`
-named after the last part of their working directory. Rows, in line
-order: `User Input` (what the person typed, by "Me"), `LLM Response`
-(by the turn's model), `LLM Thinking`, `Tool Call`, `Tool Result`,
+named after the last part of their working directory, which `project:`
+finds by that name. Rows, in line order: `User Input` (what the person
+typed, by "Me"), `LLM Response` (by the turn's model), `LLM Thinking`, `Tool Call`, `Tool Result`,
 `Harness Message` (what Codex put under the user or developer role) and
 `System` (a compaction note). Nothing is rendered as a time series or
 occurrences.
@@ -1434,9 +1438,10 @@ From `.vcf` files (`vcf`):
 - **One document per card.** A person's card renders with grid `kind`
   `Contact`; a group card (vCard 4 `KIND:group`, or Apple's and
   Fastmail's `X-ADDRESSBOOKSERVER-KIND:GROUP`) renders as `Contact
-  group`. The grid's `channel` is the address book's name, and each
-  contact is its own conversation. Nothing else is rendered: no time
-  series, no occurrences.
+  group`. Each card is its own document, under its address book where
+  the raw store names one: a node of kind `Address book`, whose name the
+  grid's In column shows. Nothing else is rendered: no time series, no
+  occurrences.
 - **The raw store** is `<data_root>/<source id>/ingest/entities.doltlite_db`.
   The cards are in `contacts`, one row per vCard, the whole card as text
   in `json_extract(payload, '$.vcard')`. Group membership is already
@@ -1782,10 +1787,12 @@ description) and `Facebook Photo` rows; `Facebook Comments` with
 with `Facebook Reaction`; `Facebook Conversation` with `Facebook
 Message` (and `Facebook Reaction` for a reaction on a message); and
 `Contact` for a friend, each under the source's one `People` place
-(kind `People`), which has no record in the export. A conversation's project says which Messenger
-folder Facebook filed it in (`Messenger`, `Messenger · requests`,
-`Messenger · filtered`, `Messenger · end-to-end encrypted`, …). It
-renders no time series.
+(kind `People`), which has no record in the export. A conversation
+sits under the Messenger folder Facebook filed it in, a node of kind
+`Facebook Inbox` (`Messenger`, `Messenger · requests`, `Messenger ·
+filtered`, `Messenger · end-to-end encrypted`, …), and a group post
+under its group, a node of kind `Facebook Group`; `project:` finds
+either by name (`project:Messenger`). It renders no time series.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`,
 and every JSON file of the export is a table in it, named after the
@@ -2098,7 +2105,7 @@ steps and activity; respiration and SpO₂; training and fitness), one
 daily log with a section per day, one page per activity, and one page
 of records. Grid `kind` values: `Garmin Weight` (the overview),
 `Garmin Device`, `Garmin Metrics`, `Garmin Daily Log`, `Garmin Day`,
-`Garmin Activity` (its type in `channel`), `Garmin Records`,
+`Garmin Activity` (its type on its text's second line), `Garmin Records`,
 `Garmin Record`, `Garmin Badge`, `Garmin Gear`, `Garmin Workout`,
 `Garmin Goal`.
 
@@ -2167,7 +2174,7 @@ latchkey auth set github -H "Authorization: Bearer $(pbpaste)"
 
 ### Reading the copy
 
-One rendered document per pull request, holding its description, reviews, general comments and inline review comments. In the grid, the pull request's own row has `kind = "GitHub PR"` and carries the description, so the description has no row of its own. Each comment gets a row of its own: `"GitHub Review"` for a review, `"GitHub PR Comment"` for a comment in the pull request's conversation, and `"GitHub Review Comment"` for an inline comment on the diff. Every row of one pull request shares its `conversation_uuid`. Nothing is rendered as a time series or as occurrences.
+One rendered document per pull request, holding its description, reviews, general comments and inline review comments. In the grid, the pull request's own row has `kind = "GitHub PR"` and carries the description, so the description has no row of its own. Each comment gets a row of its own: `"GitHub Review"` for a review, `"GitHub PR Comment"` for a comment in the pull request's conversation, and `"GitHub Review Comment"` for an inline comment on the diff. Every row of one pull request shares its `document_uuid`, and the pull request sits under its repository, a node of kind `GitHub repository` that `project:` finds by its full name. Nothing is rendered as a time series or as occurrences.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `pull_requests` holds one row per pull request. Its comments are in `issue_comments`, `pr_reviews` and `pr_review_comments`, each joined to it on `(repo_full_name, pr_number)`.
 
@@ -2202,7 +2209,7 @@ latchkey auth set gitlab -H "PRIVATE-TOKEN: $(pbpaste)"
 
 ### Reading the copy
 
-One rendered document per merge request, with its description and its discussions unrolled into separate notes. In the grid, the merge request's own row has `kind = "GitLab MR"` and carries the description. Each note a person wrote gets a row of its own: `"GitLab Inline Note"` for a note on the diff, and `"GitLab Discussion Note"` for any other note. Every note after the first in a discussion is a reply to that first note. Every row of one merge request shares its `conversation_uuid`. Nothing is rendered as a time series or as occurrences.
+One rendered document per merge request, with its description and its discussions unrolled into separate notes. In the grid, the merge request's own row has `kind = "GitLab MR"` and carries the description. Each note a person wrote gets a row of its own: `"GitLab Inline Note"` for a note on the diff, and `"GitLab Discussion Note"` for any other note. Every note after the first in a discussion is a reply to that first note. Every row of one merge request shares its `document_uuid`, and the merge request sits under its project, a node of kind `GitLab project` that `project:` finds by its full path. Nothing is rendered as a time series or as occurrences.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `merge_requests` holds one row per merge request. Its notes are not in a table of their own. Each `discussions` row is one thread, and the thread's notes are in the row's `payload` under `notes`, joined to the merge request on `(project_full_path, mr_iid)`. Use `json_each(payload, '$.notes')` to read them one by one, and skip notes whose `system` is true to get what a person wrote.
 
@@ -2776,6 +2783,11 @@ and photos together). Grid `kind` values, document first:
 | `My Maps Map` | `My Maps Pin`, `My Maps Line`, `My Maps Shape`, `My Maps Placemark`, plus a `Note` or `Description` |
 | `Play Books Book` | `Play Books Note`, `Play Books Highlight`, `Play Books Bookmark`, `Play Books Listening Position`, `Play Books Entry`, plus a `Note` |
 
+Each document sits under its product, a node of kind `Google Product`
+named `Google Chat`, `Google Voice`, `Gemini`, `YouTube`, `Google Maps`,
+`My Maps` or `Play Books`, which `project:` finds by that name
+(`project:"Google Chat"`).
+
 It renders no time series. The raw store is
 `<data_root>/<group id>/ingest/entities.doltlite_db`, with attachment
 bytes in `blobs.sqlite` beside it. Chat is `chat_messages` (with
@@ -2990,7 +3002,7 @@ copy without it, and `name` to override what the device says.
 The render writes one page for the whole source: a chart per quantity
 (particulates, AQI, CO₂, temperature, humidity, VOC) and a section per
 monitor. Grid `kind` values: `Sensor Timeseries` (the page) and
-`Sensor Device` (one row per monitor, its name in `channel`).
+`Sensor Device` (one row per monitor, its text starting with its name).
 
 The `render_time_series` step writes one time series per monitor and
 column, named `<serial>/<column>` (for example `<serial>/co2_ppm`),
@@ -3423,8 +3435,8 @@ shows a profile only to someone signed in.
   it (or per post you only commented on); one contact page per
   connection; and one "LinkedIn skills" page. Grid `kind` values:
   `LinkedIn Chat` and `LinkedIn Message`; `LinkedIn Post` and
-  `LinkedIn Post Message`; `Contact` (channel `Connections`), each
-  under the source's one `People` place (kind `People`);
+  `LinkedIn Post Message`; `Contact`, each under the source's one
+  `People` place (kind `People`);
   `LinkedIn Skills` and `LinkedIn Skill`. No time series, no
   occurrences.
 - **The raw store** is `<data_root>/<group id>/ingest/entities.doltlite_db`.
@@ -3439,7 +3451,8 @@ shows a profile only to someone signed in.
   conversations.
 - **Who is "me"**: your posts and comments are written as "Me" under the
   primary address in `email_addresses` (else the first listed, else your
-  name from `profile`); that label is also the `account` of every row.
+  name from `profile`); that label is also the `account` in each
+  conversation's and post's front matter.
   In messages nothing marks you: find your messages by your own profile
   link in `SENDER PROFILE URL`.
 
@@ -3769,8 +3782,10 @@ checked against its pinned sha256 on every load.
   the chapters sit under in the source's tree) and one per chapter per edition (`kind`
   `Chapter (<edition id>)`, such as `Chapter (perseus-grc2)`). Each
   section of a chapter is a grid row of its own, `kind`
-  `Section (<edition id>)`. Every row has `source_label` `Perseus` and
-  `project` `Thucydides, Histories`. No time series, no occurrences.
+  `Section (<edition id>)`. Every row has `source_label` `Perseus`, and
+  every document sits under the work, a node of kind `Work` named
+  `Thucydides, Histories`; a chapter sits in its edition (kind
+  `Edition`) inside the work. No time series, no occurrences.
 - **A chapter or section row links to the same passage on
   scaife.perseus.org** (`source_url`).
 - **Editions are linked to one another only for the pairs in
@@ -4299,9 +4314,11 @@ section's completed tasks, newest first, folded under "✓ N completed".
 Tasks in no section, or in a deleted section, come first, under no
 heading. A subtask whose parent is completed, deleted or in another
 project is shown at the top level. Grid rows have the kinds
-`Todoist Project` (the document), `Todoist Task` and `Todoist Comment`;
-a task or comment row's `channel` is its section's name. Nothing is
-rendered as a time series.
+`Todoist Project` (the document), `Todoist Task` and `Todoist Comment`.
+A task in a section sits under the section, a node of kind `Todoist
+section`; a project sits under the project above it; `project:` finds a
+project by name, with everything under it. Nothing is rendered as a
+time series.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`.
 Open tasks are in `items`; completed tasks are in `completed_items`,
@@ -4555,7 +4572,7 @@ The render writes one page for the whole source: a chart per quantity
 (temperature, relative humidity, liquid volume, with the water meter's
 lifetime total on a second chart), and a section per device. Grid
 `kind` values: `Sensor Timeseries` (the page) and `Sensor Device` (one
-row per device, its name in `channel`). Plots convert to SI (°C,
+row per device, its text starting with its name). Plots convert to SI (°C,
 litres); the raw store and the time series keep the unit YoLink sent.
 
 The `render_time_series` step writes one time series per device and

@@ -381,7 +381,6 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
                 .provider(Provider::Test)
                 .kind(datalib_schema::kinds::Kind::new("Synth"))
                 .source_label("Synth")
-                .conversation_uuid(id)
                 .body(text)
                 .document_uuid(Some(id.to_string()))
                 // The synthetic document's first row stands for it.

@@ -181,9 +181,7 @@ async fn each_conversation_is_a_document_and_declares_what_it_read() {
     }
     assert!(!md.contains("cdn.discordapp.com"), "a signed link: {md}");
     let top = bridge.rows.iter().find(|r| r.is_document).unwrap();
-    assert_eq!(top.conversation_name.as_deref(), Some("bridge"));
-    assert_eq!(top.org_name.as_deref(), Some("USS Enterprise"));
-    assert_eq!(top.account.as_deref(), Some("picard@enterprise.starfleet"));
+    assert_eq!(top.name.as_deref(), Some("bridge"));
     assert_eq!(top.item_count, Some(2));
     assert!(bridge.problems.is_empty(), "{:?}", bridge.problems);
 
@@ -267,7 +265,7 @@ async fn a_rename_reaches_a_page_through_what_it_declared() {
     let md = text(doc(&r, BRIDGE));
     assert!(md.contains("William T. Riker"), "{md}");
     let top = doc(&r, BRIDGE).rows.iter().find(|r| r.is_document).unwrap();
-    assert_eq!(top.conversation_name.as_deref(), Some("main-bridge"));
+    assert_eq!(top.name.as_deref(), Some("main-bridge"));
 }
 
 /// A new message names its own conversation and no other.

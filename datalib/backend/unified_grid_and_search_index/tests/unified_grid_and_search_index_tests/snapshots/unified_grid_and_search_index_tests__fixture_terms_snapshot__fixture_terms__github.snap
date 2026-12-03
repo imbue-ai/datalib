@@ -8,7 +8,6 @@ expression: source.render()
   title: People
 00000000-0000-8718-95aa-5ae6c24d83eb  Contact
   title: Jean-Luc Picard
-  name: People
   about: Jean-Luc Picard
   about: github:jlpicard
 0b75b9f9-4400-87fe-99ef-2db45ad92cb6  GitHub PR

@@ -206,9 +206,9 @@ async fn at_is_read_off_its_indexes() {
                 filed: true,
                 ..none
             },
-            "grid_rows_by_conversation",
+            "grid_rows_in_document",
         ),
-        (Arms { own: true, ..none }, "grid_rows_by_conversation"),
+        (Arms { own: true, ..none }, "grid_rows_in_document"),
     ] {
         let q = parse_query(&format!("at:{BRIDGE} is:document")).with_arms(
             &std::collections::HashMap::from([(BRIDGE.to_string(), arms)]),

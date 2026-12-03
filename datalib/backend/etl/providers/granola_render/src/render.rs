@@ -241,8 +241,6 @@ pub fn chat_of(
         external_id: Some(id.natural_key.clone()),
         upstream_account: None,
         source_url: Some(url),
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             document_uuid: id.uuid,
             source_ref: None,

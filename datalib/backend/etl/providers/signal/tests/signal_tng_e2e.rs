@@ -248,18 +248,18 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     // 1 chat-level row + 4 message-level rows = 5 grid rows.
     assert_eq!(doc.rows.len(), 5, "1 chat row + 4 message rows");
 
-    // Subject: every row — chat-level and message-level — carries the
-    // bare chat name (the recipient display); a chat is filed nowhere
-    // else, so `channel` stays empty.
+    // The chat's row carries the bare chat name (the recipient
+    // display); a message's row carries none of its own.
+    let names: Vec<_> = doc
+        .rows
+        .iter()
+        .map(|r| (r.is_document, r.name.as_deref()))
+        .collect();
     assert!(
-        doc.rows
+        names
             .iter()
-            .all(|r| r.conversation_name.as_deref() == Some("Will Riker") && r.channel.is_none()),
-        "every Signal grid row's subject is the chat name, and none has a channel, got: {:?}",
-        doc.rows
-            .iter()
-            .map(|r| (&r.conversation_name, &r.channel))
-            .collect::<Vec<_>>()
+            .all(|&(is_document, name)| name == is_document.then_some("Will Riker")),
+        "{names:?}"
     );
 
     // ── Second pass: prove the docs_skipped path works ─────────────
@@ -1489,7 +1489,7 @@ fn unread_in(doc: &RenderedDocument) -> Vec<String> {
 fn chat_of(doc: &RenderedDocument) -> &str {
     doc.rows
         .iter()
-        .find_map(|r| r.conversation_name.as_deref())
+        .find_map(|r| r.name.as_deref())
         .unwrap_or_default()
 }
 

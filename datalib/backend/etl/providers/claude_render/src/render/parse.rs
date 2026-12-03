@@ -175,7 +175,8 @@ pub struct ScanResult {
 }
 
 /// Each project the conversations' payloads name, found by a seek past the
-/// one before it in `conversations_by_project`, which reads no payload.
+/// one before it in `conversations_by_project`, which reads no payload,
+/// and the organization of one conversation in it.
 const CONVERSATION_PROJECTS_SQL: datalib_sql::Sql = datalib_sql::sql!(
     "claude_render.list_conversation_projects",
     "WITH RECURSIVE p(id) AS (
@@ -186,7 +187,27 @@ const CONVERSATION_PROJECTS_SQL: datalib_sql::Sql = datalib_sql::sql!(
                   FROM conversations INDEXED BY conversations_by_project
                  WHERE json_extract(payload, '$.project.uuid') > p.id)
           FROM p WHERE p.id IS NOT NULL)
-     SELECT id FROM p WHERE id IS NOT NULL"
+     SELECT id,
+            (SELECT org_uuid FROM conversations INDEXED BY conversations_by_project
+              WHERE json_extract(payload, '$.project.uuid') = p.id LIMIT 1)
+       FROM p WHERE id IS NOT NULL"
+);
+
+/// Each organization a conversation is in, by a seek past the one before
+/// it in `conversations_org`, and its name off one of its conversations.
+const CONVERSATION_ORGS_SQL: datalib_sql::Sql = datalib_sql::sql!(
+    "claude_render.list_conversation_orgs",
+    "WITH RECURSIVE o(id) AS (
+        SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org
+        UNION ALL
+        SELECT (SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org
+                 WHERE org_uuid > o.id)
+          FROM o WHERE o.id IS NOT NULL)
+     SELECT id,
+            (SELECT json_extract(payload, '$._source.org_name')
+               FROM conversations INDEXED BY conversations_org
+              WHERE org_uuid = o.id LIMIT 1)
+       FROM o WHERE id IS NOT NULL"
 );
 
 #[derive(Clone, Default)]
@@ -208,8 +229,11 @@ pub struct ParsedExport {
     /// as above.
     pub stored_projects: std::collections::HashSet<String>,
     /// Every project a stored conversation is in, whichever conversations
-    /// this pass renders.
-    pub conversation_projects: Vec<String>,
+    /// this pass renders, with the organization one of them is in.
+    pub conversation_projects: Vec<(String, Option<String>)>,
+    /// Every organization a stored conversation or project is in, by its
+    /// uuid, with its name where one of them says it.
+    pub orgs: std::collections::BTreeMap<String, Option<String>>,
     pub conversations: Vec<ClaudeConversation>,
     /// Conversations whose rows would not build, by raw id, and why.
     pub failed: Vec<(String, String)>,
@@ -362,10 +386,24 @@ async fn parse_open(
         .map(|p| p.project_uuid.clone())
         .collect();
     parsed.conversation_projects = CONVERSATION_PROJECTS_SQL
-        .query_scalar()
+        .query_as()
         .fetch_all(&pool)
         .await
         .context("list the projects conversations are in")?;
+    let conversation_orgs: Vec<(String, Option<String>)> = CONVERSATION_ORGS_SQL
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .context("list the organizations conversations are in")?;
+    let project_orgs = all_projects
+        .iter()
+        .filter_map(|p| Some((p.org_uuid.clone()?, p.org_name.clone())));
+    for (org, name) in conversation_orgs.into_iter().chain(project_orgs) {
+        let held = parsed.orgs.entry(org).or_default();
+        if held.is_none() {
+            *held = name;
+        }
+    }
     parsed.projects = match &scan.render {
         None => all_projects,
         Some(changed) => all_projects
@@ -641,17 +679,18 @@ pub fn parse_loaded(raw: datalib_etl_claude::ingest::db::LoadedRaw) -> ParsedExp
         payload,
     } in raw.conversations
     {
-        let normalized = match org_uuid {
-            Some(org) => {
-                normalize_to_export_shape(payload, account_uuid, &org, org_name.as_deref())
-            }
+        let normalized = match &org_uuid {
+            Some(org) => normalize_to_export_shape(payload, account_uuid, org, org_name.as_deref()),
             None => payload,
         };
         let inputs = Inputs::default();
         inputs.read("conversations", &id);
         match build_conv_row(&normalized) {
+            // The org is the stored column's, which the org listing reads
+            // too: an export made from our own mirror keeps a `_source.org_uuid`
+            // in its payload but stores none, and its org is emitted nowhere.
             Ok(Some(conv)) => out.conversations.push(ClaudeConversation {
-                conv,
+                conv: ConversationRow { org_uuid, ..conv },
                 upstream_payload: normalized,
                 inputs,
             }),
@@ -821,6 +860,28 @@ mod failed_tests {
             parsed.failed,
             vec![("c1".to_string(), "conversation missing uuid".to_string())]
         );
+    }
+
+    /// An export made from our own mirror stores no org for a
+    /// conversation but keeps one in its payload. The org listing reads
+    /// what is stored, so a conversation that took the payload's sat under
+    /// an org node nothing emitted.
+    #[test]
+    fn a_conversations_org_is_the_stored_one() {
+        let parsed = parse_loaded(LoadedRaw {
+            conversations: vec![LoadedConversation {
+                id: "c1".into(),
+                org_uuid: None,
+                org_name: None,
+                payload: serde_json::json!({
+                    "uuid": "c1",
+                    "_source": {"org_uuid": "org-1701", "org_name": "Starfleet"},
+                }),
+            }],
+            ..LoadedRaw::default()
+        });
+        assert_eq!(parsed.conversations.len(), 1);
+        assert_eq!(parsed.conversations[0].conv.org_uuid, None);
     }
 }
 

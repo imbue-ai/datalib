@@ -6,14 +6,13 @@
 import type { MapPoint } from "@/api";
 import { stepToml } from "@/config/sourceSteps";
 
-export type ColorBy = "provider" | "source" | "kind" | "year" | "account";
+export type ColorBy = "provider" | "source" | "kind" | "year";
 
 export const COLOR_BY: { key: ColorBy; label: string }[] = [
   { key: "provider", label: "Type" },
   { key: "source", label: "Source" },
   { key: "kind", label: "Kind" },
   { key: "year", label: "Year" },
-  { key: "account", label: "Account" },
 ];
 
 export function parseColorBy(s: string | null | undefined): ColorBy {

@@ -344,8 +344,6 @@ pub struct MapDocRow {
     pub source_id: String,
     pub kind: String,
     pub created_at: Option<String>,
-    pub account: String,
-    pub channel: String,
 }
 
 /// Convenience alias for the dyn-dispatched index handle used by HTTP

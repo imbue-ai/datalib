@@ -8,7 +8,6 @@ expression: source.render()
   title: enterprise-d/holodeck
 00000000-0000-878f-96ed-96307bf64536  Contact
   title: Jean-Luc Picard
-  name: People
   about: Jean-Luc Picard
   about: gitlab:gitlab.com/jlpicard
 0b75b9f9-4400-887d-bae6-937c2e6ee3a6  GitLab MR

@@ -519,10 +519,7 @@ fn build_grid_row(
                 .and_then(Handle::email)
                 .map(|h| h.as_str().to_string()),
         )
-        .account(profile.account.clone())
-        .channel(Some(event.calendar_label.clone()))
-        .conversation_name(Some(title))
-        .conversation_uuid(event.event_uuid.clone())
+        .name(Some(title))
         .body(text.join("\n"))
         .source_url(event.source_url.clone())
         .upstream_id(Some(event.upstream_id.clone()))
@@ -1024,7 +1021,6 @@ mod tests {
             "newest-first and after: place an event when it happens, not at its last edit"
         );
         assert_eq!(row.author.as_deref(), Some("Jean-Luc Picard"));
-        assert_eq!(row.channel.as_deref(), Some("Bridge"));
         assert!(row.preview.contains("Weekly on Monday and Thursday"));
         // What the event says comes before the guest list.
         assert!(row.preview.contains("Ship's status."));
