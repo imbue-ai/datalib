@@ -276,6 +276,21 @@ py_test(
     main = "check_tzdata_current_test.py",
 )
 
+# The parsing behind .github/workflows/curl-shims.yml, which needs the
+# network; it reads the real MODULE.bazel, so a pin that changes shape
+# fails here first.
+py_test(
+    name = "check_curl_shims_test",
+    size = "small",
+    srcs = [
+        "check_curl_shims.py",
+        "check_curl_shims_test.py",
+    ],
+    data = ["//:MODULE.bazel"],
+    imports = ["."],
+    main = "check_curl_shims_test.py",
+)
+
 # How a release's notes read the raw shapes and the migration ladders.
 py_test(
     name = "release_notes_test",

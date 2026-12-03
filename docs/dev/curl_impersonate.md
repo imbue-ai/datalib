@@ -24,7 +24,7 @@ on the two names.
 
 | | |
 |---|---|
-| `latchkey-curl-router` | The `curl` that `LATCHKEY_CURL` points at. An invocation carrying the private `X-Imbue-Impersonate` header is rewritten — that header and any `User-Agent` dropped, `--compressed --noproxy '*' --impersonate <profile>` put in front — and handed to the impersonating curl; anything else goes to the system curl untouched. `--noproxy '*'` keeps `HTTP(S)_PROXY` and the macOS proxy pane away from a request that carries credentials. It can also send a request out through the latchkey gateway on the user's own computer, chosen by URL from the file `LATCHKEY_DESKTOP_PROXY_CONFIG` names; Datalib plays no part in that decision. |
+| `latchkey-curl-router` | The `curl` that `LATCHKEY_CURL` points at. An invocation carrying the private `X-Imbue-Impersonate` header is rewritten — that header and any `User-Agent` dropped, `--compressed --noproxy '*' --impersonate <profile>` put in front — and handed to the impersonating curl; anything else goes to the system curl untouched. `--noproxy '*'` keeps the proxy environment variables (`HTTPS_PROXY`, `ALL_PROXY` and the rest) away from a request that carries credentials. It can also send a request out through the latchkey gateway on the user's own computer, chosen by URL from the file `LATCHKEY_DESKTOP_PROXY_CONFIG` names; Datalib plays no part in that decision. |
 | `curl-impersonate` | Upstream `curl-impersonate`, unmodified. It ships next to the router in every release tarball and in the app bundle, and the router finds it only as a sibling of that exact name. **On its own it does not impersonate**: without `--impersonate` it is a plain curl 8.x and gets the same `403` as one. |
 | `DATALIB_IMPERSONATE_PROFILE` | The `--impersonate` target, default `chrome150`. The marker's value plays no part: Datalib sends `1`, and `X-Imbue-Impersonate: chrome131` still gets `chrome150`. Passed through as-is; a name curl-impersonate does not know fails the request with exit 43 and a message naming a valid one. The router reads it from the environment it is started with, which under a sync holds it only when the config's `[env]` or the step's own `env` sets it, or `DATALIB_CHILD_ENV` names it. |
 
@@ -68,8 +68,15 @@ signed through Sigstore and stored with that repo) tying its bytes to
 the workflow, commit and run that produced it:
 
 ```sh
-gh attestation verify latchkey-curl-shims-<triple>.tar.gz -R imbue-ai/latchkey-curl-shims
+gh attestation verify latchkey-curl-shims-<triple>.tar.gz -R imbue-ai/latchkey-curl-shims \
+    --signer-workflow imbue-ai/latchkey-curl-shims/.github/workflows/release.yml \
+    --source-ref refs/tags/<tag>
 ```
+
+Pass `--source-ref` with the tag you are pinning. Without it the
+command also accepts an attestation that a `workflow_dispatch` run of
+any branch made, and that branch's `release.yml` need not be the one
+on `main`.
 
 In this tree:
 
@@ -82,6 +89,15 @@ In this tree:
    consumer names: the runfiles of `datalib_etl_web` (so every web
    source's tests have both), `//datalib/backend:dist`, release
    staging, the Tauri sidecar list and the Docker image.
+3. `.github/workflows/curl-shims.yml` runs `tools/check_curl_shims.py`
+   every day and on every PR that touches `MODULE.bazel`. It downloads
+   the pinned release's `x86_64-unknown-linux-gnu` tarball, checks it
+   against the sha256 here, reads from its `SOURCE` file which upstream
+   curl-impersonate commit it was built from, and runs that repo's
+   `scripts/check_upstream.py` on that commit: every library it bundles
+   is looked up in curl's `vuln.json`, NVD and OSV. A vulnerability the
+   shims repo's `curl-impersonate/accepted-vulnerabilities.txt` does not
+   accept turns it red, and a red daily run opens an issue here.
 
 Nothing here is compiled. The repo's old `curl-impersonate-v*` tags
 are ignored by `tools/workspace_status.sh` when it derives Datalib's
@@ -93,9 +109,10 @@ When `latchkey-curl-shims` publishes a new release — a newer Chrome
 profile, a router change:
 
 1. Download the six tarballs and `SHA256SUMS` from the release, check
-   the sums, and run `gh attestation verify` on each tarball (above).
-   The sha256s in `MODULE.bazel` are what every later build trusts, so
-   this is the moment to be sure they name attested bytes.
+   the sums, and run `gh attestation verify` on each tarball with
+   `--source-ref refs/tags/<tag>` (above). The sha256s in `MODULE.bazel`
+   are what every later build trusts, so this is the moment to be sure
+   they name attested bytes.
 2. Set `LATCHKEY_CURL_SHIMS_RELEASE` in `MODULE.bazel` to the new tag
    and copy the six sha256s in.
 3. `bazelisk build //third-party/latchkey-curl-shims` and run one
@@ -105,6 +122,12 @@ profile, a router change:
    sync passes on only from the config's `[env]` or `DATALIB_CHILD_ENV`.
 5. Read the router's source at the new tag against §"The three pieces"
    and correct that section, which says what the pinned release does.
+
+**Skip v0.8.0.** It builds upstream curl-impersonate v2.2.2, the same
+as the pinned v0.2.1, which bundles curl 8.21.0 (33 published CVEs,
+CVE-2026-92392 among them) and brotli 1.2.0 (CVE-2026-111497, reachable
+before the server's certificate is checked). v0.8.1 builds v2.3.3, with
+curl 8.23.0 and brotli 1.2.1.
 
 Moving from v0.2.1 to v0.7.1 or later changes what the router does, not
 only which build you get:
@@ -119,6 +142,23 @@ only which build you get:
   default.
 - `LATCHKEY_DESKTOP_PROXY_CONFIG` is keyed by latchkey service name, not
   by base URL.
+
+Moving to v0.8.1 or later also changes:
+
+- **Names are resolved by c-ares**, not the system resolver, from
+  upstream v2.3.0 on. A host only the system resolver can find (mDNS, a
+  VPN's per-domain resolver on macOS) may stop resolving for an
+  impersonated request. The sources that impersonate today (Claude,
+  ChatGPT, Slack, GitHub, GitLab) are public hosts, but a self-hosted
+  GitLab behind a VPN is not; try one before pinning.
+- The tarball carries `LICENSE-c-ares`, which the `licenses` glob in
+  `MODULE.bazel` picks up; its comment listing the notices should name
+  c-ares too.
+- The router can read the arguments of a `--config` file, which latchkey
+  3.28 and later use to keep credentials off the command line. Move the
+  router before moving latchkey past 3.27: an older router cannot see
+  the marker inside such a file, so it sends the request to the system
+  curl with `X-Imbue-Impersonate` still on it, and Cloudflare refuses it.
 
 The names are the contract. If a release ever renames a binary, the
 sibling lookups in `datalib/backend/etl/web/src/latchkey.rs` and the copy

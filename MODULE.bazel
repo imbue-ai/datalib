@@ -182,6 +182,8 @@ http_archive(
 # The sha256s come from the SHA256SUMS published with the release, and
 # each tarball's build provenance attestation was verified with
 # `gh attestation verify` before its sum was written here.
+# .github/workflows/curl-shims.yml checks the pinned release daily for
+# known vulnerabilities in what it bundles.
 LATCHKEY_CURL_SHIMS_RELEASE = "v0.2.1"
 
 [
