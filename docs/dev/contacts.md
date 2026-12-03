@@ -237,7 +237,7 @@ What each source writes:
 | Slack | `slack:<team>/<user>` | a `<@U…>` mention in a body; each reaction's user; the profile's email, on the user's card under `People` |
 | Discord | `discord:<user id>`; a webhook's author has none | a `<@…>` mention in a body; the account's own reactions, since Discord names nobody else's; the profile's names and avatar, on the user's card under `People` |
 | WhatsApp | the sender's number, a linked id (`…@lid`) through `jid_map`, else the linked id itself (`whatsapp:<digits>`, labelled "WhatsApp user …" and its last four digits when nothing names it) | each reaction's sender |
-| Signal | the number, else the account id (ACI); a recipient known by PNI alone has none | a mention (a `mentionAci` body range), by number else ACI, written `@Name` in place of its `U+FFFC`; number and ACI together, in the source contact; one known by ACI alone reads as the dashed ACI. The ACI is read by its one path in the stored frame, and one that will not read is a problem on the recipient (`aci`, `CoercionFailed`), not a silent loss |
+| Signal | the number, else the account id (ACI); a recipient known by PNI alone has none | a mention (a `mentionAci` body range), by number else ACI, written `@Name` in place of its `U+FFFC`; number and ACI together, on the recipient's card under `People`; one known by ACI alone reads as the dashed ACI. The ACI is read by its one path in the stored frame, and one that will not read is a problem on the recipient (`aci`, `CoercionFailed`), not a silent loss |
 | Messages | the number or Apple ID address | each tapback's |
 | Google Chat and Voice | the address or number | |
 | SMS backup | the number; an MMS by the sender its `addrs` name (`type` 137), a group MMS's member included and the account's own number on one it sent, still shown as "Me"; a call by the other side's number | the number or numbers a text the account sent went to, as recipients; every number the account sent an MMS from (its `addrs` entry of `type` 137), as the account, tied to `me:self` |
@@ -245,7 +245,7 @@ What each source writes:
 | LinkedIn | a message's sender, by `SENDER PROFILE URL`; the account's owner, by their primary address, on every post and comment | a connection's profile and email address, in the source contact |
 | Google Drive | a comment's author, by name; the account's own comments by its address, where the file names the account | a person chip in a Doc, by address |
 | Facebook | a Messenger message's sender, by name; a deleted account by its conversation, where it is that conversation's only one; the account's owner, by name, on every post, album, comment, reaction and edit (a store with no profile knows them only as "Me", and gives none) | each Messenger reaction's; a friend's name, in the source contact |
-| Beeper | a Slack user by `slack:<team>/<user>`, read out of the bridge's Matrix id (the owner by the Slack user the room was bridged for); anyone else by a number or address the app lists for them (`participant_identifiers`); a Matrix id alone has no kind | each reaction's; the person's numbers, addresses and cached avatar, in the source contact |
+| Beeper | a Slack user by `slack:<team>/<user>`, read out of the bridge's Matrix id (the owner by the Slack user the room was bridged for); anyone else by a number or address the app lists for them (`participant_identifiers`); a Matrix id alone has no kind | each reaction's; the person's numbers, addresses and cached avatar, on their card under `People` |
 | calendar | an event's organizer, by address | each guest with an address, as a chip on the event's page |
 | GitHub, GitLab | a change request's or a comment's author, by login (GitLab's on the host the merge request's address is on) | |
 | Notion | a comment's author, and a page's last editor, by the address the users table gives, else by user id | a user mentioned in a page |
@@ -325,13 +325,12 @@ Four producers, each needing less of a provider than the one before:
   knows files their cards under one `People` place (kind `People`,
   `contact_common::people_node`), which it emits once and which has no
   record upstream: LinkedIn's connections, Facebook's friends, Slack's
-  users (one `People` per workspace) and Discord's users. A source whose
-  directory is read whole renders it as one render unit
+  users (one `People` per workspace), Discord's users, Signal's
+  recipients (number and ACI together), WhatsApp's address book
+  (`JidNames::directory`) and Beeper's participants (names, numbers and
+  addresses, the avatar the app cached). A source whose directory is
+  read whole renders it as one render unit
   (`contact_common::emit_directory`).
-- **A chat provider, for what only it knows**, in
-  `NormalizedChat::contacts`: WhatsApp's address book (`JidNames::contact`), Signal's
-  recipients (number and ACI together), Beeper's participants (names,
-  numbers and addresses, the avatar the app cached). These are rows, not documents.
 - **chat-common, for free** (`chat-common/src/people.rs`): a baseline
   per handle per document from what the provider showed: each author
   with the names it wrote under, the most used first; each recipient
@@ -938,7 +937,8 @@ next search with no re-index. An index from before `account_handles`
 refuses `me` by name until its next sync. A source marks its owner by
 putting a record of them marked `account` in `NormalizedChat::contacts`
 (`account_contact`, or `stand_in_account` for a source that shows its
-owner as "Me"). Which sources do, and what `me` cannot find, is
+owner as "Me"), or, where it lists its people under `People`, by
+marking the owner's own card `account` (Slack, Discord, Beeper). Which sources do, and what `me` cannot find, is
 [`searching.md`](../user/searching.md) §"`me`"; change it with them.
 
 In a checkout,

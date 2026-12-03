@@ -2,6 +2,7 @@
 
 pub mod ids;
 pub mod parse;
+pub mod people;
 // `render/render.rs` inside `render/` is the layout several render crates
 // share, not an accident: the directory is the render stage, and the
 // file is the rendering step within it, beside `parse.rs`. Allowed

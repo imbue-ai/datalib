@@ -89,7 +89,7 @@ impl SourceRender for DiscordRender {
                 render_version: RENDER_VERSION,
             },
             &people_profile(&store.shared),
-            || directory(ctx.name, &store.shared),
+            || Ok(directory(ctx.name, &store.shared)),
         )?;
         let mut unparsed = store.unparsed.clone();
         let rendered = render_store(
