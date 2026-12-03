@@ -177,9 +177,9 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
             } else {
                 Section::General
             };
-            let created_at = str_field(n, "created_at");
+            let created_at = opt_str(n, "created_at");
             out.comments.push(Comment {
-                uuid: super::ids::note(source_id, &proj, id, Some(&created_at)).uuid,
+                uuid: super::ids::note(source_id, &proj, id, created_at.as_deref()).uuid,
                 table: "discussions",
                 row_id: d.id.clone(),
                 parent_row_id: mr_pk_recipe(&proj, iid),

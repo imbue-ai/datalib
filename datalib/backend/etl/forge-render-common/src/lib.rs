@@ -131,7 +131,8 @@ pub struct Comment {
     pub path: Option<String>,
     pub line: Option<i64>,
     pub commit_sha: Option<String>,
-    pub created_at: String,
+    /// `None` for a review its author has not submitted.
+    pub created_at: Option<String>,
     pub updated_at: Option<String>,
     /// A review's state (`APPROVED`, `CHANGES_REQUESTED`, …).
     pub state: Option<String>,
@@ -432,7 +433,7 @@ mod tests {
             path: Some(format!("f{id}.rs")),
             line: Some(id),
             commit_sha: None,
-            created_at: at.into(),
+            created_at: Some(at.into()),
             updated_at: None,
             state: None,
         }

@@ -185,7 +185,7 @@ fn header(c: &Comment) -> String {
     header_of(
         c.author.as_deref(),
         c.author_handle.as_ref(),
-        Some(&c.created_at),
+        c.created_at.as_deref(),
         c.url.as_deref(),
         &tags,
     )
@@ -326,7 +326,7 @@ pub(crate) mod tests {
             path: Some("src/`a`.rs".into()),
             line: Some(3),
             commit_sha: None,
-            created_at: "2364-04-11".into(),
+            created_at: Some("2364-04-11".into()),
             updated_at: None,
             state: Some(MARKUP.into()),
         };
