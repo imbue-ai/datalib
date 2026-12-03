@@ -130,7 +130,8 @@ source by its id in the config; also `source_id:`), `kind:` (`Email`,
 `datalib_node_id:` (anything in the Library by Datalib's id for it, and
 everything under it; also `datalib_document_id:`), `at:` (what is
 directly in a place, below), and the id of any other column the grid
-shows (`org_name:`, `created_at:`, …) but a contact card's name, email
+shows (`created_at:`, …), `org:` (an organization: a Claude org, a
+Slack workspace, a Discord server; also `org_name:`) but a contact card's name, email
 and phone: `with:` finds a card by any of those (below). These match the
 whole value as stored, case and all: `kind:Email`, not `kind:email`. A
 uuid is the one exception: 32 hex digits, with or without the four

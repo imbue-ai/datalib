@@ -164,8 +164,9 @@ pub struct GridRow {
     /// for display. Null for every other provider.
     #[col(sql = "VARCHAR(96)")]
     pub org_uuid: Option<String>,
-    /// Display name for `org_uuid`, shown in the Org column.
-    #[col(sql = "VARCHAR(255)", search)]
+    /// Display name for `org_uuid`, shown in the Org column and searched
+    /// as `org:`.
+    #[col(sql = "VARCHAR(255)", search = "org", alias = "org_name")]
     pub org_name: Option<String>,
     /// Where the row is filed, when that is not its subject: a contact's
     /// address book, an event's calendar, a sensor's device. Null for a

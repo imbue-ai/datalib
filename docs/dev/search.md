@@ -134,7 +134,7 @@ the conversation `at:`, `channel:` and `subject:` read) ends in `source_id`; one
 value names one thing (`id`, `notion_page`) has few rows to read. Each is
 about 0.1 GB on a 1.2M-row index, `source_id` about 22 MB of it.
 
-A filter with no index (`email:`, `org_name:`) and a negated key read
+A filter with no index (`email:`, `org:`) and a negated key read
 every row of whatever else the search names, or of the table.
 
 ### What the planner is told

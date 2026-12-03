@@ -151,7 +151,7 @@ mod tests {
                 ("touched_at", none, "touched_at", false),
                 ("account", none, "account", true),
                 ("project", none, "project", true),
-                ("org_name", none, "org_name", false),
+                ("org", &["org_name"], "org_name", false),
                 ("source", &["source_id"], "source_id", false),
                 ("id", none, "upstream_id", false),
                 ("notion_page", none, "notion_page_uuid", true),

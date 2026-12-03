@@ -279,7 +279,7 @@ resolve against". A source with no login at all (a PDF folder, a
 `.vcf` file, YoLink) leaves it null; the source's id is on
 `source_id`, not here. `org_uuid` / `org_name` are the organization a
 login lives inside, where the provider has one (Claude's org, Slack's
-workspace).
+workspace), searched as `org:` (`org_name:` still reads).
 
 ### `contact`, `email`, `phone`
 

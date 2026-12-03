@@ -3875,7 +3875,7 @@ mod tests {
         assert!(g.errors.is_empty(), "{:?}", g.errors);
         assert_eq!(g.refused.len(), 1, "{:?}", g.refused);
 
-        let org = search(&s, "org_name:*", None, 10, None).await;
+        let org = search(&s, "org:*", None, 10, None).await;
         assert!(
             org.refused.is_empty() && org.errors.is_empty(),
             "a key every column now has: {:?} {:?}",
