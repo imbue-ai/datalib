@@ -58,7 +58,8 @@ use datalib_sql::{sql_id, Sql};
 /// v14: a Chat message's "Edited" whose date names no zone is written `Z`.
 /// v15: a Chat, Gemini or Maps photo's file is linked by its key, held or
 ///      not.
-pub const RENDER_VERSION: u32 = 15;
+/// v16: a Chat message's `secondary_message_key` is read, not reported.
+pub const RENDER_VERSION: u32 = 16;
 
 /// Projection for `BlobBundle::load_many` over the Voice CAS edge: the
 /// `ref_name` (attachment filename) is the bundle key; `content_type`
