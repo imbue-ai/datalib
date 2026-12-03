@@ -164,9 +164,10 @@ so `datalib_etl_web::http::latchkey_curl` — the same path every other HTTP
 provider uses — injects and refreshes the token. Setup is one command:
 
 ```sh
-latchkey auth browser google-gmail
+latchkey auth browser google-gmail --scopes https://www.googleapis.com/auth/gmail.readonly
 ```
 
+Datalib asks for `gmail.readonly` only ([`latchkey.md`](latchkey.md#read-only-sign-ins)).
 (If it says the service requires preparation, it has no OAuth client
 yet: [`latchkey.md`](latchkey.md#an-oauth-client-of-your-own).)
 
@@ -518,8 +519,8 @@ fetcher, not a session client**, and a mailbox mirror needs a session:
 an adaptive fetch loop. A real client has to be its own client — and then
 it needs the credential as *values*, which is precisely what latchkey
 exists to prevent. Capturing them (a shim at `$LATCHKEY_CURL` that
-records argv, or latchkey's library API `ApiCredentialStore.get`)
-defeats latchkey's security property either way.
+reads the arguments latchkey hands curl, or latchkey's library API
+`ApiCredentialStore.get`) defeats latchkey's security property either way.
 
 The fix would be upstream: a **`latchkey imap-gateway`**, the analogue
 of `latchkey gateway`, that terminates the client connection on

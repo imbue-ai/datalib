@@ -2215,11 +2215,11 @@ mail messages and their attachments, with deletions and label changes
 as events.
 
 The least setup of any web source. Gmail is built into latchkey; one
-command opens a browser, you sign in and approve every scope it asks
-for, and latchkey keeps the OAuth token:
+command opens a browser, you sign in and allow Datalib to read your mail
+(only to read it), and latchkey keeps the OAuth token:
 
 ```sh
-latchkey auth browser google-gmail
+latchkey auth browser google-gmail --scopes https://www.googleapis.com/auth/gmail.readonly
 ```
 
 The first time, latchkey needs an OAuth client to sign in with:
@@ -2410,10 +2410,10 @@ each one's permissions separately.
 ones included. Rendered the way [Calendar (CalDAV)](#calendar-caldav) says.
 
 Built into latchkey; one command opens a browser, you sign in and
-approve every scope it asks for:
+allow it to read your calendars:
 
 ```sh
-latchkey auth browser google-calendar
+latchkey auth browser google-calendar --scopes https://www.googleapis.com/auth/calendar.readonly
 ```
 
 The first time, latchkey needs an OAuth client to sign in with:
@@ -2480,16 +2480,14 @@ photo. Rendered the way [Contacts (CardDAV)](#contacts-carddav) says: a
 label is a page listing who is in it, and a contact names its labels.
 
 Built into latchkey; one command opens a browser, you sign in and
-approve every scope it asks for:
+allow it to read your contacts:
 
 ```sh
-latchkey auth browser google-people
+latchkey auth browser google-people --scopes https://www.googleapis.com/auth/contacts.readonly
 ```
 
 The first time, latchkey needs an OAuth client to sign in with:
-[your own Google OAuth client](#your-own-google-oauth-client). The
-login it makes can change contacts as well as read them; Datalib only
-ever reads.
+[your own Google OAuth client](#your-own-google-oauth-client).
 
 An empty `google` table copies every contact. `labels = ["Bridge crew"]`
 copies only the contacts with one of those labels, named as Google
@@ -2549,15 +2547,15 @@ Drive or its shared drive down, and moves when you move or rename them.
 The download reaches four Google APIs, and latchkey signs each with its
 own service, so it needs all four signed in as the same account. In the
 Add source form, **Sign in with browser** signs in to Drive, Docs,
-Sheets and Slides one after another; approve every scope each one asks
-for. If one is turned down, the button then reads **Finish signing in
+Sheets and Slides one after another, each asking only to read your
+files. If one is turned down, the button then reads **Finish signing in
 as …** and does only the ones left. From a terminal:
 
 ```sh
-latchkey auth browser google-drive
-latchkey auth browser google-docs
-latchkey auth browser google-sheets
-latchkey auth browser google-slides
+latchkey auth browser google-drive --scopes https://www.googleapis.com/auth/drive.readonly
+latchkey auth browser google-docs --scopes https://www.googleapis.com/auth/drive.readonly
+latchkey auth browser google-sheets --scopes https://www.googleapis.com/auth/drive.readonly
+latchkey auth browser google-slides --scopes https://www.googleapis.com/auth/drive.readonly
 ```
 
 Each needs an OAuth client first, and one client can serve all four:

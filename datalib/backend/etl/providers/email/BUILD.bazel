@@ -54,6 +54,7 @@ rust_library(
         "//datalib/backend/etl/providers/email_config:datalib_etl_email_config",
         "//datalib/backend/probe:datalib_probe",
         "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",

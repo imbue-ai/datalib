@@ -28,11 +28,10 @@ have only run on the made-up fixtures in
 
 ### Sign-in
 
-latchkey's built-in `google-people` service
-(`latchkey auth browser google-people`), which asks for
-`https://www.googleapis.com/auth/contacts`. That scope is read-write;
-the download only sends `GET`s. It does not reach two lists, which are
-not mirrored:
+latchkey's built-in `google-people` service, signed in for
+`https://www.googleapis.com/auth/contacts.readonly` only
+(`docs/dev/latchkey.md` §"Read-only sign-ins"); the download only sends
+`GET`s. It does not reach two lists, which are not mirrored:
 
 - **Other contacts**, the addresses Google saved because you wrote to
   them (`otherContacts.list`, scope `contacts.other.readonly`);

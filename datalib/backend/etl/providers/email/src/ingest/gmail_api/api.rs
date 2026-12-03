@@ -281,11 +281,12 @@ fn api_error(url: &str, resp: &HttpResponse) -> anyhow::Error {
             format!(
                 "Gmail API {url} → HTTP {}: {body}\n{}.",
                 resp.status,
-                datalib_etl_web::latchkey::sign_in_advice(
+                datalib_etl_web::latchkey::sign_in_advice(&format!(
                     "If this says ACCESS_TOKEN_SCOPE_INSUFFICIENT, re-run \
-                     `latchkey auth browser google-gmail` and approve every scope. \
-                     If it says the credential is missing, run that command for the first time"
-                ),
+                     `{}` and approve every scope. \
+                     If it says the credential is missing, run that command for the first time",
+                    datalib_runtime::latchkey_login::browser_login_command("google-gmail")
+                )),
             ),
         ));
     }

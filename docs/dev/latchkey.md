@@ -143,6 +143,43 @@ service with one `POST …/oauth_client` each: `browser-prepare` would
 make a Cloud project per service. It has no "Paste a key" tab, since a
 pasted key would reach only the first service.
 
+## Read-only sign-ins
+
+Datalib only reads, so a browser login asks a Google service for a
+read-only scope rather than latchkey's default, which can write:
+`latchkey auth browser <service> --scopes <scope>`. The table is
+`LOGIN_SCOPES` in `datalib/backend/runtime/src/latchkey_login.rs`, and
+the wizard's sign-in and every printed "log in with …" hint build the
+command from it.
+
+| service | scope asked for | latchkey's default |
+|---|---|---|
+| `google-drive`, `google-docs`, `google-sheets`, `google-slides` | `drive.readonly` | `drive` and `drive.file`; for the other three, the product's read-write scope and `drive.readonly` |
+| `google-gmail` | `gmail.readonly` | `gmail.modify`, `gmail.settings.basic` |
+| `google-calendar` | `calendar.readonly` | `calendar`, `calendar.events` |
+| `google-people` | `contacts.readonly` | `contacts` |
+
+The Drive source's four services all get `drive.readonly`: the Docs,
+Sheets and Slides APIs answer every read the download makes with it, and
+`google-docs` also carries Drive's file URLs. That was measured on a real
+Workspace account: every read answered `200`, and a write was refused
+with `403 ACCESS_TOKEN_SCOPE_INSUFFICIENT`.
+
+latchkey refuses `--scopes` naming a scope it does not offer the
+service, before a browser opens. `latchkey services info <service>`
+lists the ones it offers under `capabilities.scopes`, and
+`//datalib/backend/runtime:latchkey_pinned_test` checks the table
+against the pinned latchkey. Each stored credential records the scopes
+it was granted, which `services info` shows beside its account.
+
+A credential stored before Datalib asked for read-only scopes keeps the
+scopes it was granted until someone signs in to that service again.
+
+A sign-in replaces whatever that service and account held. In the
+shared `~/.latchkey` that includes a read-write credential another tool
+stored for the same Google account; a protected library's store is its
+own, so a sign-in there replaces nothing outside it.
+
 ## Accounts: who names them
 
 latchkey can hold several credentials for one service, one per
@@ -220,8 +257,8 @@ has the long version.
 ## A gateway holds everything elsewhere
 
 Under Minds, Datalib runs with `LATCHKEY_GATEWAY` set, and latchkey
-forwards `services info`, `auth browser` and `curl` to a latchkey
-running elsewhere. It refuses every command that changes local state:
+forwards `services info`, `auth browser` (its `--scopes` included) and
+`curl` to a latchkey running elsewhere. It refuses every command that changes local state:
 `ensure-browser`, `services register`, `auth set` and `auth clear`.
 The wizard therefore offers no sign-in of its own there and says where
 to sign in instead, and no plugin is installed.
@@ -321,8 +358,7 @@ renews must check the account it got before using it
   SIGKILLs latchkey when it stops waiting, and also passes curl
   `--max-time` with the same timeout: latchkey starts curl as a child
   that a kill of latchkey does not reach, so curl ends by itself
-  instead of holding the connection, and the credential on its command
-  line, until the server answers. Both are in the step's process group,
+  instead of holding the connection until the server answers. Both are in the step's process group,
   so a step the runner stops takes them with it.
 - **latchkey's own message is shown and logged as it printed it.**
   Every error latchkey prints is one of its typed messages, and none
@@ -336,26 +372,34 @@ renews must check the account it got before using it
   `datalib/backend/probe/src/issue.rs`, worded in
   `datalib/ui/src/config/issues.ts`.
 
-## A credential is on a command line while it is used
+## Credentials stay off command lines
 
-**Every request `latchkey curl` makes puts its credential on curl's
-command line.** latchkey adds the stored credential to the arguments it
-starts curl with (an `Authorization` header, a cookie, a user and
-password), so for as long as the request runs, another user on the
-machine can read it with `ps`. Nothing on Datalib's side can change
-this: the arguments are latchkey's. It is open until a pinned latchkey
-hands curl the credential some other way.
+A command line is readable by every program on the machine (`ps`), so a
+credential on one is a credential handed out.
 
-The wizard's paste form stores a credential with `latchkey auth set
-<service> -H '<header>'` (or `-u user:password`, or `auth set-nocurl
-<service> <folder>`), and a pasted OAuth client with `latchkey auth
-prepare <service> '<json with the secret>'`. The pinned latchkey takes
-all of these only as arguments, so for the second the command runs, the
-secret is on its command line, where another user on the machine can
-read it with `ps`. It is the same exposure as the `auth set … $(pbpaste)`
-a person would type, and the wizard cannot close it from its side:
-latchkey has to read the secret from somewhere else. What would close
-it, upstream:
+**A request's credential is not on curl's command line.** latchkey
+writes the arguments it starts curl with (the `Authorization` header, a
+cookie, a user and password, and the caller's own) into a curl config
+file, and runs curl as `[-q] --config /dev/fd/3`. The file is deleted
+before it is written, so it has no name and reaches curl only as an
+inherited descriptor. `//datalib/backend/runtime:latchkey_pinned_test`
+checks this against the pinned latchkey. Where the system has no
+`/dev/fd` (Windows, a Linux without `/proc`), latchkey puts the
+arguments on the command line instead.
+
+So anything that stands in for curl has to read that file: the router
+(v0.8.0 and later, [`curl_impersonate.md`](curl_impersonate.md)), the
+fake services' `curl_shim.sh`, and the `e2e_auth` suite's script. One
+that reads only its command line finds no URL and no header there.
+
+**A pasted credential is on `latchkey`'s own command line** for the
+second the command runs. The wizard's paste form stores one with
+`latchkey auth set <service> -H '<header>'` (or `-u user:password`, or
+`auth set-nocurl <service> <folder>`), and a pasted OAuth client with
+`latchkey auth prepare <service> '<json with the secret>'`, and the
+pinned latchkey takes all of these only as arguments. It is the same
+exposure as the `auth set … $(pbpaste)` a person would type, and the
+wizard cannot close it from its side. What would close it, upstream:
 
 - `auth set <service> --stdin`, reading the curl arguments from stdin,
   one per line (a header line stays one argument, spaces and all);
