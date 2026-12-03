@@ -11,7 +11,6 @@ rust_library(
     visibility = ["//datalib:__subpackages__"],
     deps = [
         "//datalib/backend/blob_store:datalib_blob_store",
-        "//datalib/backend/contact_schema:datalib_contact_schema",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/handle:datalib_handle",

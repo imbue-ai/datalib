@@ -103,6 +103,17 @@ impl GridRow {
         self.people = crate::row_people::encode_people(people);
     }
 
+    /// `more` beside the people the row already names.
+    pub fn add_people(
+        &mut self,
+        more: impl IntoIterator<Item = crate::row_people::RowPerson>,
+    ) -> Result<(), String> {
+        let mut people = self.people()?;
+        people.extend(more);
+        self.set_people(people);
+        Ok(())
+    }
+
     /// `Err` for a column this build cannot read: a role it does not know.
     pub fn people(&self) -> Result<Vec<crate::row_people::RowPerson>, String> {
         self.people

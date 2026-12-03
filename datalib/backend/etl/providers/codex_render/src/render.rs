@@ -358,7 +358,7 @@ fn build_chat(
             source_ref: None,
             items,
         }],
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: inputs.declared(),
     }
 }

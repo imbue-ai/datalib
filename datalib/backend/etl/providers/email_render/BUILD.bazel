@@ -14,7 +14,6 @@ rust_library(
     ],
     deps = [
         "//datalib/backend/blob_store:datalib_blob_store",
-        "//datalib/backend/contact_schema:datalib_contact_schema",
         "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/etl/chat-common:datalib_etl_chat_common",
         "//datalib/backend/etl/providers/email:datalib_etl_email",

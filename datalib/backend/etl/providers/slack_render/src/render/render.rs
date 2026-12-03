@@ -405,7 +405,7 @@ fn build_chat(
         }],
         // Each person's profile is their card under `People`
         // ([`people_cards`]), not a copy in every thread.
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: render_unit.inputs.declared(),
     }
 }

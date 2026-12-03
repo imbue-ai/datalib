@@ -490,7 +490,7 @@ async fn parse_async(
             orphan_reactions: Vec::new(),
         };
         out.push(NormalizedChat {
-            contacts: Vec::new(),
+            account_handles: Vec::new(),
             inputs: ch.inputs.declared(),
             id: ch.chat_jid.clone(),
             containers: Vec::new(),

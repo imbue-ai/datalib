@@ -28,9 +28,9 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// the stored value.
 ///
 /// It also covers what `render_markdown` writes beside the markdown,
-/// the `source_contacts` rows and the search terms among them: a change
-/// only there still needs every document rendered again for an
-/// existing root to hold it. v10 was such a change: it moved only the
+/// the rows' people and search terms among them: a change only there
+/// still needs every document rendered again for an existing root to
+/// hold it. v10 was such a change: it moved only the
 /// `source_contacts` rows (`people.rs` counts reactors).
 /// v12: the people baseline counts a reactor to a message not in
 /// the mirror, which moves only the `source_contacts` rows.
@@ -65,7 +65,9 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// header over a run of one person's messages, reactions as pills.
 /// v28: an attachment the source does not hold is one `span.file-missing`,
 /// naming the file by `data-ref` where its source fetches one on request.
-pub const LAYOUT_VERSION: u32 = 29;
+/// v30: a document carries no record of a person. Its own row names the
+/// account's handles, and each message row who reacted to it.
+pub const LAYOUT_VERSION: u32 = 30;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -345,7 +347,7 @@ fn chat_names_shown(chat: &NormalizedChat) -> NormalizedChat {
                 handle: p.handle.clone(),
             })
             .collect(),
-        contacts: chat.contacts.clone(),
+        account_handles: chat.account_handles.clone(),
         inputs: chat.inputs.clone(),
     }
 }
@@ -442,15 +444,7 @@ fn render_one(
         sections,
         front: front(profile, chat, doc, &chat_title),
         edges,
-        contacts: crate::people::document_contacts(
-            source_id,
-            &doc.items,
-            &doc.orphan_reactions,
-            &chat.contacts,
-        )
-        .iter()
-        .map(datalib_etl_render::photo::with_photo_url)
-        .collect(),
+        contacts: Vec::new(),
         data_nodes: tree.data_nodes,
         filings: tree.filings,
         photos: Vec::new(),
@@ -1307,13 +1301,21 @@ fn put_people_and_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [
                     .iter()
                     .map(|value| SearchTerm::new(SearchTermKind::Participant, value.clone())),
             );
-            row.set_people(chat.named_after.iter().filter_map(|p| {
+            let members = chat.named_after.iter().filter_map(|p| {
                 RowPerson::new(
                     PersonRole::Member,
                     handle_text(p.handle.as_ref()),
                     shown_name(p.handle.as_ref(), &p.shown),
                 )
-            }));
+            });
+            let orphan_reactors = doc
+                .orphan_reactions
+                .iter()
+                .flat_map(|o| &o.reactions)
+                .filter_map(reactor_person);
+            row.set_people(members.chain(orphan_reactors).chain(
+                datalib_etl_render::grid_index::account_people(&chat.account_handles),
+            ));
         } else if let Some(item) = items.get(row.uuid.as_str()) {
             row.set_supplied_terms(
                 item.labels
@@ -1344,7 +1346,18 @@ fn message_people(item: &NormalizedChatItem) -> impl Iterator<Item = RowPerson> 
         .mentions
         .iter()
         .filter_map(|h| RowPerson::new(PersonRole::Mentioned, Some(h.as_str().to_string()), None));
-    recipients.chain(mentions)
+    let reactors = item.reactions.iter().filter_map(reactor_person);
+    recipients.chain(mentions).chain(reactors)
+}
+
+/// Who reacted, by handle; a reaction with none names nobody.
+fn reactor_person(r: &crate::types::NormalizedReaction) -> Option<RowPerson> {
+    let handle = r.reactor_handle.as_ref()?;
+    RowPerson::new(
+        PersonRole::Reacted,
+        Some(handle.as_str().to_string()),
+        shown_name(Some(handle), &r.reactor_display),
+    )
 }
 
 fn handle_text(handle: Option<&datalib_handle::Handle>) -> Option<String> {
@@ -1581,7 +1594,7 @@ mod tests {
     fn mk_chat() -> NormalizedChat {
         NormalizedChat {
             named_after: Vec::new(),
-            contacts: Vec::new(),
+            account_handles: Vec::new(),
             inputs: Vec::new(),
             id: "100".to_string(),
             containers: Vec::new(),
@@ -2202,6 +2215,52 @@ mod tests {
             [
                 (document.into(), "Q".into()),
                 (document.into(), "email:riker@enterprise.org".into()),
+            ]
+        );
+    }
+
+    /// A chat carries no record of anyone: who reacted is a line on the
+    /// message's row with the name shown, and the account's handles are
+    /// lines on the document's own row, giving no search term.
+    #[test]
+    fn reactors_and_the_account_are_lines_on_the_rows() {
+        let mut chat = mk_chat();
+        let worf = datalib_handle::Handle::tel("+15550104040").unwrap();
+        chat.render_units[0].items[0].reactions[0].reactor_handle = Some(worf.clone());
+        chat.render_units[0].items[0].reactions[0].reactor_display = "Worf".into();
+        chat.account_handles = vec![
+            datalib_handle::Handle::me(),
+            datalib_handle::Handle::email("picard@enterprise.org").unwrap(),
+        ];
+        let mut rows = rows_of(&test_profile(), &chat);
+        put_people_and_terms(&chat, &chat.render_units[0], &mut rows);
+        let lines = |uuid: &str| -> Vec<(PersonRole, Option<String>, Option<String>)> {
+            rows.iter()
+                .find(|r| r.uuid == uuid)
+                .unwrap()
+                .people()
+                .unwrap()
+                .into_iter()
+                .map(|p| (p.role, p.handle, p.name))
+                .collect()
+        };
+        assert_eq!(
+            lines("33333333-3333-3333-3333-333333333333"),
+            [(
+                PersonRole::Reacted,
+                Some(worf.as_str().to_string()),
+                Some("Worf".to_string())
+            )]
+        );
+        assert_eq!(
+            lines("22222222-2222-2222-2222-222222222222"),
+            [
+                (
+                    PersonRole::Account,
+                    Some("email:picard@enterprise.org".to_string()),
+                    None
+                ),
+                (PersonRole::Account, Some("me:self".to_string()), None),
             ]
         );
     }

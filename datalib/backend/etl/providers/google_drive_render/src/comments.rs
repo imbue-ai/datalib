@@ -7,9 +7,7 @@
 use datalib_etl_render::html::{escape_md_block, escape_text};
 use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::section::{msg_class, Section};
-use std::collections::BTreeMap;
 
-use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::providers::Provider;
@@ -237,26 +235,6 @@ pub fn sections(t: &Thread) -> Vec<Section> {
     out
 }
 
-/// Each comment author with a handle, as this file's comments describe
-/// them: the names they showed, as chat-common's `baseline_contacts`
-/// describes a chat's authors. The grid counts how much each wrote.
-pub fn authors(source_id: &str, threads: &[Thread], me: Option<&Handle>) -> Vec<NormalizedContact> {
-    let mut by_handle: BTreeMap<&str, NormalizedContact> = BTreeMap::new();
-    for m in threads.iter().flat_map(|t| &t.messages) {
-        let Some(handle) = &m.handle else { continue };
-        let c = by_handle.entry(handle.as_str()).or_insert_with(|| {
-            let mut c = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
-            c.handles = vec![ContactHandle::of(handle.clone())];
-            c.account = Some(handle) == me;
-            c
-        });
-        if !c.names.contains(&m.author) {
-            c.names.push(m.author.clone());
-        }
-    }
-    by_handle.into_values().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,36 +388,6 @@ mod tests {
         assert!(
             md.contains("&lt;script&gt;x&lt;/script&gt; &amp; co\n\\# not a heading"),
             "{md}"
-        );
-    }
-
-    #[test]
-    fn each_author_with_a_handle_is_a_source_contact() {
-        let me = Handle::email("picard@enterprise.test").unwrap();
-        let contacts = authors("src", &threads("src", &thread_rows(), Some(&me)), Some(&me));
-        let mine: Vec<&str> = contacts
-            .iter()
-            .filter(|c| c.account)
-            .map(|c| c.key.as_str())
-            .collect();
-        assert_eq!(mine, ["email:picard@enterprise.test"], "the account's own");
-        let got: Vec<(String, Vec<String>)> = contacts
-            .iter()
-            .map(|c| (c.key.clone(), c.names.clone()))
-            .collect();
-        assert_eq!(
-            got,
-            vec![
-                (
-                    "email:picard@enterprise.test".to_string(),
-                    vec!["Jean-Luc Picard".to_string()]
-                ),
-                (
-                    "google:name/Geordi La Forge".to_string(),
-                    vec!["Geordi La Forge".to_string()]
-                ),
-                ("google:name/Worf".to_string(), vec!["Worf".to_string()]),
-            ]
         );
     }
 }

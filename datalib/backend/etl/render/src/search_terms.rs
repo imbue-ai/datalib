@@ -263,10 +263,12 @@ const SHOWN: Sql = sql!(
 );
 
 /// Each handle with every name it was seen under: the name a row showed
-/// beside it (`row_people`), and every name a source's record of a person
-/// (`contact_records`) gives for each handle it ties to them; and the
-/// handles of each source's own account. Written whole: it is a few
-/// thousand rows, read from a few thousand.
+/// beside it (`row_people`), and every name a card (`contact_records`)
+/// gives for each handle it holds; and the handles of each source's own
+/// account, which its documents name (`PersonRole::Account`) or its card
+/// for the owner marks. Written whole: a few thousand rows, read from the
+/// distinct names and cards, and from the account lines, one or two per
+/// document of a source that names its account.
 pub(crate) async fn write_people(conn: &mut SqliteConnection) -> Result<PeopleWritten> {
     let started = std::time::Instant::now();
     let shown: Vec<(String, String)> = SHOWN
@@ -285,8 +287,20 @@ pub(crate) async fn write_people(conn: &mut SqliteConnection) -> Result<PeopleWr
     .fetch_all(&mut *conn)
     .await
     .context("read the source contacts")?;
+    let named: Vec<(String, String)> = sql!(
+        "etl.render.terms.list_account_lines",
+        "SELECT DISTINCT p.handle, g.source_id \
+           FROM row_people p INDEXED BY row_people_accounts \
+           JOIN grid_rows g ON g.rowid = p.row_id \
+          WHERE p.role = 'account'"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the handles documents name as their account's")?;
     let contacts_ms = millis_since(started) - shown_ms;
-    let accounts = account_handles(&contacts);
+    let mut accounts = account_handles(&contacts);
+    accounts.extend(named);
     let names = names_seen_under(shown, &contacts);
     sql!("etl.render.terms.clear_names", "DELETE FROM names")
         .query()
@@ -345,8 +359,7 @@ fn millis_since(t: std::time::Instant) -> u64 {
     u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-/// The `(handle, source_id)` pairs [`write_people`] keeps as the
-/// account's own: each handle of a source contact marked as the account
+/// The `(handle, source_id)` pairs of each card marked as the account
 /// (`NormalizedContact::account`), beside the source that says so.
 pub fn account_handles(
     contacts: &[(String, String)],
@@ -374,13 +387,18 @@ pub fn names_seen_under(
     let mut out: std::collections::BTreeSet<(String, String)> = std::collections::BTreeSet::new();
     let mut unread = 0usize;
     for (handle, name) in shown {
+        // `Will Riker <riker@…>` beside riker@… names `Will Riker`.
+        let name = match datalib_handle::Handle::parse(&handle) {
+            Some(h) => h.name_in(&name).to_string(),
+            None => name.trim().to_string(),
+        };
         // A name that is another handle (a forged `From`) is not a name
-        // for this one; a source contact's names were cleaned at render
+        // for this one; a card's names were cleaned at render
         // (`crate::names`).
         let anothers =
             datalib_handle::Handle::spelled_by(&name).is_some_and(|h| h.as_str() != handle);
         if !anothers {
-            out.insert((handle, name.trim().to_string()));
+            out.insert((handle, name));
         }
     }
     for (handle, json) in contacts {
@@ -511,8 +529,9 @@ mod tests {
     }
 
     /// A handle is known by every name it was seen under: what its rows
-    /// show as their author, and each name a source's record of the person
-    /// gives; a blank name, or a record this build cannot read, adds none.
+    /// show beside it, less the address a header writes after the name,
+    /// and each name a card gives; a blank name, a name that is someone
+    /// else's address, or a card this build cannot read, adds none.
     #[test]
     fn a_handle_is_known_by_every_name_it_was_seen_under() {
         use datalib_contact_schema::{ContactKind, NormalizedContact};
@@ -520,7 +539,11 @@ mod tests {
         riker.names = vec!["Will Riker".into(), "  ".into(), "Number One".into()];
         let json = serde_json::to_string(&riker).unwrap();
         let names = names_seen_under(
-            vec![("email:riker@e.org".into(), "William Riker".into())],
+            vec![
+                ("email:riker@e.org".into(), "William Riker".into()),
+                ("email:riker@e.org".into(), "Will R. <Riker@e.org>".into()),
+                ("email:q@e.org".into(), "\"picard@e.org\" <q@e.org>".into()),
+            ],
             &[
                 ("slack:T/U_RIKER".into(), json.clone()),
                 ("email:riker@e.org".into(), json),
@@ -535,6 +558,7 @@ mod tests {
             pairs,
             [
                 ("email:riker@e.org", "Number One"),
+                ("email:riker@e.org", "Will R."),
                 ("email:riker@e.org", "Will Riker"),
                 ("email:riker@e.org", "William Riker"),
                 ("slack:T/U_RIKER", "Number One"),

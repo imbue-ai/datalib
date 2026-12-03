@@ -34,7 +34,9 @@ pub use parse::parse_api_dir;
 /// v13: an image a body loads is named by its key: an upload to GitLab,
 ///      its `/uploads/…` path under the project, on `gitlab_attachments`,
 ///      one on another host on `gitlab_remote_media`.
-pub const RENDER_VERSION: u32 = 13;
+/// v14: a change request carries no record of the account; its own row
+///      names the account's handle.
+pub const RENDER_VERSION: u32 = 14;
 
 pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Gitlab,

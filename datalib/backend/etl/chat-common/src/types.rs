@@ -472,12 +472,13 @@ pub struct NormalizedChat {
     /// row carries them as `subject` terms, and the grid's Subject cell
     /// draws them as chips in place of the name.
     pub named_after: Vec<NamedPerson>,
-    /// The provider's own account of people in this chat: what only its
-    /// raw tables know, such as a Slack profile's title and email. Each
-    /// document carries the ones whose handles its authors wrote under,
-    /// merged with what chat-common saw (`people::document_contacts`).
+    /// The handles the account holding this chat goes by: its address,
+    /// and `me:self` where the source shows the owner as "Me". Each
+    /// document's own row names them (`PersonRole::Account`), which is
+    /// how search reads them as `me`. Empty where the source does not
+    /// know them.
     #[serde(skip)]
-    pub contacts: Vec<datalib_contact_schema::NormalizedContact>,
+    pub account_handles: Vec<datalib_handle::Handle>,
     /// Every raw row this chat was built from, found or not — what the
     /// processor declares through `RenderCtx::declare_render_unit` so a
     /// change to any of them renders this chat again. Empty only for a

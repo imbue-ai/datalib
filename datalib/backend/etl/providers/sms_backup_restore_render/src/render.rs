@@ -5,11 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::Result;
-use datalib_contact_schema::NormalizedContact;
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::progress::Progress;
 use datalib_etl::read_marks;
-use datalib_etl_chat_common::people::account_contact;
 use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
@@ -297,7 +295,7 @@ fn build_chats(
         };
         chats.push(NormalizedChat {
             named_after,
-            contacts: account(source_id, &rows).into_iter().collect(),
+            account_handles: account(&rows),
             inputs: inputs.declared(),
             id: id.clone(),
             containers: Vec::new(),
@@ -332,7 +330,7 @@ fn mms_sender(v: &Value) -> Option<Handle> {
 
 /// The account, by the numbers it sent an MMS from: the sender of an MMS
 /// the account sent is the account.
-fn account(source_id: &str, rows: &[&Value]) -> Option<NormalizedContact> {
+fn account(rows: &[&Value]) -> Vec<Handle> {
     let mut numbers: Vec<Handle> = Vec::new();
     let sent = rows
         .iter()
@@ -343,9 +341,9 @@ fn account(source_id: &str, rows: &[&Value]) -> Option<NormalizedContact> {
         }
     }
     if numbers.is_empty() {
-        return None;
+        return Vec::new();
     }
-    account_contact(source_id, std::iter::once(Handle::me()).chain(numbers))
+    std::iter::once(Handle::me()).chain(numbers).collect()
 }
 
 /// An MMS `<addr>`'s `type` for its sender (the PDU's `From` header).
@@ -758,19 +756,12 @@ mod tests {
             mms("e", false, "+12025550101"),
         ];
         let rows: Vec<&Value> = rows.iter().collect();
-        let me = account("sms", &rows).expect("the account");
-        assert!(me.account);
-        let handles: Vec<&str> = me
-            .handles
+        let handles: Vec<String> = account(&rows)
             .iter()
-            .filter_map(|h| h.handle.as_ref().map(|h| h.as_str()))
+            .map(|h| h.as_str().to_string())
             .collect();
         assert_eq!(handles, ["me:self", "tel:+12025550100", "tel:+12025550198"]);
-        assert_eq!(
-            account("sms", &rows[3..]),
-            None,
-            "a token and a received MMS"
-        );
+        assert!(account(&rows[3..]).is_empty(), "a token and a received MMS");
     }
 
     /// `from:<number>` means sent from that number: an MMS is by the

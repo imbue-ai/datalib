@@ -79,12 +79,15 @@ and `ui/tests/e2e/chat-header-layout.spec.ts` checks it there: the
 fold, a linked chip readable on the line, and a long message's pinned
 header hiding the line as it scrolls beneath.
 
-Each document also carries a `NormalizedContact` per handle in it
-(`src/people.rs`): authors with what they wrote, recipients and
-reactors with nothing, merged with any source contact the provider gives in
-`NormalizedChat::contacts`. A provider needs no code for the baseline.
-What source contacts are and who reads them is `docs/dev/contacts.md`
-§"Source contacts: `NormalizedContact`".
+A chat carries no record of a person. Each row names who wrote it, and
+its `people` who it went to, who it mentions and who reacted, each with
+the name shown beside them; a document's own row adds who the
+conversation is with and the handles of the account that holds it
+(`NormalizedChat::account_handles`; `src/people.rs` has the stand-in
+"Me" and address). The index weighs those names
+(`docs/dev/contacts.md` §"How much someone wrote"). A source that lists
+its people writes them as cards under `People` instead, one per person
+(`datalib_etl_contact_common::emit_directory`).
 
 ## Branches: the versions a conversation left fold in where they forked
 
