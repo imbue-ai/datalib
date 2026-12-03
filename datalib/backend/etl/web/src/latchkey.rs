@@ -190,7 +190,7 @@ pub async fn renew_by_browser_login(
     if let Some(account) = settings.account() {
         cmd.arg("--account").arg(account);
     }
-    cmd.args(["auth", "browser", service])
+    cmd.args(datalib_runtime::latchkey_login::browser_login_args(service))
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let output = match tokio::time::timeout(limit, cmd.output()).await {

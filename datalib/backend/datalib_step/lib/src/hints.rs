@@ -136,7 +136,8 @@ that `{LK} auth list` shows entries.";
 /// `format!` — several blocks contain literal braces) that resolves to
 /// the app-bundled `latchkey` launcher when running from the packaged
 /// app, else `npx -y latchkey@<pin>`, so the printed commands are
-/// copy-pasteable as-is in both worlds.
+/// copy-pasteable as-is in both worlds. `{GMAIL_SIGN_IN}` is the
+/// read-only login the wizard runs.
 pub fn auth_hint_for(source_type: SourceType) -> String {
     let template: &str = match source_type {
         // Prefer `auth browser` where the service has a login flow: the
@@ -277,7 +278,7 @@ For a **Gmail** account, prefer the REST API mode — it needs no service
 registration at all, because latchkey has a built-in `google-gmail`
 service and routes to it by URL host:
 
-  1. {LK} auth browser google-gmail
+  1. {LK} {GMAIL_SIGN_IN}
      (If it says google-gmail requires preparation, latchkey has no
       OAuth client for it yet: `{LK} auth browser-prepare google-gmail`
       creates one in a few minutes, or `{LK} auth prepare google-gmail
@@ -292,7 +293,7 @@ service and routes to it by URL host:
        account = \"you@gmail.com\"
 
   ACCESS_TOKEN_SCOPE_INSUFFICIENT means some scopes were not approved at
-  consent time — run `{LK} auth browser google-gmail` again and approve
+  consent time — run `{LK} {GMAIL_SIGN_IN}` again and approve
   all of them.
 
 See datalib/backend/etl/providers/email/INGEST.md for details."
@@ -334,7 +335,10 @@ See datalib/backend/etl/providers/beeper/INGEST.md for details."
     } else {
         template.to_string()
     };
-    hint.replace("{LK}", &datalib_core::node_runtime::latchkey_cli_hint())
+    let gmail_sign_in =
+        datalib_runtime::latchkey_login::browser_login_args("google-gmail").join(" ");
+    hint.replace("{GMAIL_SIGN_IN}", &gmail_sign_in)
+        .replace("{LK}", &datalib_core::node_runtime::latchkey_cli_hint())
 }
 
 #[cfg(test)]

@@ -248,7 +248,7 @@ What each source writes:
 | Facebook | a Messenger message's sender, by name; a deleted account by its conversation, where it is that conversation's only one; the account's owner, by name, on every post, album, comment, reaction and edit (a store with no profile knows them only as "Me", and gives none) | each Messenger reaction's; a friend's name, in the source contact |
 | Beeper | a Slack user by `slack:<team>/<user>`, read out of the bridge's Matrix id (the owner by the Slack user the room was bridged for); anyone else by a number or address the app lists for them (`participant_identifiers`); a Matrix id alone has no kind | each reaction's; the person's numbers, addresses and cached avatar, on their card under `People` |
 | calendar | an event's organizer, by address | each guest with an address, as a chip on the event's page |
-| GitHub, GitLab | a change request's or a comment's author, by login (GitLab's on the host the merge request's address is on) | |
+| GitHub, GitLab | a change request's or a comment's author, by login (GitLab's on the host the merge request's address is on) | the signed-in user's login and name, on their card under `People`, marked as the account |
 | Notion | a comment's author, and a page's last editor, by the address the users table gives, else by user id | a user mentioned in a page |
 | Todoist | a task's adder and a comment's author, by the address the account or its collaborators list gives | a task's assignee, as a chip on its line |
 | Baby Connect | whoever logged an entry, by the address the account's users list gives | |
@@ -957,7 +957,7 @@ handles on each document's own row, as people with the role `account`
 `chat-common::people::stand_in_account` for a source that shows its
 owner as "Me", which ties `me:self` to the account's address), or,
 where it lists its people under `People`, marks the owner's own card
-`account` (Slack, Discord, Beeper). `account_handles` is both, gathered
+`account` (Slack, Discord, Beeper, GitHub, GitLab). `account_handles` is both, gathered
 at each index pass. Which sources do, and what `me` cannot find, is
 [`searching.md`](../user/searching.md) §"`me`"; change it with them.
 

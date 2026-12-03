@@ -48,7 +48,7 @@ pub fn forgettable(root: &Path, libraries_dirs: &[PathBuf]) -> bool {
 /// has no Forget, so nothing else takes it off the list. A library
 /// elsewhere sits among a person's own folders and is theirs to delete.
 pub fn deletable(root: &Path, libraries_dirs: &[PathBuf]) -> bool {
-    libraries_dirs.iter().any(|dir| directly_inside(root, dir)) && is_data_root(root)
+    libraries_dirs.iter().any(|dir| directly_inside(root, dir)) && is_library(root)
 }
 
 /// `root` is a folder of its own one level inside `dir`, judged on the
@@ -255,6 +255,48 @@ pub fn is_data_root(dir: &Path) -> bool {
     dir.is_dir() && (dir.join("config.toml").is_file() || dir.join("system").is_dir())
 }
 
+/// An encrypted library's folder holds its encrypted volume and the file
+/// that unlocks it. While it is unlocked the volume is attached at
+/// [`ENCRYPTED_DATA`], which is then its data root (`src/encrypted.rs`).
+pub const ENCRYPTED_VOLUME: &str = "library.sparsebundle";
+pub const UNLOCK_FILE: &str = "unlock.json";
+pub const ENCRYPTED_DATA: &str = "data";
+
+/// Known by its files whether it is locked or open, so the screen lists
+/// it either way.
+pub fn is_encrypted_library(dir: &Path) -> bool {
+    dir.join(ENCRYPTED_VOLUME).is_dir() && dir.join(UNLOCK_FILE).is_file()
+}
+
+/// A library the screen offers: a data root, or an encrypted library.
+pub fn is_library(dir: &Path) -> bool {
+    is_data_root(dir) || is_encrypted_library(dir)
+}
+
+/// The folder a library's server runs against: an encrypted library's
+/// attached volume, or the library's own folder.
+pub fn server_root(library: &Path) -> PathBuf {
+    if is_encrypted_library(library) {
+        library.join(ENCRYPTED_DATA)
+    } else {
+        library.to_path_buf()
+    }
+}
+
+/// The library a server root belongs to, the other way round from
+/// [`server_root`].
+pub fn library_of(server_root: &Path) -> PathBuf {
+    match server_root.parent() {
+        Some(library)
+            if server_root.file_name() == Some(ENCRYPTED_DATA.as_ref())
+                && is_encrypted_library(library) =>
+        {
+            library.to_path_buf()
+        }
+        _ => server_root.to_path_buf(),
+    }
+}
+
 /// A library the screen lists. `found` is false for a recent one whose
 /// folder is gone — a drive not plugged in, say — which stays listed so
 /// it comes back on its own when the folder does.
@@ -273,7 +315,7 @@ pub fn libraries(recents_file: &Path, libraries_dirs: &[PathBuf]) -> Vec<Library
         .into_iter()
         .take(MAX_RECENTS)
         .map(|path| Library {
-            found: is_data_root(&path),
+            found: is_library(&path),
             path,
         })
         .collect();
@@ -281,7 +323,7 @@ pub fn libraries(recents_file: &Path, libraries_dirs: &[PathBuf]) -> Vec<Library
         .iter()
         .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
         .map(|e| e.path())
-        .filter(|p| is_data_root(p) && !out.iter().any(|l| &l.path == p))
+        .filter(|p| is_library(p) && !out.iter().any(|l| &l.path == p))
         .collect();
     beside.sort_by(|a, b| (a.file_name(), a).cmp(&(b.file_name(), b)));
     out.extend(beside.into_iter().map(|path| Library { path, found: true }));
@@ -345,7 +387,7 @@ impl Target {
 }
 
 pub fn classify(dir: &Path) -> Target {
-    if is_data_root(dir) {
+    if is_library(dir) {
         return Target::Library;
     }
     if !dir.exists() {
@@ -782,6 +824,54 @@ mod tests {
         let dir = tmp.path().join("stores_only");
         std::fs::create_dir_all(dir.join("system")).unwrap();
         assert!(is_data_root(&dir));
+    }
+
+    fn make_encrypted(dir: &Path) {
+        std::fs::create_dir_all(dir.join(ENCRYPTED_VOLUME)).unwrap();
+        std::fs::create_dir_all(dir.join(ENCRYPTED_DATA)).unwrap();
+        std::fs::write(dir.join(UNLOCK_FILE), "{}").unwrap();
+    }
+
+    /// A locked encrypted library has no config and no `system/` to be
+    /// known by, and is listed anyway, under its own name, with its
+    /// server pointed at the volume's folder.
+    #[test]
+    fn a_locked_encrypted_library_is_listed_and_served_from_its_volume() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = libraries_dir(tmp.path());
+        let secret = dir.join("Secret");
+        make_encrypted(&secret);
+        make_root(&dir.join("Plain"));
+
+        assert!(!is_data_root(&secret));
+        assert!(is_library(&secret));
+        let listed = libraries(&tmp.path().join("none.json"), std::slice::from_ref(&dir));
+        assert_eq!(paths(&listed), vec![dir.join("Plain"), secret.clone()]);
+        assert!(listed.iter().all(|l| l.found));
+        assert!(deletable(&secret, std::slice::from_ref(&dir)));
+        assert_eq!(classify(&secret), Target::Library);
+
+        assert_eq!(server_root(&secret), secret.join("data"));
+        assert_eq!(library_of(&secret.join("data")), secret);
+        assert_eq!(server_root(&dir.join("Plain")), dir.join("Plain"));
+        assert_eq!(library_of(&dir.join("Plain")), dir.join("Plain"));
+    }
+
+    /// Only both files make one: a folder holding a disk image of its own
+    /// is somebody's, not a library.
+    #[test]
+    fn a_volume_without_its_unlock_file_is_not_a_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let half = tmp.path().join("Half");
+        std::fs::create_dir_all(half.join(ENCRYPTED_VOLUME)).unwrap();
+        assert!(!is_library(&half));
+        assert_eq!(classify(&half), Target::Occupied);
+        let data = half.join(ENCRYPTED_DATA);
+        assert_eq!(
+            library_of(&data),
+            data,
+            "a folder named data elsewhere is its own root"
+        );
     }
 
     #[test]

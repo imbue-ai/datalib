@@ -46,6 +46,16 @@ impl SourceRender for GithubRender {
             &parsed,
             ctx.name,
         )?;
+        datalib_etl_forge_render_common::emit_people(
+            ctx,
+            &crate::render::PROFILE,
+            &parsed,
+            ctx.name,
+            |handle| datalib_etl_forge_render_common::AccountIds {
+                people: datalib_etl_github::ids::people(ctx.name).uuid,
+                card: datalib_etl_github::ids::user(ctx.name, handle.as_str()).uuid,
+            },
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let blob_step = datalib_etl::blob_cas::step_of_tree(raw_path);
         let s = render_github(&parsed, ctx.name, &blob_step, ctx.progress, &mut on_doc)

@@ -10,6 +10,8 @@ pub const ID_NAMESPACE: IdNamespace = IdNamespace::Gitlab;
 pub const KIND_MR: &str = "merge_request";
 pub const KIND_NOTE: &str = "note";
 pub const KIND_PROJECT: &str = "project";
+pub const KIND_USER: &str = "user";
+pub const KIND_PEOPLE: &str = "people";
 
 /// `created_at` is the stamp GitLab wrote on the record, as the row
 /// stores it, so the id carries it.
@@ -54,6 +56,31 @@ pub fn project(source_id: &str, key: &str) -> Identity {
 
 pub fn note(source_id: &str, project: &str, id: i64, created_at: Option<&str>) -> Identity {
     identity(source_id, project, KIND_NOTE, id.to_string(), created_at)
+}
+
+/// The signed-in user's card, by their handle. No stamp: a card is not
+/// a record GitLab dated.
+pub fn user(source_id: &str, handle: &str) -> Identity {
+    Identity::mint(
+        ID_NAMESPACE,
+        source_id,
+        None,
+        KIND_USER,
+        handle.to_string(),
+        None,
+    )
+}
+
+/// The place the account's card is filed under, one per source.
+pub fn people(source_id: &str) -> Identity {
+    Identity::mint(
+        ID_NAMESPACE,
+        source_id,
+        None,
+        KIND_PEOPLE,
+        KIND_PEOPLE.to_string(),
+        None,
+    )
 }
 
 #[cfg(test)]

@@ -270,6 +270,7 @@ pub(crate) mod tests {
             source_label: "GitHub",
             doc_kind: datalib_schema::kinds::Kind::new("GitHub PR"),
             doc_entity_kind: "pull_request",
+            user_entity_kind: "user",
             table: "pull_requests",
             container_key: "repo",
             number_key: "pr_number",

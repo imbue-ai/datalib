@@ -1318,7 +1318,7 @@ const ADAPTIVE_FIELDS: Record<string, keyof SearchRow> = {
   image: "image",
   score: "score",
   kind: "kind",
-  name_ref: "name",
+  name_ref: "document_uuid",
   above_ref: "above_uuid",
   touched_at: "touched_at",
   author_ref: "author",
