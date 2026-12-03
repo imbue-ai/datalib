@@ -630,8 +630,6 @@ fn blocking_producer(
             && match states[w] {
                 StepState::Running => !facts.steps[w].streams_output || !shape.steps[i].pins_reads,
                 StepState::Waiting(Wait::Lock(_) | Wait::Reader(_) | Wait::Backoff) => true,
-                // What it wrote is in a shape nothing reads until it runs.
-                StepState::Waiting(_) => facts.steps[w].needs_rerun,
                 _ => false,
             }
     })
@@ -1204,39 +1202,6 @@ mod tests {
         let t = tick(&s, &request(&[1], 5), &facts);
         assert_eq!(t.states[1], StepState::Waiting(Wait::Lock(CPU)));
         assert_eq!(t.states[2], StepState::Waiting(Wait::Upstream(1)));
-    }
-
-    /// After an upgrade the index's `--prepare` reports `needs_rerun`: its
-    /// file is in a shape nothing reads until it runs. An `embed` that read
-    /// it while the index waited on its renders failed on that shape.
-    #[test]
-    fn a_consumer_waits_for_a_producer_that_needs_a_rerun_and_waits_on_its_own_upstream() {
-        //  source 0 → render 1 → index 2 → embed 3
-        let mut s = shape(&[&[], &[0], &[1], &[2]]);
-        s.steps[2].locks = vec![(INDEX, Hold::Shared)];
-        s.steps[3].pins_reads = false;
-        s.steps[3].locks = Vec::new();
-        s.locks[CPU].slots = 0;
-        let mut facts = all_fresh(&s, 1);
-        for i in [1, 2] {
-            facts.steps[i].needs_rerun = true;
-        }
-        facts.steps[3].last_success = None;
-        let intent = request(&[1, 2], 5);
-
-        let t = tick(&s, &intent, &facts);
-        assert_eq!(t.states[1], StepState::Waiting(Wait::Lock(CPU)));
-        assert_eq!(t.states[2], StepState::Waiting(Wait::Upstream(1)));
-        assert_eq!(t.states[3], StepState::Waiting(Wait::Upstream(2)), "{t:?}");
-        assert!(t.starts.is_empty(), "{t:?}");
-
-        facts.steps[2].needs_rerun = false;
-        let t = tick(&s, &intent, &facts);
-        assert_eq!(
-            started(&t),
-            vec![3],
-            "an index in this build's shape is read as it is"
-        );
     }
 
     /// The search index globs a render's `.md` files off disk, so it must not

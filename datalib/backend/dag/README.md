@@ -168,11 +168,7 @@ starts** in a tick, visited in topological order, iff:
    streaming (or with this step reading its files), and none is about to
    run, waiting only for a lock or a reader, since that one would
    rewrite what this step reads. A producer waiting on its own upstream
-   keeps nobody waiting, so a fan-in never waits for its slowest source,
-   unless its `--prepare` reported `needs_rerun` and it has not succeeded
-   since: what it wrote is then in a shape nothing reads until it runs.
-   After an upgrade, every `embed` waits this way for
-   `unified_grid_and_search_index`.
+   keeps nobody waiting, so a fan-in never waits for its slowest source.
    A step that says `start = "after_inputs_settle"` waits for more:
    while any step upstream of it is running or waiting, streaming or
    not, it waits, so it runs once on what they ended with rather than
