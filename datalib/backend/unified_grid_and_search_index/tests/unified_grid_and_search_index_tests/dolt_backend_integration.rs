@@ -1115,10 +1115,23 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     assert!(repo.document_problems("md-2").await.unwrap().is_empty());
 }
 
+/// Names `step` in the root's `config.toml`: a reader of every step's
+/// problems reads the steps the config names.
+fn name_in_config(root: &Path, step: &str) {
+    use std::io::Write;
+    let mut config = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("config.toml"))
+        .unwrap();
+    writeln!(config, "[[steps]]\nid = \"{step}\"\ncommand = \"true\"\n").unwrap();
+}
+
 /// `rows` in `step`'s own `problems.sqlite`, written as a step that
 /// sends `problem` lines has the runner write them; each as stored,
 /// stamped, in the order given.
 async fn step_problems(root: &Path, step: &str, rows: &[ProblemRow]) -> Vec<ProblemRow> {
+    name_in_config(root, step);
     let stamp = datalib_time::split_stamp("2370-01-01T00:00:00+02:00");
     let mut file = datalib_step_problems::StepFile::open(root, step, stamp)
         .await

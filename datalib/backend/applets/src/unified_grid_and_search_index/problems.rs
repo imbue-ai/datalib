@@ -626,10 +626,26 @@ mod tests {
     use datalib_problems::{Problem, Reason, Scope, Stage};
 
     use datalib_sql::{test_sql_id, Sql};
+    /// Names `step` in the root's `config.toml`: a reader of every step's
+    /// problems reads the steps the config names.
+    fn name_in_config(root: &std::path::Path, step: &str) {
+        use std::io::Write;
+        let mut config = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(root.join("config.toml"))
+            .unwrap();
+        writeln!(config, "[[steps]]\nid = \"{step}\"\ncommand = \"true\"\n").unwrap();
+    }
+
     /// Problems committed to the grid index's own `problems` table: the
     /// `unified_grid_and_search_index` step's store, which the problems
     /// grid reads with every other step's.
     async fn index_problems(root: &std::path::Path, problems: &[ProblemRow]) {
+        name_in_config(
+            root,
+            "unified_grid_and_search_index/unified_grid_and_search_index",
+        );
         use datalib_table::BulkUpsertable;
 
         let pool = datalib_etl_render::grid_index::open_index(
@@ -763,6 +779,8 @@ mod tests {
 
         // The download could not fetch the record, and says so in its own
         // store, sealed.
+        name_in_config(root, "riker/ingest");
+        name_in_config(root, "riker/render_markdown");
         let raw = root.join("riker/ingest/entities.doltlite_db");
         std::fs::create_dir_all(raw.parent().unwrap()).unwrap();
         let pool = datalib_etl::doltlite_raw::open(&raw, &[]).await.unwrap();

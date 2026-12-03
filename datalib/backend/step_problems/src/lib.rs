@@ -580,9 +580,9 @@ pub async fn of_step_with(data_root: &Path, step_id: &str, writing: bool) -> OfS
     out
 }
 
-/// Every step's problems under `data_root`: [`of_step`] for each
-/// `<group>/<function>` folder, in order, each download's problem linked
-/// to the grid row its record belongs to ([`link`]). A folder with no
+/// Every step's problems under `data_root`: [`of_step`] for each step
+/// the config names ([`step_ids`]), in order, each download's problem
+/// linked to the grid row its record belongs to ([`link`]). A folder with no
 /// store holding either table gives none.
 pub async fn of_steps(data_root: &Path) -> Vec<OfStep> {
     of_steps_but_writing(data_root, &std::collections::BTreeSet::new()).await
@@ -756,22 +756,35 @@ pub fn link(steps: &mut [OfStep]) {
     }
 }
 
-/// Every `<group>/<function>` folder under `data_root`, in order: the
-/// steps whose stores a reader of every step's problems opens.
+/// The steps the root's `config.toml` names, in order: the steps whose
+/// stores a reader of every step's problems opens. A folder no step
+/// names, such as one renamed by hand, holds no step's problems.
 pub fn step_ids(data_root: &Path) -> Vec<String> {
-    sorted_dirs(data_root)
-        .iter()
-        .filter_map(|group| group.file_name().and_then(|n| n.to_str()))
-        .flat_map(|group| steps_of_group(data_root, group))
-        .collect()
+    let path = datalib_config::root_config_path(data_root);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            tracing::warn!(path = %path.display(), "could not read the config, so no step's problems are read: {e}");
+            return Vec::new();
+        }
+    };
+    let mut ids: Vec<String> = datalib_config::parse_graded(&text)
+        .0
+        .steps
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
 }
 
-/// The steps of one group, `<group>/<function>`, in order.
+/// The steps of one group the config names, `<group>/<function>`, in order.
 pub fn steps_of_group(data_root: &Path, group: &str) -> Vec<String> {
-    sorted_dirs(&data_root.join(group))
-        .iter()
-        .filter_map(|f| f.file_name().and_then(|n| n.to_str()))
-        .map(|f| format!("{group}/{f}"))
+    step_ids(data_root)
+        .into_iter()
+        .filter(|id| datalib_config::group_of(id) == Some(group))
         .collect()
 }
 
@@ -793,19 +806,6 @@ fn store_files(data_root: &Path, step_id: &str) -> Vec<(PathBuf, bool)> {
         .collect();
     files.sort();
     files
-}
-
-fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.is_dir())
-                .collect()
-        })
-        .unwrap_or_default();
-    dirs.sort();
-    dirs
 }
 
 mod counted;

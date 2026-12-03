@@ -74,7 +74,20 @@ fn message(uuid: &str, document: &str, source: &str) -> GridRow {
 }
 
 /// A download's store holding `rows`, sealed.
+/// Names `step` in the root's `config.toml`: a reader of every step's
+/// problems reads the steps the config names.
+fn name_in_config(root: &Path, step: &str) {
+    use std::io::Write;
+    let mut config = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("config.toml"))
+        .unwrap();
+    writeln!(config, "[[steps]]\nid = \"{step}\"\ncommand = \"true\"\n").unwrap();
+}
+
 async fn raw_store(root: &Path, step: &str, rows: &[ProblemRow]) -> PathBuf {
+    name_in_config(root, step);
     let path = root.join(step).join("entities.doltlite_db");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let pool = datalib_etl::doltlite_raw::open(&path, &[]).await.unwrap();
@@ -103,6 +116,7 @@ fn render_store(
     others: &[ProblemRow],
     linked: &[(String, String)],
 ) -> PathBuf {
+    name_in_config(root, step);
     let store = IndexedMarkdownStore::open(&root.join(step)).unwrap();
     store.put_document_problems(document.0, document.1).unwrap();
     store
