@@ -72,11 +72,9 @@ expression: named.apply(&overlay)
       "linkedin:datasoong": [
         "linkedin"
       ],
-      "signal_aci:0195683a-d140-87f9-bdf6-234da6d68811": {
-        "only on the records of": [
-          "signal"
-        ]
-      },
+      "signal_aci:0195683a-d140-87f9-bdf6-234da6d68811": [
+        "signal"
+      ],
       "slack:T_NCC1701D/U_DATA": [
         "slack",
         "slack-diff"
@@ -105,11 +103,9 @@ expression: named.apply(&overlay)
         "granola",
         "tng_email"
       ],
-      "signal_aci:0195683a-d140-87f9-bdf6-234da6d68814": {
-        "only on the records of": [
-          "signal"
-        ]
-      },
+      "signal_aci:0195683a-d140-87f9-bdf6-234da6d68814": [
+        "signal"
+      ],
       "tel:+12025550103": [
         "sms-backup-restore"
       ],
@@ -153,11 +149,9 @@ expression: named.apply(&overlay)
         "tng_contacts",
         "tng_email"
       ],
-      "signal_aci:0195683a-d140-87f9-bdf6-234da6d68812": {
-        "only on the records of": [
-          "signal"
-        ]
-      },
+      "signal_aci:0195683a-d140-87f9-bdf6-234da6d68812": [
+        "signal"
+      ],
       "tel:+12025550104": [
         "sms-backup-restore"
       ],
@@ -197,8 +191,10 @@ expression: named.apply(&overlay)
         "linkedin"
       ],
       "email:picard@enterprise.starfleet": [
+        "discord",
         "google-drive",
         "google-takeout",
+        "slack",
         "tng_contacts",
         "tng_contacts-diff",
         "tng_email"
@@ -289,11 +285,9 @@ expression: named.apply(&overlay)
       "linkedin:wriker": [
         "linkedin"
       ],
-      "signal_aci:0195683a-d140-87f9-bdf6-234da6d6880c": {
-        "only on the records of": [
-          "signal"
-        ]
-      },
+      "signal_aci:0195683a-d140-87f9-bdf6-234da6d6880c": [
+        "signal"
+      ],
       "slack:T_NCC1701D/U_RIKER": [
         "slack",
         "slack-diff"
@@ -326,11 +320,9 @@ expression: named.apply(&overlay)
       "gitlab:gitlab.com/worf-rozhenko": [
         "gitlab"
       ],
-      "signal_aci:0195683a-d140-87f9-bdf6-234da6d68813": {
-        "only on the records of": [
-          "signal"
-        ]
-      },
+      "signal_aci:0195683a-d140-87f9-bdf6-234da6d68813": [
+        "signal"
+      ],
       "slack:T1701D/U0WORF": [
         "beeper"
       ],

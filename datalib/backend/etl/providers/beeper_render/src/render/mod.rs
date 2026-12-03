@@ -2,6 +2,7 @@
 
 pub mod normalize;
 pub mod parse;
+pub mod people;
 // `render/render.rs` inside `render/` is the repo-wide stage layout, not
 // an accident: the directory is the pipeline STAGE (mirroring
 // `download/`), and the file is the rendering step within it, beside

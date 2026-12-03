@@ -91,11 +91,34 @@ async fn structured_terms_narrow_the_ranking_and_a_sort_reorders_it() {
     );
     assert!(slack.rows.iter().all(|row| row.source_id == "slack"));
 
+    // A person's card has no date, and goes last whichever way the dates
+    // run.
     let oldest = search(&s, &narrowed, None, 1_000, Some("created_at:asc")).await;
     let newest = search(&s, &narrowed, None, 1_000, Some("created_at:desc")).await;
-    let mut reversed = uuids(&newest);
-    reversed.reverse();
-    assert_eq!(uuids(&oldest), reversed);
+    let dated = |r: &SearchResponse| -> (Vec<String>, Vec<bool>) {
+        (
+            r.rows
+                .iter()
+                .filter(|row| row.created_at.is_some())
+                .map(|row| row.uuid.clone())
+                .collect(),
+            r.rows.iter().map(|row| row.created_at.is_some()).collect(),
+        )
+    };
+    let (oldest_dated, oldest_has_date) = dated(&oldest);
+    let (mut newest_dated, newest_has_date) = dated(&newest);
+    newest_dated.reverse();
+    assert_eq!(oldest_dated, newest_dated);
+    for has_date in [&oldest_has_date, &newest_has_date] {
+        assert!(
+            has_date.windows(2).all(|w| w[0] || !w[1]),
+            "an undated row comes before a dated one: {has_date:?}"
+        );
+    }
+    assert!(
+        oldest_has_date.contains(&false),
+        "no undated row, so where one goes is untested"
+    );
     assert_ne!(uuids(&oldest), uuids(&slack), "the sort changed nothing");
 
     let worst_first = search(&s, &narrowed, None, 1_000, Some("score:asc")).await;

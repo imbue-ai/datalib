@@ -126,13 +126,15 @@ test("a source's row opens that source, with its type's columns", async ({ page 
   await expect(name).toHaveText(/ documents$/);
 
   // Every row came from this source, and every row is a document: one
-  // per thread, not the messages inside them. Both facts leave one
-  // value in their column — Source, Kind — and the adaptive rule drops
-  // a column with one value, so neither is on screen; the subject is.
-  // The storage rows sit in this source's directory but are filed under
-  // datalib, so a browse of the source is the source's data — see
-  // docs/dev/grid_rows.md. A thread in a channel reads as its first line,
-  // with no #; a thread in a DM, named by its people, as their chips.
+  // per thread, not the messages inside them, and a card for each
+  // person under the workspace's People. The first fact leaves one value
+  // in its column — Source — and the adaptive rule drops a column with
+  // one value, so it is not on screen; Kind is, with a thread's kind and
+  // a card's (`Contact`). The storage rows sit in this source's directory
+  // but are filed under datalib, so a browse of the source is the
+  // source's data — see docs/dev/grid_rows.md. A thread in a channel
+  // reads as its first line, with no #; a thread in a DM, named by its
+  // people, and a person's card, as their chips.
   await expect
     .poll(async () => {
       const subjects = await page
@@ -156,7 +158,17 @@ test("a source's row opens that source, with its type's columns", async ({ page 
       );
     })
     .toBe(true);
-  await expect(searchHeader(page, "kind")).toHaveCount(0);
+  // The grid paints only the rows in view, and a card has no date, so
+  // the cards may be below them: the column showing is what says there
+  // are two kinds, and every row painted is one of them.
+  await expect(searchHeader(page, "source_ref")).toHaveCount(0);
+  await expect(searchHeader(page, "kind")).toBeVisible();
+  await expect
+    .poll(async () => {
+      const kinds = await columnValues(page, "kind");
+      return kinds.length > 0 && kinds.every((k) => ["Contact", "Slack Thread"].includes(k.trim()));
+    })
+    .toBe(true);
 
   // The messages are one chip-delete away: drop `is:document` and the
   // Kind column earns its place back, with the thread's rows under it.

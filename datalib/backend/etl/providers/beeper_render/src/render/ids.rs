@@ -12,6 +12,7 @@ pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Millis;
 pub const KIND_ROOM: &str = "room";
 pub const KIND_USER: &str = "user";
 pub const KIND_EVENT: &str = "event";
+pub const KIND_PEOPLE: &str = "people";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
 
@@ -19,8 +20,14 @@ pub fn room(source_id: &str, native_room_id: &str) -> Identity {
     IDS.mint(source_id, KIND_ROOM, native_room_id.to_string(), None)
 }
 
-pub fn user(source_id: &str, native_user_id: &str) -> Identity {
-    IDS.mint(source_id, KIND_USER, native_user_id.to_string(), None)
+/// A person's card, by the key it records: their first handle.
+pub fn user(source_id: &str, handle: &str) -> Identity {
+    IDS.mint(source_id, KIND_USER, handle.to_string(), None)
+}
+
+/// The place every person's card is filed under, one per source.
+pub fn people(source_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_PEOPLE, KIND_PEOPLE.to_string(), None)
 }
 
 /// An event's stamp is its `timestamp_ms`, which is also the raw row's;

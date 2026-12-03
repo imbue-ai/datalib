@@ -14,6 +14,8 @@ expression: source.render()
   title: DMs
 00000000-0000-882c-9e90-663d2972a8f2  Slack DM
   title: William T. Riker, Worf
+00000000-0000-8d26-9460-6d7d3d62e6f5  People
+  title: People
 00000000-0000-8f60-ba32-16c7cfd5d914  Slack Channel
   title: bridge
 00000000-0000-8fc7-bae2-ec74d61c9bb8  Slack DM
@@ -61,6 +63,13 @@ expression: source.render()
   from: slack:T_NCC1701D/U_DATA
   name: picard@enterprise.starfleet
   author: Lt. Cmdr. Data
+00000000-0000-817b-963f-ddcaf5ea368f  Contact
+  title: Slackbot
+  name: People
+  name: picard@enterprise.starfleet
+  about: Slackbot
+  about: slack:T_NCC1701D/USLACKBOT
+  about: slackbot
 00000000-0000-81d7-a9c9-0ee77752a4e6  Slack Thread
   title: Warp core efficiency at 99.7%.
   name: picard@enterprise.starfleet
@@ -69,6 +78,30 @@ expression: source.render()
   from: slack:T_NCC1701D/U_DATA
   name: picard@enterprise.starfleet
   author: Lt. Cmdr. Data
+00000000-0000-8204-9cae-73a6c9a71f58  Contact
+  title: Worf
+  name: People
+  name: picard@enterprise.starfleet
+  about: Worf
+  about: slack:T_NCC1701D/U_WORF
+  about: worf
+00000000-0000-8336-8322-56c2bd356b56  Contact
+  title: Jean-Luc Picard
+  name: People
+  name: picard@enterprise.starfleet
+  about: Captain Picard
+  about: Jean-Luc Picard
+  about: email:picard@enterprise.starfleet
+  about: picard
+  about: slack:T_NCC1701D/U_PICARD
+00000000-0000-83b8-ad9a-1e1c72cb8e5a  Contact
+  title: William T. Riker
+  name: People
+  name: picard@enterprise.starfleet
+  about: Number One
+  about: William T. Riker
+  about: riker
+  about: slack:T_NCC1701D/U_RIKER
 00000000-0000-84d6-b1f0-0b22f0528e5c  Slack Thread
   title: Mr. Data, status report.
   name: picard@enterprise.starfleet
@@ -181,3 +214,11 @@ expression: source.render()
   name: picard@enterprise.starfleet
   mention: slack:T_NCC1701D/U_PICARD
   author: Worf
+00000000-0000-8fd0-bf85-1618912a22cf  Contact
+  title: Lt. Cmdr. Data
+  name: People
+  name: picard@enterprise.starfleet
+  about: Data
+  about: Lt. Cmdr. Data
+  about: data
+  about: slack:T_NCC1701D/U_DATA

@@ -6,6 +6,15 @@ Signal Chat "Will Riker"  00000000-0000-8039-8a5b-241873b9eef9 [read] [place]
   Signal Message  0b50e80c-2800-8f70-85bd-9969e3108a8d
   Signal Message  0b50e80d-1260-8ea5-8bd6-1cd8b82017b0
   Signal Message  0b50e814-6560-8ce9-95d3-09adf89d904d
+People "People"  00000000-0000-84c7-91f8-bd39d614956a [place]
+  Contact "Beverly Crusher"  00000000-0000-82f2-b15a-8947f9199d6f [read]
+  Contact "Worf Rozhenko"  00000000-0000-866d-b68f-018ed9f3cd4a [read]
+  Contact "Deanna Troi"  00000000-0000-86b8-bc30-d95406ed8e13 [read]
+  Contact "Geordi La Forge"  00000000-0000-8979-a683-4e4169c69ddd [read]
+  Contact "Data Soong"  00000000-0000-8a7f-bba0-cf117e84c2d8 [read]
+  Contact "Reginald Barclay"  00000000-0000-8bcf-ad08-4f3c51e38e4f [read]
+  Contact "Q"  00000000-0000-8e83-90ed-0739bc991138 [read]
+  Contact "Will Riker"  00000000-0000-8f41-bbe5-5d4b70abca8b [read]
 Signal Chat "Bridge Crew"  00000000-0000-8dcb-b58e-bf4dc9fb57a8 [read] [place]
   Signal Message  0b50e80d-fcc0-8650-ac5f-b407eafe4e47
   Signal Message  0b50e80e-e720-8880-956a-7f3fa45b138d
