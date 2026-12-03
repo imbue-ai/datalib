@@ -4,11 +4,14 @@
 
 mod backend_output;
 mod deep_link;
+mod encrypted;
 mod launcher;
 mod navigation;
 mod protected;
 mod raw_store;
 mod read_access;
+#[cfg(target_os = "macos")]
+mod secure_enclave;
 mod zoom;
 
 use std::path::{Path, PathBuf};
@@ -32,6 +35,10 @@ struct HttpChild(Mutex<Option<Child>>);
 
 /// The data root the backend was started on; `None` until boot succeeds.
 struct DataRoot(Mutex<Option<PathBuf>>);
+
+/// Held while an encrypted library's volume is attached or detached, so a
+/// library opened again while it is being locked waits for the lock.
+struct VolumeOps(Mutex<()>);
 
 /// The open library's server (`http://127.0.0.1:<port>/`): what a window
 /// may navigate within (`navigation.rs`). `None` on the libraries screen.
@@ -132,6 +139,9 @@ fn launcher_state(app: AppHandle) -> serde_json::Value {
                     && container
                         .as_deref()
                         .is_some_and(|c| protected::is_protected(&l.path, c));
+                let encrypted = launcher::is_encrypted_library(&l.path);
+                let server_root = launcher::server_root(&l.path);
+                let locked = encrypted && !encrypted::is_attached(&server_root);
                 serde_json::json!({
                     "name": launcher::display_name(&l.path),
                     "path": l.path.to_string_lossy(),
@@ -142,7 +152,9 @@ fn launcher_state(app: AppHandle) -> serde_json::Value {
                     "deletable": launcher::deletable(&l.path, &dirs),
                     "found": l.found,
                     "legacy": legacy.contains(&l.path),
-                    "summary": launcher::summary(&l.path),
+                    "encrypted": encrypted,
+                    "locked": locked,
+                    "summary": (!locked).then(|| launcher::summary(&server_root)).flatten(),
                 })
             })
             .collect();
@@ -160,6 +172,7 @@ fn launcher_state(app: AppHandle) -> serde_json::Value {
         "suggested_name": launcher::suggested_name(&dir),
         "protected_available": container.is_some() && guarded,
         "protected_needs_newer_macos": container.is_some() && !guarded,
+        "encryption_available": cfg!(target_os = "macos"),
     })
 }
 
@@ -220,8 +233,22 @@ fn new_library_root(app: &AppHandle, input: &str, protect: bool) -> Option<PathB
 /// Make the library the field names and open it on its Dashboard: the
 /// starter config is written before the server starts (`--init`). A
 /// folder that is already a library is opened instead.
+///
+/// An encrypted one is made and unlocked but not opened: what comes back
+/// is its recovery key, which the page shows once before it opens the
+/// library with `launcher_open_new`. Null for every other library.
 #[tauri::command]
-fn launcher_create(app: AppHandle, input: String, protect: bool) -> Result<(), String> {
+async fn launcher_create(
+    app: AppHandle,
+    input: String,
+    protect: bool,
+    encrypt: bool,
+) -> Result<Option<serde_json::Value>, String> {
+    if protect && encrypt {
+        return Err(
+            "A library is either protected or encrypted, for now; not both. Untick one.".into(),
+        );
+    }
     let home = home_dir(&app).unwrap_or_default();
     let refused = if protect {
         "Type a name for the library. A protected library goes in Datalib's protected folder, \
@@ -248,6 +275,22 @@ fn launcher_create(app: AppHandle, input: String, protect: bool) -> Result<(), S
         launcher::Target::Library => {
             tauri::async_runtime::spawn(boot(app, root, false, None));
         }
+        launcher::Target::New if encrypt => {
+            launcher::create_library_dir(&root, &parent)
+                .map_err(|e| format!("Could not create {shown}: {e}"))?;
+            let made = tauri::async_runtime::spawn_blocking({
+                let app = app.clone();
+                let root = root.clone();
+                move || make_encrypted(&app, &root)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            let recovery_key = made.map_err(|e| format!("Could not encrypt {shown}: {e}"))?;
+            return Ok(Some(serde_json::json!({
+                "path": root.to_string_lossy(),
+                "recovery_key": recovery_key,
+            })));
+        }
         launcher::Target::New => {
             launcher::create_library_dir(&root, &parent)
                 .map_err(|e| format!("Could not create {shown}: {e}"))?;
@@ -260,6 +303,23 @@ fn launcher_create(app: AppHandle, input: String, protect: bool) -> Result<(), S
         }
         launcher::Target::NotAFolder => return Err(format!("{shown} is a file, not a folder.")),
     }
+    Ok(None)
+}
+
+/// Open an encrypted library `launcher_create` just made, writing its
+/// starter config as any new library's. Only one whose volume is attached
+/// and still empty.
+#[tauri::command]
+fn launcher_open_new(app: AppHandle, path: String) -> Result<(), String> {
+    let root = PathBuf::from(path);
+    let server_root = launcher::server_root(&root);
+    let just_made = launcher::is_encrypted_library(&root)
+        && encrypted::is_attached(&server_root)
+        && !launcher::is_data_root(&server_root);
+    if !just_made {
+        return Err(format!("{} is not a new encrypted library.", root.display()));
+    }
+    tauri::async_runtime::spawn(boot(app, root, true, None));
     Ok(())
 }
 
@@ -282,7 +342,7 @@ async fn launcher_choose_folder(app: AppHandle) -> Option<String> {
 #[tauri::command]
 fn launcher_open(app: AppHandle, path: String) -> Result<(), String> {
     let root = PathBuf::from(path);
-    if !launcher::is_data_root(&root) {
+    if !launcher::is_library(&root) {
         return Err(format!(
             "{} is no longer a data library — it may have been moved or deleted.",
             root.display()
@@ -337,7 +397,9 @@ async fn launcher_delete(app: AppHandle, path: String) -> Result<bool, String> {
     }
     let name = launcher::display_name(&root);
     let in_use = || {
-        launcher::in_use(&root).then(|| {
+        let server_root = launcher::server_root(&root);
+        let unlocked = launcher::is_encrypted_library(&root) && encrypted::is_attached(&server_root);
+        (launcher::in_use(&server_root) || unlocked).then(|| {
             format!("{name} is open in another Datalib window or a sync is running on it. Close it first.")
         })
     };
@@ -432,7 +494,7 @@ fn move_to_trash(path: &Path) -> Result<(), trash::Error> {
 #[tauri::command]
 fn launcher_open_folder(app: AppHandle, path: String) -> Result<(), String> {
     let root = PathBuf::from(&path);
-    if !launcher::is_data_root(&root) {
+    if !launcher::is_library(&root) {
         return Err(format!("{} is not a library.", root.display()));
     }
     refuse_if_protected(&app, &root, "Finder")?;
@@ -475,7 +537,7 @@ fn library_menu(app: AppHandle) -> serde_json::Value {
 #[tauri::command]
 fn library_switch(app: AppHandle, path: String) -> Result<(), String> {
     let root = PathBuf::from(path);
-    if !launcher::is_data_root(&root) {
+    if !launcher::is_library(&root) {
         return Err(format!("{} is no longer a data library.", root.display()));
     }
     leave_library(&app).map_err(|e| e.to_string())?;
@@ -508,8 +570,182 @@ fn leave_library(app: &AppHandle) -> tauri::Result<()> {
         let _ = c.kill();
         let _ = c.wait();
     }
-    *app.state::<DataRoot>().0.lock().expect("data root lock") = None;
+    let left = app
+        .state::<DataRoot>()
+        .0
+        .lock()
+        .expect("data root lock")
+        .take();
+    if let Some(library) = left.filter(|l| launcher::is_encrypted_library(l)) {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(e) = lock_encrypted(&app, &library) {
+                let name = launcher::display_name(&library);
+                tell(&app, &format!("“{name}” is still unlocked"), e);
+            }
+        });
+    }
     Ok(())
+}
+
+// --- An encrypted library (src/encrypted.rs) -------------------------------
+
+/// A Touch ID prompt the person canceled: the library stays locked.
+#[derive(Debug)]
+struct StillLocked;
+
+impl std::fmt::Display for StillLocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the library is still locked")
+    }
+}
+
+impl std::error::Error for StillLocked {}
+
+/// Make `library` an encrypted one: a new passphrase, sealed to a new
+/// Secure Enclave key, and the volume made and attached with it. Returns
+/// the passphrase, which is the recovery key. Blocking.
+#[cfg(target_os = "macos")]
+fn make_encrypted(app: &AppHandle, library: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut random = [0u8; encrypted::RECOVERY_KEY_BYTES];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut random))
+        .map_err(|e| format!("no random bytes: {e}"))?;
+    let passphrase = encrypted::recovery_key(&random);
+    let unlock = secure_enclave::seal_with_new_key(passphrase.as_bytes())?;
+    let volume = library.join(launcher::ENCRYPTED_VOLUME);
+    let made = run_hdiutil(&encrypted::create_args(&volume), passphrase.as_bytes())
+        .and_then(|out| match out.status.success() {
+            true => Ok(()),
+            false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        })
+        .and_then(|()| {
+            std::fs::create_dir_all(library.join(launcher::ENCRYPTED_DATA))
+                .map_err(|e| e.to_string())
+        })
+        // Written last: with it the folder is an encrypted library.
+        .and_then(|()| {
+            std::fs::write(library.join(launcher::UNLOCK_FILE), unlock.to_json())
+                .map_err(|e| e.to_string())
+        });
+    if let Err(e) = made {
+        let _ = std::fs::remove_dir_all(&volume);
+        let _ = std::fs::remove_dir(library.join(launcher::ENCRYPTED_DATA));
+        return Err(e);
+    }
+    let ops = app.state::<VolumeOps>();
+    let _held = ops.0.lock().expect("volume ops lock");
+    attach_encrypted(library, passphrase.as_bytes())?;
+    Ok(passphrase)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn make_encrypted(_app: &AppHandle, _library: &Path) -> Result<String, String> {
+    Err("An encrypted library needs macOS.".into())
+}
+
+/// Attach `library`'s volume at its data folder, asking for Touch ID
+/// unless it is attached already (a crash leaves it so). Blocking.
+#[cfg(target_os = "macos")]
+fn unlock_encrypted(app: &AppHandle, library: &Path) -> anyhow::Result<()> {
+    let ops = app.state::<VolumeOps>();
+    let _held = ops.0.lock().expect("volume ops lock");
+    if encrypted::is_attached(&launcher::server_root(library)) {
+        return Ok(());
+    }
+    let file = library.join(launcher::UNLOCK_FILE);
+    let text = std::fs::read_to_string(&file)
+        .map_err(|e| anyhow::anyhow!("read {}: {e}", file.display()))?;
+    let unlock = encrypted::Unlock::from_json(&text)
+        .map_err(|e| anyhow::anyhow!("{} cannot be used: {e}", file.display()))?;
+    let name = launcher::display_name(library);
+    let passphrase = secure_enclave::unseal(&unlock, &format!("open the library “{name}”"))
+        .map_err(|e| match e {
+            secure_enclave::UnsealError::Canceled => anyhow::Error::new(StillLocked),
+            secure_enclave::UnsealError::Failed(why) => anyhow::anyhow!(
+                "could not unlock it with this Mac's Secure Enclave: {why}. A library \
+                 made on another Mac opens with its recovery key: double-click \
+                 {} in Finder and type the key.",
+                launcher::ENCRYPTED_VOLUME
+            ),
+        })?;
+    attach_encrypted(library, &passphrase).map_err(|e| anyhow::anyhow!(e))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn unlock_encrypted(_app: &AppHandle, _library: &Path) -> anyhow::Result<()> {
+    anyhow::bail!("An encrypted library opens only on macOS.")
+}
+
+fn attach_encrypted(library: &Path, passphrase: &[u8]) -> Result<(), String> {
+    let data = launcher::server_root(library);
+    std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+    let volume = library.join(launcher::ENCRYPTED_VOLUME);
+    let out = run_hdiutil(&encrypted::attach_args(&volume, &data), passphrase)?;
+    encrypted::attach_outcome(out.status.code(), &String::from_utf8_lossy(&out.stderr)).map_err(
+        |e| match e {
+            encrypted::AttachError::WrongPassphrase => {
+                "its volume did not take the passphrase in its unlock file".to_string()
+            }
+            encrypted::AttachError::Failed(why) => why,
+        },
+    )
+}
+
+/// Detach `library`'s volume once nothing holds the library: its server
+/// has been stopped, and its runner and their steps exit soon after.
+/// Nothing to do if it was opened again meanwhile. Blocking.
+fn lock_encrypted(app: &AppHandle, library: &Path) -> Result<(), String> {
+    const GIVE_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+    let ops = app.state::<VolumeOps>();
+    let _held = ops.0.lock().expect("volume ops lock");
+    let open = app.state::<DataRoot>().0.lock().expect("data root lock").clone();
+    let data = launcher::server_root(library);
+    if open.as_deref() == Some(library) || !encrypted::is_attached(&data) {
+        return Ok(());
+    }
+    let started = std::time::Instant::now();
+    loop {
+        if !launcher::in_use(&data) {
+            let out = run_hdiutil(&encrypted::detach_args(&data), b"")?;
+            match encrypted::detach_outcome(
+                out.status.code(),
+                &String::from_utf8_lossy(&out.stderr),
+            ) {
+                Ok(()) => return Ok(()),
+                Err(encrypted::DetachError::Busy) => {}
+                Err(encrypted::DetachError::Failed(why)) => return Err(why),
+            }
+        }
+        if started.elapsed() > GIVE_UP_AFTER {
+            return Err(
+                "A program still has a file in it open, so it could not be locked. Quit that \
+                 program, then open the library and close it again."
+                    .into(),
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// `hdiutil` with `stdin` as its standard input, which is closed after.
+fn run_hdiutil(
+    args: &[std::ffi::OsString],
+    stdin: &[u8],
+) -> Result<std::process::Output, String> {
+    use std::io::Write;
+    let mut child = Command::new(encrypted::HDIUTIL)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{}: {e}", encrypted::HDIUTIL))?;
+    let written = child.stdin.take().expect("piped stdin").write_all(stdin);
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    written.map_err(|e| format!("could not hand hdiutil its passphrase: {e}"))?;
+    Ok(out)
 }
 
 // --- Check a chosen path can be read (src/read_access.rs) ------------------
@@ -535,7 +771,7 @@ fn open_raw_store(app: AppHandle, path: String) -> Result<String, String> {
         .clone()
         .ok_or("No data library is open.")?;
     refuse_if_protected(&app, &root, "another app")?;
-    let store = raw_store::check_store(&root, Path::new(&path))?;
+    let store = raw_store::check_store(&launcher::server_root(&root), Path::new(&path))?;
     match raw_store::choose(default_handler(&store)) {
         raw_store::Launch::DbBrowser { app: db_browser } => {
             spawn_open(&raw_store::db_browser_args(&db_browser, &store))?;
@@ -755,6 +991,7 @@ fn main() {
             launcher_state,
             launcher_resolve,
             launcher_create,
+            launcher_open_new,
             launcher_choose_folder,
             launcher_open,
             launcher_pick,
@@ -770,6 +1007,7 @@ fn main() {
         ])
         .manage(HttpChild(Mutex::new(None)))
         .manage(DataRoot(Mutex::new(None)))
+        .manage(VolumeOps(Mutex::new(())))
         .manage(AppOrigin(Mutex::new(None)))
         .manage(PageZoom(Mutex::new(zoom::ACTUAL)))
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -820,6 +1058,17 @@ fn main() {
             if let Some(mut c) = taken {
                 let _ = c.kill();
                 let _ = c.wait();
+            }
+            let open = app
+                .state::<DataRoot>()
+                .0
+                .lock()
+                .expect("data root lock")
+                .take();
+            if let Some(library) = open.filter(|l| launcher::is_encrypted_library(l)) {
+                if let Err(e) = lock_encrypted(app, &library) {
+                    eprintln!("could not lock {}: {e}", library.display());
+                }
             }
         }
     });
@@ -947,6 +1196,7 @@ fn resolve_bundled(app: &AppHandle, name: &str, env: &str) -> Option<PathBuf> {
 /// library just created.
 async fn boot(app: AppHandle, root: PathBuf, init: bool, then: Option<deep_link::Link>) {
     remember(&app, &root);
+    let name = launcher::display_name(&root);
     let url = match tauri::async_runtime::spawn_blocking({
         let app = app.clone();
         move || start_backend(&app, root, init)
@@ -954,6 +1204,7 @@ async fn boot(app: AppHandle, root: PathBuf, init: bool, then: Option<deep_link:
     .await
     {
         Ok(Ok(url)) => url,
+        Ok(Err(e)) if e.is::<StillLocked>() => return still_locked(&app, &name),
         Ok(Err(e)) => return boot_failed(&app, format!("could not start the backend: {e:#}")),
         Err(e) => return boot_failed(&app, format!("backend startup task panicked: {e}")),
     };
@@ -999,11 +1250,12 @@ fn open_link(app: &AppHandle, raw: &str) {
         launcher::libraries(&launcher::recents_file(&home), &libraries_dirs(app))
             .into_iter()
             .filter(|l| l.found)
-            .map(|l| l.path)
+            .map(|l| launcher::server_root(&l.path))
             .collect();
-    match deep_link::plan(&link, open.as_deref(), &known) {
+    let open_server_root = open.as_deref().map(launcher::server_root);
+    match deep_link::plan(&link, open_server_root.as_deref(), &known) {
         deep_link::Plan::Here => show_link(app, &link),
-        deep_link::Plan::Open(root) => ask_to_open(app, root, open, link),
+        deep_link::Plan::Open(root) => ask_to_open(app, launcher::library_of(&root), open, link),
         deep_link::Plan::NoSuchLibrary => tell(
             app,
             "That link is for another library",
@@ -1097,6 +1349,16 @@ fn boot_failed(app: &AppHandle, msg: String) {
         .title("Datalib could not open that data library")
         .kind(MessageDialogKind::Error)
         .show(|_| {});
+}
+
+/// The person canceled the Touch ID prompt: the libraries screen stays,
+/// saying so, with its buttons back.
+fn still_locked(app: &AppHandle, name: &str) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    let said = serde_json::Value::from(format!("“{name}” is still locked."));
+    let _ = window.eval(format!("setBusy(false); fail({said});"));
 }
 
 /// Add `root` to the launcher's recent list. Best-effort: a home
@@ -1243,7 +1505,7 @@ fn app_origin(app: &AppHandle) -> Option<Url> {
 /// Spawn the bundled `datalib-http` against `root` on an ephemeral
 /// localhost port and wait for it to print its URL. Blocking: run on a
 /// worker thread, not the event loop.
-fn start_backend(app: &AppHandle, root: PathBuf, init: bool) -> anyhow::Result<String> {
+fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Result<String> {
     let http_bin = resolve_bundled(app, "datalib-http", "DATALIB_HTTP_BIN").ok_or_else(|| {
         anyhow::anyhow!(
             "datalib-http binary not found (no bundled copy and \
@@ -1251,6 +1513,10 @@ fn start_backend(app: &AppHandle, root: PathBuf, init: bool) -> anyhow::Result<S
         )
     })?;
 
+    if launcher::is_encrypted_library(&library) {
+        unlock_encrypted(app, &library)?;
+    }
+    let root = launcher::server_root(&library);
     backend_output::remove_left_behind(&std::env::temp_dir());
     let protected_env = protected_server_env(app, &root)?;
 
@@ -1276,7 +1542,7 @@ fn start_backend(app: &AppHandle, root: PathBuf, init: bool) -> anyhow::Result<S
         .map_err(|e| anyhow::anyhow!(e))?;
 
     *app.state::<HttpChild>().0.lock().expect("http child lock") = Some(child);
-    *app.state::<DataRoot>().0.lock().expect("data root lock") = Some(root);
+    *app.state::<DataRoot>().0.lock().expect("data root lock") = Some(library);
     Ok(url)
 }
 
