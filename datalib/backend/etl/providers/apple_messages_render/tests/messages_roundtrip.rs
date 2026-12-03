@@ -231,10 +231,10 @@ async fn bodies_tapbacks_and_attachments_render() -> Result<()> {
     let mut mine_and_theirs = (0, 0);
     for row in &items {
         let to_me = row
-            .supplied_terms()
+            .people()
             .unwrap()
             .iter()
-            .any(|t| t.kind.as_str() == "to" && t.value == "me:self");
+            .any(|p| p.role.as_str() == "to" && p.handle.as_deref() == Some("me:self"));
         let sent_by_me = row.author.as_deref() == Some("Me");
         assert_eq!(to_me, !sent_by_me, "{:?}", row.upstream_id);
         match sent_by_me {

@@ -18,6 +18,7 @@ use datalib_contact_schema::NormalizedContact;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::grid_rows::GridRow;
+use datalib_schema::row_people::RowPerson;
 use datalib_schema::search_terms::SearchTerm;
 
 use crate::grid_index::RenderedDocument;
@@ -119,7 +120,28 @@ fn clean_row(row: &mut GridRow) -> bool {
     for s in names.into_iter().flatten() {
         changed |= strip(s);
     }
-    changed | clean_supplied_terms(row)
+    changed | clean_supplied_terms(row) | clean_people(row)
+}
+
+/// A name shown beside a handle is read by a person, and searched; a
+/// handle holds no control to lose.
+fn clean_people(row: &mut GridRow) -> bool {
+    let Ok(people) = row.people() else {
+        return false;
+    };
+    let shown = |p: &RowPerson| {
+        p.name
+            .as_deref()
+            .is_some_and(|n| n.contains(is_bidi_control))
+    };
+    if !people.iter().any(shown) {
+        return false;
+    }
+    row.set_people(people.into_iter().filter_map(|p| {
+        let name = p.name.as_deref().map(without_bidi_controls);
+        RowPerson::new(p.role, p.handle, name.as_deref())
+    }));
+    true
 }
 
 /// A supplied term is searched for and, for a conversation with no
@@ -211,6 +233,7 @@ mod tests {
     use datalib_photo_schema::{Exposure, MediaKind, Original, Person, Pictures, Place};
     use datalib_schema::grid_rows::GridRowBuilder;
     use datalib_schema::providers::Provider;
+    use datalib_schema::row_people::PersonRole;
     use datalib_schema::search_terms::SearchTermKind;
 
     use crate::indexed_markdown::IndexedMarkdownStore;
@@ -576,6 +599,10 @@ mod tests {
             v[&column] = if column == "supplied_terms" {
                 let term = SearchTerm::new(SearchTermKind::Subject, format!("a{RLO}b"));
                 datalib_schema::search_terms::encode_supplied([term]).into()
+            } else if column == "people" {
+                let shown = format!("a{RLO}b");
+                let person = RowPerson::new(PersonRole::To, None, Some(&shown));
+                datalib_schema::row_people::encode_people(person).into()
             } else {
                 format!("a{RLO}b").into()
             };

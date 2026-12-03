@@ -193,13 +193,14 @@ pub struct SearchTermSource {
     pub channel: Option<String>,
     pub account: Option<String>,
     pub supplied_terms: Option<String>,
+    pub people: Option<String>,
 }
 
 impl SearchTermSource {
     /// The `SELECT` list that reads one from `grid_rows`.
     pub const COLUMNS: &'static str = "rowid AS row_id, uuid, conversation_uuid, document_uuid, \
          notion_page_uuid, upstream_id, author_handle, conversation_name, author, channel, \
-         account, supplied_terms";
+         account, supplied_terms, people";
 
     /// The document the row is inside, when it is not the document's own
     /// row.
@@ -321,7 +322,7 @@ pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
 /// is part of the shape of the grid's tables in the grid index, which a
 /// build that moves it fills again, so change it whenever either changes. A kind a render
 /// starts to supply needs no change: it arrives as its rows are written.
-pub const TERMS_SHAPE: &str = "11";
+pub const TERMS_SHAPE: &str = "12";
 
 /// The search terms' tables in the grid index, dictionary-encoded: each grid row once in
 /// `rows`, each distinct value once in `vals`, and a term is three

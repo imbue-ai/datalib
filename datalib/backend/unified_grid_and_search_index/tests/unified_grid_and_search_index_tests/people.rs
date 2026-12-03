@@ -8,7 +8,7 @@ use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl_render::grid_index::{apply_one, seal, RenderedDocument, WriteLock};
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::providers::Provider;
-use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
+use datalib_schema::row_people::{PersonRole, RowPerson};
 use datalib_unified_grid_and_search_index::dolt_repo::{
     DoltRepo, AUTHORED_SQL, CONTACT_PAGES_SQL, FULL_NUMBERS_SQL, PEOPLE_SQL, RECORD_WEIGHTS_SQL,
     SAME_DIGITS_SQL,
@@ -181,9 +181,13 @@ async fn a_document_that_only_names_a_person_credits_the_name_once() {
     );
 }
 
-/// A conversation named by its people gets each one's name and count in
-/// that conversation, not over all of them, and not another person's; one
-/// its document says nothing of is there by handle alone.
+fn member(handle: &str, shown: Option<&str>) -> RowPerson {
+    RowPerson::new(PersonRole::Member, Some(handle.to_string()), shown).unwrap()
+}
+
+/// A conversation named by its people gets each one with the name it
+/// showed and their count in that conversation, not over all of them;
+/// one it showed no name for is there by handle alone.
 #[tokio::test]
 async fn a_conversation_names_its_people_from_its_own_document() {
     let mut chat = document(
@@ -194,9 +198,11 @@ async fn a_conversation_names_its_people_from_its_own_document() {
         ],
     );
     let worf = "email:worf@enterprise.org";
-    chat.rows[0].set_supplied_terms(
-        [RIKER, TROI, worf].map(|h| SearchTerm::new(SearchTermKind::Subject, h)),
-    );
+    chat.rows[0].set_people([
+        member(RIKER, Some("Will Riker")),
+        member(TROI, Some("Deanna Troi")),
+        member(worf, None),
+    ]);
     let chat = wrote(chat, RIKER, 2, "2369-01-01T10:00:00+00:00");
     let chat = wrote(chat, TROI, 5, "2369-01-01T10:00:00+00:00");
     let other = wrote(

@@ -1391,9 +1391,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # it, and none the account sent is. A Granola meeting is to the
         # account when its invitation lists it.
         to_me = (
-            "FROM grid_rows, json_each(grid_rows.supplied_terms) t "
-            "WHERE json_extract(t.value, '$[0]') = 'to' "
-            "AND json_extract(t.value, '$[1]') = 'me:self'"
+            "FROM grid_rows, json_each(grid_rows.people) p "
+            "WHERE json_extract(p.value, '$.role') = 'to' "
+            "AND json_extract(p.value, '$.handle') = 'me:self'"
         )
         self.assertEqual(
             self._query(

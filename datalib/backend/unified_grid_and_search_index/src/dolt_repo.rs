@@ -309,23 +309,22 @@ async fn add_subject_people<'r>(
     let wanted = serde_json::to_string(&docs)
         .map_err(|e| RepoError::Internal(format!("encode documents: {e}")))?;
     let found: Vec<(String, String, Option<String>, Option<i64>)> = match sql!(
-        "unified_grid_and_search_index.list_subject_people", // A document's own row has the document's uuid; its supplied
-        // terms are `[kind, value]` pairs.
-        "SELECT g.uuid, json_extract(t.value, '$[1]') AS person, MAX(r.name), \
+        "unified_grid_and_search_index.list_subject_people",
+        // A document's own row has the document's uuid, and its members
+        // are its people. One with no handle is known by the name shown,
+        // which is then its value rather than a name beside it.
+        "SELECT g.uuid, coalesce(p.handle, p.name) AS person, \
+                MAX(p.name) FILTER (WHERE p.handle IS NOT NULL), \
                 (SELECT count(*) FROM grid_rows a INDEXED BY grid_rows_by_author \
-                  WHERE a.author_handle = json_extract(t.value, '$[1]') \
+                  WHERE a.author_handle = p.handle \
                     AND a.source_id = g.source_id AND a.document_uuid = g.uuid) \
-           FROM grid_rows g, json_each(g.supplied_terms) t \
-           LEFT JOIN contact_record_handles h ON h.handle = json_extract(t.value, '$[1]') \
-           LEFT JOIN document_contacts d \
-             ON d.document_uuid = g.uuid AND d.record_id = h.record_id \
-           LEFT JOIN contact_records r ON r.record_id = d.record_id \
-          WHERE g.uuid IN (SELECT value FROM json_each(?2)) \
-            AND json_extract(t.value, '$[0]') = ?1 \
+           FROM grid_rows g \
+           JOIN row_people p INDEXED BY row_people_by_row ON p.row_id = g.rowid \
+          WHERE g.uuid IN (SELECT value FROM json_each(?2)) AND p.role = ?1 \
           GROUP BY g.uuid, person"
     )
     .query_as()
-    .bind(datalib_schema::search_terms::SearchTermKind::Subject.as_str())
+    .bind(datalib_schema::row_people::PersonRole::Member.as_str())
     .bind(wanted)
     .fetch_all(&mut *at.tx)
     .await

@@ -89,10 +89,11 @@ database per source, at
     hands its front matter this way and its document as sections, and
     the fixture test refuses a provider that does not.
   - `grid_rows` — the document's projected rows. Each carries, in its
-    `supplied_terms` column, what it answers to in search beyond its
-    other columns: an email's To, Cc and Bcc by handle, the people a
-    message mentions, an email's labels, and on a document's own row who
-    took part in it. chat-common and contact-common supply them; the
+    `people` column, who it names besides its author and the name shown
+    beside each (an email's To, Cc and Bcc, the people a message
+    mentions, a conversation's members), and in its `supplied_terms`
+    column what else it answers to in search: an email's labels, and on
+    a document's own row who took part in it. chat-common and contact-common supply them; the
     index melts them into its search terms, one indexed row per
     term (`etl/render/src/search_terms.rs`).
   - `edges` — its outgoing links: a `Link` the page draws, or a
@@ -322,8 +323,8 @@ shared writers apply it for every source:
   goes through
   (`IndexedMarkdownStore::put_document` included), takes it through
   `names::cleaned`. That strips the rows' kind, source label, author,
-  contact, email, phone, account, project, org, channel, subject and
-  supplied search terms; each edge's label; each source contact's
+  contact, email, phone, account, project, org, channel, subject,
+  supplied search terms and the names in its people; each edge's label; each source contact's
   names, org, title, groups and members; and each photo's title,
   headline, copyright, creator, camera, lens, color label, keywords,
   people, albums, place names, file name and folder. A row's preview

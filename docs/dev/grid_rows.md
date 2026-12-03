@@ -535,10 +535,10 @@ caption is a `caption:` term.
 
 ### `supplied_terms`
 
-What a row answers to in search that its other columns do not say:
-who an email went to, who a message mentions, which labels it is filed
-under, who took part in a conversation (on the document's own row),
-who a contact's card is about. A JSON array of `[kind, value]` pairs,
+What a row answers to in search that its other columns and its
+[`people`](#people) do not say: which labels it is filed under, who
+took part in a conversation (on the document's own row), who a
+contact's card is about. A JSON array of `[kind, value]` pairs,
 sorted and each once, so an unchanged row writes the same bytes; NULL
 when there are none. A renderer sets it with
 `GridRow::set_supplied_terms` and reads it back with
@@ -557,6 +557,28 @@ wrote it.
 
 The terms live on the row so that they go wherever the row goes: a row
 that moves to another document takes its terms with it, in one write.
+
+### `people`
+
+Who the row names besides its author, with the name it showed beside
+each: who an email went to (`to`, `cc`, `bcc`), who a message mentions
+(`mentioned`), and on a document's own row who the conversation is with
+(`member`: a DM's other party, an untitled group's members). A JSON
+array of `{role, handle, name}` (`datalib_schema::row_people`), sorted
+and each once; NULL for nobody. Either `handle` or `name` may be
+missing, not both: a mention carries its handle alone, and a member a
+source names without a handle carries only the name shown.
+chat-common writes it with `GridRow::set_people`, from the same list
+the page's recipients line (`sections.addressed`) is drawn from.
+
+The row's person search terms come from it: `to`, `cc`, `bcc` and
+`mention` by handle, `subject` by handle else by the name shown. The
+grid index also keeps it as `row_people(row_id, role, handle, name)`,
+one line per person, with the row's author as an `author` line; the
+transaction that rewrites a row's terms rewrites its lines too, so a
+message added to a long chat writes only its own. The search's `names`
+table (every name a handle was seen under) and a conversation's
+Subject chips read those lines.
 
 What may be a term:
 

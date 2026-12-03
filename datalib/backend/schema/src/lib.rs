@@ -55,6 +55,10 @@ pub mod search_terms {
     include!("search_terms.rs");
 }
 
+pub mod row_people {
+    include!("row_people.rs");
+}
+
 pub mod documents {
     include!("documents.rs");
 }

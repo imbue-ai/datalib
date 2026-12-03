@@ -535,6 +535,10 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         ("cc:troi", vec!["riker-email"]),
         ("recipient:troi", vec!["riker-email"]),
         ("mention:slack:T1701/U0000002", vec!["worf-slack"]),
+        // A mention holds Data's handle alone, but the DM with him showed
+        // his name, so the name reaches the mention; the "Data" written in
+        // Riker's email is text, which no key reads.
+        ("mention:data", vec!["worf-slack"]),
         // with: is any role on a message, taking part in a conversation
         // (on its document's own row), or who a card is about.
         (
@@ -701,9 +705,6 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         r#"from:"Jean-Luc Picard""#,
         // Troi was copied, not addressed.
         "to:troi",
-        // A mention holds Data's handle and not his name, and the "Data"
-        // written in Riker's email is text, which no key reads.
-        "mention:data",
         // A quoted label is whole words of it.
         r#"label:"Miss""#,
         // Column keys: the whole value, case and all.
