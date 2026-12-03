@@ -42,7 +42,11 @@ every search key a photo has (`//tests/fixtures:ingested_lightroom`):
     collection (a saved search, so no member rows), and a publish
     service's collection,
   * a caption, a creator, a city and country, and GPS on one photo only,
-  * ratings 5, 4 and 3, and one photo unrated (NULL).
+  * ratings 5, 4 and 3, and one photo unrated (NULL),
+  * two photos (Troi's and Worf's) whose camera recorded no time zone:
+    `captureTime` is a bare clock reading, as in most real catalogs, and
+    no XMP packet here holds a date, so with no `capture_time_zone` the
+    render reads both as UTC.
 
 Content is TNG-themed, per this repo's fixture convention.
 """
@@ -294,8 +298,8 @@ FILES = [
 IMAGES = [
     (101, "IMAGE-0101-PICARD", "2364-03-12T09:15:00-07:00", "RAW", 6000, 4000, 5, 11),
     (102, "IMAGE-0102-DATA", "2364-03-12T09:41:30-07:00", "RAW", 6000, 4000, 4, 12),
-    (103, "IMAGE-0103-TROI", "2364-03-13T20:02:11-07:00", "JPG", 4032, 3024, 3, 13),
-    (104, "IMAGE-0104-WORF", "2364-03-14T06:00:00-07:00", "RAW", 6000, 4000, None, 14),
+    (103, "IMAGE-0103-TROI", "2364-03-13T20:02:11", "JPG", 4032, 3024, 3, 13),
+    (104, "IMAGE-0104-WORF", "2364-03-14T06:00:00", "RAW", 6000, 4000, None, 14),
 ]
 
 # (id_local, id_global, keywordType, lc_name, name, parent). Lightroom roots
