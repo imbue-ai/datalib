@@ -257,6 +257,7 @@ expression: source.render()
   author: Me
 00000000-0000-8e5f-8eb1-967f63ffb4eb  Google Chat
   title: Ten Forward regulars
+  participant: Ship's Computer
   participant: email:data@enterprise.starfleet
   participant: email:guinan@tenforward.example
   participant: email:riker@enterprise.starfleet
@@ -276,6 +277,8 @@ expression: source.render()
 01957dfe-b780-8745-b772-ee23e83e0948  Google Chat Message
   from: email:guinan@tenforward.example
   author: Guinan
+01957eda-7180-835e-8d00-e3ef1db0aa42  Google Chat Message
+  author: Ship's Computer
 00000000-0000-8ee7-a23a-b6a9b64eb3fb  Google Voice Conversation
   title: Lieutenant Worf, Son of Mogh, Chief of Security
   participant: tel:+12025550160

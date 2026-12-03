@@ -69,13 +69,13 @@ Disables holodeck weapons fire when safeties are off, with audible warning.
 
 Fixes #41.
 ## Reviews
+## jlpicard PENDING (no timestamp)
+
+Mr. Data, I will answer your second edge case once Geordi has run the numbers.
 ## data-soong COMMENTED Tue Apr 15th, 2369 at 14:00
 
 I have run 47 simulations against this branch. Two edge cases warrant attention; see inline.
 ## General discussion
-## worf-rozhenko Tue Apr 15th, 2369 at 13:30
-
-Approved. Honor demands no compromise on safety.
 
 --- chunk 1
 title: Add holodeck safety interlock for live phaser fire | text: Source: GitHub
@@ -86,6 +86,9 @@ Author: jlpicard
 Branch: picard/holodeck-safety
 Into: main
 
+## worf-rozhenko Tue Apr 15th, 2369 at 13:30
+
+Approved. Honor demands no compromise on safety.
 ## Inline comments
 
 ### `src/holodeck/safety.c:200`
