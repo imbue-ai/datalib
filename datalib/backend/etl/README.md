@@ -527,7 +527,11 @@ What that means here:
   reclaim what only they reached, but a consumer whose cursor named one
   falls back to a full pass, and a reader pinned at one loses it. Squash
   only commits older than every consumer's cursor, with the writer lock
-  held.
+  held. The one exception is a render store's `--compact`, which folds
+  its whole history: the grid index records each cursor's tree beside
+  its commit, and it and every reader of what it read (the document
+  viewer) find the folded commit by that tree
+  (`doltlite_raw::open_reader_at_cursor`).
 
 ## Schema self-healing: additive changes land, anything else refuses
 

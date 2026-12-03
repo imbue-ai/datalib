@@ -1111,6 +1111,30 @@ pub async fn open_reader(db_path: &Path, commit: Option<&str>) -> Result<Option<
     Ok(Some(Reader { pool, pin }))
 }
 
+/// [`open_reader`] at the commit a consumer's cursor names, as
+/// [`resolve_commit`] finds it: `commit`, or once a fold has replaced it,
+/// the commit holding `tree`. A reader of what a consumer read (the
+/// document viewer, at the grid index's commit) opens this way, so a
+/// compaction between the consumer's runs does not lose it. An error when
+/// the store holds neither.
+pub async fn open_reader_at_cursor(
+    db_path: &Path,
+    commit: &str,
+    tree: Option<&str>,
+) -> Result<Option<Reader>> {
+    let main = connect_pool(db_path, Access::ReadOnly, false).await?;
+    let resolved = resolve_commit(&main, commit, tree).await;
+    main.close().await;
+    let Some(resolved) = resolved? else {
+        anyhow::bail!(
+            "{} holds neither commit {commit} nor a commit of its tree {}",
+            db_path.display(),
+            tree.unwrap_or("(none recorded)")
+        );
+    };
+    open_reader(db_path, Some(&resolved)).await
+}
+
 /// A store somebody else writes, read at one commit ([`Reader::pin`]).
 /// Derefs to its pool, so queries run against `&*reader` or
 /// [`Reader::pool`] with the tables' own names.
@@ -2563,9 +2587,10 @@ pub struct Folded {
 /// [`content_version`], is the same. `None` when there is no store or its
 /// history is one commit already.
 ///
-/// Only for a store nothing reads the history of. A branch or tag other
-/// than `main` and the writer's keeps what it reaches; a derived store has
-/// none.
+/// Only for a store whose consumers record a cursor's tree as well as its
+/// commit, and find the commit again by it ([`resolve_commit`],
+/// [`open_reader_at_cursor`]). A branch or tag other than `main` and the
+/// writer's keeps what it reaches; a derived store has none.
 pub async fn fold_history(db_path: &Path) -> Result<Option<Folded>> {
     if !db_path.exists() {
         return Ok(None);

@@ -26,19 +26,14 @@ pub fn spell(
     root: &Path,
     where_kept: &HashMap<String, DocumentStore>,
 ) -> Result<HashMap<String, Spelled>> {
-    let mut by_store: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
+    let mut by_store: BTreeMap<&DocumentStore, Vec<&str>> = BTreeMap::new();
     for (document, kept) in where_kept {
-        by_store
-            .entry((kept.source_id.as_str(), kept.commit.as_str()))
-            .or_default()
-            .push(document.as_str());
+        by_store.entry(kept).or_default().push(document.as_str());
     }
     let mut out = HashMap::with_capacity(where_kept.len());
-    for ((source_id, commit), documents) in by_store {
-        let rendered = datalib_etl::layout::render_markdown_root(root, source_id);
-        let Some(store) = IndexedMarkdownStore::open_for_reading(&rendered, Some(commit))
-            .with_context(|| format!("open {source_id}'s render store at {commit}"))?
-        else {
+    for (kept, documents) in by_store {
+        let source_id = &kept.source_id;
+        let Some(store) = open_where_indexed(root, kept)? else {
             continue;
         };
         let read = documents.iter().try_for_each(|&document| {
@@ -63,23 +58,19 @@ pub fn item_texts(
     wanted: &[(String, String)],
 ) -> Result<HashMap<String, String>> {
     type Asked = (Vec<String>, Vec<String>);
-    let mut by_store: BTreeMap<(&str, &str), Asked> = BTreeMap::new();
+    let mut by_store: BTreeMap<&DocumentStore, Asked> = BTreeMap::new();
     for (document, item) in wanted {
         let Some(kept) = where_kept.get(document) else {
             continue;
         };
-        let asked = by_store
-            .entry((kept.source_id.as_str(), kept.commit.as_str()))
-            .or_default();
+        let asked = by_store.entry(kept).or_default();
         asked.0.push(document.clone());
         asked.1.push(item.clone());
     }
     let mut out = HashMap::with_capacity(wanted.len());
-    for ((source_id, commit), (documents, items)) in by_store {
-        let rendered = datalib_etl::layout::render_markdown_root(root, source_id);
-        let Some(store) = IndexedMarkdownStore::open_for_reading(&rendered, Some(commit))
-            .with_context(|| format!("open {source_id}'s render store at {commit}"))?
-        else {
+    for (kept, (documents, items)) in by_store {
+        let source_id = &kept.source_id;
+        let Some(store) = open_where_indexed(root, kept)? else {
             continue;
         };
         let read = store.item_texts(&documents, &items);
@@ -110,13 +101,16 @@ pub fn page(
     let Some(kept) = where_kept.get(document) else {
         return Ok(None);
     };
-    let rendered = datalib_etl::layout::render_markdown_root(root, &kept.source_id);
-    let Some(store) = IndexedMarkdownStore::open_for_reading(&rendered, Some(&kept.commit))
-        .with_context(|| format!("open {}'s render store at {}", kept.source_id, kept.commit))?
-    else {
+    let Some(store) = open_where_indexed(root, kept)? else {
         return Ok(None);
     };
     let read = store.document_page(document, ask, limit);
     store.close();
     read.with_context(|| format!("read a page of {document}"))
+}
+
+fn open_where_indexed(root: &Path, kept: &DocumentStore) -> Result<Option<IndexedMarkdownStore>> {
+    let rendered = datalib_etl::layout::render_markdown_root(root, &kept.source_id);
+    IndexedMarkdownStore::open_at_index_cursor(&rendered, &kept.commit, kept.tree.as_deref())
+        .with_context(|| format!("open {}'s render store at {}", kept.source_id, kept.commit))
 }

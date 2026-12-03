@@ -2,8 +2,11 @@
 //! Compact and collect). `--collect` runs `dolt_gc` on the step's store,
 //! which deletes only chunks no commit reaches, so every commit stays
 //! readable. `--compact` first folds the history of a render store, which
-//! nothing reads the history of and which is rebuilt from what it reads,
-//! into one commit, losing the older commits; any other store it collects.
+//! is rebuilt from what it reads, into one commit of the same tree, losing
+//! the older commits; any other store it collects. The grid index still
+//! names the commit it read until it next runs, and its readers find the
+//! folded commit by the tree it recorded
+//! (`doltlite_raw::open_reader_at_cursor`).
 //! A raw store's history is the record of what upstream once held, and a
 //! time-series store's commits are what its index points at, so neither is
 //! ever folded. The grid index is plain SQLite with no history: either verb
