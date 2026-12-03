@@ -170,7 +170,7 @@ fn to_chat(
 
     NormalizedChat {
         named_after,
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: inputs.declared(),
         id: bundle_key(doc),
         containers: Vec::new(),

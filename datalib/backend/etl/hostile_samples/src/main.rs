@@ -298,7 +298,7 @@ fn chat_common() -> Result<Vec<Document>> {
     ];
     let chat = NormalizedChat {
         named_after: Vec::new(),
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: Vec::new(),
         id: "hostile-chat".into(),
         containers: Vec::new(),

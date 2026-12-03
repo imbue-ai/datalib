@@ -350,7 +350,7 @@ fn build_chat(
             source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
             items,
         }],
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: inputs.declared(),
     }
 }

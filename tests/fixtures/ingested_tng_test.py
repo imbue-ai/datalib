@@ -1298,12 +1298,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "grid_rows providers after a full run",
         )
         # Who a handle is, as each source that mentions it says: the
-        # rows a chip reads. One address, eight sources. Seven name him —
-        # Slack through its profile, which ties his Slack user to the
-        # address, Drive through the comments the account wrote, Discord
-        # because the account is his, Facebook through the owner's profile,
-        # and the address book, whose photo is what his chips draw. Granola
-        # calls him "Me": its account has an address and no name.
+        # rows a chip reads. One address, eight sources. Three keep a card
+        # holding it: Slack through his profile, which ties his Slack user
+        # to the address, Discord because the account is his, and the
+        # address book, whose photo is what his chips draw. The other five
+        # only show it on their rows, beside the name they showed, or as
+        # their account's; `/people` weighs those names (docs/dev/contacts.md).
         self.assertEqual(
             self._query(
                 self._index_db,
@@ -1314,24 +1314,26 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ),
             [
                 "discord|Jean-Luc Picard",
-                "facebook|Jean-Luc Picard",
-                "google-drive|Jean-Luc Picard",
-                "google-takeout|Jean-Luc Picard",
-                "granola|Me",
                 "slack|Jean-Luc Picard",
                 "tng_contacts|Jean-Luc Picard",
-                "tng_email|Jean-Luc Picard",
             ],
-            "the people the index knows by Picard's address",
+            "the cards holding Picard's address",
         )
-        # Every person in the index, not the ones the checks here name. A
-        # person is one record per source unless some documents knew less
-        # of them than others: an AI chat or a texts backup whose account
-        # names nobody, and a chat in a source that lists its people under
-        # `People` (Slack, Discord, Signal, WhatsApp, Beeper), which knows
-        # only the name it showed beside the card. Any other name here is
-        # a field that differs by document, which is a copy of the person
-        # for each.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT DISTINCT g.source_id FROM row_people p "
+                "JOIN grid_rows g ON g.rowid = p.row_id "
+                "WHERE p.handle = 'email:picard@enterprise.starfleet' "
+                "AND NOT EXISTS (SELECT 1 FROM contact_record_handles h "
+                "JOIN contact_records c ON c.record_id = h.record_id "
+                "WHERE h.handle = p.handle AND c.source_id = g.source_id) ORDER BY 1;",
+            ),
+            ["facebook", "google-drive", "google-takeout", "granola", "tng_email"],
+            "the sources whose rows show Picard's address and keep no card for it",
+        )
+        # Every person a source keeps is one card: a chat writes the names
+        # it showed on its rows, never a record of its own.
         self.assertEqual(
             self._query(
                 self._index_db,
@@ -1339,41 +1341,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "FROM contact_records GROUP BY source_id, contact_key "
                 "HAVING count(*) > 1 ORDER BY 1;",
             ),
-            [
-                "beeper|slack:T1701D/U0PICARD|2",
-                "beeper|slack:T1701D/U0WORF|2",
-                "beeper|tel:+15551234001|2",
-                "claude-api|me:self|2",
-                "discord|discord:170100000000000001|2",
-                "discord|discord:170100000000000002|2",
-                "discord|discord:170100000000000003|2",
-                "discord|discord:170100000000000004|2",
-                "discord|discord:170100000000000005|2",
-                "discord|discord:170100000000000006|2",
-                "discord|discord:170100000000000007|2",
-                "discord|discord:170100000000000008|2",
-                "discord|discord:170100000000000009|2",
-                "discord|discord:170100000000000011|2",
-                "discord|discord:170100000000000012|2",
-                "discord|discord:170100000000000013|2",
-                "discord|discord:170100000000000014|2",
-                "discord|discord:170100000000000016|2",
-                "discord|discord:170100000000000017|2",
-                "signal|tel:+17015550101|2",
-                "signal|tel:+17015550102|2",
-                "signal|tel:+17015550103|2",
-                "signal|tel:+17015550104|2",
-                "signal|tel:+17015550105|2",
-                "signal|tel:+17015550106|2",
-                "slack|slack:T_NCC1701D/U_DATA|2",
-                "slack|slack:T_NCC1701D/U_PICARD|2",
-                "slack|slack:T_NCC1701D/U_RIKER|2",
-                "slack|slack:T_NCC1701D/U_WORF|2",
-                "sms-backup-restore|me:self|2",
-                "whatsapp|tel:+17015550101|2",
-                "whatsapp|tel:+17015550102|2",
-                "whatsapp|tel:+17015550105|2",
-            ],
+            [],
             "the people the index holds more than one record of",
         )
         # Whose account each source is: the user Slack's `auth.test` names,
@@ -1383,15 +1351,13 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # chat's account names, tied to its "Me"; the address a Takeout's
         # Chat, a Drive, a LinkedIn export or a Granola account names as its
         # owner; the number
-        # an SMS backup's sent MMS came from. The
-        # search reads these handles as `me` (docs/dev/contacts.md).
+        # an SMS backup's sent MMS came from. A card marks the account
+        # (Slack, Discord, Beeper); every other source's documents name it.
+        # The search reads these handles as `me` (docs/dev/contacts.md).
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT c.source_id || '|' || h.handle "
-                "FROM contact_record_handles h JOIN contact_records c "
-                "ON c.record_id = h.record_id "
-                "WHERE json_extract(c.contact_json, '$.account') = 1 ORDER BY 1;",
+                "SELECT source_id || '|' || handle FROM account_handles ORDER BY 1;",
             ),
             [
                 "beeper|slack:T1701D/U0PICARD",
@@ -1457,12 +1423,18 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "WHERE h.handle = 'tel:+12025550101' "
                 "AND json_extract(j.value, '$.handle') = h.handle ORDER BY 1;",
             ),
-            [
-                "google-takeout|Jean-Luc Picard|+12025550101",
-                "sms-backup-restore|Jean-Luc Picard|+12025550101",
-                "tng_contacts|Jean-Luc Picard|+1-202-555-0101",
-            ],
-            "the people the index knows by Picard's number, as each wrote it",
+            ["tng_contacts|Jean-Luc Picard|+1-202-555-0101"],
+            "the card holding Picard's number, as it wrote it",
+        )
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT DISTINCT g.source_id FROM row_people p "
+                "JOIN grid_rows g ON g.rowid = p.row_id "
+                "WHERE p.handle = 'tel:+12025550101' ORDER BY 1;",
+            ),
+            ["google-takeout", "sms-backup-restore"],
+            "the sources whose rows show Picard's number, written as digits",
         )
         self.assertEqual(
             self._query(
@@ -1471,31 +1443,19 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ),
             [
                 "beeper",
-                "chatgpt-api",
-                "claude-api",
-                "claude-code",
-                "codex",
                 "discord",
                 "facebook",
-                "github",
-                "gitlab",
-                "google-drive",
-                "google-takeout",
-                "granola",
                 "linkedin",
                 "signal",
                 "slack",
-                "sms-backup-restore",
                 "tng_contacts",
-                "tng_email",
                 "whatsapp",
             ],
-            "every source that knows people put them in the index",
+            "every source that keeps cards put them in the index",
         )
         # Beeper knows a bridged Slack user by their Slack id, and links
         # the avatar the app had cached by its key, since its blob store
-        # holds it. The avatar is on the person's card; a chat's record of
-        # them has only the name it showed.
+        # holds it. The avatar is on the person's card.
         self.assertEqual(
             self._query(
                 self._index_db,
@@ -1514,7 +1474,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # themselves, keyed by the number — reached through a linked id
         # (Data writes as `…@lid`, mapped to his number) as well as the
         # number itself. Geordi has only a `wa_name`, and it still counts.
-        # Each is the record on the person's own card under `People`.
+        # Each is the person's card under `People`.
         self.assertEqual(
             self._query(
                 self._index_db,
@@ -1523,8 +1483,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "ON c.record_id = h.record_id "
                 "WHERE c.source_id = 'whatsapp' AND h.handle IN "
                 "('tel:+17015550101', 'tel:+17015550102', 'tel:+17015550103') "
-                "AND EXISTS (SELECT 1 FROM document_contacts d "
-                "WHERE d.record_id = c.record_id AND d.is_own_card) "
                 "ORDER BY 1;",
             ),
             [
@@ -1535,8 +1493,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "WhatsApp's address book, as each person's card",
         )
         # What only the provider's account says, on the person's card: an
-        # address-book entry's company and title (a chat's record has the
-        # name it showed alone), and a name from given and family name.
+        # address-book entry's company and title, and a name from given and
+        # family name.
         # Troi only reacts, and has her card all the same.
         self.assertEqual(
             self._query(
@@ -1546,9 +1504,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "|| coalesce(json_extract(c.contact_json, '$.title'), '') "
                 "FROM contact_record_handles h JOIN contact_records c "
                 "ON c.record_id = h.record_id "
-                "WHERE c.source_id = 'whatsapp' AND h.handle = 'tel:+17015550102' "
-                "AND EXISTS (SELECT 1 FROM document_contacts d "
-                "WHERE d.record_id = c.record_id AND d.is_own_card);",
+                "WHERE c.source_id = 'whatsapp' AND h.handle = 'tel:+17015550102';",
             ),
             ["tel:+17015550102|Starfleet|Second Officer"],
             "Data's company and title, from the address book alone",
@@ -1563,8 +1519,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "ON c.record_id = h.record_id "
                 "JOIN document_contacts d ON d.record_id = c.record_id "
                 "JOIN documents m ON m.document_uuid = d.document_uuid "
-                "WHERE m.source_id = 'whatsapp' AND h.handle = 'tel:+17015550105' "
-                "AND d.is_own_card;",
+                "WHERE m.source_id = 'whatsapp' AND h.handle = 'tel:+17015550105';",
             ),
             ['tel:+17015550105|["Deanna Troi"]|Starfleet|Counselor'],
             "a WhatsApp reactor who writes nothing, under her address-book entry",
@@ -1624,13 +1579,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT c.name "
-                "FROM contact_record_handles h JOIN contact_records c "
-                "ON c.record_id = h.record_id "
-                "JOIN document_contacts d ON d.record_id = c.record_id "
-                "WHERE h.handle = 'slack:T_NCC1701D/U_TROI';",
+                "SELECT DISTINCT p.role || '|' || p.name FROM row_people p "
+                "WHERE p.handle = 'slack:T_NCC1701D/U_TROI' ORDER BY 1;",
             ),
-            ["U_TROI"],
+            ["author|U_TROI", "reacted|U_TROI"],
             "a Slack reactor who writes nothing",
         )
         # A card's photo is in its source's blob store, where the download
@@ -1673,8 +1625,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "FROM contact_record_handles h JOIN contact_records c "
                 "ON c.record_id = h.record_id "
                 "WHERE c.source_id = 'signal' AND c.name IN ('Will Riker', 'Q', 'Guinan') "
-                "AND EXISTS (SELECT 1 FROM document_contacts d "
-                "WHERE d.record_id = c.record_id AND d.is_own_card) "
                 "ORDER BY 1;",
             ),
             [
@@ -1737,11 +1687,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT h.handle || '|' || c.name "
-                "FROM contact_record_handles h JOIN contact_records c "
-                "ON c.record_id = h.record_id "
-                "WHERE c.source_id = 'facebook' AND (h.handle LIKE 'facebook:deleted/%' "
-                "OR h.handle = 'facebook:name/William Riker') ORDER BY 1;",
+                "SELECT DISTINCT p.handle || '|' || p.name FROM row_people p "
+                "JOIN grid_rows g ON g.rowid = p.row_id "
+                "WHERE g.source_id = 'facebook' AND (p.handle LIKE 'facebook:deleted/%' "
+                "OR p.handle = 'facebook:name/William Riker') ORDER BY 1;",
             ),
             [
                 "facebook:deleted/1000000002|Facebook user",
@@ -1791,10 +1740,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT h.handle || '|' || c.name "
-                "FROM contact_record_handles h JOIN contact_records c "
-                "ON c.record_id = h.record_id "
-                "WHERE c.source_id = 'google-drive' ORDER BY 1;",
+                "SELECT DISTINCT p.handle || '|' || p.name FROM row_people p "
+                "JOIN grid_rows g ON g.rowid = p.row_id "
+                "WHERE g.source_id = 'google-drive' AND g.kind = 'Google Doc Comment' "
+                "AND p.role = 'author' ORDER BY 1;",
             ),
             [
                 "email:picard@enterprise.starfleet|Jean-Luc Picard",
@@ -1918,7 +1867,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 (
                     "Slack Message",
                     "modified",
-                    "body_hash_blake3|byte_size|preview",
+                    "body_hash_blake3|byte_size|people|preview",
                 ),
                 (
                     "Slack Thread",
@@ -1926,9 +1875,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     "body_hash_blake3|byte_size|name|preview|supplied_terms",
                 ),
             ],
-            "the edited message names its text (and its length), and its thread "
-            "follows, its participants joined by the new reaction's author; the "
-            "thread is named for its first line, which is the edited message",
+            "the edited message names its text (and its length) and the new "
+            "reaction's author among its people, and its thread follows, its "
+            "participants joined by that author; the thread is named for its "
+            "first line, which is the edited message",
         )
         self.assertEqual(
             self._diff_rows_by_text(SLACK_DIFF_GROUP, "Warbird, decloaking"),

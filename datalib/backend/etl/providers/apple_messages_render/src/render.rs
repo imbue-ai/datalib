@@ -594,7 +594,7 @@ impl ChatBuild {
             .unwrap_or_else(|| self.guid.clone());
         NormalizedChat {
             named_after,
-            contacts: Vec::new(),
+            account_handles: Vec::new(),
             inputs: self.inputs.declared(),
             containers: Vec::new(),
             filed_under: Vec::new(),

@@ -69,7 +69,7 @@ describe("an identity cell that names a person", () => {
     expect(unresolved.matches("a.chip.handle-chip.handle-unresolved[data-handle]")).toBe(true);
     expect(unresolved.dataset.handle).toBe("email:riker@enterprise.org");
     expect(unresolved.getAttribute("href")).toBe("mailto:riker@enterprise.org");
-    expect(unresolved.textContent).toBe("Will Riker");
+    expect(unresolved.textContent).toBe("Will Riker <riker@enterprise.org>");
     const mine = {
       source_id: "datalib_contacts",
       key: "c1",

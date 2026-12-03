@@ -538,12 +538,7 @@ fn build_chat(
             source_ref: None,
             items,
         }],
-        contacts: stand_in_account(
-            source_id,
-            parsed.account_label(&conv.account_uuid).as_deref(),
-        )
-        .into_iter()
-        .collect(),
+        account_handles: stand_in_account(parsed.account_label(&conv.account_uuid).as_deref()),
         inputs: inputs.declared(),
     }
 }
@@ -753,7 +748,7 @@ fn build_project_page(
             source_ref: None,
             items,
         }],
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: project.inputs.declared(),
     }
 }

@@ -253,7 +253,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
     };
     let chat = NormalizedChat {
         named_after: Vec::new(),
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: Vec::new(),
         id: "text-edge".into(),
         containers: Vec::new(),

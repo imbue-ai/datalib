@@ -8,13 +8,11 @@ use super::ids;
 use super::parse::{EmailStore, EmailThreadRenderUnit, Shared};
 use anyhow::{Context, Result};
 use datalib_blob_store::ref_address;
-use datalib_contact_schema::NormalizedContact;
 use datalib_etl::blob_cas::{blake3_hex, BlobBundle, Described};
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::progress::Progress;
 use datalib_etl::remote_media::{self, Text};
 use datalib_etl_chat_common::normalize::iso_to_ms;
-use datalib_etl_chat_common::people;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile, RenderUnits};
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc,
@@ -459,11 +457,11 @@ fn account_label_from_payload(id: &str, payload: &serde_json::Value) -> Option<S
     datalib_etl_chat_common::account_label(id, s("emailAddress").or_else(|| s("email")), s("name"))
 }
 
-/// The account's address as a source contact marked as the account, so
-/// a thread the owner wrote in or was sent carries it. A label that is
-/// not an address (a JMAP name that is not one, a bare id) gives none.
-fn account_contact(source_id: &str, label: Option<&String>) -> Option<NormalizedContact> {
-    people::account_contact(source_id, Handle::email(label?))
+/// The account's address, which every thread names as the account. A
+/// label that is not an address (a JMAP name that is not one, a bare id)
+/// gives none.
+fn account_handles(label: Option<&String>) -> Vec<Handle> {
+    label.and_then(|l| Handle::email(l)).into_iter().collect()
 }
 
 fn build_chat(
@@ -726,9 +724,7 @@ fn build_chat(
     let thread_source_url = items.first().and_then(|i| i.source_url.clone());
     let mut chat = NormalizedChat {
         named_after: Vec::new(),
-        contacts: account_contact(source_id, account_label.get(account_id))
-            .into_iter()
-            .collect(),
+        account_handles: account_handles(account_label.get(account_id)),
         inputs: Vec::new(),
         id: tuid.clone(),
         containers: vec![account],
@@ -1796,23 +1792,20 @@ mod render_params_tests {
 
 #[cfg(test)]
 mod account_label_tests {
-    use super::{account_contact, account_label_from_payload};
+    use super::{account_handles, account_label_from_payload};
     use serde_json::json;
 
     /// The mailbox's address is the account's own handle, and a label
     /// that is only a name or an id names no handle at all.
     #[test]
     fn the_account_is_its_address_and_nothing_else() {
-        let picard = account_contact("mail", Some(&"Picard@Enterprise.org".to_string())).unwrap();
-        assert!(picard.account);
-        let handles: Vec<&str> = picard
-            .handles
+        let handles: Vec<String> = account_handles(Some(&"Picard@Enterprise.org".to_string()))
             .iter()
-            .filter_map(|h| h.handle.as_ref().map(|h| h.as_str()))
+            .map(|h| h.as_str().to_string())
             .collect();
         assert_eq!(handles, ["email:picard@enterprise.org"]);
-        assert_eq!(account_contact("mail", Some(&"Takeout".to_string())), None);
-        assert_eq!(account_contact("mail", None), None);
+        assert!(account_handles(Some(&"Takeout".to_string())).is_empty());
+        assert!(account_handles(None).is_empty());
     }
 
     /// The three shapes the `accounts` table holds. The JMAP one is the

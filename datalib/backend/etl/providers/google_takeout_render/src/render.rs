@@ -570,7 +570,7 @@ fn build_voice_chats(source_id: &str, messages: &[(String, Value)]) -> Vec<Norma
         let conversation = ids::voice_conversation(source_id, &chat_id);
         chats.push(NormalizedChat {
             named_after,
-            contacts: Vec::new(),
+            account_handles: Vec::new(),
             inputs: inputs.declared(),
             id: chat_id.clone(),
             containers: vec![product_node(source_id, "Google Voice")],

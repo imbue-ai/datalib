@@ -388,6 +388,11 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads every row by design: the statement has no WHERE. One row per handle of each distinct record, a few thousand in a large library."
 
 [[scan]]
+statement = "/* sql:etl.render.terms.list_account_lines */ SELECT DISTINCT p.handle, g.source_id FROM row_people p INDEXED BY row_people_accounts JOIN grid_rows g ON g.rowid = p.row_id WHERE p.role = 'account'"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads the partial index `row_people_accounts` whole by design: it holds only the account lines, one or two per document of a source that names its account, and `account_handles` is rewritten whole from them each pass."
+
+[[scan]]
 statement = "/* sql:signal_render.count_messages_of_missing_chats */ SELECT i.chat_id, COUNT(*) FROM chat_items i WHERE NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = i.chat_id) GROUP BY i.chat_id ORDER BY i.chat_id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Suspect: once per render pass this reads every chat item to find ones whose chat is gone, whatever changed."

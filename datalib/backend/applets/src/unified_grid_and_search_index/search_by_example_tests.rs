@@ -94,7 +94,7 @@ fn chat(uuid: &str, display: &str, item: NormalizedChatItem) -> NormalizedChat {
             items: vec![item],
             orphan_reactions: Vec::new(),
         }],
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: Vec::new(),
     }
 }
@@ -165,11 +165,7 @@ fn riker_email() -> NormalizedChat {
     thread.containers = vec![mailbox()];
     thread.external_id = Some(RIKER_THREAD_ID.into());
     // The mailbox is Picard's, so his address is the account's own.
-    let mut picard =
-        NormalizedContact::new("mail", "email:picard@enterprise.org", ContactKind::Person);
-    picard.handles = vec![ContactHandle::email(None, "picard@enterprise.org")];
-    picard.account = true;
-    thread.contacts = vec![picard];
+    thread.account_handles = vec![Handle::email("picard@enterprise.org").unwrap()];
     thread
 }
 

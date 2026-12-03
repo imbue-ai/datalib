@@ -196,15 +196,19 @@ async fn bodies_tapbacks_and_attachments_render() -> Result<()> {
     assert!(problems.is_empty(), "{problems:?}");
     let bridge = pages(&docs, BRIDGE);
     assert!(bridge.contains("Named the group “Bridge crew”"), "{bridge}");
-    // Troi's tapback is all she sends here: she is in the bridge crew's
-    // document as a reactor.
+    // Troi's tapback is all she sends here: a row of the bridge crew's
+    // document names her as a reactor.
     let bridge_uuid = chat_uuid("messages", BRIDGE);
     assert!(
         docs.iter()
             .filter(|d| d.render_unit_key.as_deref() == Some(&bridge_uuid))
-            .flat_map(|d| &d.contacts)
-            .any(|c| c.key == "tel:+14155550199"),
-        "the tapback's sender is a person in the document"
+            .flat_map(|d| &d.rows)
+            .flat_map(|r| r.people().unwrap())
+            .any(
+                |p| p.role == datalib_schema::row_people::PersonRole::Reacted
+                    && p.handle.as_deref() == Some("tel:+14155550199")
+            ),
+        "the tapback's sender is named in the document"
     );
     assert!(
         !bridge.contains("👍"),

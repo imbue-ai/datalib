@@ -41,7 +41,9 @@ use crate::unsupported;
 /// v9: a comment thread's node is of the kind its first comment's row is,
 ///     `Google Doc Comment`.
 /// v10: an image is linked by its key, held or not.
-pub const RENDER_VERSION: u32 = 10;
+/// v11: a Doc carries no record of its commenters; its own row names the
+///     account's address.
+pub const RENDER_VERSION: u32 = 11;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -63,7 +65,11 @@ pub struct DocInput<'a> {
 
 /// One Doc's document, as it goes in the store. `inputs` gets every raw
 /// row it read.
-pub fn render_doc(source_id: &str, input: &DocInput<'_>, inputs: &Inputs) -> RenderedDocument {
+pub fn render_doc(
+    source_id: &str,
+    input: &DocInput<'_>,
+    inputs: &Inputs,
+) -> anyhow::Result<RenderedDocument> {
     let DocInput {
         file_id,
         entry,
@@ -157,7 +163,7 @@ pub fn render_doc(source_id: &str, input: &DocInput<'_>, inputs: &Inputs) -> Ren
         problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p));
     }
 
-    RenderedDocument {
+    let mut doc = RenderedDocument {
         text_hash_blake3: None,
         document_uuid: file.id.uuid.clone(),
         source_id: source_id.to_string(),
@@ -168,12 +174,14 @@ pub fn render_doc(source_id: &str, input: &DocInput<'_>, inputs: &Inputs) -> Ren
         front,
         sections,
         edges: Vec::new(),
-        contacts: comments::authors(source_id, &threads, file.me.as_ref()),
+        contacts: Vec::new(),
         data_nodes,
         filings: tree.filings,
         photos: Vec::new(),
         problems,
-    }
+    };
+    doc.name_account(file.me.as_slice())?;
+    Ok(doc)
 }
 
 /// The body with each thread after the block it was made on. A thread

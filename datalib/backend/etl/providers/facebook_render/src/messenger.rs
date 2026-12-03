@@ -186,7 +186,7 @@ fn conversation(
     let folder = str_field(t, "folder").unwrap_or("inbox");
     NormalizedChat {
         named_after: named_after(thread, &participants, owner, &people),
-        contacts: owner.contact().into_iter().collect(),
+        account_handles: owner.account_handles(),
         inputs: inputs.declared(),
         id: format!("conversation:{row_id}"),
         containers: vec![inbox_node(&owner.source_id, folder)],

@@ -260,7 +260,7 @@ fn build_chats(
         let conversation = ids::conversation(source_id, table, &conv);
         chats.push(NormalizedChat {
             named_after,
-            contacts: Vec::new(),
+            account_handles: Vec::new(),
             inputs: inputs.declared(),
             id: format!("{table}:{conv}"),
             containers: Vec::new(),

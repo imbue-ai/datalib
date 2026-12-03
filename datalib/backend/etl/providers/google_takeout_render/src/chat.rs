@@ -9,7 +9,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
-use datalib_etl_chat_common::people::account_contact;
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
     NormalizedChatItem, NormalizedDoc, NormalizedReaction, UpstreamRef,
@@ -371,9 +370,7 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
     let chat_id = ids::space(source_id, space);
     NormalizedChat {
         named_after,
-        contacts: account_contact(source_id, account.handle.clone())
-            .into_iter()
-            .collect(),
+        account_handles: account.handle.clone().into_iter().collect(),
         inputs: inputs.declared(),
         id: space.to_string(),
         containers: vec![crate::render::product_node(source_id, "Google Chat")],

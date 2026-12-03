@@ -312,8 +312,8 @@ your number finds only your MMS.
 | Slack | the signed-in user, and the address on their profile | `to:me`: Slack has no recipients; use `mention:me` or `with:me` |
 | Discord | the signed-in user | `to:me`: Discord has no recipients; use `mention:me` or `with:me` |
 | Beeper | the account's own person, by the handles Beeper lists | |
-| GitHub, GitLab | the signed-in user, on pull and merge requests they opened or commented on | |
-| Google Drive | the account's address, on comments it wrote | |
+| GitHub, GitLab | the signed-in user | |
+| Google Drive | the account's address | |
 | Google Takeout (Chat) | the account's address | |
 | LinkedIn | the owner's main address, on their posts and comments | their messages, which LinkedIn files under their profile link |
 | Facebook | the owner's name and their profile's first address | |

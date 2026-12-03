@@ -248,9 +248,7 @@ pub fn chat_of(
             orphan_reactions: Vec::new(),
         }],
         named_after: Vec::new(),
-        contacts: stand_in_account(source_id, account.as_ref().map(Handle::value))
-            .into_iter()
-            .collect(),
+        account_handles: stand_in_account(account.as_ref().map(Handle::value)),
         inputs: inputs.declared(),
     }
 }
@@ -569,13 +567,8 @@ mod tests {
             Some(3600),
             "a turn keeps the meeting's clock"
         );
-        let account: Vec<&str> = c.contacts[0]
-            .handles
-            .iter()
-            .filter_map(|h| h.handle.as_ref().map(Handle::as_str))
-            .collect();
+        let account: Vec<&str> = c.account_handles.iter().map(Handle::as_str).collect();
         assert_eq!(account, ["me:self", "email:picard@enterprise.starfleet"]);
-        assert!(c.contacts[0].account);
     }
 
     #[test]

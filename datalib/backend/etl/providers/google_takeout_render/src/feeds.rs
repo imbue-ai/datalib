@@ -267,7 +267,7 @@ pub fn feed_chat(
     let feed = ids::feed(source_id, chat_id);
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: inputs.declared(),
         id: chat_id.to_string(),
         containers: vec![crate::render::product_node(

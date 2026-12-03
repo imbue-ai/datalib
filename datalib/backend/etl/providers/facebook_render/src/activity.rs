@@ -357,7 +357,7 @@ fn feed_chat(
     let feed = ids::feed(&owner.source_id, id);
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: owner.contact().into_iter().collect(),
+        account_handles: owner.account_handles(),
         inputs: inputs.declared(),
         id: id.to_string(),
         containers: Vec::new(),

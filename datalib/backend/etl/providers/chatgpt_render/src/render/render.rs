@@ -273,9 +273,7 @@ fn build_chat(
         .and_then(|id| parsed.account_label(id));
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: stand_in_account(source_id, account.as_deref())
-            .into_iter()
-            .collect(),
+        account_handles: stand_in_account(account.as_deref()),
         inputs: Vec::new(),
         id: chat_uuid.clone(),
         containers: conv

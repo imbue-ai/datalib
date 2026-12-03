@@ -115,7 +115,7 @@ fn aside(uuid: &str, at: i64, body: &str) -> NormalizedChatItem {
 fn chat(id: &str, display: &str, items: Vec<NormalizedChatItem>) -> NormalizedChat {
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: Vec::new(),
         id: id.to_string(),
         containers: Vec::new(),
