@@ -28,7 +28,7 @@ use datalib_step_protocol::{Covered, Line, Problem};
 /// immediate end-of-file would block forever on a pipe nobody writes to.
 const PARENT_PIPE_FD: libc::c_int = 3;
 
-/// The verb `datalib-pipeline free-disk-space` sends (`--compact` or `--collect`), to a step whose
+/// The verb `datalib-pipeline compact` sends (`--compact` or `--collect`), to a step whose
 /// program takes it: the step gives back disk its store holds and runs
 /// nothing else (`step_protocol.md` § Compact and collect). Collecting
 /// keeps every commit; compacting also folds away the history nothing

@@ -13,7 +13,7 @@ import { newestAnswer, subscribeLive } from "@/live";
 import CommandBox from "@/components/CommandBox.vue";
 import LibraryCrumb from "@/components/LibraryCrumb.vue";
 import { isDesktopApp } from "@/desktop";
-import { freeSpaceView, missingData, upgradeView } from "@/pass";
+import { compactionView, missingData, upgradeView } from "@/pass";
 import { useUpgradeRows } from "@/upgradeRows";
 
 // The app window has no browser chrome, so it draws the two buttons a
@@ -80,7 +80,7 @@ function onInitialized() {
 
 // The toolbar's pills. A failed upgrade, or steps the launch found in a
 // shape this version does not read, come back on the next page load;
-// a finished "Free up disk space" stays dismissed, by its id, in this
+// a finished "Compact the library" stays dismissed, by its id, in this
 // browser, or it would greet every reload until the server restarts.
 const upgradeDismissed = ref(false);
 const upgradeRows = useUpgradeRows(() => config.value?.upgrade.request ?? null);
@@ -89,7 +89,7 @@ const upgradePill = computed(() =>
     ? upgradeView(config.value.upgrade, upgradeRows.value, upgradeDismissed.value)
     : null,
 );
-const DISMISSED_KEY = "datalib.dismissedFreeSpace";
+const DISMISSED_KEY = "datalib.dismissedCompaction";
 function readDismissed(): string[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]");
@@ -98,17 +98,17 @@ function readDismissed(): string[] {
     return [];
   }
 }
-const freeSpaceDismissed = ref<string[]>(readDismissed());
-const freeSpacePill = computed(() => {
-  const pass = config.value?.free_space ?? null;
-  return freeSpaceView(pass, !!pass && freeSpaceDismissed.value.includes(pass.id));
+const compactionDismissed = ref<string[]>(readDismissed());
+const compactionPill = computed(() => {
+  const pass = config.value?.compaction ?? null;
+  return compactionView(pass, !!pass && compactionDismissed.value.includes(pass.id));
 });
-function dismissFreeSpace() {
-  const id = config.value?.free_space?.id;
+function dismissCompaction() {
+  const id = config.value?.compaction?.id;
   if (!id) return;
-  freeSpaceDismissed.value = [...freeSpaceDismissed.value, id].slice(-20);
+  compactionDismissed.value = [...compactionDismissed.value, id].slice(-20);
   try {
-    localStorage.setItem(DISMISSED_KEY, JSON.stringify(freeSpaceDismissed.value));
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify(compactionDismissed.value));
   } catch {
     // Private windows and blocked storage: dismissed for this page only.
   }
@@ -151,9 +151,9 @@ onUnmounted(() => stop?.());
             @act="(steps) => openRequest(steps, 'upgrade')"
           />
           <PassIndicator
-            :view="freeSpacePill"
-            testid="free-space-pill"
-            @dismiss="dismissFreeSpace"
+            :view="compactionPill"
+            testid="compaction-pill"
+            @dismiss="dismissCompaction"
           />
           <SyncProgressChrome />
         </div>

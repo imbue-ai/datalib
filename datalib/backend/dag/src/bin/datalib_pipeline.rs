@@ -107,7 +107,7 @@ async fn main() -> Result<()> {
             run,
             request_id,
         } => (root, vec![], steps, None, String::new(), run, request_id),
-        Verb::FreeDiskSpace {
+        Verb::Compact {
             root,
             drop_old_versions_on_derived_data,
             run,
@@ -530,7 +530,7 @@ async fn say_how_the_prepare_pass_went(
     Ok(())
 }
 
-/// `free-disk-space`'s lines: one per step whose tree it shrank, measured
+/// `compact`'s lines: one per step whose tree it shrank, measured
 /// from outside as directories since the runner never opens a step's
 /// store, and one per step that could not. `true` when some step could
 /// not.
@@ -747,7 +747,7 @@ async fn run_verb(verb: Verb) -> Result<()> {
         Verb::Check { .. }
         | Verb::Sync { .. }
         | Verb::Reset { .. }
-        | Verb::FreeDiskSpace { .. }
+        | Verb::Compact { .. }
         | Verb::Serve { .. } => unreachable!("main runs these itself"),
     };
     let config_path = datalib_dag::cli::config_path(root);
@@ -796,7 +796,7 @@ async fn run_verb(verb: Verb) -> Result<()> {
         | Verb::Check { .. }
         | Verb::Sync { .. }
         | Verb::Reset { .. }
-        | Verb::FreeDiskSpace { .. }
+        | Verb::Compact { .. }
         | Verb::Serve { .. } => unreachable!("returned above"),
         Verb::TurnOn { step, .. } => match store.turned_off().await?.get(step) {
             None => vec![format!("{step} was not off")],
