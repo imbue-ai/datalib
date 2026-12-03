@@ -13,8 +13,20 @@ pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
 pub const KIND_CHAT: &str = "chat";
 pub const KIND_MESSAGE: &str = "message";
 pub const KIND_REACTION: &str = "reaction";
+pub const KIND_PEOPLE: &str = "people";
+pub const KIND_CONTACT: &str = "contact";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
+
+/// The place every address-book card is filed under, one per source.
+pub fn people(source_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_PEOPLE, KIND_PEOPLE.to_string(), None)
+}
+
+/// An address-book card, by the key it records: the person's handle.
+pub fn contact(source_id: &str, handle: &str) -> Identity {
+    IDS.mint(source_id, KIND_CONTACT, handle.to_string(), None)
+}
 
 pub fn chat(source_id: &str, chat_jid: &str) -> Identity {
     IDS.mint(source_id, KIND_CHAT, chat_jid.to_string(), None)
@@ -67,6 +79,8 @@ mod tests {
             chat("wa", "a@s.whatsapp.net"),
             message("wa", "a@s.whatsapp.net", "K1", 1, MS),
             reaction("wa", "a@s.whatsapp.net", "K1", 0, MS),
+            people("wa"),
+            contact("wa", "tel:+17015550101"),
         ] {
             assert_eq!(
                 got.uuid,

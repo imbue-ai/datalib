@@ -7,7 +7,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use datalib_contact_schema::{ContactKind, NormalizedContact, Photo};
 use datalib_etl_beeper::ingest::MediaFileRow;
 use datalib_etl_chat_common::types::{
     AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
@@ -22,10 +21,6 @@ use datalib_schema::providers::Provider;
 use super::ids;
 use super::parse::{Blob, DocRenderUnit, Event, ParsedBeeper, Person, Room};
 use super::RENDER_VERSION;
-
-/// Each avatar the blob store holds as an image, by its path under
-/// `media/`, linked by its key.
-pub type Avatars = HashMap<String, Photo>;
 
 /// Everything one network's chats need to render: the profile that
 /// names its grid-row taxonomy, and the chats themselves.
@@ -43,11 +38,7 @@ pub struct Unrendered {
 }
 
 /// Every room's chat, grouped by network.
-pub fn to_networks(
-    parsed: &ParsedBeeper,
-    source_id: &str,
-    avatars: &Avatars,
-) -> (Vec<NetworkChats>, Vec<Unrendered>) {
+pub fn to_networks(parsed: &ParsedBeeper, source_id: &str) -> (Vec<NetworkChats>, Vec<Unrendered>) {
     let mut by_network: BTreeMap<String, Vec<NormalizedChat>> = BTreeMap::new();
     let mut unrendered = Vec::new();
 
@@ -75,7 +66,7 @@ pub fn to_networks(
         by_network
             .entry(room.network.clone())
             .or_default()
-            .push(to_chat(source_id, room, people, avatars, doc, inputs));
+            .push(to_chat(source_id, room, people, doc, inputs));
     }
 
     let networks = by_network
@@ -121,7 +112,6 @@ fn to_chat(
     source_id: &str,
     room: &Room,
     people: &[Person],
-    avatars: &Avatars,
     doc: &DocRenderUnit,
     inputs: &Inputs,
 ) -> NormalizedChat {
@@ -180,10 +170,7 @@ fn to_chat(
 
     NormalizedChat {
         named_after,
-        contacts: people
-            .iter()
-            .filter_map(|p| contact(source_id, p, avatars))
-            .collect(),
+        contacts: Vec::new(),
         inputs: inputs.declared(),
         id: bundle_key(doc),
         containers: Vec::new(),
@@ -303,23 +290,6 @@ fn to_item(
     }
 }
 
-/// The person as Beeper knows them, for a person with a handle: their
-/// names, every number and address it lists, and their avatar where the
-/// app had cached it.
-fn contact(source_id: &str, p: &Person, avatars: &Avatars) -> Option<NormalizedContact> {
-    let handle = p.handle.as_ref()?;
-    let mut c = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
-    c.names = p.names.clone();
-    c.handles = p.handles.clone();
-    c.photo = p
-        .avatar
-        .as_ref()
-        .and_then(|(path, _)| avatars.get(path))
-        .cloned();
-    c.account = p.is_self;
-    Some(c)
-}
-
 fn to_attachment(m: &Event, b: &Blob) -> NormalizedAttachment {
     NormalizedAttachment {
         // chat-common fills this in once it has materialized the bytes.
@@ -432,7 +402,7 @@ mod tests {
             ],
             ..ParsedBeeper::default()
         };
-        let (networks, unrendered) = to_networks(&parsed, "beeper", &Avatars::new());
+        let (networks, unrendered) = to_networks(&parsed, "beeper");
         assert_eq!(networks.len(), 1);
         assert_eq!(networks[0].chats.len(), 1);
         assert_eq!(unrendered.len(), 1);

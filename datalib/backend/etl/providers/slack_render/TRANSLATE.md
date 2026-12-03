@@ -42,6 +42,18 @@ real workspace), and the download walks only the ones its config asks
 for. A thread's document carries its own node alone, pointing at its
 channel.
 
+## People
+
+Everyone Slack listed in `users` has a card, a `Contact` under their
+workspace's `People` (kind `People`, which Slack has no record of): every
+name the profile shows, their Slack user, their email where the scope
+served it, their title and their avatar's address. The account's own
+card is marked as the account, so `me` finds its Slack user and email.
+`People` and every card are one render unit, `people`, which reads
+`users` and `workspaces` whole (`contact_common::emit_directory`): a
+changed profile renders every card again, and a user Slack stops
+listing loses theirs. A thread carries no record of anyone.
+
 A permalink is built the way Slack's `chat.getPermalink` answers, on
 the workspace's own host from `auth.test`'s `url` (the `workspaces`
 row): `https://<workspace>.slack.com/archives/<channel>/p<ts without

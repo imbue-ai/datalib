@@ -127,6 +127,8 @@ signal_aci:0195683a-d140-87f9-bdf6-234da6d68814	Deanna Troi
 signal_aci:0195683a-d140-87f9-bdf6-234da6d68815	Beverly Crusher
 slack:T1701D/U0PICARD	Jean-Luc Picard
 slack:T1701D/U0WORF	Worf
+slack:T_NCC1701D/USLACKBOT	Slackbot
+slack:T_NCC1701D/USLACKBOT	slackbot
 slack:T_NCC1701D/U_DATA	Data
 slack:T_NCC1701D/U_DATA	Lt. Cmdr. Data
 slack:T_NCC1701D/U_DATA	data
@@ -164,6 +166,7 @@ tel:+17015550104	Worf Rozhenko
 tel:+17015550105	+17015550105
 tel:+17015550105	Deanna Troi
 tel:+17015550106	Beverly Crusher
+tel:+17015550107	Reginald Barclay
 tel:+33380550101	Robert Picard
 whatsapp:100000000000108	WhatsApp user …0108
 
