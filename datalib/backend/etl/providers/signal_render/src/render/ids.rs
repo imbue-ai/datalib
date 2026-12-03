@@ -12,11 +12,23 @@ pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
 
 pub const KIND_CHAT: &str = "chat";
 pub const KIND_MESSAGE: &str = "message";
+pub const KIND_PEOPLE: &str = "people";
+pub const KIND_RECIPIENT: &str = "recipient";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
 
 pub fn chat(source_id: &str, chat_id: &str) -> Identity {
     IDS.mint(source_id, KIND_CHAT, chat_id.to_string(), None)
+}
+
+/// The place every recipient's card is filed under, one per source.
+pub fn people(source_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_PEOPLE, KIND_PEOPLE.to_string(), None)
+}
+
+/// A recipient's card, by the key it records: their first handle.
+pub fn recipient(source_id: &str, handle: &str) -> Identity {
+    IDS.mint(source_id, KIND_RECIPIENT, handle.to_string(), None)
 }
 
 /// `date_sent` is both part of the key and the item's stamp.
@@ -39,6 +51,8 @@ mod tests {
         for got in [
             chat("sig", "1"),
             message("sig", "1", "2", 1_700_000_000_999),
+            people("sig"),
+            recipient("sig", "tel:+15550101701"),
         ] {
             assert_eq!(
                 got.uuid,

@@ -2,6 +2,12 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
+People "People"  00000000-0000-8179-822e-ee7e07e1c6b8 [place]
+  Contact "Dr. Beverly Crusher"  00000000-0000-8010-b006-a49061cc4723 [read]
+  Contact "William T. Riker"  00000000-0000-81cb-929d-6d1493dc6613 [read]
+  Contact "Mr. Data"  00000000-0000-81ef-b929-5946c4e64e75 [read]
+  Contact "Worf"  00000000-0000-8349-8150-bd1e31e3b559 [read]
+  Contact "Jean-Luc Picard"  00000000-0000-8861-8b04-0029f3283504 [read]
 Signal Chat "Dr. Beverly Crusher"  00000000-0000-8594-aca2-4aa5aabd1723 [read] [place]
   Signal Message  018ec961-9780-8f10-8e88-1c035a0571ac
   Signal Message  018ec962-81e0-8a3d-8973-dda498fe68e0

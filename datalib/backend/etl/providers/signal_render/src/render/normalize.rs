@@ -4,7 +4,6 @@
 //! types, so one renderer serves it and the seven other chat sources
 //! alike.
 
-use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_handle::Handle;
 use std::collections::HashMap;
 
@@ -97,7 +96,7 @@ pub fn to_chats(parsed: &ParsedSignal, source_id: &str) -> (Vec<NormalizedChat>,
                 source_ref: None,
                 items,
             }],
-            contacts: contacts_of(recipients, &doc.items, source_id),
+            contacts: Vec::new(),
             inputs: inputs.declared(),
         });
     }
@@ -263,7 +262,9 @@ fn named_after(
 /// A recipient's handles: their number, where the backup has it, and
 /// their ACI. The number first, so one link covers every app that
 /// reaches them by it; a recipient known by PNI alone has none.
-fn handles_of(r: &ParsedRecipient) -> Vec<Handle> {
+/// Every handle Signal has for a recipient: their number, then their
+/// ACI. A group or the account has neither.
+pub(super) fn handles_of(r: &ParsedRecipient) -> Vec<Handle> {
     [
         r.identifier.as_deref().and_then(Handle::tel),
         r.aci.as_deref().and_then(Handle::signal_aci),
@@ -283,32 +284,6 @@ fn author_handle(
     recipients
         .get(&item.author_id)
         .and_then(|r| handles_of(r).into_iter().next())
-}
-
-/// Signal's own account of each person who wrote in the render unit: the
-/// name the backup shows and every handle it has for them. This is
-/// where a number and an ACI are tied together, so a link made through
-/// either finds the other.
-fn contacts_of(
-    recipients: Lookup<'_, HashMap<String, ParsedRecipient>>,
-    items: &[ParsedChatItem],
-    source_id: &str,
-) -> Vec<NormalizedContact> {
-    let mut seen = std::collections::HashSet::new();
-    items
-        .iter()
-        .filter(|i| !i.outgoing)
-        .filter(|i| seen.insert(i.author_id.clone()))
-        .filter_map(|i| recipients.get(&i.author_id))
-        .filter_map(|r| {
-            let handles = handles_of(r);
-            let first = handles.first()?;
-            let mut c = NormalizedContact::new(source_id, first.as_str(), ContactKind::Person);
-            c.names = r.display_name.iter().cloned().collect();
-            c.handles = handles.into_iter().map(ContactHandle::of).collect();
-            Some(c)
-        })
-        .collect()
 }
 
 fn author_kind(

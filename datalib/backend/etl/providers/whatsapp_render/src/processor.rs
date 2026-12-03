@@ -4,12 +4,16 @@
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
+use datalib_etl_contact_common::{emit_directory, PEOPLE_RENDER_UNIT};
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_etl_whatsapp_config::WhatsappRenderConfig;
 use datalib_schema::problems::{Outcome, ProblemRow, Scope, Stage};
+use datalib_schema::providers::Provider;
 use std::path::Path;
+
+use crate::render::people::{directory, people_profile, PEOPLE_READ};
 
 /// One render processor, always: it renders whatever is in the raw store.
 pub fn plan_render(
@@ -64,6 +68,18 @@ impl SourceRender for WhatsappRender {
         ctx.report_entity_problems(
             &ReadScope::Whole(crate::render::parse::READ_WHOLE.to_vec()),
             &dropped,
+        )?;
+        emit_directory(
+            ctx,
+            &Containers {
+                render_unit_key: PEOPLE_RENDER_UNIT,
+                reads: PEOPLE_READ,
+                provider: Provider::Whatsapp,
+                source_label: crate::render::render::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            &people_profile(),
+            || Ok(directory(ctx.name, &parsed.people)),
         )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let (consumed, render_units) = render_all(

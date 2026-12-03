@@ -23,7 +23,7 @@ use datalib_etl_chat_common::{
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_etl_whatsapp::schema_raw::WaMediaFileRow;
 use datalib_handle::Handle;
-use datalib_schema::problems::{Problem, Reason};
+use datalib_schema::problems::{Problem, Reason, Severity};
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
@@ -35,6 +35,8 @@ use datalib_sql::{sql, sql_id, Sql};
 /// rows it could not place in the tree.
 pub struct ParsedWhatsApp {
     pub chats: Vec<NormalizedChat>,
+    /// Everyone the phone's address book lists, one per handle.
+    pub people: Vec<NormalizedContact>,
     pub commit: String,
     pub dropped: Vec<Dropped>,
 }
@@ -60,11 +62,33 @@ impl Dropped {
         }
     }
 
+    /// A system notice whose chat the backup no longer has, as a deleted
+    /// chat leaves behind: there is nowhere to show it, and nothing in it
+    /// to lose.
+    fn notice_without_chat(rowid: i64, chat_row_id: i64) -> Self {
+        Dropped {
+            table: "message",
+            rowid,
+            problem: Problem::lossy_explained(
+                "system_notice_without_chat",
+                None,
+                &format!(
+                    "a system notice in chat_row_id {chat_row_id}, which the backup no longer has"
+                ),
+            )
+            .severity(Severity::Info),
+        }
+    }
+
     /// The sweep key, spelled as `Unparsed::entity_id` spells one.
     pub fn entity_id(&self) -> String {
         format!("{}:{}", self.table, self.rowid)
     }
 }
+
+/// The `message_type` of a system notice: "messages are end-to-end
+/// encrypted", "you added …", its text most often empty.
+const SYSTEM_NOTICE: i64 = 7;
 
 /// The natural key of a message, resolved from its rowid.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -196,7 +220,6 @@ async fn parse_async(
                 .get::<Option<i64>, _>("last_read_message_row_id")
                 .map(|rowid| ReadMark::Through(rowid.to_string())),
             items: Vec::new(),
-            person_jids: Vec::new(),
             inputs,
         });
     }
@@ -223,13 +246,20 @@ async fn parse_async(
         let Some(&idx) = chat_idx_by_rowid.get(&chat_row_id) else {
             // Every msgstore ships a synthetic seed row at `_id=1` — an
             // Android schema artifact, not a message.
-            if chat_row_id != -1 || key_id != "-1" {
-                dropped.push(Dropped::new(
-                    "message",
-                    rowid,
-                    &format!("its chat_row_id {chat_row_id} names no chat this render kept"),
-                ));
+            if chat_row_id == -1 && key_id == "-1" {
+                continue;
             }
+            dropped.push(
+                if r.get::<Option<i64>, _>("message_type") == Some(SYSTEM_NOTICE) {
+                    Dropped::notice_without_chat(rowid, chat_row_id)
+                } else {
+                    Dropped::new(
+                        "message",
+                        rowid,
+                        &format!("its chat_row_id {chat_row_id} names no chat this render kept"),
+                    )
+                },
+            );
             continue;
         };
         let key = MsgKey {
@@ -403,12 +433,6 @@ async fn parse_async(
                 emoji: emoji.unwrap_or_else(|| "?".to_string()),
                 date_ms: timestamp,
             });
-        if let Some(j) = reactor {
-            let people = &mut chats[chat_idx].person_jids;
-            if !people.contains(&j) {
-                people.push(j);
-            }
-        }
     }
 
     // 5) Walk messages, attach media + reactions.
@@ -422,13 +446,6 @@ async fn parse_async(
             chats[idx].inputs.read("jid", &i.to_string());
         }
         let sender_jid = sender_jid_row_id.and_then(|i| jids.get(&i).cloned());
-        if key.from_me == 0 {
-            // 1:1 incoming: the chat JID is the sender, by definition.
-            let author = sender_jid.clone().unwrap_or_else(|| key.chat_jid.clone());
-            if !chats[idx].person_jids.contains(&author) {
-                chats[idx].person_jids.push(author);
-            }
-        }
         let rowid: i64 = r.get("_id");
         let unread = is_unread(
             &rowid.to_string(),
@@ -473,12 +490,7 @@ async fn parse_async(
             orphan_reactions: Vec::new(),
         };
         out.push(NormalizedChat {
-            // Each author's address-book entry, read the way their label was.
-            contacts: ch
-                .person_jids
-                .iter()
-                .filter_map(|j| names.contact(j, source_id))
-                .collect(),
+            contacts: Vec::new(),
             inputs: ch.inputs.declared(),
             id: ch.chat_jid.clone(),
             containers: Vec::new(),
@@ -501,6 +513,7 @@ async fn parse_async(
     reader.close().await;
 
     Ok(Some(ParsedWhatsApp {
+        people: names.directory(source_id),
         chats: out,
         commit,
         dropped,
@@ -557,18 +570,20 @@ fn build_item(
     //   1  image
     //   2  audio
     //   3  video
+    //   7  system notice; what happened is `message_system.action_type`
     //   9  document
     //  13  animated gif
     //  20  sticker
     //  50+ system events (chat_renamed etc.)
     // A message with a `message_media` row is an Attachment whatever its
-    // type; without one, a type of 50 or more is System and every other
-    // type, a media type included, is Text.
+    // type; without one, a type of 7, or of 50 or more, is System and
+    // every other type, a media type included, is Text.
     let kind = if !attachments.is_empty() {
         ItemKind::Attachment
     } else {
         match message_type.unwrap_or(0) {
             0 => ItemKind::Text,
+            SYSTEM_NOTICE => ItemKind::System,
             mt if mt >= 50 => ItemKind::System,
             _ => ItemKind::Text,
         }
@@ -620,9 +635,6 @@ struct ChatHeader {
     named_after: Vec<NamedPerson>,
     read_mark: Option<ReadMark>,
     items: Vec<NormalizedChatItem>,
-    /// Who wrote or reacted in the chat, in the order they first did;
-    /// the account itself is not among them.
-    person_jids: Vec<String>,
     inputs: Inputs,
 }
 
@@ -756,7 +768,7 @@ impl JidNames {
     /// The person as the phone's address book has them: every name an
     /// entry gives, the name they gave themselves, their company and
     /// title, keyed by their number. `None` for a jid with no handle
-    /// or no entry. The reads are the ones [`JidNames::label`] declares.
+    /// or no entry.
     fn contact(&self, jid: &str, source_id: &str) -> Option<NormalizedContact> {
         let handle = self.handle(jid)?;
         // Under the jid and, for a linked id, its number, as `label` reads.
@@ -803,6 +815,30 @@ impl JidNames {
         c.org = rows.iter().find_map(|r| field(r, "company"));
         c.title = rows.iter().find_map(|r| field(r, "title"));
         Some(c)
+    }
+
+    /// Everyone the address book lists, one per handle: a linked id and
+    /// the number it stands for, each with an entry, are one person with
+    /// both entries' names. A group has no handle and no card.
+    fn directory(&self, source_id: &str) -> Vec<NormalizedContact> {
+        let mut jids: Vec<&String> = self.book.keys().collect();
+        jids.sort();
+        let mut out: Vec<NormalizedContact> = Vec::new();
+        for c in jids.into_iter().filter_map(|j| self.contact(j, source_id)) {
+            match out.iter_mut().find(|held| held.key == c.key) {
+                None => out.push(c),
+                Some(held) => {
+                    for name in c.names {
+                        if !held.names.contains(&name) {
+                            held.names.push(name);
+                        }
+                    }
+                    held.org = held.org.take().or(c.org);
+                    held.title = held.title.take().or(c.title);
+                }
+            }
+        }
+        out
     }
 
     fn label(&self, jid: &str, inputs: &Inputs) -> String {
@@ -926,6 +962,16 @@ mod jid_names_tests {
         assert!(
             names.contact("bridge-crew@g.us", "wa").is_none(),
             "no handle"
+        );
+        let listed: Vec<(String, usize)> = names
+            .directory("wa")
+            .into_iter()
+            .map(|c| (c.key, c.names.len()))
+            .collect();
+        assert_eq!(
+            listed,
+            [("tel:+17015550101".to_string(), 4)],
+            "the number and its linked id are one card with every name; the group has none"
         );
     }
 

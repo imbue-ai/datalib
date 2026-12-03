@@ -76,6 +76,15 @@ An author is their profile's display name, else their username, with the
 handle `discord:<id>`. A webhook's author is the name on the message and
 has no handle. The account's own messages are under its own name.
 
+Every user the store holds has a card, a `Contact` under the source's
+one `People` (kind `People`, which Discord has no record of): their
+display name and username, their handle and their avatar's address; the
+account's card also has its email, which Discord tells an account and
+nobody else, and is marked as the account. `People` and the cards are one
+render unit, `people`, which reads `users` and `account` whole
+(`contact_common::emit_directory`). A conversation carries no record of
+anyone.
+
 Discord counts reactions and names nobody. A reaction is the account's
 own, under its name, and one more for everyone else, whose `count` is
 how many (`3 others`).

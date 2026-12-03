@@ -36,10 +36,12 @@ use super::parse::{ParsedSignal, ATTACHMENTS_PROJECTION_SQL};
 /// v14: a message someone else sent is to the account (`to:me`).
 /// v15: a chat is one document, under the chat's own uuid; a quote is a
 ///      reply edge to the message it quotes.
-pub const RENDER_VERSION: u32 = 15;
+/// v16: every recipient with a handle is a card under `People`, and a
+///      chat carries no copy of who wrote in it.
+pub const RENDER_VERSION: u32 = 16;
 
-const SOURCE_LABEL: &str = "Signal";
-const PROVIDER: Provider = Provider::Signal;
+pub(crate) const SOURCE_LABEL: &str = "Signal";
+pub(crate) const PROVIDER: Provider = Provider::Signal;
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {

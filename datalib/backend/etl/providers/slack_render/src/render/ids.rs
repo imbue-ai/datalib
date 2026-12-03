@@ -12,6 +12,8 @@ pub const KIND_CHANNEL: &str = "channel";
 pub const KIND_THREAD: &str = "thread";
 pub const KIND_MESSAGE: &str = "message";
 pub const KIND_REACTION: &str = "reaction";
+pub const KIND_PEOPLE: &str = "people";
+pub const KIND_USER: &str = "user";
 
 /// A `ts` as microseconds since the epoch, so two of them order exactly.
 pub fn ts_micros(ts: &str) -> Option<i64> {
@@ -76,6 +78,17 @@ pub fn workspace(source_id: &str, team_id: &str) -> Identity {
 /// record for it, so it is keyed on the workspace.
 pub fn dms(source_id: &str, team_id: &str) -> Identity {
     IDS.mint_in(source_id, team_id, KIND_DMS, team_id.to_string(), None)
+}
+
+/// The place a workspace's people are filed under. Slack has no record
+/// for it, so it is keyed on the workspace.
+pub fn people(source_id: &str, team_id: &str) -> Identity {
+    IDS.mint_in(source_id, team_id, KIND_PEOPLE, team_id.to_string(), None)
+}
+
+/// A person's card, by the key it records: their `slack:` handle.
+pub fn user(source_id: &str, team_id: &str, handle: &str) -> Identity {
+    IDS.mint_in(source_id, team_id, KIND_USER, handle.to_string(), None)
 }
 
 pub fn channel(source_id: &str, team_id: &str, channel_id: &str) -> Identity {
@@ -157,6 +170,8 @@ mod tests {
         for (team, got) in [
             ("T1", workspace("src", "T1")),
             ("T1", dms("src", "T1")),
+            ("T1", people("src", "T1")),
+            ("T1", user("src", "T1", "slack:T1/U1")),
             ("T1", channel("src", "T1", "C1")),
             ("T1", thread("src", "T1", "C1", "1.1")),
             ("T1", message("src", "T1", "C1", "1.1")),

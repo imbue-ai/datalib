@@ -38,9 +38,13 @@ use datalib_sql::{sql_id, Sql};
 /// v17: WhatsApp's own account (`0@s.whatsapp.net`) is called "WhatsApp",
 ///      not `+0`.
 /// v18: a media file is linked by its key, its path in the backup.
-pub const RENDER_VERSION: u32 = 18;
+/// v19: everyone in the address book is a card under `People`, and a
+///      chat carries no copy of who wrote in it.
+/// v20: a system notice (`message_type` 7) is a system item, not an empty
+///      message from the account.
+pub const RENDER_VERSION: u32 = 20;
 
-const SOURCE_LABEL: &str = "WhatsApp";
+pub(crate) const SOURCE_LABEL: &str = "WhatsApp";
 
 fn profile() -> RenderProfile {
     RenderProfile {
@@ -755,6 +759,90 @@ mod tests {
         };
         assert_eq!(key_of(&items[0].attachments[0]), key("IMG-ENTERPRISE.jpg"));
         assert_eq!(key_of(&items[1].attachments[0]), key("IMG-STARGAZER.jpg"));
+    }
+
+    /// WhatsApp writes a system notice ("messages are end-to-end
+    /// encrypted", "you added …") as `message_type` 7, its text usually
+    /// empty. Parse read 7 as text, so each drew as an empty message from
+    /// Me; and a notice left behind by a deleted chat was an error that
+    /// counted on the Manage screen, though nothing was in it to lose.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_system_notice_is_a_system_item_and_one_without_its_chat_is_no_error() {
+        use datalib_etl_chat_common::ItemKind;
+        use datalib_schema::problems::{Reason, Severity};
+
+        let td = tempfile::tempdir().expect("tempdir");
+        let raw_dir = td.path().join("raw");
+        std::fs::create_dir_all(&raw_dir).expect("mkdir raw");
+        let db_path = datalib_etl::doltlite_raw::db_path_for(&raw_dir);
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
+            .await
+            .expect("open doltlite");
+        for q in [
+            test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
+            test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
+        ] {
+            q.query().execute(&pool).await.expect("dolt_config");
+        }
+        seed_chat(&pool, 1, "picard@s.whatsapp.net", "k_p1", "Engage.").await;
+        test_sql!(
+            "INSERT INTO message (_id, chat_row_id, key_id, from_me, timestamp, message_type, \
+            text_data, sort_id) VALUES \
+            (2, 1, 'k_notice', 1, 1700000001000, 7, NULL, 2), \
+            (3, 1, 'k_named', 1, 1700000002000, 7, 'Ten Forward', 3), \
+            (4, 99, 'k_left', 1, 1700000003000, 7, NULL, 1), \
+            (5, 99, 'k_lost', 0, 1700000004000, 0, 'Red alert.', 2)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .expect("seed");
+        commit_run(&pool, "seed").await.expect("commit_run");
+        pool.close().await;
+
+        let parsed = tokio::task::spawn_blocking(move || {
+            let range = RawRange {
+                cursor: None,
+                pin: None,
+                stale: None,
+            };
+            parse(&raw_dir, "test", range)
+                .expect("parse")
+                .expect("a mirrored store")
+        })
+        .await
+        .expect("spawn_blocking joined");
+
+        let kinds: Vec<_> = parsed.chats[0].render_units[0]
+            .items
+            .iter()
+            .map(|i| (i.text.clone(), i.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (Some("Engage.".to_string()), ItemKind::Text),
+                (None, ItemKind::System),
+                (Some("Ten Forward".to_string()), ItemKind::System),
+            ]
+        );
+        let dropped: Vec<(String, Reason, Option<Severity>)> = parsed
+            .dropped
+            .iter()
+            .map(|d| (d.entity_id(), d.problem.reason, d.problem.severity))
+            .collect();
+        assert_eq!(
+            dropped,
+            [
+                (
+                    "message:4".to_string(),
+                    Reason::DeliberateLoss,
+                    Some(Severity::Info)
+                ),
+                ("message:5".to_string(), Reason::NoIdentity, None),
+            ],
+            "a notice without its chat is noted; a message without one is lost"
+        );
     }
 
     /// A chat was one document a month, each minted from the month; a

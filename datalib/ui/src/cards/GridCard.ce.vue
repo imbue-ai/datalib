@@ -187,9 +187,9 @@ const props = defineProps<{
   // What the empty search bar suggests typing.
   placeholder?: string;
   // The view a search opens in when the card source insists on one
-  // (a Browse names columns, which only the table has). Without it the
-  // search opens on the view picked last; the persisted state's wins
-  // over both.
+  // (a Browse opens on the list, so a click shows the document). Without
+  // it the search opens on the view picked last; the persisted state's
+  // wins over both.
   view?: SearchViewId;
   // The search is one source's, drawn in that source's card: no row of
   // every source's chips to narrow it by.
