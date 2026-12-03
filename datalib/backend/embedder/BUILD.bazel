@@ -22,8 +22,10 @@ rust_library(
     crate_name = "datalib_embedder",
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
+    # The shim is a cc_library, which rules_rust takes in `link_deps`
+    # only; in `deps` it warns on every build.
+    link_deps = [":embedder_shim"],
     deps = [
-        ":embedder_shim",
         "//datalib/backend/env:datalib_env",
         "@datalib_crates//:anyhow",
     ],
