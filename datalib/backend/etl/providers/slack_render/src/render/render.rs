@@ -27,6 +27,7 @@ use datalib_etl_chat_common::FileKey;
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
+use datalib_etl_render::title::first_line_name;
 use datalib_etl_slack::ingest::schema_raw::{split_key, SlackAttachmentRow};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::problems::{Problem, Reason, Severity};
@@ -315,7 +316,7 @@ fn build_chat(
         &root.team_id,
         &root.channel_id,
         lookups.org_name.clone(),
-        cname.clone(),
+        cname,
         is_dm,
     );
     let thread = ids::thread(source_id, &root.team_id, &root.channel_id, &root.ts);
@@ -360,15 +361,10 @@ fn build_chat(
         .collect();
     note_what_is_not_shown(&not_shown, &mut items);
 
-    // "#channel: <root snippet>" keeps the H1 scannable; the bare
-    // "#channel" is the conversation_name (via `display`).
-    // A bot's `text` is only its notification's summary of the blocks
-    // the page shows instead.
+    // A thread is named for its first line. A bot's `text` is only its
+    // notification's summary of the blocks the page shows instead.
     let headline = cards::draw(&root.raw_json, labels).headline;
-    let title = format!(
-        "{cname}: {}",
-        thread_title(headline.as_deref().unwrap_or(&root.text), labels)
-    );
+    let name = thread_title(headline.as_deref().unwrap_or(&root.text), labels);
 
     NormalizedChat {
         named_after,
@@ -376,8 +372,8 @@ fn build_chat(
         containers,
         filed_under: Vec::new(),
         chat_uuid: thread_uuid.clone(),
-        display: cname,
-        title: Some(title),
+        display: name,
+        title: None,
         author: None,
         account: lookups.account.clone(),
         project: None,
@@ -414,9 +410,9 @@ fn build_chat(
     }
 }
 
-/// `#general` for a channel, `@Jean-Luc Picard` for a DM, and
-/// `#<channel_id>` when the channel row never arrived (`Channel::display`);
-/// and whether it is a DM.
+/// `general` for a channel, `Jean-Luc Picard` for a DM, and the
+/// channel's id when its row never arrived (`Channel::display`); and
+/// whether it is a DM.
 fn channel_name(
     channels: Lookup<'_, BTreeMap<String, Channel>>,
     users: Lookup<'_, BTreeMap<String, String>>,
@@ -425,7 +421,7 @@ fn channel_name(
 ) -> (String, bool) {
     match channels.get(channel_id) {
         Some(c) => (c.display(users, self_user_id), c.is_dm),
-        None => (format!("#{channel_id}"), false),
+        None => (channel_id.to_string(), false),
     }
 }
 
@@ -764,13 +760,7 @@ fn replies_of(m: &Message, held: u64, problems: &mut Vec<Problem>) -> Option<Rep
 fn thread_title(root_text: &str, labels: Labels<'_>) -> String {
     // A ``` ends the line it is on, as the body draws it.
     let resolved = resolve_mentions(root_text, labels).replace("```", "\n");
-    let first = resolved
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("(empty thread)")
-        .to_string();
-    first.chars().take(80).collect()
+    first_line_name(&resolved).unwrap_or_else(|| "(empty thread)".to_string())
 }
 
 // File / reaction extraction from raw_json → normalized model.
@@ -1231,7 +1221,7 @@ mod tests {
             (
                 channel.as_str(),
                 Some(workspace.as_str()),
-                Some("#bridge"),
+                Some("bridge"),
                 true,
                 true,
             ),

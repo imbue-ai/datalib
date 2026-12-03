@@ -594,6 +594,49 @@ Each step is one PR and is useful alone.
    and resolve the same way. Folders filled from a saved search stay
    "Not now".
 
+   **"Under a node" needs no path column (2026-12-03).** The tree is
+   already stored as an *adjacency list*: each node's row names its
+   parent (`data_nodes.parent_uuid`), and so does each grid row
+   (`grid_rows.parent_uuid`). SQLite's `WITH RECURSIVE` walks such a
+   table: it starts from some nodes, finds their children, then their
+   children's children, until a level finds none. The search keys
+   `channel:`, `subject:` and `datalib_node_id:` are built this way
+   (`unified_grid_and_search_index/src/under_node.rs`, imbue-ai/datalib#2241):
+
+   ```sql
+   WITH RECURSIVE below(uuid) AS (
+     SELECT uuid FROM data_nodes WHERE name = ? AND search_key = 'channel'
+     UNION
+     SELECT c.uuid FROM data_nodes c JOIN below ON c.parent_uuid = below.uuid
+   )
+   -- the rows under it: the starting nodes' own rows, and every row
+   -- whose parent is one of the nodes found
+   ```
+
+   Every node is a grid row and every other row's parent is a node, so
+   that finds every row under the starting nodes, however deep. Nothing
+   has to be kept up to date: when a node moves upstream, only its own
+   `parent_uuid` changes, where a path column would have to be rewritten
+   on every row under it.
+
+   The path is faster on a large subtree, and only there. Measured on
+   plain SQLite (which the grid index is), 930k rows, one channel
+   holding 300k of them in 20k threads:
+
+   | query | walk | path range |
+   |---|---|---|
+   | newest 50 under the channel | 90 ms | 21 ms |
+   | count under the channel | 66 ms | 10 ms |
+   | newest 50 in one thread | 0 ms | 0 ms |
+
+   The walk looks up each of the 20k thread nodes in the parent index
+   one at a time; the path reads the subtree as one range. Neither
+   avoids sorting the rows newest first afterwards. So the path is an
+   optimization of `under_node.rs`'s one clause, not something
+   `in:<folder>` needs: a folder's scope is the union of the nodes its
+   links name, and the walk starts from all of them at once. Whether to
+   add the path waits on the walk being timed on a large real library.
+
    **Cleanup after a review (2026-11-30).** One way to name a node:
    the tree's three routes take and answer only `datalib:` names, and a
    route-only spelling (`source:<id>`, `contacts:label:<label>`) is a

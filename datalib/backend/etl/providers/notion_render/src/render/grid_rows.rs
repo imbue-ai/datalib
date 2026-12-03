@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 use datalib_etl_render::inputs::{Inputs, Lookup};
+use datalib_etl_render::title::first_line_name;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::grid_rows::GridRow;
@@ -185,7 +186,7 @@ fn thread_rows(
     members_sorted: &[Value],
     page_id: &str,
     page_uuid: &str,
-    page_title: &str,
+    name: &str,
     stanza: &str,
     at: &Placed,
     thread_node: &DataNodeRow,
@@ -243,7 +244,7 @@ fn thread_rows(
             )
             .author(comment_author(first))
             .author_handle(handle_str(comment_author_handle(first, emails)))
-            .conversation_name(Some(page_title.to_string()))
+            .conversation_name(Some(name.to_string()))
             .conversation_uuid(thread.uuid.clone())
             .body(aggregated_text)
             .source_url(Some(thread_url.clone()))
@@ -278,7 +279,7 @@ fn thread_rows(
                 )
                 .author(comment_author(c))
                 .author_handle(handle_str(comment_author_handle(c, emails)))
-                .conversation_name(Some(page_title.to_string()))
+                .conversation_name(Some(name.to_string()))
                 .conversation_uuid(thread.uuid.clone())
                 .message_index(Some(idx as i64))
                 .body(comment_text_plain(c))
@@ -468,13 +469,15 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             },
             inputs.lookup("tree", &parsed.tree),
         );
-        let thread_node = tree::thread(&document_uuid, stanza, disc_id, &at);
+        let name = first_line_name(&comment_text_plain(first))
+            .unwrap_or_else(|| "(empty thread)".to_string());
+        let thread_node = tree::thread(&document_uuid, stanza, disc_id, &name, &at);
         let rows = thread_rows(
             disc_id,
             &owned,
             &page_id,
             &page_uuid,
-            &title,
+            &name,
             stanza,
             &at,
             &thread_node,

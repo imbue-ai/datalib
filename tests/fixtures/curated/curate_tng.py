@@ -265,7 +265,7 @@ def curate(a):
     a.folder("Senior staff folder", parent=away)
     for path, name in [
         (("Data", "tng_email", "picard@enterprise.starfleet", "Missions"), "Missions"),
-        (("Data", "slack", "USS Enterprise NCC-1701-D", "#bridge"), "#bridge"),
+        (("Data", "slack", "USS Enterprise NCC-1701-D", "bridge"), "bridge"),
         (
             ("Data", "notion", "Bridge Operations Handbook"),
             "Bridge Operations Handbook",
@@ -273,8 +273,8 @@ def curate(a):
     ]:
         a.link(a.place(*path), name, parent=away)
     a.link("datalib:group/tng_email", "tng_email", parent=away)
-    ten_forward = a.place("Data", "slack", "USS Enterprise NCC-1701-D", "#ten-forward")
-    a.link(ten_forward, "#ten-forward")
+    ten_forward = a.place("Data", "slack", "USS Enterprise NCC-1701-D", "ten-forward")
+    a.link(ten_forward, "ten-forward")
     # An applet and a label under Home: links the tree resolves outside the
     # index, the applet from the config and the label from the Annotations
     # store.

@@ -1885,6 +1885,19 @@ async fn search_values(
         out.extend(columns::counted(values));
         return Ok(Json(out));
     }
+    if let Some(under) = datalib_unified_grid_and_search_index::under_node::key(&p.key) {
+        return s
+            .repo
+            .node_name_counts(under, &p.typed)
+            .await
+            .map(|names| Json(columns::counted(names)))
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("suggest values: {e}"),
+                )
+            });
+    }
     let suggested = match columns::value_source::<GridRow>(&p.key) {
         columns::ValueSource::Words(words) => Ok(columns::words_holding(&words, &p.typed)),
         columns::ValueSource::Column(column) => s
@@ -3862,7 +3875,7 @@ mod tests {
         assert!(g.errors.is_empty(), "{:?}", g.errors);
         assert_eq!(g.refused.len(), 1, "{:?}", g.refused);
 
-        let org = search(&s, "org_name:*", None, 10, None).await;
+        let org = search(&s, "org:*", None, 10, None).await;
         assert!(
             org.refused.is_empty() && org.errors.is_empty(),
             "a key every column now has: {:?} {:?}",

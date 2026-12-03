@@ -4,18 +4,18 @@ expression: bundle
 ---
 === 00000000-0000-8317-9ef9-393bf7346f79 ===
 ---
-title: "#bridge: Mr. Data, status report."
+title: "Mr. Data, status report."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8317-9ef9-393bf7346f79
 document_uuid: 00000000-0000-8317-9ef9-393bf7346f79
-display: "#bridge"
+display: "Mr. Data, status report."
 account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000100.000100"
 item_count: 3
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-8317-9ef9-393bf7346f79">#bridge: Mr. Data, status report. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000100000100" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8317-9ef9-393bf7346f79">Mr. Data, status report. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000100000100" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698f2-dea0-85d5-a39a-abc9bdba7fcd" data-section-uuid="0b7698f2-dea0-85d5-a39a-abc9bdba7fcd" class="msg msg--slack msg--chat">
 
@@ -48,18 +48,18 @@ Set a course, Mr. Data. Warp factor five.
 
 === 00000000-0000-83bc-ae17-f15c9ea6dbb3 ===
 ---
-title: "@William T. Riker: Captain, the away team roster is ready for your review."
+title: "Captain, the away team roster is ready for your review."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-83bc-ae17-f15c9ea6dbb3
 document_uuid: 00000000-0000-83bc-ae17-f15c9ea6dbb3
-display: "@William T. Riker"
+display: "Captain, the away team roster is ready for your review."
 account: "picard@enterprise.starfleet"
 external_id: "D_RIKER#12604000900.000900"
 item_count: 1
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-83bc-ae17-f15c9ea6dbb3">@William T. Riker: Captain, the away team roster is ready for your review. <a class="source-link" href="https://enterprise-d.slack.com/archives/D_RIKER/p12604000900000900" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-83bc-ae17-f15c9ea6dbb3">Captain, the away team roster is ready for your review. <a class="source-link" href="https://enterprise-d.slack.com/archives/D_RIKER/p12604000900000900" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698ff-13a0-89e2-a71a-9301e97ee4b8" data-section-uuid="0b7698ff-13a0-89e2-a71a-9301e97ee4b8" class="msg msg--slack msg--chat">
 
@@ -76,18 +76,18 @@ Captain, the away team roster is ready for your review.
 
 === 00000000-0000-85ce-ad38-deac11f57f93 ===
 ---
-title: "#bridge: I recommend raising shields, Captain."
+title: "I recommend raising shields, Captain."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-85ce-ad38-deac11f57f93
 document_uuid: 00000000-0000-85ce-ad38-deac11f57f93
-display: "#bridge"
+display: "I recommend raising shields, Captain."
 account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000400.000400"
 item_count: 1
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-85ce-ad38-deac11f57f93">#bridge: I recommend raising shields, Captain. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000400000400" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-85ce-ad38-deac11f57f93">I recommend raising shields, Captain. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000400000400" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698f7-7280-8966-bad5-3ef67d2995a1" data-section-uuid="0b7698f7-7280-8966-bad5-3ef67d2995a1" class="msg msg--slack msg--chat">
 
@@ -100,18 +100,18 @@ I recommend raising shields, Captain.
 
 === 00000000-0000-86e8-a93e-c2df52701153 ===
 ---
-title: "@William T. Riker, Worf: @Jean-Luc Picard, I must object to beaming down unarmed."
+title: "@Jean-Luc Picard, I must object to beaming down unarmed."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-86e8-a93e-c2df52701153
 document_uuid: 00000000-0000-86e8-a93e-c2df52701153
-display: "@William T. Riker, Worf"
+display: "@Jean-Luc Picard, I must object to beaming down unarmed."
 account: "picard@enterprise.starfleet"
 external_id: "G_AWAYTEAM#12604000903.000903"
 item_count: 1
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-86e8-a93e-c2df52701153">@William T. Riker, Worf: @Jean-Luc Picard, I must object to beaming down unarmed. <a class="source-link" href="https://enterprise-d.slack.com/archives/G_AWAYTEAM/p12604000903000903" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-86e8-a93e-c2df52701153">@Jean-Luc Picard, I must object to beaming down unarmed. <a class="source-link" href="https://enterprise-d.slack.com/archives/G_AWAYTEAM/p12604000903000903" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698ff-1f58-83f0-858a-e33c7da8df4a" data-section-uuid="0b7698ff-1f58-83f0-858a-e33c7da8df4a" class="msg msg--slack msg--chat">
 
@@ -128,18 +128,18 @@ item_count: 1
 
 === 00000000-0000-8752-b0c1-474a169fdb3c ===
 ---
-title: "#ten-forward: Anyone up for poker tonight?"
+title: "Anyone up for poker tonight?"
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8752-b0c1-474a169fdb3c
 document_uuid: 00000000-0000-8752-b0c1-474a169fdb3c
-display: "#ten-forward"
+display: "Anyone up for poker tonight?"
 account: "picard@enterprise.starfleet"
 external_id: "C_TENFWD#12604000600.000600"
 item_count: 2
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-8752-b0c1-474a169fdb3c">#ten-forward: Anyone up for poker tonight? <a class="source-link" href="https://enterprise-d.slack.com/archives/C_TENFWD/p12604000600000600" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8752-b0c1-474a169fdb3c">Anyone up for poker tonight? <a class="source-link" href="https://enterprise-d.slack.com/archives/C_TENFWD/p12604000600000600" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698fa-7fc0-88ac-8adf-c22400c25539" data-section-uuid="0b7698fa-7fc0-88ac-8adf-c22400c25539" class="msg msg--slack msg--chat">
 
@@ -164,18 +164,18 @@ I do not understand the appeal of this Earth game.
 
 === 00000000-0000-8856-b2d7-ca58cf9370ca ===
 ---
-title: "#engineering: Long-range sensor sweep 🛰️ *complete*"
+title: "Long-range sensor sweep 🛰️ *complete*"
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8856-b2d7-ca58cf9370ca
 document_uuid: 00000000-0000-8856-b2d7-ca58cf9370ca
-display: "#engineering"
+display: "Long-range sensor sweep 🛰️ *complete*"
 account: "picard@enterprise.starfleet"
 external_id: "C_ENG#12604000450.000450"
 item_count: 1
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-8856-b2d7-ca58cf9370ca">#engineering: Long-range sensor sweep 🛰️ *complete* <a class="source-link" href="https://enterprise-d.slack.com/archives/C_ENG/p12604000450000450" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8856-b2d7-ca58cf9370ca">Long-range sensor sweep 🛰️ *complete* <a class="source-link" href="https://enterprise-d.slack.com/archives/C_ENG/p12604000450000450" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698f8-35d0-8267-8a4a-9b4a415f22bd" data-section-uuid="0b7698f8-35d0-8267-8a4a-9b4a415f22bd" class="msg msg--slack msg--chat">
 
@@ -202,18 +202,18 @@ Sensor array 3 · Stardate 47988.1
 
 === 00000000-0000-8948-9dff-ce3daf102bd8 ===
 ---
-title: "#engineering: Warp core efficiency at 99.7%."
+title: "Warp core efficiency at 99.7%."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8948-9dff-ce3daf102bd8
 document_uuid: 00000000-0000-8948-9dff-ce3daf102bd8
-display: "#engineering"
+display: "Warp core efficiency at 99.7%."
 account: "picard@enterprise.starfleet"
 external_id: "C_ENG#12604000500.000500"
 item_count: 1
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-8948-9dff-ce3daf102bd8">#engineering: Warp core efficiency at 99.7%. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_ENG/p12604000500000500" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8948-9dff-ce3daf102bd8">Warp core efficiency at 99.7%. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_ENG/p12604000500000500" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698f8-f920-8e90-bd54-7eb8ac1b6886" data-section-uuid="0b7698f8-f920-8e90-bd54-7eb8ac1b6886" class="msg msg--slack msg--chat">
 
@@ -233,18 +233,18 @@ Main Engineering · Stardate 47988.1
 
 === 00000000-0000-8a4c-aff9-7a14aadb2344 ===
 ---
-title: "#bridge: New combadge prototypes — thoughts?"
+title: "New combadge prototypes — thoughts?"
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8a4c-aff9-7a14aadb2344
 document_uuid: 00000000-0000-8a4c-aff9-7a14aadb2344
-display: "#bridge"
+display: "New combadge prototypes — thoughts?"
 account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000700.000700"
 item_count: 1
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-8a4c-aff9-7a14aadb2344">#bridge: New combadge prototypes — thoughts? <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000700000700" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8a4c-aff9-7a14aadb2344">New combadge prototypes — thoughts? <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000700000700" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698fc-0660-89df-b570-20fea0d34957" data-section-uuid="0b7698fc-0660-89df-b570-20fea0d34957" class="msg msg--slack msg--chat">
 
@@ -269,18 +269,18 @@ New combadge prototypes — thoughts?
 
 === 00000000-0000-8ad6-bdfa-3f1529359a94 ===
 ---
-title: "@William T. Riker, Worf: Noted, Mr. Worf. Phasers on stun."
+title: "Noted, Mr. Worf. Phasers on stun."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8ad6-bdfa-3f1529359a94
 document_uuid: 00000000-0000-8ad6-bdfa-3f1529359a94
-display: "@William T. Riker, Worf"
+display: "Noted, Mr. Worf. Phasers on stun."
 account: "picard@enterprise.starfleet"
 external_id: "G_AWAYTEAM#12604000904.000904"
 item_count: 1
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-8ad6-bdfa-3f1529359a94">@William T. Riker, Worf: Noted, Mr. Worf. Phasers on stun. <a class="source-link" href="https://enterprise-d.slack.com/archives/G_AWAYTEAM/p12604000904000904" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8ad6-bdfa-3f1529359a94">Noted, Mr. Worf. Phasers on stun. <a class="source-link" href="https://enterprise-d.slack.com/archives/G_AWAYTEAM/p12604000904000904" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698ff-2340-896e-ac88-a3f776701ae9" data-section-uuid="0b7698ff-2340-896e-ac88-a3f776701ae9" class="msg msg--slack msg--chat">
 
@@ -293,18 +293,18 @@ Noted, Mr. Worf. Phasers on stun.
 
 === 00000000-0000-8c74-8f5e-10f7cfb23eb4 ===
 ---
-title: "@William T. Riker: Thank you, Number One. Make it so."
+title: "Thank you, Number One. Make it so."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8c74-8f5e-10f7cfb23eb4
 document_uuid: 00000000-0000-8c74-8f5e-10f7cfb23eb4
-display: "@William T. Riker"
+display: "Thank you, Number One. Make it so."
 account: "picard@enterprise.starfleet"
 external_id: "D_RIKER#12604000901.000901"
 item_count: 1
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-8c74-8f5e-10f7cfb23eb4">@William T. Riker: Thank you, Number One. Make it so. <a class="source-link" href="https://enterprise-d.slack.com/archives/D_RIKER/p12604000901000901" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8c74-8f5e-10f7cfb23eb4">Thank you, Number One. Make it so. <a class="source-link" href="https://enterprise-d.slack.com/archives/D_RIKER/p12604000901000901" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698ff-1788-84e2-9319-1da246eea5c2" data-section-uuid="0b7698ff-1788-84e2-9319-1da246eea5c2" class="msg msg--slack msg--chat">
 
@@ -322,18 +322,18 @@ Thank you, Number One. Make it so.
 
 === 00000000-0000-8c86-9536-e7d7234af0ca ===
 ---
-title: "@Lt. Cmdr. Data: Sir, I have completed my analysis of the Romulan signature."
+title: "Sir, I have completed my analysis of the Romulan signature."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8c86-9536-e7d7234af0ca
 document_uuid: 00000000-0000-8c86-9536-e7d7234af0ca
-display: "@Lt. Cmdr. Data"
+display: "Sir, I have completed my analysis of the Romulan signature."
 account: "picard@enterprise.starfleet"
 external_id: "D_DATA#12604000902.000902"
 item_count: 1
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-8c86-9536-e7d7234af0ca">@Lt. Cmdr. Data: Sir, I have completed my analysis of the Romulan signature. <a class="source-link" href="https://enterprise-d.slack.com/archives/D_DATA/p12604000902000902" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8c86-9536-e7d7234af0ca">Sir, I have completed my analysis of the Romulan signature. <a class="source-link" href="https://enterprise-d.slack.com/archives/D_DATA/p12604000902000902" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698ff-1b70-80ae-b392-d12d67f7a814" data-section-uuid="0b7698ff-1b70-80ae-b392-d12d67f7a814" class="msg msg--slack msg--chat">
 
@@ -357,18 +357,18 @@ Sensor analysis attached
 
 === 00000000-0000-8d68-b7dc-08d9ae2795f6 ===
 ---
-title: "#bridge: Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 271 "
+title: "Captain's Log, Stardate 47988.1."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8d68-b7dc-08d9ae2795f6
 document_uuid: 00000000-0000-8d68-b7dc-08d9ae2795f6
-display: "#bridge"
+display: "Captain's Log, Stardate 47988.1."
 account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000800.000800"
 item_count: 1
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-8d68-b7dc-08d9ae2795f6">#bridge: Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 271  <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000800000800" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8d68-b7dc-08d9ae2795f6">Captain's Log, Stardate 47988.1. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000800000800" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698fd-8d00-8d8a-babd-75592eff4b85" data-section-uuid="0b7698fd-8d00-8d8a-babd-75592eff4b85" class="msg msg--slack msg--chat">
 

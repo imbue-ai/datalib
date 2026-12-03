@@ -24,6 +24,17 @@ pub const TREE_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS filings_by_under ON filings (under_uuid, node_uuid)",
 ];
 
+/// What a key that walks down the tree (`channel:`, `subject:`,
+/// `datalib_node_id:`) reads: the nodes of a name to start from, each
+/// node's children, and the rows whose parent is one of them. In the grid
+/// index alone.
+pub const UNDER_INDEXES: &[&str] = &[
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_name ON data_nodes (name, search_key, uuid)",
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_parent ON data_nodes (parent_uuid, uuid)",
+    "CREATE INDEX IF NOT EXISTS grid_rows_by_parent \
+     ON grid_rows (parent_uuid, touched_at_utc, is_document, uuid, source_id)",
+];
+
 /// What `at:<node>` reads a place's rows off, newest first and from the
 /// index alone, as the indexes of the search's own keys are. In the grid
 /// index alone.
@@ -46,6 +57,10 @@ pub struct DataNodeRow {
     pub kind: String,
     #[col(sql = "TEXT")]
     pub name: Option<String>,
+    /// The key that finds it by its name, from its kind
+    /// (`crate::kinds::NodeKey`): `channel`. Null for most.
+    #[col(sql = "VARCHAR(32)")]
+    pub search_key: Option<String>,
     /// The container this one lives in; null at the top of its source.
     #[col(sql = "VARCHAR(96)")]
     pub parent_uuid: Option<String>,
@@ -121,6 +136,7 @@ impl DataNodeRow {
             source_id: source_id.into(),
             kind: kind.label().to_string(),
             name: None,
+            search_key: kind.key().map(|k| k.as_str().to_string()),
             parent_uuid: None,
             sort_key: String::new(),
             read_together: false,

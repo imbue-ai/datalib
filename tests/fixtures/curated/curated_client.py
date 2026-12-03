@@ -170,7 +170,7 @@ class Applets:
     def place(self, *labels):
         """The `datalib:` name of the Library tree's node at `labels`, read
         down from the top as a person opens it: ("Sources", "slack",
-        "#bridge")."""
+        "bridge")."""
         node = ""
         for label in labels:
             q = f"?node={urllib.parse.quote(node, safe='')}" if node else ""
