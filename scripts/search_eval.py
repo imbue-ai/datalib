@@ -351,7 +351,7 @@ def read_answer(get: Callable[[str], Any], path: str) -> dict[str, Any]:
             "document_uuid": r.get("document_uuid"),
             "source_id": r.get("source_id"),
             "kind": r.get("kind"),
-            "title": (r.get("conversation_name") or "")[:80],
+            "title": ((r.get("document_ref") or {}).get("label") or "")[:80],
             "sender": (r.get("sender") or "")[:40],
             "score": r.get("score"),
             "snippet": " ".join((r.get("snippet") or "").split())[:200],
@@ -657,7 +657,6 @@ SORT_FIELDS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "byte_size": ("byte_size", int),
     "item_count": ("item_count", int),
     "author_ref": ("author", lambda v: str(v).lower()),
-    "subject_ref": ("conversation_name", lambda v: str(v).lower()),
     "kind": ("kind", lambda v: str(v).lower()),
 }
 

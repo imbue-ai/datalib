@@ -34,9 +34,7 @@ pub(crate) fn rows_for(
             .modified_at(cr.updated_at.clone())
             .author(cr.author.clone())
             .author_handle(cr.author_handle.as_ref().map(|h| h.as_str().to_string()))
-            .project(Some(cr.container.clone()))
-            .conversation_name(Some(cr.title.clone()))
-            .conversation_uuid(cr.uuid.clone())
+            .name(Some(cr.title.clone()))
             .body(if cr.body.is_empty() {
                 cr.title.clone()
             } else {
@@ -73,9 +71,6 @@ pub(crate) fn rows_for(
                 )
                 .author(c.author.clone())
                 .author_handle(c.author_handle.as_ref().map(|h| h.as_str().to_string()))
-                .project(Some(cr.container.clone()))
-                .conversation_name(Some(cr.title.clone()))
-                .conversation_uuid(cr.uuid.clone())
                 .message_index(Some(idx as i64))
                 .body(c.body.clone())
                 .source_url(c.url.clone())

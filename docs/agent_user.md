@@ -476,10 +476,12 @@ Pick the surface that fits the question:
 - **SQL over everything** — the `grid_rows` union table in
   `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`: one row per
   message/document/entity across all sources, with `provider`, `kind`,
-  `created_at`, `modified_at`, `touched_at`, `author`, `channel`, `conversation_uuid`,
+  `created_at`, `modified_at`, `touched_at`, `author`, `name` (a
+  document's title on its own row, NULL on a row inside it),
   `preview` (the first 240 characters of the row's text; the whole text
   is in the document's markdown), `document_uuid` (the document the row is
-  in), etc. `is_document = 1`
+  in), `parent_uuid` (the `data_nodes` node it sits in; its channel,
+  project or folder is a node further up that chain), etc. `is_document = 1`
   picks the one row per rendered document — the thread, the
   conversation, the PR, the page — and leaves out the messages inside
   them, which is usually the row count you meant. Every column:

@@ -1542,8 +1542,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT author_handle || '|' || conversation_name FROM grid_rows "
-                "WHERE provider = 'whatsapp' AND author_handle LIKE 'whatsapp:%';",
+                "SELECT DISTINCT g.author_handle || '|' || d.name FROM grid_rows g "
+                "JOIN grid_rows d ON d.uuid = g.document_uuid AND d.is_document = 1 "
+                "WHERE g.provider = 'whatsapp' AND g.author_handle LIKE 'whatsapp:%';",
             ),
             ["whatsapp:100000000000108|WhatsApp user …0108"],
             "a linked id with no number or name",
@@ -1809,10 +1810,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT coalesce(g.contact, '') || '|' || g.channel FROM grid_rows g "
+                "SELECT coalesce(g.contact, '') || '|' || b.name FROM grid_rows g "
                 "JOIN documents m ON g.document_uuid = m.document_uuid "
+                "JOIN data_nodes b ON b.uuid = g.parent_uuid "
                 "WHERE m.source_id = 'tng_contacts' "
-                "AND g.channel IN ('Borg', 'Maquis') ORDER BY g.contact;",
+                "AND b.name IN ('Borg', 'Maquis') ORDER BY g.contact;",
             ),
             [
                 "Hugh|Borg",
@@ -1865,12 +1867,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 (
                     "Slack Message",
                     "modified",
-                    "body_hash_blake3|byte_size|conversation_name|people|preview",
+                    "body_hash_blake3|byte_size|people|preview",
                 ),
                 (
                     "Slack Thread",
                     "modified",
-                    "body_hash_blake3|byte_size|conversation_name|preview|supplied_terms",
+                    "body_hash_blake3|byte_size|name|preview|supplied_terms",
                 ),
             ],
             "the edited message names its text (and its length) and the new "
@@ -1960,7 +1962,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT source_id || '|' || kind || '|' || conversation_name || '|' "
+                "SELECT source_id || '|' || kind || '|' || name || '|' "
                 "|| diff_status FROM grid_rows "
                 f"WHERE source_id IN ({_sql_in(DIFF_GROUPS)}) AND document_uuid IS NULL "
                 "ORDER BY 1;",
@@ -2503,15 +2505,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "WHERE provider = 'claude' AND upstream_entity_kind = 'conversation' "
             "ORDER BY upstream_id LIMIT 1;",
         )
-        conversation_uuid = self._scalar(
-            self._index_db,
-            "SELECT DISTINCT conversation_uuid FROM grid_rows "
-            f"WHERE provider = 'claude' AND upstream_id = '{victim}';",
-        )
         doomed_docs = self._query(
             self._index_db,
             "SELECT DISTINCT document_uuid FROM grid_rows "
-            f"WHERE conversation_uuid = '{conversation_uuid}' "
+            f"WHERE provider = 'claude' AND upstream_id = '{victim}' "
             "AND document_uuid IS NOT NULL;",
         )
         self.assertTrue(
@@ -2525,7 +2522,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 "SELECT uuid FROM grid_rows "
-                f"WHERE conversation_uuid = '{conversation_uuid}';",
+                f"WHERE document_uuid IN ({_sql_in(doomed_docs)});",
             )
         )
 
@@ -2558,7 +2555,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 "SELECT uuid FROM grid_rows "
-                f"WHERE conversation_uuid = '{conversation_uuid}';",
+                f"WHERE document_uuid IN ({_sql_in(doomed_docs)});",
             ),
             [],
             "every grid row of a conversation the raw store lost must go",

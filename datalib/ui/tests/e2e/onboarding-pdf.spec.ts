@@ -113,12 +113,14 @@ async function pdfsHeld(request: APIRequestContext): Promise<number> {
 /// GridCard exposes.
 async function gridRows(
   page: Page,
-): Promise<{ sender: string; conversation_name: string; source: string; source_id: string }[]> {
+): Promise<
+  { sender: string; document_ref?: { label: string } | null; source: string; source_id: string }[]
+> {
   return await page.evaluate(
     () =>
       (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.rows() as {
         sender: string;
-        conversation_name: string;
+        document_ref?: { label: string } | null;
         source: string;
         source_id: string;
       }[],
@@ -306,7 +308,7 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
       first.every((r) => r.source_id === "pdfs" || r.source_id === "datalib"),
       `every row should come from the one source configured: ${JSON.stringify(first)}`,
     ).toBe(true);
-    expect(first.map((r) => r.conversation_name)).toContain("Captain's Log");
+    expect(first.map((r) => r.document_ref?.label)).toContain("Captain's Log");
     // …and the document held back from the folder is not there, which
     // is what makes its arrival below mean something.
     expect(first.map((r) => r.sender)).not.toContain("Geordi La Forge");
@@ -349,7 +351,7 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
     const second = await gridRows(page);
     expect(second.length, "the new document should have added rows").toBeGreaterThan(first.length);
     expect(
-      second.map((r) => r.conversation_name),
+      second.map((r) => r.document_ref?.label),
       "the document added to the folder should be in the grid",
     ).toContain("warp_core_manual.pdf");
     expect(second.map((r) => r.sender)).toContain("Geordi La Forge");

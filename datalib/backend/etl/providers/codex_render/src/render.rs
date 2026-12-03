@@ -348,8 +348,6 @@ fn build_chat(
         external_id: Some(id.natural_key.clone()),
         source_url: None,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: id.uuid,

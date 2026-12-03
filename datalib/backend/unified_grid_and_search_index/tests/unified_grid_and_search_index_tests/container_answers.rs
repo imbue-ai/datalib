@@ -60,7 +60,7 @@ async fn answers(index: &Path, prefix: &str) {
         let nodes = test_sql!(
             "SELECT n.*, g.document_uuid AS row_document_uuid, g.is_document AS row_is_document, \
                     g.kind AS row_kind, g.provider AS row_provider, \
-                    g.source_label AS row_source_label, g.conversation_name AS row_name, \
+                    g.source_label AS row_source_label, g.name AS row_name, \
                     g.parent_uuid AS row_parent_uuid, g.place_uuid AS row_place_uuid, \
                     g.read_uuid AS row_read_uuid \
                FROM data_nodes n LEFT JOIN grid_rows g ON g.uuid = n.uuid \

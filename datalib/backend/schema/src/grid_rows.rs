@@ -28,14 +28,10 @@ use serde::{Deserialize, Serialize};
     // wants an index here, and an index no key uses costs every write
     // for nothing: `every_filter_key_is_served_by_an_index` names both.
     // A key whose value many rows share ends in `source_id`, so the same
-    // key in one source reads no row of any other; a conversation does,
-    // because `at:<label>` reads every one filed there.
+    // key in one source reads no row of any other.
     index = "grid_rows_by_touched:touched_at_utc,is_document,uuid",
     index = "grid_rows_by_source_id:source_id,touched_at_utc,is_document,uuid",
     index = "grid_rows_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_conversation:conversation_uuid,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_account:account,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_project:project,touched_at_utc,is_document,uuid,source_id",
     index = "grid_rows_by_notion_page:notion_page_uuid,touched_at_utc,is_document,uuid",
     index = "grid_rows_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id",
     index = "grid_rows_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
@@ -147,46 +143,14 @@ pub struct GridRow {
     /// without its country code. Null on every row that is not a contact.
     #[col(sql = "VARCHAR(64)")]
     pub phone: Option<String>,
-    /// Whose mirror this row came from — the login's email where the
-    /// source stores one, else its name, else the provider's own id.
-    /// Null for a source with no login (a PDF folder, an address book).
-    /// Drives the `account:` filter.
-    #[col(sql = "VARCHAR(96)", search, uuid)]
-    pub account: Option<String>,
-    /// Claude project name, or the repo full name for github/gitlab. Null
-    /// for providers with no notion of a project.
-    #[col(sql = "VARCHAR(96)", search, uuid)]
-    pub project: Option<String>,
-    /// The organization a login lives inside: Claude's Anthropic org,
-    /// which disambiguates conversations that share a login but live in
-    /// different orgs (a personal Max plan vs a Team workspace), or
-    /// Slack's workspace (`T…`). Opaque and stable; pair with `org_name`
-    /// for display. Null for every other provider.
-    #[col(sql = "VARCHAR(96)")]
-    pub org_uuid: Option<String>,
-    /// Display name for `org_uuid`, shown in the Org column and searched
-    /// as `org:`.
-    #[col(sql = "VARCHAR(255)", search = "org", alias = "org_name")]
-    pub org_name: Option<String>,
-    /// Where the row is filed, when that is not its subject: a contact's
-    /// address book, an event's calendar, a sensor's device. Null for a
-    /// chat, whose conversation is its subject. `channel:` finds the
-    /// nodes of a channel's kind by name instead
-    /// (`unified_grid_and_search_index::under_node`).
-    #[col(sql = "VARCHAR(255)")]
-    pub channel: Option<String>,
-    /// The row's subject: the conversation, thread, page, event or card it
-    /// belongs to, carried onto every child row so a grid row stands alone
-    /// without a join. For a document's own row this is its own title.
-    /// `subject:` finds the document node of that name instead, and
-    /// `datalib_node_id:` a node by its id
+    /// The row's own name, where it is a named thing: a document's title,
+    /// a channel's or a folder's name on the row the index writes for its
+    /// node. Null on a row inside a document, whose names are its nodes'
+    /// (`data_nodes.name`), read up `parent_uuid`. `subject:` finds the
+    /// node of a name instead, and `datalib_node_id:` a node by its id
     /// (`unified_grid_and_search_index::under_node`).
     #[col(sql = "TEXT")]
-    pub conversation_name: Option<String>,
-    /// The parent thread, so the preview pane knows what to open. Equals
-    /// `uuid` for thread-level rows.
-    #[col(sql = "VARCHAR(96)")]
-    pub conversation_uuid: String,
+    pub name: Option<String>,
     /// The container this row lives in, a `data_nodes.uuid`: the chat, thread,
     /// page or session that holds it. Null where no container holds it.
     /// Its siblings are the rows and data_nodes with the same parent.
@@ -275,10 +239,7 @@ pub struct GridRow {
     /// one that is sometimes there — and never a secret, since it is
     /// stored in the clear. NULL when the record names no account.
     ///
-    /// Not `account`: that is the login the mirror was fetched under —
-    /// configuration, prettified for display, driving the `account:`
-    /// filter. This is data, and must not be prettified. The two agree
-    /// only where the login *is* what the record names (email).
+    /// This is data, and must not be prettified.
     #[col(sql = "VARCHAR(96)")]
     pub upstream_account: Option<String>,
     /// Notion only. The datalib id of the page this row lives in, so the

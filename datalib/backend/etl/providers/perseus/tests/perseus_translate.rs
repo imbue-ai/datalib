@@ -133,9 +133,9 @@ fn documents_carry_stable_uuids_and_provider_metadata() {
     assert_eq!(row.kind, "Chapter");
     assert_eq!(row.source_label, "Perseus");
     assert_eq!(row.document_uuid.as_deref(), Some(expected.as_str()));
-    // conversation_name carries the "<b>.<c> <edition-title>" form;
+    // name carries the "<b>.<c> <edition-title>" form;
     // with no CTS the title is the short id.
-    assert_eq!(row.conversation_name.as_deref(), Some("1.1 grc2"));
+    assert_eq!(row.name.as_deref(), Some("1.1 grc2"));
     assert!(row.preview.contains("Θουκυδίδης"));
 
     let book = emitted

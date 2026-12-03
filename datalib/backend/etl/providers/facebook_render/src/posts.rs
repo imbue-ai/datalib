@@ -23,6 +23,19 @@ use crate::common::{
     unread_attachment_keys, unread_keys, unread_labels,
 };
 use crate::processor::Owner;
+use datalib_schema::data_nodes::DataNodeRow;
+
+/// A group a post was posted in: a place a person opens. It owns itself,
+/// and is emitted once (`processor::places`). A post whose group the
+/// export does not name is in none.
+fn group_node(source_id: &str, name: &str) -> DataNodeRow {
+    let id = ids::group(source_id, name);
+    DataNodeRow::new("", id.uuid, source_id, crate::kinds::FACEBOOK_GROUP)
+        .named(Some(name.to_string()))
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+        .owning_itself()
+}
 
 pub fn posts_profile() -> RenderProfile {
     profile(
@@ -101,6 +114,10 @@ pub fn build_posts(rows: &PostRows<'_>, owner: &Owner) -> Vec<NormalizedChat> {
                 ));
             }
         }
+        chat.containers = group
+            .map(|name| group_node(&owner.source_id, name))
+            .into_iter()
+            .collect();
         chat.project = Some(group.unwrap_or("Facebook group").to_string());
         chat.inputs.extend(
             rows.groups_joined
@@ -523,8 +540,6 @@ fn one_item_chat(
         external_id: Some(post.natural_key),
         source_url,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: post.uuid,

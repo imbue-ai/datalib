@@ -91,7 +91,6 @@ pub fn render_all(
         contact_kind,
         contact_entity_kind: ids::KIND_CONTACT,
         // Only a Google source says whose contacts these are.
-        account: parsed.login.clone(),
         render_version: RENDER_VERSION,
     };
     let cards: Cards = parsed

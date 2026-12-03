@@ -127,23 +127,21 @@ fn renders_tng_fixture_grid_rows() {
     };
 
     // The thread-level row: stable thread uuid, channel, permalink in
-    // source_url, title text preserved as conversation_name.
+    // source_url, title text preserved as name.
     let thread_row = rows
         .iter()
         .find(|r| {
             field(r, "kind").as_deref() == Some("Slack Thread")
-                && field(r, "conversation_uuid").as_deref() == Some(&picard_thread_uuid)
+                && field(r, "document_uuid").as_deref() == Some(&picard_thread_uuid)
         })
         .expect("Picard thread row");
     assert_eq!(
         field(thread_row, "uuid").as_deref(),
         Some(picard_thread_uuid.as_str())
     );
-    // A thread is named for its first line; a chat is filed nowhere
-    // else, so it has no channel.
-    assert_eq!(field(thread_row, "channel"), None);
+    // A thread is named for its first line.
     assert_eq!(
-        field(thread_row, "conversation_name").as_deref(),
+        field(thread_row, "name").as_deref(),
         Some("Mr. Data, status report.")
     );
     // On the workspace's own host, which `auth.test` named: a bare

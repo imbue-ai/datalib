@@ -348,7 +348,7 @@ function pickAt(i: number) {
 function titled(row: SearchRow) {
   return titleWithin(
     {
-      name: row.conversation_name || row.channel,
+      name: row.name ?? row.document_ref?.label ?? row.above.at(-1)?.name ?? "",
       author: row.author,
       snippet: row.snippet,
       kind: row.kind,

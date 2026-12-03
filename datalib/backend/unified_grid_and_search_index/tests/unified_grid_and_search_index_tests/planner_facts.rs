@@ -153,7 +153,7 @@ async fn declared_statistics_are_believed_whatever_the_table_holds() {
 async fn an_or_of_two_keys_beside_a_flag_reads_the_flags_index() {
     let db = unranked().await;
     let or = "SELECT uuid FROM grid_rows WHERE likelihood(is_document = 1, 0.5) \
-         AND (place_uuid = 'a' OR conversation_uuid IN \
+         AND (place_uuid = 'a' OR document_uuid IN \
               (SELECT uuid FROM grid_rows WHERE uuid = 'a' AND is_document = 1)) \
          ORDER BY touched_at_utc DESC";
     let plan = explain(&db, or, &[]).await;
@@ -162,7 +162,7 @@ async fn an_or_of_two_keys_beside_a_flag_reads_the_flags_index() {
     assert!(reads_every_document(&plan), "{plan:?}");
     let set = "SELECT uuid FROM grid_rows WHERE likelihood(is_document = 1, 0.5) \
          AND rowid IN (SELECT rowid FROM grid_rows WHERE place_uuid = 'a' \
-              UNION SELECT rowid FROM grid_rows WHERE conversation_uuid IN \
+              UNION SELECT rowid FROM grid_rows WHERE document_uuid IN \
               (SELECT uuid FROM grid_rows WHERE uuid = 'a' AND is_document = 1)) \
          ORDER BY touched_at_utc DESC";
     let plan = explain(&db, set, &[]).await;
@@ -174,15 +174,15 @@ async fn an_or_of_two_keys_beside_a_flag_reads_the_flags_index() {
 #[tokio::test]
 async fn two_sets_one_index_covers_are_tried_in_pairs() {
     let db = unranked().await;
-    let pairs = "SELECT document_uuid FROM grid_rows INDEXED BY grid_rows_by_document_source \
-         WHERE source_id = 'x' AND rowid IN (SELECT row_id FROM terms WHERE val_id = 1) \
-         AND document_uuid IN (SELECT document_uuid FROM documents)";
+    let pairs = "SELECT document_uuid FROM grid_rows INDEXED BY grid_rows_by_author \
+         WHERE source_id = 'x' AND document_uuid IN (SELECT document_uuid FROM documents) \
+         AND author_handle IN (SELECT value FROM json_each('[\"a\"]'))";
     let plan = explain(&db, pairs, &[]).await;
     assert!(
-        plan[0].ends_with("(document_uuid=? AND source_id=? AND rowid=?)"),
+        plan[0].ends_with("(author_handle=? AND source_id=? AND document_uuid=?)"),
         "{plan:?}"
     );
-    let tested = pairs.replace("AND document_uuid IN", "AND +document_uuid IN");
+    let tested = pairs.replace("AND author_handle IN", "AND +author_handle IN");
     let plan = explain(&db, &tested, &[]).await;
     assert!(plan[0].starts_with("SCAN "), "{plan:?}");
 }

@@ -34,7 +34,7 @@ pub struct Title<'a> {
 /// message — ChatGPT does this — so a page title can run to several
 /// hundred characters and push everything else off the screen. The
 /// full string is not lost: it goes in the `title` attribute, the
-/// frontmatter, and `grid_rows.conversation_name`, which is what
+/// frontmatter, and `grid_rows.name`, which is what
 /// search reads.
 const MAX_TITLE_CHARS: usize = 90;
 
