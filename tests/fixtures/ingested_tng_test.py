@@ -1327,9 +1327,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # Every person in the index, not the ones the checks here name. A
         # person is one record per source unless some documents knew less
         # of them than others: an AI chat or a texts backup whose account
-        # names nobody, a Slack document with no profile beside it. Any
-        # other name here is a field that differs by document, which is a
-        # copy of the person for each.
+        # names nobody, and a Slack or Discord chat, which knows only the
+        # name it showed beside the card under `People`. Any other name
+        # here is a field that differs by document, which is a copy of the
+        # person for each.
         self.assertEqual(
             self._query(
                 self._index_db,
@@ -1339,7 +1340,25 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ),
             [
                 "claude-api|me:self|2",
+                "discord|discord:170100000000000001|2",
+                "discord|discord:170100000000000002|2",
+                "discord|discord:170100000000000003|2",
+                "discord|discord:170100000000000004|2",
+                "discord|discord:170100000000000005|2",
+                "discord|discord:170100000000000006|2",
+                "discord|discord:170100000000000007|2",
+                "discord|discord:170100000000000008|2",
+                "discord|discord:170100000000000009|2",
+                "discord|discord:170100000000000011|2",
+                "discord|discord:170100000000000012|2",
+                "discord|discord:170100000000000013|2",
+                "discord|discord:170100000000000014|2",
+                "discord|discord:170100000000000016|2",
+                "discord|discord:170100000000000017|2",
+                "slack|slack:T_NCC1701D/U_DATA|2",
                 "slack|slack:T_NCC1701D/U_PICARD|2",
+                "slack|slack:T_NCC1701D/U_RIKER|2",
+                "slack|slack:T_NCC1701D/U_WORF|2",
                 "sms-backup-restore|me:self|2",
             ],
             "the people the index holds more than one record of",

@@ -18,9 +18,11 @@ use datalib_schema::providers::Provider;
 
 use crate::ids;
 use crate::render::{
-    containers, render_store, CONTAINERS_READ, CONTAINERS_RENDER_UNIT, RENDER_VERSION, SOURCE_LABEL,
+    containers, directory, people_profile, render_store, CONTAINERS_READ, CONTAINERS_RENDER_UNIT,
+    PEOPLE_READ, RENDER_VERSION, SOURCE_LABEL,
 };
 use crate::store;
+use datalib_etl_contact_common::{emit_directory, PEOPLE_RENDER_UNIT};
 
 /// One render processor, always: it renders whatever is in the raw store.
 pub fn plan_render(
@@ -76,6 +78,18 @@ impl SourceRender for DiscordRender {
                 render_version: RENDER_VERSION,
             },
             || Ok(containers(ctx.name, &store.shared, &store.held)),
+        )?;
+        emit_directory(
+            ctx,
+            &Containers {
+                render_unit_key: PEOPLE_RENDER_UNIT,
+                reads: PEOPLE_READ,
+                provider: Provider::Discord,
+                source_label: SOURCE_LABEL,
+                render_version: RENDER_VERSION,
+            },
+            &people_profile(&store.shared),
+            || directory(ctx.name, &store.shared),
         )?;
         let mut unparsed = store.unparsed.clone();
         let rendered = render_store(

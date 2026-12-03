@@ -29,6 +29,12 @@ Slack Workspace "USS Enterprise NCC-1701-D"  00000000-0000-8061-863d-6a106f5441b
         Slack Message  0b7698ff-13a0-808c-b7ce-cea9b1aeadd7
       Slack Thread "@William T. Riker"  00000000-0000-8ac1-a181-7b8e737cbd85 [read]
         Slack Message  0b7698ff-1788-803e-99f1-66c2a1e051e2
+  People "People"  00000000-0000-8d26-9460-6d7d3d62e6f5 [place]
+    Contact "Slackbot"  00000000-0000-817b-963f-ddcaf5ea368f [read]
+    Contact "Worf"  00000000-0000-8204-9cae-73a6c9a71f58 [read]
+    Contact "Jean-Luc Picard"  00000000-0000-8336-8322-56c2bd356b56 [read]
+    Contact "William T. Riker"  00000000-0000-83b8-ad9a-1e1c72cb8e5a [read]
+    Contact "Lt. Cmdr. Data"  00000000-0000-8fd0-bf85-1618912a22cf [read]
   Slack Channel "#bridge"  00000000-0000-8f60-ba32-16c7cfd5d914 [place]
     Slack Thread "#bridge"  00000000-0000-84d6-b1f0-0b22f0528e5c [read]
       Slack Message  0b7698f2-dea0-84c2-a732-f51e3d0eed12

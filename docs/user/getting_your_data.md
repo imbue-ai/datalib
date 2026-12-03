@@ -1552,7 +1552,10 @@ post, or a direct message, read as one transcript. Its grid rows are one
 `Discord Chat` row per document, one `Discord Message` row per message
 and `Discord Reaction` rows (the account's own reaction, and one row for
 everyone else's together). A server and a channel are places the rows
-sit in (`Discord Server`, `Discord Channel`); a DM sits in neither. No
+sit in (`Discord Server`, `Discord Channel`); a DM sits in neither.
+Every user the store holds has a `Contact` card, with their names, their
+avatar's address and, for you, your email, under the source's one
+`People` place (kind `People`), which has no record in Discord. No
 time series. The raw store is
 `<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`
 (keyed `<channel id>#<message id padded to 20 digits>`), conversations
@@ -4062,7 +4065,10 @@ message and one `Slack Reaction` row per reaction; the workspace, and the
 channel or DM, are places the rows sit in (`Slack Workspace`,
 `Slack Channel`, `Slack DM`). Every DM and group DM of a workspace sits
 under one place of its own, `DMs` (`Slack DMs`), which has no record in
-Slack. No time series. The raw store is
+Slack. Everyone Slack lists in the workspace has a `Contact` card, with
+their names, email where Slack gives it, title and avatar's address,
+under the workspace's `People` place (kind `People`), which has no
+record in Slack either. No time series. The raw store is
 `<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`,
 conversations in `channels`, people in `users`, bots in `bots`.
 

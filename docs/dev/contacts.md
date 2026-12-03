@@ -234,8 +234,8 @@ What each source writes:
 | source | author | more |
 |---|---|---|
 | email | the From address | To, Cc and Bcc (the sender's copy) as recipients; an `@` or `+` mention, a `mailto:` link in the fresh part of an HTML body |
-| Slack | `slack:<team>/<user>` | a `<@U…>` mention in a body; each reaction's user; the profile's email, in the source contact |
-| Discord | `discord:<user id>`; a webhook's author has none | a `<@…>` mention in a body; the account's own reactions, since Discord names nobody else's; the profile's names and avatar, in the source contact |
+| Slack | `slack:<team>/<user>` | a `<@U…>` mention in a body; each reaction's user; the profile's email, on the user's card under `People` |
+| Discord | `discord:<user id>`; a webhook's author has none | a `<@…>` mention in a body; the account's own reactions, since Discord names nobody else's; the profile's names and avatar, on the user's card under `People` |
 | WhatsApp | the sender's number, a linked id (`…@lid`) through `jid_map`, else the linked id itself (`whatsapp:<digits>`, labelled "WhatsApp user …" and its last four digits when nothing names it) | each reaction's sender |
 | Signal | the number, else the account id (ACI); a recipient known by PNI alone has none | a mention (a `mentionAci` body range), by number else ACI, written `@Name` in place of its `U+FFFC`; number and ACI together, in the source contact; one known by ACI alone reads as the dashed ACI. The ACI is read by its one path in the stored frame, and one that will not read is a problem on the recipient (`aci`, `CoercionFailed`), not a silent loss |
 | Messages | the number or Apple ID address | each tapback's |
@@ -324,10 +324,12 @@ Four producers, each needing less of a provider than the one before:
   book's cards sit in its books; a source that lists the people it
   knows files their cards under one `People` place (kind `People`,
   `contact_common::people_node`), which it emits once and which has no
-  record upstream: LinkedIn's connections and Facebook's friends.
+  record upstream: LinkedIn's connections, Facebook's friends, Slack's
+  users (one `People` per workspace) and Discord's users. A source whose
+  directory is read whole renders it as one render unit
+  (`contact_common::emit_directory`).
 - **A chat provider, for what only it knows**, in
-  `NormalizedChat::contacts`: Slack's profiles (names, title, avatar,
-  the email), WhatsApp's address book (`JidNames::contact`), Signal's
+  `NormalizedChat::contacts`: WhatsApp's address book (`JidNames::contact`), Signal's
   recipients (number and ACI together), Beeper's participants (names,
   numbers and addresses, the avatar the app cached). These are rows, not documents.
 - **chat-common, for free** (`chat-common/src/people.rs`): a baseline

@@ -24,6 +24,7 @@ use super::parse::{ParsedSlack, Shared, SlackStore, SlackThreadRenderUnit};
 use super::{cards, emoji};
 use super::{ids, slack_link, ts_to_ms, Channel, Message};
 use datalib_etl_chat_common::FileKey;
+use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_etl_slack::ingest::schema_raw::{split_key, SlackAttachmentRow};
@@ -85,7 +86,7 @@ use datalib_schema::providers::Provider;
 /// v27: a DM or group DM sits under its workspace's `DMs`.
 /// v28: a reaction counted without names has no `author`; its count is
 ///     its `item_count`.
-pub const RENDER_VERSION: u32 = 28;
+pub const RENDER_VERSION: u32 = 29;
 
 #[derive(Debug, Default)]
 pub struct RenderSummary {
@@ -406,15 +407,9 @@ fn build_chat(
             source_ref: None,
             items,
         }],
-        // Each author's profile, read the way their label was.
-        contacts: authors_of(render_unit)
-            .filter_map(|uid| {
-                let user = render_unit.inputs.lookup("users", &shared.users).get(uid)?;
-                let mut contact = user.contact(source_id)?;
-                contact.account = Some(uid) == self_user_id;
-                Some(contact)
-            })
-            .collect(),
+        // Each person's profile is their card under `People`
+        // ([`people_cards`]), not a copy in every thread.
+        contacts: Vec::new(),
         inputs: render_unit.inputs.declared(),
     }
 }
@@ -549,14 +544,68 @@ pub fn containers(
     out.into_values().collect()
 }
 
-/// Each user who wrote in the thread, once, in the order they first did.
-fn authors_of(render_unit: &SlackThreadRenderUnit) -> impl Iterator<Item = &str> {
-    let mut seen = std::collections::HashSet::new();
-    render_unit
-        .messages
-        .iter()
-        .filter_map(|m| m.user_id.as_deref())
-        .filter(move |u| seen.insert(*u))
+/// The place a workspace's people are filed under.
+fn people_of(source_id: &str, team_id: &str) -> DataNodeRow {
+    people_node(source_id, ids::people(source_id, team_id).uuid)
+}
+
+/// What the directory reads, whole.
+pub const PEOPLE_READ: &[&str] = &["users", "workspaces"];
+
+/// Each workspace's `People`, under it, and a card there for everyone
+/// Slack listed in `users`. The account's own card is marked as the
+/// account.
+pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
+    let org_name = Lookups::new(shared).org_name;
+    let places = shared
+        .users
+        .values()
+        .map(|u| u.team_id.as_str())
+        .collect::<BTreeSet<&str>>()
+        .into_iter()
+        .map(|team_id| {
+            let workspace = workspace_node(source_id, team_id, org_name.clone());
+            people_of(source_id, team_id).under(&Lineage::top().below(&workspace))
+        })
+        .collect();
+    (places, people_cards(source_id, shared))
+}
+
+fn people_cards(source_id: &str, shared: &Shared) -> Vec<ContactDoc> {
+    let self_user_id = shared
+        .workspace
+        .as_ref()
+        .and_then(|w| w.self_user_id.as_deref());
+    shared
+        .users
+        .values()
+        .filter_map(|user| {
+            let mut contact = user.contact(source_id)?;
+            contact.account = Some(user.user_id.as_str()) == self_user_id;
+            Some(ContactDoc {
+                doc_uuid: ids::user(source_id, &user.team_id, &contact.key).uuid,
+                contact,
+                group_label: "People".to_string(),
+                address_book: Some(people_of(source_id, &user.team_id)),
+                groups: Vec::new(),
+                member_handles: Vec::new(),
+                upstream_account: Some(user.team_id.clone()),
+                inputs: Vec::new(),
+                problems: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+pub fn people_profile(shared: &Shared) -> ContactRenderProfile {
+    ContactRenderProfile {
+        provider: Provider::Slack,
+        source_label: SOURCE_LABEL.to_string(),
+        contact_kind: datalib_etl_contact_common::kinds::CONTACT,
+        contact_entity_kind: ids::KIND_USER,
+        account: shared.account_label(),
+        render_version: RENDER_VERSION,
+    }
 }
 
 /// One row a document, on the first message holding a part nothing draws
@@ -1309,5 +1358,63 @@ mod tests {
             team_id: "T01",
         };
         assert_eq!(thread_title("```Kitchen\nx = 1```", labels), "Kitchen");
+    }
+
+    /// Everyone Slack listed gets a card under their workspace's
+    /// `People`, which sits under the workspace; only the account's card
+    /// is the account.
+    #[test]
+    fn everyone_has_a_card_under_their_workspaces_people() {
+        let user = |id: &str, name: &str| super::super::User {
+            user_id: id.into(),
+            team_id: "T1".into(),
+            name: None,
+            real_name: Some(name.into()),
+            display_name: None,
+            email: None,
+            title: None,
+            avatar_url: None,
+            tz: None,
+        };
+        let mut shared = Shared {
+            workspace: Some(super::super::Workspace {
+                row_id: "T1".into(),
+                team_id: "T1".into(),
+                team_name: Some("Enterprise".into()),
+                team_url: None,
+                self_user_id: Some("U1".into()),
+            }),
+            ..Default::default()
+        };
+        for (id, name) in [("U1", "Jean-Luc Picard"), ("U2", "Will Riker")] {
+            shared.users.insert(id.into(), user(id, name));
+        }
+        let (places, cards) = directory("src", &shared);
+        let people = ids::people("src", "T1").uuid;
+        let workspace = ids::workspace("src", "T1").uuid;
+        assert_eq!(
+            places
+                .iter()
+                .map(|p| (p.uuid.as_str(), p.parent_uuid.as_deref()))
+                .collect::<Vec<_>>(),
+            [(people.as_str(), Some(workspace.as_str()))]
+        );
+        let seen: Vec<(&str, Option<&str>, bool)> = cards
+            .iter()
+            .map(|c| {
+                (
+                    c.contact.names[0].as_str(),
+                    c.address_book.as_ref().map(|b| b.uuid.as_str()),
+                    c.contact.account,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("Jean-Luc Picard", Some(people.as_str()), true),
+                ("Will Riker", Some(people.as_str()), false),
+            ]
+        );
     }
 }

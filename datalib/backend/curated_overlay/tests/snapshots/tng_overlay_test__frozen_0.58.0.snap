@@ -197,8 +197,10 @@ expression: named.apply(&overlay)
         "linkedin"
       ],
       "email:picard@enterprise.starfleet": [
+        "discord",
         "google-drive",
         "google-takeout",
+        "slack",
         "tng_contacts",
         "tng_contacts-diff",
         "tng_email"
