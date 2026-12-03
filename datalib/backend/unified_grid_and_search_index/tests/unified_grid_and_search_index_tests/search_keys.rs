@@ -140,12 +140,25 @@ const CASES: &[Case] = &[
         finds: &[SLACK_RED_ALERT_THREAD, SLACK_RED_ALERT],
         misses: &[SLACK_BRIDGE_MESSAGE, SLACK_BRIDGE_THREAD, SLACK_BRIDGE],
     },
-    // A Notion page keeps its comments, which sit in threads under it.
+    // A Notion page keeps its comments, which sit in threads under it,
+    // and its subpages; a subpage keeps neither its parent nor the
+    // parent's comments.
     Case {
         query: r#"subject:"Bridge Operations Handbook""#,
         node: None,
-        finds: &[NOTION_HANDBOOK, NOTION_GAIN_COMMENT, NOTION_MAKE_IT_SO],
-        misses: &[NOTION_ROSTER],
+        finds: &[
+            NOTION_HANDBOOK,
+            NOTION_GAIN_COMMENT,
+            NOTION_MAKE_IT_SO,
+            NOTION_ROSTER,
+        ],
+        misses: &[SLACK_BRIDGE_MESSAGE],
+    },
+    Case {
+        query: r#"subject:"Shift Roster""#,
+        node: None,
+        finds: &[NOTION_ROSTER],
+        misses: &[NOTION_HANDBOOK, NOTION_GAIN_COMMENT],
     },
     // A Notion comment thread is named for its first comment, so a page's
     // threads are told apart.

@@ -2,12 +2,8 @@
 source: datalib/backend/applets/src/unified_grid_and_search_index/search_finds_itself_tests.rs
 expression: coverage.render(&sources)
 ---
-channel:
-  checked: tng_lightroom 4
 created_at:
   checked: tng_lightroom 4
-datalib_document_id:
-  checked: tng_lightroom 33
 id:
   checked: tng_lightroom 27
 item_count:
@@ -26,8 +22,6 @@ place: its own cell
   checked: tng_lightroom 1
 source:
   checked: tng_lightroom 33
-subject:
-  checked: tng_lightroom 32
 terms: caption:
   checked: tng_lightroom 2
 terms: collection:

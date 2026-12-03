@@ -27,8 +27,8 @@ use datalib_etl::doltlite_raw::StoreKind;
 use datalib_etl::stop::StopFlag;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::data_nodes::{
-    DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL, PARENT_INDEX,
-    PLACE_INDEX, TREE_INDEXES,
+    DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL, PLACE_INDEX,
+    TREE_INDEXES, UNDER_INDEXES,
 };
 use datalib_schema::documents::DDL as DOCUMENTS_TABLE_DDL;
 use datalib_schema::edges::{EdgeKind, EdgeRow, DDL as EDGES_DDL, EDGE_KINDS_DDL};
@@ -808,7 +808,8 @@ fn read_indexes() -> impl Iterator<Item = &'static str> {
         .iter()
         .map(|(_table, ddl)| *ddl)
         .chain(TREE_INDEXES.iter().copied())
-        .chain([PLACE_INDEX, PARENT_INDEX])
+        .chain([PLACE_INDEX])
+        .chain(UNDER_INDEXES.iter().copied())
 }
 
 /// The read indexes, which no write looks anything up by, are left out of
@@ -4140,9 +4141,7 @@ mod shape_tests {
             test_sql!("DROP INDEX grid_rows_by_author"),
             test_sql!("DROP INDEX grid_rows_by_kind"),
             test_sql!("CREATE INDEX grid_rows_by_kind ON grid_rows(kind)"),
-            test_sql!(
-                "CREATE INDEX grid_rows_by_parent ON grid_rows (parent_uuid, sort_key, uuid)"
-            ),
+            test_sql!("CREATE INDEX grid_rows_by_channel ON grid_rows (channel, touched_at_utc)"),
         ] {
             earlier.query().execute(&pool).await.unwrap();
         }

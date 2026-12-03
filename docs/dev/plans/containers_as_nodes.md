@@ -1,12 +1,12 @@
 # Containers as nodes: retiring the grid's container columns
 
-*Mirror of the [Containers as nodes](https://claude.ai/artifact/LNj7n8NaKvqwgKLRJMdJ2q) Claude Doc, which is the source of truth while this plan is under review. Edit the doc and re-mirror this file; don't edit it here. Proposal (2026-11-30), revised 2026-12-03; nothing of it is built yet (see Status).*
+*Mirror of the [Containers as nodes](https://claude.ai/artifact/LNj7n8NaKvqwgKLRJMdJ2q) Claude Doc, which is the source of truth while this plan is under review. Edit the doc and re-mirror this file; don't edit it here. Proposal (2026-11-30), revised 2026-12-03; partly built in PR #2241 (see Status).*
 
 **Proposal:** each grid row stops carrying copies of its containers in five text columns. A container that exists upstream becomes a node in the Library tree, everything else about a row becomes a searchable term, and one column the index fills from the nodes above a row replaces the five.
 
 ## Status, 2026-12-03
 
-**Nothing in this plan is built yet.** On `main` at `2621fe72`, the renders still write all five columns, and none of the new container nodes exists. The path column that step 4 waits for is still a plan (`library_tree.md` step 7, `annotations.md` step 5).
+**Built on branch `claude/datalib-2119-approach-d0agt7` (PR #2241, open), not yet on `main`:** the search half of step 4, and step 7. `channel:`, `subject:` and `datalib_node_id:` find the rows under a node by walking down `parent_uuid`, with no path column (§ The columns go). Channel and DM names drop their `#` or `@`, and Slack's and Notion's threads are named for their first message. `org_name:` became `org:`, the old spelling kept as an alias. `search_keys.rs` passes. The renders still write all five columns, and `project:`, `org:` and `account:` still read theirs (open question 11).
 
 What merged since 2026-11-30 and bears on this plan:
 
@@ -107,15 +107,12 @@ The five columns have three jobs today, and each moves somewhere that does not d
 | Job today | Where it goes |
 | --- | --- |
 | The grid shows a row's container (Project, Channel, Account, Org columns) | One column the index fills from the nodes above the row: the path that `library_tree.md` step 7 already plans for `in:<folder>` |
-| `project:`, `channel:`, `org_name:`, `account:` find rows | Keys that match, by name, a node of their own kind above the row: a channel for `channel:`, a project, repository or project folder for `project:`, a workspace, server or org for `org_name:`, an account for `account:` (open question 11). People typed these searches, so they keep working |
+| `project:`, `channel:`, `org_name:`, `account:` find rows | Keys that match, by name, a node of their own kind above the row: a channel for `channel:`, a project, repository or project folder for `project:`, a workspace, server or org for `org:` (`org_name:` before #2241), an account for `account:` (open question 11). People typed these searches, so they keep working |
 | `browsePresets.ts` picks per source which of the columns to show | The path column, shown for every source |
 
 The renders stop writing the five columns, and the grid index stops storing them. `grid_rows` loses five columns that mean something different in each source and gains one that means the same thing everywhere.
 
-**The path column holds numbers, not names.** As `library_tree.md` step 7 now plans it, each segment is a short base62 number the index gives a node once, so "everything under a place" is one range of an index. That decides two things this plan had left vague:
-
-1. **What the grid shows:** the names of the nodes along the path, read from `data_nodes` by those numbers when a page of rows is drawn. The path itself is never shown.
-2. **How `channel:bridge` finds rows:** the search finds the channel nodes named "bridge" in `data_nodes`, then reads the rows under each node's path, as `in:<folder>` reads under a folder. So `data_nodes` needs an index on its names. Names are stored without Slack's and Discord's #. A name that several channels share finds the rows of all of them: `channel:bridge` finds #bridge in both of TNG's Discord servers.
+**The search walks the tree; it needs no path.** `channel:bridge` finds the channel nodes named "bridge" through an index on `data_nodes`' names, then the rows under them by walking down `parent_uuid` with a recursive query (`library_tree.md` step 7 has the query and a measurement). Names are stored without Slack's and Discord's #. A name that several channels share finds the rows of all of them: `channel:bridge` finds #bridge in both of TNG's Discord servers. A path column of numbers, as step 7 plans it, would make "everything under a place" one range of an index, about 4× faster for the newest 50 rows under a 300,000-row channel. It waits on a measurement of a large real library.
 
 ## Documents are nodes: one name, one id
 
@@ -127,9 +124,9 @@ A document is a node too, so the two columns that copy a row's document onto eac
 | --- | --- | --- |
 | A Slack thread (13 in TNG) | its channel's: `#bridge` | its first message's first line, shortened |
 | A Notion comment thread (2) | its page's: Bridge Operations Handbook | its first comment's first line, shortened |
-| A Slack or Discord channel, a DM | `#bridge`, `@William T. Riker` | `bridge`, `William T. Riker`: the kind says what it is, and the UI draws the `#` or `@` |
+| A Slack or Discord channel, a DM | `#bridge`, `@William T. Riker` | `bridge`, `William T. Riker`: the kind says what it is |
 
-One function in `chat-common` names a thread from its first message, and Slack and Notion both call it. Discord's threads already carry upstream's names. A Slack thread's front matter already names it the channel plus its first line (the companion plan's step 3 found the two disagree on 13 of 14 documents), so only the row and the node change.
+`first_line_name` in `datalib_etl_render` names a thread from its first message, and Slack and Notion both call it. Discord's threads already carry upstream's names. A Slack thread's front matter already names it the channel plus its first line (the companion plan's step 3 found the two disagree on 13 of 14 documents), so only the row and the node change. A Google Drive comment thread is still unnamed.
 
 **One word: Name.** Four places call a node's name by three words. All four become Name:
 
@@ -151,7 +148,7 @@ A contact's job title and an HTML `title=` tooltip mean something else and keep 
 | `datalib_node_id:<uuid>` | that node and every row under it | `datalib_document_id:` keeps a document and its rows |
 | `at:<uuid>` | what is directly in that node | unchanged |
 
-`datalib_document_id:` and `conversation:` go with no alias: they have not been out long enough to be in anyone's saved searches. The UI's "Keep only" on a Name cell writes `datalib_node_id:`. A message is not a node, so a message's id finds nothing.
+`datalib_document_id:` and `conversation:` stay as aliases of `datalib_node_id:` and `subject:`: an alias costs one line, and a search a person typed keeps working. The UI's "Keep only" on a Name cell writes `datalib_node_id:`. A message is not a node, so a message's id finds that message alone.
 
 **The test.** `search_keys.rs`, beside `container_answers.rs` in the grid index's tests, names TNG rows each key must find and rows it must not, by their source's own id. On branch `claude/datalib-2119-approach-d0agt7` (f70cb3ac) it fails on 17 points:
 
@@ -160,7 +157,7 @@ A contact's job title and an HTML `title=` tooltip mean something else and keep 
 - Slack's and Notion's threads are not named for their first message (4);
 - `datalib_node_id:` is not a key (2).
 
-It passes when steps 4 and 7 land.
+It passes on the same branch since PR #2241 built the search half of step 4, and step 7.
 
 **The diff sources.** `slack-diff` and `tng_contacts-diff` emit no nodes, so their 18 rows have no path. Diffs are little used, and that is accepted for now (2026-12-03). The companion plan's step 9 has a diff emit the tree of what it compares, pruned to the differences.
 
@@ -171,10 +168,10 @@ Each step is one PR and useful alone. None migrates a raw store: each costs a re
 1. **This plan, reviewed**, with the open questions below answered.
 2. **New nodes**, one PR per source or a few at a time: Takeout's products, Facebook's Messenger folders and groups, and Claude's orgs. Beeper's accounts wait for open question 5. Each is emitted once (`RenderCtx::emit_containers`), and its rows point at it. The Library tree goldens show the new levels.
 3. **Attributes become terms**: Garmin's activity type. Independent of step 2.
-4. **The columns go**, once the path column (`library_tree.md` step 7, the other agent's) lands: renders stop writing them, the index drops them, the search keys match nodes by name and kind, and the UI shows the path column. The two document columns go in the same step, `datalib_node_id:` replaces `datalib_document_id:`, and `search_keys.rs` passes. It waits on step 7 as well.
+4. **The columns go**: renders stop writing them, the index drops them, `project:`, `org:` and `account:` match nodes by name and kind, and the UI shows the names above a row in one column. The two document columns go in the same step. Its search half is built in #2241: `channel:`, `subject:` and `datalib_node_id:` walk down the tree, and `search_keys.rs` passes. It no longer waits on `library_tree.md` step 7, since the search needs no path (§ The columns go).
 5. **Single-child auto-expand** in the Library card. UI only, any time; the other agent's area.
 6. **`filings` goes, replaced by labels** once the Annotations applet keeps labels (`annotations.md` step 2). Five renders write filings today: email (a thread's labels), Google Drive and PDF (a file in several folders), Lightroom (keywords and collections) and contacts (a group's members). Each writes the same row the applet writes for a person's filing, a thing under a label, into its own render store, since a source's labels stay the source's (`annotations.md` principle 6). The search and the tree read a source's labels and a person's through one reader, so `label:Work` finds both. Open question 8 is how.
-7. **Every node has a good name:** Slack's and Notion's threads are named for their first message through one function in `chat-common`, and channel and DM names drop their `#` or `@`. A re-render of Slack, Discord, Notion and any other source that writes a sigil into a name. Step 4 waits on it.
+7. **Every node has a good name**, built in #2241: Slack's and Notion's threads are named for their first message through `first_line_name` in `datalib_etl_render`, and channel and DM names drop their `#` or `@`. A Google Drive comment thread is still unnamed.
 8. **One word, Name:** the grid's column and sort menu, the front matter's key and `indexed_markdown`'s field (§ Documents are nodes). A re-render of every source; any time.
 
 ## Open questions
@@ -189,4 +186,4 @@ Each step is one PR and useful alone. None migrates a raw store: each costs a re
 - [ ] **8. One shape for a label, two writers.** A source's label (a Gmail label, a Lightroom keyword) is upstream's and is rebuilt on every render; a person's is kept in `datalib_curated/` and no render may touch it. Recommended: one row shape and one reader, written by the renders into their own stores and by the Annotations applet into its own, never one store for both. Decide with the Annotations plan, whose principle 6 says the same, before step 6.
 - [ ] **9. Is a sensor, or a Garmin device, a node?** Added 2026-12-02. Each is already a row (`Sensor Device`, `Garmin Device`) inside its source's one document, and the YoLink and AirVisual apps list devices, so it passes the test. But its readings are in the time-series store, not grid rows, so a node would hold no rows: opening it would have to show its chart. Recommended: not in this plan; the `channel` copy is dropped either way.
 - [x] **10. The diff sources.** Answered 2026-12-03: they stay without nodes for now, since diffs are little used. The companion plan's step 9 has a diff emit the tree of what it compares, pruned to the differences.
-- [x] **11. Do `project:`, `org_name:` and `account:` match only nodes of their own kind, as `channel:` does?** Answered 2026-12-03, yes: `project:` a project, repository or project folder; `org_name:` a workspace, server or org; `account:` an account node. Otherwise `channel:Bridge` and `project:Bridge` find the same rows, and the keys say nothing.
+- [x] **11. Do `project:`, `org_name:` and `account:` match only nodes of their own kind, as `channel:` does?** Answered 2026-12-03, yes: `project:` a project, repository or project folder; `org_name:` a workspace, server or org; `account:` an account node. Otherwise `channel:Bridge` and `project:Bridge` find the same rows, and the keys say nothing. Deferred in #2241: only email emits account nodes, and ten other sources fill `account`, so `project:`, `org:` and `account:` stay column keys until their sources emit those nodes.

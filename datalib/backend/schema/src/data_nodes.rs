@@ -22,10 +22,17 @@ pub const TREE_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS data_nodes_places \
      ON data_nodes (parent_uuid, sort_key, uuid, source_id) WHERE is_place = 1",
     "CREATE INDEX IF NOT EXISTS filings_by_under ON filings (under_uuid, node_uuid)",
-    // `channel:bridge` and `subject:` start from the nodes of a name, and
-    // walk down from each to its children.
+];
+
+/// What a key that walks down the tree (`channel:`, `subject:`,
+/// `datalib_node_id:`) reads: the nodes of a name to start from, each
+/// node's children, and the rows whose parent is one of them. In the grid
+/// index alone.
+pub const UNDER_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS data_nodes_by_name ON data_nodes (name, search_key, uuid)",
     "CREATE INDEX IF NOT EXISTS data_nodes_by_parent ON data_nodes (parent_uuid, uuid)",
+    "CREATE INDEX IF NOT EXISTS grid_rows_by_parent \
+     ON grid_rows (parent_uuid, touched_at_utc, is_document, uuid, source_id)",
 ];
 
 /// What `at:<node>` reads a place's rows off, newest first and from the
@@ -33,12 +40,6 @@ pub const TREE_INDEXES: &[&str] = &[
 /// index alone.
 pub const PLACE_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_place \
      ON grid_rows (place_uuid, touched_at_utc, is_document, uuid, source_id)";
-
-/// What a key that walks down the tree (`channel:`, `subject:`,
-/// `datalib_node_id:`) reads the rows under each node off. In the grid
-/// index alone.
-pub const PARENT_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_parent \
-     ON grid_rows (parent_uuid, touched_at_utc, is_document, uuid, source_id)";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "data_nodes", primary_key = "uuid")]

@@ -148,6 +148,8 @@ messages and their reactions; a calendar or an address book of that
 name is no channel. `subject:` keeps a document of that name and every
 row in it: a thread, a conversation, a page and its comments. A Slack
 thread, and a Notion comment thread, is named for its first line.
+`channel:*` keeps everything under any channel, and `-channel:*`
+everything under none.
 
 `id:` takes the id as the source spells it: an email's id in Gmail or
 on a JMAP server (not its `Message-ID` header), a Notion page's id, a

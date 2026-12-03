@@ -863,11 +863,13 @@ mod tests {
         let row = serde_json::to_value(row).unwrap();
         for c in columns() {
             match (&c.search, c.field.as_str()) {
-                // No key names a document in the search grid.
+                // No key names a document in the search grid, and what a
+                // Channel cell shows (a calendar, an address book) is no
+                // channel `channel:` finds.
                 (
                     None,
                     "score" | "snippet" | "image" | "document_ref" | "contact_ref" | "email"
-                    | "phone",
+                    | "phone" | "channel",
                 ) => {}
                 (None, field) => panic!("{field} has no search key"),
                 (Some(s), field) => assert!(

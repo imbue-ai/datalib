@@ -816,6 +816,7 @@ mod tests {
             source_id: "src".into(),
             kind: "Channel".into(),
             name: Some(format!("#{uuid}")),
+            search_key: None,
             parent_uuid: None,
             sort_key: String::new(),
             read_together: true,

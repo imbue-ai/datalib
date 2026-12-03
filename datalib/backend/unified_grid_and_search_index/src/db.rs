@@ -41,7 +41,8 @@ pub const ANY_VALUE: &str = "*";
 fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
     let starts_at_a_key = q.terms.iter().any(|t| match t.field {
         Field::Column(key) => !t.negate && t.value != ANY_VALUE && starts_an_index(key.column),
-        Field::At | Field::Under(_) => !t.negate,
+        Field::At => !t.negate,
+        Field::Under(_) => !t.negate && t.value != ANY_VALUE,
         Field::Before
         | Field::After
         | Field::Is(_)
@@ -631,10 +632,10 @@ mod tests {
     /// with none, an empty one included; nothing is bound.
     #[test]
     fn a_star_is_any_value_and_its_negation_none() {
-        let (sql, params) = build_where(&parse_query("project:* -channel:*"));
+        let (sql, params) = build_where(&parse_query("project:* -account:*"));
         assert_eq!(
             sql,
-            " WHERE (project IS NOT NULL AND project != '') AND (channel IS NULL OR channel = '')"
+            " WHERE (project IS NOT NULL AND project != '') AND (account IS NULL OR account = '')"
         );
         assert!(params.is_empty(), "{params:?}");
     }
@@ -722,8 +723,8 @@ mod tests {
 
     #[test]
     fn negated_filter_keeps_nulls() {
-        let (sql, _) = build_where(&parse_query("-channel:announce"));
-        assert!(sql.contains("(channel IS NULL OR channel != ?)"));
+        let (sql, _) = build_where(&parse_query("-project:announce"));
+        assert!(sql.contains("(project IS NULL OR project != ?)"));
     }
 
     /// `change:` is `diff_status`; negated it keeps NULL, so
