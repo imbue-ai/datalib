@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { FreeSpace, ManageRow, PassRow, PassState, Upgrade } from "@/api";
+import type { Compaction, ManageRow, PassRow, PassState, Upgrade } from "@/api";
 import {
-  freeSpaceView,
+  compactionView,
   keepsItsName,
   missingData,
   reRunRows,
@@ -131,8 +131,8 @@ describe("upgradeView", () => {
   });
 });
 
-describe("freeSpaceView", () => {
-  const pass = (over: Partial<FreeSpace>): FreeSpace => ({
+describe("compactionView", () => {
+  const pass = (over: Partial<Compaction>): Compaction => ({
     id: "w1",
     kind: "collect",
     running: true,
@@ -141,10 +141,10 @@ describe("freeSpaceView", () => {
     ...over,
   });
 
-  /// Guards the free-space pass that said nothing for minutes: while it
+  /// Guards the compaction that said nothing for minutes: while it
   /// runs the pill counts sources done and adds up what they gave back.
   it("counts sources and the bytes freed so far while it runs", () => {
-    const view = freeSpaceView(
+    const view = compactionView(
       pass({
         steps: [
           step("enterprise-mail/ingest", "done", null, {
@@ -163,15 +163,15 @@ describe("freeSpaceView", () => {
     );
     expect(view).toMatchObject({
       tone: "updating",
-      label: "Freeing space · 1 of 3 · 3.7 GB freed",
+      label: "Compacting · 1 of 3 · 3.7 GB freed",
     });
-    expect(view?.rows.map((r) => r.said)).toEqual(["Done · 3.7 GB", "Freeing…", "Waiting"]);
+    expect(view?.rows.map((r) => r.said)).toEqual(["Done · 3.7 GB", "Compacting…", "Waiting"]);
   });
 
-  it("says it is freeing space before the loop has taken it up", () => {
-    expect(freeSpaceView(pass({}), false)).toMatchObject({
+  it("says it is compacting before the loop has taken it up", () => {
+    expect(compactionView(pass({}), false)).toMatchObject({
       tone: "updating",
-      label: "Freeing space",
+      label: "Compacting",
     });
   });
 
@@ -184,14 +184,17 @@ describe("freeSpaceView", () => {
         step("a/embed", "done"),
       ],
     });
-    expect(freeSpaceView(over, false)).toMatchObject({ tone: "done", label: "Freed 2.0 kB" });
-    expect(freeSpaceView(over, true)).toBeNull();
-    expect(freeSpaceView(null, false)).toBeNull();
+    expect(compactionView(over, false)).toMatchObject({
+      tone: "done",
+      label: "Compacted · 2.0 kB freed",
+    });
+    expect(compactionView(over, true)).toBeNull();
+    expect(compactionView(null, false)).toBeNull();
   });
 
   it("turns red for a source it could not shrink, or a pass refused whole", () => {
     expect(
-      freeSpaceView(
+      compactionView(
         pass({
           running: false,
           error: "could not free up disk in a/ingest",
@@ -199,10 +202,10 @@ describe("freeSpaceView", () => {
         }),
         false,
       ),
-    ).toMatchObject({ tone: "failed", label: "1 source could not free space" });
+    ).toMatchObject({ tone: "failed", label: "1 source could not be compacted" });
     expect(
-      freeSpaceView(pass({ running: false, error: 'no step "borg/ingest"' }), false),
-    ).toMatchObject({ tone: "failed", label: "Could not free up disk space" });
+      compactionView(pass({ running: false, error: 'no step "borg/ingest"' }), false),
+    ).toMatchObject({ tone: "failed", label: "Could not compact the library" });
   });
 });
 
