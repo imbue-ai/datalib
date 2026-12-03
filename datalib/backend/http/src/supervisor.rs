@@ -59,7 +59,7 @@ pub struct Upgrade {
     pub steps: Vec<PassRow>,
 }
 
-/// The newest "Free up disk space" this server has seen asked for, as
+/// The newest "Compact the library" this server has seen asked for, as
 /// `/api/config` reports it: the same rows as the prepare pass, each with
 /// what its store gave back.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]

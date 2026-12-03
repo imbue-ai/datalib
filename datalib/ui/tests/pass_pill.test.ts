@@ -163,15 +163,15 @@ describe("freeSpaceView", () => {
     );
     expect(view).toMatchObject({
       tone: "updating",
-      label: "Freeing space · 1 of 3 · 3.7 GB freed",
+      label: "Compacting · 1 of 3 · 3.7 GB freed",
     });
-    expect(view?.rows.map((r) => r.said)).toEqual(["Done · 3.7 GB", "Freeing…", "Waiting"]);
+    expect(view?.rows.map((r) => r.said)).toEqual(["Done · 3.7 GB", "Compacting…", "Waiting"]);
   });
 
-  it("says it is freeing space before the loop has taken it up", () => {
+  it("says it is compacting before the loop has taken it up", () => {
     expect(freeSpaceView(pass({}), false)).toMatchObject({
       tone: "updating",
-      label: "Freeing space",
+      label: "Compacting",
     });
   });
 
@@ -184,7 +184,10 @@ describe("freeSpaceView", () => {
         step("a/embed", "done"),
       ],
     });
-    expect(freeSpaceView(over, false)).toMatchObject({ tone: "done", label: "Freed 2.0 kB" });
+    expect(freeSpaceView(over, false)).toMatchObject({
+      tone: "done",
+      label: "Compacted · 2.0 kB freed",
+    });
     expect(freeSpaceView(over, true)).toBeNull();
     expect(freeSpaceView(null, false)).toBeNull();
   });
@@ -199,10 +202,10 @@ describe("freeSpaceView", () => {
         }),
         false,
       ),
-    ).toMatchObject({ tone: "failed", label: "1 source could not free space" });
+    ).toMatchObject({ tone: "failed", label: "1 source could not be compacted" });
     expect(
       freeSpaceView(pass({ running: false, error: 'no step "borg/ingest"' }), false),
-    ).toMatchObject({ tone: "failed", label: "Could not free up disk space" });
+    ).toMatchObject({ tone: "failed", label: "Could not compact the library" });
   });
 });
 

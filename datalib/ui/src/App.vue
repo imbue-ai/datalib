@@ -80,7 +80,7 @@ function onInitialized() {
 
 // The toolbar's pills. A failed upgrade, or steps the launch found in a
 // shape this version does not read, come back on the next page load;
-// a finished "Free up disk space" stays dismissed, by its id, in this
+// a finished "Compact the library" stays dismissed, by its id, in this
 // browser, or it would greet every reload until the server restarts.
 const upgradeDismissed = ref(false);
 const upgradeRows = useUpgradeRows(() => config.value?.upgrade.request ?? null);

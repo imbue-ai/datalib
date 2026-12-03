@@ -983,7 +983,7 @@ does not wait for the sync to end. What it decides is in
   announced, which the server turns into `pass_changed`, and
   `/api/config`'s `free_space` is the newest one since the server
   started. The toolbar draws it with the prepare pass's pill: amber with
-  "Freeing space · 7 of 20 · 5.2 GB freed" while it runs, then green
+  "Compacting · 7 of 20 · 5.2 GB freed" while it runs, then green
   with what it freed (red with a source it could not shrink) until
   dismissed. Its run is a `shrink`, its reason who asked.
 - **Then it does it, in the loop.** A reset invokes each step whose

@@ -355,7 +355,7 @@ own size free on disk while it is rewritten, and takes minutes per ten
 gigabytes. `GET /api/config`'s `free_space` says how far it has got:
 each step it asks, `waiting`, `running`, `done` with its store's
 `store_bytes` before and after, or `failed` with why; `running` turns
-false when it is over. The status bar's "Free up disk space…" (a
+false when it is over. The status bar's "Compact the library…" (a
 right-click on the data root's size) asks the same, and a pill in the
 toolbar shows that progress.
 

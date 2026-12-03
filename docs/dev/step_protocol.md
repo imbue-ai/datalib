@@ -833,7 +833,7 @@ answered within two minutes is killed.
 ## Compact and collect
 
 `datalib-pipeline free-disk-space`, or the app's `POST /api/free_disk_space`
-(the status bar's "Free up disk space…"), writes a row in the
+(the status bar's "Compact the library…"), writes a row in the
 `jobs` table of `system/supervisor.sqlite`, and the loop carries it
 out: it runs the command of every step that takes the verbs once, to
 give back the disk its store holds, with

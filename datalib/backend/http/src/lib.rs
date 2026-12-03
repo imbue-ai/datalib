@@ -895,7 +895,7 @@ pub struct ConfigResponse {
     /// the ones whose `--prepare` reported `needs_rerun`, which the loop
     /// runs before the upgrade is over.
     pub upgrade: UpgradeView,
-    /// The newest "Free up disk space" since this server started, while
+    /// The newest "Compact the library" since this server started, while
     /// it runs and after: how each step it runs with `--compact` or
     /// `--collect` stands.
     pub free_space: Option<supervisor::FreeSpace>,

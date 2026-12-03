@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// What "Free up disk space…" asks: collecting loses nothing, dropping old
+// What "Compact the library…" asks: collecting loses nothing, dropping old
 // versions loses the history of what can be rebuilt. Dropping old versions
 // collects too (`step_protocol.md` § Compact and collect), so ticking it
 // ticks the first and keeps it ticked.
@@ -29,9 +29,9 @@ function onKeydown(e: KeyboardEvent) {
 
 <template>
   <div class="dialog-backdrop" @click.self="answer(false)" @keydown="onKeydown">
-    <div class="free dialog" role="dialog" aria-modal="true" aria-label="Free up disk space">
+    <div class="free dialog" role="dialog" aria-modal="true" aria-label="Compact the library">
       <header class="dialog-head">
-        <h2>Free up disk space</h2>
+        <h2>Compact the library</h2>
       </header>
       <div class="free-body dialog-body">
         <label class="free-check">
@@ -46,8 +46,8 @@ function onKeydown(e: KeyboardEvent) {
             <span class="free-tag">loses nothing</span>
             <span class="free-help">
               Every sync leaves data behind that no version of your library uses any more. This
-              deletes it from every store. Every version of every download and document stays
-              readable.
+              deletes it from every store and writes each store back in order, which keeps searches
+              sorted by a column fast. Every version of every download and document stays readable.
             </span>
           </span>
         </label>
@@ -72,7 +72,7 @@ function onKeydown(e: KeyboardEvent) {
       <footer class="dialog-foot">
         <button class="btn ghost" @click="answer(false)">Cancel</button>
         <button ref="confirmButton" class="btn primary" :disabled="!collect" @click="answer(true)">
-          Free up space
+          Compact
         </button>
       </footer>
     </div>

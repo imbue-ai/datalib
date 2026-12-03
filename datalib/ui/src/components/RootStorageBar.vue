@@ -8,7 +8,7 @@
 // request. The free space is `GET /api/pipeline/disk`, looked at every
 // ten seconds; while it is under the config's `[disk_space]` floor, so
 // the loop starts no step, it turns red and a toast says syncs are
-// paused. A right-click on the size offers to free up disk space
+// paused. A right-click on the size offers to compact the library
 // (`FreeSpaceDialog.vue`); the toolbar's free-space pill says how it
 // goes, and the size drops when the walk at the end of that run says so.
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -126,7 +126,7 @@ async function copyPath() {
 }
 
 const menuAt = ref<{ x: number; y: number } | null>(null);
-const MENU = [{ id: "free", label: "Free up disk space…" }];
+const MENU = [{ id: "free", label: "Compact the library…" }];
 const asking = ref(false);
 
 function openDialog() {
@@ -142,7 +142,7 @@ async function onAnswer(a: { ok: boolean; dropOldVersions: boolean }) {
   try {
     await freeDiskSpace(a.dropOldVersions);
   } catch (e) {
-    pushToast(`Could not free up disk space: ${e instanceof Error ? e.message : e}`, "error");
+    pushToast(`Could not compact the library: ${e instanceof Error ? e.message : e}`, "error");
   }
 }
 

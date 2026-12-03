@@ -1009,7 +1009,7 @@ export type ConfigResponse = {
   // The launch's upgrade (dag/README.md §"Upgrading a root"): the raw
   // stores being migrated, then what is offered for a re-render.
   upgrade: Upgrade;
-  // The newest "Free up disk space" since the server started, while it
+  // The newest "Compact the library" since the server started, while it
   // runs and after; null when there has been none.
   free_space: FreeSpace | null;
 };
