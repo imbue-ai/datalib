@@ -172,6 +172,9 @@ async fn run_unboxed(
         loaded = summary.documents_loaded,
         removed = summary.documents_removed,
         rows = summary.rows_inserted,
+        problem_groups_read = summary.problems.groups_read,
+        problems_put = summary.problems.rows_put,
+        problems_removed = summary.problems.rows_removed,
         "the index is built"
     );
 

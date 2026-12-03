@@ -53,6 +53,7 @@ pub(crate) mod contact_records;
 mod nodes;
 mod page;
 mod planner_ranks;
+pub mod step_problems;
 
 /// Serializes concurrent writers against one store's pool, and optionally
 /// batches every write into one transaction. A render store, which is
@@ -367,6 +368,8 @@ pub struct GridIndexSummary {
     /// Also left as the index had them; the step fails on them once
     /// every other source is sealed.
     pub sources_failed: Vec<(String, String)>,
+    /// What the pass did to its copy of every step's problems.
+    pub problems: step_problems::Copied,
 }
 
 pub use datalib_schema::problems::INDEX_OWN_SCOPE_KEY as UNREADABLE_STORE_KEY;
@@ -506,8 +509,8 @@ async fn record_unreadable_store(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr, strum::VariantArray)]
 #[strum(serialize_all = "snake_case")]
 pub enum Part {
-    /// The rows, documents, edges, nodes, filings, photos, problems,
-    /// cursors and terms. Emptying it empties [`Part::Contacts`] too: the
+    /// The rows, documents, edges, nodes, filings, photos, the index's
+    /// own problems, cursors and terms. Emptying it empties [`Part::Contacts`] too: the
     /// people are kept per grid document, and a document the refill no
     /// longer finds would leave its people behind.
     Grid,
@@ -517,6 +520,10 @@ pub enum Part {
     /// The keyword index's `search_*` tables, which the step's keyword
     /// pass fills and keyword search reads (`datalib_search_index`).
     Keywords,
+    /// Every step's problems, copied from the stores that keep them, and
+    /// what each group's stores looked like when copied
+    /// ([`step_problems`]), so the step fills them alone.
+    Problems,
 }
 
 impl Part {
@@ -532,6 +539,7 @@ impl Part {
             }
             Part::Contacts => datalib_store_meta::schema_hash(contact_records::DDL.iter().copied()),
             Part::Keywords => datalib_store_meta::schema_hash(datalib_search_index::KEYWORD_DDL),
+            Part::Problems => datalib_store_meta::schema_hash(step_problems::ddl()),
         }
     }
 
@@ -542,6 +550,8 @@ impl Part {
             Part::Keywords
         } else if contact_records::holds(table) {
             Part::Contacts
+        } else if step_problems::holds(table) {
+            Part::Problems
         } else {
             Part::Grid
         };
@@ -641,6 +651,7 @@ fn indexes() -> impl Iterator<Item = &'static str> {
                 .filter(|ddl| *ddl != HANDLES_BY_HANDLE),
         )
         .chain(contact_records::INDEXES.iter().copied())
+        .chain(step_problems::INDEXES.iter().copied())
         .chain([
             AUTHORS_INDEX,
             DATA_NODES_BY_OWNER_INDEX,
@@ -692,11 +703,12 @@ const GRID_ROWS_BY_MARKDOWN_SOURCE: &str =
     "CREATE INDEX IF NOT EXISTS grid_rows_by_document_source ON grid_rows (document_uuid, source_id)";
 
 /// The grid index's tables, and the terms' with their indexes, then the
-/// contacts' and the keyword index's.
+/// contacts', the keyword index's and the steps' problems'.
 fn index_ddl() -> impl Iterator<Item = &'static str> {
     grid_ddl()
         .chain(contact_records::DDL.iter().copied())
         .chain(datalib_search_index::KEYWORD_DDL)
+        .chain(step_problems::ddl())
 }
 
 /// [`Part::Grid`]'s tables.
@@ -1151,7 +1163,27 @@ fn delete_index_files(db_path: &Path) -> Result<()> {
 /// slower on a 5.7 GB index. The copy holds only what was kept, so the
 /// refill writes in order at its end.
 async fn empty_and_compact(db_path: &Path, parts: &[Part]) -> Result<()> {
+    if !holds_any_table_of(db_path, parts).await? {
+        // A part this build adds: nothing to drop, so nothing to compact.
+        return Ok(());
+    }
     rewrite_compacted(db_path, parts).await
+}
+
+async fn holds_any_table_of(db_path: &Path, parts: &[Part]) -> Result<bool> {
+    let pool = datalib_etl::pin::open_reader(db_path)
+        .await
+        .with_context(|| format!("open the grid index {}", db_path.display()))?;
+    let names: Result<Vec<String>, _> = sql!(
+        "etl.render.grid.list_tables",
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+    )
+    .query_scalar()
+    .fetch_all(&pool)
+    .await;
+    pool.close().await;
+    let names = names.context("list the grid index's tables")?;
+    Ok(names.iter().any(|n| parts.iter().any(|p| p.holds(n))))
 }
 
 /// Rewrites the index into a new file holding what it holds now, each
@@ -1890,6 +1922,11 @@ pub async fn build_grid_index_for(
     }
     if summary.seals > 0 {
         refresh_people(&write_lock).await?;
+    }
+    // After the sources, so the index's own rows about a store it could
+    // not read this pass are among those copied.
+    if !stop.requested() {
+        summary.problems = step_problems::copy(&write_lock, out_dir).await?;
     }
     tracing::debug!(
         sources = sources.len(),
@@ -3783,7 +3820,7 @@ mod shape_tests {
     fn an_open_empties_only_the_parts_that_moved() {
         use crate::grid_index::{refill, shape, Part, Refill};
         let whole = shape().tables;
-        let all: Vec<(&str, String)> = [Part::Grid, Part::Contacts, Part::Keywords]
+        let all: Vec<(&str, String)> = <Part as strum::VariantArray>::VARIANTS
             .iter()
             .map(|p| (p.as_str(), p.tables()))
             .collect();
@@ -3823,8 +3860,22 @@ mod shape_tests {
             );
         }
         assert_eq!(
-            refill(Some(&meta_with("older", &older(&["grid", "keywords"])))),
+            refill(Some(&meta_with(
+                "older",
+                &older(&["grid", "keywords", "problems"])
+            ))),
             Refill::Whole
+        );
+        // A file from before the steps' problems were copied into it
+        // records no such part: only that part is made.
+        let before_problems: Vec<(&str, String)> = all
+            .iter()
+            .filter(|(p, _)| *p != Part::Problems.as_str())
+            .cloned()
+            .collect();
+        assert_eq!(
+            refill(Some(&meta_with("older", &before_problems))),
+            Refill::Parts(vec![Part::Problems])
         );
     }
 
@@ -3833,17 +3884,19 @@ mod shape_tests {
     /// wrote; and every table the file makes belongs to exactly one part.
     #[test]
     fn the_parts_split_the_whole() {
-        use crate::grid_index::{contact_records, grid_ddl, index_ddl, Part};
+        use crate::grid_index::{contact_records, grid_ddl, index_ddl, step_problems, Part};
         let keywords: Vec<&str> = datalib_search_index::KEYWORD_DDL.to_vec();
         let contacts: Vec<&str> = contact_records::DDL.to_vec();
+        let problems: Vec<&str> = step_problems::ddl().collect();
         assert_eq!(
             index_ddl().collect::<Vec<_>>(),
             grid_ddl()
                 .chain(contacts.iter().copied())
                 .chain(keywords.iter().copied())
+                .chain(problems.iter().copied())
                 .collect::<Vec<_>>()
         );
-        let parts = [Part::Grid, Part::Contacts, Part::Keywords];
+        let parts = <Part as strum::VariantArray>::VARIANTS;
         for ddl in index_ddl() {
             let mut words = ddl.split_whitespace();
             if !words.by_ref().take(4).any(|w| w == "TABLE") {
@@ -3857,10 +3910,12 @@ mod shape_tests {
                 Part::Keywords
             } else if contacts.contains(&ddl) {
                 Part::Contacts
+            } else if problems.contains(&ddl) {
+                Part::Problems
             } else {
                 Part::Grid
             };
-            for part in parts {
+            for &part in parts {
                 assert_eq!(part.holds(name), part == made_by, "{name} and {part:?}");
             }
         }
@@ -3876,7 +3931,8 @@ mod shape_tests {
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         search.put(&[search_doc("md-1")]).await.unwrap();
         search.close().await;
-        recorded_by_another_build(&pool, &["", ".grid", ".contacts", ".keywords"]).await;
+        recorded_by_another_build(&pool, &["", ".grid", ".contacts", ".keywords", ".problems"])
+            .await;
         crate::grid_index::close_index(pool).await.unwrap();
 
         let pool = open_index(&db).await.unwrap();
@@ -4044,7 +4100,45 @@ mod shape_tests {
         assert_eq!(inode(&db), kept);
         assert_eq!(documents(&pool).await, 1);
         let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
-        assert_eq!(meta.parts.len(), 3, "{:?}", meta.parts);
+        assert_eq!(
+            meta.parts.len(),
+            <crate::grid_index::Part as strum::VariantArray>::VARIANTS.len(),
+            "{:?}",
+            meta.parts
+        );
+        crate::grid_index::close_index(pool).await.unwrap();
+    }
+
+    /// An index from before the steps' problems were copied into it gains
+    /// their tables and keeps everything else in place: a part with no
+    /// tables in the file has nothing to drop, so the file is neither
+    /// rebuilt nor rewritten compacted, which on a 5.7 GB index is a copy
+    /// of all of it.
+    #[tokio::test]
+    async fn an_index_from_before_the_problems_part_gains_it_in_place() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("db.sqlite");
+        let pool = holding_one_document(&db).await;
+        for statement in [
+            test_sql!("DROP TABLE step_problems"),
+            test_sql!("DROP TABLE step_problem_reads"),
+            test_sql!("DELETE FROM _datalib_meta WHERE key = 'schema_hash.problems'"),
+            test_sql!("UPDATE _datalib_meta SET value = 'older' WHERE key = 'schema_hash'"),
+        ] {
+            statement.query().execute(&pool).await.unwrap();
+        }
+        crate::grid_index::close_index(pool).await.unwrap();
+        let kept = inode(&db);
+        assert!(crate::grid_index::empty_moved_parts(&db).await.unwrap());
+        assert_eq!(inode(&db), kept, "the file was rewritten");
+        let pool = open_index(&db).await.unwrap();
+        assert_eq!(documents(&pool).await, 1);
+        let held: i64 = test_sql!("SELECT count(*) FROM step_problems")
+            .query_scalar()
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(held, 0);
         crate::grid_index::close_index(pool).await.unwrap();
     }
 
