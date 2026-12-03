@@ -38,14 +38,16 @@ use datalib_sql::{sql_id, Sql};
 /// v17: WhatsApp's own account (`0@s.whatsapp.net`) is called "WhatsApp",
 ///      not `+0`.
 /// v18: a media file is linked by its key, its path in the backup.
-/// v19: a system notice (`message_type` 7) is a system item, not an empty
+/// v19: everyone in the address book is a card under `People`, and a
+///      chat carries no copy of who wrote in it.
+/// v20: a system notice (`message_type` 7) is a system item, not an empty
 ///      message from the account.
-/// v20: a call, a deleted message and a location draw as what they are,
+/// v21: a call, a deleted message and a location draw as what they are,
 ///      and a type render does not know is a system line and a problem,
 ///      never an empty message.
-pub const RENDER_VERSION: u32 = 20;
+pub const RENDER_VERSION: u32 = 21;
 
-const SOURCE_LABEL: &str = "WhatsApp";
+pub(crate) const SOURCE_LABEL: &str = "WhatsApp";
 
 fn profile() -> RenderProfile {
     RenderProfile {

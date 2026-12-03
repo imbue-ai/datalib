@@ -521,6 +521,12 @@ mirroring it, so nothing is ever deleted from the copy.
   the app hides, drawn as a one-line note), or `<Network> <TYPE>` for
   any other type. Reactions are `<Network> Reaction` rows. No time
   series, no occurrences.
+- **Everyone in a chat that renders has a `Contact` card**, with their
+  names, the numbers and addresses Beeper lists for them, and the
+  avatar the app cached, under the source's one `People` place (kind
+  `People`), which has no record in Beeper. A person is known by a
+  number, an address or a Slack user; one Beeper knows only by their
+  Matrix id has no card. Your own card is marked as you.
 - **The raw store** is `<data_root>/<group>/ingest/entities.doltlite_db`.
   It holds the app's own tables under the app's own names and columns
   (`threads`, `participants`, `participant_identifiers`,
@@ -1552,7 +1558,10 @@ post, or a direct message, read as one transcript. Its grid rows are one
 `Discord Chat` row per document, one `Discord Message` row per message
 and `Discord Reaction` rows (the account's own reaction, and one row for
 everyone else's together). A server and a channel are places the rows
-sit in (`Discord Server`, `Discord Channel`); a DM sits in neither. No
+sit in (`Discord Server`, `Discord Channel`); a DM sits in neither.
+Every user the store holds has a `Contact` card, with their names, their
+avatar's address and, for you, your email, under the source's one
+`People` place (kind `People`), which has no record in Discord. No
 time series. The raw store is
 `<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`
 (keyed `<channel id>#<message id padded to 20 digits>`), conversations
@@ -3904,7 +3913,12 @@ params name.
 - **One rendered document per chat**: a one-to-one chat, a group, or
   Note to Self, with every message in it. Grid rows have kind
   `Signal Chat` (the document) and `Signal Message` (one per message
-  shown). No time series and no other row kinds.
+  shown). No time series.
+- **Everyone the backup holds a number or an account id for has a
+  `Contact` card**, with the name the backup shows and both, under the
+  source's one `People` place (kind `People`), which has no record in
+  Signal. A group has no card, and neither have you: the backup does not
+  say your number.
 - The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`;
   attachment bytes are in `blobs.sqlite` beside it. Messages are in
   `chat_items`, chats in `chats`, people and groups in `recipients`.
@@ -4063,7 +4077,10 @@ message and one `Slack Reaction` row per reaction; the workspace, and the
 channel or DM, are places the rows sit in (`Slack Workspace`,
 `Slack Channel`, `Slack DM`). Every DM and group DM of a workspace sits
 under one place of its own, `DMs` (`Slack DMs`), which has no record in
-Slack. No time series. The raw store is
+Slack. Everyone Slack lists in the workspace has a `Contact` card, with
+their names, email where Slack gives it, title and avatar's address,
+under the workspace's `People` place (kind `People`), which has no
+record in Slack either. No time series. The raw store is
 `<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`,
 conversations in `channels`, people in `users`, bots in `bots`.
 
@@ -4442,6 +4459,12 @@ One rendered document is one chat, with every message in it, whatever
 its age. Its grid rows carry the kinds `WhatsApp Chat` (the chat),
 `WhatsApp Message` and `WhatsApp Reaction`. No time series and no
 occurrences.
+
+Everyone the phone's address book lists, where the backup has its
+`wa.db`, has a `Contact` card, with every name the book gives and the
+name they set themselves, their company and title, under the source's
+one `People` place (kind `People`), which has no record in WhatsApp. A
+group has no card.
 
 The raw store, `<data_root>/<group>/ingest/entities.doltlite_db`, holds
 WhatsApp's own message database (`msgstore.db`) table for table, under

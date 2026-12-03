@@ -35,6 +35,8 @@ use datalib_sql::{sql, sql_id, Sql};
 /// rows it could not place in the tree.
 pub struct ParsedWhatsApp {
     pub chats: Vec<NormalizedChat>,
+    /// Everyone the phone's address book lists, one per handle.
+    pub people: Vec<NormalizedContact>,
     pub commit: String,
     pub dropped: Vec<Dropped>,
 }
@@ -218,7 +220,6 @@ async fn parse_async(
                 .get::<Option<i64>, _>("last_read_message_row_id")
                 .map(|rowid| ReadMark::Through(rowid.to_string())),
             items: Vec::new(),
-            person_jids: Vec::new(),
             inputs,
         });
     }
@@ -435,12 +436,6 @@ async fn parse_async(
                 emoji: emoji.unwrap_or_else(|| "?".to_string()),
                 date_ms: timestamp,
             });
-        if let Some(j) = reactor {
-            let people = &mut chats[chat_idx].person_jids;
-            if !people.contains(&j) {
-                people.push(j);
-            }
-        }
     }
 
     // 5) Walk messages, attach media + reactions.
@@ -454,13 +449,6 @@ async fn parse_async(
             chats[idx].inputs.read("jid", &i.to_string());
         }
         let sender_jid = sender_jid_row_id.and_then(|i| jids.get(&i).cloned());
-        if key.from_me == 0 {
-            // 1:1 incoming: the chat JID is the sender, by definition.
-            let author = sender_jid.clone().unwrap_or_else(|| key.chat_jid.clone());
-            if !chats[idx].person_jids.contains(&author) {
-                chats[idx].person_jids.push(author);
-            }
-        }
         let rowid: i64 = r.get("_id");
         let unread = is_unread(
             &rowid.to_string(),
@@ -511,12 +499,7 @@ async fn parse_async(
             orphan_reactions: Vec::new(),
         };
         out.push(NormalizedChat {
-            // Each author's address-book entry, read the way their label was.
-            contacts: ch
-                .person_jids
-                .iter()
-                .filter_map(|j| names.contact(j, source_id))
-                .collect(),
+            contacts: Vec::new(),
             inputs: ch.inputs.declared(),
             id: ch.chat_jid.clone(),
             containers: Vec::new(),
@@ -541,6 +524,7 @@ async fn parse_async(
     reader.close().await;
 
     Ok(Some(ParsedWhatsApp {
+        people: names.directory(source_id),
         chats: out,
         commit,
         dropped,
@@ -963,9 +947,6 @@ struct ChatHeader {
     named_after: Vec<NamedPerson>,
     read_mark: Option<ReadMark>,
     items: Vec<NormalizedChatItem>,
-    /// Who wrote or reacted in the chat, in the order they first did;
-    /// the account itself is not among them.
-    person_jids: Vec<String>,
     inputs: Inputs,
 }
 
@@ -1099,7 +1080,7 @@ impl JidNames {
     /// The person as the phone's address book has them: every name an
     /// entry gives, the name they gave themselves, their company and
     /// title, keyed by their number. `None` for a jid with no handle
-    /// or no entry. The reads are the ones [`JidNames::label`] declares.
+    /// or no entry.
     fn contact(&self, jid: &str, source_id: &str) -> Option<NormalizedContact> {
         let handle = self.handle(jid)?;
         // Under the jid and, for a linked id, its number, as `label` reads.
@@ -1146,6 +1127,30 @@ impl JidNames {
         c.org = rows.iter().find_map(|r| field(r, "company"));
         c.title = rows.iter().find_map(|r| field(r, "title"));
         Some(c)
+    }
+
+    /// Everyone the address book lists, one per handle: a linked id and
+    /// the number it stands for, each with an entry, are one person with
+    /// both entries' names. A group has no handle and no card.
+    fn directory(&self, source_id: &str) -> Vec<NormalizedContact> {
+        let mut jids: Vec<&String> = self.book.keys().collect();
+        jids.sort();
+        let mut out: Vec<NormalizedContact> = Vec::new();
+        for c in jids.into_iter().filter_map(|j| self.contact(j, source_id)) {
+            match out.iter_mut().find(|held| held.key == c.key) {
+                None => out.push(c),
+                Some(held) => {
+                    for name in c.names {
+                        if !held.names.contains(&name) {
+                            held.names.push(name);
+                        }
+                    }
+                    held.org = held.org.take().or(c.org);
+                    held.title = held.title.take().or(c.title);
+                }
+            }
+        }
+        out
     }
 
     fn label(&self, jid: &str, inputs: &Inputs) -> String {
@@ -1269,6 +1274,16 @@ mod jid_names_tests {
         assert!(
             names.contact("bridge-crew@g.us", "wa").is_none(),
             "no handle"
+        );
+        let listed: Vec<(String, usize)> = names
+            .directory("wa")
+            .into_iter()
+            .map(|c| (c.key, c.names.len()))
+            .collect();
+        assert_eq!(
+            listed,
+            [("tel:+17015550101".to_string(), 4)],
+            "the number and its linked id are one card with every name; the group has none"
         );
     }
 

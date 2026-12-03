@@ -1337,9 +1337,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # Every person in the index, not the ones the checks here name. A
         # person is one record per source unless some documents knew less
         # of them than others: an AI chat or a texts backup whose account
-        # names nobody, a Slack document with no profile beside it. Any
-        # other name here is a field that differs by document, which is a
-        # copy of the person for each.
+        # names nobody, and a chat in a source that lists its people under
+        # `People` (Slack, Discord, Signal, WhatsApp, Beeper), which knows
+        # only the name it showed beside the card. Any other name here is
+        # a field that differs by document, which is a copy of the person
+        # for each.
         self.assertEqual(
             self._query(
                 self._index_db,
@@ -1348,9 +1350,39 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "HAVING count(*) > 1 ORDER BY 1;",
             ),
             [
+                "beeper|slack:T1701D/U0PICARD|2",
+                "beeper|slack:T1701D/U0WORF|2",
+                "beeper|tel:+15551234001|2",
                 "claude-api|me:self|2",
+                "discord|discord:170100000000000001|2",
+                "discord|discord:170100000000000002|2",
+                "discord|discord:170100000000000003|2",
+                "discord|discord:170100000000000004|2",
+                "discord|discord:170100000000000005|2",
+                "discord|discord:170100000000000006|2",
+                "discord|discord:170100000000000007|2",
+                "discord|discord:170100000000000008|2",
+                "discord|discord:170100000000000009|2",
+                "discord|discord:170100000000000011|2",
+                "discord|discord:170100000000000012|2",
+                "discord|discord:170100000000000013|2",
+                "discord|discord:170100000000000014|2",
+                "discord|discord:170100000000000016|2",
+                "discord|discord:170100000000000017|2",
+                "signal|tel:+17015550101|2",
+                "signal|tel:+17015550102|2",
+                "signal|tel:+17015550103|2",
+                "signal|tel:+17015550104|2",
+                "signal|tel:+17015550105|2",
+                "signal|tel:+17015550106|2",
+                "slack|slack:T_NCC1701D/U_DATA|2",
                 "slack|slack:T_NCC1701D/U_PICARD|2",
+                "slack|slack:T_NCC1701D/U_RIKER|2",
+                "slack|slack:T_NCC1701D/U_WORF|2",
                 "sms-backup-restore|me:self|2",
+                "whatsapp|tel:+17015550101|2",
+                "whatsapp|tel:+17015550102|2",
+                "whatsapp|tel:+17015550105|2",
             ],
             "the people the index holds more than one record of",
         )
@@ -1472,15 +1504,16 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         # Beeper knows a bridged Slack user by their Slack id, and links
         # the avatar the app had cached by its key, since its blob store
-        # holds it.
+        # holds it. The avatar is on the person's card; a chat's record of
+        # them has only the name it showed.
         self.assertEqual(
             self._query(
                 self._index_db,
                 "SELECT c.contact_key || '|' || "
-                "(coalesce(json_extract(c.contact_json, '$.photo_url'), '') LIKE "
+                "max(coalesce(json_extract(c.contact_json, '$.photo_url'), '') LIKE "
                 "'/data/beeper/ingest/ref/beeper_media_files/%') "
                 "FROM contact_records c WHERE c.source_id = 'beeper' "
-                "AND c.contact_key LIKE 'slack:%' ORDER BY 1;",
+                "AND c.contact_key LIKE 'slack:%' GROUP BY c.contact_key ORDER BY 1;",
             ),
             ["slack:T1701D/U0PICARD|0", "slack:T1701D/U0WORF|1"],
             "Beeper's Slack people, Worf with his avatar",
@@ -1491,6 +1524,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # themselves, keyed by the number — reached through a linked id
         # (Data writes as `…@lid`, mapped to his number) as well as the
         # number itself. Geordi has only a `wa_name`, and it still counts.
+        # Each is the record on the person's own card under `People`.
         self.assertEqual(
             self._query(
                 self._index_db,
@@ -1499,6 +1533,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "ON c.record_id = h.record_id "
                 "WHERE c.source_id = 'whatsapp' AND h.handle IN "
                 "('tel:+17015550101', 'tel:+17015550102', 'tel:+17015550103') "
+                "AND EXISTS (SELECT 1 FROM document_contacts d "
+                "WHERE d.record_id = c.record_id AND d.is_own_card) "
                 "ORDER BY 1;",
             ),
             [
@@ -1506,13 +1542,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 'tel:+17015550102|["Data"]',
                 'tel:+17015550103|["Geordi La Forge"]',
             ],
-            "WhatsApp's address book, as each chat's contacts",
+            "WhatsApp's address book, as each person's card",
         )
-        # What only the provider's account says: an address-book entry's
-        # company and title (the baseline has names and counts alone),
-        # and a name from given and family name. Troi only reacts, so she
-        # reaches the index as a reactor (no items written) under the
-        # account her entry gives.
+        # What only the provider's account says, on the person's card: an
+        # address-book entry's company and title (a chat's record has the
+        # name it showed alone), and a name from given and family name.
+        # Troi only reacts, and has her card all the same.
         self.assertEqual(
             self._query(
                 self._index_db,
@@ -1521,7 +1556,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "|| coalesce(json_extract(c.contact_json, '$.title'), '') "
                 "FROM contact_record_handles h JOIN contact_records c "
                 "ON c.record_id = h.record_id "
-                "WHERE c.source_id = 'whatsapp' AND h.handle = 'tel:+17015550102';",
+                "WHERE c.source_id = 'whatsapp' AND h.handle = 'tel:+17015550102' "
+                "AND EXISTS (SELECT 1 FROM document_contacts d "
+                "WHERE d.record_id = c.record_id AND d.is_own_card);",
             ),
             ["tel:+17015550102|Starfleet|Second Officer"],
             "Data's company and title, from the address book alone",
@@ -1536,7 +1573,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "ON c.record_id = h.record_id "
                 "JOIN document_contacts d ON d.record_id = c.record_id "
                 "JOIN documents m ON m.document_uuid = d.document_uuid "
-                "WHERE m.source_id = 'whatsapp' AND h.handle = 'tel:+17015550105';",
+                "WHERE m.source_id = 'whatsapp' AND h.handle = 'tel:+17015550105' "
+                "AND d.is_own_card;",
             ),
             ['tel:+17015550105|["Deanna Troi"]|Starfleet|Counselor'],
             "a WhatsApp reactor who writes nothing, under her address-book entry",
@@ -1630,7 +1668,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 self._blob_held(*address.groups()),
                 f"{name}'s photo is in the blob store",
             )
-        # Signal ties a number to an ACI: Riker's account carries both,
+        # Signal ties a number to an ACI: Riker's card carries both,
         # so a link made through either finds the other; Q, whom the
         # backup knows by ACI alone, has the ACI as his handle; Guinan,
         # known by PNI alone, has none and is not a person the index
@@ -1644,6 +1682,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "FROM contact_record_handles h JOIN contact_records c "
                 "ON c.record_id = h.record_id "
                 "WHERE c.source_id = 'signal' AND c.name IN ('Will Riker', 'Q', 'Guinan') "
+                "AND EXISTS (SELECT 1 FROM document_contacts d "
+                "WHERE d.record_id = c.record_id AND d.is_own_card) "
                 "ORDER BY 1;",
             ),
             [

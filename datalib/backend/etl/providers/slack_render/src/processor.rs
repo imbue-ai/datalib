@@ -11,9 +11,11 @@ use datalib_schema::providers::Provider;
 use std::collections::BTreeSet;
 
 use crate::render::render::{
-    containers, CONTAINERS_READ, CONTAINERS_RENDER_UNIT, RENDER_VERSION, SOURCE_LABEL,
+    containers, directory, people_profile, CONTAINERS_READ, CONTAINERS_RENDER_UNIT, PEOPLE_READ,
+    RENDER_VERSION, SOURCE_LABEL,
 };
 use crate::render::Shared;
+use datalib_etl_contact_common::{emit_directory, PEOPLE_RENDER_UNIT};
 use datalib_etl_slack_config::SlackRenderConfig;
 use std::path::Path;
 
@@ -80,6 +82,7 @@ impl SourceRender for SlackRender {
                 return Ok("rendered".into());
             }
             let parsed = parse_raw_json_dir(raw_path)?;
+            emit_people(ctx, &parsed.shared)?;
             emit_containers(ctx, &parsed.shared, || {
                 Ok(parsed
                     .threads
@@ -101,6 +104,7 @@ impl SourceRender for SlackRender {
             return Ok("rendered".into());
         };
         emit_containers(ctx, &store.shared, || store.conversations())?;
+        emit_people(ctx, &store.shared)?;
         let mut unparsed = store.unparsed.clone();
         let rendered = render_store(
             &store,
@@ -148,6 +152,22 @@ fn emit_containers(
         || Ok(containers(ctx.name, shared, &conversations()?)),
     )?;
     Ok(())
+}
+
+/// Each workspace's `People` and everyone's card in it.
+fn emit_people(ctx: &RenderCtx<'_>, shared: &Shared) -> Result<()> {
+    emit_directory(
+        ctx,
+        &Containers {
+            render_unit_key: PEOPLE_RENDER_UNIT,
+            reads: PEOPLE_READ,
+            provider: Provider::Slack,
+            source_label: SOURCE_LABEL,
+            render_version: RENDER_VERSION,
+        },
+        &people_profile(shared),
+        || Ok(directory(ctx.name, shared)),
+    )
 }
 
 #[cfg(test)]

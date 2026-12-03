@@ -22,6 +22,8 @@ expression: source.render()
   title: senior-staff
 00000000-0000-8be3-bd27-d8ce5e3dfc58  Discord Channel
   title: proposals
+00000000-0000-8c24-8fcc-733b78dd1097  People
+  title: People
 00000000-0000-8cf9-80ef-fb9ccd97feef  Discord Channel
   title: main-engineering
 00000000-0000-8f36-b9e1-cbb51e2df421  Discord Server
@@ -83,6 +85,13 @@ expression: source.render()
   from: discord:170100000000000001
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
+00000000-0000-8311-b29d-150cfabb40b5  Contact
+  title: Deanna Troi
+  name: People
+  name: picard@enterprise.starfleet
+  about: Deanna Troi
+  about: discord:170100000000000004
+  about: dtroi
 00000000-0000-8387-a510-ccc8e6476ff4  Discord Chat
   title: Barclay's project
   name: picard@enterprise.starfleet
@@ -166,6 +175,20 @@ expression: source.render()
   from: discord:170100000000000015
   name: picard@enterprise.starfleet
   author: deleted_user_47988
+00000000-0000-84d5-9a12-b24ee0f1dd40  Contact
+  title: Lwaxana Troi 💐
+  name: People
+  name: picard@enterprise.starfleet
+  about: Lwaxana Troi 💐
+  about: discord:170100000000000014
+  about: lwaxana_troi
+00000000-0000-85e8-967f-c7b5da7d9cbd  Contact
+  title: William T. Riker
+  name: People
+  name: picard@enterprise.starfleet
+  about: William T. Riker
+  about: discord:170100000000000002
+  about: wtriker
 00000000-0000-870e-abe4-247f6190bf94  Discord Chat
   title: ten-forward
   name: picard@enterprise.starfleet
@@ -254,6 +277,34 @@ expression: source.render()
   from: discord:170100000000000009
   name: picard@enterprise.starfleet
   author: Wesley Crusher
+00000000-0000-8715-8f34-f07f627de40e  Contact
+  title: Geordi La Forge
+  name: People
+  name: picard@enterprise.starfleet
+  about: Geordi La Forge
+  about: discord:170100000000000006
+  about: geordi
+00000000-0000-872b-87a6-31d26b53c4d2  Contact
+  title: AutoMod
+  name: People
+  name: picard@enterprise.starfleet
+  about: AutoMod
+  about: discord:170100000000000017
+00000000-0000-87d8-bb8f-d8b4a89dd5cc  Contact
+  title: Jean-Luc Picard
+  name: People
+  name: picard@enterprise.starfleet
+  about: Jean-Luc Picard
+  about: discord:170100000000000001
+  about: email:picard@enterprise.starfleet
+  about: jlpicard
+00000000-0000-8817-bb5a-f54b45f5bca1  Contact
+  title: Beverly Crusher
+  name: People
+  name: picard@enterprise.starfleet
+  about: Beverly Crusher
+  about: bevcrusher
+  about: discord:170100000000000007
 00000000-0000-882f-8e1b-4f2c65dd2cfe  Discord Chat
   title: Ship's Computer
   name: picard@enterprise.starfleet
@@ -263,6 +314,19 @@ expression: source.render()
   from: discord:170100000000000012
   name: picard@enterprise.starfleet
   author: Ship's Computer
+00000000-0000-8868-b9d9-f05c75539b1c  Contact
+  title: Ship's Computer
+  name: People
+  name: picard@enterprise.starfleet
+  about: Ship's Computer
+  about: discord:170100000000000012
+00000000-0000-8888-bf9f-145be8c3cf31  Contact
+  title: Wesley Crusher
+  name: People
+  name: picard@enterprise.starfleet
+  about: Wesley Crusher
+  about: discord:170100000000000009
+  about: wesley_c
 00000000-0000-88dc-9673-98f058735e2a  Discord Chat
   title: bridge
   name: picard@enterprise.starfleet
@@ -515,6 +579,20 @@ expression: source.render()
   from: discord:170100000000000003
   name: picard@enterprise.starfleet
   author: Data
+00000000-0000-8a20-a33d-55e455eb72fa  Contact
+  title: Boothby
+  name: People
+  name: picard@enterprise.starfleet
+  about: Boothby
+  about: boothby
+  about: discord:170100000000000016
+00000000-0000-8a61-a56c-880768e14dde  Contact
+  title: Data
+  name: People
+  name: picard@enterprise.starfleet
+  about: Data
+  about: discord:170100000000000003
+  about: soong_type
 00000000-0000-8ab9-aecb-bacd8a8fb87a  Discord Chat
   title: grounds
   name: picard@enterprise.starfleet
@@ -543,6 +621,20 @@ expression: source.render()
   from: discord:170100000000000006
   name: picard@enterprise.starfleet
   author: Geordi La Forge
+00000000-0000-8b8e-b180-fe07c5e49b22  Contact
+  title: Guinan
+  name: People
+  name: picard@enterprise.starfleet
+  about: Guinan
+  about: discord:170100000000000008
+  about: guinan
+00000000-0000-8ba4-a486-3c3de4a7f77c  Contact
+  title: Miles O'Brien
+  name: People
+  name: picard@enterprise.starfleet
+  about: Miles O'Brien
+  about: discord:170100000000000011
+  about: transporter3
 00000000-0000-8bba-b3b7-86f74408e81f  Discord Chat
   title: senior-staff
   name: picard@enterprise.starfleet
@@ -571,6 +663,13 @@ expression: source.render()
   from: discord:170100000000000004
   name: picard@enterprise.starfleet
   author: Deanna Troi
+00000000-0000-8c20-a1f2-a6c7c557340d  Contact
+  title: Worf
+  name: People
+  name: picard@enterprise.starfleet
+  about: Worf
+  about: discord:170100000000000005
+  about: worf.of.mogh
 00000000-0000-8c9b-8eba-a14693148f5b  Discord Chat
   title: Holodeck 3
   name: picard@enterprise.starfleet
@@ -584,6 +683,13 @@ expression: source.render()
   from: discord:170100000000000006
   name: picard@enterprise.starfleet
   author: Geordi La Forge
+00000000-0000-8cc6-930e-82d43560b572  Contact
+  title: Q *the* <b>Omnipotent</b>
+  name: People
+  name: picard@enterprise.starfleet
+  about: Q *the* <b>Omnipotent</b>
+  about: discord:170100000000000013
+  about: q
 00000000-0000-8db4-be4b-b499290baa11  Discord Chat
   title: Log: discussion
   name: picard@enterprise.starfleet
@@ -609,6 +715,12 @@ expression: source.render()
   from: discord:170100000000000004
   name: picard@enterprise.starfleet
   author: Deanna Troi
+00000000-0000-8de9-9372-33794d9cebad  Contact
+  title: deleted_user_47988
+  name: People
+  name: picard@enterprise.starfleet
+  about: deleted_user_47988
+  about: discord:170100000000000015
 00000000-0000-8e94-9c06-b7dad21b31e7  Discord Chat
   title: The nebula, on approach
   name: picard@enterprise.starfleet
@@ -674,3 +786,9 @@ expression: source.render()
   from: discord:170100000000000002
   name: picard@enterprise.starfleet
   author: William T. Riker
+00000000-0000-8f1d-b251-fb632b1bfea7  Contact
+  title: Broccoli
+  name: People
+  name: picard@enterprise.starfleet
+  about: Broccoli
+  about: discord:170100000000000010

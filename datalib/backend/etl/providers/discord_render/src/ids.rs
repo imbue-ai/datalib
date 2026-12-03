@@ -14,6 +14,8 @@ pub const KIND_CHANNEL: &str = "channel";
 pub const KIND_CONVERSATION: &str = "conversation";
 pub const KIND_MESSAGE: &str = "message";
 pub const KIND_REACTION: &str = "reaction";
+pub const KIND_PEOPLE: &str = "people";
+pub const KIND_USER: &str = "user";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
 
@@ -35,6 +37,17 @@ pub fn channel(source_id: &str, channel_id: &str) -> Identity {
 /// message's. Its row's stamps are derived from what is in it.
 pub fn conversation(source_id: &str, channel_id: &str) -> Identity {
     IDS.mint(source_id, KIND_CONVERSATION, channel_id.to_string(), None)
+}
+
+/// The place every user's card is filed under, one per source: Discord
+/// lists users across its servers, and has no record of the list.
+pub fn people(source_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_PEOPLE, KIND_PEOPLE.to_string(), None)
+}
+
+/// A user's card, by the key it records: their `discord:` handle.
+pub fn user(source_id: &str, handle: &str) -> Identity {
+    IDS.mint(source_id, KIND_USER, handle.to_string(), None)
 }
 
 pub fn message(source_id: &str, message_id: &str) -> Identity {

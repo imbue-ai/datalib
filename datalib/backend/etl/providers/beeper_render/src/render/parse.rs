@@ -32,11 +32,11 @@ const FORWARD_TABLES: &[&str] = &[
     "mx_reactions",
 ];
 
-const MEDIA_FILES: &str = "beeper_media_files";
+pub(crate) const MEDIA_FILES: &str = "beeper_media_files";
 
 /// A person's phone numbers and addresses; its key leads with no room,
 /// so a change reaches the rooms its person is in.
-const IDENTIFIERS: &str = "participant_identifiers";
+pub(crate) const IDENTIFIERS: &str = "participant_identifiers";
 
 #[derive(Debug, Clone)]
 pub struct Room {
@@ -156,6 +156,9 @@ pub struct ParsedBeeper {
     /// Chats holding messages on an account no bridge here reads, by what
     /// the account id says it is.
     pub unlisted_chats: BTreeMap<String, usize>,
+    /// Everyone in a room this source renders, one per Matrix id, when
+    /// the directory was asked for.
+    pub directory: Vec<Person>,
 }
 
 /// Open the raw store beside `input` and produce one [`DocRenderUnit`] per
@@ -165,6 +168,7 @@ pub fn parse(
     source_id: &str,
     networks: Option<&[String]>,
     range: RawRange<'_>,
+    with_directory: bool,
 ) -> Result<ParsedBeeper> {
     let db_path = doltlite_raw::db_path_for(input);
     if !db_path.is_file() {
@@ -191,6 +195,7 @@ pub fn parse(
                     networks,
                     range,
                     reader.pin(),
+                    with_directory,
                 )
                 .await
             } else {
@@ -211,6 +216,7 @@ async fn load(
     networks: Option<&[String]>,
     range: RawRange<'_>,
     pin: &datalib_etl::pin::Pin,
+    with_directory: bool,
 ) -> Result<ParsedBeeper> {
     let mut unlisted_chats: BTreeMap<String, usize> = BTreeMap::new();
     for account in sql!(
@@ -445,7 +451,24 @@ async fn load(
         ))
     });
 
+    let directory = if with_directory {
+        let every_room: Vec<&str> = rooms.keys().map(String::as_str).collect();
+        let by_room = self::people(
+            pool,
+            &serde_json::to_string(&every_room)?,
+            &rooms,
+            &media,
+            &mut HashMap::new(),
+        )
+        .await?;
+        let by_room: BTreeMap<String, Vec<Person>> = by_room.into_iter().collect();
+        one_per_person(by_room.into_values().flatten())
+    } else {
+        Vec::new()
+    };
+
     Ok(ParsedBeeper {
+        directory,
         unlisted_chats,
         docs: render_unit(events.into_iter().map(|(room, _, e)| (room, e))),
         people,
@@ -547,6 +570,36 @@ async fn people(
         });
     }
     Ok(out)
+}
+
+/// Each Matrix id once, with every name, handle and avatar its rooms
+/// gave it, the first room's first; the account wherever any room said
+/// so. In Matrix id order.
+fn one_per_person(people: impl Iterator<Item = Person>) -> Vec<Person> {
+    let mut by_mxid: BTreeMap<String, Person> = BTreeMap::new();
+    for p in people {
+        match by_mxid.get_mut(&p.mxid) {
+            None => {
+                by_mxid.insert(p.mxid.clone(), p);
+            }
+            Some(held) => {
+                for name in p.names {
+                    if !held.names.contains(&name) {
+                        held.names.push(name);
+                    }
+                }
+                for handle in p.handles {
+                    if !held.handles.contains(&handle) {
+                        held.handles.push(handle);
+                    }
+                }
+                held.handle = held.handle.take().or(p.handle);
+                held.avatar = held.avatar.take().or(p.avatar);
+                held.is_self |= p.is_self;
+            }
+        }
+    }
+    by_mxid.into_values().collect()
 }
 
 /// The Slack user a bridged Slack account's Matrix id names. The bridge

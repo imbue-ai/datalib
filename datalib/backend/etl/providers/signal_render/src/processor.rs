@@ -4,12 +4,15 @@
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
+use datalib_etl_contact_common::{emit_directory, PEOPLE_RENDER_UNIT};
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_etl_signal_config::SignalRenderConfig;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use std::path::Path;
+
+use crate::render::people::{directory, PEOPLE_READ};
 
 pub fn plan_render(
     ctx: PlanContext,
@@ -84,6 +87,19 @@ impl SourceRender for SignalRender {
             })
             .collect();
         ctx.report_entity_problems(&ReadScope::Whole(vec!["chats"]), &orphan_rows)?;
+        let people = crate::render::people::people_profile();
+        emit_directory(
+            ctx,
+            &Containers {
+                render_unit_key: PEOPLE_RENDER_UNIT,
+                reads: PEOPLE_READ,
+                provider: crate::render::render::PROVIDER,
+                source_label: crate::render::render::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            &people,
+            || Ok(directory(ctx.name, &parsed.recipients)),
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let summary = render_all(
             &parsed,

@@ -13,7 +13,7 @@ use datalib_etl::run_problems;
 use datalib_etl::stop::StopFlag;
 use datalib_etl_beeper::ingest::{self, RawDb};
 use datalib_etl_beeper_render::render::parse::{parse, ParsedBeeper};
-use datalib_etl_beeper_render::render::{ids, render_all, RenderSummary};
+use datalib_etl_beeper_render::render::{ids, people, render_all, RenderSummary};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
@@ -62,7 +62,7 @@ impl Fixture {
     }
 
     fn parse(&self, networks: Option<&[String]>) -> Result<ParsedBeeper> {
-        parse(&self.raw, "tng", networks, RawRange::cold())
+        parse(&self.raw, "tng", networks, RawRange::cold(), true)
     }
 
     fn render(&self) -> Result<(RenderSummary, Vec<RenderedDocument>)> {
@@ -465,34 +465,60 @@ async fn people_are_written_by_their_handles() -> Result<()> {
     Ok(())
 }
 
-/// Each person with a handle is a source contact, with their avatar
+/// Each person with a handle is a card under `People`, with their avatar
 /// linked where the app had cached it and the blob store holds it; a
 /// chat with no name of its own is called by its other person.
 #[tokio::test(flavor = "multi_thread")]
-async fn people_are_contacts_with_their_avatars() -> Result<()> {
+async fn people_are_cards_with_their_avatars() -> Result<()> {
     let fx = Fixture::new();
     fx.ingest().await?;
     let (_, docs) = fx.render()?;
-    let contact = |network: &str, key: &str| {
-        docs.iter()
-            .filter(|d| bridged(d, network))
+    let (places, cards) =
+        people::directory("tng", &fx.parse(None)?.directory, &dr::db_path_for(&fx.raw))?;
+    let place = ids::people("tng").uuid;
+    assert_eq!(
+        places.iter().map(|p| p.uuid.as_str()).collect::<Vec<_>>(),
+        [place.as_str()]
+    );
+    assert!(cards
+        .iter()
+        .all(|c| c.address_book.as_ref().map(|b| b.uuid.as_str()) == Some(place.as_str())));
+    let mut rendered = Vec::new();
+    datalib_etl_contact_common::render_all(
+        &people::people_profile(),
+        &cards,
+        "tng",
+        &Progress::noop(),
+        &mut |d| {
+            rendered.push(d);
+            Ok(())
+        },
+    )?;
+    let contact = |key: &str| {
+        rendered
+            .iter()
             .flat_map(|d| d.contacts.iter())
             .find(|c| c.key == key)
-            .unwrap_or_else(|| panic!("no contact {key} bridged to {network}"))
+            .unwrap_or_else(|| panic!("no card for {key}"))
     };
-    let worf = contact("Slack", "slack:T1701D/U0WORF");
+    assert!(
+        contact("slack:T1701D/U0PICARD").account,
+        "the account's own card is the account"
+    );
+    assert!(!contact("slack:T1701D/U0WORF").account);
+    let worf = contact("slack:T1701D/U0WORF");
     assert_eq!(worf.names, ["Worf"]);
     let url = worf.photo_url.as_deref().expect("Worf's avatar is served");
     let key = datalib_blob_store::parse_ref_address(url).expect("linked by its key");
     assert_eq!(key.edge, ingest::MEDIA_FILES, "{url}");
     assert!(fx.holds(&key.r).await?, "and the key resolves: {url}");
 
-    let data = contact("Signal", "tel:+15551234001");
+    let data = contact("tel:+15551234001");
     assert!(
         data.photo_url.is_some(),
         "Data's on-device avatar is served"
     );
-    let riker = contact("Google Chat", "email:riker@enterprise.org");
+    let riker = contact("email:riker@enterprise.org");
     assert_eq!(riker.photo_url, None, "Riker has no avatar");
 
     let data_md = md_of(&docs, "Signal", DATA_ROOM);

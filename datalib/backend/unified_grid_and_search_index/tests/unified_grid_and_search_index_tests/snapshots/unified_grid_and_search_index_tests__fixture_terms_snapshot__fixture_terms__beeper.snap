@@ -2,6 +2,28 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-8179-822e-ee7e07e1c6b8  People
+  title: People
+00000000-0000-8010-b006-a49061cc4723  Contact
+  title: Dr. Beverly Crusher
+  name: People
+  about: Dr. Beverly Crusher
+  about: tel:+15551234002
+00000000-0000-81cb-929d-6d1493dc6613  Contact
+  title: William T. Riker
+  name: People
+  about: William T. Riker
+  about: email:riker@enterprise.org
+00000000-0000-81ef-b929-5946c4e64e75  Contact
+  title: Mr. Data
+  name: People
+  about: Mr. Data
+  about: tel:+15551234001
+00000000-0000-8349-8150-bd1e31e3b559  Contact
+  title: Worf
+  name: People
+  about: Worf
+  about: slack:T1701D/U0WORF
 00000000-0000-8594-aca2-4aa5aabd1723  Signal Chat
   title: Dr. Beverly Crusher
   name: local-signal_ba_TNG
@@ -37,6 +59,11 @@ expression: source.render()
   from: email:riker@enterprise.org
   name: googlechat
   author: William T. Riker
+00000000-0000-8861-8b04-0029f3283504  Contact
+  title: Jean-Luc Picard
+  name: People
+  about: Jean-Luc Picard
+  about: slack:T1701D/U0PICARD
 00000000-0000-8b2d-bd38-e68431f325dd  Signal Chat
   title: Bridge crew
   name: local-signal_ba_TNG
