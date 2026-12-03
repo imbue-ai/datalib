@@ -48,7 +48,12 @@
     { "id": 16, "chat_row_id": 102, "from_me": 1, "key_id": "TNG0016", "sender_jid_row_id": 1, "timestamp": 12442119300000, "message_type": 0, "text_data": "Ask away, Data." },
     { "id": 17, "chat_row_id": 103, "from_me": 0, "key_id": "TNG0017", "sender_jid_row_id": 8, "timestamp": 12442119360000, "message_type": 0, "text_data": "Is this the Enterprise? Wrong number, sorry." },
     { "id": 18, "chat_row_id": 104, "from_me": 0, "key_id": "TNG0018", "sender_jid_row_id": 9, "timestamp": 12442119420000, "message_type": 0, "text_data": "Sir, I request permission to run a tactical drill." },
-    { "id": 19, "chat_row_id": 102, "from_me": 1, "key_id": "TNG0019", "sender_jid_row_id": 1, "timestamp": 12442119330000, "message_type": 1, "text_data": null, "media": { "mime_type": "image/jpeg", "file_path": "Media/WhatsApp Images/Sent/bridge-viewscreen.jpg", "file_size": 384, "media_caption": "Forwarded: the vessel on the viewscreen. Your assessment, Data?", "width": 1920, "height": 1080 } }
+    { "id": 19, "chat_row_id": 102, "from_me": 1, "key_id": "TNG0019", "sender_jid_row_id": 1, "timestamp": 12442119330000, "message_type": 1, "text_data": null, "media": { "mime_type": "image/jpeg", "file_path": "Media/WhatsApp Images/Sent/bridge-viewscreen.jpg", "file_size": 384, "media_caption": "Forwarded: the vessel on the viewscreen. Your assessment, Data?", "width": 1920, "height": 1080 } },
+    { "id": 20, "chat_row_id": 101, "from_me": 0, "key_id": "TNG0020", "sender_jid_row_id": 2, "timestamp": 12442119480000, "message_type": 90, "text_data": null, "call": { "jid_row_id": 2, "video_call": false, "duration": 0, "call_result": 2 } },
+    { "id": 21, "chat_row_id": 101, "from_me": 1, "key_id": "TNG0021", "sender_jid_row_id": 1, "timestamp": 12442119540000, "message_type": 90, "text_data": null, "call": { "jid_row_id": 2, "video_call": true, "duration": 252, "call_result": 5 } },
+    { "id": 22, "chat_row_id": 101, "from_me": 0, "key_id": "TNG0022", "sender_jid_row_id": 2, "timestamp": 12442119600000, "message_type": 15, "text_data": null },
+    { "id": 23, "chat_row_id": 102, "from_me": 0, "key_id": "TNG0023", "sender_jid_row_id": 7, "timestamp": 12442119660000, "message_type": 5, "text_data": null, "location": { "latitude": 37.8, "longitude": -122.47, "place_name": "Starfleet Academy", "place_address": "Presidio, San Francisco" } },
+    { "id": 24, "chat_row_id": 104, "from_me": 0, "key_id": "TNG0024", "sender_jid_row_id": 9, "timestamp": 12442119720000, "message_type": 87, "text_data": null }
   ],
   "reactions": [
     { "parent_message_id": 8, "from_me": 0, "sender_jid_row_id": 2, "reaction": "🫡", "timestamp": 12442118880000, "key_id": "REACT001" },

@@ -110,6 +110,33 @@ struct MessageSpec {
     text_data: Option<String>,
     #[serde(default)]
     media: Option<MediaSpec>,
+    /// A call: a `call_log` row, and the `message_call_log` row that
+    /// points this message at it.
+    #[serde(default)]
+    call: Option<CallSpec>,
+    /// A place sent: a `message_location` row.
+    #[serde(default)]
+    location: Option<LocationSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CallSpec {
+    /// The other side of the call.
+    jid_row_id: i64,
+    video_call: bool,
+    /// Seconds; 0 for a call nobody picked up.
+    duration: i64,
+    call_result: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct LocationSpec {
+    latitude: f64,
+    longitude: f64,
+    #[serde(default)]
+    place_name: Option<String>,
+    #[serde(default)]
+    place_address: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -503,6 +530,48 @@ async fn create_msgstore_schema(pool: &SqlitePool) -> Result<()> {
             media_transcode_quality INTEGER DEFAULT 0,
             is_offloaded INTEGER
         )",
+        "CREATE TABLE message_location (
+            message_row_id INTEGER PRIMARY KEY,
+            chat_row_id INTEGER,
+            latitude REAL,
+            longitude REAL,
+            place_name TEXT,
+            place_address TEXT,
+            url TEXT,
+            live_location_share_duration INTEGER,
+            live_location_sequence_number INTEGER,
+            live_location_final_latitude REAL,
+            live_location_final_longitude REAL,
+            live_location_final_timestamp INTEGER,
+            map_download_status INTEGER
+        )",
+        "CREATE TABLE call_log (
+            _id INTEGER PRIMARY KEY AUTOINCREMENT,
+            jid_row_id INTEGER,
+            from_me INTEGER,
+            call_id TEXT,
+            transaction_id INTEGER,
+            timestamp INTEGER,
+            video_call INTEGER,
+            duration INTEGER,
+            call_result INTEGER,
+            is_dnd_mode_on INTEGER,
+            bytes_transferred INTEGER,
+            group_jid_row_id INTEGER NOT NULL DEFAULT 0,
+            is_joinable_group_call INTEGER,
+            call_creator_device_jid_row_id INTEGER NOT NULL DEFAULT 0,
+            call_random_id TEXT,
+            call_link_row_id INTEGER NOT NULL DEFAULT 0,
+            call_type INTEGER,
+            offer_silence_reason INTEGER,
+            scheduled_id TEXT,
+            telecom_uuid TEXT,
+            terminated_by_device_switch INTEGER
+        )",
+        "CREATE TABLE message_call_log (
+            message_row_id INTEGER PRIMARY KEY,
+            call_log_row_id INTEGER NOT NULL UNIQUE
+        )",
         "CREATE TABLE message_add_on (
             _id INTEGER PRIMARY KEY,
             chat_row_id INTEGER,
@@ -694,6 +763,51 @@ async fn insert_messages(pool: &SqlitePool, messages: &[MessageSpec]) -> Result<
             .execute(pool)
             .await
             .context("insert message_media")?;
+        }
+        if let Some(call) = &m.call {
+            let call_row: i64 = sql!(
+                "whatsapp.fixture.insert_call_log",
+                "INSERT INTO call_log (jid_row_id, from_me, call_id, timestamp, video_call, \
+                    duration, call_result) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING _id"
+            )
+            .query_scalar()
+            .bind(call.jid_row_id)
+            .bind(m.from_me)
+            .bind(format!("call-{}", m.key_id))
+            .bind(m.timestamp)
+            .bind(call.video_call)
+            .bind(call.duration)
+            .bind(call.call_result)
+            .fetch_one(pool)
+            .await
+            .context("insert call_log")?;
+            sql!(
+                "whatsapp.fixture.insert_message_call_log",
+                "INSERT INTO message_call_log (message_row_id, call_log_row_id) VALUES (?, ?)"
+            )
+            .query()
+            .bind(id)
+            .bind(call_row)
+            .execute(pool)
+            .await
+            .context("insert message_call_log")?;
+        }
+        if let Some(at) = &m.location {
+            sql!(
+                "whatsapp.fixture.insert_message_location",
+                "INSERT INTO message_location (message_row_id, chat_row_id, latitude, longitude, \
+                    place_name, place_address) VALUES (?, ?, ?, ?, ?, ?)"
+            )
+            .query()
+            .bind(id)
+            .bind(m.chat_row_id)
+            .bind(at.latitude)
+            .bind(at.longitude)
+            .bind(&at.place_name)
+            .bind(&at.place_address)
+            .execute(pool)
+            .await
+            .context("insert message_location")?;
         }
     }
     Ok(map)

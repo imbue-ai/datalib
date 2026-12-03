@@ -95,11 +95,23 @@ title: Data | text: Me — Sat 11 Apr 2364 00:15
 bridge-viewscreen.jpg
 
 
+--- chunk 3
+title: Data | text: Data <+17015550102> — Sat 11 Apr 2364 00:21
+
+Location: Starfleet Academy, Presidio, San Francisco (37.8, -122.47)
+
+
 === whatsapp 00000000-0000-8b1c-9241-3a10a9e8b6d0 Worf
 --- chunk 0
 title: Worf | text: Worf <+17015550104> — Sat 11 Apr 2364 00:17
 
 Sir, I request permission to run a tactical drill.
+
+
+--- chunk 1
+title: Worf | text: Worf <+17015550104> — Sat 11 Apr 2364 00:22
+
+A WhatsApp message of a kind Datalib cannot show yet (type 87)
 
 
 === whatsapp 00000000-0000-8d08-85b0-d2533cc3a460 William Riker
@@ -119,3 +131,21 @@ Come in, Number One.
 title: William Riker | text: William Riker <+17015550101> — Sat 11 Apr 2364 00:12
 
 holodeck-poker-night.jpg
+
+
+--- chunk 3
+title: William Riker | text: William Riker <+17015550101> — Sat 11 Apr 2364 00:18
+
+Missed voice call from William Riker
+
+
+--- chunk 4
+title: William Riker | text: Me — Sat 11 Apr 2364 00:19
+
+Video call to William Riker, 4:12
+
+
+--- chunk 5
+title: William Riker | text: William Riker <+17015550101> — Sat 11 Apr 2364 00:20
+
+William Riker deleted a message

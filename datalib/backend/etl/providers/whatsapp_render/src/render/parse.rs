@@ -23,7 +23,7 @@ use datalib_etl_chat_common::{
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_etl_whatsapp::schema_raw::WaMediaFileRow;
 use datalib_handle::Handle;
-use datalib_schema::problems::{Problem, Reason};
+use datalib_schema::problems::{Problem, Reason, Severity};
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
@@ -60,11 +60,33 @@ impl Dropped {
         }
     }
 
+    /// A system notice whose chat the backup no longer has, as a deleted
+    /// chat leaves behind: there is nowhere to show it, and nothing in it
+    /// to lose.
+    fn notice_without_chat(rowid: i64, chat_row_id: i64) -> Self {
+        Dropped {
+            table: "message",
+            rowid,
+            problem: Problem::lossy_explained(
+                "system_notice_without_chat",
+                None,
+                &format!(
+                    "a system notice in chat_row_id {chat_row_id}, which the backup no longer has"
+                ),
+            )
+            .severity(Severity::Info),
+        }
+    }
+
     /// The sweep key, spelled as `Unparsed::entity_id` spells one.
     pub fn entity_id(&self) -> String {
         format!("{}:{}", self.table, self.rowid)
     }
 }
+
+/// The `message_type` of a system notice: "messages are end-to-end
+/// encrypted", "you added …", its text most often empty.
+const SYSTEM_NOTICE: i64 = 7;
 
 /// The natural key of a message, resolved from its rowid.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -223,13 +245,20 @@ async fn parse_async(
         let Some(&idx) = chat_idx_by_rowid.get(&chat_row_id) else {
             // Every msgstore ships a synthetic seed row at `_id=1` — an
             // Android schema artifact, not a message.
-            if chat_row_id != -1 || key_id != "-1" {
-                dropped.push(Dropped::new(
-                    "message",
-                    rowid,
-                    &format!("its chat_row_id {chat_row_id} names no chat this render kept"),
-                ));
+            if chat_row_id == -1 && key_id == "-1" {
+                continue;
             }
+            dropped.push(
+                if r.get::<Option<i64>, _>("message_type") == Some(SYSTEM_NOTICE) {
+                    Dropped::notice_without_chat(rowid, chat_row_id)
+                } else {
+                    Dropped::new(
+                        "message",
+                        rowid,
+                        &format!("its chat_row_id {chat_row_id} names no chat this render kept"),
+                    )
+                },
+            );
             continue;
         };
         let key = MsgKey {
@@ -325,6 +354,9 @@ async fn parse_async(
                 key: file_path.as_deref().map(FileKey::of::<WaMediaFileRow>),
             });
     }
+
+    // What a call's or a location's own table says of it, by message rowid.
+    let mut details = load_details(&pool).await?;
 
     // 4) Reactions: an add-on row keyed like a message, plus its emoji.
     let react_rows = sql!(
@@ -439,6 +471,10 @@ async fn parse_async(
             },
             integer_order,
         );
+        let detail = details.remove(&rowid);
+        if let Some(d) = &detail {
+            d.declare(rowid, &chats[idx].inputs);
+        }
         let mut item = build_item(
             source_id,
             key,
@@ -446,6 +482,8 @@ async fn parse_async(
             r,
             &names,
             &chats[idx].inputs,
+            &chats[idx].display,
+            detail.as_ref(),
             media_by_msg.remove(key).unwrap_or_default(),
             reactions_by_parent.remove(key).unwrap_or_default(),
             unread,
@@ -527,6 +565,8 @@ fn build_item(
     r: &sqlx::sqlite::SqliteRow,
     names: &JidNames,
     inputs: &Inputs,
+    chat_display: &str,
+    detail: Option<&Detail>,
     attachments: Vec<NormalizedAttachment>,
     reactions: Vec<NormalizedReaction>,
     unread: bool,
@@ -554,27 +594,25 @@ fn build_item(
         names.handle(sender_jid.as_deref().unwrap_or(&key.chat_jid))
     };
 
-    // WhatsApp message_type codes (Android schema):
-    //   0  text
-    //   1  image
-    //   2  audio
-    //   3  video
-    //   9  document
-    //  13  animated gif
-    //  20  sticker
-    //  50+ system events (chat_renamed etc.)
-    // A message with a `message_media` row is an Attachment whatever its
-    // type; without one, a type of 50 or more is System and every other
-    // type, a media type included, is Text.
-    let kind = if !attachments.is_empty() {
-        ItemKind::Attachment
-    } else {
-        match message_type.unwrap_or(0) {
-            0 => ItemKind::Text,
-            mt if mt >= 50 => ItemKind::System,
-            _ => ItemKind::Text,
-        }
+    let peer = match detail {
+        Some(Detail::Call(call)) if !call.in_group => call
+            .peer_jid
+            .as_deref()
+            .map(|j| names.label(j, inputs))
+            .unwrap_or_else(|| chat_display.to_string()),
+        _ => chat_display.to_string(),
     };
+    let body = body_of(
+        message_type.unwrap_or(0),
+        text_data,
+        !attachments.is_empty(),
+        detail,
+        Who {
+            from_me: key.from_me == 1,
+            author: &author_display,
+            peer: &peer,
+        },
+    );
 
     let id = ids::message(
         source_id,
@@ -594,12 +632,12 @@ fn build_item(
         // `docs/dev/data_architecture_parse_and_render.md` §6.
         date_ms: timestamp,
         date_offset_secs: None,
-        text: text_data,
-        kind,
+        text: body.text,
+        kind: body.kind,
         attachments,
         reactions,
         labels: Vec::new(),
-        system_note: None,
+        system_note: body.system_note,
         source_url: None,
         kind_label: None,
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
@@ -612,8 +650,311 @@ fn build_item(
             .into_iter()
             .collect(),
         mentions: Vec::new(),
-        problems: Vec::new(),
+        problems: body.problem.into_iter().collect(),
     }
+}
+
+// WhatsApp for Android's `message.message_type` codes. WhatsApp publishes
+// none of them. 0-3, 5, 7, 9 and 16 are from The Binary Hick, "New
+// msgstore, Who Dis?" (2022), and 4 and 15 from Belkasoft, "Android
+// WhatsApp Forensics. Part II". The rest, and 15 and 16 again, are from
+// which side tables a real backup's rows of each type join: 13 and 20
+// only `message_media`, 15 `message_revoked`, 16 `message_location`, 90
+// `message_call_log` (every one), 99 `message_album`. A call or a place is
+// drawn from its own table's row whatever its type.
+const TEXT: i64 = 0;
+const IMAGE: i64 = 1;
+const AUDIO: i64 = 2;
+const VIDEO: i64 = 3;
+const CONTACT_CARD: i64 = 4;
+const LOCATION: i64 = 5;
+const DOCUMENT: i64 = 9;
+const GIF: i64 = 13;
+/// "This message was deleted": the row stays, its content gone.
+const DELETED: i64 = 15;
+const LIVE_LOCATION: i64 = 16;
+const STICKER: i64 = 20;
+const CALL: i64 = 90;
+/// An album: a row that groups the media messages after it, with nothing
+/// of its own to show.
+const ALBUM: i64 = 99;
+/// Types from here up are system events in older backups (a chat renamed,
+/// a member added); one that carries text is drawn as a system line.
+const FIRST_SYSTEM_EVENT: i64 = 50;
+
+/// What a message is besides its `message` row, from its own table.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Detail {
+    Call(Call),
+    Location(Location),
+}
+
+/// A call, from `call_log` through `message_call_log`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    call_log_id: i64,
+    /// Who was called, or who called, and their `jid` row.
+    peer_jid: Option<String>,
+    peer_jid_row_id: Option<i64>,
+    video: bool,
+    duration_s: i64,
+    /// A group call, which names the chat rather than a person.
+    in_group: bool,
+}
+
+/// A place sent, from `message_location`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Location {
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+    /// Where a live location was when its sharing ended.
+    final_latitude: Option<f64>,
+    final_longitude: Option<f64>,
+    place_name: Option<String>,
+    place_address: Option<String>,
+    url: Option<String>,
+}
+
+impl Detail {
+    fn declare(&self, message_rowid: i64, inputs: &Inputs) {
+        match self {
+            Detail::Call(call) => {
+                inputs.read("message_call_log", &message_rowid.to_string());
+                inputs.read("call_log", &call.call_log_id.to_string());
+                if let Some(jid) = call.peer_jid_row_id {
+                    inputs.read("jid", &jid.to_string());
+                }
+            }
+            Detail::Location(_) => inputs.read("message_location", &message_rowid.to_string()),
+        }
+    }
+}
+
+/// Every call and location, by the rowid of the message that shows it.
+/// A backup from a WhatsApp too old to have one of the tables has none.
+async fn load_details(pool: &SqlitePool) -> Result<HashMap<i64, Detail>> {
+    let mut out = HashMap::new();
+    if table_exists(pool, "message_call_log").await? && table_exists(pool, "call_log").await? {
+        let rows = sql!(
+            "whatsapp_render.list_calls",
+            "SELECT m.message_row_id, c._id AS call_id, \
+                    coalesce(j.raw_string, j.user || '@' || j.server) AS peer_jid, \
+                    c.jid_row_id, c.video_call, c.duration, c.group_jid_row_id \
+             FROM message_call_log m \
+             JOIN call_log c ON c._id = m.call_log_row_id \
+             LEFT JOIN jid j ON j._id = c.jid_row_id"
+        )
+        .query()
+        .fetch_all(pool)
+        .await
+        .context("select call_log")?;
+        for r in &rows {
+            out.insert(
+                r.get::<i64, _>("message_row_id"),
+                Detail::Call(Call {
+                    call_log_id: r.get("call_id"),
+                    peer_jid: r.get("peer_jid"),
+                    peer_jid_row_id: r.get("jid_row_id"),
+                    video: r.get::<Option<i64>, _>("video_call").unwrap_or(0) != 0,
+                    duration_s: r.get::<Option<i64>, _>("duration").unwrap_or(0),
+                    // 0 where the call was not a group's.
+                    in_group: r.get::<Option<i64>, _>("group_jid_row_id").unwrap_or(0) > 0,
+                }),
+            );
+        }
+    }
+    if table_exists(pool, "message_location").await? {
+        let rows = sql!(
+            "whatsapp_render.list_locations",
+            "SELECT message_row_id, latitude, longitude, live_location_final_latitude, \
+                    live_location_final_longitude, place_name, place_address, url \
+             FROM message_location"
+        )
+        .query()
+        .fetch_all(pool)
+        .await
+        .context("select message_location")?;
+        for r in &rows {
+            out.insert(
+                r.get::<i64, _>("message_row_id"),
+                Detail::Location(Location {
+                    latitude: r.get("latitude"),
+                    longitude: r.get("longitude"),
+                    final_latitude: r.get("live_location_final_latitude"),
+                    final_longitude: r.get("live_location_final_longitude"),
+                    place_name: r.get("place_name"),
+                    place_address: r.get("place_address"),
+                    url: r.get("url"),
+                }),
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// Who a line about a message names: the account, the author, and the
+/// other side of a call the account made.
+struct Who<'a> {
+    from_me: bool,
+    author: &'a str,
+    peer: &'a str,
+}
+
+/// How a message draws: its kind, its text or system line, and the problem
+/// when render cannot show it.
+#[derive(Debug, PartialEq)]
+struct Body {
+    kind: ItemKind,
+    text: Option<String>,
+    system_note: Option<String>,
+    problem: Option<Problem>,
+}
+
+impl Body {
+    fn text(text: String) -> Self {
+        Body {
+            kind: ItemKind::Text,
+            text: Some(text),
+            system_note: None,
+            problem: None,
+        }
+    }
+
+    fn system(note: String) -> Self {
+        Body {
+            kind: ItemKind::System,
+            text: None,
+            system_note: Some(note),
+            problem: None,
+        }
+    }
+}
+
+/// A message with a `message_media` row is an attachment whatever its
+/// type. Without one, each type draws as what it is; a type with nothing
+/// to show is never an empty message.
+fn body_of(
+    message_type: i64,
+    text_data: Option<String>,
+    has_attachments: bool,
+    detail: Option<&Detail>,
+    who: Who<'_>,
+) -> Body {
+    let text = text_data.filter(|t| !t.trim().is_empty());
+    let as_is = |kind| Body {
+        kind,
+        text: text.clone(),
+        system_note: None,
+        problem: None,
+    };
+    if has_attachments {
+        return as_is(ItemKind::Attachment);
+    }
+    // A call or a place is known by its own table's row, whatever its type.
+    match detail {
+        Some(Detail::Call(call)) => return Body::system(call_note(call, &who)),
+        Some(Detail::Location(at)) => {
+            return Body::text(location_text(message_type == LIVE_LOCATION, at))
+        }
+        None => {}
+    }
+    match message_type {
+        TEXT => as_is(ItemKind::Text),
+        SYSTEM_NOTICE => as_is(ItemKind::System),
+        CALL if who.from_me => Body::system(format!("Call to {}", who.peer)),
+        CALL => Body::system(format!("Call from {}", who.author)),
+        ALBUM if who.from_me => Body::system("You sent an album".to_string()),
+        ALBUM => Body::system(format!("{} sent an album", who.author)),
+        DELETED if who.from_me => Body::system("You deleted a message".to_string()),
+        DELETED => Body::system(format!("{} deleted a message", who.author)),
+        IMAGE | AUDIO | VIDEO | CONTACT_CARD | DOCUMENT | GIF | STICKER | LOCATION
+        | LIVE_LOCATION
+            if text.is_none() =>
+        {
+            Body::text(format!("{}, not in this backup", media_label(message_type)))
+        }
+        mt if text.is_some() && mt >= FIRST_SYSTEM_EVENT => as_is(ItemKind::System),
+        _ if text.is_some() => as_is(ItemKind::Text),
+        mt => Body {
+            problem: Some(Problem::explained(
+                Reason::UncoveredType,
+                Some("message_type".to_string()),
+                &format!("message_type {mt} with no text, which render does not know how to draw"),
+            )),
+            ..Body::system(format!(
+                "A WhatsApp message of a kind Datalib cannot show yet (type {mt})"
+            ))
+        },
+    }
+}
+
+fn media_label(message_type: i64) -> &'static str {
+    match message_type {
+        IMAGE => "Photo",
+        AUDIO => "Audio",
+        VIDEO => "Video",
+        CONTACT_CARD => "Contact card",
+        DOCUMENT => "Document",
+        GIF => "GIF",
+        STICKER => "Sticker",
+        LOCATION => "Location",
+        LIVE_LOCATION => "Live location",
+        _ => "Message",
+    }
+}
+
+/// "Missed voice call from Riker", "Video call to Riker, 4:12". A call
+/// with no duration was not picked up.
+fn call_note(call: &Call, who: &Who<'_>) -> String {
+    let (medium, cap) = if call.video {
+        ("video", "Video")
+    } else {
+        ("voice", "Voice")
+    };
+    let length = (call.duration_s > 0).then(|| clock(call.duration_s));
+    match (who.from_me, length) {
+        (false, None) => format!("Missed {medium} call from {}", who.author),
+        (false, Some(l)) => format!("{cap} call from {}, {l}", who.author),
+        (true, None) => format!("{cap} call to {}, not answered", who.peer),
+        (true, Some(l)) => format!("{cap} call to {}, {l}", who.peer),
+    }
+}
+
+/// `m:ss`, or `h:mm:ss` from an hour.
+fn clock(secs: i64) -> String {
+    let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// "Location: Ten Forward, Deck 10 (37.8, -122.47)". A live location
+/// shows where its sharing ended, where the backup has that.
+fn location_text(live: bool, at: &Location) -> String {
+    let named: Vec<&str> = [at.place_name.as_deref(), at.place_address.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let (lat, lon) = match (at.final_latitude, at.final_longitude) {
+        (Some(lat), Some(lon)) if live => (Some(lat), Some(lon)),
+        _ => (at.latitude, at.longitude),
+    };
+    let mut out = if live { "Live location" } else { "Location" }.to_string();
+    if !named.is_empty() {
+        out.push_str(": ");
+        out.push_str(&named.join(", "));
+    }
+    if let (Some(lat), Some(lon)) = (lat, lon) {
+        out.push_str(&format!(" ({lat}, {lon})"));
+    }
+    if let Some(url) = at.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        out.push_str(&format!(" {url}"));
+    }
+    out
 }
 
 struct ChatHeader {

@@ -180,10 +180,29 @@ without `Media/` leaves them as they were.
 
 `whatsapp_render/src/render/parse.rs` loads `jid`, `chat`, `message`,
 `message_media` ⋈ `wa_media_files`, `message_add_on` ⋈
-`message_add_on_reaction`, and for names `lid_display_name`, `jid_map`
-and `wa_db_contacts`, off the pinned commit and resolves the rowid
-graph in memory. A message's body is `message.text_data` alone:
-`message_text` and `message_media.media_caption` are not rendered.
+`message_add_on_reaction`, `message_call_log` ⋈ `call_log`,
+`message_location`, and for names `lid_display_name`, `jid_map` and
+`wa_db_contacts`, off the pinned commit and resolves the rowid graph in
+memory. A message's body is `message.text_data`: `message_text` and
+`message_media.media_caption` are not rendered.
+
+What a message draws as depends on its `message_type` and on which of
+those tables has a row for it:
+
+| the message | draws as |
+| --- | --- |
+| has a `message_media` row | an attachment, whatever its type |
+| has a `message_call_log` row (type 90) | a system line: "Missed voice call from Riker", "Video call to Riker, 4:12" |
+| has a `message_location` row (type 5, or 16 for a live location) | a message: "Location: Ten Forward, Deck 10 (37.8, -122.47)" |
+| type 15, deleted | a system line: "Riker deleted a message" |
+| type 99, an album (the media messages after it are its photos) | a system line: "Riker sent an album" |
+| type 7, a system notice | a system line, its text if it has one |
+| a media type (1–4, 9, 13, 20) with no media row and no text | a message: "Photo, not in this backup" |
+| any type with text | a message (a system line from type 50 up) |
+| any other type with no text | a system line naming the type, and an `uncovered_type` problem on the document |
+
+The type codes and where each comes from are beside `body_of` in
+`parse.rs`; WhatsApp publishes none of them.
 The incremental scan (`render.rs`) asks
 `dolt_diff_<table>` for each table's changed rows, walks them up to a
 `chat._id` — at HEAD for a row that still exists, at the previous
