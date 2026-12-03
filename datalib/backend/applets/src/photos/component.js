@@ -148,8 +148,11 @@ export default function photos(appletId, uuid) {
       if (p.captured_at) {
         const taken = el("time", "", p.captured_at);
         taken.setAttribute("datetime", p.captured_at);
-        const assumed = p.offset_from === "assumed_utc" ? " (time zone unknown; read as UTC)" : "";
-        row("Taken", taken, assumed);
+        if (p.offset_from === "assumed_utc") {
+          row("Taken", taken, " ", chip("time zone unknown; read as UTC", "time_zone:unknown"));
+        } else {
+          row("Taken", taken);
+        }
       }
       if (p.people.length) {
         const r = row("People", ...p.people.map((x) => chip(x.name, `pictured:${quoted(x.name)}`)));

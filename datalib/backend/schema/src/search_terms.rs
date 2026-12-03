@@ -89,6 +89,10 @@ pub enum SearchTermKind {
     /// The row's thumbs up or down, `up` or `down`, where its source has
     /// one: a Lightroom photo picked or rejected. What `pick:` finds it by.
     Pick = 22,
+    /// `unknown` on a row whose time was read as UTC because neither the
+    /// record nor its source's config names a time zone: a Lightroom photo
+    /// whose camera recorded none. What `time_zone:unknown` finds it by.
+    TimeZone = 23,
 }
 
 impl SearchTermKind {
@@ -139,7 +143,8 @@ impl SearchTermKind {
             | SearchTermKind::Name
             | SearchTermKind::Participant
             | SearchTermKind::Rating
-            | SearchTermKind::Pick => 1,
+            | SearchTermKind::Pick
+            | SearchTermKind::TimeZone => 1,
         }
     }
 
@@ -167,6 +172,7 @@ impl SearchTermKind {
             | SearchTermKind::Pictured
             | SearchTermKind::Rating
             | SearchTermKind::Pick
+            | SearchTermKind::TimeZone
             | SearchTermKind::Collection => false,
         }
     }
