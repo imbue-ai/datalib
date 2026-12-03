@@ -874,14 +874,10 @@ fn succeed(slot: &Arc<Mutex<ConnectStatus>>, service: &str, account: Option<Stri
     slot.account = account;
 }
 
-/// `[--account <a>] auth browser <service>`.
+/// `[--account <a>] auth browser <service> [--scopes …]`.
 fn browser_login_args(service: &str, account: &str) -> Result<Vec<String>, String> {
     let mut args = account_args(account)?;
-    args.extend([
-        "auth".to_string(),
-        "browser".to_string(),
-        service.to_string(),
-    ]);
+    args.extend(datalib_runtime::latchkey_login::browser_login_args(service));
     Ok(args)
 }
 
@@ -1664,6 +1660,24 @@ mod tests {
         assert_eq!(
             browser_login_args("slack", "").unwrap(),
             ["auth", "browser", "slack"]
+        );
+    }
+
+    /// Datalib only reads, so a Google login asks for read-only scopes
+    /// rather than latchkey's read-write default.
+    #[test]
+    fn a_google_login_asks_for_read_only_scopes() {
+        assert_eq!(
+            browser_login_args("google-drive", "picard@example.com").unwrap(),
+            [
+                "--account",
+                "picard@example.com",
+                "auth",
+                "browser",
+                "google-drive",
+                "--scopes",
+                "https://www.googleapis.com/auth/drive.readonly",
+            ]
         );
     }
 
