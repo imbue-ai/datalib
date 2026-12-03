@@ -9,8 +9,10 @@ steps and the Manage area) and 5 (§3's folders and links under
 5), and 6 (§4, pinning any node, with the Sources pin moved to
 *Manage*), and 8 (§2 revised 2026-11-30: a source's data under
 *Sources*, its group and steps under *Manage › Sources*). Step 7's
-first part is built; its path column is designed (2026-12-03) and
-not built. What the screens did was seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
+first part is built; how a search reads everything under a node is
+decided (2026-12-03), a walk of the tree, and not on `main` yet.
+What the screens did was seen by using the TNG demo
+(`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections
 they settle; §"Questions" lists what is still open.*
@@ -580,12 +582,11 @@ Each step is one PR and is useful alone.
    Lightroom "Go to Folder in Library", `realpath(3)` the "canonicalized
    absolute pathname"), on any source's, step's, node's or document's
    chip, over `GET /library/path`, which answers a node's one place in
-   the tree and follows a link of *Home* to what it names. Next, decided
-   2026-11-30: each row of the grid index gets the path of its place,
-   its segments short base62 numbers the index gives each node once, so
-   that "under a place" is one range of an index; `in:<folder>` is then
-   the union of the ranges its links resolve to, never a refiling, as a
-   symlink is resolved rather than copied. `in:` is already the search's
+   the tree and follows a link of *Home* to what it names. Next:
+   `in:<folder>` is everything under each node the folder's links
+   resolve to, never a refiling, as a symlink is resolved rather than
+   copied. How a search reads everything under a node is below; a path
+   on every row, decided on 2026-11-30, waits on a measurement. `in:` is already the search's
    other spelling of `label:` (Gmail's `in:sent`), so a folder's scope
    joins that key rather than taking it over; how is
    [`annotations.md`](annotations.md) § "Searching". A
@@ -594,164 +595,102 @@ Each step is one PR and is useful alone.
    and resolve the same way. Folders filled from a saved search stay
    "Not now".
 
-   **The path column: the design (2026-12-03). None of it is built.**
-   It is for every search that asks for everything under a node, at
-   any depth: `in:<folder>` here, a label's filings in
-   [`annotations.md`](annotations.md) step 5, and the name keys
-   (`channel:bridge`) and `datalib_node_id:` in
-   [`containers_as_nodes.md`](containers_as_nodes.md) step 4. Today no
-   index answers that. `at:` reads only the rows directly under a node
-   (`place_uuid`, `unified_grid_and_search_index/src/at_node.rs`), and
-   a node's subtree would have to be walked one level at a time.
-   Lightroom's catalog solves the same problem for its keywords with a
-   column of ancestor ids.
+   **Everything under a node: a walk of the tree first, a stored path
+   only if the walk is too slow (2026-12-03).** Several searches ask
+   for every row under a node, at any depth:
+   - `in:<folder>`, here;
+   - a label's filings, in [`annotations.md`](annotations.md) step 5;
+   - the name keys (`channel:bridge`) and `datalib_node_id:`, in
+     [`containers_as_nodes.md`](containers_as_nodes.md) step 4.
 
-   1. **What a node's path is.** The grid index gives each node of
-      `data_nodes` a number and writes it in base62, whose digits are
-      `0-9`, `A-Z`, `a-z` in that order, which is also their ASCII
-      order. A node's path is its parent's path, then its own number,
-      then `/`. The top of a source has the path `/`. A Slack
-      workspace numbered `7`, its channel #bridge numbered `3kF` and a
-      thread in it numbered `a9` have the paths `/7/`, `/7/3kF/` and
-      `/7/3kF/a9/`.
+   `at:` does not answer them: it reads only the rows directly under a
+   node (`place_uuid`, `unified_grid_and_search_index/src/at_node.rs`).
 
-      The path holds a node's one place in its source, the same chain
-      of parents that `GET /library/path` answers below the source. It
-      leaves out four things:
-      - the source, since `source_id` already names it and numbers are
-        unique across the whole index, so two sources' paths never
-        share a range;
-      - the areas, *Data* and *Manage*;
-      - *Home*'s folders, since a link is resolved when a search runs
-        and never copied onto a path;
-      - a filing, since a thread is under each of its labels by a
-        `filings` row, not by its parent.
-   2. **What a row's path is.** A grid row's `path` is the path of the
-      node in its `parent_uuid`. So a row's path names the nodes above
-      the row, not the row itself:
-      - a message in that thread has `/7/3kF/a9/`;
-      - the thread's own row has `/7/3kF/`;
-      - #bridge's row has `/7/`;
-      - the workspace's row has `/`.
+   1. **The walk.** Each row of `data_nodes` names its parent in
+      `parent_uuid`; that is an adjacency list. One statement answers
+      "everything under these nodes":
+      1. find the starting nodes (by uuid, or by name and kind);
+      2. `WITH RECURSIVE` from them down `data_nodes.parent_uuid`,
+         through an index `data_nodes_by_parent (parent_uuid, uuid)`,
+         to every node below them;
+      3. keep the grid rows that are one of those nodes, or whose
+         `parent_uuid` is one, through an index `grid_rows_by_parent
+         (parent_uuid, touched_at_utc, is_document, uuid, source_id)`.
 
-      That gives `containers_as_nodes.md` the path it asks for, ending
-      at a row's document. Every row's parent is already a node: a
-      message's is its document (chat-common's `place_rows`), and a
-      reply is an edge, not a parent.
-   3. **Everything under a node is one range.** Rows at any depth under
-      node N are the rows whose path starts with N's path. `/` sorts
-      just before `0`, the lowest digit, so that test is a range: N's
-      path, up to N's path with its last `/` changed to `0`. For
-      #bridge that is `path >= '/7/3kF/' AND path < '/7/3kF0'`.
-      - The range leaves out a sibling whose number starts with N's
-        number. `/7/3kFb/` sorts after the end of the range, because
-        `b` comes after `0`.
-      - "N and everything under it" is the range plus N's own row,
-        `uuid = N`.
-      - The statement is written as that range and names its index
-        (`INDEXED BY`). It never uses `LIKE`, which ignores case where
-        base62 does not, and never relies on `GLOB`, since whether the
-        planner turns a `GLOB` prefix into a range is its own choice.
-   4. **Where it is stored.** Everything is in the grid index:
-      - a table `node_paths (number INTEGER PRIMARY KEY AUTOINCREMENT,
-        uuid TEXT UNIQUE NOT NULL, path TEXT NOT NULL)`, with one row
-        per row of `data_nodes` and an index on `path`. `AUTOINCREMENT`
-        means one index file never gives a number out twice, so a path
-        left stale by a bug can never name a different node;
-      - a `path` field on `GridRow`. The index fills it, as it fills
-        `source_id`, and no renderer sets it. An index
-        `grid_rows_by_path (path, touched_at_utc, is_document, uuid,
-        source_id)` covers what `grid_rows_by_place` covers, so a range
-        is read from the index alone.
-   5. **Numbers never leave the index.** The index numbers nodes in the
-      order it first sees them, so an index rebuilt from nothing numbers
-      them differently. So nothing outside the index keeps a number:
-      - a link, a saved search, a layout or a URL names a node by its
-        uuid (`datalib:node/<uuid>`), and a search turns the uuid into
-        a path each time it runs;
-      - the grid reads the names along a row's path in the same request
-        that read the path;
-      - `store_diff`'s view of the grid index reads `path` and
-        `node_paths` as the uuids they name, as it already does for the
-        index's row and value numbers (`store_diff/src/grid_index.rs`),
-        so `sample_upgrade_test` still compares a library built
-        incrementally with one built from nothing.
-   6. **When it is filled.** Paths are filled in the pass that already
-      runs after each source's load, `nodes::rewrite_touched`
-      (`etl/render/src/grid_index/nodes.rs`), in the same transaction,
-      so a reader never sees a row without its path. The pass does five
-      things:
-      1. gives a number to each node it touched that has none yet;
-      2. works out each touched node's path from its parent's, parents
-         first. A parent the pass did not touch keeps the path it
-         already has;
-      3. for each node whose path changed (a Drive folder moved into
-         another upstream), rewrites everything under its old path,
-         with one statement for `grid_rows` and one for `node_paths`:
-         `path = ?new || substr(path, ?old_length + 1)` over the old
-         range. A move costs one write for each row under the node;
-      4. sets `path` on every row the load wrote, from its parent's
-         node;
-      5. deletes the `node_paths` row of each node that is gone, in the
-         same statement that deletes the node's grid row today
-         (`ORPHANED`).
-   7. **A row whose parent is not a node, or a loop of parents**, is a
-      render bug, and nothing works around it. The index records a
-      problem against the source, naming the row, and leaves the row's
-      path null. Such a row is still found by `source:` and by its own
-      uuid, but by no range. A test over the TNG library asserts that
-      no row's path is null.
-   8. **What reads it.**
-      - **`in:<folder>`** resolves each link in the folder to what it
-        names. A node or a document gives its range plus its own row;
-        a source gives `source_id`. The scope is the union of these.
-      - **Filings**, a source's (Gmail's labels, Lightroom's keywords)
-        and a person's (the Annotations app): a filed node that is a
-        document is read through `document_uuid`
-        (`grid_rows_by_document`), all of them bound as one JSON array,
-        rather than one range each, since a label can hold 10,000
-        threads. Only a filed node with nodes under it, such as a
-        folder filed under a label, is read by its range.
-      - **`containers_as_nodes.md`'s keys**: `channel:bridge` finds the
-        channel nodes named "bridge" and reads each one's range, and
-        `datalib_node_id:N` is N's range plus N's row. Those are that
-        plan's step 4.
-      - **`at:`** stays as it is: it reads the rows directly under a
-        node, by `place_uuid`.
-      - **The grid's Path column** shows the names of the nodes along
-        a row's path, never the path itself: "Bridge Crew › #bridge".
-        For each page of rows, one query reads every number on the
-        page's paths, bound as one JSON array, from `node_paths`
-        joined to `data_nodes`. The column cannot be sorted: the
-        numbers are in the order the index first saw each node, and
-        sorting by names would need a key on each row that this design
-        does not keep.
-   9. **What it costs.** These are estimates. Measure them on a large
-      real root before landing ([`search.md`](../search.md)
-      §"Measuring" has the recipe; counts and sizes are fine to
-      quote, names are not):
-      - **`node_paths` has a row for every node, and every document is
-        a node**, so it has as many rows as `data_nodes`, with each
-        uuid stored a second time under a unique index.
-      - **`grid_rows.path` is short.** A number below 14.7 million is
-        four base62 digits, so a row six levels deep carries about 30
-        bytes, plus the same again in `grid_rows_by_path`.
-      - **A large range is sorted whole.** A range on `path` cannot
-        come out of the index already ordered by `touched_at_utc`, so
-        "newest first" under a workspace of a million messages sorts
-        the million. `source:` reads in order by equality and does not
-        have this cost.
-      - **An upgrade rebuilds the grid index**, which is a derived
-        store, so that is allowed. A new `GridRow` field also changes
-        every render store's shape (`grid_rows.md` §"Adding a
-        column"), so every source renders again once. Landing this in
-          the same release as `containers_as_nodes.md` step 4, which
-        removes `GridRow`'s container columns, makes that one
-        re-render instead of two.
+      Every node is a grid row and every other row's parent is a node,
+      so step 3 misses nothing. `in:<folder>` starts from every node
+      its links name; a link to a source adds that `source_id`. The
+      walk is written as `unified_grid_and_search_index/src/under_node.rs`
+      on the branch of #2241; none of it is on `main` yet.
+   2. **Why not store a path on every row first.** Lightroom's catalog
+      keeps on each keyword the ids of the keywords above it, so
+      everything under one is a prefix of a text column, one range of
+      an index. The same could be done here (point 5). Three reasons
+      to start without it:
+      - **It is a second copy of the tree.** `parent_uuid` already says
+        where every row sits; a path says the same thing again, and the
+        index has to keep it in step on every load, every deletion and
+        every move upstream. Code that misses one case (a node moved
+        while its documents were not re-rendered, say) leaves rows whose
+        path still names the old place. A search under the new place
+        then returns fewer rows than it should, with no error, and
+        nothing a person sees says that rows are missing. The walk
+        reads `parent_uuid` itself, so there is nothing to fall out of
+        step.
+      - **It costs a re-render.** A path is a new `GridRow` field, which
+        changes every render store's shape (`grid_rows.md` §"Adding a
+        column"), so every source renders again once on upgrade.
+      - **It is faster by a constant, not by kind.** Both ways read
+        every row under the node and then sort them newest first; the
+        path saves the walk's one index lookup per node. Measured on a
+        synthetic plain-SQLite index of 930,000 rows, one channel
+        holding 300,000 of them in 20,000 threads: newest 50 under the
+        channel took 90 ms by the walk and 21 ms by the path, and the
+        count 66 ms and 10 ms.
+   3. **Measure the walk where it is weakest before deciding.** The
+      walk costs one lookup per node below the start, and every
+      document is a node. The channel above has 15 rows per node; email
+      threads have one to three messages, and a Lightroom folder or a
+      PDF folder has one row per node, so the walk's share of the cost
+      is larger there. Measure:
+      - a source with one row per document (photos, PDFs) and one with
+        about two (email), as well as a chat;
+      - the largest node of each: a whole catalog, an email account, a
+        busy workspace;
+      - newest 50 under it, and the count.
 
-   Open: whether to accept that re-render, or to keep `path` out of
-   `GridRow` in a table of the index's own, keyed by the row's number.
-   That table costs a join on every range read.
+      **The bar:** each answers in under 200 ms on a warm mac, on a
+      large real library, as `search.md` §"Measuring" measures it.
+   4. **If the walk meets the bar, nothing more is built.** The path
+      below stays a design.
+   5. **If it does not, the path replaces the walk's clause in
+      `under_node.rs`**, and nothing else changes: the keys, the
+      starting nodes and `in:` stay as they are. Its design:
+      - **A node's path** is its parent's path, then a number the index
+        gives the node, in base62 (`0-9A-Za-z`, which is also ASCII
+        order), then `/`. The top of a source is `/`. A row's `path` is
+        its parent node's path.
+      - **Everything under node N** is one range: from N's path up to
+        N's path with its last `/` changed to `0`, since `/` sorts just
+        before `0`. A sibling whose number starts with N's falls after
+        the end. Written as that range, never `LIKE`, which ignores
+        case where base62 does not.
+      - **Stored in the grid index only**: a table `node_paths (number
+        INTEGER PRIMARY KEY AUTOINCREMENT, uuid UNIQUE, path)` and a
+        `path` field on `GridRow`, filled by the index as `source_id`
+        is, with an index `grid_rows_by_path` shaped like
+        `grid_rows_by_parent`.
+      - **Numbers never leave the index**: they follow the order the
+        index first saw each node, so a rebuilt index numbers
+        differently. Links, saved searches and URLs keep uuids;
+        `store_diff` compares a path by the uuids it names.
+      - **Filled** in `nodes::rewrite_touched`, after each source's
+        load and in the same transaction. A node whose path changed
+        rewrites everything under its old range with one statement per
+        table.
+      - **Checked against the walk**: a test over the TNG library
+        asserts that, for every node, the range and the walk find the
+        same rows. That test is what keeps the second copy honest.
 
    **Cleanup after a review (2026-11-30).** One way to name a node:
    the tree's three routes take and answer only `datalib:` names, and a
