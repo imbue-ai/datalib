@@ -38,6 +38,9 @@ const MESSAGE_KEYS: &[&str] = &[
     "quoted_message_metadata",
     "reactions",
     "message_labels",
+    // A second id Google gives a message a bot sent; `message_id`
+    // already keys the message, and the id says nothing to a reader.
+    "secondary_message_key",
 ];
 const PERSON_KEYS: &[&str] = &["name", "email", "user_type"];
 const CREATOR_KEYS: &[&str] = &["name", "email", "user_type", "acting_user"];
@@ -1181,6 +1184,27 @@ mod tests {
             .collect();
         assert!(fields.contains(&("future_field".into(), "object{a}".into())));
         assert!(fields.contains(&("unsent_drafts".into(), "array(2)".into())));
+    }
+
+    /// A message a bot sent carries `secondary_message_key`, a second id
+    /// for it; it was reported as a key the render left unread.
+    #[test]
+    fn a_bots_second_message_id_is_no_problem() {
+        let m = msg(
+            "m1",
+            "t1",
+            json!({
+                "creator": {"name": "Ship's Computer", "email": "computer@enterprise.starfleet", "user_type": "Bot"},
+                "secondary_message_key": "INT:PN-170100000000000000001:0123456789abcdef",
+            }),
+        );
+        let chats = build("src", &[m], &[group()], &[]);
+        let problems: Vec<Option<&str>> = items(&chats)[0]
+            .problems
+            .iter()
+            .map(|p| p.field.as_deref())
+            .collect();
+        assert_eq!(problems, Vec::<Option<&str>>::new());
     }
 
     #[test]

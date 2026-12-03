@@ -62,11 +62,15 @@ pub(crate) fn rows_for(
                 .kind(c.kind)
                 .source_label(profile.source_label)
                 .item_count(Some(1))
-                .created_at(Some(c.created_at.clone()))
+                .created_at(c.created_at.clone())
                 // Both forges stamp `updated_at` on every comment, equal
                 // to `created_at` until it is edited; only an edit is a
                 // change.
-                .modified_at(c.updated_at.clone().filter(|u| *u != c.created_at))
+                .modified_at(
+                    c.updated_at
+                        .clone()
+                        .filter(|u| c.created_at.as_ref() != Some(u)),
+                )
                 .author(c.author.clone())
                 .author_handle(c.author_handle.as_ref().map(|h| h.as_str().to_string()))
                 .project(Some(cr.container.clone()))

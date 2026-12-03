@@ -351,7 +351,7 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
         path: None,
         line: None,
         commit_sha: None,
-        created_at: "2369-04-15T09:00:00+00:00".into(),
+        created_at: Some("2369-04-15T09:00:00+00:00".into()),
         updated_at: None,
         state: None,
     };
