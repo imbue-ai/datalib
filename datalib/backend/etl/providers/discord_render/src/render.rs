@@ -202,7 +202,7 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         }],
         // Each user's profile is their card under `People`
         // ([`directory`]), not a copy in every conversation.
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: c.inputs.declared(),
     }
 }

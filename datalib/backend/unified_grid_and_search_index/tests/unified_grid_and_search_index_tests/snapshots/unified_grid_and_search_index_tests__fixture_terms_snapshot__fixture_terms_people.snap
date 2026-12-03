@@ -46,7 +46,6 @@ email:barclay@enterprise.starfleet	Reginald Barclay
 email:beverly.crusher@enterprise.starfleet.invalid	Beverly Crusher
 email:brand@starfleet.test	Admiral Brand
 email:command@starfleet.gov	Starfleet Command
-email:command@starfleet.gov	Starfleet Command <command@starfleet.gov>
 email:data@enterprise.starfleet	Data
 email:data@enterprise.starfleet.invalid	Data
 email:data@enterprise.starfleet.test	Me
@@ -55,27 +54,20 @@ email:geordi.laforge@enterprise.starfleet.invalid	Geordi La Forge
 email:glaforge@enterprise.starfleet	Geordi La Forge
 email:guinan@tenforward.example	Guinan
 email:hello@risa.tourism	Risa Tourism Board
-email:hello@risa.tourism	Risa Tourism Board <hello@risa.tourism>
 email:jean-luc.picard@enterprise.starfleet.invalid	Jean-Luc Picard
 email:jlpicard@enterprise.starfleet	Jean-Luc Picard
-email:jlpicard@enterprise.starfleet.test	Me
 email:jlpicard@starfleet.gov	Jean-Luc Picard
 email:laforge@enterprise.starfleet	Geordi La Forge
-email:laforge@enterprise.starfleet	Geordi La Forge <laforge@enterprise.starfleet>
 email:laforge@enterprise.test	Geordi La Forge
 email:lcars@enterprise.starfleet	LCARS Status
-email:lcars@enterprise.starfleet	LCARS Status <lcars@enterprise.starfleet>
 email:locutus@unicomplex.borg	Locutus of Borg
 email:marie@labarre.earth	Marie Picard
 email:picard@enterprise.starfleet	Captain Picard
 email:picard@enterprise.starfleet	Jean-Luc Picard
-email:picard@enterprise.starfleet	Jean-Luc Picard <picard@enterprise.starfleet>
-email:picard@enterprise.starfleet	Me
 email:picard@enterprise.starfleet	jlpicard
 email:picard@enterprise.starfleet	picard
 email:picard@enterprise.test	Jean-Luc Picard
 email:prizes@quarks.example	Quark's Bar
-email:prizes@quarks.example	Quark's Bar <prizes@quarks.example>
 email:riker@enterprise.org	William T. Riker
 email:riker@enterprise.starfleet	William Riker
 email:riker@enterprise.starfleet	William T. Riker

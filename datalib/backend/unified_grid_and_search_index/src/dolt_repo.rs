@@ -171,8 +171,7 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
     Ok(uuids.iter().filter_map(|u| by_uuid.remove(u)).collect())
 }
 
-/// Each record of a person holding one of the handles in the JSON array
-/// `?1`.
+/// Each card holding one of the handles in the JSON array `?1`.
 pub const PEOPLE_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_people_by_handles",
     "\
@@ -199,13 +198,17 @@ pub const SAME_DIGITS_SQL: Sql = sql!(
      ORDER BY w.digits, w.record_id"
 );
 
-/// Every full number a source knows that ends in one of the last digits
-/// in the JSON array `?1`.
+/// Every full number a card holds or a row names that ends in one of the
+/// last digits in the JSON array `?1`.
 pub const FULL_NUMBERS_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_full_numbers_by_last_digits",
     "\
-    SELECT DISTINCT handle FROM contact_record_handles \
+    SELECT handle FROM contact_record_handles \
       INDEXED BY contact_record_handles_by_last_digits \
+     WHERE substr(handle, 1, 4) = 'tel:' \
+       AND substr(handle, -7) IN (SELECT value FROM json_each(?1)) \
+    UNION \
+    SELECT handle FROM row_people INDEXED BY row_people_by_last_digits \
      WHERE substr(handle, 1, 4) = 'tel:' \
        AND substr(handle, -7) IN (SELECT value FROM json_each(?1)) \
      ORDER BY handle"
@@ -224,24 +227,22 @@ pub const CONTACT_PAGES_SQL: Sql = sql!(
        AND g.uuid = g.document_uuid AND g.contact IS NOT NULL"
 );
 
-/// Each record in the JSON array `?1`: what its first name is credited
-/// with, which is the grid's rows its handles wrote in each document that
-/// carries it and at least one for a document they wrote nothing in; and
-/// whether a contact's own page carries it.
-pub const RECORD_WEIGHTS_SQL: Sql = sql!(
-    "unified_grid_and_search_index.weigh_people",
+/// How many rows of each source showed each handle in the JSON array
+/// `?1` under each name, apart for the rows it wrote (role `?2`).
+pub const SHOWN_SQL: Sql = sql!(
+    "unified_grid_and_search_index.count_names_shown_by_handle",
     "\
-    SELECT d.record_id, \
-           SUM(MAX(1, (SELECT count(*) FROM contact_record_handles h \
-                         JOIN grid_rows g INDEXED BY grid_rows_by_author \
-                           ON g.author_handle = h.handle AND g.source_id = r.source_id \
-                          AND g.document_uuid = d.document_uuid \
-                        WHERE h.record_id = d.record_id))) AS credit, \
-           MAX(d.is_own_card) AS about \
-      FROM document_contacts d INDEXED BY document_contacts_by_record \
-      JOIN contact_records r ON r.record_id = d.record_id \
-     WHERE d.record_id IN (SELECT value FROM json_each(?1)) \
-     GROUP BY d.record_id"
+    SELECT p.handle, g.source_id, p.name, p.role = ?2 AS wrote, count(*) AS n \
+      FROM row_people p INDEXED BY row_people_by_handle \
+      JOIN grid_rows g ON g.rowid = p.row_id \
+     WHERE p.handle IN (SELECT value FROM json_each(?1)) \
+     GROUP BY p.handle, g.source_id, p.name, wrote"
+);
+
+/// Every source's account handles.
+pub const ACCOUNTS_SQL: Sql = sql!(
+    "unified_grid_and_search_index.list_account_handles",
+    "SELECT handle, source_id FROM account_handles"
 );
 
 /// How many rows each handle in the JSON array `?1` wrote in each source
@@ -274,13 +275,6 @@ struct PersonRecord {
     record_id: i64,
     source_id: String,
     contact_json: String,
-}
-
-/// A record as read, its person parsed.
-struct Read {
-    handle: String,
-    record_id: i64,
-    contact: NormalizedContact,
 }
 
 fn json_array(values: &[String]) -> Result<String, RepoError> {
@@ -972,8 +966,12 @@ fn grouping<R>(
 }
 
 impl At {
-    /// The records `sql` reads for the strings in `of`.
-    async fn person_records(&mut self, sql: Sql, of: &[String]) -> Result<Vec<Read>, RepoError> {
+    /// The cards `sql` reads for the strings in `of`.
+    async fn person_records(
+        &mut self,
+        sql: Sql,
+        of: &[String],
+    ) -> Result<Vec<crate::people::HandleRow>, RepoError> {
         if of.is_empty() {
             return Ok(Vec::new());
         }
@@ -998,77 +996,72 @@ impl At {
                         row.record_id, row.source_id, contact.source_id
                     )));
                 }
-                Ok(Read {
+                Ok(crate::people::HandleRow {
                     handle: row.handle,
-                    record_id: row.record_id,
                     contact,
                 })
             })
             .collect()
     }
 
-    /// What the grid's rows say of `records`: each one's credit and whether
-    /// a contact's page carries it, and how much each of their handles
-    /// wrote in their source.
-    async fn weigh(
+    /// How many rows of each source showed each of `handles` under each
+    /// name.
+    async fn shown(
         &mut self,
-        records: Vec<Vec<Read>>,
-    ) -> Result<(Vec<Vec<crate::people::HandleRow>>, crate::people::Authored), RepoError> {
-        use std::collections::{BTreeSet, HashMap};
-        let all = || records.iter().flatten();
-        fn encode<T: serde::Serialize>(values: &BTreeSet<T>) -> Result<String, RepoError> {
-            serde_json::to_string(values).map_err(|e| RepoError::Internal(format!("encode: {e}")))
+        handles: &[String],
+    ) -> Result<Vec<crate::people::ShownRow>, RepoError> {
+        if handles.is_empty() {
+            return Ok(Vec::new());
         }
-        let ids: BTreeSet<i64> = all().map(|r| r.record_id).collect();
-        let weights: HashMap<i64, (i64, bool)> = RECORD_WEIGHTS_SQL
-            .query_as::<(i64, i64, bool)>()
-            .bind(encode(&ids)?)
+        let rows: Vec<(String, String, Option<String>, bool, i64)> = SHOWN_SQL
+            .query_as()
+            .bind(json_array(handles)?)
+            .bind(datalib_schema::row_people::PersonRole::Author.as_str())
             .fetch_all(&mut *self.tx)
             .await
-            .map_err(|e| RepoError::Internal(format!("weigh people: {e}")))?
+            .map_err(|e| RepoError::Internal(format!("read the names rows showed: {e}")))?;
+        Ok(rows
             .into_iter()
-            .map(|(id, credit, about)| (id, (credit, about)))
-            .collect();
-        let handles: BTreeSet<String> = all()
-            .flat_map(|r| &r.contact.handles)
-            .filter_map(|h| h.handle.as_ref().map(|h| h.as_str().to_string()))
-            .collect();
-        let sources: BTreeSet<String> = all().map(|r| r.contact.source_id.clone()).collect();
+            .map(
+                |(handle, source_id, name, wrote, n)| crate::people::ShownRow {
+                    handle,
+                    source_id,
+                    name,
+                    wrote,
+                    rows: n.max(0) as u64,
+                },
+            )
+            .collect())
+    }
+
+    /// How many rows each of `handles` wrote in each of `sources`, and its
+    /// newest.
+    async fn authored(
+        &mut self,
+        handles: &std::collections::BTreeSet<String>,
+        sources: &std::collections::BTreeSet<String>,
+    ) -> Result<crate::people::Authored, RepoError> {
+        let encode = |v: &std::collections::BTreeSet<String>| {
+            serde_json::to_string(v).map_err(|e| RepoError::Internal(format!("encode: {e}")))
+        };
         let wrote: Vec<(String, String, i64, Option<String>)> = AUTHORED_SQL
             .query_as()
-            .bind(encode(&handles)?)
-            .bind(encode(&sources)?)
+            .bind(encode(handles)?)
+            .bind(encode(sources)?)
             .fetch_all(&mut *self.tx)
             .await
             .map_err(|e| RepoError::Internal(format!("count what people wrote: {e}")))?;
-        let authored: crate::people::Authored = wrote
+        Ok(wrote
             .into_iter()
             .map(|(handle, source, n, last_at)| {
                 let items = n.max(0) as u64;
                 ((handle, source), Seen { items, last_at })
             })
-            .collect();
-        let rows = records
-            .into_iter()
-            .map(|set| {
-                set.into_iter()
-                    .map(|r| {
-                        let (credit, about) =
-                            weights.get(&r.record_id).copied().unwrap_or((0, false));
-                        crate::people::HandleRow {
-                            handle: r.handle,
-                            credit: credit.max(0) as u64,
-                            about,
-                            contact: r.contact,
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
-        Ok((rows, authored))
+            .collect())
     }
 
-    /// Every full number a source knows ending in one of `last_digits`.
+    /// Every full number a card holds or a row names ending in one of
+    /// `last_digits`.
     async fn full_numbers(&mut self, last_digits: &[String]) -> Result<Vec<Handle>, RepoError> {
         if last_digits.is_empty() {
             return Ok(Vec::new());
@@ -2042,6 +2035,29 @@ impl IndexRepo for DoltRepo {
             return Ok(Default::default());
         };
         let holding = at.person_records(PEOPLE_SQL, handles).await?;
+        let accounts: Vec<(String, String)> = ACCOUNTS_SQL
+            .query_as()
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("read the account handles: {e}")))?;
+        // An account is named by the rows of each of its handles.
+        let owning: std::collections::BTreeSet<&str> = accounts
+            .iter()
+            .filter(|(h, _)| handles.contains(h))
+            .map(|(_, source)| source.as_str())
+            .collect();
+        let named: std::collections::BTreeSet<String> = handles
+            .iter()
+            .cloned()
+            .chain(
+                accounts
+                    .iter()
+                    .filter(|(_, source)| owning.contains(source.as_str()))
+                    .map(|(h, _)| h.clone()),
+            )
+            .collect();
+        let named: Vec<String> = named.into_iter().collect();
+        let shown = at.shown(&named).await?;
         let numbers: Vec<Handle> = handles.iter().filter_map(|h| Handle::parse(h)).collect();
         let ends: Vec<String> = numbers
             .iter()
@@ -2049,21 +2065,35 @@ impl IndexRepo for DoltRepo {
             .collect();
         let same_digits = at.person_records(SAME_DIGITS_SQL, &ends).await?;
         let pages = at.person_records(CONTACT_PAGES_SQL, pages).await?;
-        let ends: std::collections::BTreeSet<String> = [&holding, &same_digits, &pages]
-            .into_iter()
-            .flatten()
+        let cards = || [&holding, &same_digits, &pages].into_iter().flatten();
+        let ends: std::collections::BTreeSet<String> = cards()
             .flat_map(|r| &r.contact.handles)
             .filter_map(|h| h.home_digits())
             .map(|d| datalib_handle::last_digits(&d).to_string())
             .collect();
         let ends: Vec<String> = ends.into_iter().collect();
         let full_numbers = at.full_numbers(&ends).await?;
-        let (weighed, authored) = at.weigh(vec![holding, same_digits, pages]).await?;
-        let [holding, same_digits, pages]: [Vec<crate::people::HandleRow>; 3] = weighed
-            .try_into()
-            .map_err(|_| RepoError::Internal("weighed three sets of people".into()))?;
+        let mut written_by: std::collections::BTreeSet<String> = cards()
+            .flat_map(|r| &r.contact.handles)
+            .filter_map(|h| h.handle.as_ref().map(|h| h.as_str().to_string()))
+            .collect();
+        let mut sources: std::collections::BTreeSet<String> =
+            cards().map(|r| r.contact.source_id.clone()).collect();
+        for row in &shown {
+            written_by.insert(row.handle.clone());
+            sources.insert(row.source_id.clone());
+        }
+        for (handle, source) in &accounts {
+            if sources.contains(source) {
+                written_by.insert(handle.clone());
+            }
+        }
+        let authored = at.authored(&written_by, &sources).await?;
         Ok(crate::people::PeopleRows {
+            asked: handles.to_vec(),
             holding,
+            shown,
+            accounts,
             same_digits: crate::people::for_each_number(&numbers, same_digits),
             pages,
             full_numbers,

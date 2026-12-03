@@ -509,7 +509,7 @@ fn one_item_chat(
     let post = ids::post(&owner.source_id, row_id);
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: owner.contact().into_iter().collect(),
+        account_handles: owner.account_handles(),
         inputs: inputs.declared(),
         id: format!("post:{row_id}"),
         containers: Vec::new(),

@@ -12,7 +12,6 @@ mod tree;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
-use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::progress::Progress;
 use datalib_etl_forge_ingest_common::media::Hosts;
 use datalib_etl_render::grid_index::RenderedDocument;
@@ -159,11 +158,16 @@ pub struct Parsed {
 /// The render unit every repository or project is emitted under.
 pub const CONTAINERS_RENDER_UNIT: &str = "repositories";
 
+/// The raw table naming the signed-in account, which every change request
+/// names; a provider's diff scan reads it beside its own tables.
+pub const ACCOUNT_TABLE: &str = "self_identity";
+
 impl Parsed {
     /// Narrow to what changed since the cursor. A change request's row
     /// id is its render unit key, so a changed one names itself — gone or
     /// not; a changed comment names its change request, and a deleted
-    /// comment is the driver's to name.
+    /// comment is the driver's to name. Every change request names the
+    /// account, so a change to who it is renders every one held.
     pub fn narrow(
         &mut self,
         table: &str,
@@ -172,6 +176,12 @@ impl Parsed {
     ) {
         let forward = changed.map(|changed| {
             let mut out: HashSet<String> = changed.get(table).cloned().unwrap_or_default();
+            if changed
+                .get(ACCOUNT_TABLE)
+                .is_some_and(|ids| !ids.is_empty())
+            {
+                out.extend(self.change_requests.iter().map(|cr| cr.row_id.clone()));
+            }
             for c in &self.comments {
                 if changed
                     .get(c.table)
@@ -241,27 +251,6 @@ pub struct RenderSummary {
     pub render_units: RenderUnits,
 }
 
-/// The signed-in user as a source contact marked as the account, on a
-/// change request they opened or commented on, so search reads their
-/// handle as `me`. `None` on one they took no part in.
-fn account_contact(
-    source_id: &str,
-    account: Option<&Handle>,
-    cr: &ChangeRequest,
-    comments: &[&Comment],
-) -> Option<NormalizedContact> {
-    let account = account?;
-    let authors =
-        std::iter::once(&cr.author_handle).chain(comments.iter().map(|c| &c.author_handle));
-    let took_part = authors.flatten().any(|h| h == account);
-    took_part.then(|| {
-        let mut c = NormalizedContact::new(source_id, account.as_str(), ContactKind::Person);
-        c.handles = vec![ContactHandle::of(account.clone())];
-        c.account = true;
-        c
-    })
-}
-
 /// `blob_step` is the step whose blob store holds the bodies' images.
 pub fn render_all(
     profile: &ForgeProfile,
@@ -290,7 +279,7 @@ pub fn render_all(
         let mut problems: Vec<ProblemRow> = Vec::new();
         let tree = tree::of(profile, cr, stanza);
         let rows = grid_rows::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
-        on_doc_complete(RenderedDocument {
+        let mut doc = RenderedDocument {
             text_hash_blake3: None,
             document_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),
@@ -300,15 +289,15 @@ pub fn render_all(
             rows,
             sections,
             edges: tree::reply_edges(&cr.uuid, &comments),
-            contacts: account_contact(stanza, parsed.account.as_ref(), cr, &comments)
-                .into_iter()
-                .collect(),
+            contacts: Vec::new(),
             data_nodes: tree.data_nodes,
             filings: Vec::new(),
             photos: Vec::new(),
             problems,
             front: markdown::front(profile, cr),
-        })?;
+        };
+        doc.name_account(parsed.account.as_slice())?;
+        on_doc_complete(doc)?;
         summary.render_units.push(RenderUnit {
             key: cr.row_id.clone(),
             inputs: inputs_of(profile, cr, &comments),
