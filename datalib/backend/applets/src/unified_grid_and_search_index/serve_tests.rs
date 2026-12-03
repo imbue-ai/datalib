@@ -1341,7 +1341,8 @@ fn places_list_a_library_a_level_at_a_time() {
 }
 
 /// The TNG Drive opens onto its folders: My Drive, the shared drive and
-/// a folder shared with the account at the top, each folder inside the
+/// a folder shared with the account at the top, beside the `People` that
+/// holds the account's card, each folder inside the
 /// one above it, and each Doc in its folder, or filed under its second
 /// one. Before, a Doc sat in a nameless folder of one level.
 #[test]
@@ -1380,6 +1381,7 @@ fn a_drive_opens_onto_its_folders() {
             ("Shared drive", "Enterprise-D Engineering"),
             ("Folder", "Geordi's notes"),
             ("Folder", "My Drive"),
+            ("People", "People"),
         ]
         .map(|(k, n)| (k.to_string(), n.to_string()))
     );

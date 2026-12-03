@@ -7,7 +7,6 @@ use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
-use datalib_etl_render::inputs::Input;
 use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
@@ -42,8 +41,7 @@ pub fn emit_directory(
     };
     render_all(profile, &cards, ctx.name, &Progress::noop(), &mut on_doc)
         .with_context(|| format!("render {}'s people", ctx.name))?;
-    let inputs: Vec<Input> = unit.reads.iter().map(|t| Input::whole_table(*t)).collect();
-    ctx.declare_render_unit(unit.render_unit_key, &inputs)
+    ctx.declare_whole_tables(unit)
 }
 
 /// The signed-in account, as a source's own records name it: the handle

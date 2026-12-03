@@ -1298,12 +1298,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "grid_rows providers after a full run",
         )
         # Who a handle is, as each source that mentions it says: the
-        # rows a chip reads. One address, eight sources. Three keep a card
+        # rows a chip reads. One address, eight sources. Four keep a card
         # holding it: Slack through his profile, which ties his Slack user
-        # to the address, Discord because the account is his, and the
-        # address book, whose photo is what his chips draw. The other five
-        # only show it on their rows, beside the name they showed, or as
-        # their account's; `/people` weighs those names (docs/dev/contacts.md).
+        # to the address, Discord and Google Drive because the account is
+        # his, and the address book, whose photo is what his chips draw.
+        # The other four only show it on their rows, beside the name they
+        # showed, or as their account's; `/people` weighs those names (docs/dev/contacts.md).
         self.assertEqual(
             self._query(
                 self._index_db,
@@ -1314,6 +1314,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ),
             [
                 "discord|Jean-Luc Picard",
+                "google-drive|Jean-Luc Picard",
                 "slack|Jean-Luc Picard",
                 "tng_contacts|Jean-Luc Picard",
             ],
@@ -1329,7 +1330,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "JOIN contact_records c ON c.record_id = h.record_id "
                 "WHERE h.handle = p.handle AND c.source_id = g.source_id) ORDER BY 1;",
             ),
-            ["facebook", "google-drive", "google-takeout", "granola", "tng_email"],
+            ["facebook", "google-takeout", "granola", "tng_email"],
             "the sources whose rows show Picard's address and keep no card for it",
         )
         # Every person a source keeps is one card: a chat writes the names
