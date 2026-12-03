@@ -54,7 +54,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: William T. Riker
 00000000-0000-811d-904c-516d04a43f68  Slack Thread
-  title: Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 271
+  title: Captain's Log, Stardate 47988.1.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_DATA
 0b7698fd-8d00-84ad-8dc9-0a79dbe69904  Slack Message

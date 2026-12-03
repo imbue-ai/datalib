@@ -443,7 +443,7 @@ expression: rows
     "byte_size": 276,
     "channel": null,
     "contact": null,
-    "conversation_name": "Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 271 ",
+    "conversation_name": "Captain's Log, Stardate 47988.1.",
     "conversation_uuid": "00000000-0000-8d68-b7dc-08d9ae2795f6",
     "created_at": "2369-05-28T15:20:00Z",
     "diff_changed_columns": null,
@@ -1307,7 +1307,7 @@ expression: rows
     "byte_size": 276,
     "channel": null,
     "contact": null,
-    "conversation_name": "Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 271 ",
+    "conversation_name": "Captain's Log, Stardate 47988.1.",
     "conversation_uuid": "00000000-0000-8d68-b7dc-08d9ae2795f6",
     "created_at": "2369-05-28T15:20:00Z",
     "diff_changed_columns": null,

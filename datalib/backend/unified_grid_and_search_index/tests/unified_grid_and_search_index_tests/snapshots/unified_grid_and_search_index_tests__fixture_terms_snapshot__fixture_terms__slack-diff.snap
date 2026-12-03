@@ -3,7 +3,7 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: source.render()
 ---
 00000000-0000-87ab-a60d-1f9a44cf9350  Slack Channel
-  title: #bridge
+  title: bridge
 00000000-0000-8a9d-8cd0-3cf7667cb21b  Slack Workspace
   title: USS Enterprise NCC-1701-D
 00000000-0000-8209-b9a9-5e8e8a2f0239  Slack Thread

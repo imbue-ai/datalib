@@ -357,18 +357,18 @@ Sensor analysis attached
 
 === 00000000-0000-8d68-b7dc-08d9ae2795f6 ===
 ---
-title: "Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 271 "
+title: "Captain's Log, Stardate 47988.1."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8d68-b7dc-08d9ae2795f6
 document_uuid: 00000000-0000-8d68-b7dc-08d9ae2795f6
-display: "Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 271 "
+display: "Captain's Log, Stardate 47988.1."
 account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000800.000800"
 item_count: 1
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-8d68-b7dc-08d9ae2795f6">Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 271  <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000800000800" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8d68-b7dc-08d9ae2795f6">Captain's Log, Stardate 47988.1. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000800000800" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698fd-8d00-8d8a-babd-75592eff4b85" data-section-uuid="0b7698fd-8d00-8d8a-babd-75592eff4b85" class="msg msg--slack msg--chat">
 

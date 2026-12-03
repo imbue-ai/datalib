@@ -99,15 +99,33 @@ impl<'a> Title<'a> {
 
 /// The name of a thread that has none of its own: its first message's
 /// first non-blank line, at most 80 characters. `None` when the message
-/// has no text.
+/// has no text. A line ends at any of Unicode's line breaks, U+2028
+/// included.
 pub fn first_line_name(text: &str) -> Option<String> {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line = text
+        .split([
+            '\n', '\r', '\u{2028}', '\u{2029}', '\u{85}', '\u{0b}', '\u{0c}',
+        ])
+        .map(str::trim)
+        .find(|l| !l.is_empty())?;
     Some(line.chars().take(80).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Slack thread whose first message held a U+2028 was named with
+    /// the line separator inside it.
+    #[test]
+    fn a_name_ends_at_any_line_break() {
+        assert_eq!(
+            first_line_name("\n  Captain's Log.\u{2028}Sensors detect").as_deref(),
+            Some("Captain's Log.")
+        );
+        assert_eq!(first_line_name("a\r\nb").as_deref(), Some("a"));
+        assert_eq!(first_line_name(" \n\u{2029} "), None);
+    }
 
     /// A right-to-left override in a title showed `evil.exe` as
     /// `exe.live`, and reordered the `↗` link after it.
