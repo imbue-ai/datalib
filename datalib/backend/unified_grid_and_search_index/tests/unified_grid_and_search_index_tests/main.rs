@@ -13,3 +13,4 @@ mod places;
 mod planner_facts;
 mod problems_work;
 mod search_index;
+mod search_keys;

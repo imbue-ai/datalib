@@ -53,7 +53,7 @@ async function openMessageBy(page: Page, request: APIRequestContext, handle: str
   const message = rows.find((r) => r.document_uuid && r.message_index != null);
   expect(message, `the fixture must have a message by ${handle}`).toBeTruthy();
   await page.goto(EVERY_ROW);
-  await searchAndAwaitResults(page, `datalib_document_id:${message!.conversation_uuid}`);
+  await searchAndAwaitResults(page, `datalib_node_id:${message!.conversation_uuid}`);
   await untilGridLoaded(page);
   await openRowByUuid(page, message!.uuid);
 }

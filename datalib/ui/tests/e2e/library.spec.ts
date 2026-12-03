@@ -90,7 +90,7 @@ test("a channel opened in the tree is listed beside it, a thread read in place",
   await openLibrary(page);
   await treeRow(page, "slack").click();
   await treeRow(page, "Slack Workspace").click();
-  await expect(treeRow(page, "#bridge")).toBeVisible();
+  await expect(treeRow(page, "bridge")).toBeVisible();
   // A thread is no place: the channel has nothing below it in the tree.
   await expect(treeRow(page, "Slack Thread")).toHaveCount(0);
   // The DMs are under one place beside the channels, not among them.
@@ -98,26 +98,27 @@ test("a channel opened in the tree is listed beside it, a thread read in place",
   await treeRow(page, "Slack DMs").click();
   await expect(treeRow(page, "Lt. Cmdr. Data")).toBeVisible();
 
-  await treeRow(page, "#bridge").click();
-  await expect(page.locator(".lib-pane-title")).toHaveText("#bridge");
-  // A channel's threads are each named for the channel; listed in it,
-  // each reads as its first line.
+  await treeRow(page, "bridge").click();
+  await expect(page.locator(".lib-pane-title")).toHaveText("bridge");
+  // A channel's threads are each named for their first line, not for
+  // the channel.
   await expect(nodeRows(page).filter({ hasText: "Shields up." })).toHaveCount(1);
-  await expect(nodeRows(page).filter({ hasText: /^#bridge/ })).toHaveCount(0);
+  await expect(nodeRows(page).filter({ hasText: /^bridge/ })).toHaveCount(0);
 
   // The newest is read beside the list at once, and another when picked.
   await expect(nodeRows(page).first()).toHaveClass(/is-picked/);
-  await nodeRows(page).last().click();
-  await expect(nodeRows(page).last()).toHaveClass(/is-picked/);
-  await expect(previewTitle(page)).toContainText("#bridge");
+  const report = nodeRows(page).filter({ hasText: "Mr. Data, status report." });
+  await report.click();
+  await expect(report).toHaveClass(/is-picked/);
+  await expect(previewTitle(page)).toContainText("Mr. Data, status report.");
 
   // The keyboard stays in the tree: the pane's box does not take it.
-  await treeRow(page, "#engineering").click();
-  await expect(page.locator(".lib-pane-title")).toHaveText("#engineering");
+  await treeRow(page, "engineering").click();
+  await expect(page.locator(".lib-pane-title")).toHaveText("engineering");
   await expect(nodeRows(page).first()).toBeVisible();
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".lib-pane-title")).not.toHaveText("#engineering");
+  await expect(page.locator(".lib-pane-title")).not.toHaveText("engineering");
 });
 
 // A source's places are rows of the grid index, which an upgrade empties
@@ -151,7 +152,7 @@ test("a source's places appear in the open tree when the index moves", async ({ 
   // Each later frame reads the open levels again, and what is open stays
   // open.
   await treeRow(page, "Slack Workspace").click();
-  await expect(treeRow(page, "#bridge")).toBeVisible();
+  await expect(treeRow(page, "bridge")).toBeVisible();
   let workspaceReads = 0;
   page.on("request", (r) => {
     const url = new URL(r.url());
@@ -162,7 +163,7 @@ test("a source's places appear in the open tree when the index moves", async ({ 
   });
   // One read at a time: a second has begun only once the first was drawn.
   await expect.poll(() => workspaceReads, { timeout: 10_000 }).toBeGreaterThan(1);
-  await expect(treeRow(page, "#bridge")).toBeVisible();
+  await expect(treeRow(page, "bridge")).toBeVisible();
 });
 
 test("what is typed in a place's box searches within it", async ({ page }) => {
@@ -171,7 +172,7 @@ test("what is typed in a place's box searches within it", async ({ page }) => {
   await treeRow(page, "Slack Workspace").click();
   // The channels are in the workspace; their threads are in them.
   await expect(pane(page)).toContainText("Nothing is directly in here");
-  await treeRow(page, "#bridge").click();
+  await treeRow(page, "bridge").click();
   await expect(nodeRows(page).filter({ hasText: "Shields up." })).toHaveCount(1);
   const all = await nodeRows(page).count();
   const box = pane(page).getByTestId("grid-search-input");
@@ -225,8 +226,8 @@ test("what was open in the tree and beside it comes back after a reload", async 
   await openLibrary(page);
   await treeRow(page, "slack").click();
   await treeRow(page, "Slack Workspace").click();
-  await treeRow(page, "#engineering").click();
-  await expect(page.locator(".lib-pane-title")).toHaveText("#engineering");
+  await treeRow(page, "engineering").click();
+  await expect(page.locator(".lib-pane-title")).toHaveText("engineering");
   // The card saves its state a frame after the change, and the layout
   // keeps it (in this window's session storage, as the suite runs it).
   await expect
@@ -236,8 +237,8 @@ test("what was open in the tree and beside it comes back after a reload", async 
     .toBe(true);
 
   await page.reload();
-  await expect(treeRow(page, "#engineering")).toBeVisible();
-  await expect(page.locator(".lib-pane-title")).toHaveText("#engineering");
+  await expect(treeRow(page, "engineering")).toBeVisible();
+  await expect(page.locator(".lib-pane-title")).toHaveText("engineering");
   await expect(nodeRows(page).first()).toBeVisible();
 });
 
@@ -293,17 +294,17 @@ test("a place's chip opens its own card", async ({ page }) => {
   await openLibrary(page);
   await treeRow(page, "slack").click();
   await treeRow(page, "Slack Workspace").click();
-  const engineering = treeRow(page, "#engineering").locator("a.chip[data-node]");
+  const engineering = treeRow(page, "engineering").locator("a.chip[data-node]");
   await engineering.click({ button: "right" });
   await expect(chipMenu(page).locator(".chip-menu-item")).toContainText([
-    "Open “#engineering”",
+    "Open “engineering”",
     "Copy ID",
   ]);
   await page.keyboard.press("Escape");
   await engineering.dblclick();
   await expect(page.locator('.ct-card[data-card-source^="nodeView("]')).toHaveCount(1);
   // A card opened from the pinned Library is a tab of its own.
-  await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("#engineering");
+  await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("engineering");
 });
 
 /// The top is Datalib's areas and Home, Data open the first time; a
@@ -451,16 +452,16 @@ test("Show in canonical location opens the tree down to where a thing lives", as
   await setOpen(rowAt(page, 1, "Data"), true);
   await setOpen(rowAt(page, 2, "slack"), true);
   await setOpen(rowAt(page, 3, "USS Enterprise NCC-1701-D"), true);
-  await rowAt(page, 4, "#ten-forward").locator("a.chip[data-node]").click({ button: "right" });
+  await rowAt(page, 4, "ten-forward").locator("a.chip[data-node]").click({ button: "right" });
   await entry("Add a link to Home").click();
   await setOpen(rowAt(page, 1, "Data"), false);
   // Home opens by itself on what was added to it.
-  const link = rowAt(page, 2, "#ten-forward");
+  const link = rowAt(page, 2, "ten-forward");
   await expect(rowAt(page, 1, "Home")).toHaveAttribute("aria-expanded", "true");
   await expect(link).toBeVisible();
   await locate(link.locator("a.chip[data-node]"));
-  await expect(located(4, "#ten-forward")).toBeVisible();
-  await expect(page.locator(".lib-pane-title")).toHaveText("#ten-forward");
+  await expect(located(4, "ten-forward")).toBeVisible();
+  await expect(page.locator(".lib-pane-title")).toHaveText("ten-forward");
   await setOpen(rowAt(page, 1, "Data"), false);
   await link.click({ button: "right" });
   await entry("Remove link").click();

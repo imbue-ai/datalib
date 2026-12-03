@@ -2,36 +2,36 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
-=== slack 00000000-0000-8087-98c3-35796eae6f68 #ten-forward
+=== slack 00000000-0000-8087-98c3-35796eae6f68 Anyone up for poker tonight?
 --- chunk 0
-title: #ten-forward | text: William T. Riker — Wed 28 May 2369 15:16
+title: Anyone up for poker tonight? | text: William T. Riker — Wed 28 May 2369 15:16
 
 Anyone up for poker tonight?
 
 
 --- chunk 1
-title: #ten-forward | text: Worf — Wed 28 May 2369 15:18
+title: Anyone up for poker tonight? | text: Worf — Wed 28 May 2369 15:18
 
 I do not understand the appeal of this Earth game.
 
 
-=== slack 00000000-0000-80d6-b5a5-2617d0679dab @William T. Riker, Worf
+=== slack 00000000-0000-80d6-b5a5-2617d0679dab Noted, Mr. Worf. Phasers on stun.
 --- chunk 0
-title: @William T. Riker, Worf | text: Jean-Luc Picard — Wed 28 May 2369 15:21
+title: Noted, Mr. Worf. Phasers on stun. | text: Jean-Luc Picard — Wed 28 May 2369 15:21
 
 Noted, Mr. Worf. Phasers on stun.
 
 
-=== slack 00000000-0000-8119-8c96-61dfdcca24d4 #bridge
+=== slack 00000000-0000-8119-8c96-61dfdcca24d4 Shields up. Red alert.
 --- chunk 0
-title: #bridge | text: William T. Riker — Wed 28 May 2369 15:26
+title: Shields up. Red alert. | text: William T. Riker — Wed 28 May 2369 15:26
 
 Shields up. Red alert.
 
 
-=== slack 00000000-0000-811d-904c-516d04a43f68 #bridge
+=== slack 00000000-0000-811d-904c-516d04a43f68 Captain's Log, Stardate 47988.1.
 --- chunk 0
-title: #bridge | text: Lt. Cmdr. Data — Wed 28 May 2369 15:20
+title: Captain's Log, Stardate 47988.1. | text: Lt. Cmdr. Data — Wed 28 May 2369 15:20
 
 Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 271 mark 4.
 
@@ -40,9 +40,9 @@ Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 27
 > The Romulan Star Empire is an interstellar state founded by colonists from Vulcan.
 
 
-=== slack 00000000-0000-81d7-a9c9-0ee77752a4e6 #engineering
+=== slack 00000000-0000-81d7-a9c9-0ee77752a4e6 Warp core efficiency at 99.7%.
 --- chunk 0
-title: #engineering | text: Lt. Cmdr. Data — Wed 28 May 2369 15:15
+title: Warp core efficiency at 99.7%. | text: Lt. Cmdr. Data — Wed 28 May 2369 15:15
 
 Warp core efficiency at 99.7%.
 
@@ -54,34 +54,34 @@ Warp core efficiency at 99.7%.
 Main Engineering · Stardate 47988.1
 
 
-=== slack 00000000-0000-84d6-b1f0-0b22f0528e5c #bridge
+=== slack 00000000-0000-84d6-b1f0-0b22f0528e5c Mr. Data, status report.
 --- chunk 0
-title: #bridge | text: Jean-Luc Picard — Wed 28 May 2369 15:08
+title: Mr. Data, status report. | text: Jean-Luc Picard — Wed 28 May 2369 15:08
 
 Mr. Data, status report.
 
 
 --- chunk 1
-title: #bridge | text: Lt. Cmdr. Data — Wed 28 May 2369 15:10
+title: Mr. Data, status report. | text: Lt. Cmdr. Data — Wed 28 May 2369 15:10
 
 All systems nominal, Captain. Long-range sensors detect a Class M planet bearing 042 mark 7.
 
 
 --- chunk 2
-title: #bridge | text: William T. Riker — Wed 28 May 2369 15:11
+title: Mr. Data, status report. | text: William T. Riker — Wed 28 May 2369 15:11
 
 Set a course, Mr. Data. Warp factor five.
 
 
 --- chunk 3
-title: #bridge | text: Worf — Wed 28 May 2369 15:25
+title: Mr. Data, status report. | text: Worf — Wed 28 May 2369 15:25
 
 Long-range sensors confirm it, Captain: a Warbird, decloaking.
 
 
-=== slack 00000000-0000-84dc-9287-55606902e25c #engineering
+=== slack 00000000-0000-84dc-9287-55606902e25c Long-range sensor sweep 🛰️ *complete*
 --- chunk 0
-title: #engineering | text: Sensor Array — Wed 28 May 2369 15:14
+title: Long-range sensor sweep 🛰️ *complete* | text: Sensor Array — Wed 28 May 2369 15:14
 
 **Long-range sensor sweep 🛰️ *complete***
 
@@ -100,9 +100,9 @@ Image: Q's calling card
 Sensor array 3 · Stardate 47988.1
 
 
-=== slack 00000000-0000-8630-8d5e-f4aae259bc1c @William T. Riker
+=== slack 00000000-0000-8630-8d5e-f4aae259bc1c Captain, the away team roster is ready for your review.
 --- chunk 0
-title: @William T. Riker | text: William T. Riker — Wed 28 May 2369 15:21
+title: Captain, the away team roster is ready for your review. | text: William T. Riker — Wed 28 May 2369 15:21
 
 Captain, the away team roster is ready for your review.
 
@@ -111,9 +111,9 @@ Captain, the away team roster is ready for your review.
 > I recommend raising shields, Captain.
 
 
-=== slack 00000000-0000-89a0-9bd6-7e928c9b2396 @Lt. Cmdr. Data
+=== slack 00000000-0000-89a0-9bd6-7e928c9b2396 Sir, I have completed my analysis of the Romulan signature.
 --- chunk 0
-title: @Lt. Cmdr. Data | text: Lt. Cmdr. Data — Wed 28 May 2369 15:21
+title: Sir, I have completed my analysis of the Romulan signature. | text: Lt. Cmdr. Data — Wed 28 May 2369 15:21
 
 Sir, I have completed my analysis of the Romulan signature.
 
@@ -127,9 +127,9 @@ Sensor analysis attached
 > - **Confidence:** 87%
 
 
-=== slack 00000000-0000-8ac1-a181-7b8e737cbd85 @William T. Riker
+=== slack 00000000-0000-8ac1-a181-7b8e737cbd85 Thank you, Number One. Make it so.
 --- chunk 0
-title: @William T. Riker | text: Jean-Luc Picard — Wed 28 May 2369 15:21
+title: Thank you, Number One. Make it so. | text: Jean-Luc Picard — Wed 28 May 2369 15:21
 
 Thank you, Number One. Make it so.
 
@@ -139,9 +139,9 @@ Thank you, Number One. Make it so.
 > Beam-down at 0900
 
 
-=== slack 00000000-0000-8b0f-9140-61eaa37493ff #bridge
+=== slack 00000000-0000-8b0f-9140-61eaa37493ff New combadge prototypes — thoughts?
 --- chunk 0
-title: #bridge | text: Jean-Luc Picard — Wed 28 May 2369 15:18
+title: New combadge prototypes — thoughts? | text: Jean-Luc Picard — Wed 28 May 2369 15:18
 
 New combadge prototypes — thoughts?
 
@@ -158,16 +158,16 @@ New combadge prototypes — thoughts?
 Delta shield prototype
 
 
-=== slack 00000000-0000-8bff-b36c-0096661fd9fa #bridge
+=== slack 00000000-0000-8bff-b36c-0096661fd9fa I recommend raising shields *now*, Captain.
 --- chunk 0
-title: #bridge | text: Worf — Wed 28 May 2369 15:13
+title: I recommend raising shields *now*, Captain. | text: Worf — Wed 28 May 2369 15:13
 
 I recommend raising shields **now**, Captain.
 
 
-=== slack 00000000-0000-8d9c-9316-43944fcd9e60 @William T. Riker, Worf
+=== slack 00000000-0000-8d9c-9316-43944fcd9e60 @Jean-Luc Picard, I must object to beaming down unarmed.
 --- chunk 0
-title: @William T. Riker, Worf | text: Worf — Wed 28 May 2369 15:21
+title: @Jean-Luc Picard, I must object to beaming down unarmed. | text: Worf — Wed 28 May 2369 15:21
 
 @Jean-Luc Picard, I must object to beaming down unarmed.
 

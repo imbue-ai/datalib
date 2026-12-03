@@ -154,13 +154,13 @@ mod tests {
         assert_eq!(sql, " WHERE kind = ? AND author IS NULL");
         assert_eq!(params, ["Chat"]);
 
-        let (sql, params) = where_within(&parse_query("channel:bridge"), &within[..1]);
-        assert_eq!(sql, " WHERE channel = ? AND kind = ?");
+        let (sql, params) = where_within(&parse_query("project:bridge"), &within[..1]);
+        assert_eq!(sql, " WHERE project = ? AND kind = ?");
         assert_eq!(params, ["bridge", "Chat"]);
 
-        let (sql, params) = where_within(&parse_query("channel:bridge"), &[]);
-        assert_eq!(sql, " WHERE channel = ?");
-        assert_eq!(params, ["bridge"]);
+        let (sql, params) = where_within(&parse_query("org:starfleet"), &[]);
+        assert_eq!(sql, " WHERE org_name = ?");
+        assert_eq!(params, ["starfleet"]);
     }
 
     #[test]

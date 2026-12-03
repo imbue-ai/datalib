@@ -28,7 +28,7 @@ use datalib_etl::stop::StopFlag;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::data_nodes::{
     DataNodeRow, BY_OWNER_INDEX as DATA_NODES_BY_OWNER_INDEX, DDL as DATA_NODES_DDL, PLACE_INDEX,
-    TREE_INDEXES,
+    TREE_INDEXES, UNDER_INDEXES,
 };
 use datalib_schema::diff_status::DiffStatus;
 use datalib_schema::documents::DDL as DOCUMENTS_TABLE_DDL;
@@ -822,6 +822,7 @@ fn read_indexes() -> impl Iterator<Item = &'static str> {
         .map(|(_table, ddl)| *ddl)
         .chain(TREE_INDEXES.iter().copied())
         .chain([PLACE_INDEX])
+        .chain(UNDER_INDEXES.iter().copied())
 }
 
 /// The read indexes, which no write looks anything up by, are left out of
@@ -4253,9 +4254,7 @@ mod shape_tests {
             test_sql!("DROP INDEX grid_rows_by_author"),
             test_sql!("DROP INDEX grid_rows_by_kind"),
             test_sql!("CREATE INDEX grid_rows_by_kind ON grid_rows(kind)"),
-            test_sql!(
-                "CREATE INDEX grid_rows_by_parent ON grid_rows (parent_uuid, sort_key, uuid)"
-            ),
+            test_sql!("CREATE INDEX grid_rows_by_channel ON grid_rows (channel, touched_at_utc)"),
         ] {
             earlier.query().execute(&pool).await.unwrap();
         }
