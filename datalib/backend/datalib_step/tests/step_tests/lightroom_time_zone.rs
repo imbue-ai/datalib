@@ -29,7 +29,9 @@ fn step(root: &Path, function: &str, params: serde_json::Value) {
 
 /// The render's `capture_time_assumed_utc` rows, as `(scope_kind, sample)`.
 async fn assumed_utc(root: &Path) -> Vec<(String, String)> {
-    let store = root.join(GROUP).join("render_markdown/indexed_markdown.doltlite_db");
+    let store = root
+        .join(GROUP)
+        .join("render_markdown/indexed_markdown.doltlite_db");
     let reader = datalib_etl::doltlite_raw::open_reader(&store, None)
         .await
         .unwrap()
@@ -71,7 +73,10 @@ async fn photos_read_as_utc_are_one_warning_on_the_source() {
     assert_eq!(rows.len(), 1, "{rows:#?}");
     let (scope_kind, sample) = &rows[0];
     assert_eq!(scope_kind, "entity");
-    assert!(sample.starts_with("2 photos record no time zone"), "{sample}");
+    assert!(
+        sample.starts_with("2 photos record no time zone"),
+        "{sample}"
+    );
     assert!(sample.contains("`capture_time_zone`"), "{sample}");
     assert!(sample.contains("`time_zone:unknown`"), "{sample}");
 
