@@ -52,7 +52,7 @@ CUDA_TRIPLES = ("x86_64-unknown-linux-gnu",)
 DMG = "Datalib-aarch64-apple-darwin.dmg"
 # The TNG library, synced, for a person to try the app on
 # (docs/user/sample_library.md); the `tng-library` job builds it.
-SAMPLE_LIBRARY = "datalib-sample-library.tar.gz"
+SAMPLE_LIBRARY = "star_trek_tng_demo_library.zip"
 IMAGE_DIGEST = "docker-image.digest"
 CUDA_IMAGE_DIGEST = "docker-image-cuda.digest"
 IMAGE_DIGESTS = (IMAGE_DIGEST, CUDA_IMAGE_DIGEST)

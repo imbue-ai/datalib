@@ -306,9 +306,9 @@ SAMPLE_LIBRARIES = []
 [
     http_file(
         name = "sample_library_%s" % version.replace(".", "_"),
-        urls = ["https://github.com/imbue-ai/datalib/releases/download/v%s/datalib-sample-library.tar.gz" % version],
+        urls = ["https://github.com/imbue-ai/datalib/releases/download/v%s/star_trek_tng_demo_library.zip" % version],
         sha256 = sha,
-        downloaded_file_path = "datalib-sample-library.tar.gz",
+        downloaded_file_path = "star_trek_tng_demo_library.zip",
     )
     for version, sha in SAMPLE_LIBRARIES
 ]

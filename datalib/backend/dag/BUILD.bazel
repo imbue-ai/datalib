@@ -276,6 +276,7 @@ rust_test(
         "@datalib_crates//:tokio",
         "@datalib_crates//:toml",
         "@datalib_crates//:walkdir",
+        "@datalib_crates//:zip",
     ],
 )
 

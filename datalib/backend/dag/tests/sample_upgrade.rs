@@ -52,14 +52,10 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
 /// folder is the library.
 fn unpack(archive: &Path, into: &Path) -> PathBuf {
     std::fs::create_dir_all(into).expect("make the folder");
-    let status = Command::new("tar")
-        .arg("-xzf")
-        .arg(archive)
-        .arg("-C")
-        .arg(into)
-        .status()
-        .expect("run tar");
-    assert!(status.success(), "unpack {}", archive.display());
+    let file = std::fs::File::open(archive).expect("open the archive");
+    zip::ZipArchive::new(file)
+        .and_then(|mut zip| zip.extract(into))
+        .unwrap_or_else(|e| panic!("unzip {}: {e}", archive.display()));
     let mut entries: Vec<PathBuf> = std::fs::read_dir(into)
         .expect("read the folder")
         .map(|e| e.expect("an entry").path())

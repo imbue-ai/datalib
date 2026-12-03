@@ -27,7 +27,7 @@ built (`datalib/backend/store_diff/README.md`,
 
 ## What a person gets
 
-Each release publishes `datalib-sample-library.tar.gz` beside its
+Each release publishes `star_trek_tng_demo_library.zip` beside its
 binaries: the TNG library (`tests/fixtures/README.md`), synced. A person
 installs the app, downloads the archive, unpacks it anywhere and opens
 the folder. Search, documents, the Library tree, contacts and

@@ -1,7 +1,7 @@
 # Trying Datalib on a sample library
 
 Every release publishes a library to try the app on before you bring
-your own data: `datalib-sample-library.tar.gz`, beside the binaries on
+your own data: `star_trek_tng_demo_library.zip`, beside the binaries on
 the [release page](https://github.com/imbue-ai/datalib/releases/latest).
 It is the TNG library, made-up data in the world of *Star Trek: The Next
 Generation* that Datalib's own tests run on: Picard's mail, chats,
@@ -10,19 +10,21 @@ already synced by that release.
 
 ## Open it
 
-1. Download it and unpack it anywhere:
+1. Download it and unzip it anywhere: double-click it in Finder or
+   Windows Explorer, or from a terminal:
 
    ```sh
-   curl -LO https://github.com/imbue-ai/datalib/releases/latest/download/datalib-sample-library.tar.gz
-   tar -xzf datalib-sample-library.tar.gz
+   curl -LO https://github.com/imbue-ai/datalib/releases/latest/download/star_trek_tng_demo_library.zip
+   unzip star_trek_tng_demo_library.zip
    ```
 
-   That makes one folder, `datalib-sample-library/`, which is the
-   library.
+   That makes one folder, `star_trek_tng_demo_library.datalib/`, which
+   is the library.
 2. Open the folder:
    - **The desktop app:** choose it in the launcher's folder picker.
-   - **The command line:** `datalib-http datalib-sample-library`, which
-     opens it in your browser.
+   - **The command line:**
+     `datalib-http star_trek_tng_demo_library.datalib`, which opens it in
+     your browser.
 
 Search, the documents, the Library tree, the contacts and the
 annotations work at once, with nothing to sync. A search by meaning
