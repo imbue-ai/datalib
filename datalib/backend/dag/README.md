@@ -400,12 +400,16 @@ is nothing to do. What the process reports is one of four things:
    things (`round::after_upgrade`): a sync, by `the loop`, rooted at the
    steps that read what the upgrade re-ran, which runs as any sync does
    while the library is open; and a compaction (§"Resets and purges"),
-   by `upgrade`, of the re-run steps that take `--compact` and that no
-   step outside the upgrade reads, since a compaction keeps a step's
-   readers from running. A full rewrite leaves a store's old version
-   beside the new, which slows every later read until it goes. The
-   compaction is a job of its own, not part of the upgrade: the upgrade's
-   job closes as it opens, and the library reads as usual while it runs.
+   by `upgrade`, of every re-run step that takes `--compact`. A full
+   rewrite leaves a render store's old version beside the new, which
+   slows every later read until it goes, and leaves a grid index filled
+   anew with its tables' pages interleaved through the file, which slows
+   every later scan of one until it is rewritten in order. The
+   compaction is opened first, so it runs before the sync starts the
+   steps it keeps from running (an `embed` reads the grid index), a
+   minute or two on a large library. It is a job of its own, not part of
+   the upgrade: the upgrade's job closes as it opens, and the library
+   reads as usual while it runs.
 4. **Refused** (`failure: incompatible`). What the step wrote is in a
    shape its program cannot use, such as a newer build's. The runner
    turns the step off, as turned off by `the runner, because the step
