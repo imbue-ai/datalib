@@ -1,7 +1,7 @@
 //! The keys that keep a node of the tree and every row under it, however
 //! deep: `datalib_node_id:<uuid>` names the node, `subject:<name>` a
-//! document by its name, and `channel:<name>` a node of a kind that key
-//! finds (`datalib_schema::kinds::NodeKey`). Every node is a grid row and
+//! document by its name, and `channel:`, `project:`, `org:` and
+//! `account:` a node of a kind that key finds (`datalib_schema::kinds::NodeKey`). Every node is a grid row and
 //! every other row's parent is a node, so the rows under the nodes a key
 //! starts from are those nodes' own rows and every row whose parent is one
 //! of them or a node below them.
@@ -27,6 +27,7 @@ pub fn key(key: &str) -> Option<Under> {
     match key {
         "datalib_node_id" | "datalib_document_id" => Some(Under::Id),
         "subject" | "conversation" => Some(Under::Subject),
+        "org_name" => Some(Under::Key(NodeKey::Org)),
         _ => NodeKey::parse(key).map(Under::Key),
     }
 }
@@ -130,6 +131,7 @@ mod tests {
         );
         assert_eq!(key("channel"), Some(Under::Key(NodeKey::Channel)));
         assert_eq!(key("datalib_document_id"), Some(Under::Id));
-        assert_eq!(key("project"), None);
+        assert_eq!(key("project"), Some(Under::Key(NodeKey::Project)));
+        assert_eq!(key("org_name"), Some(Under::Key(NodeKey::Org)));
     }
 }

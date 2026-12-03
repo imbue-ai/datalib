@@ -33,15 +33,12 @@ expression: source.render()
   title: Garmin — Jean-Luc Picard
   author: Jean-Luc Picard
 00000000-0000-8909-ae68-923b6b55ace2  Garmin Device
-  name: Forerunner 265
 00000000-0000-8f72-b9b8-d48cd967b0a8  Garmin Metrics
   title: Sleep — Jean-Luc Picard
   author: Jean-Luc Picard
 0b75af5a-2640-8ac4-895d-bc5b29c8a0e7  Garmin Activity
   title: Holodeck run: Dixon Hill
-  name: Running
   author: Jean-Luc Picard
 0b75b6c5-de60-825f-9377-d4c871ea50f0  Garmin Activity
   title: Cycling: Deck 12 to Engineering
-  name: Cycling
   author: Jean-Luc Picard

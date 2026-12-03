@@ -37,9 +37,9 @@ async function firstTitle(page: Page, sort: string): Promise<string> {
   const params = new URLSearchParams({ q: "is:document", limit: "1", sort });
   const resp = await page.request.get(`${SEARCH_PATH}?${params}`);
   expect(resp.ok()).toBeTruthy();
-  const { rows } = (await resp.json()) as { rows: { conversation_name: string | null }[] };
-  expect(rows[0]?.conversation_name, `${sort} leads with a titled row`).toBeTruthy();
-  return rows[0].conversation_name!;
+  const { rows } = (await resp.json()) as { rows: { name: string | null }[] };
+  expect(rows[0]?.name, `${sort} leads with a titled row`).toBeTruthy();
+  return rows[0].name!;
 }
 
 /// Does `act`, and waits for the rows it should ask for: named by the

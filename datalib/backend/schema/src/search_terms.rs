@@ -21,16 +21,16 @@ pub enum SearchTermKind {
     /// The row's own uuid.
     Id = 1,
     /// The uuid of something the row is in other than its document: its
-    /// conversation, its Notion page. A row inside a document answers to
-    /// the document's own `Id` through the document's row.
+    /// Notion page. A row inside a document answers to the document's own
+    /// `Id` through the document's row.
     Container = 2,
     /// The handle of the row's author.
     From = 3,
     /// The title of a document, on its own row; the rows inside it answer
     /// to it through the document's row.
     Title = 4,
-    /// A name the row shows: its channel, its account.
-    Name = 5,
+    // 5 was a name the row showed (its channel, its account), which the
+    // nodes above it now hold; a code is never given again.
     /// The handle of someone the row was addressed to: an email's To.
     To = 6,
     /// The handle of someone copied on the row: an email's Cc.
@@ -122,7 +122,7 @@ impl SearchTermKind {
     /// How strongly a match in this kind says the row is the one meant:
     /// its own id beats its author or addressee, which beat someone
     /// copied or named in it and what contains it, then its title and
-    /// labels, and last a name it shows.
+    /// labels, and last who wrote or rated it.
     pub fn affinity(self) -> u8 {
         match self {
             SearchTermKind::Id | SearchTermKind::UpstreamId => 5,
@@ -140,7 +140,6 @@ impl SearchTermKind {
             | SearchTermKind::Pictured
             | SearchTermKind::Collection => 2,
             SearchTermKind::Author
-            | SearchTermKind::Name
             | SearchTermKind::Participant
             | SearchTermKind::Rating
             | SearchTermKind::Pick
@@ -160,7 +159,6 @@ impl SearchTermKind {
             | SearchTermKind::UpstreamId
             | SearchTermKind::Container
             | SearchTermKind::Title
-            | SearchTermKind::Name
             | SearchTermKind::Author
             | SearchTermKind::About
             | SearchTermKind::Participant
@@ -189,24 +187,20 @@ pub struct SearchTermSource {
     /// The row's `rowid` in `grid_rows`, which its terms name it by.
     pub row_id: i64,
     pub uuid: String,
-    pub conversation_uuid: String,
     pub document_uuid: Option<String>,
     pub notion_page_uuid: Option<String>,
     pub upstream_id: Option<String>,
     pub author_handle: Option<String>,
-    pub conversation_name: Option<String>,
+    pub name: Option<String>,
     pub author: Option<String>,
-    pub channel: Option<String>,
-    pub account: Option<String>,
     pub supplied_terms: Option<String>,
     pub people: Option<String>,
 }
 
 impl SearchTermSource {
     /// The `SELECT` list that reads one from `grid_rows`.
-    pub const COLUMNS: &'static str = "rowid AS row_id, uuid, conversation_uuid, document_uuid, \
-         notion_page_uuid, upstream_id, author_handle, conversation_name, author, channel, \
-         account, supplied_terms, people";
+    pub const COLUMNS: &'static str = "rowid AS row_id, uuid, document_uuid, \
+         notion_page_uuid, upstream_id, author_handle, name, author, supplied_terms, people";
 
     /// The document the row is inside, when it is not the document's own
     /// row.
@@ -277,22 +271,14 @@ pub fn decode_supplied(json: &str) -> Result<Vec<SearchTerm>, String> {
 /// no term.
 pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
     let inside = row.inside();
-    let containers = [
-        Some(row.conversation_uuid.as_str()),
-        row.document_uuid.as_deref(),
-        row.notion_page_uuid.as_deref(),
-    ];
-    let names = [row.channel.as_deref(), row.account.as_deref()];
+    let containers = [row.notion_page_uuid.as_deref()];
     // Only an upstream id that is a uuid is a term: a pasted id is read as
     // a uuid or a handle (`query::identifier`), and `id:` reads the column.
     let upstream_id = row
         .upstream_id
         .as_deref()
         .filter(|id| datalib_uuid_text::canonical(id).is_some());
-    let title = row
-        .conversation_name
-        .as_deref()
-        .filter(|_| inside.is_none());
+    let title = row.name.as_deref().filter(|_| inside.is_none());
     let candidates = std::iter::once((SearchTermKind::Id, Some(row.uuid.as_str())))
         .chain(std::iter::once((SearchTermKind::UpstreamId, upstream_id)))
         .chain(
@@ -309,8 +295,7 @@ pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
         .chain(std::iter::once((
             SearchTermKind::Author,
             row.author.as_deref(),
-        )))
-        .chain(names.into_iter().map(|name| (SearchTermKind::Name, name)));
+        )));
     let mut out: Vec<SearchTerm> = Vec::new();
     for (kind, value) in candidates {
         let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
@@ -328,7 +313,7 @@ pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
 /// is part of the shape of the grid's tables in the grid index, which a
 /// build that moves it fills again, so change it whenever either changes. A kind a render
 /// starts to supply needs no change: it arrives as its rows are written.
-pub const TERMS_SHAPE: &str = "12";
+pub const TERMS_SHAPE: &str = "13";
 
 /// The search terms' tables in the grid index, dictionary-encoded: each grid row once in
 /// `rows`, each distinct value once in `vals`, and a term is three
@@ -375,12 +360,10 @@ mod tests {
     fn row() -> SearchTermSource {
         SearchTermSource {
             uuid: "m-1".into(),
-            conversation_uuid: "c-1".into(),
             document_uuid: Some("c-1".into()),
             author_handle: Some("email:ann@example.com".into()),
-            conversation_name: Some("Away team roster".into()),
+            name: Some("Away team roster".into()),
             author: Some("Ann".into()),
-            channel: Some("".into()),
             ..SearchTermSource::default()
         }
     }
@@ -404,13 +387,13 @@ mod tests {
                 ("author", "Ann"),
             ]
         );
-        let in_a_thread = SearchTermSource {
-            conversation_uuid: "t-1".into(),
+        let in_a_page = SearchTermSource {
+            notion_page_uuid: Some("p-1".into()),
             ..row()
         };
         assert_eq!(
-            pairs(&search_terms_of(&in_a_thread))[..2],
-            [("id", "m-1"), ("container", "t-1")]
+            pairs(&search_terms_of(&in_a_page))[..2],
+            [("id", "m-1"), ("container", "p-1")]
         );
         let document = SearchTermSource {
             uuid: "c-1".into(),
@@ -517,7 +500,6 @@ mod tests {
             SearchTermKind::Container,
             SearchTermKind::From,
             SearchTermKind::Title,
-            SearchTermKind::Name,
             SearchTermKind::To,
             SearchTermKind::Cc,
             SearchTermKind::Label,
@@ -538,7 +520,6 @@ mod tests {
                 (SearchTermKind::Container, 2),
                 (SearchTermKind::From, 3),
                 (SearchTermKind::Title, 4),
-                (SearchTermKind::Name, 5),
                 (SearchTermKind::To, 6),
                 (SearchTermKind::Cc, 7),
                 (SearchTermKind::Label, 8),

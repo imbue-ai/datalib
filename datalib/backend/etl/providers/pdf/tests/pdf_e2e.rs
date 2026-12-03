@@ -255,7 +255,7 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
         .find(|m| {
             m.rows
                 .iter()
-                .any(|x| x.conversation_name.as_deref() == Some("Hull Integrity Survey"))
+                .any(|x| x.name.as_deref() == Some("Hull Integrity Survey"))
         })
         .expect("the mixed document must render");
 
@@ -567,7 +567,7 @@ async fn render_emits_markdown_with_page_anchors_matching_grid_rows() -> Result<
             m.rows.iter().filter(|r| r.kind == "PDF Page").count() == 1
                 && m.rows
                     .iter()
-                    .any(|r| r.conversation_name.as_deref() == Some("Captain's Log"))
+                    .any(|r| r.name.as_deref() == Some("Captain's Log"))
         })
         .expect("the one-page captains log should have rendered");
     let body1 = join(&v1.sections);

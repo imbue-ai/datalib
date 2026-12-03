@@ -5,7 +5,10 @@ use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_google_takeout_config::GoogleTakeoutRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+};
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
 /// Render wave: always present (renders whatever is in the raw store).
@@ -81,6 +84,16 @@ impl SourceRender for GoogleTakeoutRender {
             &mut on_doc,
             ctx.raw_range(),
             ctx.page_size.bytes,
+        )?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: crate::render::PRODUCTS_RENDER_UNIT,
+                reads: crate::render::PRODUCTS_READ,
+                provider: Provider::GoogleTakeout,
+                source_label: crate::render::SOURCE_LABEL,
+                render_version: crate::render::RENDER_VERSION,
+            },
+            || Ok(outcome.products.clone()),
         )?;
         ctx.finish(&outcome.render_units, outcome.new_head.as_deref())?;
         Ok("rendered".into())

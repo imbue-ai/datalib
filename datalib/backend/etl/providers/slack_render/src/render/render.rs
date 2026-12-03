@@ -122,7 +122,7 @@ struct Lookups<'a> {
     user_labels: BTreeMap<String, String>,
     channel_labels: BTreeMap<String, String>,
     account: Option<String>,
-    org_name: Option<String>,
+    workspace_name: Option<String>,
 }
 
 impl<'a> Lookups<'a> {
@@ -140,10 +140,7 @@ impl<'a> Lookups<'a> {
                 .filter_map(|(id, c)| Some((id.clone(), c.name.clone()?)))
                 .collect(),
             account: shared.account_label(),
-            // The workspace is the organization this login lives in,
-            // which is what `org_name` means for Claude's Team workspaces
-            // too.
-            org_name: shared
+            workspace_name: shared
                 .workspace
                 .as_ref()
                 .and_then(|w| w.team_name.clone())
@@ -315,7 +312,7 @@ fn build_chat(
         source_id,
         &root.team_id,
         &root.channel_id,
-        lookups.org_name.clone(),
+        lookups.workspace_name.clone(),
         cname,
         is_dm,
     );
@@ -395,8 +392,6 @@ fn build_chat(
         // `Some(team_id)`; the round-trip check
         // recomputes `uuid` from this exact string.
         upstream_account: Some(root.team_id.clone()),
-        org_uuid: Some(root.team_id.clone()),
-        org_name: lookups.org_name.clone(),
         render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
             document_uuid: thread_uuid,
@@ -509,7 +504,8 @@ pub fn containers(
         .workspace
         .as_ref()
         .and_then(|w| w.self_user_id.as_deref());
-    let workspace = |team_id: &str| workspace_node(source_id, team_id, lookups.org_name.clone());
+    let workspace =
+        |team_id: &str| workspace_node(source_id, team_id, lookups.workspace_name.clone());
     let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
     let teams = shared
         .workspace
@@ -526,7 +522,7 @@ pub fn containers(
             source_id,
             team_id,
             channel_id,
-            lookups.org_name.clone(),
+            lookups.workspace_name.clone(),
             name,
             is_dm,
         );
@@ -552,7 +548,7 @@ pub const PEOPLE_READ: &[&str] = &["users", "workspaces"];
 /// Slack listed in `users`. The account's own card is marked as the
 /// account.
 pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
-    let org_name = Lookups::new(shared).org_name;
+    let workspace_name = Lookups::new(shared).workspace_name;
     let places = shared
         .users
         .values()
@@ -560,7 +556,7 @@ pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<Con
         .collect::<BTreeSet<&str>>()
         .into_iter()
         .map(|team_id| {
-            let workspace = workspace_node(source_id, team_id, org_name.clone());
+            let workspace = workspace_node(source_id, team_id, workspace_name.clone());
             people_of(source_id, team_id).under(&Lineage::top().below(&workspace))
         })
         .collect();
@@ -593,13 +589,12 @@ fn people_cards(source_id: &str, shared: &Shared) -> Vec<ContactDoc> {
         .collect()
 }
 
-pub fn people_profile(shared: &Shared) -> ContactRenderProfile {
+pub fn people_profile() -> ContactRenderProfile {
     ContactRenderProfile {
         provider: Provider::Slack,
         source_label: SOURCE_LABEL.to_string(),
         contact_kind: datalib_etl_contact_common::kinds::CONTACT,
         contact_entity_kind: ids::KIND_USER,
-        account: shared.account_label(),
         render_version: RENDER_VERSION,
     }
 }
@@ -953,7 +948,7 @@ mod reaction_tests {
             user_labels: BTreeMap::new(),
             channel_labels: BTreeMap::new(),
             account: None,
-            org_name: None,
+            workspace_name: None,
         };
         let render_unit = SlackThreadRenderUnit {
             thread_key: "T1#C1#12604000100.000100".to_string(),

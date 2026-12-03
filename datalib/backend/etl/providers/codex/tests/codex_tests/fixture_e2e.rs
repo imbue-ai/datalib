@@ -269,7 +269,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     let title_of = |d: &RenderedDocument| {
         d.rows
             .iter()
-            .find_map(|r| r.conversation_name.clone())
+            .find_map(|r| r.name.clone())
             .unwrap_or_default()
     };
     let by_title = |needle: &str| {
@@ -316,10 +316,10 @@ async fn the_tng_fixture_ingests_and_renders() {
         2,
         "two typed prompts; the AGENTS.md and turn_aborted injections are harness messages"
     );
-    assert!(t1
-        .rows
-        .iter()
-        .all(|r| r.project.as_deref() == Some("enterprise")));
+    assert!(
+        t1.data_nodes.iter().all(|n| n.parent_uuid.is_some()),
+        "the session sits under its project"
+    );
 
     let agent = by_title("Data — sub-agent of The deflector dish");
     let md = join(&agent.sections);

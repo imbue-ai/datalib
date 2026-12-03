@@ -751,7 +751,6 @@ mod tests {
                 .provider(Provider::Test)
                 .kind(datalib_schema::kinds::Kind::new("Test"))
                 .source_label("Test")
-                .conversation_uuid("doc-1")
                 .body("hello")
                 .document_uuid(Some("doc-1".to_string()))
                 .build()

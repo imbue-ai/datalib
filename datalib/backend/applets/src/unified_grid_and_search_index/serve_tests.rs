@@ -1395,7 +1395,7 @@ fn a_drive_opens_onto_its_folders() {
     };
     let doc = |title: &str| {
         sql(&format!(
-            "SELECT uuid FROM grid_rows WHERE kind = 'Google Doc' AND conversation_name = '{}'",
+            "SELECT uuid FROM grid_rows WHERE kind = 'Google Doc' AND name = '{}'",
             title.replace('\'', "''")
         ))[0][0]
             .as_str()
@@ -1661,7 +1661,7 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
     });
     let in_docs = |rows: &[serde_json::Value]| -> std::collections::BTreeSet<String> {
         rows.iter()
-            .map(|r| r["conversation_uuid"].as_str().unwrap().to_string())
+            .map(|r| r["document_uuid"].as_str().unwrap().to_string())
             .collect()
     };
     let filed = search("label:\"Warp field theory\"");
@@ -1724,7 +1724,7 @@ fn what_the_sources_said_of_a_thing_is_read_off_its_terms() {
         "/sql",
         &serde_json::json!({
             "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
-            "sql": "SELECT g.conversation_uuid, v.value FROM grid_rows g \
+            "sql": "SELECT g.document_uuid, v.value FROM grid_rows g \
                     JOIN terms t ON t.row_id = g.rowid JOIN vals v ON v.val_id = t.val_id \
                     WHERE t.kind = 8 ORDER BY 1, 2 LIMIT 1",
         })

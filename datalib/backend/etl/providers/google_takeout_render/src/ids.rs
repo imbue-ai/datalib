@@ -11,6 +11,7 @@ use datalib_time::RecordStampPrecision;
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::GoogleTakeout;
 pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
 
+pub const KIND_PRODUCT: &str = "product";
 pub const KIND_SPACE: &str = "space";
 pub const KIND_MESSAGE: &str = "message";
 pub const KIND_MESSAGE_VERSION: &str = "message_version";
@@ -32,6 +33,11 @@ pub const KIND_PLAY_BOOKS_ENTRY: &str = "play_books_entry";
 pub const KIND_FEED_NOTE: &str = "feed_note";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
+
+/// One of Google's products, by the name its folder in the export has.
+pub fn product(source_id: &str, name: &str) -> Identity {
+    IDS.mint(source_id, KIND_PRODUCT, name.to_string(), None)
+}
 
 pub fn space(source_id: &str, space: &str) -> Identity {
     IDS.mint(source_id, KIND_SPACE, space.to_string(), None)

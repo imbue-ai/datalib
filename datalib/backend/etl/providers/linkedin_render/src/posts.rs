@@ -257,8 +257,6 @@ fn build_post_chats(
             // Whole-post linkout on the thread header / chat-level row.
             source_url: nonempty(&thread.url).map(str::to_string),
             upstream_account: None,
-            org_uuid: None,
-            org_name: None,
             render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
                 document_uuid: post.uuid,

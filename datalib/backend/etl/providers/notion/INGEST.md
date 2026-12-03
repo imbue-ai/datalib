@@ -519,7 +519,7 @@ memory.
 
 Render does not walk everything, so absence from a run means nothing
 and a deletion has to be **named**. Two passes, because a page and its
-threads are separate documents with separate `conversation_uuid`s:
+threads are separate documents with separate `document_uuid`s:
 
 - a page the diff named whose `pages` row is gone — the page document,
   and every discussion the store still remembers hanging off it, or its

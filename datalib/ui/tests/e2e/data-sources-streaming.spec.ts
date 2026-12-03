@@ -287,14 +287,14 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     ).toBe("running");
 
     // ── 4. the person's columns outlive a refresh ───────────────────
-    // Every row is from one account, so the grid hides Account on its
-    // own. Show it the way the column picker does, and mark the rows'
-    // elements to see which ones the refreshes below redraw.
-    expect(await hiddenColumns(grid)).toContain("account");
+    // The grid hides Size until a person asks for it. Show it the way
+    // the column picker does, and mark the rows' elements to see which
+    // ones the refreshes below redraw.
+    expect(await hiddenColumns(grid)).toContain("byte_size");
     await grid.evaluate(() =>
-      (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.showColumns(["account"]),
+      (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.showColumns(["byte_size"]),
     );
-    expect(await hiddenColumns(grid)).not.toContain("account");
+    expect(await hiddenColumns(grid)).not.toContain("byte_size");
     const explorePaints = await watchPaints(grid.locator(".grid-box"));
     await grid
       .locator(SEARCH_ROWS)
@@ -375,7 +375,7 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     expect(
       await hiddenColumns(grid),
       "a refresh of the same query hid a column the person showed",
-    ).not.toContain("account");
+    ).not.toContain("byte_size");
     const keptSearch = await grid
       .locator(`${SEARCH_ROWS}[data-probe]`)
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-row")));

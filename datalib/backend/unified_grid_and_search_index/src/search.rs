@@ -14,11 +14,20 @@ pub struct SubjectPerson {
     pub items: i64,
 }
 
+/// A node above a row: its name, its kind, and the key that finds it
+/// (`channel`, `project`, …), where its kind has one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct AboveNode {
+    pub uuid: String,
+    pub name: Option<String>,
+    pub kind: String,
+    pub search_key: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct SearchRow {
     /// Stable per-row identifier; equals the `uuid` column of `grid_rows`.
     pub uuid: String,
-    pub conversation_uuid: String,
     /// FK into the `documents` table: the document this row is in. The UI
     /// opens it by this when the row is clicked
     /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`).
@@ -43,16 +52,21 @@ pub struct SearchRow {
     /// True on the row that is a whole rendered document, false on a
     /// row inside one. `is:document` in the search bar.
     pub is_document: bool,
-    pub conversation_name: String,
-    pub project: String,
-    pub account: String,
-    /// Owning Anthropic org UUID (stable, opaque). Empty for non-Anthropic
-    /// rows. UI shows `org_name` as the cell value and uses `org_uuid` as
-    /// the filter key.
-    pub org_uuid: String,
-    /// Human-readable org name corresponding to `org_uuid`. Empty when
-    /// the upstream payload didn't carry one.
-    pub org_name: String,
+    /// The row's own name, where it is a named thing: a document, a
+    /// channel, a folder. `None` on a row inside a document.
+    pub name: Option<String>,
+    /// The nodes above the row's document (above the row itself, for a
+    /// row that is no document's), top first: a message's channel and its
+    /// workspace, a file's folders. Read beside the row up
+    /// `data_nodes.parent_uuid`; never stored on it.
+    pub above: Vec<AboveNode>,
+    /// The nearest of `above`: what the In cell's Keep only keeps the rows
+    /// under (`datalib_node_id:`).
+    pub above_uuid: Option<String>,
+    /// The In cell: `above` as chips, each named by its `datalib:node`
+    /// URI. Resolved by the applet; never read from the index.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub above_ref: Vec<datalib_columns::Identity>,
     /// The provider's human label ("Slack", "Claude") — a property of
     /// the source *type*, not of the configured source. Two Slack
     /// workspaces both say "Slack" here; `source_id` is what tells them
@@ -131,8 +145,6 @@ pub struct SearchRow {
     /// only writes. Resolved by the applet; never read from the index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_term: Option<String>,
-    /// Slack channel display name for Slack rows; empty otherwise.
-    pub channel: String,
     /// Public URL for the row's source artifact (Slack permalink,
     /// LinkedIn post, …); empty when the producer set none. The grid's
     /// "Open source" action follows it.

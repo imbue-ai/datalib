@@ -105,7 +105,8 @@ mod tests {
         assert_eq!(super::grid_rows::DDL.len(), 1);
         let (_, cols) = super::grid_rows::COLUMNS[0];
         assert!(cols.contains(&"uuid"));
-        assert!(cols.contains(&"channel"));
+        assert!(cols.contains(&"document_uuid"));
+        assert!(!cols.contains(&"channel"));
         // The load-time-derived columns are present in the DDL /
         // COLUMNS metadata even though they are absent from the struct.
         assert!(cols.contains(&"created_at_utc"));

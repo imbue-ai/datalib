@@ -8,7 +8,7 @@ in any card, e.g. in an empty card's header type:
 
 ```
 dactalView()                                      # load recent rows, list the datasets
-dactalView({ load: "source:slack", q: "rows/conversation_name" })
+dactalView({ load: "source:slack", q: "rows/conversation" })
 ```
 
 `opts.load` is a Datalib search that seeds the working set; `opts.q` is the
@@ -87,10 +87,13 @@ dactalView() card ──► <iframe sandbox="allow-scripts"> ──► /dactal/i
 - **Served page** (`datalib/ui/public/dactal/`):
   - `bridge.js` — the **only** Datalib-specific glue: the frame half of the
     message bridge (`awaitInit`, `fetchSearch`), and the mapping of each
-    `grid_rows` row to a DACTAL item (`uuid`→`id`) with the facet columns
-    (`author`, `channel`, `source`, `account`, `project`, `conversation`, …)
-    re-normalized into id-keyed entity datasets so DACTAL's relational joins
-    light up on top of the denormalized table. It calls `dactal.survey()`
+    search row to a DACTAL item (`uuid`→`id`) with the facets (`author`,
+    `source`, and `conversation`, the row's document by its uuid and
+    title) re-normalized into id-keyed entity datasets so DACTAL's
+    relational joins light up on top of the denormalized table. The nodes
+    in a row's `above` that a search key finds become a dataset per key
+    (`channel`, `project`, `org`, `account`), each node by its uuid and
+    name, and the row a property of that key naming its node. It calls `dactal.survey()`
     after loading — required, or `autoresolve` never fires and
     `rows.author` stays a bare string.
   - `index.html` — the explorer page loaded in the iframe. Two inputs: a

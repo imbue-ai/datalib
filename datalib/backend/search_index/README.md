@@ -217,8 +217,8 @@ the `unified_grid_and_search_index` applet:
   however typed is one comparison. `id:` is not a terms key: a uuid typed
   after it reads the row's `UpstreamId` term, and anything else compares
   the `upstream_id` column as the source wrote it.
-- **The column keys stay columns.** `source:`, `kind:`, `channel:` and
-  the other `grid_rows` columns are filtered through their own indexes,
+- **The column keys stay columns.** `source:`, `kind:` and the other
+  keys on `grid_rows` columns are filtered through their own indexes,
   not as terms. Moving them into the terms table was measured on a real
   library: it saved about 0.6 GB of a 5.4 GB file but made a listing with
   no words, grouping and sorting by such a column slower. Leaving empty

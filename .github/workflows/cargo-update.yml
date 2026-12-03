@@ -81,8 +81,15 @@ jobs:
           # only the crates it would move up are unlocked. libsqlite3-sys
           # stays: the doltlite patch in MODULE.bazel is made against one
           # version (Cargo.toml's sqlx entry), and sqlx accepts newer.
-          upgrades="$(cargo update "${age[@]}" --dry-run 2>&1 \
-            | awk '$1 == "Updating" && $2 != "crates.io" && $2 != "libsqlite3-sys" {printf " -p %s@%s", $2, substr($3, 2)}')"
+          # cargo writes its plan to stderr, and its error too: print it
+          # all when the dry run fails, or the log says only "exit 101".
+          status=0
+          plan="$(cargo update "${age[@]}" --dry-run 2>&1)" || status=$?
+          if (( status != 0 )); then
+              printf '%s\n' "${plan}" >&2
+              exit "${status}"
+          fi
+          upgrades="$(awk '$1 == "Updating" && $2 != "crates.io" && $2 != "libsqlite3-sys" {printf " -p %s@%s", $2, substr($3, 2)}' <<<"${plan}")"
           if [[ -n "${upgrades}" ]]; then
               cargo update "${age[@]}" ${upgrades}
           fi
