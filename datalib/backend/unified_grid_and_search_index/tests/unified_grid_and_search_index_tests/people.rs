@@ -210,11 +210,18 @@ async fn a_documents_account_handles_are_one_person() {
         2,
         "2369-01-01T10:00:00+00:00",
     );
-    chat.name_account(&[
+    let handles = [
         datalib_handle::Handle::me(),
         datalib_handle::Handle::email("picard@enterprise.org").unwrap(),
-    ])
-    .unwrap();
+    ];
+    let own_row = chat
+        .rows
+        .iter_mut()
+        .find(|r| r.uuid == chat.document_uuid)
+        .unwrap();
+    own_row
+        .add_people(datalib_etl_render::grid_index::account_people(&handles))
+        .unwrap();
     let (repo, w) = index_of(&[chat]).await;
     let mut accounts: Vec<(String, String)> =
         datalib_sql::test_sql!("SELECT handle, source_id FROM account_handles")

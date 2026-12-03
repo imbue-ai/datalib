@@ -8,12 +8,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read as _;
 
 use anyhow::{Context, Result};
+use datalib_etl_contact_common::Account;
 use datalib_etl_google_drive::ingest::api::FOLDER_MIME;
 use datalib_etl_google_drive::ingest::schema_raw::{
     CAPTURES, CAPTURE_PARTS, COMMENTS, DRIVES, FILES, FILE_PARENTS, FOLDERS, PART_NATIVE,
 };
 use datalib_etl_google_drive::ingest::RawDb;
 use datalib_etl_render::inputs::{changed_rows, RawRange};
+use datalib_handle::Handle;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use serde_json::Value;
 use sqlx::Row as _;
@@ -62,6 +64,9 @@ pub struct Listing {
     /// listing entry names: what the folders a Doc is in are worked out
     /// from.
     pub rendered_docs: BTreeMap<String, Vec<String>>,
+    /// The signed-in account, as any listed file names it: the one with
+    /// the smallest address, should two files disagree.
+    pub account: Option<Account>,
 }
 
 impl Listing {
@@ -95,6 +100,27 @@ impl Listing {
     fn renders(&self, file: &str) -> bool {
         self.render.as_ref().is_none_or(|r| r.contains(file))
     }
+}
+
+/// The account, where a file's listing entry names it: an owner, the
+/// last editor or whoever shared it, marked `me`.
+pub fn account_of(entry: &Value) -> Option<Account> {
+    let owners = entry.get("owners").and_then(Value::as_array);
+    owners
+        .into_iter()
+        .flatten()
+        .chain(entry.get("lastModifyingUser"))
+        .chain(entry.get("sharingUser"))
+        .filter(|u| u.get("me").and_then(Value::as_bool) == Some(true))
+        .find_map(|me| {
+            Some(Account {
+                handle: Handle::email(me.get("emailAddress").and_then(Value::as_str)?)?,
+                name: me
+                    .get("displayName")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            })
+        })
 }
 
 /// The file a raw key belongs to: every key is `{file}` or `{file}#…`.
@@ -131,6 +157,15 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
         let entry = row
             .try_get::<Option<String>, _>("payload")?
             .and_then(|p| serde_json::from_str::<Value>(&p).ok());
+        if let Some(found) = entry.as_ref().and_then(account_of) {
+            if out
+                .account
+                .as_ref()
+                .is_none_or(|a| found.handle.as_str() < a.handle.as_str())
+            {
+                out.account = Some(found);
+            }
+        }
         let mime = entry
             .as_ref()
             .and_then(|e| e.get("mimeType"))
