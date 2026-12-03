@@ -42,6 +42,7 @@ fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
     let starts_at_a_key = q.terms.iter().any(|t| match t.field {
         Field::Column(key) => !t.negate && t.value != ANY_VALUE && starts_an_index(key.column),
         Field::At => !t.negate,
+        Field::Under(_) => !t.negate && t.value != ANY_VALUE,
         Field::Before
         | Field::After
         | Field::Is(_)
@@ -93,6 +94,7 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
             Field::Names => names_clause(set, term),
             Field::Text => text_clause(set, pk, term),
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
+            Field::Under(under) => crate::under_node::clause(under, &term.value, term.negate),
             Field::Before | Field::After | Field::Is(_) | Field::Column(_) => {
                 (String::new(), Vec::new())
             }
@@ -236,7 +238,8 @@ fn documents_and_sources_only(q: &ParsedQuery<GridRowColumn>) -> bool {
             | Field::Terms(_)
             | Field::Text
             | Field::Names
-            | Field::At => false,
+            | Field::At
+            | Field::Under(_) => false,
         })
 }
 
@@ -629,10 +632,10 @@ mod tests {
     /// with none, an empty one included; nothing is bound.
     #[test]
     fn a_star_is_any_value_and_its_negation_none() {
-        let (sql, params) = build_where(&parse_query("project:* -channel:*"));
+        let (sql, params) = build_where(&parse_query("project:* -account:*"));
         assert_eq!(
             sql,
-            " WHERE (project IS NOT NULL AND project != '') AND (channel IS NULL OR channel = '')"
+            " WHERE (project IS NOT NULL AND project != '') AND (account IS NULL OR account = '')"
         );
         assert!(params.is_empty(), "{params:?}");
     }
@@ -720,8 +723,8 @@ mod tests {
 
     #[test]
     fn negated_filter_keeps_nulls() {
-        let (sql, _) = build_where(&parse_query("-channel:announce"));
-        assert!(sql.contains("(channel IS NULL OR channel != ?)"));
+        let (sql, _) = build_where(&parse_query("-project:announce"));
+        assert!(sql.contains("(project IS NULL OR project != ?)"));
     }
 
     /// `change:` is `diff_status`; negated it keeps NULL, so

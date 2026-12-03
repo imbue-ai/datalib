@@ -18,6 +18,7 @@ use datalib_schema::grid_rows::{GridRow, GridRowColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::search::{SearchRow, SubjectPerson};
 use datalib_unified_grid_and_search_index::terms_keys::TERMS_KEYS;
+use datalib_unified_grid_and_search_index::under_node;
 use datalib_unified_grid_and_search_index::view::{self, View};
 use serde::Deserialize;
 
@@ -222,6 +223,15 @@ pub fn grid_keys() -> Vec<SearchKeySpec> {
         values: KeyValues::Node,
         partial: false,
     });
+    keys.extend(under_node::names().map(|key| SearchKeySpec {
+        key,
+        aliases: &[],
+        values: match under_node::key(key) {
+            Some(under_node::Under::Id) => KeyValues::Node,
+            _ => KeyValues::Text,
+        },
+        partial: false,
+    }));
     keys
 }
 
@@ -820,8 +830,8 @@ mod tests {
             ValueSource::Words(w) if w == ["document"]
         ));
         assert!(matches!(
-            value_source::<GridRow>("channel"),
-            ValueSource::Column(GridRowColumn::Channel)
+            value_source::<GridRow>("project"),
+            ValueSource::Column(GridRowColumn::Project)
         ));
         assert!(matches!(
             value_source::<GridRow>("before"),
@@ -853,11 +863,13 @@ mod tests {
         let row = serde_json::to_value(row).unwrap();
         for c in columns() {
             match (&c.search, c.field.as_str()) {
-                // No key names a document in the search grid.
+                // No key names a document in the search grid, and what a
+                // Channel cell shows (a calendar, an address book) is no
+                // channel `channel:` finds.
                 (
                     None,
                     "score" | "snippet" | "image" | "document_ref" | "contact_ref" | "email"
-                    | "phone",
+                    | "phone" | "channel",
                 ) => {}
                 (None, field) => panic!("{field} has no search key"),
                 (Some(s), field) => assert!(

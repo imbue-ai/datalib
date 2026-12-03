@@ -35,7 +35,7 @@ use crate::store::{Channel, Conversation, Message, Shared, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 3;
+pub const RENDER_VERSION: u32 = 4;
 
 /// Conversations read at once: a busy channel is a great many messages,
 /// so far fewer than the shared page of render units.
@@ -228,7 +228,7 @@ fn containers_of(
     };
     let server = ids::server(source_id, guild_id);
     let place = ids::channel(source_id, &channel.id);
-    let name = channel.name.as_ref().map(|n| format!("#{n}"));
+    let name = channel.name.clone();
     let server = DataNodeRow::new("", server.uuid, source_id, crate::kinds::DISCORD_SERVER)
         .named(guilds.get(guild_id).cloned())
         .upstream(server.entity_kind, server.natural_key, None)
@@ -285,20 +285,17 @@ impl Building<'_> {
             .collect()
     }
 
-    /// `#bridge` for a channel, a thread's or a group's own name, and the
-    /// people of a direct message with none.
+    /// A channel's, a thread's or a group's own name, the people of a
+    /// direct message with none, and the channel's id when its row never
+    /// arrived.
     fn display(&self, named_after: &[NamedPerson]) -> String {
-        let name = self.channel.and_then(|c| c.name.as_deref());
-        let in_server = self.channel.is_some_and(|c| c.guild_id.is_some());
-        let is_thread = self.channel.is_some_and(|c| c.is_thread);
-        match name {
-            Some(name) if in_server && !is_thread => format!("#{name}"),
+        match self.channel.and_then(|c| c.name.as_deref()) {
             Some(name) => name.to_string(),
             None if !named_after.is_empty() => {
                 let names: Vec<&str> = named_after.iter().map(|p| p.shown.as_str()).collect();
-                format!("@{}", names.join(", "))
+                names.join(", ")
             }
-            None => format!("#{}", self.channel_id),
+            None => self.channel_id.to_string(),
         }
     }
 
@@ -672,12 +669,12 @@ mod tests {
     #[test]
     fn a_channel_is_in_its_server_and_a_thread_in_its_channel() {
         let bridge = chat("71", vec![message("1", RIKER, "Report.")]);
-        assert_eq!(bridge.display, "#bridge");
+        assert_eq!(bridge.display, "bridge");
         assert_eq!(bridge.org_name.as_deref(), Some("USS Enterprise"));
         let names: Vec<_> = bridge.containers.iter().map(|c| c.name.clone()).collect();
         assert_eq!(
             names,
-            [Some("USS Enterprise".to_string()), Some("#bridge".into())]
+            [Some("USS Enterprise".to_string()), Some("bridge".into())]
         );
         let thread = chat("73", vec![message("2", RIKER, "Breach.")]);
         assert_eq!(thread.display, "Warp core");
@@ -699,7 +696,7 @@ mod tests {
         let bridge = ids::channel("src", "71").uuid;
         let mut want = vec![
             (server.clone(), None, Some("USS Enterprise".to_string())),
-            (bridge.clone(), Some(server), Some("#bridge".into())),
+            (bridge.clone(), Some(server), Some("bridge".into())),
         ];
         want.sort();
         let got: Vec<_> = nodes
@@ -715,7 +712,7 @@ mod tests {
     #[test]
     fn a_direct_message_is_named_after_who_is_in_it() {
         let dm = chat("90", vec![message("1", RIKER, "Poker?")]);
-        assert_eq!(dm.display, "@Will Riker");
+        assert_eq!(dm.display, "Will Riker");
         assert_eq!(dm.named_after.len(), 1);
         assert!(dm.containers.is_empty());
         assert_eq!(
