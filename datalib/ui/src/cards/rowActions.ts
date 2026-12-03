@@ -71,8 +71,10 @@ export function groupBrowseOpts(g: ManageRow): SearchOpts | null {
   const columns = browseColumns(type);
   return {
     q: browseQuery(g.id, type),
-    // A set of columns is something only the table shows.
-    ...(columns ? { columns, view: "table" as const } : {}),
+    // A click in the list shows the document beside it; the columns are
+    // what the Table tab shows.
+    view: "list" as const,
+    ...(columns ? { columns } : {}),
     name: browseName(g.name.label, type),
   };
 }

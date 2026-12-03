@@ -18,6 +18,7 @@ import {
   SEARCH_ROWS,
   searchAndAwaitResults,
   searchHeader,
+  shownCards,
   TABLE_ROWS,
   expectSyncEverything,
   SAVE_ANSWERED,
@@ -86,7 +87,12 @@ const groupRowOf = (page: Page, groupId: string) =>
 const browseButton = (page: Page, groupId: string) =>
   groupRowOf(page, groupId).getByRole("button", { name: /^Browse/ });
 
-/// Click Browse and wait until the grid card is actually up.
+const viewTab = (page: Page, name: string) =>
+  shownCards(page).getByRole("tab", { name, exact: true });
+
+/// Click Browse, wait until the card is up, then show its table, whose
+/// columns the tests below are about. A source's Browse opens on the
+/// list; the index group's is the plain search, on the view picked last.
 ///
 /// The search box belongs to the card and to nothing else, so it is
 /// the honest signal that the navigation landed; the card's grid has
@@ -95,6 +101,10 @@ async function browse(page: Page, groupId: string, expectQuery: string) {
   await browseButton(page, groupId).click();
   await expect(page.locator(SEARCH)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(SEARCH)).toHaveAttribute("data-query", expectQuery);
+  if (groupId !== "unified_grid_and_search_index") {
+    await expect(viewTab(page, "List and preview")).toHaveAttribute("aria-selected", "true");
+  }
+  await viewTab(page, "Table").click();
   await page.locator(SEARCH_ROWS).first().waitFor({ timeout: 30_000 });
 }
 
@@ -172,6 +182,26 @@ test("a source's row opens that source, with its type's columns", async ({ page 
   await expect(searchHeader(page, "channel")).toHaveCount(0);
   await expect(searchHeader(page, "author_ref")).toBeVisible();
   await expect(searchHeader(page, "project")).toHaveCount(0);
+});
+
+/// A Browse once opened on the table, where a click only selects a row,
+/// so a person who clicked a result saw nothing happen.
+test("a Browse opens on the list, and a click shows the document", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openManage(page);
+  await browseButton(page, "slack").click();
+  await expect(page.locator(SEARCH)).toHaveAttribute("data-query", "source:slack is:document", {
+    timeout: 30_000,
+  });
+  await expect(viewTab(page, "List and preview")).toHaveAttribute("aria-selected", "true");
+  const first = shownCards(page)
+    .getByRole("list", { name: "Results" })
+    .locator(".sc-result")
+    .first();
+  await first.click();
+  await expect(
+    shownCards(page).getByRole("region", { name: "Preview" }).locator(".chat-preview").first(),
+  ).toBeVisible({ timeout: 30_000 });
 });
 
 test("a different type gets a different column set", async ({ page }) => {
