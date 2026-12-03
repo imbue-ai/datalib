@@ -1976,7 +1976,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "ORDER BY 1;",
             ),
             [
-                "slack-diff|Slack Channel|#bridge|modified",
+                "slack-diff|Slack Channel|bridge|modified",
                 "slack-diff|Slack Workspace|USS Enterprise NCC-1701-D|modified",
                 "tng_contacts-diff|Address book|Bridge|modified",
                 "tng_contacts-diff|Address book|Maquis|removed",

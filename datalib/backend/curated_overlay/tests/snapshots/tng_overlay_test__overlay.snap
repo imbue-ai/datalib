@@ -365,12 +365,12 @@ expression: named.apply(&overlay)
     }
   },
   "home": {
-    "#bridge": "slack Slack Channel #bridge",
-    "#ten-forward": "slack Slack Channel #ten-forward",
     "Bridge Operations Handbook": "notion Notion Page Bridge Operations Handbook",
     "Contacts": "the applet datalib_contacts",
     "Missions": "tng_email Email Label Missions",
     "Senior staff (Datalib)": "the label Senior staff (Datalib)",
+    "bridge": "slack Slack Channel bridge",
+    "ten-forward": "slack Slack Channel ten-forward",
     "tng_email": "the source tng_email"
   },
   "me": {
