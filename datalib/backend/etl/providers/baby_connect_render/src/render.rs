@@ -218,7 +218,7 @@ pub fn build(
 
 fn front(id: &Identity, title: &str, kid: &str) -> Front {
     Front::new()
-        .name("title", title)
+        .name("name", title)
         .plain("provider", Provider::BabyConnect)
         .text("source_label", SOURCE_LABEL)
         .plain("document_uuid", &id.uuid)

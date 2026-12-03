@@ -437,7 +437,7 @@ fn front(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> F
         front = front.text("external_id", &contact.key);
     }
     if let Some(dn) = contact.name() {
-        front = front.name("title", dn);
+        front = front.name("name", dn);
     }
     front
         .text_if("created_at", contact.created_at.as_deref())

@@ -4,7 +4,7 @@ expression: bundle
 ---
 === 00000000-0000-8317-9ef9-393bf7346f79 ===
 ---
-title: "Mr. Data, status report."
+name: "Mr. Data, status report."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8317-9ef9-393bf7346f79
@@ -48,7 +48,7 @@ Set a course, Mr. Data. Warp factor five.
 
 === 00000000-0000-83bc-ae17-f15c9ea6dbb3 ===
 ---
-title: "Captain, the away team roster is ready for your review."
+name: "Captain, the away team roster is ready for your review."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-83bc-ae17-f15c9ea6dbb3
@@ -76,7 +76,7 @@ Captain, the away team roster is ready for your review.
 
 === 00000000-0000-85ce-ad38-deac11f57f93 ===
 ---
-title: "I recommend raising shields, Captain."
+name: "I recommend raising shields, Captain."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-85ce-ad38-deac11f57f93
@@ -100,7 +100,7 @@ I recommend raising shields, Captain.
 
 === 00000000-0000-86e8-a93e-c2df52701153 ===
 ---
-title: "@Jean-Luc Picard, I must object to beaming down unarmed."
+name: "@Jean-Luc Picard, I must object to beaming down unarmed."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-86e8-a93e-c2df52701153
@@ -128,7 +128,7 @@ item_count: 1
 
 === 00000000-0000-8752-b0c1-474a169fdb3c ===
 ---
-title: "Anyone up for poker tonight?"
+name: "Anyone up for poker tonight?"
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8752-b0c1-474a169fdb3c
@@ -164,7 +164,7 @@ I do not understand the appeal of this Earth game.
 
 === 00000000-0000-8856-b2d7-ca58cf9370ca ===
 ---
-title: "Long-range sensor sweep 🛰️ *complete*"
+name: "Long-range sensor sweep 🛰️ *complete*"
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8856-b2d7-ca58cf9370ca
@@ -202,7 +202,7 @@ Sensor array 3 · Stardate 47988.1
 
 === 00000000-0000-8948-9dff-ce3daf102bd8 ===
 ---
-title: "Warp core efficiency at 99.7%."
+name: "Warp core efficiency at 99.7%."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8948-9dff-ce3daf102bd8
@@ -233,7 +233,7 @@ Main Engineering · Stardate 47988.1
 
 === 00000000-0000-8a4c-aff9-7a14aadb2344 ===
 ---
-title: "New combadge prototypes — thoughts?"
+name: "New combadge prototypes — thoughts?"
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8a4c-aff9-7a14aadb2344
@@ -269,7 +269,7 @@ New combadge prototypes — thoughts?
 
 === 00000000-0000-8ad6-bdfa-3f1529359a94 ===
 ---
-title: "Noted, Mr. Worf. Phasers on stun."
+name: "Noted, Mr. Worf. Phasers on stun."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8ad6-bdfa-3f1529359a94
@@ -293,7 +293,7 @@ Noted, Mr. Worf. Phasers on stun.
 
 === 00000000-0000-8c74-8f5e-10f7cfb23eb4 ===
 ---
-title: "Thank you, Number One. Make it so."
+name: "Thank you, Number One. Make it so."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8c74-8f5e-10f7cfb23eb4
@@ -322,7 +322,7 @@ Thank you, Number One. Make it so.
 
 === 00000000-0000-8c86-9536-e7d7234af0ca ===
 ---
-title: "Sir, I have completed my analysis of the Romulan signature."
+name: "Sir, I have completed my analysis of the Romulan signature."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8c86-9536-e7d7234af0ca
@@ -357,7 +357,7 @@ Sensor analysis attached
 
 === 00000000-0000-8d68-b7dc-08d9ae2795f6 ===
 ---
-title: "Captain's Log, Stardate 47988.1."
+name: "Captain's Log, Stardate 47988.1."
 provider: slack
 source_label: "Slack"
 chat_uuid: 00000000-0000-8d68-b7dc-08d9ae2795f6

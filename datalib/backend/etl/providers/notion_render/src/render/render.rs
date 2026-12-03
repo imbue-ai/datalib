@@ -96,7 +96,7 @@ pub fn notion_thread_url(
 fn page_front(title: &str, document_uuid: &str, page_id: &str, page: &Value) -> Front {
     let field = |k: &str| page.get(k).and_then(|x| x.as_str());
     Front::new()
-        .name("title", title)
+        .name("name", title)
         .plain("provider", Provider::Notion)
         .plain("document_uuid", document_uuid)
         .text("page_id", page_id)
@@ -314,7 +314,7 @@ fn thread_sections(
     author_of: &dyn Fn(&Value) -> Option<Handle>,
 ) -> (Front, Vec<Section>) {
     let front = Front::new()
-        .text("title", page_title)
+        .text("name", page_title)
         .plain("source_label", "Notion");
     let mut out = front.draw();
     // A comment names the block it hangs off and carries no quote of

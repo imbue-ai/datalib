@@ -2298,7 +2298,7 @@ mod tests {
         let uuid = "00000000-0000-4000-8000-0000000000d1";
         let class = || "msg msg--claude".to_string();
         let sections = vec![
-            Section::unkeyed("---\ntitle: \"Ten Forward\"\n---\n\n# Ten Forward\n\n".into()),
+            Section::unkeyed("---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n".into()),
             Section::fold_open("tool-group", "🛠 1 tool step"),
             Section::boxed(
                 "m1",
@@ -2309,7 +2309,7 @@ mod tests {
             Section::boxed("m2", class(), "Make it so.\n\n"),
         ];
         let body = datalib_etl_render::section::join(&sections)
-            .strip_prefix("---\ntitle: \"Ten Forward\"\n---\n")
+            .strip_prefix("---\nname: \"Ten Forward\"\n---\n")
             .map(str::to_string);
         let mut doc = own_document(
             document_row(uuid, "2026-01-01T00:00:00Z", "Chat")
@@ -2489,7 +2489,7 @@ mod tests {
                 .unwrap(),
         );
         doc.sections = vec![
-            Section::unkeyed("---\ntitle: \"Ten Forward\"\n---\n\n# Ten Forward\n\n".into()),
+            Section::unkeyed("---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n".into()),
             boxed("m1"),
             Section::fold_open("tool-group", "🛠 2 tool steps"),
             boxed("m2"),
@@ -2585,7 +2585,7 @@ mod tests {
             "00000000-0000-4000-8000-0000000000f3",
         );
         let sections = vec![
-            Section::unkeyed("---\ntitle: \"Engineering\"\n---\n\n# Engineering\n\n".into()),
+            Section::unkeyed("---\nname: \"Engineering\"\n---\n\n# Engineering\n\n".into()),
             Section::keyed(m1, wrapper(m1, "The warp core is stable.")),
             Section::keyed(m2, wrapper(m2, "Deck twelve reports a coolant leak.")),
             Section::keyed(

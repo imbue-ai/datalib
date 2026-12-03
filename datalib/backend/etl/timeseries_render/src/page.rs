@@ -349,7 +349,7 @@ fn render_markdown(
         .plain("document_uuid", m_uuid)
         .plain("source_id", source_id)
         .plain("provider", profile.tag)
-        .name("title", &title)
+        .name("name", &title)
         .text_if("created_at", earliest.and_then(iso).as_deref())
         .text_if("modified_at", latest.and_then(iso).as_deref());
     out.push_str(&front.draw());

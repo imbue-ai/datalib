@@ -23,7 +23,7 @@ pub(crate) fn front(profile: &ForgeProfile, cr: &ChangeRequest) -> Front {
         .plain("provider", profile.tag)
         .text(profile.container_key, &cr.container)
         .plain(profile.number_key, cr.number)
-        .name("title", &cr.title)
+        .name("name", &cr.title)
         .text_or_null("state", cr.state.as_deref())
         .text_or_null("author", cr.author.as_deref())
         .text_or_null("created_at", cr.created_at.as_deref())

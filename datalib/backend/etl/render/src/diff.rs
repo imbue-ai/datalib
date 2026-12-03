@@ -582,7 +582,7 @@ mod tests {
 
     #[test]
     fn sections_are_wrapped_by_fate_and_a_removed_one_keeps_its_place() {
-        let front = Section::unkeyed("---\ntitle: t\n---\n\n".into());
+        let front = Section::unkeyed("---\nname: t\n---\n\n".into());
         let a = Section::keyed("a", "<div id=\"m-a\">\n\nfirst\n\n</div>\n\n".into());
         let b = Section::keyed("b", "<div id=\"m-b\">\n\nsecond\n\n</div>\n\n".into());
         let b2 = Section::keyed(
@@ -707,7 +707,7 @@ mod tests {
 
     #[test]
     fn a_document_gone_keeps_its_frontmatter() {
-        let front = Section::unkeyed("---\ntitle: t\n---\n\n".into());
+        let front = Section::unkeyed("---\nname: t\n---\n\n".into());
         let a = Section::keyed("a", "<div>a</div>\n\n".into());
         let out = diff_sections(&[front.clone(), a.clone()], &[]);
         assert_eq!(out[0], front);

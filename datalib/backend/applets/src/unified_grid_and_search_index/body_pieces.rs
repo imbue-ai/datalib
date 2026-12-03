@@ -73,7 +73,7 @@ mod tests {
     #[test]
     fn the_pieces_are_the_renderers_without_the_front_matter() {
         let sections = [
-            Section::unkeyed("---\ntitle: \"Ten Forward\"\n---\n\n# Ten Forward\n\n".into()),
+            Section::unkeyed("---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n".into()),
             Section::boxed("a", "msg".into(), "Tea, Earl Grey 🫖\n\n"),
             Section::keyed("b", "<div>Make it so.</div>\n\n".into()),
         ];
@@ -89,7 +89,7 @@ mod tests {
         let whole = datalib_etl_render::section::join(&sections);
         assert_eq!(
             Some(joined(&nodes).as_str()),
-            whole.strip_prefix("---\ntitle: \"Ten Forward\"\n---\n")
+            whole.strip_prefix("---\nname: \"Ten Forward\"\n---\n")
         );
     }
 
@@ -128,7 +128,7 @@ mod tests {
     /// without it is returned unchanged rather than treated as broken.
     #[test]
     fn front_matter_is_trimmed_as_text() {
-        assert_eq!(strip_frontmatter("---\ntitle: x\n---\nbody\n"), "body\n");
+        assert_eq!(strip_frontmatter("---\nname: x\n---\nbody\n"), "body\n");
         assert_eq!(strip_frontmatter("body only\n"), "body only\n");
         assert_eq!(
             strip_frontmatter("---\nunterminated\n"),

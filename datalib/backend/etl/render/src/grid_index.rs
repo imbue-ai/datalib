@@ -1401,7 +1401,7 @@ pub async fn version(pool: &SqlitePool) -> Result<Option<String>> {
 /// The index side of `documents.renderer_version` (`"<index>.<render>"`).
 /// Bump when the rendered documents' layout changes for every provider at
 /// once: every document's version then differs from its store's.
-pub const RENDERER_VERSION: &str = "rust-v2";
+pub const RENDERER_VERSION: &str = "rust-v3";
 
 /// One document as handed from render to the render store and the index.
 #[derive(Debug, Clone)]
