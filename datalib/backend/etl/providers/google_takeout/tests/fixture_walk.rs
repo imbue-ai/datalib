@@ -581,7 +581,7 @@ const MESSAGES: &str = "Google Chat/Groups/DM TNG-BRIDGE/messages.json";
 const DM_MESSAGES: i64 = 3;
 const DM_ATTACHMENTS: i64 = 5;
 /// The fixture's Space, which the tests of the DM leave alone.
-const SPACE_MESSAGES: i64 = 4;
+const SPACE_MESSAGES: i64 = 5;
 const SPACE_ATTACHMENTS: i64 = 2;
 
 #[tokio::test(flavor = "multi_thread")]
