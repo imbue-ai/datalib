@@ -1,8 +1,8 @@
 //! The work a problems read does is bounded by its answer, not by the
-//! library (#2118). Each test seeds a library with many problems the
-//! request has no business with, counts what the request's statements did
-//! (the numbers a request's `X-Datalib-Sql-Work` carries), and checks it
-//! against a [`Budget`].
+//! library (#2118, #2239). Each test seeds a library with many problems
+//! the request has no business with, counts what the request's statements
+//! did (the numbers a request's `X-Datalib-Sql-Work` carries), and checks
+//! it against a [`Budget`].
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
 use datalib_unified_grid_and_search_index::problems::{Ids, ProblemsQuery};
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
 
-use super::dolt_backend_integration::{commit, insert_rows, writer};
+use super::dolt_backend_integration::{commit, copy_problems, insert_rows, writer};
 
 /// How many problems each step the request is not about holds.
 const ELSEWHERE: usize = 2_000;
@@ -28,9 +28,8 @@ const ELSEWHERE: usize = 2_000;
 /// problem with, and render linked to a row, in `entity_items`.
 const LINKED_ELSEWHERE: usize = ELSEWHERE;
 
-const NOT_TEMP_COPIED: &str = "unified_grid_and_search_index.insert_temp_problem";
 const LISTED: &str = "step_problems.list_problems";
-const CACHED: &str = "unified_grid_and_search_index.insert_cached_problems";
+const COPIED: &str = "etl.render.grid.insert_step_problems";
 
 fn problem(source: &str, stage: Stage, scope: Scope, sample: &str) -> ProblemRow {
     ProblemRow::new(
@@ -198,6 +197,9 @@ async fn library() -> Library {
             &[],
         ),
     ];
+    let index = writer(&root).await;
+    copy_problems(&index, &root).await;
+    index.close().await;
     let repo = DoltRepo::open(Arc::new(root.clone())).await.unwrap();
     Library {
         root,
@@ -230,10 +232,7 @@ async fn a_documents_problems_cost_its_problems_not_the_librarys() {
     let lib = library().await;
     // Each store opened reads its catalog, some 80 rows; the problems
     // themselves are a few rows.
-    let budget = Budget::rows_scanned(400)
-        .runs(LISTED, 0)
-        .runs(NOT_TEMP_COPIED, 0)
-        .runs(CACHED, 0);
+    let budget = Budget::rows_scanned(400).runs(LISTED, 0).runs(COPIED, 0);
     let (rows, _) = budget
         .check("a document's problems", lib.repo.document_problems("log-1"))
         .await;
@@ -308,11 +307,6 @@ async fn answers<T>(what: &str, work: impl std::future::Future<Output = T>) -> T
 #[tokio::test(flavor = "multi_thread")]
 async fn a_running_steps_store_is_opened_by_no_read() {
     let lib = library().await;
-    // The problems grid has read every store once.
-    lib.repo
-        .problem_keys(&ProblemsQuery::parse(""), &Ids::Any, &[], &[])
-        .await
-        .unwrap();
     let running = "enterprise/render_markdown";
     mark_running(&lib.root, running).await;
     let store = lib.stores[1].clone();
@@ -379,15 +373,16 @@ async fn a_running_steps_store_is_opened_by_no_read() {
     writer.close();
 }
 
-/// The problems grid copied every problem in the library into a table of
-/// the request's own on every request. The copy is kept: a request whose
-/// stores have not moved reads none of them and copies nothing, and walks
-/// what its answer covers; when one source's store moves, only that
-/// source's stores are read again.
+/// The problems grid copied every step's problems into a table of its
+/// connection's own while the person waited: on a library of 114k
+/// problems, 5 to 7 s a page. It reads the index's copy of them: no
+/// route opens a step's store or copies a row, and each walks what its
+/// answer covers.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_problems_grid_reads_a_store_again_only_once_it_has_moved() {
+async fn the_problems_grid_reads_the_index_and_opens_no_store() {
     let lib = library().await;
     let q = ProblemsQuery::parse("");
+    let before = opened(&lib.stores);
     let total = lib
         .repo
         .problem_keys(&q, &Ids::Any, &[], &[])
@@ -400,8 +395,7 @@ async fn the_problems_grid_reads_a_store_again_only_once_it_has_moved() {
     // Every route walks at most the rows it covers, a few times over.
     let whole = Budget::rows_scanned(4 * total as u64)
         .runs(LISTED, 0)
-        .runs(NOT_TEMP_COPIED, 0)
-        .runs(CACHED, 0);
+        .runs(COPIED, 0);
     let (listing, _) = whole
         .check(
             "the problem keys",
@@ -411,8 +405,7 @@ async fn the_problems_grid_reads_a_store_again_only_once_it_has_moved() {
     let keys = listing.unwrap().uuids;
     let (page, _) = Budget::rows_scanned(200)
         .runs(LISTED, 0)
-        .runs(NOT_TEMP_COPIED, 0)
-        .runs(CACHED, 0)
+        .runs(COPIED, 0)
         .check(
             "a page of problems by key",
             lib.repo.problems_by_keys(&keys[..20]),
@@ -435,6 +428,34 @@ async fn the_problems_grid_reads_a_store_again_only_once_it_has_moved() {
         )
         .await;
     assert_eq!(values.unwrap().len(), 2);
+    // One source's rows are a fraction of the library's.
+    let (defiant, _) = Budget::rows_scanned(3 * 2 * ELSEWHERE as u64)
+        .check(
+            "one source's problem keys",
+            lib.repo
+                .problem_keys(&ProblemsQuery::parse("source:defiant"), &Ids::Any, &[], &[]),
+        )
+        .await;
+    assert_eq!(defiant.unwrap().uuids.len(), 2 * ELSEWHERE);
+    assert_eq!(opened(&lib.stores), before, "a route opened a step's store");
+}
+
+/// The index step's copy reads a source's stores again only once one of
+/// them has moved, and writes the rows that changed, not the source's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_index_copies_a_source_again_only_once_its_stores_moved() {
+    use datalib_etl_render::grid_index::{step_problems, WriteLock};
+    let lib = library().await;
+    let index = writer(&lib.root).await;
+    let lock = WriteLock::for_index(index.clone());
+    let again = step_problems::copy(&lock, &lib.root).await.unwrap();
+    // The index's own folder moves at every write it makes, so its group
+    // is read on every pass; no source's is.
+    assert_eq!(
+        (again.groups_read, again.rows_put, again.rows_removed),
+        (1, 0, 0),
+        "nothing moved"
+    );
 
     // The Defiant's download finds one more problem.
     raw_store(
@@ -443,27 +464,25 @@ async fn the_problems_grid_reads_a_store_again_only_once_it_has_moved() {
         &[fetch("defiant", "messages:new")],
     )
     .await;
-    let before = opened(&lib.stores);
-    let (listing, statements) = Budget::rows_scanned(4 * total as u64)
-        .runs(LISTED, 1)
-        .runs(NOT_TEMP_COPIED, 0)
+    let (moved, statements) = Budget::rows_scanned(8 * ELSEWHERE as u64)
+        .runs(COPIED, 1)
         .check(
-            "the problem keys once a store moved",
-            lib.repo.problem_keys(&q, &Ids::Any, &[], &[]),
+            "the copy once a store moved",
+            step_problems::copy(&lock, &lib.root),
         )
         .await;
-    assert_eq!(listing.unwrap().uuids.len(), total + 1);
-    let delta: Vec<usize> = opened(&lib.stores)
-        .iter()
-        .zip(&before)
-        .map(|(a, b)| a - b)
-        .collect();
-    assert_eq!(delta, [0, 0, 1, 0], "only the store that moved");
-    assert!(
-        statements
-            .get(CACHED)
-            .is_some_and(|w| w.rows <= (2 * ELSEWHERE + 1) as u64),
-        "only its source's rows are copied again: {}",
+    let moved = moved.unwrap();
+    assert_eq!(
+        (moved.groups_read, moved.rows_put, moved.rows_removed),
+        (2, 1, 0),
+        "{}",
         datalib_sql_work::budget::table(&statements)
     );
+    index.close().await;
+    let listed = lib
+        .repo
+        .problem_keys(&ProblemsQuery::parse(""), &Ids::Any, &[], &[])
+        .await
+        .unwrap();
+    assert_eq!(listed.uuids.len(), 4 * ELSEWHERE + 3);
 }

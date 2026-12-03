@@ -3,7 +3,7 @@
 //! step's stores are left closed, so opening a document costs what its
 //! problems are, not what the library holds.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -12,7 +12,7 @@ use datalib_sql::{sql, Sql};
 use datalib_store_meta::StoreKind;
 use sqlx::sqlite::SqlitePool;
 
-use super::{holds, last_read, open_store, steps_of_group, store_files, Holds};
+use super::{holds, open_store, steps_of_group, store_files, Holds};
 
 /// What [`of_document`] found.
 #[derive(Debug, Default)]
@@ -23,9 +23,6 @@ pub struct OfDocument {
     pub unread: Vec<String>,
     /// Stores in another shape than this build reads.
     pub other_shape: Vec<PathBuf>,
-    /// Steps writing their doltlite stores now, which were not opened:
-    /// their rows are what this process last read of them, if it did.
-    pub held_back: Vec<String>,
 }
 
 /// The most rows one document's banner carries.
@@ -36,37 +33,19 @@ pub const MAX_ROWS: usize = 10_000;
 /// and the entity rows about one of its items. A download's problem names
 /// only its raw record, and reaches an item through a render store's
 /// `entity_items` (as [`super::link`] does for every step's). Only the
-/// stores of `source_id`'s own steps are opened; a doltlite store of a
-/// step in `writing` is not opened at all.
+/// stores of `source_id`'s own steps are opened.
 pub async fn of_document(
     data_root: &Path,
     source_id: &str,
     document_uuid: &str,
     items: &[String],
-    writing: &BTreeSet<String>,
 ) -> OfDocument {
     let mut out = OfDocument::default();
     let wanted: HashSet<&str> = items.iter().map(String::as_str).collect();
-    let mut held: Vec<ProblemRow> = Vec::new();
     let mut linked: HashMap<String, String> = HashMap::new();
     let mut open: Vec<(PathBuf, SqlitePool, StoreKind)> = Vec::new();
     for step in steps_of_group(data_root, source_id) {
-        let step_writing = writing.contains(&step);
         for (file, plain) in store_files(data_root, &step) {
-            if step_writing && !plain {
-                if !out.held_back.contains(&step) {
-                    out.held_back.push(step.clone());
-                }
-                if let Some(last) = last_read(&file) {
-                    linked.extend(
-                        last.items
-                            .into_iter()
-                            .filter(|(_, item)| wanted.contains(item.as_str())),
-                    );
-                    held.extend(last.rows);
-                }
-                continue;
-            }
             let pool = match open_store(&file, plain).await {
                 Ok(pool) => pool,
                 Err(e) => {
@@ -99,10 +78,7 @@ pub async fn of_document(
     let keys: Vec<&String> = linked.keys().collect();
     let keys = serde_json::to_string(&keys).expect("strings encode");
     let items_json = serde_json::to_string(items).expect("strings encode");
-    let mut rows: Vec<ProblemRow> = held
-        .into_iter()
-        .filter(|r| is_about(r, document_uuid, &wanted, &linked))
-        .collect();
+    let mut rows: Vec<ProblemRow> = Vec::new();
     for (file, pool, kind) in open {
         let read = rows_of(&pool, &file, kind, document_uuid, &items_json, &keys).await;
         pool.close().await;
@@ -116,7 +92,32 @@ pub async fn of_document(
             row.item_uuid = linked.get(&row.scope_key).cloned();
         }
     }
-    rows.retain(|r| is_about(r, document_uuid, &wanted, &linked));
+    out.rows = on_banner(rows, document_uuid, &wanted, &linked);
+    out
+}
+
+/// What the banner of `document_uuid`, whose rows are `items`, shows of
+/// `rows`, each already linked to its item where it can be: the grid
+/// index's copy of its source's problems, read while a step of the
+/// source is running.
+pub fn about_document(
+    rows: Vec<ProblemRow>,
+    document_uuid: &str,
+    items: &[String],
+) -> Vec<ProblemRow> {
+    let wanted: HashSet<&str> = items.iter().map(String::as_str).collect();
+    on_banner(rows, document_uuid, &wanted, &HashMap::new())
+}
+
+/// The rows about the document, newest change first, each once, at most
+/// [`MAX_ROWS`].
+fn on_banner(
+    mut rows: Vec<ProblemRow>,
+    document_uuid: &str,
+    wanted: &HashSet<&str>,
+    linked: &HashMap<String, String>,
+) -> Vec<ProblemRow> {
+    rows.retain(|r| is_about(r, document_uuid, wanted, linked));
     rows.sort_by(|a, b| {
         b.changed_at_utc
             .cmp(&a.changed_at_utc)
@@ -124,8 +125,7 @@ pub async fn of_document(
     });
     rows.dedup_by(|a, b| a.problem_uuid == b.problem_uuid);
     rows.truncate(MAX_ROWS);
-    out.rows = rows;
-    out
+    rows
 }
 
 /// A download's problem that names only its raw record.

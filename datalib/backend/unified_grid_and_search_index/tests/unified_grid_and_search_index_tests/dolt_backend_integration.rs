@@ -42,6 +42,15 @@ pub(crate) async fn commit(writer: &sqlx::SqlitePool, _what: &str) {
         .expect("raise the generation");
 }
 
+/// What the step does at the end of each pass: copy every step's
+/// problems under `root` into the index the problems grid reads.
+pub(crate) async fn copy_problems(writer: &sqlx::SqlitePool, root: &Path) {
+    let lock = datalib_etl_render::grid_index::WriteLock::for_index(writer.clone());
+    datalib_etl_render::grid_index::step_problems::copy(&lock, root)
+        .await
+        .expect("copy the steps' problems into the index");
+}
+
 /// The INSERT the index itself uses, from the derived column list, so the
 /// load-time columns (`touched_at_utc`, `source_id`, …) are computed as
 /// the step computes them and the test cannot drift from the DDL.
@@ -1062,9 +1071,10 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
     }
 }
 
-/// The problems banner and table read the problems a source's step
-/// keeps, located through the same read transaction as the grid: a
-/// problem the step recorded is there, by query and by document.
+/// The problems banner reads the problems a source's step keeps, and
+/// the table the index's copy of them, located through the same read
+/// transaction as the grid: a problem the step recorded is there, by
+/// query and by document.
 #[tokio::test]
 async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     let db_path = unique_db_path();
@@ -1097,6 +1107,7 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     let row = step_problems(&root, "slack/render_markdown", &[row])
         .await
         .remove(0);
+    copy_problems(&writer, &root).await;
 
     let listing = repo
         .problem_keys(&ProblemsQuery::parse(""), &Ids::Any, &[], &[])
@@ -1177,6 +1188,7 @@ async fn an_entity_problem_is_located_at_its_items_document() {
     commit(&writer, "rows").await;
     let stored = step_problems(&root, "slack/ingest", &[located, lost]).await;
     let (located, lost) = (stored[0].clone(), stored[1].clone());
+    copy_problems(&writer, &root).await;
 
     let keys = [located.problem_uuid.clone(), lost.problem_uuid.clone()];
     let documents: Vec<Option<String>> = repo

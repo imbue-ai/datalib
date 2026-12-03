@@ -23,7 +23,6 @@ rust_library(
         "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/step_problems:datalib_step_problems",
-        "//datalib/backend/table:datalib_table",
         "//datalib/backend/columns:datalib_columns",
         "//datalib/backend/contact_schema:datalib_contact_schema",
         "//datalib/backend/core:datalib_core",
