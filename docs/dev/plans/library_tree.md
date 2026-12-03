@@ -8,9 +8,11 @@ steps and the Manage area) and 5 (§3's folders and links under
 *Home*, kept simpler than §3 first said; what was left is under step
 5), and 6 (§4, pinning any node, with the Sources pin moved to
 *Manage*), and 8 (§2 revised 2026-11-30: a source's data under
-*Sources*, its group and steps under *Manage › Sources*). What the
-screens did was
-seen by using the TNG demo (`//datalib:dev_tng`) on 2026-11-28; what
+*Sources*, its group and steps under *Manage › Sources*). Step 7's
+first part is built; how a search reads everything under a node is
+decided (2026-12-03): a walk of the tree, built in #2241.
+What the screens did was seen by using the TNG demo
+(`//datalib:dev_tng`) on 2026-11-28; what
 the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections
 they settle; §"Questions" lists what is still open.*
@@ -580,19 +582,164 @@ Each step is one PR and is useful alone.
    Lightroom "Go to Folder in Library", `realpath(3)` the "canonicalized
    absolute pathname"), on any source's, step's, node's or document's
    chip, over `GET /library/path`, which answers a node's one place in
-   the tree and follows a link of *Home* to what it names. Next, decided
-   2026-11-30: each row of the grid index gets the path of its place,
-   its segments short base62 numbers the index gives each node once, so
-   that "under a place" is one range of an index; `in:<folder>` is then
-   the union of the ranges its links resolve to, never a refiling, as a
-   symlink is resolved rather than copied. `in:` is already the search's
-   other spelling of `label:` (Gmail's `in:sent`), so a folder's scope
+   the tree and follows a link of *Home* to what it names. Next:
+   `in:<folder>` is everything under each node the folder's links
+   resolve to, never a refiling, as a symlink is resolved rather than
+   copied. How a search reads everything under a node is below; a path
+   on every row, decided on 2026-11-30, waits on a measurement. `in:`
+   is already the search's other spelling of `label:` (Gmail's
+   `in:sent`), so a folder's scope
    joins that key rather than taking it over; how is
    [`annotations.md`](annotations.md) § "Searching". A
    source's own filings (an
    email thread under each of its labels) are links of the same kind
    and resolve the same way. Folders filled from a saved search stay
    "Not now".
+
+   **Everything under a node: a walk of the tree first, a stored path
+   only if the walk is too slow (2026-12-03).** Several searches ask
+   for every row under a node, at any depth:
+   - `in:<folder>`, here;
+   - a label's filings, in [`annotations.md`](annotations.md) step 5;
+   - the name keys (`channel:bridge`) and `datalib_node_id:`, in
+     [`containers_as_nodes.md`](containers_as_nodes.md) step 4.
+
+   `at:` does not answer them: it reads only the rows directly under a
+   node (`place_uuid`, `unified_grid_and_search_index/src/at_node.rs`).
+
+   1. **The walk.** Each row of `data_nodes` names its parent in
+      `parent_uuid`; that is an adjacency list. One statement answers
+      "everything under these nodes":
+      1. find the starting nodes (by uuid, or by name and kind);
+      2. `WITH RECURSIVE` from them down `data_nodes.parent_uuid`,
+         through an index `data_nodes_by_parent (parent_uuid, uuid)`,
+         to every node below them;
+      3. keep the grid rows that are one of those nodes, or whose
+         `parent_uuid` is one, through an index `grid_rows_by_parent
+         (parent_uuid, touched_at_utc, is_document, uuid, source_id)`.
+
+      Every node is a grid row and every other row's parent is a node,
+      so step 3 misses nothing. `in:<folder>` starts from every node
+      its links name; a link to a source adds that `source_id`. The
+      search keys `channel:`, `subject:` and `datalib_node_id:` are
+      built this way (`unified_grid_and_search_index/src/under_node.rs`,
+      #2241):
+
+      ```sql
+      WITH RECURSIVE below(uuid) AS (
+        SELECT uuid FROM data_nodes WHERE name = ? AND search_key = 'channel'
+        UNION
+        SELECT c.uuid FROM data_nodes c JOIN below ON c.parent_uuid = below.uuid
+      )
+      -- the rows under it: the starting nodes' own rows, and every row
+      -- whose parent is one of the nodes found
+      ```
+
+      `UNION`, over the uuid alone, also makes the walk end on a cycle
+      of parents: each node comes out of it once. `UNION ALL`, or a
+      `depth` column beside the uuid, would loop forever on one.
+   2. **Why not store a path on every row first.** Lightroom's catalog
+      keeps on each keyword the ids of the keywords above it, so
+      everything under one is a prefix of a text column, one range of
+      an index. The same could be done here (point 5). Three reasons
+      to start without it:
+      - **It is a second copy of the tree.** `parent_uuid` already says
+        where every row sits; a path says the same thing again, and the
+        index has to keep it in step on every load, every deletion and
+        every move upstream. Code that misses one case (a node moved
+        while its documents were not re-rendered, say) leaves rows whose
+        path still names the old place. A search under the new place
+        then returns fewer rows than it should, with no error, and
+        nothing a person sees says that rows are missing. The walk
+        reads `parent_uuid` itself, so there is nothing to fall out of
+        step.
+      - **It costs a re-render.** A path is a new `GridRow` field, which
+        changes every render store's shape (`grid_rows.md` §"Adding a
+        column"), so every source renders again once on upgrade.
+      - **It is faster by a constant, not by kind.** Both ways read
+        every row under the node and then sort them newest first; the
+        path saves the walk's one index lookup per node. Measured on a
+        synthetic plain-SQLite index of 930,000 rows, one channel
+        holding 300,000 of them in 20,000 threads: newest 50 under the
+        channel took 90 ms by the walk and 21 ms by the path, and the
+        count 66 ms and 10 ms.
+   3. **Measure the walk where it is weakest before deciding.** The
+      walk costs one lookup per node below the start, and every
+      document is a node, so it costs most where each document has few
+      rows: a Lightroom or PDF folder has one row per node, email about
+      two, a chat channel about fifteen.
+
+      **Measured 2026-12-03** on a synthetic index of 1.2 million rows
+      in a cloud container, through `DoltRepo::ordered_uuids` (what the
+      grid runs, which returns every uuid in order) and a `count(*)`,
+      each the best of three. Each node holds about 300,000 rows. `at:`
+      reads the same rows off one index with no walk, so it is what
+      listing them costs at best:
+
+      | node | `at:` listing | walk listing | walk count | path listing | path count |
+      |---|---|---|---|---|---|
+      | chat channel, 15 rows a node | 1.5 s | 2.5 s | 0.16 s | 2.7 s | 0.23 s |
+      | email mailbox, 2 rows a node | 1.8 s | 3.0 s | 0.46 s | 2.8 s | 0.32 s |
+      | photo folder, 1 row a node | 1.5 s | 3.5 s | 0.85 s | 2.6 s | 0.25 s |
+
+      The walk's columns are for the walk as `under_node.rs` runs it;
+      the path's, for a stored path over the same rows. Timings moved by up to a
+      third from one run to the next. What they show:
+      - **Listing every row under a large node is slow however the rows
+        are found.** `ordered_uuids` sorts and returns all 300,000
+        uuids, which takes 1.5 s off a single index. The walk adds
+        about 1 to 2 s to that; a path would add about 1 s. Making a
+        large listing fast means not listing every uuid, which is a
+        question for the grid's listing, not for the walk.
+      - **The path wins on counts where nodes hold one row each**:
+        0.25 s against 0.85 s for the photo folder. Where nodes hold
+        fifteen, the walk is as fast or faster.
+      - **The walk must be built once.** A first version's clause was
+        `uuid IN (walk) OR parent_uuid IN (walk)`, and SQLite built the
+        walk once for each side. Every node below the start has its
+        parent in the walk, so `uuid IN (the starting nodes) OR
+        parent_uuid IN (walk)` finds the same rows with one walk, which
+        is how `under_node.rs` writes it. That halved the count for
+        email and photos (0.84 s to 0.46 s, 1.71 s to 0.85 s) and cut
+        the listing by up to a fifth.
+
+      **The bar**, on a large real library as `search.md`
+      §"Measuring" measures it: listing everything under the largest
+      node of each source costs at most twice what `at:` costs for the
+      same rows, and the count stays under a second. A fixed time for
+      the listing is no bar while listing the same rows off one index
+      already takes over a second. On the synthetic index the photo
+      folder misses it: its walk listing is 2.3 times its `at:` listing.
+   4. **If the walk meets the bar, nothing more is built.** The path
+      below stays a design.
+   5. **If it does not, the path replaces the walk's clause in
+      `under_node.rs`**, and nothing else changes: the keys, the
+      starting nodes and `in:` stay as they are. Its design:
+      - **A node's path** is its parent's path, then a number the index
+        gives the node, in base62 (`0-9A-Za-z`, which is also ASCII
+        order), then `/`. The top of a source is `/`. A row's `path` is
+        its parent node's path.
+      - **Everything under node N** is one range: from N's path up to
+        N's path with its last `/` changed to `0`, since `/` sorts just
+        before `0`. A sibling whose number starts with N's falls after
+        the end. Written as that range, never `LIKE`, which ignores
+        case where base62 does not.
+      - **Stored in the grid index only**: a table `node_paths (number
+        INTEGER PRIMARY KEY AUTOINCREMENT, uuid UNIQUE, path)` and a
+        `path` field on `GridRow`, filled by the index as `source_id`
+        is, with an index `grid_rows_by_path` shaped like
+        `grid_rows_by_parent`.
+      - **Numbers never leave the index**: they follow the order the
+        index first saw each node, so a rebuilt index numbers
+        differently. Links, saved searches and URLs keep uuids;
+        `store_diff` compares a path by the uuids it names.
+      - **Filled** in `nodes::rewrite_touched`, after each source's
+        load and in the same transaction. A node whose path changed
+        rewrites everything under its old range with one statement per
+        table.
+      - **Checked against the walk**: a test over the TNG library
+        asserts that, for every node, the range and the walk find the
+        same rows. That test is what keeps the second copy honest.
 
    **Cleanup after a review (2026-11-30).** One way to name a node:
    the tree's three routes take and answer only `datalib:` names, and a

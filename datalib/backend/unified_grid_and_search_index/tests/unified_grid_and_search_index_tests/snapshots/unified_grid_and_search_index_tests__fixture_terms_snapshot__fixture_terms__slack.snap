@@ -5,21 +5,21 @@ expression: source.render()
 00000000-0000-8061-863d-6a106f5441b2  Slack Workspace
   title: USS Enterprise NCC-1701-D
 00000000-0000-81e6-aaab-37bb9584a20e  Slack Channel
-  title: #ten-forward
+  title: ten-forward
 00000000-0000-8474-ae81-1caa997aa888  Slack DM
-  title: @Lt. Cmdr. Data
+  title: Lt. Cmdr. Data
 00000000-0000-8560-a345-34ddcbee305d  Slack Channel
-  title: #engineering
+  title: engineering
 00000000-0000-871b-8ecd-e61be4bcba78  Slack DMs
   title: DMs
 00000000-0000-882c-9e90-663d2972a8f2  Slack DM
-  title: @William T. Riker, Worf
+  title: William T. Riker, Worf
 00000000-0000-8f60-ba32-16c7cfd5d914  Slack Channel
-  title: #bridge
+  title: bridge
 00000000-0000-8fc7-bae2-ec74d61c9bb8  Slack DM
-  title: @William T. Riker
+  title: William T. Riker
 00000000-0000-8087-98c3-35796eae6f68  Slack Thread
-  title: #ten-forward
+  title: Anyone up for poker tonight?
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_RIKER
   participant: slack:T_NCC1701D/U_WORF
@@ -36,7 +36,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Worf
 00000000-0000-80d6-b5a5-2617d0679dab  Slack Thread
-  title: @William T. Riker, Worf
+  title: Noted, Mr. Worf. Phasers on stun.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_PICARD
   subject: slack:T_NCC1701D/U_RIKER
@@ -46,7 +46,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 00000000-0000-8119-8c96-61dfdcca24d4  Slack Thread
-  title: #bridge
+  title: Shields up. Red alert.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_RIKER
 0b769903-a780-8b46-b987-b030e43d4ae0  Slack Message
@@ -54,7 +54,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: William T. Riker
 00000000-0000-811d-904c-516d04a43f68  Slack Thread
-  title: #bridge
+  title: Captain's Log, Stardate 47988.1.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_DATA
 0b7698fd-8d00-84ad-8dc9-0a79dbe69904  Slack Message
@@ -62,7 +62,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Lt. Cmdr. Data
 00000000-0000-81d7-a9c9-0ee77752a4e6  Slack Thread
-  title: #engineering
+  title: Warp core efficiency at 99.7%.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_DATA
 0b7698f8-f920-898c-8557-00e23e5954e1  Slack Message
@@ -70,7 +70,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Lt. Cmdr. Data
 00000000-0000-84d6-b1f0-0b22f0528e5c  Slack Thread
-  title: #bridge
+  title: Mr. Data, status report.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_DATA
   participant: slack:T_NCC1701D/U_PICARD
@@ -105,14 +105,14 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Worf
 00000000-0000-84dc-9287-55606902e25c  Slack Thread
-  title: #engineering
+  title: Long-range sensor sweep 🛰️ *complete*
   name: picard@enterprise.starfleet
   participant: Sensor Array
 0b7698f8-35d0-8d5d-ba67-8fae742572ae  Slack Message
   name: picard@enterprise.starfleet
   author: Sensor Array
 00000000-0000-8630-8d5e-f4aae259bc1c  Slack Thread
-  title: @William T. Riker
+  title: Captain, the away team roster is ready for your review.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_RIKER
   subject: slack:T_NCC1701D/U_RIKER
@@ -121,7 +121,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: William T. Riker
 00000000-0000-89a0-9bd6-7e928c9b2396  Slack Thread
-  title: @Lt. Cmdr. Data
+  title: Sir, I have completed my analysis of the Romulan signature.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_DATA
   participant: slack:T_NCC1701D/U_PICARD
@@ -135,7 +135,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Lt. Cmdr. Data
 00000000-0000-8ac1-a181-7b8e737cbd85  Slack Thread
-  title: @William T. Riker
+  title: Thank you, Number One. Make it so.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_PICARD
   subject: slack:T_NCC1701D/U_RIKER
@@ -144,7 +144,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 00000000-0000-8b0f-9140-61eaa37493ff  Slack Thread
-  title: #bridge
+  title: New combadge prototypes — thoughts?
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_PICARD
 0b7698fc-0660-82bf-8e80-6e3a63abace6  Slack Message
@@ -152,7 +152,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Jean-Luc Picard
 00000000-0000-8bff-b36c-0096661fd9fa  Slack Thread
-  title: #bridge
+  title: I recommend raising shields *now*, Captain.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_PICARD
   participant: slack:T_NCC1701D/U_WORF
@@ -165,7 +165,7 @@ expression: source.render()
   name: picard@enterprise.starfleet
   author: Worf
 00000000-0000-8d9c-9316-43944fcd9e60  Slack Thread
-  title: @William T. Riker, Worf
+  title: @Jean-Luc Picard, I must object to beaming down unarmed.
   name: picard@enterprise.starfleet
   participant: slack:T_NCC1701D/U_PICARD
   participant: slack:T_NCC1701D/U_TROI

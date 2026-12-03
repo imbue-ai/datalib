@@ -21,19 +21,26 @@ Data  [area]
     Risa Survey Briefing  [Chat] · document
   slack  [data]
     USS Enterprise NCC-1701-D  [Slack Workspace]
-      #bridge  [Slack Channel]
-        - #bridge  (Slack Thread)
-      #engineering  [Slack Channel]
-        - #engineering  (Slack Thread)
-      #ten-forward  [Slack Channel]
-        - #ten-forward  (Slack Thread)
+      bridge  [Slack Channel]
+        - Captain's Log, Stardate 47988.1.  (Slack Thread)
+        - I recommend raising shields *now*, Captain.  (Slack Thread)
+        - Mr. Data, status report.  (Slack Thread)
+        - New combadge prototypes — thoughts?  (Slack Thread)
+        - Shields up. Red alert.  (Slack Thread)
       DMs  [Slack DMs]
-        @Lt. Cmdr. Data  [Slack DM]
-          - @Lt. Cmdr. Data  (Slack Thread)
-        @William T. Riker  [Slack DM]
-          - @William T. Riker  (Slack Thread)
-        @William T. Riker, Worf  [Slack DM]
-          - @William T. Riker, Worf  (Slack Thread)
+        Lt. Cmdr. Data  [Slack DM]
+          - Sir, I have completed my analysis of the Romulan signature.  (Slack Thread)
+        William T. Riker  [Slack DM]
+          - Captain, the away team roster is ready for your review.  (Slack Thread)
+          - Thank you, Number One. Make it so.  (Slack Thread)
+        William T. Riker, Worf  [Slack DM]
+          - @Jean-Luc Picard, I must object to beaming down unarmed.  (Slack Thread)
+          - Noted, Mr. Worf. Phasers on stun.  (Slack Thread)
+      engineering  [Slack Channel]
+        - Long-range sensor sweep 🛰️ *complete*  (Slack Thread)
+        - Warp core efficiency at 99.7%.  (Slack Thread)
+      ten-forward  [Slack Channel]
+        - Anyone up for poker tonight?  (Slack Thread)
   github  [data]
     enterprise-d/replicator-firmware  [GitHub repository]
       - Add holodeck safety interlock for live phaser fire  (GitHub PR)
@@ -44,7 +51,8 @@ Data  [area]
       - Holodeck safety interlock regression test  (GitLab MR)
   notion  [data]
     Bridge Operations Handbook  [Notion Page] · document
-      - Bridge Operations Handbook  (Notion Comment Thread)
+      - Make it so.  (Notion Comment Thread)
+      - Recommend we lower sensor gain to avoid tipping off the Romulans.  (Notion Comment Thread)
       Incident Log: Stardate 47988.1  [Notion Page] · document
       Shift Roster  [Notion Page] · document
   beeper  [data]
@@ -213,42 +221,42 @@ Data  [area]
         - Captain's log, stardate 41153.7  (Google Doc)
   discord  [data]
     Starfleet Academy  [Discord Server]
-      #bridge  [Discord Channel]
-        - #bridge  (Discord Chat)
-      #grounds  [Discord Channel]
-        - #grounds  (Discord Chat)
+      bridge  [Discord Channel]
+        - bridge  (Discord Chat)
+      grounds  [Discord Channel]
+        - grounds  (Discord Chat)
     USS Enterprise  [Discord Server]
-      #bridge  [Discord Channel]
-        - #bridge  (Discord Chat)
+      bridge  [Discord Channel]
         - Shift rota  (Discord Chat)
         - The temporal rift  (Discord Chat)
-      #captains-log  [Discord Channel]
-        - #captains-log  (Discord Chat)
+        - bridge  (Discord Chat)
+      captains-log  [Discord Channel]
         - Log: discussion  (Discord Chat)
-      #Holodeck 3  [Discord Channel]
-        - #Holodeck 3  (Discord Chat)
-      #main-engineering  [Discord Channel]
-        - #main-engineering  (Discord Chat)
+        - captains-log  (Discord Chat)
+      Holodeck 3  [Discord Channel]
+        - Holodeck 3  (Discord Chat)
+      main-engineering  [Discord Channel]
         - Barclay's project  (Discord Chat)
         - Transporter 3 calibration  (Discord Chat)
-      #proposals  [Discord Channel]
+        - main-engineering  (Discord Chat)
+      proposals  [Discord Channel]
         - A second litter box for Spot  (Discord Chat)
         - Let me fly the ship  (Discord Chat)
         - Three Musketeers, with fewer Musketeers  (Discord Chat)
-      #senior-staff  [Discord Channel]
-        - #senior-staff  (Discord Chat)
-      #ten-forward  [Discord Channel]
-        - #ten-forward  (Discord Chat)
-      #Theater  [Discord Channel]
-        - #Theater  (Discord Chat)
-      #visual-logs  [Discord Channel]
+      senior-staff  [Discord Channel]
+        - senior-staff  (Discord Chat)
+      ten-forward  [Discord Channel]
+        - ten-forward  (Discord Chat)
+      Theater  [Discord Channel]
+        - Theater  (Discord Chat)
+      visual-logs  [Discord Channel]
         - The nebula, on approach  (Discord Chat)
     Poker Night  [Discord Chat] · document
-    @Deanna Troi, Beverly Crusher  [Discord Chat] · document
-    @deleted_user_47988  [Discord Chat] · document
-    @Ship's Computer  [Discord Chat] · document
-    @William T. Riker  [Discord Chat] · document
-    @Guinan  [Discord Chat] · document
+    Deanna Troi, Beverly Crusher  [Discord Chat] · document
+    deleted_user_47988  [Discord Chat] · document
+    Ship's Computer  [Discord Chat] · document
+    William T. Riker  [Discord Chat] · document
+    Guinan  [Discord Chat] · document
   granola  [data]
     Ten Forward: poker night  [Granola meeting] · document
     Ready room: Lieutenant Barclay  [Granola meeting] · document
@@ -267,13 +275,13 @@ Applets  [area]
 Home  [area]
   Away missions  [folder]
     Senior staff folder  [folder]
-    #bridge  [link] → datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914
+    bridge  [link] → datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914
     Bridge Operations Handbook  [link] → datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a
     Missions  [link] → datalib:node/00000000-0000-8395-83d6-5ff519acb829
     tng_email  [link] → datalib:group/tng_email
-  #ten-forward  [link] → datalib:node/00000000-0000-81e6-aaab-37bb9584a20e
   Contacts  [link] → datalib:applet/datalib_contacts
   Senior staff (Datalib)  [link] → datalib:node/[label Senior staff (Datalib)]
+  ten-forward  [link] → datalib:node/00000000-0000-81e6-aaab-37bb9584a20e
 Manage  [area]
   Sources  [area]
     claude-api  [group]
@@ -394,8 +402,10 @@ Manage  [area]
       render_markdown  [step]
       embed  [step]
       USS Enterprise NCC-1701-D  [Slack Workspace]
-        #bridge  [Slack Channel]
-          - #bridge  (Slack Thread)
+        bridge  [Slack Channel]
+          - I recommend raising shields *now*, Captain.  (Slack Thread)
+          - Mr. Data, status report.  (Slack Thread)
+          - Shields up. Red alert.  (Slack Thread)
   Indexes  [area]
     Grid and Search Index  [group]
       unified_grid_and_search_index  [step]

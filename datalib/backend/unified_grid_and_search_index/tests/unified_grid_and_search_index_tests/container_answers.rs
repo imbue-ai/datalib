@@ -22,7 +22,7 @@ use crate::fixture_terms_snapshot::lightroom_index_path;
 use datalib_sql::test_sql;
 
 /// A data root holding a copy of `index`, where the applet reads it.
-fn library(index: &Path) -> Arc<PathBuf> {
+pub(crate) fn library(index: &Path) -> Arc<PathBuf> {
     let root = unique_db_path().parent().unwrap().to_path_buf();
     let to = datalib_core::layout::grid_index_db(&root);
     std::fs::create_dir_all(to.parent().unwrap()).expect("make the index's directory");

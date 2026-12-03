@@ -2,6 +2,7 @@
 
 use datalib_query::table::SearchTable;
 use datalib_schema::data_nodes::PLACE_INDEX;
+use datalib_schema::data_nodes::UNDER_INDEXES;
 use datalib_schema::grid_rows::{GridRow, GridRowColumn, INDEXES as GRID_INDEXES};
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
@@ -628,7 +629,7 @@ const SCANS: &[&str] = &[
     "created_at",
     "modified_at",
     "touched_at",
-    "org_name",
+    "org",
     "byte_size",
     "item_count",
     "diff_changed_columns",
@@ -656,8 +657,15 @@ async fn every_filter_key_is_served_by_an_index() {
     // Every index the grid index has, so a filter is planned among them
     // all: the children's indexes too.
 
-    for (_t, ddl) in GRID_INDEXES.iter() {
-        Sql::dynamic(test_sql_id!(), *ddl)
+    let tree = datalib_schema::data_nodes::TREE_INDEXES.iter().copied();
+    for ddl in GRID_INDEXES
+        .iter()
+        .map(|(_t, ddl)| *ddl)
+        .chain(tree)
+        .chain([PLACE_INDEX])
+        .chain(UNDER_INDEXES.iter().copied())
+    {
+        Sql::dynamic(test_sql_id!(), ddl)
             .query()
             .execute(&writer)
             .await
@@ -736,11 +744,39 @@ async fn every_filter_key_is_served_by_an_index() {
             _ => unserved.push(format!("{q:?} (not served by its location): {plan:?}")),
         }
     }
+    // A key that walks the tree reads the rows under each node off their
+    // parent's index; they come out by node and are sorted after. `at:`
+    // reads a node's own rows and what is filed there off the
+    // conversation's index.
+    let node = "00000000-0000-4000-8000-000000000001";
+    for q in [
+        "channel:x".to_string(),
+        "subject:x".to_string(),
+        format!("datalib_node_id:{node}"),
+        format!("at:{node}"),
+    ] {
+        let plan = plan_of(&writer, &q).await;
+        let index = if q.starts_with("at:") {
+            "grid_rows_by_conversation"
+        } else {
+            "grid_rows_by_parent"
+        };
+        if !plan.iter().any(|d| d.contains(&format!("INDEX {index} "))) {
+            unserved.push(format!("{q:?} (not served by {index}): {plan:?}"));
+        }
+        for detail in &plan {
+            if let Some(rest) = detail.split("INDEX ").nth(1) {
+                used.insert(rest.split_whitespace().next().unwrap_or("").to_string());
+            }
+        }
+    }
     // The other direction: an index no query plans with is a cost every
     // write pays for nothing.
     let unused: Vec<&str> = GRID_INDEXES
         .iter()
-        .filter_map(|(_t, ddl)| ddl.split_whitespace().nth(5))
+        .map(|(_t, ddl)| *ddl)
+        .chain(UNDER_INDEXES.iter().copied())
+        .filter_map(|ddl| ddl.split_whitespace().nth(5))
         .filter(|name| !used.contains(*name))
         .collect();
     assert!(
@@ -1049,7 +1085,7 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
     for q in [
         "source:x",
         "kind:x",
-        "channel:x",
+        "project:x",
         "id:x",
         "from:riker source:x",
     ] {

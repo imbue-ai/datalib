@@ -129,12 +129,12 @@ filters on:
 The stamp puts a key's rows in the order the grid shows, `is_document` and
 `uuid` let the listing be answered without the row, and `source_id` lets
 the key beside `source:` be too. A key whose one value many rows share
-(`kind`, `channel`, `subject`, `account`, `project`, `change`, and the
-place and the conversation `at:` reads) ends in `source_id`; one whose
+(`kind`, `account`, `project`, `change`, and the place, the parent and
+the conversation `at:`, `channel:` and `subject:` read) ends in `source_id`; one whose
 value names one thing (`id`, `notion_page`) has few rows to read. Each is
 about 0.1 GB on a 1.2M-row index, `source_id` about 22 MB of it.
 
-A filter with no index (`email:`, `org_name:`) and a negated key read
+A filter with no index (`email:`, `org:`) and a negated key read
 every row of whatever else the search names, or of the table.
 
 ### What the planner is told
@@ -151,8 +151,8 @@ index's shape.
 | flag | 100,000 | `is:document` |
 | source | 10,000 | `source` |
 | many | 1,000 | kind, account, project, change |
-| some | 100 | channel, place, author |
-| few | 10 | conversation, subject, page, location |
+| some | 100 | place, author |
+| few | 10 | conversation, parent, page, location |
 | one | 1 | id |
 
 **These are ranks, not counts.** The planner compares them and nothing
