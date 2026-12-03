@@ -225,6 +225,22 @@ fn tree(
     (data_nodes, filings, at)
 }
 
+/// The `People` place a source files its cards under, minted by the
+/// source (`uuid`). It has no record upstream, and owns itself: the
+/// source emits it once (`RenderCtx::emit_containers`, under
+/// [`PEOPLE_RENDER_UNIT`] or with its other containers), and each card
+/// names it as its `address_book`.
+pub fn people_node(source_id: &str, uuid: String) -> DataNodeRow {
+    DataNodeRow::new("", uuid, source_id, crate::kinds::PEOPLE)
+        .named(Some("People".to_string()))
+        .place()
+        .owning_itself()
+}
+
+/// The render unit a source with no other containers emits its `People`
+/// place under.
+pub const PEOPLE_RENDER_UNIT: &str = "people";
+
 /// A card as a container, read on its own, not yet placed. A group's card
 /// is a place too: its members are filed under it. A provider describes a
 /// member's group with this, so every document naming the group says the
@@ -770,6 +786,40 @@ mod tests {
         assert_eq!(row.parent_uuid.as_deref(), Some("book"));
         assert_eq!(row.place_uuid.as_deref(), Some("book"));
         assert_eq!(row.read_uuid, None);
+    }
+
+    /// A card in its source's `People` sits under that place but does not
+    /// carry it: the source emits it once, so no card can rename it.
+    #[test]
+    fn a_card_in_people_points_at_it_and_carries_only_itself() {
+        let mut doc = mk_contact();
+        doc.address_book = Some(people_node("linkedin", "people".to_string()));
+        let mut docs = Vec::new();
+        render_all(
+            &mk_profile(),
+            &[doc.clone()],
+            "linkedin",
+            &Progress::noop(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let rendered = &docs[0];
+        let md = doc.doc_uuid.as_str();
+        let carried: Vec<(&str, Option<&str>)> = rendered
+            .data_nodes
+            .iter()
+            .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref()))
+            .collect();
+        assert_eq!(carried, vec![(md, Some("people"))]);
+        let row = &rendered.rows[0];
+        assert_eq!(row.parent_uuid.as_deref(), Some("people"));
+        assert_eq!(row.place_uuid.as_deref(), Some("people"));
+        let people = people_node("linkedin", "people".to_string());
+        assert!(people.is_place && people.owns_itself());
+        assert_eq!(people.kind, crate::kinds::PEOPLE.label());
     }
 
     /// A card is filed under each of its groups, a place in its address
