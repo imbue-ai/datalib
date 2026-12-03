@@ -136,6 +136,17 @@ pub trait IndexRepo: Send + Sync {
         typed: &str,
     ) -> Result<Vec<(String, u64)>, RepoError>;
 
+    /// The names of the nodes `under` starts from that hold `typed`
+    /// (case-blind), with how many nodes have each: what the search bar
+    /// suggests for `channel:` and `subject:`.
+    async fn node_name_counts(
+        &self,
+        _under: crate::under_node::Under,
+        _typed: &str,
+    ) -> Result<Vec<(String, u64)>, RepoError> {
+        Ok(Vec::new())
+    }
+
     /// The values the search terms of `kinds` (their codes) hold that
     /// hold `typed`, or, `by_name`, that were seen under a name holding it,
     /// among the rows `query`'s structured terms match, most rows first:

@@ -22,6 +22,10 @@ pub const TREE_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS data_nodes_places \
      ON data_nodes (parent_uuid, sort_key, uuid, source_id) WHERE is_place = 1",
     "CREATE INDEX IF NOT EXISTS filings_by_under ON filings (under_uuid, node_uuid)",
+    // `channel:bridge` and `subject:` start from the nodes of a name, and
+    // walk down from each to its children.
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_name ON data_nodes (name, search_key, uuid)",
+    "CREATE INDEX IF NOT EXISTS data_nodes_by_parent ON data_nodes (parent_uuid, uuid)",
 ];
 
 /// What `at:<node>` reads a place's rows off, newest first and from the
@@ -29,6 +33,12 @@ pub const TREE_INDEXES: &[&str] = &[
 /// index alone.
 pub const PLACE_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_place \
      ON grid_rows (place_uuid, touched_at_utc, is_document, uuid, source_id)";
+
+/// What a key that walks down the tree (`channel:`, `subject:`,
+/// `datalib_node_id:`) reads the rows under each node off. In the grid
+/// index alone.
+pub const PARENT_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_parent \
+     ON grid_rows (parent_uuid, touched_at_utc, is_document, uuid, source_id)";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "data_nodes", primary_key = "uuid")]
@@ -46,6 +56,10 @@ pub struct DataNodeRow {
     pub kind: String,
     #[col(sql = "TEXT")]
     pub name: Option<String>,
+    /// The key that finds it by its name, from its kind
+    /// (`crate::kinds::NodeKey`): `channel`. Null for most.
+    #[col(sql = "VARCHAR(32)")]
+    pub search_key: Option<String>,
     /// The container this one lives in; null at the top of its source.
     #[col(sql = "VARCHAR(96)")]
     pub parent_uuid: Option<String>,
@@ -121,6 +135,7 @@ impl DataNodeRow {
             source_id: source_id.into(),
             kind: kind.label().to_string(),
             name: None,
+            search_key: kind.key().map(|k| k.as_str().to_string()),
             parent_uuid: None,
             sort_key: String::new(),
             read_together: false,

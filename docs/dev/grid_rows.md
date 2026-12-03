@@ -83,7 +83,7 @@ newest first: `touched_at_utc` descending, a document row ahead of the
 rows inside it at the same moment.
 
 The keys the search bar takes are declared on `GridRow`'s own columns
-(`#[col(…, search = "datalib_document_id", uuid)]`, and `search(order =
+(`#[col(…, search = "source", alias = "source_id")]`, and `search(order =
 …, range = …, ranked)` on the struct; `datalib/backend/etl/macros/README.md`
 §"Searched tables" in the repo). The derive turns them into a
 `SearchTable` (`datalib_query::table`) that the `WHERE`, the order and
@@ -301,10 +301,13 @@ too, and `channel` holds the address book or list it is filed in.
 thread, page, event or card the row belongs to, carried onto every row
 in it, and on a document's own row its own title. The grid shows it as
 the Subject column (`subject_ref`: on a contact's row the card's chip,
-in a conversation named after its people a chip for each). `subject:`
-(or `conversation:`) finds it by its whole name; `datalib_document_id:`
-finds the conversation by its `conversation_uuid`, and is what the
-cell's Keep only writes. `id:` is the row's `upstream_id`.
+in a conversation named after its people a chip for each). Neither
+column is a search key: `subject:` finds the document node of that
+name, `channel:` a node whose kind that key finds, and
+`datalib_node_id:` a node by its uuid, each with every row under it
+(`unified_grid_and_search_index/src/under_node.rs`). Keep only on a
+Subject cell writes `datalib_node_id:` with the row's
+`conversation_uuid`. `id:` is the row's `upstream_id`.
 
 `channel` is where a row is filed when that is *not* its subject: a
 card's address book, an event's calendar, a sensor's device, LinkedIn's

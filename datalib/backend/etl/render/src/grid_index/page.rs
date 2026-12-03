@@ -468,9 +468,10 @@ async fn insert_data_nodes(
         conn,
         sql_id!("etl.render.grid.insert_data_nodes"),
         "INSERT INTO data_nodes \
-         (owner_uuid, uuid, source_id, kind, name, parent_uuid, sort_key, read_together, \
-          is_place, read_uuid, place_uuid, upstream_entity_kind, upstream_id, upstream_account)",
-        14,
+         (owner_uuid, uuid, source_id, kind, name, search_key, parent_uuid, sort_key, \
+          read_together, is_place, read_uuid, place_uuid, upstream_entity_kind, upstream_id, \
+          upstream_account)",
+        15,
         "",
         nodes,
         |q, n| {
@@ -479,6 +480,7 @@ async fn insert_data_nodes(
                 .bind(&n.source_id)
                 .bind(&n.kind)
                 .bind(&n.name)
+                .bind(&n.search_key)
                 .bind(&n.parent_uuid)
                 .bind(&n.sort_key)
                 .bind(n.read_together)

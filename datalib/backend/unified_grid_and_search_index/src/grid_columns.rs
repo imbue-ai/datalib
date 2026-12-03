@@ -70,7 +70,9 @@ impl View for GridColumn {
             // that. No key names a document, so nothing filters on it.
             GridColumn::DocumentRef => (SortBy::Column(G::ConversationName), None),
             GridColumn::Project => same(G::Project),
-            GridColumn::Channel => same(G::Channel),
+            // What the cell shows (a calendar, an address book) is no
+            // channel `channel:` finds, so nothing filters on it.
+            GridColumn::Channel => (SortBy::Column(G::Channel), None),
             GridColumn::CreatedAt => same(G::CreatedAt),
             GridColumn::ModifiedAt => same(G::ModifiedAt),
             GridColumn::TouchedAt => same(G::TouchedAt),
@@ -96,11 +98,15 @@ impl View for GridColumn {
     }
 
     /// An author is found through the search terms: by the name shown,
-    /// or, from the chip, by the handle where the row has one.
+    /// or, from the chip, by the handle where the row has one. A
+    /// conversation by its node (`crate::under_node`).
     fn terms_filter(self) -> Option<(&'static str, &'static str)> {
         match self {
             GridColumn::Author => Some(("from", "author")),
             GridColumn::AuthorRef => Some(("from", "author_term")),
+            GridColumn::ConversationName | GridColumn::SubjectRef => {
+                Some(("datalib_node_id", "conversation_uuid"))
+            }
             _ => None,
         }
     }
@@ -146,9 +152,6 @@ mod tests {
                 ("account", none, "account", true),
                 ("project", none, "project", true),
                 ("org_name", none, "org_name", false),
-                ("channel", none, "channel", false),
-                ("subject", &["conversation"], "conversation_name", false),
-                ("datalib_document_id", none, "conversation_uuid", true),
                 ("source", &["source_id"], "source_id", false),
                 ("id", none, "upstream_id", false),
                 ("notion_page", none, "notion_page_uuid", true),
@@ -163,7 +166,7 @@ mod tests {
     #[test]
     fn a_key_is_found_by_its_name_or_its_column() {
         let key = |typed| table::key::<GridRow>(typed).map(|k| k.column);
-        assert_eq!(key("channel"), Some(GridRowColumn::Channel));
+        assert_eq!(key("channel"), None, "`channel:` walks the tree");
         assert_eq!(key("author"), None, "`author:` is `from:`, a terms key");
         assert_eq!(
             for_column::<GridColumn>("author_ref"),
@@ -176,7 +179,7 @@ mod tests {
         );
         assert_eq!(
             for_column::<GridColumn>("conversation_name"),
-            Some(("datalib_document_id", "conversation_uuid"))
+            Some(("datalib_node_id", "conversation_uuid"))
         );
         assert_eq!(for_column::<GridColumn>("score"), None);
         assert_eq!(for_column::<GridColumn>("snippet"), None);

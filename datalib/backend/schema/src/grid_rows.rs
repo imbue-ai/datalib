@@ -33,9 +33,7 @@ use serde::{Deserialize, Serialize};
     index = "grid_rows_by_touched:touched_at_utc,is_document,uuid",
     index = "grid_rows_by_source_id:source_id,touched_at_utc,is_document,uuid",
     index = "grid_rows_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_channel:channel,touched_at_utc,is_document,uuid,source_id",
     index = "grid_rows_by_conversation:conversation_uuid,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_subject:conversation_name,touched_at_utc,is_document,uuid,source_id",
     index = "grid_rows_by_account:account,touched_at_utc,is_document,uuid,source_id",
     index = "grid_rows_by_project:project,touched_at_utc,is_document,uuid,source_id",
     index = "grid_rows_by_notion_page:notion_page_uuid,touched_at_utc,is_document,uuid",
@@ -171,18 +169,22 @@ pub struct GridRow {
     pub org_name: Option<String>,
     /// Where the row is filed, when that is not its subject: a contact's
     /// address book, an event's calendar, a sensor's device. Null for a
-    /// chat, whose conversation is its subject.
-    #[col(sql = "VARCHAR(255)", search)]
+    /// chat, whose conversation is its subject. `channel:` finds the
+    /// nodes of a channel's kind by name instead
+    /// (`unified_grid_and_search_index::under_node`).
+    #[col(sql = "VARCHAR(255)")]
     pub channel: Option<String>,
     /// The row's subject: the conversation, thread, page, event or card it
     /// belongs to, carried onto every child row so a grid row stands alone
     /// without a join. For a document's own row this is its own title.
-    /// Searched by name as `subject:`; `datalib_document_id:` names it by id.
-    #[col(sql = "TEXT", search = "subject", alias = "conversation")]
+    /// `subject:` finds the document node of that name instead, and
+    /// `datalib_node_id:` a node by its id
+    /// (`unified_grid_and_search_index::under_node`).
+    #[col(sql = "TEXT")]
     pub conversation_name: Option<String>,
     /// The parent thread, so the preview pane knows what to open. Equals
     /// `uuid` for thread-level rows.
-    #[col(sql = "VARCHAR(96)", search = "datalib_document_id", uuid)]
+    #[col(sql = "VARCHAR(96)")]
     pub conversation_uuid: String,
     /// The container this row lives in, a `data_nodes.uuid`: the chat, thread,
     /// page or session that holds it. Null where no container holds it.

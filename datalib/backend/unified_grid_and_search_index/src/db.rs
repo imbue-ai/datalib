@@ -41,7 +41,7 @@ pub const ANY_VALUE: &str = "*";
 fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
     let starts_at_a_key = q.terms.iter().any(|t| match t.field {
         Field::Column(key) => !t.negate && t.value != ANY_VALUE && starts_an_index(key.column),
-        Field::At => !t.negate,
+        Field::At | Field::Under(_) => !t.negate,
         Field::Before
         | Field::After
         | Field::Is(_)
@@ -93,6 +93,7 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
             Field::Names => names_clause(set, term),
             Field::Text => text_clause(set, pk, term),
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
+            Field::Under(under) => crate::under_node::clause(under, &term.value, term.negate),
             Field::Before | Field::After | Field::Is(_) | Field::Column(_) => {
                 (String::new(), Vec::new())
             }
@@ -236,7 +237,8 @@ fn documents_and_sources_only(q: &ParsedQuery<GridRowColumn>) -> bool {
             | Field::Terms(_)
             | Field::Text
             | Field::Names
-            | Field::At => false,
+            | Field::At
+            | Field::Under(_) => false,
         })
 }
 

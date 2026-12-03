@@ -97,6 +97,14 @@ impl<'a> Title<'a> {
     }
 }
 
+/// The name of a thread that has none of its own: its first message's
+/// first non-blank line, at most 80 characters. `None` when the message
+/// has no text.
+pub fn first_line_name(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    Some(line.chars().take(80).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

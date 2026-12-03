@@ -1636,6 +1636,30 @@ impl IndexRepo for DoltRepo {
             .await
     }
 
+    async fn node_name_counts(
+        &self,
+        under: crate::under_node::Under,
+        typed: &str,
+    ) -> Result<Vec<(String, u64)>, RepoError> {
+        let (Some(mut at), Some(sql)) = (self.pinned().await?, crate::under_node::names_sql(under))
+        else {
+            return Ok(Vec::new());
+        };
+        let mut query = sql.query();
+        if let crate::under_node::Under::Key(key) = under {
+            query = query.bind(key.as_str());
+        }
+        let rows = query
+            .bind(crate::group::like_pattern(typed))
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(e.to_string()))?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get::<String, _>(0), r.get::<i64, _>(1) as u64))
+            .collect())
+    }
+
     async fn term_value_counts(
         &self,
         q: &ParsedQuery,

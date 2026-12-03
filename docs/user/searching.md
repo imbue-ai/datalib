@@ -127,16 +127,26 @@ The keys for what a row is and where it lives are `source:` (a
 source by its id in the config; also `source_id:`), `kind:` (`Email`,
 `Slack Message`, …), `subject:` (also `conversation:`), `channel:`,
 `account:`, `project:`, `id:` (a row by the id its source gave it),
-`datalib_document_id:` (a document by Datalib's id for it, and every
-row in it), `at:` (what is directly in a place, below), and the id of any
-other column the grid shows (`org_name:`, `created_at:`, …) but a contact
-card's name, email and phone: `with:` finds a card by any of those (below). These match the whole value as stored, case and all: `kind:Email`,
-not `kind:email`. A uuid is the one exception: 32 hex digits, with or
-without the four dashes, match the same uuid however it is written and
-however its source stored it, dashed or not, in capitals or not.
-`datalib_document_id:` and `notion_page:` also take their uuid at the
-end of a slug or a link, so a Notion page's link can follow
-`notion_page:` as it is.
+`datalib_node_id:` (anything in the Library by Datalib's id for it, and
+everything under it; also `datalib_document_id:`), `at:` (what is
+directly in a place, below), and the id of any other column the grid
+shows (`org_name:`, `created_at:`, …) but a contact card's name, email
+and phone: `with:` finds a card by any of those (below). These match the
+whole value as stored, case and all: `kind:Email`, not `kind:email`. A
+uuid is the one exception: 32 hex digits, with or without the four
+dashes, match the same uuid however it is written and however its
+source stored it, dashed or not, in capitals or not.
+`datalib_node_id:` and `notion_page:` also take their uuid at the end of
+a slug or a link, so a Notion page's link can follow `notion_page:` as
+it is.
+
+`channel:` and `subject:` find things by name and keep everything under
+them, however deep. `channel:bridge` keeps every Slack or Discord
+channel named `bridge` (written without its `#`), its threads, their
+messages and their reactions; a calendar or an address book of that
+name is no channel. `subject:` keeps a document of that name and every
+row in it: a thread, a conversation, a page and its comments. A Slack
+thread, and a Notion comment thread, is named for its first line.
 
 `id:` takes the id as the source spells it: an email's id in Gmail or
 on a JMAP server (not its `Message-ID` header), a Notion page's id, a
@@ -154,11 +164,10 @@ Slack message is `<channel>#<ts>`, a GitHub comment
 `id:` is the exact match, unlike an id pasted as free text (above):
 the rows whose source id is that value, and nothing else.
 
-`datalib_document_id:` takes the id Datalib gave a document (a thread,
-a conversation, a page) and keeps that document and every row in it,
-over every month of a chat; Keep only on a Subject cell writes it. A
-message's own id finds nothing, since a message is a row inside a
-document.
+`datalib_node_id:` takes the id Datalib gave anything in the Library (a
+channel, a thread, a conversation, a page) and keeps it and everything
+under it, over every month of a chat; Keep only on a Subject cell writes
+it. A message's own id keeps that message alone.
 
 `at:` takes a **place** (a channel, a label, a folder, a page with pages
 in it) by its id, or the link its chip copies, and keeps what is
