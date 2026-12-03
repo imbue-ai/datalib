@@ -328,8 +328,9 @@ under its **owner** in `owner_uuid`:
    (`RenderCtx::emit_containers`, `emit_node`): a folder, a label, an
    account, a Notion database. Its owner record is its `rendered_nodes`
    row, as a document's is its `documents` row: which source and render
-   unit made it, under which version; and the provider and label its grid
-   row takes, which a document takes from its own row. Only the render
+   unit made it, under which version; and the provider, label and, on a
+   diff group's container, `diff_status` its grid row takes, which a
+   document takes from its own row. Only the render
    store keeps it: the index writes the node's grid row from it when it
    applies the node, and keeps nothing else of it. Its render unit removes
    it by not emitting it again, as a thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
@@ -500,7 +501,10 @@ modified row `diff_changed_columns` names the columns that differ,
 sorted and `|`-joined. A non-NULL `diff_status` is the one thing that
 says a row came from a diff tree; nothing else about the row changes —
 `provider` is still the source's, so its icon and CSS apply. A
-`removed` row is the earlier render's row as it was. The search key
+`removed` row is the earlier render's row as it was. A diff group's
+containers carry it too: the row of each container above a change says
+how what lies under it differs, `added` or `removed` when every document
+under it was, `modified` otherwise. The search key
 `change:` reads `diff_status`; its negation keeps NULL, so
 `-change:unchanged` over the whole grid keeps every real source's row,
 and a diff group's Browse opens on `source:<group> -change:unchanged`

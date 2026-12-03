@@ -12,6 +12,7 @@
 
 use anyhow::{Context, Result};
 use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::diff_status::DiffStatus;
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::providers::Provider;
 
@@ -22,7 +23,7 @@ use datalib_sql::{sql, Sql};
 /// shape, as the terms' is, and an index in another shape is built again:
 /// change it whenever what a node's row holds, or which nodes get a row,
 /// changes.
-pub(super) const NODES_SHAPE: &str = "3";
+pub(super) const NODES_SHAPE: &str = "4";
 
 /// How many nodes one statement reads, its uuids bound as one array.
 const AT_ONCE: usize = 4_000;
@@ -100,6 +101,15 @@ pub(super) fn node_row(
         source_id: Some(node.source_id.clone()),
         ..row
     })
+}
+
+/// `row` as a diff group's container shows it: with how what lies under
+/// it differs.
+pub(super) fn differing(row: GridRow, status: Option<DiffStatus>) -> GridRow {
+    GridRow {
+        diff_status: status.map(|s| s.as_str().to_string()),
+        ..row
+    }
 }
 
 /// What [`rewrite_touched`] did to the touched nodes.
