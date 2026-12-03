@@ -42,7 +42,10 @@ use datalib_sql::{sql_id, Sql};
 ///      chat carries no copy of who wrote in it.
 /// v20: a system notice (`message_type` 7) is a system item, not an empty
 ///      message from the account.
-pub const RENDER_VERSION: u32 = 20;
+/// v21: a call, a deleted message and a location draw as what they are,
+///      and a type render does not know is a system line and a problem,
+///      never an empty message.
+pub const RENDER_VERSION: u32 = 21;
 
 pub(crate) const SOURCE_LABEL: &str = "WhatsApp";
 
@@ -206,6 +209,9 @@ struct DiffScan {
 /// previous commit for one that was removed.
 const CHAT_ROWID_TABLES: &[&str] = &["message", "message_add_on"];
 const MESSAGE_ROWID_TABLES: &[&str] = &["message_text", "message_media"];
+/// Ones a backup from an older WhatsApp may not have; a table the pinned
+/// commit lacks has no rows to have changed.
+const OPTIONAL_MESSAGE_ROWID_TABLES: &[&str] = &["message_location", "message_call_log"];
 
 /// Ask doltlite what changed since the cursor, resolved to chat JIDs.
 async fn scan_diff(db_path: &Path, range: RawRange<'_>) -> Result<DiffScan> {
@@ -262,6 +268,23 @@ async fn changed_chats(pool: &sqlx::SqlitePool, from: &Pin, to: &Pin) -> Result<
     for table in MESSAGE_ROWID_TABLES {
         message_rowids.extend(diff_column::<i64>(pool, table, "message_row_id", from, to).await?);
     }
+    for table in OPTIONAL_MESSAGE_ROWID_TABLES {
+        if datalib_etl::doltlite_raw::table_exists(pool, table).await? {
+            message_rowids
+                .extend(diff_column::<i64>(pool, table, "message_row_id", from, to).await?);
+        }
+    }
+    // A call's row is rewritten when the call ends; its message is the one
+    // `message_call_log` points at.
+    if datalib_etl::doltlite_raw::table_exists(pool, "call_log").await?
+        && datalib_etl::doltlite_raw::table_exists(pool, "message_call_log").await?
+    {
+        let calls = diff_column::<i64>(pool, "call_log", "_id", from, to).await?;
+        for pin in [to, from] {
+            message_rowids
+                .extend(in_list::<i64, i64>(pool, MESSAGE_BY_CALL_SQL, &calls, pin).await?);
+        }
+    }
     // A media file arriving after its message (a `Media/` tree copied on a
     // later run) changes only the registry; find its messages by path.
     let paths = diff_column::<String>(pool, "wa_media_files", "relative_path", from, to).await?;
@@ -307,6 +330,8 @@ async fn changed_chats(pool: &sqlx::SqlitePool, from: &Pin, to: &Pin) -> Result<
 
 const MESSAGE_BY_PATH_SQL: &str =
     "SELECT message_row_id FROM dolt_at_message_media('{pin}') WHERE file_path IN ({placeholders})";
+const MESSAGE_BY_CALL_SQL: &str = "SELECT message_row_id FROM dolt_at_message_call_log('{pin}') \
+     WHERE call_log_row_id IN ({placeholders})";
 const CHAT_BY_ADDON_SQL: &str =
     "SELECT chat_row_id FROM dolt_at_message_add_on('{pin}') WHERE _id IN ({placeholders})";
 const CHAT_BY_MESSAGE_SQL: &str =
@@ -434,6 +459,14 @@ mod tests {
             from_me INTEGER, sender_jid_row_id INTEGER, parent_message_row_id INTEGER, timestamp INTEGER)",
         "CREATE TABLE IF NOT EXISTS message_add_on_reaction (message_add_on_row_id INTEGER PRIMARY KEY, reaction TEXT)",
         "CREATE TABLE IF NOT EXISTS message_text (message_row_id INTEGER PRIMARY KEY, description TEXT)",
+        "CREATE TABLE IF NOT EXISTS message_location (message_row_id INTEGER PRIMARY KEY, \
+            chat_row_id INTEGER, latitude REAL, longitude REAL, place_name TEXT, place_address TEXT, \
+            url TEXT, live_location_final_latitude REAL, live_location_final_longitude REAL)",
+        "CREATE TABLE IF NOT EXISTS call_log (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, \
+            from_me INTEGER, timestamp INTEGER, video_call INTEGER, duration INTEGER, \
+            call_result INTEGER, group_jid_row_id INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE IF NOT EXISTS message_call_log (message_row_id INTEGER PRIMARY KEY, \
+            call_log_row_id INTEGER NOT NULL UNIQUE)",
     ];
 
     /// A store whose sidecar tables were committed before any backup was
@@ -842,6 +875,221 @@ mod tests {
                 ("message:5".to_string(), Reason::NoIdentity, None),
             ],
             "a notice without its chat is noted; a message without one is lost"
+        );
+    }
+
+    /// A call's `call_log` row is rewritten when the call ends, and a
+    /// place's `message_location` row can arrive after its message; either
+    /// change alone has to re-render the chat it shows in.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_changed_call_or_location_re_renders_its_chat() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let raw_dir = td.path().join("raw");
+        std::fs::create_dir_all(&raw_dir).expect("mkdir raw");
+        let db_path = datalib_etl::doltlite_raw::db_path_for(&raw_dir);
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
+            .await
+            .expect("open doltlite");
+        for q in [
+            test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
+            test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
+        ] {
+            q.query().execute(&pool).await.expect("dolt_config");
+        }
+        seed_chat(&pool, 1, "alice@s.whatsapp.net", "k_a1", "hi from alice").await;
+        seed_chat(&pool, 2, "bob@s.whatsapp.net", "k_b1", "hi from bob").await;
+        test_sql!(
+            "INSERT INTO message (_id, chat_row_id, key_id, from_me, timestamp, message_type, \
+            text_data, sort_id) VALUES (3, 1, 'k_call', 0, 1700000001000, 90, NULL, 3), \
+            (4, 2, 'k_place', 0, 1700000002000, 5, NULL, 4)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .expect("seed");
+        test_sql!(
+            "INSERT INTO call_log (_id, jid_row_id, from_me, video_call, duration) \
+            VALUES (10, 1, 0, 0, 0)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .expect("seed call_log");
+        test_sql!("INSERT INTO message_call_log (message_row_id, call_log_row_id) VALUES (3, 10)")
+            .query()
+            .execute(&pool)
+            .await
+            .expect("seed message_call_log");
+        commit_run(&pool, "seed").await.expect("commit_run");
+        pool.close().await;
+        let (_, _, cursor) = render_capture(&raw_dir, None).await;
+        let cursor = cursor.expect("a cursor");
+
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
+            .await
+            .expect("reopen");
+        test_sql!("UPDATE call_log SET duration = 61 WHERE _id = 10")
+            .query()
+            .execute(&pool)
+            .await
+            .expect("end the call");
+        commit_run(&pool, "call ended").await.expect("commit_run");
+        pool.close().await;
+        let (docs, _, cursor) = render_capture(&raw_dir, Some(&cursor)).await;
+        assert_eq!(
+            docs,
+            [super::super::ids::chat("test", "alice@s.whatsapp.net").uuid],
+            "the call's chat alone"
+        );
+
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
+            .await
+            .expect("reopen");
+        test_sql!(
+            "INSERT INTO message_location (message_row_id, chat_row_id, latitude, longitude) \
+            VALUES (4, 2, 37.8, -122.47)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .expect("place arrives");
+        commit_run(&pool, "place").await.expect("commit_run");
+        pool.close().await;
+        let (docs, _, _) = render_capture(&raw_dir, cursor.as_deref()).await;
+        assert_eq!(
+            docs,
+            [super::super::ids::chat("test", "bob@s.whatsapp.net").uuid],
+            "the place's chat alone"
+        );
+    }
+
+    /// Every `message_type` but text, a system notice and one with a
+    /// `message_media` row read as text, so a call, a deleted message, a
+    /// location or a type render does not know drew as an empty message
+    /// from whoever sent it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn calls_deletions_locations_and_unknown_types_draw_as_what_they_are() {
+        use datalib_etl_chat_common::ItemKind;
+        use datalib_schema::problems::Reason;
+
+        let td = tempfile::tempdir().expect("tempdir");
+        let raw_dir = td.path().join("raw");
+        std::fs::create_dir_all(&raw_dir).expect("mkdir raw");
+        let db_path = datalib_etl::doltlite_raw::db_path_for(&raw_dir);
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
+            .await
+            .expect("open doltlite");
+        for q in [
+            test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
+            test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
+        ] {
+            q.query().execute(&pool).await.expect("dolt_config");
+        }
+        seed_chat(&pool, 1, "17015550101@s.whatsapp.net", "k_1", "Number One.").await;
+        test_sql!(
+            "INSERT INTO message (_id, chat_row_id, key_id, from_me, timestamp, message_type, \
+            text_data, sort_id) VALUES \
+            (2, 1, 'k_missed', 0, 1700000001000, 90, NULL, 2), \
+            (3, 1, 'k_video', 1, 1700000002000, 90, NULL, 3), \
+            (4, 1, 'k_gone', 0, 1700000003000, 15, NULL, 4), \
+            (5, 1, 'k_mine_gone', 1, 1700000004000, 15, NULL, 5), \
+            (6, 1, 'k_place', 0, 1700000005000, 5, NULL, 6), \
+            (7, 1, 'k_live', 1, 1700000006000, 16, NULL, 7), \
+            (8, 1, 'k_odd', 0, 1700000007000, 87, NULL, 8), \
+            (9, 1, 'k_photo', 0, 1700000008000, 1, NULL, 9), \
+            (10, 1, 'k_album', 0, 1700000009000, 99, NULL, 10)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .expect("seed messages");
+        test_sql!(
+            "INSERT INTO call_log (_id, jid_row_id, from_me, timestamp, video_call, duration, \
+            call_result) VALUES (10, 1, 0, 1700000001000, 0, 0, 2), \
+            (11, 1, 1, 1700000002000, 1, 252, 5)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .expect("seed call_log");
+        test_sql!(
+            "INSERT INTO message_call_log (message_row_id, call_log_row_id) VALUES \
+            (2, 10), (3, 11)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .expect("seed message_call_log");
+        test_sql!(
+            "INSERT INTO message_location (message_row_id, chat_row_id, latitude, longitude, \
+            place_name, place_address, live_location_final_latitude, live_location_final_longitude) \
+            VALUES (6, 1, 37.8, -122.47, 'Starfleet Academy', 'Presidio, San Francisco', NULL, NULL), \
+            (7, 1, 37.8, -122.47, NULL, NULL, 37.81, -122.48)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .expect("seed message_location");
+        commit_run(&pool, "seed").await.expect("commit_run");
+        pool.close().await;
+
+        let parsed = tokio::task::spawn_blocking(move || {
+            parse(&raw_dir, "test", RawRange::cold())
+                .expect("parse")
+                .expect("a mirrored store")
+        })
+        .await
+        .expect("spawn_blocking joined");
+
+        let items = &parsed.chats[0].render_units[0].items;
+        let drawn: Vec<(ItemKind, Option<&str>, Option<&str>)> = items
+            .iter()
+            .map(|i| (i.kind, i.text.as_deref(), i.system_note.as_deref()))
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                (ItemKind::Text, Some("Number One."), None),
+                (
+                    ItemKind::System,
+                    None,
+                    Some("Missed voice call from +17015550101")
+                ),
+                (
+                    ItemKind::System,
+                    None,
+                    Some("Video call to +17015550101, 4:12")
+                ),
+                (
+                    ItemKind::System,
+                    None,
+                    Some("+17015550101 deleted a message")
+                ),
+                (ItemKind::System, None, Some("You deleted a message")),
+                (
+                    ItemKind::Text,
+                    Some("Location: Starfleet Academy, Presidio, San Francisco (37.8, -122.47)"),
+                    None
+                ),
+                (ItemKind::Text, Some("Live location (37.81, -122.48)"), None),
+                (
+                    ItemKind::System,
+                    None,
+                    Some("A WhatsApp message of a kind Datalib cannot show yet (type 87)")
+                ),
+                (ItemKind::Text, Some("Photo, not in this backup"), None),
+                (ItemKind::System, None, Some("+17015550101 sent an album")),
+            ]
+        );
+        let problems: Vec<(usize, Reason)> = items
+            .iter()
+            .enumerate()
+            .flat_map(|(n, i)| i.problems.iter().map(move |p| (n, p.reason)))
+            .collect();
+        assert_eq!(
+            problems,
+            [(7, Reason::UncoveredType)],
+            "only the type render cannot draw is a problem"
         );
     }
 
