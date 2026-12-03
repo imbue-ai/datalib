@@ -23,7 +23,7 @@ use datalib_etl_chat_common::{
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_etl_whatsapp::schema_raw::WaMediaFileRow;
 use datalib_handle::Handle;
-use datalib_schema::problems::{Problem, Reason};
+use datalib_schema::problems::{Problem, Reason, Severity};
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
@@ -62,11 +62,33 @@ impl Dropped {
         }
     }
 
+    /// A system notice whose chat the backup no longer has, as a deleted
+    /// chat leaves behind: there is nowhere to show it, and nothing in it
+    /// to lose.
+    fn notice_without_chat(rowid: i64, chat_row_id: i64) -> Self {
+        Dropped {
+            table: "message",
+            rowid,
+            problem: Problem::lossy_explained(
+                "system_notice_without_chat",
+                None,
+                &format!(
+                    "a system notice in chat_row_id {chat_row_id}, which the backup no longer has"
+                ),
+            )
+            .severity(Severity::Info),
+        }
+    }
+
     /// The sweep key, spelled as `Unparsed::entity_id` spells one.
     pub fn entity_id(&self) -> String {
         format!("{}:{}", self.table, self.rowid)
     }
 }
+
+/// The `message_type` of a system notice: "messages are end-to-end
+/// encrypted", "you added …", its text most often empty.
+const SYSTEM_NOTICE: i64 = 7;
 
 /// The natural key of a message, resolved from its rowid.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -224,13 +246,20 @@ async fn parse_async(
         let Some(&idx) = chat_idx_by_rowid.get(&chat_row_id) else {
             // Every msgstore ships a synthetic seed row at `_id=1` — an
             // Android schema artifact, not a message.
-            if chat_row_id != -1 || key_id != "-1" {
-                dropped.push(Dropped::new(
-                    "message",
-                    rowid,
-                    &format!("its chat_row_id {chat_row_id} names no chat this render kept"),
-                ));
+            if chat_row_id == -1 && key_id == "-1" {
+                continue;
             }
+            dropped.push(
+                if r.get::<Option<i64>, _>("message_type") == Some(SYSTEM_NOTICE) {
+                    Dropped::notice_without_chat(rowid, chat_row_id)
+                } else {
+                    Dropped::new(
+                        "message",
+                        rowid,
+                        &format!("its chat_row_id {chat_row_id} names no chat this render kept"),
+                    )
+                },
+            );
             continue;
         };
         let key = MsgKey {
@@ -543,18 +572,20 @@ fn build_item(
     //   1  image
     //   2  audio
     //   3  video
+    //   7  system notice; what happened is `message_system.action_type`
     //   9  document
     //  13  animated gif
     //  20  sticker
     //  50+ system events (chat_renamed etc.)
     // A message with a `message_media` row is an Attachment whatever its
-    // type; without one, a type of 50 or more is System and every other
-    // type, a media type included, is Text.
+    // type; without one, a type of 7, or of 50 or more, is System and
+    // every other type, a media type included, is Text.
     let kind = if !attachments.is_empty() {
         ItemKind::Attachment
     } else {
         match message_type.unwrap_or(0) {
             0 => ItemKind::Text,
+            SYSTEM_NOTICE => ItemKind::System,
             mt if mt >= 50 => ItemKind::System,
             _ => ItemKind::Text,
         }
