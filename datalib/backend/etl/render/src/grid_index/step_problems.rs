@@ -235,7 +235,7 @@ fn fingerprint(data_root: &Path, steps: &[String]) -> String {
     steps
         .iter()
         .map(|step| datalib_step_problems::fingerprint(data_root, step))
-        .map(|print: Fingerprint| print.to_text())
+        .map(|print: Fingerprint| print.to_text(data_root))
         .collect()
 }
 

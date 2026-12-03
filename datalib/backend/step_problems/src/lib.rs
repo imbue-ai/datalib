@@ -590,8 +590,9 @@ impl Fingerprint {
     /// One line a store: its path, then each file's modification time in
     /// nanoseconds and its size, `-` for one that is not there. Two equal
     /// fingerprints give the same text, so a reader in another process
-    /// can keep it and compare.
-    pub fn to_text(&self) -> String {
+    /// can keep it and compare. Each path is written under `data_root`,
+    /// so a library copied to another path keeps no text of the old one.
+    pub fn to_text(&self, data_root: &Path) -> String {
         let stamp = |t: &Option<std::time::SystemTime>| {
             t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or("-".to_string(), |d| d.as_nanos().to_string())
@@ -607,6 +608,7 @@ impl Fingerprint {
                     })
                     .collect::<Vec<_>>()
                     .join(" ");
+                let path = path.strip_prefix(data_root).unwrap_or(path);
                 format!("{}\t{files}\n", path.display())
             })
             .collect()
