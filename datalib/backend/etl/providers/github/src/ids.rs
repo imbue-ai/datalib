@@ -14,6 +14,8 @@ pub const KIND_ISSUE_COMMENT: &str = "issue_comment";
 pub const KIND_PR_REVIEW: &str = "pr_review";
 pub const KIND_PR_REVIEW_COMMENT: &str = "pr_review_comment";
 pub const KIND_REPOSITORY: &str = "repository";
+pub const KIND_USER: &str = "user";
+pub const KIND_PEOPLE: &str = "people";
 
 /// `created_at` is the stamp GitHub wrote on the record, as the row
 /// stores it — a PR's or a comment's own, never derived — so the id
@@ -65,6 +67,31 @@ pub fn comment(
     created_at: Option<&str>,
 ) -> Identity {
     identity(source_id, repo, kind, id.to_string(), created_at)
+}
+
+/// The signed-in user's card, by their handle. No stamp: a card is not
+/// a record GitHub dated.
+pub fn user(source_id: &str, handle: &str) -> Identity {
+    Identity::mint(
+        ID_NAMESPACE,
+        source_id,
+        None,
+        KIND_USER,
+        handle.to_string(),
+        None,
+    )
+}
+
+/// The place the account's card is filed under, one per source.
+pub fn people(source_id: &str) -> Identity {
+    Identity::mint(
+        ID_NAMESPACE,
+        source_id,
+        None,
+        KIND_PEOPLE,
+        KIND_PEOPLE.to_string(),
+        None,
+    )
 }
 
 #[cfg(test)]

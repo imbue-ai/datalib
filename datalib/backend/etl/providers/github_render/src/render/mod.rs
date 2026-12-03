@@ -37,7 +37,10 @@ pub use parse::parse_api_dir;
 ///      one the grid row refused.
 /// v15: a change request carries no record of the account; its own row
 ///      names the account's handle.
-pub const RENDER_VERSION: u32 = 15;
+/// v16: the account is one card under the source's `People`, and a
+///      change request names it nowhere: a change to the profile
+///      renders that card alone.
+pub const RENDER_VERSION: u32 = 16;
 
 pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Github,
@@ -45,6 +48,7 @@ pub const PROFILE: ForgeProfile = ForgeProfile {
     source_label: "GitHub",
     doc_kind: crate::kinds::GITHUB_PR,
     doc_entity_kind: ids::KIND_PR,
+    user_entity_kind: ids::KIND_USER,
     table: "pull_requests",
     container_key: "repo",
     number_key: "pr_number",

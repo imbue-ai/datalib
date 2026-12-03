@@ -2,6 +2,13 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
+=== gitlab 00000000-0000-878f-96ed-96307bf64536 Jean-Luc Picard
+--- chunk 0
+title: Jean-Luc Picard | text: Source: GitLab
+Group: People
+
+# Jean-Luc Picard
+
 === gitlab 0b75b9f9-4400-887d-bae6-937c2e6ee3a6 Add Earl Grey, hot to replicator menu
 --- chunk 0
 title: Add Earl Grey, hot to replicator menu | text: Source: GitLab
