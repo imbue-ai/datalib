@@ -1543,6 +1543,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
 
 [[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"message_location\" (\"message_row_id\", \"chat_row_id\", \"latitude\", \"longitude\", \"place_name\", \"place_address\", \"url\", \"live_location_share_duration\", \"live_location_sequence_number\", \"live_location_final_latitude\", \"live_location_final_longitude\", \"live_location_final_timestamp\", \"map_download_status\") SELECT \"message_row_id\", \"chat_row_id\", \"latitude\", \"longitude\", \"place_name\", \"place_address\", \"url\", \"live_location_share_duration\", \"live_location_sequence_number\", \"live_location_final_latitude\", \"live_location_final_longitude\", \"live_location_final_timestamp\", \"map_download_status\" FROM \"datalib_mirror_src\".\"message_location\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
 statement = "/* sql:whatsapp_render.list_calls */ SELECT m.message_row_id, c._id AS call_id, coalesce(j.raw_string, j.user || '@' || j.server) AS peer_jid, c.jid_row_id, c.video_call, c.duration, c.group_jid_row_id FROM message_call_log m JOIN call_log c ON c._id = m.call_log_row_id LEFT JOIN jid j ON j._id = c.jid_row_id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."

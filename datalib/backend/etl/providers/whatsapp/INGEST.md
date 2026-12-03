@@ -200,6 +200,12 @@ those tables has a row for it:
 | any type with text | a message (a system line from type 50 up) |
 | any other type with no text | a system line naming the type, and an `uncovered_type` problem on the document |
 
+A system notice whose chat the backup no longer has is dropped, with an
+info-level `deliberate_loss` problem. The TNG backup
+(`tests/fixtures/whatsapp_tng/tng.json`) has a message for each row of
+the table but a type from 50 up with text, and one for that dropped
+notice: TNG0006 and on for media, TNG0020–TNG0032 for the rest.
+
 The type codes and where each comes from are beside `body_of` in
 `parse.rs`; WhatsApp publishes none of them.
 The incremental scan (`render.rs`) asks

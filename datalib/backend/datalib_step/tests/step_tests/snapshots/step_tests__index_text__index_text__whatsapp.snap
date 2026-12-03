@@ -111,6 +111,18 @@ title: Bridge Crew | text: Data <+17015550102> — Sat 11 Apr 2364 00:13
 Sensor sweep complete: nothing on long range.
 
 
+--- chunk 11
+title: Bridge Crew | text: Me — Sat 11 Apr 2364 00:23
+
+(system event)
+
+
+--- chunk 12
+title: Bridge Crew | text: Me — Sat 11 Apr 2364 00:24
+
+You changed the group description
+
+
 === whatsapp 00000000-0000-8a99-9206-1d7e42e1b482 Data
 --- chunk 0
 title: Data | text: Data <+17015550102> — Sat 11 Apr 2364 00:14
@@ -136,6 +148,18 @@ title: Data | text: Data <+17015550102> — Sat 11 Apr 2364 00:21
 Location: Starfleet Academy, Presidio, San Francisco (37.8, -122.47)
 
 
+--- chunk 4
+title: Data | text: Me — Sat 11 Apr 2364 00:27
+
+Voice call to Data, not answered
+
+
+--- chunk 5
+title: Data | text: Me — Sat 11 Apr 2364 00:28
+
+You deleted a message
+
+
 === whatsapp 00000000-0000-8b1c-9241-3a10a9e8b6d0 Worf
 --- chunk 0
 title: Worf | text: Worf <+17015550104> — Sat 11 Apr 2364 00:17
@@ -147,6 +171,18 @@ Sir, I request permission to run a tactical drill.
 title: Worf | text: Worf <+17015550104> — Sat 11 Apr 2364 00:22
 
 A WhatsApp message of a kind Datalib cannot show yet (type 87)
+
+
+--- chunk 2
+title: Worf | text: Worf <+17015550104> — Sat 11 Apr 2364 00:29
+
+Live location (37.81, -122.42)
+
+
+--- chunk 3
+title: Worf | text: Me — Sat 11 Apr 2364 00:30
+
+GIF, not in this backup
 
 
 === whatsapp 00000000-0000-8cc8-ac11-3319a56c424a Deanna Troi
@@ -197,6 +233,12 @@ Video call to William Riker, 4:12
 title: William Riker | text: William Riker <+17015550101> — Sat 11 Apr 2364 00:20
 
 William Riker deleted a message
+
+
+--- chunk 6
+title: William Riker | text: William Riker <+17015550101> — Sat 11 Apr 2364 00:26
+
+William Riker sent an album
 
 
 === whatsapp 00000000-0000-8fd1-a5d1-576e1cc4df4e Worf

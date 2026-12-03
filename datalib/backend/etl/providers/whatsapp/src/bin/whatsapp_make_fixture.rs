@@ -137,6 +137,11 @@ struct LocationSpec {
     place_name: Option<String>,
     #[serde(default)]
     place_address: Option<String>,
+    /// Where a live location stopped.
+    #[serde(default)]
+    live_location_final_latitude: Option<f64>,
+    #[serde(default)]
+    live_location_final_longitude: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -796,7 +801,8 @@ async fn insert_messages(pool: &SqlitePool, messages: &[MessageSpec]) -> Result<
             sql!(
                 "whatsapp.fixture.insert_message_location",
                 "INSERT INTO message_location (message_row_id, chat_row_id, latitude, longitude, \
-                    place_name, place_address) VALUES (?, ?, ?, ?, ?, ?)"
+                    place_name, place_address, live_location_final_latitude, \
+                    live_location_final_longitude) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
             )
             .query()
             .bind(id)
@@ -805,6 +811,8 @@ async fn insert_messages(pool: &SqlitePool, messages: &[MessageSpec]) -> Result<
             .bind(at.longitude)
             .bind(&at.place_name)
             .bind(&at.place_address)
+            .bind(at.live_location_final_latitude)
+            .bind(at.live_location_final_longitude)
             .execute(pool)
             .await
             .context("insert message_location")?;
