@@ -39,7 +39,7 @@ function onKeydown(e: KeyboardEvent) {
             v-model="collect"
             type="checkbox"
             :disabled="dropOldVersions"
-            data-testid="free-collect"
+            data-testid="compact-collect"
           />
           <span>
             <strong>Delete unused data</strong>
@@ -52,7 +52,7 @@ function onKeydown(e: KeyboardEvent) {
           </span>
         </label>
         <label class="free-check">
-          <input v-model="dropOldVersions" type="checkbox" data-testid="free-drop-old" />
+          <input v-model="dropOldVersions" type="checkbox" data-testid="compact-drop-old" />
           <span>
             <strong>Drop old versions of rendered documents</strong>
             <span class="free-tag free-tag-lossy">loses history</span>

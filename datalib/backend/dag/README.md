@@ -726,7 +726,7 @@ naming no step) looks exactly like one it did.
   row in `system/supervisor.sqlite`, so it writes its row and follows it
   while whoever holds the lock runs it, trying the lock again whenever
   anything is announced, its release included, in case that loop ends
-  first. `reset` and `free-disk-space` do the same with a job (§"Resets
+  first. `reset` and `compact` do the same with a job (§"Resets
   and purges"), which whichever loop holds the lock carries out, the
   app's included. With no other loop, each runs one in its own process
   (`serve::run_until_idle`, the host `datalib-pipeline serve` runs) until
@@ -981,7 +981,7 @@ does not wait for the sync to end. What it decides is in
   each as it runs and ends: done with the store's size before and after
   (its outcome's `store_bytes`), or failed with why. Each write is
   announced, which the server turns into `pass_changed`, and
-  `/api/config`'s `free_space` is the newest one since the server
+  `/api/config`'s `compaction` is the newest one since the server
   started. The toolbar draws it with the prepare pass's pill: amber with
   "Compacting · 7 of 20 · 5.2 GB freed" while it runs, then green
   with what it freed (red with a source it could not shrink) until
@@ -998,20 +998,19 @@ does not wait for the sync to end. What it decides is in
   group id. The row closes with the reason in `error`.
 
 The server's `POST /api/reset`, `POST /api/purge` and `POST
-/api/free_disk_space` (a compaction with
-`drop_old_versions_on_derived_data`, else a collection; `POST
-/api/compact` is the old spelling of the first) write the row and wait
+/api/compact` (a compaction with `drop_old_versions_on_derived_data`,
+else a collection) write the row and wait
 up to ten seconds for it to close: 204 once done, 202 when its steps
 have not stopped yet or it is still going, 409 with the reason when refused. A compaction or a
 collection opens nothing downstream: each keeps every store's content, so
 no version moves.
 
-From the command line, `datalib-pipeline free-disk-space` (with
+From the command line, `datalib-pipeline compact` (with
 `--drop-old-versions-on-derived-data`, a compaction) writes the same job
 as the app's button, and `datalib-pipeline reset` a reset's, so a reset
 from the command line also runs what reads what it emptied. Each follows
 its job while another loop runs, the app's included, or runs the loop
-itself until nothing is open. `free-disk-space` measures each step's tree
+itself until nothing is open. `compact` measures each step's tree
 as a directory before and after, never its store, and prints what it gave
 back.
 

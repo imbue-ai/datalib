@@ -438,7 +438,7 @@ The rules sit in `datalib/backend/config/src/lib.rs` (`accept_groups`,
 explains the severities. A bad entry is dropped and
 the rest of the file runs. The app shows a dropped entry on its Sources
 row. A `datalib-pipeline` verb that runs the loop (`sync`, `reset`,
-`free-disk-space`) prints why before it starts, does the rest, ends by
+`compact`) prints why before it starts, does the rest, ends by
 saying how many entries were dropped, and exits 2, so a script reading
 the exit code learns that part of the config never ran.
 

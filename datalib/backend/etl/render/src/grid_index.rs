@@ -1154,7 +1154,7 @@ async fn empty_and_compact(db_path: &Path, parts: &[Part]) -> Result<()> {
 
 /// Rewrites the index into a new file holding what it holds now, each
 /// table in order and nothing on the free list, and puts it in the old
-/// one's place: the free-space pass's `--compact` and `--collect`. Passes
+/// one's place: a compaction's `--compact` and `--collect`. Passes
 /// that wrote a table piecemeal leave its pages through the file, and
 /// every later scan of it reads the disk at random.
 pub async fn compact(db_path: &Path) -> Result<()> {

@@ -189,7 +189,7 @@ Name both commits as arguments, as above: a filter on `from_commit` or
 are in [`doltlite.md`](../dev/doltlite.md#what-changed-between-two-commits).
 
 A raw store's history is never folded away: `datalib-pipeline
-free-disk-space`, even with `--drop-old-versions-on-derived-data`,
+compact`, even with `--drop-old-versions-on-derived-data`,
 keeps every commit of a download, so a cursor stays readable. A reset of
 the source empties the tables in a new commit, which reads as every row
 `removed`. If your cursor no longer resolves (the store was deleted and

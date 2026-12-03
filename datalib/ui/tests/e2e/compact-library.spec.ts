@@ -27,30 +27,30 @@ test("compacting collects, and folds history only when asked", async ({ page, re
 
   await page.goto("/");
   let dialog = await openDialog(page);
-  await expect(dialog.getByTestId("free-collect")).toBeChecked();
-  await expect(dialog.getByTestId("free-drop-old")).not.toBeChecked();
-  let asked = page.waitForResponse((r) => r.url().endsWith("/api/free_disk_space"));
+  await expect(dialog.getByTestId("compact-collect")).toBeChecked();
+  await expect(dialog.getByTestId("compact-drop-old")).not.toBeChecked();
+  let asked = page.waitForResponse((r) => r.url().endsWith("/api/compact"));
   await dialog.getByRole("button", { name: "Compact", exact: true }).click();
   let answer = await asked;
   expect([202, 204]).toContain(answer.status());
   expect(answer.request().postDataJSON()).toEqual({ drop_old_versions_on_derived_data: false });
 
   // The toolbar's pill says how it went, source by source, until dismissed.
-  const pill = page.getByTestId("free-space-pill").getByRole("button");
+  const pill = page.getByTestId("compaction-pill").getByRole("button");
   await expect(pill).toHaveText(/Compacted · \d/, { timeout: 20_000 });
   await pill.click();
-  const rows = page.getByTestId("free-space-pill").locator(".pass-list li");
+  const rows = page.getByTestId("compaction-pill").locator(".pass-list li");
   await expect(rows.first()).toBeVisible();
   await expect(rows.filter({ hasNotText: "Done" })).toHaveCount(0);
-  await page.getByTestId("free-space-pill").getByRole("button", { name: "Dismiss" }).click();
-  await expect(page.getByTestId("free-space-pill")).toHaveCount(0);
+  await page.getByTestId("compaction-pill").getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByTestId("compaction-pill")).toHaveCount(0);
 
   // Dropping old versions holds the first box ticked: it collects too.
   dialog = await openDialog(page);
-  await dialog.getByTestId("free-drop-old").check();
-  await expect(dialog.getByTestId("free-collect")).toBeChecked();
-  await expect(dialog.getByTestId("free-collect")).toBeDisabled();
-  asked = page.waitForResponse((r) => r.url().endsWith("/api/free_disk_space"));
+  await dialog.getByTestId("compact-drop-old").check();
+  await expect(dialog.getByTestId("compact-collect")).toBeChecked();
+  await expect(dialog.getByTestId("compact-collect")).toBeDisabled();
+  asked = page.waitForResponse((r) => r.url().endsWith("/api/compact"));
   await dialog.getByRole("button", { name: "Compact", exact: true }).click();
   answer = await asked;
   expect([202, 204]).toContain(answer.status());

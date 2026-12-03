@@ -1,4 +1,4 @@
-//! `datalib-pipeline free-disk-space` over the real `datalib-step`: alone
+//! `datalib-pipeline compact` over the real `datalib-step`: alone
 //! it folds nothing; with `--drop-old-versions-on-derived-data` it folds a
 //! render store's history to one commit and keeps its content version;
 //! both give back what no commit reaches, and a raw store keeps its
@@ -93,10 +93,10 @@ async fn enterprise(root: &Path) -> (PathBuf, PathBuf) {
     (render, raw)
 }
 
-/// `datalib-pipeline free-disk-space <root> <flags>`, and what it printed.
+/// `datalib-pipeline compact <root> <flags>`, and what it printed.
 fn dag(root: &Path, flags: &[&str]) -> String {
     let out = Command::new(bin("DATALIB_PIPELINE_BIN"))
-        .arg("free-disk-space")
+        .arg("compact")
         .arg(root)
         .args(flags)
         .arg("--binary-dir")
@@ -165,7 +165,7 @@ async fn dropping_old_versions_folds_a_render_store_and_collects_the_raw_store()
 /// Freeing disk space loses nothing: every store keeps every commit, a
 /// render store's included, and only what no commit reached goes.
 #[tokio::test]
-async fn freeing_disk_keeps_every_commit_and_gives_back_the_garbage() {
+async fn compacting_keeps_every_commit_and_gives_back_the_garbage() {
     let td = tempfile::tempdir().unwrap();
     let root = td.path();
     let (render, raw) = enterprise(root).await;
@@ -216,7 +216,7 @@ async fn free_pages(path: &Path) -> i64 {
 /// one real index held 2.2 GB of its 5.7. Freeing space now rewrites it in
 /// order without them.
 #[tokio::test]
-async fn freeing_disk_rewrites_the_grid_index_without_its_free_pages() {
+async fn compacting_rewrites_the_grid_index_without_its_free_pages() {
     let td = tempfile::tempdir().unwrap();
     let root = td.path();
     enterprise(root).await;

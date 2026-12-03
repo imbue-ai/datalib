@@ -277,8 +277,7 @@ fn routes(state: AppState) -> Router {
         .route("/api/steps/{id}/turn_on", post(step_turn_on))
         .route("/api/reset", post(reset_steps))
         .route("/api/purge", post(purge_groups))
-        .route("/api/free_disk_space", post(free_disk_space))
-        .route("/api/compact", post(compact_steps))
+        .route("/api/compact", post(compact))
         .route("/api/runs", get(runs_list))
         .route("/api/processes", get(processes_list))
         .route("/api/log/{seq}", get(log_line))
@@ -898,7 +897,7 @@ pub struct ConfigResponse {
     /// The newest "Compact the library" since this server started, while
     /// it runs and after: how each step it runs with `--compact` or
     /// `--collect` stands.
-    pub free_space: Option<supervisor::FreeSpace>,
+    pub compaction: Option<supervisor::Compaction>,
 }
 
 /// `dag/README.md` §"Upgrading a root", as the page needs it.
@@ -983,8 +982,8 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
         tracing::warn!("config: could not read the prepare pass: {e:#}");
         Default::default()
     });
-    let free_space = s.sync.free_space().await.unwrap_or_else(|e| {
-        tracing::warn!("config: could not read the free-space pass: {e:#}");
+    let compaction = s.sync.compaction().await.unwrap_or_else(|e| {
+        tracing::warn!("config: could not read the compaction: {e:#}");
         None
     });
     let rerender = match &checked {
@@ -1003,7 +1002,7 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
         source_count,
         latchkey_cli: datalib_core::node_runtime::latchkey_cli_hint(),
         upgrade: UpgradeView { pass, rerender },
-        free_space,
+        compaction,
     })
 }
 
@@ -1197,7 +1196,7 @@ async fn config_scaffold(State(s): State<AppState>) -> Json<ConfigResponse> {
         source_count: 0,
         latchkey_cli: datalib_core::node_runtime::latchkey_cli_hint(),
         upgrade: UpgradeView::default(),
-        free_space: None,
+        compaction: None,
     })
 }
 
@@ -1771,7 +1770,7 @@ struct ResetRequest {
 }
 
 #[derive(Debug, Deserialize)]
-struct FreeDiskSpaceRequest {
+struct CompactRequest {
     /// Step ids; none for every step that takes the verb.
     #[serde(default)]
     targets: Vec<String>,
@@ -1997,8 +1996,8 @@ async fn purge_groups(
     wiped(s.sync.purge(&req.groups, &by).await)
 }
 
-/// `POST /api/free_disk_space` — give back the disk no commit reaches,
-/// keeping every commit; with `drop_old_versions_on_derived_data`, also fold each render
+/// `POST /api/compact` — give back the disk no commit reaches and write
+/// each store back in order, keeping every commit; with `drop_old_versions_on_derived_data`, also fold each render
 /// store's history into one commit (`step_protocol.md` § Compact and
 /// collect). No targets is every step that takes the verb. 204 once done;
 /// 202 when it is not over within ten seconds, because its steps or what
@@ -2006,26 +2005,16 @@ async fn purge_groups(
 /// reason, when a target is a step the config lacks or whose program does
 /// not take the verb, or when a step's run with the verb failed within
 /// those ten seconds.
-async fn free_disk_space(
+async fn compact(
     State(s): State<AppState>,
-    Json(req): Json<FreeDiskSpaceRequest>,
+    Json(req): Json<CompactRequest>,
 ) -> Result<StatusCode, Refusal> {
     let by = req.by.unwrap_or_else(|| "ui".to_string());
     wiped(
         s.sync
-            .free_disk_space(&req.targets, req.drop_old_versions_on_derived_data, &by)
+            .compact(&req.targets, req.drop_old_versions_on_derived_data, &by)
             .await,
     )
-}
-
-/// `POST /api/compact` — the old spelling of `/api/free_disk_space` with
-/// `drop_old_versions_on_derived_data`.
-async fn compact_steps(
-    State(s): State<AppState>,
-    Json(req): Json<FreeDiskSpaceRequest>,
-) -> Result<StatusCode, Refusal> {
-    let by = req.by.unwrap_or_else(|| "ui".to_string());
-    wiped(s.sync.free_disk_space(&req.targets, true, &by).await)
 }
 
 fn wiped(answer: Result<supervisor::WipeAnswer, String>) -> Result<StatusCode, Refusal> {

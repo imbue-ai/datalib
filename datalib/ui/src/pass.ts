@@ -3,7 +3,7 @@
 // (§"Resets and purges"). Each becomes one `PassView`, which
 // `PassIndicator.vue` draws the same way whichever it is.
 
-import type { FreeSpace, ManageRow, PassRow, PassState, Upgrade } from "@/api";
+import type { Compaction, ManageRow, PassRow, PassState, Upgrade } from "@/api";
 import { formatBytes } from "@/config/bytes";
 import { quantityText } from "@/cards/cellRenderers";
 import { statusTone, type Tone } from "@/cards/dashboard";
@@ -250,14 +250,14 @@ function doing(step: ManageRow): string {
   }
 }
 
-const FREE_SAID: Record<PassState, string> = {
+const COMPACT_SAID: Record<PassState, string> = {
   waiting: "Waiting",
   running: "Compacting…",
   done: "Done",
   failed: "Could not compact",
 };
 
-export function freeSpaceView(pass: FreeSpace | null, dismissed: boolean): PassView | null {
+export function compactionView(pass: Compaction | null, dismissed: boolean): PassView | null {
   if (!pass) return null;
   const all = sourceRows(pass.steps);
   const freed = freedBytes(pass.steps);
@@ -265,8 +265,8 @@ export function freeSpaceView(pass: FreeSpace | null, dismissed: boolean): PassV
     ...r,
     said:
       r.state === "done" && r.freed !== null
-        ? `${FREE_SAID.done} · ${formatBytes(r.freed)}`
-        : FREE_SAID[r.state],
+        ? `${COMPACT_SAID.done} · ${formatBytes(r.freed)}`
+        : COMPACT_SAID[r.state],
   }));
   const what =
     pass.kind === "compact"
