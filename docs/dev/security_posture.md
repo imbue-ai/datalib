@@ -495,6 +495,7 @@ code before repeating it as current.
 | Datalib reports on you without saying so | us, or a dependency | Nothing we ship sends telemetry: every `latchkey` we start, or that a person runs from our launcher, has its usage count off. A check of the real package, not a scan for others | `latchkey_counting_test`, `README.md` §"Read this before you point an agent at it" |
 | A source's text goes to Modal without the person choosing it | us, by a bug | Only an `embed` step with `embed_on_modal_from_n_chunks` set sends anything, and only what it owes | § "What leaves the machine for Modal" above |
 | A downloaded runtime or model is swapped | whoever controls the host | Every Bazel download, the runtime and CUDA module fetches and the embedding models are pinned by sha256; the docker image fetches nothing at run time (`DATALIB_NO_FETCH`) | [`runtime_fetch.md`](runtime_fetch.md) |
+| A copy of a library is read: a backup, a cloud folder, a lost drive | whoever holds the copy | Nothing, for an ordinary library. An encrypted one (macOS, experimental) is an AES-256 disk image whose passphrase this Mac's Secure Enclave unseals only after Touch ID or the login password, or the recovery key the person kept. It guards nothing while the library is open | [`datalib/tauri/README.md`](../../datalib/tauri/README.md) §"An encrypted library" |
 | A person's data lands in this public repo | us, by accident | A rule, not a check | AGENTS.md §"Real data stays out of the repo" |
 
 **A PDF is the one file served without the sandbox.** `set_data_headers`
