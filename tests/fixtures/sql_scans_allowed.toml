@@ -343,6 +343,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
+statement = "/* sql:contacts.load_card_photos */ SELECT contact_id, card, blake3 FROM contact_photos"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the render reads every card, and this is each card's photo hash, at most one row a card, once a pass."
+
+[[scan]]
 statement = "/* sql:slack.list_channels_with_bookmarks */ SELECT c.id FROM channels c, json_each(c.payload, '$.properties.tabs') t WHERE json_extract(t.value, '$.type') IN ('bookmarks', 'folder') UNION SELECT channel_id FROM bookmarks"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: every channel's tabs, to find the ones with bookmarks; channels are few."

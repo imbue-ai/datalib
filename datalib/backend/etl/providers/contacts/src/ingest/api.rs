@@ -154,6 +154,19 @@ pub fn split_vcards(body: &str) -> Vec<String> {
     out
 }
 
+/// The cards a stored row's vCard text holds, in order. A `.vcf` file is
+/// stored one card per row; a server's object is stored as served, which
+/// may hold several cards or, from some servers, one card with no
+/// `BEGIN:VCARD` line, which is then the whole text.
+pub fn cards_of(vcard_text: &str) -> Vec<String> {
+    let cards = split_vcards(vcard_text);
+    if cards.is_empty() {
+        vec![vcard_text.to_string()]
+    } else {
+        cards
+    }
+}
+
 /// Pull the `UID` line out of a vCard. RFC 6350 §6.7.6 mandates it,
 /// but we tolerate its absence and return `None`: a server's card with
 /// none is not stored, and a `.vcf` file's card gets an id made from its

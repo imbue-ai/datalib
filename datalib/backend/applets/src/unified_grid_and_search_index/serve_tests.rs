@@ -1182,8 +1182,9 @@ type = "email"
 
 /// A node with no name is called by the first line of its text wherever
 /// it is shown: `/library/node` labels it as a level of the tree would
-/// (`places::label`), so a pin of it is titled by its text, not its kind
-/// (a TNG Google Doc's comment).
+/// (`places::label`), so a pin of it is titled by its text, not its kind.
+/// Every TNG node has a name, so the Drive comment threads' names are
+/// cleared in this test's copy of the index.
 #[test]
 fn a_node_with_no_name_is_called_by_its_text_alone_too() {
     use sqlx::{ConnectOptions, Connection};
@@ -1198,10 +1199,17 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let mut grid = sqlx::sqlite::SqliteConnectOptions::new()
                 .filename(datalib_runtime::layout::grid_index_db(root.path()))
-                .read_only(true)
                 .connect()
                 .await
                 .unwrap();
+            datalib_sql::test_sql!(
+                "UPDATE data_nodes SET name = NULL \
+                 WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment'"
+            )
+            .query()
+            .execute(&mut grid)
+            .await
+            .unwrap();
             let rows = datalib_sql::test_sql!(
                 "SELECT n.uuid, n.kind, g.preview FROM data_nodes n JOIN grid_rows g ON g.uuid = n.uuid \
                  WHERE n.source_id = 'google-drive' AND n.name IS NULL AND g.preview != ''"
@@ -1215,7 +1223,7 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
         });
     assert!(
         !unnamed.is_empty(),
-        "the TNG Drive corpus has a node with no name: a comment"
+        "the TNG Drive corpus has comment threads, now with no name"
     );
     let mut child = applet()
         .env(super::DATA_ROOT_ENV, root.path())
@@ -1344,7 +1352,8 @@ fn places_list_a_library_a_level_at_a_time() {
 /// a folder shared with the account at the top, beside the `People` that
 /// holds the account's card, each folder inside the
 /// one above it, and each Doc in its folder, or filed under its second
-/// one. Before, a Doc sat in a nameless folder of one level.
+/// one or under the folder a shortcut to it is in. Before, a Doc sat in
+/// a nameless folder of one level, and a shortcut put it nowhere.
 #[test]
 fn a_drive_opens_onto_its_folders() {
     let root = tempfile::tempdir().unwrap();
@@ -1441,7 +1450,11 @@ fn a_drive_opens_onto_its_folders() {
     let my_drive = place("Folder", "My Drive");
     assert_eq!(
         holds(&my_drive),
-        vec![folder("Captain's logs"), folder("Ready room")]
+        vec![
+            folder("Captain's logs"),
+            folder("Ready room"),
+            folder("Senior staff")
+        ]
     );
     assert_eq!(
         holds(&place("Folder", "Captain's logs")),
@@ -1452,7 +1465,18 @@ fn a_drive_opens_onto_its_folders() {
         holds(&place("Folder", "Stardate 41000s")),
         vec![log.clone()]
     );
-    assert_eq!(holds(&place("Folder", "Ready room")), vec![log]);
+    let sorted = |mut v: Vec<(String, String)>| {
+        v.sort();
+        v
+    };
+    assert_eq!(
+        sorted(holds(&place("Folder", "Ready room"))),
+        sorted(vec![log.clone(), a_doc("Engineering notes")])
+    );
+    assert_eq!(
+        sorted(holds(&place("Folder", "Senior staff"))),
+        sorted(vec![log, a_doc("Warp core maintenance schedule")])
+    );
     assert_eq!(
         holds(&place("Shared drive", "Enterprise-D Engineering")),
         vec![folder("Engineering")]

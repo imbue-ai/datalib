@@ -53,7 +53,19 @@ loops run at the same time.
      (`api::folders_url`);
    - My Drive's root, which no listing names (`files/root`);
    - the shared drives, by `drives.list`. A shared drive's root folder
-     has the drive's id, so that is the parent its top folders name.
+     has the drive's id, so that is the parent its top folders name;
+   - every shortcut not trashed, 1,000 a page, with only `id, parents,
+     shortcutDetails(targetId)` (`api::shortcuts_url`). Since September
+     2020 Drive puts a file in one folder only, and a shortcut is how a
+     person keeps it in a second. Drive cannot be asked for only the
+     shortcuts to Docs, Sheets and decks, so shortcuts to folders and to
+     other files come too, and are counted and kept nowhere. The others
+     are kept on the `file_parents` row of the file they point at
+     (`shape::shortcuts_by_target`), so a shortcut deleted upstream is
+     gone from it on the next run. A shortcut listing cut short would
+     take files out of the folders its missing pages put them in, so
+     that run writes no `file_parents` row at all, and says so in a
+     `listing:shortcuts` problem.
 
    All three, and each listed file's `parents`, are upserted in one
    transaction every run (`db::store_places`). The listing is the
@@ -143,11 +155,22 @@ loops run at the same time.
 Each run leaves a row in `sync_runs`: its config, its summary (`listed`, `owed`, `captured`, …) and what it changed in each table.
 
 **A second run** with nothing edited costs the listings alone: one
-request per 1,000 files, one per 1,000 folders, one for My Drive's root
-and one per 100 shared drives. Measured on 2026-10-21, on 4 real files (a Doc, a
+request per 1,000 files, one per 1,000 folders, one for My Drive's root,
+one per 100 shared drives and one per 1,000 shortcuts. Measured on 2026-10-21, on 4 real files (a Doc, a
 Sheet, a deck and a Doc shared with the account): the first run made 4
 captures with 4 exports and 17 images in 58 s, and the second run owed
 nothing.
+
+The shortcut listing was checked on a real account on 2026-12-04, with
+five shortcuts in My Drive: to a Doc the account owns, to a Doc shared
+with it that is in no folder it can see, to a Doc in a shared drive whose
+folder it cannot see, and to a folder. Drive returned all five, each
+with one `parent` and `shortcutDetails.targetId`. The shared Doc and the
+shared-drive Doc then sat in the shortcuts' folder, the owned Doc was
+filed under its shortcut's folder too, and after one shortcut was moved
+to the trash, the next run took its Doc out of that folder. A run with
+nothing changed captured nothing. A shortcut kept inside a shared drive
+was not tried.
 
 **Why nothing is re-fetched for a version already held.** An export is
 not byte-stable: two exports of one version differ in their zip
@@ -172,7 +195,7 @@ Drive's:
 | `revision_exports` | `{file}#{revision}#export.<ext>` | a CAS edge per old revision's export, NULL `blake3` for one Drive no longer has |
 | `folders` | folder id | `{id, name, parents, driveId}` as listed, `parents` sorted; My Drive's root among them |
 | `drives` | drive id | `{id, name}`, each shared drive the account belongs to |
-| `file_parents` | file id | `{id, parents}` from the newest listing, `parents` sorted, since Drive gives them in no fixed order (which one a Doc sits in: [`TRANSLATE.md`](../google_drive_render/TRANSLATE.md) §"Where a row sits"). `files` holds the entry as of the newest capture, and a move is not worth a capture |
+| `file_parents` | file id | `{id, parents, shortcuts}` from the newest listing, `parents` sorted, since Drive gives them in no fixed order; `shortcuts` is each shortcut to the file as `{id, parents}`, sorted by id, left out for none (which one a Doc sits in: [`TRANSLATE.md`](../google_drive_render/TRANSLATE.md) §"Where a row sits"). `files` holds the entry as of the newest capture, and a move is not worth a capture |
 
 Every table has its `_bookkeeping` sidecar. `files_bookkeeping.held_version`
 is the one held version in the store.

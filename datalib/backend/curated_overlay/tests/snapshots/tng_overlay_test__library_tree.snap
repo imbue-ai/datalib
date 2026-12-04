@@ -61,6 +61,8 @@ Data  [area]
     People  [People]
       - Jean-Luc Picard  (Contact)
   notion  [data]
+    People  [People]
+      - Jean-Luc Picard  (Contact)
     Bridge Operations Handbook  [Notion Page] · document
       - Make it so.  (Notion Comment Thread)
       - Recommend we lower sensor gain to avoid tipping off the Romulans.  (Notion Comment Thread)
@@ -264,6 +266,10 @@ Data  [area]
           - Captain's log, stardate 41153.7  (Google Doc)
       Ready room  [Folder]
         - Captain's log, stardate 41153.7  (Google Doc)
+        - Engineering notes  (Google Doc)
+      Senior staff  [Folder]
+        - Captain's log, stardate 41153.7  (Google Doc)
+        - Warp core maintenance schedule  (Google Doc)
     People  [People]
       - Jean-Luc Picard  (Contact)
   discord  [data]

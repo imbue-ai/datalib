@@ -20,7 +20,7 @@ use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Seve
 use serde_json::Value;
 use sqlx::Row as _;
 
-use crate::tree::{parents, Folder, Places};
+use crate::tree::{places_of, Folder, Places};
 use datalib_sql::{sql, sql_id, Sql};
 
 pub const DOC_MIME: &str = "application/vnd.google-apps.document";
@@ -306,7 +306,7 @@ async fn places(db: &RawDb) -> Result<Places> {
                     }
                 }
                 _ => {
-                    out.file_parents.insert(id, parents(&entry));
+                    out.file_parents.insert(id, places_of(&entry));
                 }
             }
         }

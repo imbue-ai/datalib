@@ -524,8 +524,8 @@ One row per mailbox or label.
 | `id` | JMAP's mailbox id; for Gmail `gmail:<account id>:<label id>`; for a Takeout label known only by name, and for every Apple Mail mailbox, `mbox-` and a hash of the name |
 | `payload` | the mailbox object; for Gmail `{id, name, role}`. Its message counts are in `volatile_payload` |
 | `account_id` | the `accounts.id` it belongs to |
-| `name` | its name; for Gmail the full label path (`Work/Projects`) |
-| `parent_id` | the parent mailbox's id, where the server nests them |
+| `name` | its name; for a Gmail label, a Takeout label and an Apple Mail mailbox, the full path (`Work/Projects`) |
+| `parent_id` | the parent mailbox's id, for a JMAP mailbox; NULL for the others, which nest only by the `/` in their name, so a level such as `Work` may have no row of its own |
 | `role` | `inbox`, `sent`, `drafts`, `trash`, `junk`, `archive`, or NULL |
 | `sort_order` | the server's sort order, where it has one |
 
@@ -1932,9 +1932,9 @@ unchanged: `payload` is `{"vcard": "<BEGIN:VCARD … END:VCARD>"}`, read
 with `json_extract(payload, '$.vcard')`. A `.vcf` file is split into
 one row per card. A card's inline photo stays in that text, and is also
 decoded into the source's blob store, `blobs.sqlite` beside the store,
-under the blake3 hash of its bytes.
+under the blake3 hash of its bytes, which `contact_photos` names.
 
-The tables `contact_group_members` and `contact_categories` are derived from the cards:
+The tables `contact_group_members`, `contact_categories` and `contact_photos` are derived from the cards:
 they are rewritten every time their card is written, and removed with
 it.
 
@@ -2114,6 +2114,18 @@ One row per name in a card's `CATEGORIES`.
 | `contact_id` | the `contacts.id` |
 | `addressbook_id` | the `addressbooks.id` |
 | `category` | the name as the card writes it (`myContacts`, `starred`, or one the person made) |
+
+### `contact_photos`
+
+One row per card with an inline photo: where its bytes are in the
+source's blob store.
+
+| column | what it holds |
+|---|---|
+| `id` | `<contact id>#<card>` |
+| `contact_id` | the `contacts.id` |
+| `card` | which card in that row's text, counting from 0: a server's object may hold several |
+| `blake3` | the hash of the decoded photo, its key in `blobs.sqlite` |
 
 ### `dav_resources`
 
@@ -6413,6 +6425,18 @@ One row per user a page, a people property or a comment names, read once.
 | `id` | the user id |
 | `name` | their name: from the user object, a people property, or a comment's `display_name`; NULL when nothing named them |
 | `payload` | the user object (JSONB); NULL when Notion would not show it and no people property carried it |
+
+### `self_identity`
+
+One row, keyed `me`: who the token acts as, `GET /v1/users/me`, as the
+last run heard it. For a personal access token it is a bot owned by a
+person, `$.bot.owner.user`, who is the account; an internal
+integration's is owned by the workspace.
+
+| column | what it holds |
+|---|---|
+| `id` | `me` |
+| `payload` | the answer (JSONB) |
 
 ### `tree`
 

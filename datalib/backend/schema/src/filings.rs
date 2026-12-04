@@ -1,7 +1,8 @@
 // What a document or a container read together is filed under besides the
 // container that holds it: an email thread under each of its labels, a
 // photo under its keywords. A place is never filed: it lives in one place.
-// Carried by the document that names it, like `data_nodes`.
+// Carried by the document that names it, like `data_nodes`. A person's
+// filings are the Annotations store's (`annotations/README.md`), read live.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};

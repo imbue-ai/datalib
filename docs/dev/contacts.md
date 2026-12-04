@@ -247,9 +247,9 @@ What each source writes:
 | Google Drive | a comment's author, by name; the account's own comments by its address, where the file names the account | a person chip in a Doc, by address; the account's address and name, on its card under `People`, marked as the account |
 | Facebook | a Messenger message's sender, by name; a deleted account by its conversation, where it is that conversation's only one; the account's owner, by name, on every post, album, comment, reaction and edit (a store with no profile knows them only as "Me", and gives none) | each Messenger reaction's; a friend's name, in the source contact |
 | Beeper | a Slack user by `slack:<team>/<user>`, read out of the bridge's Matrix id (the owner by the Slack user the room was bridged for); anyone else by a number or address the app lists for them (`participant_identifiers`); a Matrix id alone has no kind | each reaction's; the person's numbers, addresses and cached avatar, on their card under `People` |
-| calendar | an event's organizer, by address | each guest with an address, as a chip on the event's page |
+| calendar | an event's organizer, by address | each guest with an address, as a chip on the event's page; the account's login, where it is an address (Google, Calendly, most CalDAV servers), on its card under `People`, marked as the account |
 | GitHub, GitLab | a change request's or a comment's author, by login (GitLab's on the host the merge request's address is on) | the signed-in user's login and name, on their card under `People`, marked as the account |
-| Notion | a comment's author, and a page's last editor, by the address the users table gives, else by user id | a user mentioned in a page |
+| Notion | a comment's author, and a page's last editor, by the address the users table gives, else by user id | a user mentioned in a page; the owner of a personal access token, by the address `/users/me` gives, else by user id, on their card under `People`, marked as the account |
 | Todoist | a task's adder and a comment's author, by the address the account or its collaborators list gives | a task's assignee, as a chip on its line |
 | Baby Connect | whoever logged an entry, by the address the account's users list gives | |
 
@@ -440,8 +440,9 @@ blob store already (an avatar counts only when the store holds it as an
 image). A vCard carries its photo inside
 the card: the contacts download decodes each inline `PHOTO` into the
 source's blob store before the card is stored, and the source's
-`--prepare` does the same for every card a store already holds. Render
-hashes the card's decoded photo and links it. A Google contact's photo
+`--prepare` does the same for every card a store already holds. The
+card is kept as sent, base64 and all, and `contact_photos` names each
+card's photo by its hash, which render links. A Google contact's photo
 is a link, which the download fetches into the blob store
 (`contacts/INGEST.md`). A photo the blob store
 lacks leaves the contact with no photo and a `blob_missing` problem on
@@ -957,7 +958,8 @@ handles on each document's own row, as people with the role `account`
 `chat-common::people::stand_in_account` for a source that shows its
 owner as "Me", which ties `me:self` to the account's address), or,
 where it lists its people under `People`, marks the owner's own card
-`account` (Slack, Discord, Beeper, GitHub, GitLab, Google Drive). `account_handles` is both, gathered
+`account` (Slack, Discord, Beeper, GitHub, GitLab, Google Drive,
+Notion, calendar). `account_handles` is both, gathered
 at each index pass. Which sources do, and what `me` cannot find, is
 [`searching.md`](../user/searching.md) §"`me`"; change it with them.
 

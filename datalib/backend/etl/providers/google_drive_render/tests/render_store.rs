@@ -147,6 +147,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
                                  "parents": ["0Bridge"], "driveId": "0Bridge"})],
             drives: vec![json!({"id": "0Bridge", "name": "Bridge"})],
             file_parents: vec![json!({"id": DOC, "parents": ["1Logs"]})],
+            shortcuts: 0,
         },
     )
     .await
@@ -404,7 +405,13 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
                 true,
                 Some(folder.as_str())
             ),
-            ("Google Doc Comment", None, false, true, Some(file)),
+            (
+                "Google Doc Comment",
+                Some("Warp core?"),
+                false,
+                true,
+                Some(file)
+            ),
         ]
     );
     assert_eq!(md.data_nodes[1].uuid, thread);

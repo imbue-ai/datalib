@@ -2,7 +2,7 @@
 //! unordered arrays in an order, taking the image links out of a native
 //! file, and packing the native JSON for the CAS.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 
 use serde_json::Value;
@@ -32,15 +32,44 @@ pub fn order_file_entry(entry: &Value) -> Value {
     out
 }
 
-/// What a listing entry says of where the file is: its `id` and its
-/// `parents`, sorted, left out for a file in no folder.
-pub fn file_parents(entry: &Value) -> Option<Value> {
+/// What a listing entry says of where the file is: its `id`, its
+/// `parents`, sorted, left out for a file in no folder, and the shortcuts
+/// that point at it from `shortcuts` (by [`shortcuts_by_target`]), left
+/// out for none.
+pub fn file_parents(entry: &Value, shortcuts: &BTreeMap<String, Vec<Value>>) -> Option<Value> {
     let id = entry.get("id")?.clone();
     let mut out = serde_json::json!({ "id": id });
     if let Some(parents) = order_file_entry(entry).get("parents") {
         out["parents"] = parents.clone();
     }
+    if let Some(found) = id.as_str().and_then(|id| shortcuts.get(id)) {
+        out["shortcuts"] = Value::Array(found.clone());
+    }
     Some(out)
+}
+
+/// Each shortcut listing entry as `{id, parents}`, `parents` sorted, by
+/// the id of the file it points at, each file's sorted by shortcut id.
+/// An entry that names no target is left out.
+pub fn shortcuts_by_target(listed: &[Value]) -> BTreeMap<String, Vec<Value>> {
+    let mut out: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for entry in listed {
+        let target = entry
+            .pointer("/shortcutDetails/targetId")
+            .and_then(Value::as_str);
+        let (Some(target), Some(id)) = (target, entry.get("id")) else {
+            continue;
+        };
+        let mut shortcut = serde_json::json!({ "id": id });
+        if let Some(parents) = order_file_entry(entry).get("parents") {
+            shortcut["parents"] = parents.clone();
+        }
+        out.entry(target.to_string()).or_default().push(shortcut);
+    }
+    for found in out.values_mut() {
+        found.sort_by_key(|s| s["id"].to_string());
+    }
+    out
 }
 
 /// Take every image link out of a native file, as `(JSON pointer, URL)`
@@ -179,6 +208,37 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Read as _;
+
+    /// A shortcut files the Doc it points at under the shortcut's own
+    /// folder. Two shortcuts listed in either order, and a shortcut's
+    /// `parents` in either order, store the same bytes.
+    #[test]
+    fn a_files_shortcuts_are_kept_with_its_parents_in_a_fixed_order() {
+        let listed = [
+            json!({"id": "s2", "parents": ["ready", "bridge"],
+                   "shortcutDetails": {"targetId": "doc"}}),
+            json!({"id": "s1", "parents": ["logs"],
+                   "shortcutDetails": {"targetId": "doc"}}),
+            json!({"id": "s3", "parents": ["logs"],
+                   "shortcutDetails": {"targetId": "folder"}}),
+            json!({"id": "s4", "parents": ["logs"]}),
+        ];
+        let by_target = shortcuts_by_target(&listed);
+        let mut reversed = listed.to_vec();
+        reversed.reverse();
+        assert_eq!(shortcuts_by_target(&reversed), by_target);
+        assert_eq!(
+            file_parents(&json!({"id": "doc", "parents": ["41000"]}), &by_target),
+            Some(json!({"id": "doc", "parents": ["41000"], "shortcuts": [
+                {"id": "s1", "parents": ["logs"]},
+                {"id": "s2", "parents": ["bridge", "ready"]},
+            ]}))
+        );
+        assert_eq!(
+            file_parents(&json!({"id": "other"}), &by_target),
+            Some(json!({"id": "other"}))
+        );
+    }
 
     #[test]
     fn sets_are_ordered_whatever_order_they_came_in() {

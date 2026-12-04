@@ -122,18 +122,21 @@ or a folder that arrives later renders it again by the reverse lookup.
 The Doc is read together, inside its folder, under the folders above
 that one, each a place of kind `Folder`, named. A file's folders are its
 `file_parents` row, from the newest listing, else its `files` row's
-`parents`, as of its capture. It sits in the first, in the order the
-download sorted them, and is filed (`filings`) under each of the others:
-opening any of its folders lists it, and the first is the one its row
-names as its parent and place.
+`parents`, as of its capture. The row's own `parents` come first, then
+the folders of each shortcut that points at the file, each folder once
+(`tree::places_of`). It sits in the first, in the order the download
+sorted them, and is filed (`filings`) under each of the others: opening
+any of its folders lists it, and the first is the one its row names as
+its parent and place. So a Doc shared with the account, in no folder it
+can see, sits in the folder a person put a shortcut to it in.
 
 "First" means nothing to Drive. A file has no primary folder, and Drive
 returns `parents` in no fixed order, so the download sorts them by
 folder id to keep the choice the same from one sync to the next: the
 folder the Doc sits in is the one with the lowest id. It rarely
 matters, since Drive has put a new file in only one folder since
-September 2020 (a shortcut stands in for a second); a file in several
-was put there before.
+September 2020 (a shortcut stands in for a second, and sorts after a
+file's own); a file in several was put there before.
 A folder's own chain follows its first parent up to the top:
 
 - in My Drive, to the root folder, named `My Drive`;
@@ -154,3 +157,6 @@ carries no account and no sort key.
 Folders sort before the Docs beside them. A file in no folder sits at
 the top of the source. Each comment thread is read together inside the
 Doc; the thread is its first comment's row, and its replies sit in it.
+The thread's node is named for the first line of the text it was made
+on; a thread with no quote is named for its first comment's first line,
+or `(empty thread)` when that has no text.

@@ -131,12 +131,15 @@ pub async fn store_captures(
 }
 
 /// The folders and shared drives one run listed, as Drive gave them,
-/// and the folders each listed file is in.
+/// and the folders each listed file is in, none when the shortcut
+/// listing was cut short.
 #[derive(Debug, Default)]
 pub struct Places {
     pub folders: Vec<Value>,
     pub drives: Vec<Value>,
     pub file_parents: Vec<Value>,
+    /// How many shortcuts were listed; they are kept in `file_parents`.
+    pub shortcuts: usize,
 }
 
 /// Upsert every listed folder, drive and file's parents in one

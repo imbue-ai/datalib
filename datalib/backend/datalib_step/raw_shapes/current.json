@@ -213,8 +213,8 @@
     ]
   },
   "contacts": {
-    "schema_hash": "3f114ce352a86c31e9db2d7ce02e950a3571e59537dac8cc5b04b6df488e5dea",
-    "schema_version": 5,
+    "schema_hash": "8aadfeb397ceb81fae0c3568041da162b4f048965322593e24f00bd4e7e755e5",
+    "schema_version": 6,
     "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE accounts( id TEXT PRIMARY KEY, server_url TEXT NULL, principal_href TEXT NULL, addressbook_home_set TEXT NULL, login TEXT NULL)",
@@ -228,6 +228,8 @@
       "CREATE TABLE contact_group_members( id TEXT PRIMARY KEY, group_id TEXT NOT NULL, addressbook_id TEXT NOT NULL, member TEXT NOT NULL, member_id TEXT NULL)",
       "CREATE INDEX contact_group_members_by_group ON contact_group_members(group_id)",
       "CREATE INDEX contact_group_members_by_member ON contact_group_members(member_id)",
+      "CREATE TABLE contact_photos( id TEXT PRIMARY KEY, contact_id TEXT NOT NULL, card INTEGER NOT NULL, blake3 TEXT NOT NULL)",
+      "CREATE INDEX contact_photos_by_contact ON contact_photos(contact_id)",
       "CREATE TABLE contacts( id TEXT PRIMARY KEY, payload TEXT NULL, addressbook_id TEXT NOT NULL, uid TEXT NOT NULL, href TEXT NOT NULL, etag TEXT NULL, display_name TEXT NULL, revision TEXT NULL)",
       "CREATE TABLE contacts_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX contacts_by_addressbook ON contacts(addressbook_id)",
@@ -693,7 +695,7 @@
     ]
   },
   "notion": {
-    "schema_hash": "345c06b58d76d6f6d7596b242608f83ff1fd42c58267b7e936a121316ee20624",
+    "schema_hash": "eec44c446bffda870c8688aae6614beb2507d32efd3a920734825ec2b95e317d",
     "schema_version": 4,
     "shared_schema_version": 2,
     "sql": [
@@ -723,6 +725,8 @@
       "CREATE INDEX pages_parent ON pages(parent_id)",
       "CREATE TABLE problems( problem_uuid VARCHAR(36) NOT NULL, source_id VARCHAR(64) NOT NULL, stage VARCHAR(16) NOT NULL, severity VARCHAR(16) NOT NULL, outcome VARCHAR(16) NOT NULL, reason VARCHAR(32) NOT NULL, scope_kind VARCHAR(16) NOT NULL, scope_key VARCHAR(96) NOT NULL, item_uuid VARCHAR(96), field VARCHAR(128), path VARCHAR(255), rule VARCHAR(128), sample TEXT NOT NULL, first_seen_at_utc VARCHAR(40) NOT NULL, changed_at_utc VARCHAR(40) NOT NULL, tz_offset VARCHAR(8), render_version INT, upstream_entity_kind VARCHAR(64), upstream_id VARCHAR(255), upstream_account VARCHAR(255), PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
+      "CREATE TABLE self_identity( id TEXT PRIMARY KEY, payload TEXT NULL)",
+      "CREATE TABLE self_identity_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
       "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE tree( id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NULL, parent_type TEXT NULL, parent_id TEXT NULL, created_time TEXT NULL)",

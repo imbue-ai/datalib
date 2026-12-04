@@ -2,6 +2,8 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-806a-900d-88ea9826bbb8  People
+  title: People
 00000000-0000-83c9-9b62-3a0c19713d6c  Notion Comment Thread
   container: 0b75b842-ba60-8131-881b-f4b981d5c44a
   from: email:geordi.laforge@enterprise.starfleet.invalid
@@ -29,6 +31,10 @@ expression: source.render()
   from: email:beverly.crusher@enterprise.starfleet.invalid
   author: Beverly Crusher
   upstream_id: c0000001-1701-4d00-8000-000000000003
+00000000-0000-875a-b2eb-6bcaed4c1ef2  Contact
+  title: Jean-Luc Picard
+  about: Jean-Luc Picard
+  about: email:jean-luc.picard@enterprise.starfleet.invalid
 0b75b842-ba60-80f0-ab79-7448df7f2124  Notion Page
   from: email:jean-luc.picard@enterprise.starfleet.invalid
   title: Incident Log: Stardate 47988.1
