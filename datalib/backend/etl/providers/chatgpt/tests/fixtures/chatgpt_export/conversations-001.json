@@ -517,7 +517,7 @@
   {
     "conversation_id": "68fa0006-fake-7000-8000-positronic0006",
     "conversation_template_id": "g-p-fake1701awayteamprep",
-    "create_time": 12648816000.0,
+    "create_time": 12648211200.0,
     "current_node": "msg-fake-away-0002",
     "default_model_slug": "gpt-5",
     "gizmo_id": "g-p-fake1701awayteamprep",
@@ -543,7 +543,7 @@
             "name": null,
             "metadata": {}
           },
-          "create_time": 12648816000.0,
+          "create_time": 12648211200.0,
           "content": {
             "content_type": "text",
             "parts": [
@@ -563,7 +563,7 @@
             "name": null,
             "metadata": {}
           },
-          "create_time": 12648816060.0,
+          "create_time": 12648211260.0,
           "content": {
             "content_type": "text",
             "parts": [
@@ -582,13 +582,13 @@
     "pinned_time": null,
     "plugin_ids": null,
     "title": "Away Team Roster for the Risa Survey",
-    "update_time": 12648816060.0,
+    "update_time": 12648211260.0,
     "voice": null
   },
   {
     "conversation_id": "68fa0007-fake-7000-8000-positronic0007",
     "conversation_template_id": "g-fake1701shipscomputer",
-    "create_time": 12648902400.0,
+    "create_time": 12648297600.0,
     "current_node": "msg-fake-computer-0002",
     "default_model_slug": "gpt-5",
     "gizmo_id": "g-fake1701shipscomputer",
@@ -614,7 +614,7 @@
             "name": null,
             "metadata": {}
           },
-          "create_time": 12648902400.0,
+          "create_time": 12648297600.0,
           "content": {
             "content_type": "text",
             "parts": [
@@ -634,7 +634,7 @@
             "name": null,
             "metadata": {}
           },
-          "create_time": 12648902460.0,
+          "create_time": 12648297660.0,
           "content": {
             "content_type": "text",
             "parts": [
@@ -653,7 +653,7 @@
     "pinned_time": null,
     "plugin_ids": null,
     "title": "Locate Commander Riker",
-    "update_time": 12648902460.0,
+    "update_time": 12648297660.0,
     "voice": null
   }
 ]
