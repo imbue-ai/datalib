@@ -171,6 +171,32 @@ impl RawDb {
         Ok((notes, images))
     }
 
+    /// The image rows `ids` name, those still held.
+    pub async fn attachments(&self, ids: &[String]) -> Result<Vec<MarkdownAttachmentRow>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = sql!(
+            "markdown.list_attachments_named",
+            "SELECT id, folder, path, blake3 FROM markdown_attachments
+              WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id"
+        )
+        .query()
+        .bind(serde_json::to_string(ids)?)
+        .fetch_all(self.pool())
+        .await
+        .context("read markdown_attachments")?;
+        Ok(rows
+            .into_iter()
+            .map(|r| MarkdownAttachmentRow {
+                id: r.get("id"),
+                folder: r.get("folder"),
+                path: r.get("path"),
+                blake3: r.get("blake3"),
+            })
+            .collect())
+    }
+
     /// The notes whose text, ASCII-lowercased, holds any of `words`.
     pub async fn notes_mentioning(&self, words: &[String]) -> Result<Vec<String>> {
         if words.is_empty() {

@@ -13,7 +13,8 @@ use anyhow::Result;
 
 use datalib_etl::doltlite_raw::{changed_keys, RowChange};
 use datalib_etl_markdown::ingest::schema_raw::{
-    MarkdownFileRow, MARKDOWN_ATTACHMENTS, MARKDOWN_FILES, MARKDOWN_SCAN_META,
+    MarkdownAttachmentRow, MarkdownFileRow, MARKDOWN_ATTACHMENTS, MARKDOWN_FILES,
+    MARKDOWN_SCAN_META,
 };
 use datalib_etl_markdown::ingest::{db_path_for, RawDb};
 use datalib_etl_render::inputs::{Input, RawRange};
@@ -129,32 +130,53 @@ async fn changes(
 }
 
 /// The notes whose rows changed, and every note whose text holds the name
-/// of a note or image that was added or removed: a link to that name may
-/// now resolve to another file, or to one where it found none.
+/// of a note or image that was added or removed, or of an image whose row
+/// now names another path than its key: a link to that name may now
+/// resolve to another file, or to one where it found none. An image whose
+/// bytes alone changed renders no note, since its address is its path.
 async fn forward_keys(
     db: &RawDb,
     by_table: HashMap<&'static str, Vec<(String, RowChange)>>,
 ) -> Result<HashSet<String>> {
     let mut forward = HashSet::new();
     let mut names = Vec::new();
+    let mut modified_images = Vec::new();
     for (table, keys) in by_table {
         for (key, change) in keys {
-            if change != RowChange::Modified {
-                // An image's key is `<folder>#<path>`; a name is the end of
-                // either.
-                let path = key.rsplit('/').next().unwrap_or(&key);
-                let path = path.strip_prefix('#').unwrap_or(path);
-                names.extend(link_spellings(path));
+            let modified = matches!(change, RowChange::Modified);
+            if !modified {
+                names.extend(link_spellings(name_in_key(&key)));
             }
             if table == MARKDOWN_FILES {
                 forward.insert(key);
+            } else if modified {
+                modified_images.push(key);
             }
+        }
+    }
+    for row in db.attachments(&modified_images).await? {
+        if MarkdownAttachmentRow::new(&row.path, String::new()).id != row.id
+            || folder_of(&row.path) != row.folder
+        {
+            names.extend(link_spellings(name_in_key(&row.id)));
+            names.extend(link_spellings(name_in_key(&row.path)));
         }
     }
     names.sort();
     names.dedup();
     forward.extend(db.notes_mentioning(&names).await?);
     Ok(forward)
+}
+
+/// The file name a key ends in: a note's key is its path, an image's
+/// `<folder>#<path>`.
+fn name_in_key(key: &str) -> &str {
+    let last = key.rsplit('/').next().unwrap_or(key);
+    last.strip_prefix('#').unwrap_or(last)
+}
+
+fn folder_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
 /// How a link may spell the file named `name`, ASCII-lowercased: its name

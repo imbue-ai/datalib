@@ -88,7 +88,9 @@ def pack(root, out):
                 if is_lock(name):
                     continue
                 path = os.path.join(dirpath, name)
-                if os.path.islink(path) and not os.path.realpath(path).startswith(inside):
+                if os.path.islink(path) and not os.path.realpath(path).startswith(
+                    inside
+                ):
                     raise SystemExit(f"a link out of the sample library: {path}")
                 with open(path, "rb") as f:
                     data = f.read()
