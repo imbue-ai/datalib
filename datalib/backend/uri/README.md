@@ -27,6 +27,7 @@ The chips that draw a name in the app are in
 | `datalib:applet/<id>` | an `[[applets]]` entry | its screen, where it has one |
 | `datalib:contact/<uuid>` | one of your contacts, by its id in the contacts store; one merged into another reaches the one it was merged into | the person's card |
 | `datalib:annotation/<uuid>` | something a person or an agent said about a thing, by its id in the Annotations store: a filing, stars, a pick, a comment. What a reply is about | nothing of its own yet: it lives in the Annotations app, and the tree lists none |
+| `datalib:file/<path>` | a file in the library's folder, by its path from the library's root, each segment's bytes but `A-Z a-z 0-9 - . _ ~` written `%XX`: what a source that read files in the library gives as a row's `source_url` (`datalib_etl_render::file_link`) | nothing of its own: a document's ⋯ menu and the grid join the path to the library's folder, which `/api/health` names, and reveal the file there or copy its path |
 | a handle's link: `mailto:`, `tel:`, `slack://user?…`, a LinkedIn profile's address, else `datalib:handle/<kind>/<value>` | a way to reach someone (`docs/dev/contacts.md`), as `datalib_handle::Handle::to_uri` writes it | the person's card |
 
 The areas of the Library tree (*Data*, *Applets*, *Home*, *Manage*
@@ -40,7 +41,9 @@ drifts).
 Every id in a `doc`, `node`, `photo` or `contact` name is a uuid
 (`docs/dev/entity_ids.md`), and a group's, a step's or an applet's is a
 config id, path segments of the portable filename characters with no
-`.` or `..`, so nothing in a name can climb out of a route. A `doc` name may carry the page's title as words
+`.` or `..`, so nothing in a name can climb out of a route. A `file`
+name's path has no segment that is empty, `.` or `..` (`is_library_path`),
+so it stays under the library's folder. A `doc` name may carry the page's title as words
 before the uuid, `datalib:doc/Ten-Forward-<uuid>`, for a person reading
 it; a reader skips the words. A kind this build does not know is read as
 nothing, never guessed at.

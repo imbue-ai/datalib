@@ -12,6 +12,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   REMOTE_ALLOW_TABLE,
+  healthSnapshot,
   type AllowScope,
   type DocumentResponse,
   type DocProblem,
@@ -482,7 +483,8 @@ async function copy(text: string, what = text) {
 async function onDocAction(id: DocumentAction) {
   const doc = chat.value;
   if (!doc) return;
-  const target = outlinkOf(doc, { preview: !!props.preview, revealLabel })?.target ?? null;
+  const root = healthSnapshot()?.root ?? null;
+  const target = outlinkOf(doc, { preview: !!props.preview, revealLabel, root })?.target ?? null;
   switch (id) {
     case "open-card":
       return openDoc(doc.document_uuid, props.sectionUuid);

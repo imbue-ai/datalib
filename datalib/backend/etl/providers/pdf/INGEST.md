@@ -314,11 +314,14 @@ render unit that reads `pdf_paths` whole, and a document carries its own
 node alone. A folder is keyed by its path, so a rename on disk is a new
 folder.
 
-## `source_url` is absolute, and that has consequences
+## `source_url` names the file, and that has consequences
 
-`grid_rows.source_url` holds an absolute `file://` URL, because that is
-what the UI needs to reveal a document in the platform file manager.
-Three things follow, all deliberate:
+`grid_rows.source_url` names the document's file, because that is what
+the UI needs to reveal it in the platform file manager
+(`datalib_etl_render::file_link`): an absolute `file://` URL for a
+folder the config names by its absolute path, and
+`datalib:file/<path>` for one it names relative to the library. For an
+absolute folder, three things follow, all deliberate:
 
 - **PDF grid rows are machine-specific.** The backend index is a derived
   artifact — rebuilt from the per-source render stores by
@@ -329,14 +332,16 @@ Three things follow, all deliberate:
   row's `source_url`, so a changed path changes the row. That is
   arguably correct (the URL really did change) and cheap at ~6 ms/page,
   but it is worth knowing before relocating a large tree.
-- **A folder named relative to the library gives no `source_url`.** A
+- **A folder named relative to the library avoids all three.** A
   config may name `fswalk.path` relative to the data root
   ([`config_model.md`](../../../../../docs/dev/config_model.md)
   §"Paths: relative to the library"). The scan and the render read it
-  there, `pdf_scan_meta.abs_root` keeps it as written, and since a
-  `file://` URL cannot be relative, the rows have none. The TNG library
-  and the sample library name their PDFs so (`inputs/tng_pdfs/pdf_tng`),
-  and their rows carry no path of the machine that built them.
+  there, `pdf_scan_meta.abs_root` keeps it as written, and each row's
+  `source_url` is `datalib:file/<path>`, the file's path from the
+  library's root; the app joins it to the library's folder, which
+  `/api/health` names. The TNG library and the sample library name
+  their PDFs so (`inputs/tng_pdfs/pdf_tng`), and their rows carry no
+  path of the machine that built them.
 
 ## Orphaned documents
 

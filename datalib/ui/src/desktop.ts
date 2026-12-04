@@ -33,6 +33,7 @@
 import { homeDir } from "@tauri-apps/api/path";
 import { confirm as confirmDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { parseFile } from "./uri";
 
 /** Tauri's IPC bridge, injected only into windows it trusts. */
 interface TauriInternals {
@@ -173,15 +174,21 @@ export function revealActionLabel(): string {
 }
 
 /**
- * Decode a `file://` URL back to a filesystem path, or null if `url`
- * isn't one.
+ * Where a link names a file on this computer: a `file://` URL's path, or
+ * a `datalib:file/…` name's path under the library's folder `root` (what
+ * `/api/health` says the library's root is). Null for any other link,
+ * and for a `datalib:file` name when the root is not known.
  *
- * The round trip matters: the backend builds these with Rust's
+ * A `file://` URL is decoded: the backend builds these with Rust's
  * `Url::from_file_path`, which percent-encodes spaces, `#`, and
  * non-ASCII. Handing the raw URL to the reveal IPC would look for a
  * file literally named `...%20...`.
  */
-export function filePathFromUrl(url: string): string | null {
+export function filePathFromUrl(url: string, root: string | null): string | null {
+  if (url.startsWith("datalib:")) {
+    const rel = parseFile(url);
+    return rel === null || !root ? null : underRoot(root, rel);
+  }
   if (!url.startsWith("file://")) return null;
   try {
     const u = new URL(url);
@@ -192,6 +199,19 @@ export function filePathFromUrl(url: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Whether `url` names a file on this computer rather than a page to
+ *  open: a `file://` URL or a `datalib:file/…` name. */
+export function isLocalFileLink(url: string): boolean {
+  return url.startsWith("file://") || url.startsWith("datalib:file/");
+}
+
+/** `rel`, a path of `/`-joined segments, under `root`, in the root's own
+ *  separator. */
+function underRoot(root: string, rel: string): string {
+  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  return root.replace(/[\\/]+$/, "") + sep + rel.split("/").join(sep);
 }
 
 /**

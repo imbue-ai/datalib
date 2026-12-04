@@ -180,6 +180,55 @@ export function parseAnnotation(link: string): string | null {
   return isUuid(id) ? id : null;
 }
 
+const FILE = "datalib:file/";
+
+/** A file in the library's folder, by its path from the library's root;
+ *  the server says where that is on disk. Every byte of a segment but
+ *  `A-Z a-z 0-9 - . _ ~` is written `%XX`. `null` for a path that is not
+ *  one (`isLibraryPath`). */
+export function writeFile(path: string): string | null {
+  if (!isLibraryPath(path)) return null;
+  const segment = (s: string) =>
+    encodeURIComponent(s).replace(
+      /[!'()*]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+  return FILE + path.split("/").map(segment).join("/");
+}
+
+/** The file's path under the library's root, or `null` for anything that
+ *  is not a `file` name. */
+export function parseFile(link: string): string | null {
+  if (!link.startsWith(FILE)) return null;
+  const segments: string[] = [];
+  for (const written of link.slice(FILE.length).split("/")) {
+    if (!SEGMENT.test(written)) return null;
+    let segment: string;
+    try {
+      segment = decodeURIComponent(written);
+    } catch {
+      return null;
+    }
+    if (segment.includes("/")) return null;
+    segments.push(segment);
+  }
+  const path = segments.join("/");
+  return isLibraryPath(path) ? path : null;
+}
+
+// A path segment as RFC 3986 lets a link hold one: `%XX` escapes and
+// the characters it may hold as they are.
+const SEGMENT = /^(?:[A-Za-z0-9\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})*$/;
+
+/** Whether `path` names a place under a folder, and no other: segments
+ *  joined by `/`, none of them empty, `.` or `..`, and none holding a `\`
+ *  or a NUL. */
+export function isLibraryPath(path: string): boolean {
+  return path
+    .split("/")
+    .every((s) => s !== "" && s !== "." && s !== ".." && !s.includes("\\") && !s.includes("\0"));
+}
+
 /** A way to reach someone, as it is stored (`email:…`, `slack:T/U`),
  *  written as its chip's link: `mailto:`, `tel:`, Slack's own link, a
  *  LinkedIn profile, else `datalib:handle/<kind>/<value>`. */
