@@ -292,3 +292,118 @@ async fn the_probe_names_the_account_and_lists_teams_and_projects() {
         ["Warp core refit"]
     );
 }
+
+/// The stored payload of the record whose `key` is `value`.
+fn find<'a>(records: &'a [Value], key: &str, value: &str) -> &'a Value {
+    records
+        .iter()
+        .find(|r| r[key] == value)
+        .unwrap_or_else(|| panic!("no record with {key} {value}"))
+}
+
+/// An issue's labels are stored as the ids of its labels, and a comment
+/// names its issue and its parent comment by id: fields the download has
+/// always asked for and the fake answered empty until it served them.
+#[tokio::test]
+async fn issues_keep_their_label_ids_and_comments_their_issue_and_parent() {
+    let fakes = Fakes::start(&BTreeMap::from([(LINEAR, seed())])).expect("the fakes serve");
+    let dir = tempfile::tempdir().unwrap();
+    let db = RawDb::open(&ingest::db_path_for(dir.path())).await.unwrap();
+
+    run(&db, LinearSync::default())
+        .await
+        .expect("the download runs");
+
+    let labels = payloads(&db, "issue_labels").await;
+    let issues = payloads(&db, "issues").await;
+    let comments = payloads(&db, "comments").await;
+    let label_id = |name: &str| find(&labels, "name", name)["id"].clone();
+    assert_eq!(
+        find(&issues, "identifier", "ENG-1")["labelIds"],
+        json!([label_id("warp-core")])
+    );
+    assert_eq!(
+        find(&issues, "identifier", "SCI-1")["labelIds"],
+        json!([label_id("sensors")])
+    );
+    assert_eq!(find(&issues, "identifier", "ENG-2")["labelIds"], json!([]));
+    let comment = find(&comments, "body", "Bisected to the plasma conduits.");
+    assert_eq!(
+        comment["issueId"],
+        find(&issues, "identifier", "ENG-2")["id"],
+        "{comment}"
+    );
+    assert_eq!(comment["parentId"], Value::Null, "{comment}");
+    let unsupported = fakes.unsupported_calls();
+    for field in [
+        "linear:field:Issue.labelIds",
+        "linear:field:Comment.issueId",
+        "linear:field:Comment.parentId",
+    ] {
+        assert!(!unsupported.contains_key(field), "{unsupported:?}");
+    }
+    db.close().await;
+}
+
+/// The version the store holds a record of `table` at, and the
+/// `updatedAt` its sidecar keeps: `updatedAt` moves without the record
+/// being edited, so it stays out of the payload (`schema_raw.rs`).
+async fn held(db: &RawDb, table: &str, id: &str) -> (Option<String>, Option<String>) {
+    let sql = Sql::dynamic(
+        test_sql_id!(),
+        format!(
+            "SELECT held_version, json_extract(volatile_payload, '$.updatedAt') \
+             FROM {table}_bookkeeping WHERE id = ?"
+        ),
+    );
+    sql.query_as().bind(id).fetch_one(db.pool()).await.unwrap()
+}
+
+/// A comment on an issue moves the issue's `updatedAt` forward, as on
+/// Linear, and nothing else about the issue changes. The later sync walks
+/// issues and comments by `updatedAt` from where the first left off, so it
+/// stores the comment and reads the issue again, holding it at its new
+/// `updatedAt`.
+#[tokio::test]
+async fn an_issue_that_only_gained_a_comment_is_read_again_by_the_next_sync() {
+    let fakes = Fakes::start(&BTreeMap::from([(LINEAR, seed())])).expect("the fakes serve");
+    let dir = tempfile::tempdir().unwrap();
+    let db = RawDb::open(&ingest::db_path_for(dir.path())).await.unwrap();
+    fakes.mark_phase("first").unwrap();
+    run(&db, LinearSync::default())
+        .await
+        .expect("the first download runs");
+    db.commit_all("first").await.unwrap();
+    let issue = find(&payloads(&db, "issues").await, "identifier", "ENG-1").clone();
+    let issue_id = issue["id"].as_str().unwrap().to_string();
+    let before = held(&db, "issues", &issue_id).await;
+    fakes
+        .add_records(
+            LINEAR,
+            &json!({"comments": [
+                {"issue": "ENG-1", "user": PICARD, "body": "Reopening: the array drifted again.", "created_at": "first+00:00:01"},
+            ]}),
+            Some("first"),
+        )
+        .expect("the comment lands");
+
+    fakes.mark_phase("second").unwrap();
+    let second = run(&db, LinearSync::default())
+        .await
+        .expect("the second download runs");
+
+    let shown = serde_json::to_string(&second).unwrap();
+    let comments = payloads(&db, "comments").await;
+    let comment = find(&comments, "body", "Reopening: the array drifted again.");
+    assert_eq!(comment["issueId"], issue["id"], "{comment}");
+    let created = comment["createdAt"].as_str().map(String::from);
+    let after = held(&db, "issues", &issue_id).await;
+    assert_eq!(before.1.as_deref(), Some("2026-03-10T17:00:00.000Z"));
+    assert_eq!(after, (created.clone(), created), "{shown}");
+    assert_eq!(
+        find(&payloads(&db, "issues").await, "identifier", "ENG-1"),
+        &issue,
+        "the issue's own fields did not change"
+    );
+    db.close().await;
+}
