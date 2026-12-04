@@ -73,6 +73,7 @@ pub const USER_VOLATILE_PATHS: &[dr::VolatilePath] = &[
     &["profile", "status_expiration"],
     &["profile", "huddle_state"],
     &["profile", "huddle_state_expiration_ts"],
+    &["profile", "huddle_state_call_id"],
 ];
 
 /// `bots` — one row per bot id a stored message names: an app or an
@@ -622,5 +623,31 @@ mod tests {
             busy_base["profile"]["title"], "Captain",
             "the split took more than the status"
         );
+    }
+
+    /// Joining a huddle moves three fields. The bake's reset-then-resync
+    /// check failed on 2026-12-04, twice, on the one that was not split
+    /// out: `huddle_state_call_id`, null before and a call's id after.
+    #[test]
+    fn joining_a_huddle_does_not_move_the_content_payload() {
+        let in_huddle = |state: &str, expires: i64, call: serde_json::Value| {
+            let mut user = user_with_status("", "", 0);
+            let profile = user["profile"].as_object_mut().unwrap();
+            profile.insert("huddle_state".into(), json!(state));
+            profile.insert("huddle_state_expiration_ts".into(), json!(expires));
+            profile.insert("huddle_state_call_id".into(), call);
+            user
+        };
+        let apart = in_huddle("default_unset", 0, json!(null));
+        let joined = in_huddle("in_a_huddle", 1788879600, json!("R0TNGBRIDGE"));
+
+        let (apart_base, apart_volatile) = dr::split_volatile(&apart, USER_VOLATILE_PATHS);
+        let (joined_base, joined_volatile) = dr::split_volatile(&joined, USER_VOLATILE_PATHS);
+
+        assert_eq!(
+            apart_base, joined_base,
+            "a huddle field reached the content payload"
+        );
+        assert_ne!(apart_volatile, joined_volatile);
     }
 }
