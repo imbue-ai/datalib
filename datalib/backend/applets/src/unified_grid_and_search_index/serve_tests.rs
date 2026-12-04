@@ -1344,7 +1344,8 @@ fn places_list_a_library_a_level_at_a_time() {
 /// a folder shared with the account at the top, beside the `People` that
 /// holds the account's card, each folder inside the
 /// one above it, and each Doc in its folder, or filed under its second
-/// one. Before, a Doc sat in a nameless folder of one level.
+/// one or under the folder a shortcut to it is in. Before, a Doc sat in
+/// a nameless folder of one level, and a shortcut put it nowhere.
 #[test]
 fn a_drive_opens_onto_its_folders() {
     let root = tempfile::tempdir().unwrap();
@@ -1441,7 +1442,11 @@ fn a_drive_opens_onto_its_folders() {
     let my_drive = place("Folder", "My Drive");
     assert_eq!(
         holds(&my_drive),
-        vec![folder("Captain's logs"), folder("Ready room")]
+        vec![
+            folder("Captain's logs"),
+            folder("Ready room"),
+            folder("Senior staff")
+        ]
     );
     assert_eq!(
         holds(&place("Folder", "Captain's logs")),
@@ -1452,7 +1457,18 @@ fn a_drive_opens_onto_its_folders() {
         holds(&place("Folder", "Stardate 41000s")),
         vec![log.clone()]
     );
-    assert_eq!(holds(&place("Folder", "Ready room")), vec![log]);
+    let sorted = |mut v: Vec<(String, String)>| {
+        v.sort();
+        v
+    };
+    assert_eq!(
+        sorted(holds(&place("Folder", "Ready room"))),
+        sorted(vec![log.clone(), a_doc("Engineering notes")])
+    );
+    assert_eq!(
+        sorted(holds(&place("Folder", "Senior staff"))),
+        sorted(vec![log, a_doc("Warp core maintenance schedule")])
+    );
     assert_eq!(
         holds(&place("Shared drive", "Enterprise-D Engineering")),
         vec![folder("Engineering")]
