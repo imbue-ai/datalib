@@ -28,10 +28,15 @@ pub const SLIDES: &str = "https://slides.googleapis.com/v1";
 pub const TIMEOUT: Duration = Duration::from_secs(300);
 
 pub const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
+pub const SHORTCUT_MIME: &str = "application/vnd.google-apps.shortcut";
 
 /// What a folder's listing entry keeps: enough to name it and say what
 /// it is in.
 const FOLDER_FIELDS: &str = "id,name,parents,driveId";
+
+/// What a shortcut's listing entry keeps: the folders it is in and the
+/// file it stands for.
+const SHORTCUT_FIELDS: &str = "id,parents,shortcutDetails(targetId)";
 
 /// Drive's page sizes are capped per endpoint.
 const LIST_PAGE: u32 = 1000;
@@ -138,6 +143,24 @@ pub fn folders_url(page_token: Option<&str>) -> String {
         percent_encode(&q),
         percent_encode(&format!(
             "nextPageToken,incompleteSearch,files({FOLDER_FIELDS})"
+        )),
+    );
+    push_page_token(&mut url, page_token);
+    url
+}
+
+/// One page of every shortcut not in the trash, shared drives included,
+/// whoever owns it. Drive's query cannot ask by what a shortcut points
+/// at, so shortcuts to folders and to files this source does not mirror
+/// come too.
+pub fn shortcuts_url(page_token: Option<&str>) -> String {
+    let q = format!("mimeType='{SHORTCUT_MIME}' and trashed=false");
+    let mut url = format!(
+        "{DRIVE}/files?q={}&pageSize={LIST_PAGE}&fields={}\
+         &includeItemsFromAllDrives=true&supportsAllDrives=true",
+        percent_encode(&q),
+        percent_encode(&format!(
+            "nextPageToken,incompleteSearch,files({SHORTCUT_FIELDS})"
         )),
     );
     push_page_token(&mut url, page_token);

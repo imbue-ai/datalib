@@ -1932,9 +1932,9 @@ unchanged: `payload` is `{"vcard": "<BEGIN:VCARD … END:VCARD>"}`, read
 with `json_extract(payload, '$.vcard')`. A `.vcf` file is split into
 one row per card. A card's inline photo stays in that text, and is also
 decoded into the source's blob store, `blobs.sqlite` beside the store,
-under the blake3 hash of its bytes.
+under the blake3 hash of its bytes, which `contact_photos` names.
 
-The tables `contact_group_members` and `contact_categories` are derived from the cards:
+The tables `contact_group_members`, `contact_categories` and `contact_photos` are derived from the cards:
 they are rewritten every time their card is written, and removed with
 it.
 
@@ -2114,6 +2114,18 @@ One row per name in a card's `CATEGORIES`.
 | `contact_id` | the `contacts.id` |
 | `addressbook_id` | the `addressbooks.id` |
 | `category` | the name as the card writes it (`myContacts`, `starred`, or one the person made) |
+
+### `contact_photos`
+
+One row per card with an inline photo: where its bytes are in the
+source's blob store.
+
+| column | what it holds |
+|---|---|
+| `id` | `<contact id>#<card>` |
+| `contact_id` | the `contacts.id` |
+| `card` | which card in that row's text, counting from 0: a server's object may hold several |
+| `blake3` | the hash of the decoded photo, its key in `blobs.sqlite` |
 
 ### `dav_resources`
 

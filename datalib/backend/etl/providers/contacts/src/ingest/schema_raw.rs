@@ -9,7 +9,8 @@ use sqlx::sqlite::SqliteArguments;
 use sqlx::Sqlite;
 use uuid::Uuid;
 
-use super::api::{split_vcards, vcard_categories, vcard_is_group, vcard_members};
+use super::api::{cards_of, vcard_categories, vcard_is_group, vcard_members};
+use super::photo::inline_photos;
 use datalib_sql::{sql, sql_id, Sql};
 
 pub const DATA_TABLES: &[&str] = &[
@@ -222,11 +223,7 @@ impl GroupMemberRow {
     }
 
     pub fn from_vcard(group_id: &str, addressbook_id: &str, vcard: &str) -> Vec<Self> {
-        let mut blocks = split_vcards(vcard);
-        if blocks.is_empty() {
-            blocks.push(vcard.to_string());
-        }
-        let mut out: Vec<Self> = blocks
+        let mut out: Vec<Self> = cards_of(vcard)
             .iter()
             .filter(|b| vcard_is_group(b))
             .flat_map(|b| vcard_members(b))
@@ -281,6 +278,44 @@ impl ContactCategoryRow {
         out.sort_by(|a, b| a.id.cmp(&b.id));
         out.dedup_by(|a, b| a.id == b.id);
         out
+    }
+}
+
+// contact_photos
+
+/// `contact_photos` — the blob-store hash of each card's inline `PHOTO`,
+/// which the download put in the source's blob store before the card.
+/// `card` is the card's place in its row's text ([`cards_of`]), since a
+/// server's object may hold several. Derived from the card on every write
+/// of it, like [`GroupMemberRow`]; the card keeps its photo as the server
+/// sent it.
+#[derive(Debug, Clone, PartialEq, Eq, RawTable)]
+#[raw_table(
+    table = "contact_photos",
+    index = "contact_photos_by_contact:contact_id"
+)]
+pub struct ContactPhotoRow {
+    pub id: String,
+    pub contact_id: String,
+    pub card: i64,
+    pub blake3: String,
+}
+
+impl ContactPhotoRow {
+    pub fn for_contact(row: &ContactRow) -> Vec<Self> {
+        Self::from_vcard(&row.id_and_payload.id, &row.vcard())
+    }
+
+    pub fn from_vcard(contact_id: &str, vcard: &str) -> Vec<Self> {
+        inline_photos(vcard)
+            .into_iter()
+            .map(|(card, photo)| Self {
+                id: format!("{contact_id}#{card}"),
+                contact_id: contact_id.to_string(),
+                card: card as i64,
+                blake3: datalib_etl::blob_cas::blake3_hex(&photo.bytes),
+            })
+            .collect()
     }
 }
 
@@ -443,6 +478,32 @@ pub const LADDER: &[Migration] = &[
             })
         },
     },
+    Migration {
+        version: 6,
+        name: "contact_photos from the cards",
+        apply: |conn| {
+            Box::pin(async move {
+                create(conn, ContactPhotoRow::all_ddl()).await?;
+                for (id, _book, vcard) in stored_cards(conn).await? {
+                    for p in ContactPhotoRow::from_vcard(&id, &vcard) {
+                        sql!(
+                            "contacts.migrate.insert_photos_from_cards",
+                            "INSERT INTO contact_photos (id, contact_id, card, blake3) \
+                             VALUES (?, ?, ?, ?)"
+                        )
+                        .query()
+                        .bind(&p.id)
+                        .bind(&p.contact_id)
+                        .bind(p.card)
+                        .bind(&p.blake3)
+                        .execute(&mut *conn)
+                        .await?;
+                    }
+                }
+                Ok(())
+            })
+        },
+    },
 ];
 
 fn google_ddl() -> Vec<String> {
@@ -544,6 +605,7 @@ pub fn full_ddl() -> Vec<String> {
     ];
     out.extend(GroupMemberRow::all_ddl());
     out.extend(ContactCategoryRow::all_ddl());
+    out.extend(ContactPhotoRow::all_ddl());
     out.extend(datalib_etl_web::dav::state::ddl());
     out.extend(google_ddl());
     for table in DATA_TABLES {

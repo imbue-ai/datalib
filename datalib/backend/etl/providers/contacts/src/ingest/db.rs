@@ -2,7 +2,7 @@
 
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_macros::RawStoreHandle;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -22,7 +22,7 @@ use datalib_sql::{sql, sql_id, Sql};
 /// Photos per blob-store transaction when copying the cards a store
 /// already holds: a few MB at a time, rather than every photo at once.
 const PHOTOS_PER_PUT: usize = 100;
-use super::schema_raw::{full_ddl, ContactCategoryRow, GroupMemberRow, LADDER};
+use super::schema_raw::{full_ddl, ContactCategoryRow, ContactPhotoRow, GroupMemberRow, LADDER};
 
 #[derive(Clone, Debug, RawStoreHandle)]
 pub struct RawDb {
@@ -51,6 +51,9 @@ pub struct LoadedRawContact {
     pub href: String,
     pub addressbook_label: String,
     pub vcard: String,
+    /// The blake3 of each card's inline photo, by the card's place in
+    /// the row (`contact_photos`).
+    pub photos: BTreeMap<usize, String>,
 }
 
 impl RawDb {
@@ -206,6 +209,7 @@ impl RawDb {
         let photos: Vec<CardPhoto> = rows
             .iter()
             .flat_map(|r| photo::inline_photos(&r.vcard()))
+            .map(|(_, photo)| photo)
             .collect();
         self.put_card_photos(&photos).await
     }
@@ -227,7 +231,11 @@ impl RawDb {
             .await
             .context("read the stored cards")?
         {
-            batch.extend(photo::inline_photos(&vcard.unwrap_or_default()));
+            batch.extend(
+                photo::inline_photos(&vcard.unwrap_or_default())
+                    .into_iter()
+                    .map(|(_, photo)| photo),
+            );
             if batch.len() >= PHOTOS_PER_PUT {
                 total += batch.len();
                 self.put_card_photos(&std::mem::take(&mut batch)).await?;
@@ -293,10 +301,11 @@ impl RawDb {
         let now = datalib_time::IsoOffsetTimestamp::now_local();
         let owned: Vec<ContactRow> = rows.iter().map(|r| (*r).clone()).collect();
         bulk_upsert_in_tx(tx, &owned, &now).await?;
-        // Delete-then-insert: the members and categories are whatever the
-        // card names now.
+        // Delete-then-insert: the members, categories and photos are
+        // whatever the card holds now.
         let mut members: Vec<GroupMemberRow> = Vec::new();
         let mut categories: Vec<ContactCategoryRow> = Vec::new();
+        let mut photos: Vec<ContactPhotoRow> = Vec::new();
         for row in rows {
             let id = &row.id_and_payload.id;
             for sql in [
@@ -308,6 +317,10 @@ impl RawDb {
                     "contacts.upsert_contacts_in_tx.delete_contact_categories",
                     "DELETE FROM contact_categories WHERE contact_id = ?"
                 ),
+                sql!(
+                    "contacts.upsert_contacts_in_tx.delete_contact_photos",
+                    "DELETE FROM contact_photos WHERE contact_id = ?"
+                ),
             ] {
                 sql.query()
                     .bind(id)
@@ -317,6 +330,7 @@ impl RawDb {
             }
             members.extend(GroupMemberRow::for_contact(row));
             categories.extend(ContactCategoryRow::for_contact(row));
+            photos.extend(ContactPhotoRow::for_contact(row));
         }
         bulk_upsert_entity_in_tx(tx, &members)
             .await
@@ -324,6 +338,9 @@ impl RawDb {
         bulk_upsert_entity_in_tx(tx, &categories)
             .await
             .context("insert categories")?;
+        bulk_upsert_entity_in_tx(tx, &photos)
+            .await
+            .context("insert photos")?;
         Ok(())
     }
 
@@ -362,6 +379,10 @@ impl RawDb {
                 sql!(
                     "contacts.delete_contact.delete_contact_categories",
                     "DELETE FROM contact_categories WHERE contact_id = ?"
+                ),
+                sql!(
+                    "contacts.delete_contact.delete_contact_photos",
+                    "DELETE FROM contact_photos WHERE contact_id = ?"
                 ),
             ] {
                 sql.query()
@@ -418,6 +439,10 @@ impl RawDb {
                 sql!(
                     "contacts.delete_contacts_by_uid.delete_contact_categories",
                     "DELETE FROM contact_categories WHERE contact_id = ?"
+                ),
+                sql!(
+                    "contacts.delete_contacts_by_uid.delete_contact_photos",
+                    "DELETE FROM contact_photos WHERE contact_id = ?"
                 ),
             ] {
                 sql.query()
@@ -498,6 +523,7 @@ impl RawDb {
         for sql in [
             ADDRESSBOOK_GROUP_MEMBERS,
             ADDRESSBOOK_CATEGORIES,
+            ADDRESSBOOK_PHOTOS,
             "DELETE FROM contacts_bookkeeping WHERE id IN \
              (SELECT id FROM contacts WHERE addressbook_id = ?)",
         ] {
@@ -560,12 +586,27 @@ impl RawDb {
         .fetch_all(&self.pool)
         .await
         .context("select contacts for render")?;
+        let mut photos: HashMap<String, BTreeMap<usize, String>> = HashMap::new();
+        for (contact_id, card, blake3) in sql!(
+            "contacts.load_card_photos",
+            "SELECT contact_id, card, blake3 FROM contact_photos"
+        )
+        .query_as::<(String, i64, String)>()
+        .fetch_all(&self.pool)
+        .await
+        .context("select card photos for render")?
+        {
+            let card = usize::try_from(card).context("a card's place is never negative")?;
+            photos.entry(contact_id).or_default().insert(card, blake3);
+        }
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
             let vcard: Option<String> = r.try_get("vcard").context("contacts vcard")?;
             let Some(vcard) = vcard else { continue };
+            let id: String = r.try_get("id").unwrap_or_default();
             out.push(LoadedRawContact {
-                id: r.try_get("id").unwrap_or_default(),
+                photos: photos.remove(&id).unwrap_or_default(),
+                id,
                 addressbook_id: r
                     .try_get::<Option<String>, _>("addressbook_id")
                     .ok()
@@ -619,14 +660,17 @@ impl RawDb {
     }
 }
 
-/// An address book's derived rows, found through its cards: neither table
-/// has an index on `addressbook_id`, and each address book a `.vcf` folder
-/// lost would walk both.
+/// An address book's derived rows, found through its cards: no derived
+/// table has an index on `addressbook_id`, and each address book a `.vcf`
+/// folder lost would walk them all.
 const ADDRESSBOOK_GROUP_MEMBERS: &str = "DELETE FROM contact_group_members \
      INDEXED BY contact_group_members_by_group WHERE group_id IN \
      (SELECT id FROM contacts INDEXED BY contacts_by_addressbook WHERE addressbook_id = ?)";
 const ADDRESSBOOK_CATEGORIES: &str = "DELETE FROM contact_categories \
      INDEXED BY contact_categories_by_contact WHERE contact_id IN \
+     (SELECT id FROM contacts INDEXED BY contacts_by_addressbook WHERE addressbook_id = ?)";
+const ADDRESSBOOK_PHOTOS: &str = "DELETE FROM contact_photos \
+     INDEXED BY contact_photos_by_contact WHERE contact_id IN \
      (SELECT id FROM contacts INDEXED BY contacts_by_addressbook WHERE addressbook_id = ?)";
 
 #[cfg(test)]
@@ -644,7 +688,11 @@ mod tests {
         let db = RawDb::open(&dir.path().join("contacts.doltlite_db"))
             .await
             .unwrap();
-        for sql in [ADDRESSBOOK_GROUP_MEMBERS, ADDRESSBOOK_CATEGORIES] {
+        for sql in [
+            ADDRESSBOOK_GROUP_MEMBERS,
+            ADDRESSBOOK_CATEGORIES,
+            ADDRESSBOOK_PHOTOS,
+        ] {
             // Audited: a constant statement of this module.
             let plan: Vec<String> =
                 Sql::dynamic(test_sql_id!(), format!("EXPLAIN QUERY PLAN {sql}"))
@@ -900,11 +948,89 @@ mod tests {
         db.close().await;
     }
 
-    /// A store an older build wrote has cards, neither derived table, and
-    /// the retired `contact_photos`; its first open under this build fills
-    /// both from the cards already there, because an address book's
-    /// sync-token says nothing changed and the download would never fill
-    /// it, and drops `contact_photos`.
+    const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX/AAAZ4gk3AAAAAXRSTlMAQObYZgAAAApJREFUCNdjYAAAAAIAAeIhvDMAAAAASUVORK5CYII=";
+
+    fn png_blake3() -> String {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(PNG_B64)
+            .unwrap();
+        datalib_etl::blob_cas::blake3_hex(&bytes)
+    }
+
+    async fn photos(db: &RawDb) -> Vec<(String, i64, String)> {
+        test_sql!("SELECT contact_id, card, blake3 FROM contact_photos ORDER BY id")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap()
+    }
+
+    /// The card `uid`, with a photo inline where `photo` is set.
+    fn photographed(uid: &str, photo: bool) -> ContactRow {
+        let photo = if photo {
+            format!("PHOTO;ENCODING=b;TYPE=PNG:{PNG_B64}\n")
+        } else {
+            String::new()
+        };
+        ContactRow::new(
+            "ab".into(),
+            uid.into(),
+            format!("/cards/{uid}.vcf"),
+            None,
+            Some(uid.into()),
+            None,
+            &format!("BEGIN:VCARD\nVERSION:3.0\nUID:{uid}\nFN:{uid}\n{photo}END:VCARD\n"),
+        )
+    }
+
+    /// `contact_photos` follows the card: a photo taken off is a row gone,
+    /// a deleted card takes its row with it, and the hash is the blob
+    /// store's for the decoded bytes, which the card keeps as sent.
+    #[tokio::test]
+    async fn a_cards_photo_row_follows_the_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&dir.path().join("contacts.doltlite_db"))
+            .await
+            .unwrap();
+        db.upsert_contact(&photographed("tng-picard", true))
+            .await
+            .unwrap();
+        assert_eq!(
+            photos(&db).await,
+            vec![("ab#tng-picard".to_string(), 0, png_blake3())]
+        );
+        let described = db.cas().unwrap().describe(&png_blake3()).await.unwrap();
+        assert!(
+            described.is_some(),
+            "the row names a photo the blob store lacks"
+        );
+        let stored: String = test_sql!("SELECT json_extract(payload, '$.vcard') FROM contacts")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert!(stored.contains(PNG_B64), "the card lost its photo");
+
+        db.upsert_contact(&photographed("tng-picard", false))
+            .await
+            .unwrap();
+        assert!(photos(&db).await.is_empty());
+
+        db.upsert_contact(&photographed("tng-picard", true))
+            .await
+            .unwrap();
+        assert_eq!(delete(&db, "ab", "/cards/tng-picard.vcf").await, 1);
+        assert!(photos(&db).await.is_empty());
+        db.close().await;
+    }
+
+    /// A store an older build wrote has cards, no derived table, and the
+    /// retired `contact_photos`; its first open under this build fills
+    /// each derived table from the cards already there, because an
+    /// address book's sync-token says nothing changed and the download
+    /// would never fill it. The retired `contact_photos` goes, and the
+    /// current one takes its name.
     #[tokio::test]
     async fn the_rungs_fill_the_derived_tables_from_the_cards_already_stored() {
         let dir = tempfile::tempdir().unwrap();
@@ -913,7 +1039,9 @@ mod tests {
             let ddl: Vec<String> = full_ddl()
                 .into_iter()
                 .filter(|d| {
-                    !d.contains("contact_group_members") && !d.contains("contact_categories")
+                    !d.contains("contact_group_members")
+                        && !d.contains("contact_categories")
+                        && !d.contains("contact_photos")
                 })
                 .chain([
                     "CREATE TABLE contact_photos (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, \
@@ -927,7 +1055,11 @@ mod tests {
             let mut tx = pool.begin().await.unwrap();
             bulk_upsert_in_tx(
                 &mut tx,
-                &[group_row(&["tng-picard"]), labelled("myContacts,Away Team")],
+                &[
+                    group_row(&["tng-picard"]),
+                    labelled("myContacts,Away Team"),
+                    photographed("tng-riker", true),
+                ],
                 &now,
             )
             .await
@@ -945,14 +1077,10 @@ mod tests {
             vec![("ab#bridge".to_string(), Some("ab#tng-picard".to_string()))]
         );
         assert_eq!(categories(&db).await, vec!["Away Team", "myContacts"]);
-        let photo_tables: i64 = test_sql!(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'contact_photos'"
-        )
-        .query_scalar()
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-        assert_eq!(photo_tables, 0, "contact_photos survived the open");
+        assert_eq!(
+            photos(&db).await,
+            vec![("ab#tng-riker".to_string(), 0, png_blake3())]
+        );
         db.close().await;
     }
 }

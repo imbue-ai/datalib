@@ -67,6 +67,8 @@ pub struct FetchSummary {
     /// Folders listed, My Drive's root among them.
     pub folders: usize,
     pub drives: usize,
+    /// Shortcuts listed, whatever they point at.
+    pub shortcuts: usize,
     pub owed: usize,
     pub captured: usize,
     pub failed: usize,
@@ -90,12 +92,13 @@ pub struct FetchSummary {
 impl FetchSummary {
     pub fn line(&self) -> String {
         format!(
-            "listed={} folders={} drives={} owed={} captured={} failed={} left={} exports={} \
+            "listed={} folders={} drives={} shortcuts={} owed={} captured={} failed={} left={} exports={} \
              exports_declined={} images={} images_held={} \
              revision_listings_disagreed={} revision_exports={} revision_exports_gone={}",
             self.listed,
             self.folders,
             self.drives,
+            self.shortcuts,
             self.owed,
             self.captured,
             self.failed,
@@ -140,6 +143,7 @@ async fn walk_files(
     let places = list_places(opts, &entries, found).await?;
     summary.folders = places.folders.len();
     summary.drives = places.drives.len();
+    summary.shortcuts = places.shortcuts;
     db::store_places(opts.db.pool(), &places).await?;
 
     let mut by_kind: HashMap<FileKind, Vec<Value>> = HashMap::new();
@@ -475,12 +479,23 @@ async fn list(opts: &FetchOptions, found: &RunProblems) -> Result<Vec<Value>> {
 }
 
 /// Every folder and shared drive the account can see, as Drive lists
-/// them, and the folders each listed file is in. The listing is the
-/// content, so nothing is owed; a listing cut short is a problem, and the
-/// next run lists them all again.
+/// them, and the folders each listed file is in, its own and those of the
+/// shortcuts that point at it. The listing is the content, so nothing is
+/// owed; a listing cut short is a problem, and the next run lists them
+/// all again. A shortcut listing cut short would take a file out of the
+/// folders its missing shortcuts are in, so that run changes no file's
+/// folders.
 async fn list_places(opts: &FetchOptions, files: &[Value], found: &RunProblems) -> Result<Places> {
     let (lk, stop) = (&opts.latchkey, &opts.control.stop);
-    let mut folders = listing(api::folders_url, "files", "folders", opts, found).await?;
+    let (mut folders, _) = listing(
+        api::folders_url,
+        "files",
+        "folders",
+        IN_A_FOLDER_LEFT_OUT,
+        opts,
+        found,
+    )
+    .await?;
     if !stop.requested() {
         match api::get_json(&api::root_url(), lk).await {
             Ok(root) => folders.push(root),
@@ -488,40 +503,78 @@ async fn list_places(opts: &FetchOptions, files: &[Value], found: &RunProblems) 
             Err(e) => found.listing("folders", format!("My Drive's root: {e:#}")),
         }
     }
-    let drives = listing(api::drives_url, "drives", "drives", opts, found).await?;
+    let (drives, _) = listing(
+        api::drives_url,
+        "drives",
+        "drives",
+        IN_A_FOLDER_LEFT_OUT,
+        opts,
+        found,
+    )
+    .await?;
+    let (shortcuts, all_shortcuts) = listing(
+        api::shortcuts_url,
+        "files",
+        "shortcuts",
+        "no file's folders were changed this run",
+        opts,
+        found,
+    )
+    .await?;
+    let file_parents = if all_shortcuts {
+        let by_target = shape::shortcuts_by_target(&shortcuts);
+        files
+            .iter()
+            .filter_map(|f| shape::file_parents(f, &by_target))
+            .collect()
+    } else {
+        Vec::new()
+    };
     Ok(Places {
         folders: folders.iter().map(shape::order_file_entry).collect(),
         drives,
-        file_parents: files.iter().filter_map(shape::file_parents).collect(),
+        file_parents,
+        shortcuts: shortcuts.len(),
     })
 }
 
-/// Every page of a listing whose answer is the content. One that fails
-/// partway keeps what came, with a problem under `scope`.
+const IN_A_FOLDER_LEFT_OUT: &str = "a file in a folder it left out sits higher up the tree";
+
+/// Every page of a listing whose answer is the content, and whether it
+/// came whole. One that fails partway keeps what came, with a problem
+/// under `scope`; `if_incomplete` says what Drive's own "incomplete"
+/// costs.
 async fn listing(
     url: impl Fn(Option<&str>) -> String,
     key: &str,
     scope: &str,
+    if_incomplete: &str,
     opts: &FetchOptions,
     found: &RunProblems,
-) -> Result<Vec<Value>> {
+) -> Result<(Vec<Value>, bool)> {
     let mut out = Vec::new();
     let mut page: Option<String> = None;
-    while !opts.control.stop.requested() {
+    let mut whole = true;
+    loop {
+        if opts.control.stop.requested() {
+            whole = false;
+            break;
+        }
         let v = match api::get_json(&url(page.as_deref()), &opts.latchkey).await {
             Ok(v) => v,
             Err(e) if api::is_service(&e) => return Err(e),
             Err(e) => {
                 found.listing(scope, format!("{e:#}"));
+                whole = false;
                 break;
             }
         };
         if v.get("incompleteSearch").and_then(Value::as_bool) == Some(true) {
             found.listing(
                 scope,
-                "Drive said this listing is incomplete; a file in a folder it left out \
-                 sits higher up the tree",
+                format!("Drive said this listing is incomplete; {if_incomplete}"),
             );
+            whole = false;
         }
         let (items, next) = api::page_items(&v, key).with_context(|| format!("list {scope}"))?;
         out.extend(items);
@@ -530,7 +583,7 @@ async fn listing(
             None => break,
         }
     }
-    Ok(out)
+    Ok((out, whole))
 }
 
 fn listed_of(entry: &Value) -> Option<Listed> {
