@@ -191,14 +191,30 @@ impl RawDb {
 
     /// Every stored note, or the ones `only` names, in path order.
     pub async fn notes(&self, only: Option<&HashSet<String>>) -> Result<Vec<MarkdownFileRow>> {
-        let rows = sql!(
-            "markdown.list_notes",
-            "SELECT id, blake3, size, modified_at, text FROM markdown_files ORDER BY id"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("read markdown_files")?;
+        let rows = match only {
+            None => sql!(
+                "markdown.list_notes",
+                "SELECT id, blake3, size, modified_at, text FROM markdown_files ORDER BY id"
+            )
+            .query()
+            .fetch_all(self.pool())
+            .await
+            .context("read markdown_files")?,
+            Some(ids) => {
+                let mut ids: Vec<&String> = ids.iter().collect();
+                ids.sort();
+                sql!(
+                    "markdown.list_notes_named",
+                    "SELECT id, blake3, size, modified_at, text FROM markdown_files
+                      WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id"
+                )
+                .query()
+                .bind(serde_json::to_string(&ids)?)
+                .fetch_all(self.pool())
+                .await
+                .context("read markdown_files")?
+            }
+        };
         Ok(rows
             .into_iter()
             .map(|r| MarkdownFileRow {
@@ -208,7 +224,6 @@ impl RawDb {
                 modified_at: r.get("modified_at"),
                 text: r.get("text"),
             })
-            .filter(|row| only.is_none_or(|ids| ids.contains(&row.id)))
             .collect())
     }
 }

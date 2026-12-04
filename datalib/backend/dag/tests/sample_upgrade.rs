@@ -321,7 +321,7 @@ fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
     let mut findings = Vec::new();
     for (sample, archive) in samples() {
         let dir = temp_dir();
-        let upgraded = unpack(&archive, &dir.path().join("upgraded"));
+        let mut upgraded = unpack(&archive, &dir.path().join("upgraded"));
         let up_cache = dir.path().join("upgraded_cache");
         drop_embeds(&upgraded);
         let kept = carried_ingests(&upgraded);
@@ -361,9 +361,13 @@ fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
             }
         }
 
-        // The same library made from nothing by this build: a new folder
-        // holding only the config, the inputs and the carried raw stores.
-        let fresh = dir.path().join("fresh");
+        // The same library made from nothing by this build, in the folder
+        // the upgraded one was in, which is moved aside: a page's link to a
+        // file under the library names that folder. The new folder holds
+        // only the config, the inputs and the carried raw stores.
+        let fresh = upgraded.clone();
+        upgraded = dir.path().join("upgraded_aside");
+        std::fs::rename(&fresh, &upgraded).expect("move the upgraded library aside");
         std::fs::create_dir_all(&fresh).expect("make the fresh library");
         std::fs::copy(upgraded.join("config.toml"), fresh.join("config.toml"))
             .expect("copy the config");
