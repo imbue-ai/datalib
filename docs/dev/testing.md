@@ -7,7 +7,7 @@ test surface.
 
 "Build green" means `bazelisk test //...` passes — nothing less. It runs the
 Rust unit + integration tests, the cross-language goldens, the `//:lint`
-gate (ruff / pyright / vue-tsc / prettier, all sandboxed), and the Playwright
+gate (ruff / pyright / vue-tsc / prettier / zizmor, all sandboxed), and the Playwright
 e2e suite, the same way CI does. Formatting is checked in every language,
 never fixed by the gate: `bazelisk run //:rustfmt -- <file or directory>...`
 for Rust (it runs the aspect's rustfmt with the aspect's flags, and works

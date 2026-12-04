@@ -29,7 +29,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: devcontainer-${{ github.ref }}
@@ -39,6 +38,9 @@ jobs:
   build:
     name: build and push (ghcr.io)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # pushes the image and prunes old `sha-` builds
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
