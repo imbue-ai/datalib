@@ -258,7 +258,8 @@ pub fn build(
         grouped.entry(at).or_default().push(t);
     }
 
-    let (mut data_nodes, above, in_project) = project_nodes(&facts, store, inputs);
+    let (own, in_project) = project_nodes(&facts, store, inputs);
+    let mut data_nodes = Vec::new();
     let mut in_section: HashMap<&str, Lineage> = HashMap::new();
     for (id, s) in &sections {
         let node = DataNodeRow::new(
@@ -362,21 +363,16 @@ pub fn build(
         None => facts.name.clone(),
     };
     let doc_row = GridRow::builder()
-        .uuid(facts.id.uuid.clone())
+        .node(&own)
         .provider(Provider::Todoist)
-        .kind(crate::kinds::TODOIST_PROJECT)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(items))
         .created_at(created)
         .modified_at(modified)
-        .name(Some(facts.name.clone()))
         .body(body)
         .source_url(Some(facts.url.clone()))
-        .upstream_id(Some(facts.id.natural_key.clone()))
-        .upstream_entity_kind(Some(facts.id.entity_kind.to_string()))
         .document_uuid(Some(facts.id.uuid.clone()))
-        .lineage(&above)
         .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems);
     rows.splice(0..0, doc_row);
     RenderedDocument {
@@ -444,11 +440,7 @@ fn lineage_of(source_id: &str, chain: &[(&str, Option<&str>)]) -> Lineage {
 
 /// This project's own node, under the projects above it. Returns where
 /// the project's own row sits and where what is in it sits.
-fn project_nodes(
-    facts: &ProjectFacts,
-    store: &Store,
-    inputs: &Inputs,
-) -> (Vec<DataNodeRow>, Lineage, Lineage) {
+fn project_nodes(facts: &ProjectFacts, store: &Store, inputs: &Inputs) -> (DataNodeRow, Lineage) {
     let chain = ancestors(store, &facts.project_id);
     for (id, _) in &chain {
         inputs.read("projects", id);
@@ -461,7 +453,7 @@ fn project_nodes(
     )
     .under(&at);
     let inside = at.below(&own);
-    (vec![own], at, inside)
+    (own, inside)
 }
 
 /// The render unit the projects no document is rendered for are emitted

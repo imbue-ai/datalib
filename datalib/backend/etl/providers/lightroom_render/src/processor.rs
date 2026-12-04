@@ -23,7 +23,6 @@ use crate::photo::{self, Context as PhotoContext, RENDER_VERSION, SOURCE_LABEL};
 use crate::read::{self, Catalog};
 use crate::tree;
 use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::grid_rows::GridRow;
 
 /// Every photo and every container is filed under one render unit, read
 /// from whole tables: a sync where the catalog did not change costs one
@@ -107,20 +106,17 @@ impl SourceRender for LightroomRender {
                 read_as_utc += 1;
             }
             let tree = tree::of(ctx.name, image, name);
-            let row = built.row.map(|r| GridRow {
-                parent_uuid: tree.photo.parent_uuid.clone(),
-                read_uuid: tree.photo.read_uuid.clone(),
-                place_uuid: tree.photo.place_uuid.clone(),
-                ..r
-            });
             // The photo's node is its row: of the row's kind, by its name.
-            let own = match &row {
-                Some(r) => DataNodeRow {
-                    kind: r.kind.clone(),
-                    name: r.name.clone(),
-                    ..tree.own
-                },
-                None => tree.own,
+            let (row, data_nodes) = match built.row {
+                Some(mut row) => {
+                    row.set_node(&DataNodeRow {
+                        kind: row.kind.clone(),
+                        name: row.name.clone(),
+                        ..tree.own
+                    });
+                    (Some(row), Vec::new())
+                }
+                None => (None, vec![tree.own]),
             };
             ctx.emit_doc(RenderedDocument {
                 text_hash_blake3: None,
@@ -134,7 +130,7 @@ impl SourceRender for LightroomRender {
                 front: built.front,
                 edges: Vec::new(),
                 contact: None,
-                data_nodes: vec![own],
+                data_nodes,
                 filings: tree.filings,
                 photos: vec![built.photo],
                 problems: built.problems,

@@ -181,20 +181,15 @@ pub fn build(
     let created = stamps.iter().min().cloned();
     let modified = stamps.iter().max().cloned();
     let doc_row = GridRow::builder()
-        .uuid(id.uuid.clone())
+        .node(&kid_node)
         .provider(Provider::BabyConnect)
-        .kind(crate::kinds::CHILD)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(items))
         .created_at(created)
         .modified_at(modified)
-        .name(Some(title.clone()))
         .body(title.clone())
-        .upstream_id(Some(id.natural_key.clone()))
-        .upstream_entity_kind(Some(id.entity_kind.to_string()))
         .document_uuid(Some(id.uuid.clone()))
-        .lineage(&Lineage::top())
         .build_or_record(source_id, &id.natural_key, RENDER_VERSION, &mut problems);
     rows.splice(0..0, doc_row);
     RenderedDocument {
@@ -209,7 +204,7 @@ pub fn build(
         front,
         edges: Vec::new(),
         contact: None,
-        data_nodes: vec![kid_node],
+        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         problems,
@@ -430,9 +425,8 @@ mod tests {
             md.find("grabbed").unwrap() < md.find("First word").unwrap(),
             "{md}"
         );
-        let [node] = doc.data_nodes.as_slice() else {
-            panic!("{:?}", doc.data_nodes)
-        };
+        assert_eq!(doc.data_nodes, []);
+        let node = doc.rows.iter().find(|r| r.is_document).unwrap();
         assert!(node.is_place && node.read_together, "{node:?}");
         assert_eq!(node.uuid, doc.document_uuid);
         assert_eq!(doc.render_unit_key.as_deref(), Some("11"));

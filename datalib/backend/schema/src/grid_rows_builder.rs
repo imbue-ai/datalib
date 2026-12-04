@@ -120,6 +120,36 @@ impl GridRow {
             .as_deref()
             .map_or(Ok(Vec::new()), crate::row_people::decode_people)
     }
+
+    /// Makes this row the row of `node`, as [`GridRowBuilder::node`] does
+    /// for a row still being built: for a renderer that builds a document's
+    /// rows before it knows the node one of them is.
+    ///
+    /// # Panics
+    ///
+    /// When `node` has another uuid: a node is the row of its own uuid.
+    pub fn set_node(&mut self, node: &crate::data_nodes::DataNodeRow) {
+        assert_eq!(
+            self.uuid, node.uuid,
+            "row {} cannot be the row of node {}",
+            self.uuid, node.uuid
+        );
+        self.kind = node.kind.clone();
+        self.name = node.name.clone();
+        self.parent_uuid = node.parent_uuid.clone();
+        self.read_uuid = node.read_uuid.clone();
+        self.place_uuid = node.place_uuid.clone();
+        if !node.sort_key.is_empty() {
+            self.sort_key = node.sort_key.clone();
+        }
+        self.upstream_entity_kind = node.upstream_entity_kind.clone();
+        self.upstream_id = node.upstream_id.clone();
+        self.upstream_account = node.upstream_account.clone();
+        self.owner_uuid = Some(node.owner_uuid.clone());
+        self.search_key = node.search_key.clone();
+        self.read_together = node.read_together;
+        self.is_place = node.is_place;
+    }
 }
 
 impl GridRow {

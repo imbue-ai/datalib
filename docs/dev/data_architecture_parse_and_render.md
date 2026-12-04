@@ -103,9 +103,11 @@ database per source, at
     term (`etl/render/src/search_terms.rs`).
   - `edges` — its outgoing links: a `Link` the page draws, or a
     `ReplyTo` from an item to the one it answers.
-  - `data_nodes` and `filings` — its own node and any other node it
-    holds, each pointing at the one above it, and what they are filed
-    under besides (`docs/dev/grid_rows.md` § "`parent_uuid`, …"). Like
+  - `data_nodes` and `filings` — the nodes it holds that are none of
+    its rows (its own node is its row, built with
+    `GridRowBuilder::node`), each pointing at the one above it, and what
+    they are filed under besides (`docs/dev/grid_rows.md` §
+    "`parent_uuid`, …"). The store writes each as a row of its own. Like
     edges they belong to the document, and a node has one owner.
   - `sections` — what each piece of the document says, in order, kept
     apart from how it is drawn. An item a renderer hands over as facts

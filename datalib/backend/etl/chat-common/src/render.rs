@@ -951,10 +951,11 @@ fn render_attachment(s: &mut String, att: &crate::types::NormalizedAttachment) {
 #[allow(clippy::too_many_arguments)]
 /// The containers one document of a chat carries, and where its rows sit.
 struct Tree {
+    /// The node the document's own row is: the chat, or the part of it.
+    own: DataNodeRow,
+    /// The containers above it, which are none of its rows.
     data_nodes: Vec<DataNodeRow>,
     filings: Vec<FilingRow>,
-    /// Where the document's own row sits.
-    document: Lineage,
     /// Where its messages and reactions sit.
     inside: Lineage,
 }
@@ -1004,16 +1005,17 @@ fn tree_of(
     chat_node.upstream_account = chat.upstream_account.clone();
     let chat_node = chat_node.under(&at);
     let in_chat = at.below(&chat_node);
-    data_nodes.push(chat_node);
-    let filings = filed(chat, md, &mut data_nodes);
     if *md == chat.chat_uuid {
+        let filings = filed(chat, md, &mut data_nodes);
         return Tree {
+            own: chat_node,
             data_nodes,
             filings,
-            document: at,
             inside: in_chat,
         };
     }
+    data_nodes.push(chat_node);
+    let filings = filed(chat, md, &mut data_nodes);
     let mut part = DataNodeRow::new(md, md, source_id, profile.chat_kind)
         .named(Some(chat.display.clone()))
         .read_together();
@@ -1023,11 +1025,10 @@ fn tree_of(
     part.upstream_account = chat.upstream_account.clone();
     let part = part.under(&in_chat);
     let inside = in_chat.below(&part);
-    data_nodes.push(part);
     Tree {
+        own: part,
         data_nodes,
         filings,
-        document: in_chat,
         inside,
     }
 }
@@ -1077,14 +1078,13 @@ fn filed(chat: &NormalizedChat, md: &str, data_nodes: &mut Vec<DataNodeRow>) -> 
 /// message or a reaction, inside it.
 fn place_rows(rows: &mut [GridRow], document_uuid: &str, tree: &Tree) {
     for row in rows {
-        let at = if row.uuid == document_uuid {
-            &tree.document
-        } else {
-            &tree.inside
-        };
-        row.parent_uuid = at.parent_uuid.clone();
-        row.read_uuid = at.read_uuid.clone();
-        row.place_uuid = at.place_uuid.clone();
+        if row.uuid == document_uuid {
+            row.set_node(&tree.own);
+            continue;
+        }
+        row.parent_uuid = tree.inside.parent_uuid.clone();
+        row.read_uuid = tree.inside.read_uuid.clone();
+        row.place_uuid = tree.inside.place_uuid.clone();
     }
 }
 
@@ -1643,9 +1643,8 @@ mod tests {
         let chat = whole(mk_chat());
         let doc = &chat.render_units[0];
         let tree = tree_of(&test_profile(), &chat, doc, "src");
-        let [node] = tree.data_nodes.as_slice() else {
-            panic!("{:?}", tree.data_nodes)
-        };
+        assert_eq!(tree.data_nodes, []);
+        let node = &tree.own;
         assert_eq!(node.uuid, chat.chat_uuid);
         assert_eq!(node.owner_uuid, doc.document_uuid);
         assert!(node.read_together && node.is_place, "{node:?}");
@@ -1658,6 +1657,7 @@ mod tests {
         for row in &rows {
             if row.uuid == chat.chat_uuid {
                 assert_eq!(row.parent_uuid, None, "{row:?}");
+                assert!(row.read_together && row.is_place, "{row:?}");
             } else {
                 assert_eq!(
                     (&row.parent_uuid, &row.read_uuid, &row.place_uuid),
@@ -1695,6 +1695,7 @@ mod tests {
         let parents: Vec<_> = tree
             .data_nodes
             .iter()
+            .chain([&tree.own])
             .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref(), n.is_place))
             .collect();
         assert_eq!(
@@ -1723,12 +1724,12 @@ mod tests {
         let chat = mk_chat();
         let doc = &chat.render_units[0];
         let tree = tree_of(&test_profile(), &chat, doc, "src");
-        let part = tree.data_nodes.last().unwrap();
+        let part = &tree.own;
         assert_eq!(part.uuid, doc.document_uuid);
         assert_eq!(part.parent_uuid.as_deref(), Some(chat.chat_uuid.as_str()));
         assert!(part.read_together);
         assert_eq!(
-            tree.document.parent_uuid.as_deref(),
+            tree.data_nodes.last().map(|n| n.uuid.as_str()),
             Some(chat.chat_uuid.as_str())
         );
         assert_eq!(
@@ -1862,10 +1863,15 @@ mod tests {
         )
         .unwrap();
         let doc = &docs[0];
-        let uuids: Vec<_> = doc.data_nodes.iter().map(|n| n.uuid.as_str()).collect();
-        assert_eq!(uuids, [doc.document_uuid.as_str()], "its own node alone");
-        assert_eq!(doc.data_nodes[0].parent_uuid.as_deref(), Some("account"));
-        assert_eq!(doc.data_nodes[0].place_uuid.as_deref(), Some("account"));
+        assert_eq!(doc.data_nodes, [], "its own node is its row");
+        let own = doc
+            .rows
+            .iter()
+            .find(|r| r.uuid == doc.document_uuid)
+            .unwrap();
+        assert_eq!(own.owner_uuid.as_deref(), Some(doc.document_uuid.as_str()));
+        assert_eq!(own.parent_uuid.as_deref(), Some("account"));
+        assert_eq!(own.place_uuid.as_deref(), Some("account"));
         let unders: Vec<_> = doc.filings.iter().map(|f| f.under_uuid.as_str()).collect();
         assert_eq!(unders, ["label"]);
     }

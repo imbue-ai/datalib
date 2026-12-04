@@ -1623,26 +1623,26 @@ mod tree_tests {
         let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
         let roles = |n: &DataNodeRow| (n.parent_uuid.clone(), n.read_together, n.is_place);
 
-        let page = doc(&project);
-        let [page_node] = page.data_nodes.as_slice() else {
-            panic!("{:?}", page.data_nodes)
+        let page = doc(&project).nodes();
+        let [page_node] = page.as_slice() else {
+            panic!("{page:?}")
         };
         assert_eq!(roles(page_node), (None, true, true));
 
         // The page owns the project's node; a conversation in it only
         // points there.
-        let in_project = doc(&ids::conversation("cl", "c1").uuid);
-        let [chat] = in_project.data_nodes.as_slice() else {
-            panic!("{:?}", in_project.data_nodes)
+        let in_project = doc(&ids::conversation("cl", "c1").uuid).nodes();
+        let [chat] = in_project.as_slice() else {
+            panic!("{in_project:?}")
         };
         assert_eq!(roles(chat), (Some(project.clone()), true, false));
 
         // A project the store holds no row of has no page: the conversation
         // only points at it, and it is emitted once, with no name.
-        let in_unstored = doc(&ids::conversation("cl", "c3").uuid);
+        let in_unstored = doc(&ids::conversation("cl", "c3").uuid).nodes();
         let unstored = ids::project("cl", "p2").uuid;
-        let [chat] = in_unstored.data_nodes.as_slice() else {
-            panic!("{:?}", in_unstored.data_nodes)
+        let [chat] = in_unstored.as_slice() else {
+            panic!("{in_unstored:?}")
         };
         assert_eq!(roles(chat), (Some(unstored.clone()), true, false));
         let parsed = ParsedExport {
@@ -1667,9 +1667,9 @@ mod tree_tests {
             (page_node.upstream_entity_kind.as_deref(), Some("p2"))
         );
 
-        let alone = doc(&ids::conversation("cl", "c2").uuid);
-        let [chat] = alone.data_nodes.as_slice() else {
-            panic!("{:?}", alone.data_nodes)
+        let alone = doc(&ids::conversation("cl", "c2").uuid).nodes();
+        let [chat] = alone.as_slice() else {
+            panic!("{alone:?}")
         };
         assert_eq!(roles(chat), (None, true, true));
     }

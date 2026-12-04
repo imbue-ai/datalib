@@ -1445,6 +1445,18 @@ pub struct RenderedDocument {
     pub problems: Vec<datalib_schema::problems::ProblemRow>,
 }
 
+impl RenderedDocument {
+    /// Every node the document writes: its rows that are nodes, then the
+    /// nodes it carries beside them.
+    pub fn nodes(&self) -> Vec<DataNodeRow> {
+        self.rows
+            .iter()
+            .filter_map(DataNodeRow::of_row)
+            .chain(self.data_nodes.iter().cloned())
+            .collect()
+    }
+}
+
 /// The handles the account holding a document goes by, as its own row's
 /// people.
 pub fn account_people(

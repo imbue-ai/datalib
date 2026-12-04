@@ -1155,8 +1155,8 @@ mod tests {
         let workspace = ids::workspace("src", "T1").uuid;
         let channel = ids::channel("src", "T1", "C1").uuid;
         let thread = ids::thread("src", "T1", "C1", "12604000100.000100").uuid;
-        let tree: Vec<_> = doc
-            .data_nodes
+        let nodes = doc.nodes();
+        let tree: Vec<_> = nodes
             .iter()
             .map(|n| {
                 (
@@ -1279,8 +1279,8 @@ mod tests {
         let c1 = ids::channel("src", "T1", "C1").uuid;
         assert_eq!(docs.len(), 2);
         for (doc, dm) in docs.iter().zip([&d1, &g1]) {
-            let own: Vec<_> = doc
-                .data_nodes
+            let nodes = doc.nodes();
+            let own: Vec<_> = nodes
                 .iter()
                 .map(|n| (n.kind.as_str(), n.parent_uuid.as_deref()))
                 .collect();
