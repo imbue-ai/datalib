@@ -157,3 +157,6 @@ carries no account and no sort key.
 Folders sort before the Docs beside them. A file in no folder sits at
 the top of the source. Each comment thread is read together inside the
 Doc; the thread is its first comment's row, and its replies sit in it.
+The thread's node is named for the first line of the text it was made
+on; a thread with no quote is named for its first comment's first line,
+or `(empty thread)` when that has no text.

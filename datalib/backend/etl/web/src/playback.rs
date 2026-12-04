@@ -87,6 +87,11 @@ impl Playback {
         }
     }
 
+    /// The directory the recorded answers are read from.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Wait this long before answering each request. A fixture answers
     /// instantly, which hides everything that depends on a download taking
     /// time: checkpoints sealing mid-run, a consumer starting on a partial

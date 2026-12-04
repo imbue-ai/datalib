@@ -44,6 +44,8 @@ pub struct ParsedNotion {
     /// Every page, database and block the store places in the tree, by
     /// id: what the path above a page is walked through.
     pub tree: HashMap<String, TreeRow>,
+    /// `/users/me` as the last download had it answered.
+    pub me: Option<Value>,
     /// The commit everything was read at.
     pub head: Option<String>,
     /// The render units to render — page ids and discussion ids; `None`
@@ -82,6 +84,7 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
     let user_emails = db.load_user_emails().await?;
     let anchor_text = db.load_comment_anchors().await?;
     let tree = db.load_tree().await?;
+    let me = db.load_self_identity().await?;
     let mut pages = db.load_pages().await?;
     let mut page_markdown = db.load_page_markdown().await?;
     let comments = db.load_comments().await?;
@@ -115,6 +118,7 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
         user_emails,
         anchor_text,
         tree,
+        me,
         head: Some(pin.commit().to_string()),
         render,
     })

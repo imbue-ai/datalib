@@ -22,6 +22,7 @@ pub const PAGE_COMMENTS: &str = "page_comments";
 pub const COMMENTS: &str = "comments";
 pub const COMMENT_ANCHORS: &str = "comment_anchors";
 pub const USERS: &str = "users";
+pub const SELF_IDENTITY: &str = "self_identity";
 pub const ATTACHMENTS: &str = "notion_attachments";
 pub const REMOTE_MEDIA: &str = "notion_remote_media";
 pub const TREE: &str = "tree";
@@ -35,6 +36,7 @@ pub const DATA_TABLES: &[&str] = &[
     COMMENTS,
     COMMENT_ANCHORS,
     USERS,
+    SELF_IDENTITY,
     ATTACHMENTS,
     REMOTE_MEDIA,
     TREE,
@@ -138,6 +140,17 @@ pub const COMMENTS_DISCUSSION_INDEX_DDL: &str =
 pub const USERS_DDL: &str = "CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NULL,
+    payload TEXT NULL
+)";
+
+/// `self_identity` — who the token acts as: `GET /v1/users/me`, as the
+/// last run had it answered. A personal access token answers as a bot
+/// owned by a person (`bot.owner.user`), who is the account.
+///
+/// PK choice: the one row is keyed `me`, so a token that comes to act
+/// as someone else replaces it.
+pub const SELF_IDENTITY_DDL: &str = "CREATE TABLE IF NOT EXISTS self_identity (
+    id TEXT PRIMARY KEY,
     payload TEXT NULL
 )";
 
@@ -621,6 +634,7 @@ pub fn full_ddl() -> Vec<String> {
         COMMENTS_DISCUSSION_INDEX_DDL.to_string(),
         COMMENT_ANCHORS_DDL.to_string(),
         USERS_DDL.to_string(),
+        SELF_IDENTITY_DDL.to_string(),
         TREE_DDL.to_string(),
         LISTED_PAGES_DDL.to_string(),
         datalib_etl_web::coverage::DDL.to_string(),

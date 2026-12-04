@@ -53,6 +53,7 @@ impl SourceRender for NotionRender {
             },
             || Ok(tree::containers(ctx.name, &parsed.tree)),
         )?;
+        crate::render::people::emit_people(ctx, parsed.me.as_ref())?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let s = render_notion(
             &parsed,

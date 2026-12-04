@@ -233,11 +233,42 @@ pub async fn run(tape: &Path, store: &Path, roots: &[&str]) -> anyhow::Result<Fe
     .await
 }
 
+/// `/users/me` as a personal access token Picard owns answers it.
+pub fn me() -> Value {
+    json!({
+        "object": "user", "id": "00000099-1701-4d00-8000-000000000099",
+        "name": "Datalib", "type": "bot",
+        "bot": {
+            "owner": {"type": "user", "user": {
+                "object": "user", "id": "00000001-1701-4d00-8000-000000000001",
+                "name": "Jean-Luc Picard", "type": "person",
+                "person": {"email": "jean-luc.picard@enterprise.starfleet.invalid"},
+            }},
+            "workspace_name": "Enterprise",
+        },
+    })
+}
+
+pub fn me_url() -> String {
+    format!("{BASE}/users/me")
+}
+
+/// Every run asks who the token acts as; a tape that does not say is
+/// answered with [`me`].
 pub async fn run_with(
     tape: impl Into<playback::Playback>,
     store: &Path,
     adjust: impl FnOnce(FetchOptions) -> FetchOptions,
 ) -> anyhow::Result<FetchSummary> {
+    let tape: playback::Playback = tape.into();
+    if !tape
+        .root()
+        .join("notion")
+        .join(fixture_key(&get(&me_url())))
+        .exists()
+    {
+        serve(tape.root(), &me_url(), me());
+    }
     let db = RawDb::open(store).await.unwrap();
     let summary = playback::scope(tape, fetch(adjust(FetchOptions::new(db.clone())))).await;
     if summary.is_ok() {
