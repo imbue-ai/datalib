@@ -21,14 +21,7 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import type { BodyNode, EdgeOut } from "@/api";
 import { decorateRemoteMedia, type RemoteRef } from "./remoteMedia";
-import {
-  copyWithHandles,
-  decorateHandles,
-  type NormalizedContact,
-  type Who,
-  people,
-  NOBODY,
-} from "./contacts";
+import { copyWithHandles, decorateHandles, people } from "./contacts";
 import { contactPages, decorateContactPages, movesPages } from "./contactPages";
 import ChipMenu from "./ChipMenu.ce.vue";
 import {

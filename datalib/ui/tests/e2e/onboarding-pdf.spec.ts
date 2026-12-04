@@ -16,7 +16,6 @@ import {
   nameCell,
   pipelineRow as row,
   readRow,
-  rowMenuEntry,
   SEARCH_ROWS,
   searchAndAwaitResults,
   searchGrid,

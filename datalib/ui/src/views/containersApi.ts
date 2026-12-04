@@ -3,7 +3,7 @@
 // keep the host and the recursive component from importing each other.
 import type { InjectionKey } from "vue";
 import type { CardCtx } from "@/cards/types";
-import type { BoxNode, CardNode, TreeNode } from "./containerTree";
+import type { CardNode, TreeNode } from "./containerTree";
 
 // What a container's or a card's panel offers, in sections. An icon is
 // a stroked path on a 24px grid (panelIcons.ts, LAYOUT_ICONS).

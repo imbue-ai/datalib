@@ -1,7 +1,7 @@
 // The Sources card's logic — the config it edits, the rows it shows,
 // the wizard, removal, the menu and the row actions. SourcesCard.ce.vue
 // owns only the template and the styles.
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
 import {
   TOPIC_CARD_REOPENED,
   TOPIC_CONFIG_WRITTEN,
@@ -55,7 +55,6 @@ import {
   type ConfiguredStep,
   type FieldValues,
   type SourceSteps,
-  type StepPhase,
 } from "@/config/sourceSteps";
 import { syncAllButton } from "@/config/syncAll";
 import type { TableGridApi } from "./tableGridApi";
@@ -1146,7 +1145,7 @@ export function useSourcesCard(ctx: CardCtx) {
   }
 
   let unsubscribe: (() => void) | null = null;
-  const cardEl = ref<HTMLElement | null>(null);
+  const cardEl = useTemplateRef<HTMLElement>("cardEl");
 
   /// Everything this table shows, refetched together. The rows come from
   /// the server with the config and the loop's store already joined.

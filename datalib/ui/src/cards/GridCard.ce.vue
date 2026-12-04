@@ -19,7 +19,7 @@
 // ctx.host.openCards — structural changes never go through the bus —
 // and the menu can open it in a new tab instead. On the problems, the
 // menu also mutes or unmutes the rows it is about (`RowsResponse.mutes`).
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { timeView } from "@/config/timeView";
 // The grid is the framework-agnostic bundle, not the Vue wrapper: a
 // card is a custom element, and the wrapper finds its container by a
@@ -96,7 +96,6 @@ import { KEEP_COLUMN_WIDTHS } from "@/grid/columnLayout";
 import { followFrame, isDarkTheme } from "@/grid/gridFrame";
 import { pictureRowHeight } from "@/grid/pictureRows";
 import {
-  filterToken,
   keepExcludeEntries,
   sameSearch,
   searchDelay,
