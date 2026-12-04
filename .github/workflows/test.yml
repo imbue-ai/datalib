@@ -271,6 +271,15 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # Bazel runs each test under `linux-sandbox`, which makes namespaces
+      # and mounts that Docker's default seccomp and AppArmor profiles
+      # refuse; refused, bazel falls back to `processwrapper-sandbox`, which
+      # cannot take a test's network away (`.bazelrc`'s
+      # `--sandbox_default_allow_network=false`, and
+      # `//tools:network_blocked_test`, which fails when that happens). The
+      # job's code already runs as root on a VM of its own, and a PR can
+      # edit this file, so the flag gives that code nothing it lacked.
+      options: --privileged
       # The runner's preinstalls this image never uses, mounted so
       # `prepare-bazel` can delete them: see its "Free the runner's disk".
       volumes:
@@ -726,6 +735,8 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # `--privileged` for `linux-sandbox`, as in `bazel-test` above.
+      options: --privileged
       # The runner's preinstalls this image never uses, mounted so
       # `prepare-bazel` can delete them: see its "Free the runner's disk".
       volumes:

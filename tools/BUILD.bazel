@@ -264,6 +264,15 @@ py_test(
     main = "check_tool_crates_test.py",
 )
 
+# A test reaches loopback and nothing else: fails where the sandbox
+# lets a test out (docs/dev/testing.md §"Tests run with no network").
+py_test(
+    name = "network_blocked_test",
+    size = "small",
+    srcs = ["network_blocked_test.py"],
+    main = "network_blocked_test.py",
+)
+
 # The parsing behind .github/workflows/tzdata.yml, which needs the network.
 py_test(
     name = "check_tzdata_current_test",
