@@ -27,9 +27,8 @@ TWO archives come out, and the split is a build-cache decision:
     render preview reads it. Bazel keys an action on the content of its
     inputs, and the stores change on every pipeline run (each
     `indexed_markdown.doltlite_db` chains its commit hashes off a
-    wall-clock initial commit, and the pdf provider's rows carry the
-    absolute sandbox path), so an action that reads only markdown takes
-    this archive and is not re-run for nothing.
+    wall-clock initial commit), so an action that reads only markdown
+    takes this archive and is not re-run for nothing.
 
 A third, `time_series.tar`, holds the time-series stores: each
 source's `<stanza>/render_time_series/` and the index over them,

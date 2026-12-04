@@ -85,7 +85,10 @@ the same input twice under two nows and it must name no table — each
 file-backed provider's tests do exactly that.
 
 Every object row gets a sidecar row in the same transaction; use
-`ensure_object_row` to seed both.
+`ensure_object_row` to seed both. Two kinds of table keep none, since a
+file read whole has no per-record fetch to stamp: a table the mirror
+engine copies from a SQLite file (`etl/sqlite_mirror`), and an export's
+per-file tables (`datalib_etl_files::export_files`).
 
 ## Problems stay in the step that found them
 
@@ -618,7 +621,8 @@ it refuses one that records a schema version above 0, as it refuses one
 a newer build wrote.
 
 **The shared ladder.** A table every store holds rather than one an
-owner declares — `problems`, in every raw and render store — is
+owner declares — `problems`, in every raw and render store, and a raw
+store's `_bookkeeping` sidecars — is
 migrated by the framework's ladder, `doltlite_raw::SHARED_LADDER`,
 counted by `_datalib_meta.shared_schema_version`. Every store
 `doltlite_raw` opens runs that ladder's rungs from the version it
