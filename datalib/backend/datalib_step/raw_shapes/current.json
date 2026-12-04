@@ -213,8 +213,8 @@
     ]
   },
   "contacts": {
-    "schema_hash": "3f114ce352a86c31e9db2d7ce02e950a3571e59537dac8cc5b04b6df488e5dea",
-    "schema_version": 5,
+    "schema_hash": "8aadfeb397ceb81fae0c3568041da162b4f048965322593e24f00bd4e7e755e5",
+    "schema_version": 6,
     "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE accounts( id TEXT PRIMARY KEY, server_url TEXT NULL, principal_href TEXT NULL, addressbook_home_set TEXT NULL, login TEXT NULL)",
@@ -228,6 +228,8 @@
       "CREATE TABLE contact_group_members( id TEXT PRIMARY KEY, group_id TEXT NOT NULL, addressbook_id TEXT NOT NULL, member TEXT NOT NULL, member_id TEXT NULL)",
       "CREATE INDEX contact_group_members_by_group ON contact_group_members(group_id)",
       "CREATE INDEX contact_group_members_by_member ON contact_group_members(member_id)",
+      "CREATE TABLE contact_photos( id TEXT PRIMARY KEY, contact_id TEXT NOT NULL, card INTEGER NOT NULL, blake3 TEXT NOT NULL)",
+      "CREATE INDEX contact_photos_by_contact ON contact_photos(contact_id)",
       "CREATE TABLE contacts( id TEXT PRIMARY KEY, payload TEXT NULL, addressbook_id TEXT NOT NULL, uid TEXT NOT NULL, href TEXT NOT NULL, etag TEXT NULL, display_name TEXT NULL, revision TEXT NULL)",
       "CREATE TABLE contacts_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX contacts_by_addressbook ON contacts(addressbook_id)",

@@ -4,7 +4,7 @@
 
 use base64::Engine;
 
-use super::api::{split_vcards, vcard_all, VcardProp};
+use super::api::{cards_of, vcard_all, VcardProp};
 
 /// A photo the card carries inline, decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,15 +31,14 @@ pub fn card_photo(vcard: &str) -> (Option<CardPhoto>, Option<String>) {
     (None, url)
 }
 
-/// The inline photo of every card in a row's vCard text. A `.vcf` file is
-/// stored one card per row; a server's object is stored as served, and
-/// nothing refuses one that holds several cards.
-pub fn inline_photos(vcard_text: &str) -> Vec<CardPhoto> {
-    let mut cards = split_vcards(vcard_text);
-    if cards.is_empty() {
-        cards.push(vcard_text.to_string());
-    }
-    cards.iter().filter_map(|card| card_photo(card).0).collect()
+/// The inline photo of each card in a row's vCard text that has one, by
+/// the card's place in [`cards_of`].
+pub fn inline_photos(vcard_text: &str) -> Vec<(usize, CardPhoto)> {
+    cards_of(vcard_text)
+        .iter()
+        .enumerate()
+        .filter_map(|(card, text)| Some((card, card_photo(text).0?)))
+        .collect()
 }
 
 /// vCard 3.0's `ENCODING=b` body, or vCard 4.0's `data:` URL.
@@ -114,7 +113,7 @@ mod tests {
     }
 
     /// A `.vcf` file's row holds every card in it; each one's photo is
-    /// found, and a card without one adds nothing.
+    /// found at its card's place, and a card without one adds nothing.
     #[test]
     fn every_card_in_a_row_gives_its_photo() {
         let text = [
@@ -123,6 +122,7 @@ mod tests {
             card("riker", &format!("PHOTO:data:image/png;base64,{PNG_B64}")),
         ]
         .concat();
-        assert_eq!(inline_photos(&text).len(), 2);
+        let cards: Vec<usize> = inline_photos(&text).iter().map(|(card, _)| *card).collect();
+        assert_eq!(cards, vec![0, 2]);
     }
 }

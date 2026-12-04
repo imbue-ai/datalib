@@ -50,7 +50,9 @@ use datalib_schema::providers::Provider;
 /// 21: each address book and category is emitted once, empty books too,
 /// and a card carries none of them, nor its groups' own cards.
 /// 22: a Google contact's photo is linked by its key.
-pub const RENDER_VERSION: u32 = 22;
+/// 23: a card's photo is the one `contact_photos` names, which its card
+/// declares it read.
+pub const RENDER_VERSION: u32 = 23;
 
 /// Every card by `(addressbook, UID)`, for a group to name its members.
 type Cards<'a> = HashMap<(&'a str, &'a str), &'a ParsedContact>;
