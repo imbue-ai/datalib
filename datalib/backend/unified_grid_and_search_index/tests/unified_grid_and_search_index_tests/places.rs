@@ -105,8 +105,25 @@ pub(crate) fn thread_in(ws: &str, channel_uuid: &str, t: &str, minute: u32) -> R
     .named(Some(format!("#{t}")))
     .read_together()
     .under(&in_channel);
-    let mut own = row(t, channel_uuid, t, &stamp(minute));
-    own.place_uuid = in_channel.place_uuid.clone();
+    node_document(thread, minute)
+}
+
+/// The document that is `node`, written at `minute`: its row is the
+/// node's.
+pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument {
+    let t = node.uuid.clone();
+    let own = GridRow::builder()
+        .node(&node)
+        .provider(Provider::Slack)
+        .source_label("Slack")
+        .is_document(true)
+        .item_count(Some(1))
+        .created_at(Some(stamp(minute)))
+        .author(Some("Geordi La Forge".to_string()))
+        .body(format!("about {t}"))
+        .document_uuid(Some(t.clone()))
+        .build()
+        .expect("a valid row");
     RenderedDocument {
         text_hash_blake3: None,
         document_uuid: t.to_string(),
@@ -119,7 +136,7 @@ pub(crate) fn thread_in(ws: &str, channel_uuid: &str, t: &str, minute: u32) -> R
         front: Default::default(),
         edges: Vec::new(),
         contacts: Vec::new(),
-        data_nodes: vec![thread],
+        data_nodes: vec![node],
         filings: Vec::new(),
         photos: Vec::new(),
         problems: Vec::new(),
@@ -383,7 +400,7 @@ pub(crate) async fn plan(w: &sqlx::SqlitePool, sql: &str, binds: usize) -> Vec<S
         .collect()
 }
 
-/// A level, of a place or at a source's top, is one range of `data_nodes_places`
+/// A level, of a place or at a source's top, is one range of `grid_rows_places`
 /// read in order with no sort, and so is each place's question of whether
 /// more lie below it; nothing reads a table whole. And every index made
 /// for the tree is one some read of it plans with.
@@ -435,9 +452,9 @@ async fn a_nodes_ancestors_are_read_up_to_its_source() {
 async fn every_read_of_the_tree_is_served_by_its_index() {
     let library = seeded().await;
     let w = writer(&library.root).await;
-    let level = "SEARCH n USING INDEX data_nodes_places (parent_uuid=";
-    let below = "SEARCH b USING COVERING INDEX data_nodes_places (parent_uuid=";
-    let top = "SEARCH data_nodes USING COVERING INDEX data_nodes_places (parent_uuid=";
+    let level = "SEARCH n USING INDEX grid_rows_places (parent_uuid=";
+    let below = "SEARCH b USING COVERING INDEX grid_rows_places (parent_uuid=";
+    let top = "SEARCH grid_rows USING COVERING INDEX grid_rows_places (parent_uuid=";
     let mut used = std::collections::BTreeSet::new();
     let mut unserved = Vec::new();
     for (sql, binds, wanted) in [
@@ -447,7 +464,7 @@ async fn every_read_of_the_tree_is_served_by_its_index() {
         (
             NODE_SQL.to_string(),
             1,
-            vec!["SEARCH n USING INDEX sqlite_autoindex_data_nodes_1 (uuid=?)"],
+            vec!["SEARCH n USING INDEX sqlite_autoindex_grid_rows_1 (uuid=?)"],
         ),
         (FACTS_SQL.to_string(), 1, vec![]),
     ] {

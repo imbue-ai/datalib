@@ -945,6 +945,7 @@ impl IndexedMarkdownStore {
                     conn,
                     crate::grid_index::Store::Render,
                     document_uuids,
+                    crate::grid_index::NodeRows::Delete,
                 )
                 .await
                 .context("remove documents from the store")?;
@@ -2575,10 +2576,22 @@ mod tests {
     }
 
     fn row(uuid: &str, document_uuid: &str) -> GridRow {
-        GridRow::builder()
+        let row = GridRow::builder()
             .uuid(uuid)
-            .provider(Provider::Test)
-            .kind(datalib_schema::kinds::Kind::new("Test"))
+            .kind(datalib_schema::kinds::Kind::new("Test"));
+        row_of(row, document_uuid)
+    }
+
+    /// A document that is the node it holds, its row built from the node.
+    fn node_doc(node: datalib_schema::data_nodes::DataNodeRow) -> RenderedDocument {
+        let mut d = doc(&node.uuid, "fp");
+        d.rows = vec![row_of(GridRow::builder().node(&node), &node.uuid)];
+        d.data_nodes = vec![node];
+        d
+    }
+
+    fn row_of(row: datalib_schema::grid_rows::GridRowBuilder, document_uuid: &str) -> GridRow {
+        row.provider(Provider::Test)
             .source_label("Test")
             .body("hello")
             .document_uuid(Some(document_uuid.to_string()))
@@ -2929,7 +2942,7 @@ mod tests {
             datalib_schema::kinds::Kind::new("Label"),
         )
         .place();
-        let mut d = doc("a", "fp");
+        let mut d = node_doc(thread.clone());
         d.data_nodes = vec![channel.clone(), thread.clone(), label.clone()];
         d.filings = vec![FilingRow::new("a", "a", "label")];
         st.put_document(&d).unwrap();
@@ -3503,13 +3516,12 @@ mod tests {
     async fn an_owner_whose_documents_row_went_is_still_listed() {
         let td = tempfile::tempdir().unwrap();
         let s = store(td.path());
-        let mut d = doc("md-1", "fp-1");
-        d.data_nodes = vec![datalib_schema::data_nodes::DataNodeRow::new(
+        let d = node_doc(datalib_schema::data_nodes::DataNodeRow::new(
             "md-1",
             "md-1",
             "src",
             datalib_schema::kinds::Kind::new("Chat"),
-        )];
+        ));
         s.put_document(&d).unwrap();
         blocking(async {
             test_sql!("DELETE FROM documents")
