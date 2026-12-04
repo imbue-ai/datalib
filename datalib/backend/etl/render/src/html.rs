@@ -276,7 +276,7 @@ pub fn close_open_blocks(md: &str) -> String {
 
 /// [`fence_opener`], less a backtick run with a backtick after it on its
 /// line, which markdown reads as a code span.
-pub(crate) fn opens_fence(line: &str) -> Option<String> {
+pub fn opens_fence(line: &str) -> Option<String> {
     let fence = fence_opener(line)?;
     (!(fence.starts_with('`') && line[fence.len()..].contains('`'))).then_some(fence)
 }
@@ -334,7 +334,7 @@ fn fence_opener(line: &str) -> Option<String> {
     (run.len() >= 3).then_some(run)
 }
 
-pub(crate) fn closes_fence(line: &str, fence: &str) -> bool {
+pub fn closes_fence(line: &str, fence: &str) -> bool {
     let mark = fence.chars().next().expect("a fence has a mark");
     let run = line.chars().take_while(|&c| c == mark).count();
     run >= fence.len() && line[run..].trim().is_empty()

@@ -183,10 +183,15 @@ pub(crate) async fn run_subprocess(
         prog.into()
     };
     let outer = datalib_step_sandbox::Outer::from_env();
-    let (program, args) = datalib_step_sandbox::argv(network, outer, program, args);
+    let hold = tokio::task::spawn_blocking(move || datalib_step_sandbox::Hold::new(network, outer))
+        .await
+        .context("start the step's sandbox")
+        .and_then(|held| held.context("start the step's sandbox"))
+        .map_err(internal)?;
+    let (program, args) = hold.argv(program, args);
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args);
-    datalib_step_sandbox::hold(cmd.as_std_mut(), network);
+    hold.apply(cmd.as_std_mut());
     // Before the run's and the step's own `env`, so either may turn it back on.
     #[cfg(target_os = "macos")]
     cmd.env(datalib_env::MALLOC_LARGE_CACHE, "0");
@@ -279,6 +284,31 @@ pub(crate) async fn run_subprocess(
         .spawn()
         .with_context(|| format!("spawn {prog:?}"))
         .map_err(internal)?;
+    let report = crate::network_attempts::record(
+        ctx.data_root.clone(),
+        ctx.step_id.clone(),
+        crate::problems_relay::run_now(extra_env),
+        sink.clone(),
+    );
+    // Dropped when this function returns, once the step has exited.
+    let _watch = match hold.watch(report) {
+        Ok(watch) => Some(watch),
+        Err(e) => {
+            sink.emit(&Event::Log {
+                step: ctx.step_id.clone(),
+                level: LogLevel::Error,
+                msg: format!(
+                    "cannot watch the step's sandbox, so what it refuses goes unreported: {e}"
+                ),
+                ts: None,
+                stream: None,
+                target: Some("datalib_dag::subprocess".into()),
+                thread: None,
+                fields: None,
+            });
+            None
+        }
+    };
     let _pid_guard = child.id().map(RegisteredChild::new);
     let memory = child
         .id()
@@ -2179,6 +2209,72 @@ mod tests {
             |id: &str| std::fs::read_to_string(root.path().join(id).join("probe.txt")).unwrap();
         assert_eq!(read("cache/off"), "0\n");
         assert_eq!(read("cache/on"), "1\n", "a step's own env wins");
+    }
+
+    /// A step held to no network that tries to open an internet socket
+    /// gets an error row naming the program and the call, in the step's
+    /// `sandbox.sqlite`, and the step carries on. Linux only: a mac
+    /// cannot sandbox inside Bazel's sandbox, and logs our programs'
+    /// refusals only in part.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_refused_network_attempt_becomes_a_problem_row() {
+        let bash = std::path::Path::new("/bin/bash");
+        assert!(
+            bash.exists(),
+            "the test opens a socket with bash's /dev/tcp"
+        );
+        let root = tempfile::tempdir().unwrap();
+        let spec = StepSpec::new(
+            "held/render_markdown",
+            StepRun::Subprocess {
+                argv: vec![
+                    bash.to_string_lossy().into_owned(),
+                    "-c".into(),
+                    "echo > /dev/tcp/127.0.0.1/9; mkdir -p held/render_markdown".into(),
+                ],
+                env: BTreeMap::new(),
+                params: None,
+                network: datalib_config::Network::None,
+            },
+        );
+        let g = Graph::build(vec![spec]).unwrap();
+        let rep = Runner::new(root.path()).run(&g).await.unwrap();
+        assert!(rep.all_ok(), "{rep:#?}");
+        let file = crate::network_attempts::file_of(root.path(), "held/render_markdown");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let rows = loop {
+            let rows = datalib_step_problems::read(&file).await.unwrap_or_default();
+            if !rows.is_empty() {
+                break rows;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no row in {} within 30 s",
+                file.display()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        let row = &rows[0];
+        assert_eq!(
+            (
+                row.source_id.as_str(),
+                row.stage,
+                row.reason,
+                row.severity,
+                row.scope_key.as_str(),
+                row.field.as_deref(),
+            ),
+            (
+                "held",
+                datalib_problems::Stage::Run,
+                datalib_problems::Reason::NetworkRefused,
+                datalib_problems::Severity::Error,
+                "process:bash",
+                Some("socket(AF_INET, SOCK_STREAM)"),
+            ),
+            "{rows:#?}"
+        );
     }
 
     /// A loop host that records nothing outside the loop's own store.

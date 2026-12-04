@@ -1,22 +1,32 @@
 //! The `markdown` render side: each stored note as one document — its
 //! path in the front matter, its properties shown as they were written,
-//! and its text as its author wrote it.
+//! and its text as its author wrote it, its links pointed at what they
+//! name in the library.
 
+pub mod headings;
+pub mod links;
 pub mod note;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
+use datalib_etl::doltlite_raw::{changed_keys, RowChange};
 use datalib_etl_markdown::ingest::schema_raw::{
-    MarkdownFileRow, MARKDOWN_FILES, MARKDOWN_SCAN_META,
+    MarkdownAttachmentRow, MarkdownFileRow, MARKDOWN_ATTACHMENTS, MARKDOWN_FILES,
+    MARKDOWN_SCAN_META,
 };
 use datalib_etl_markdown::ingest::{db_path_for, RawDb};
-use datalib_etl_render::inputs::{changed_rows, Input, RawRange};
+use datalib_etl_render::inputs::{Input, RawRange};
+
+use links::Vault;
 
 /// v1: one document per note.
-pub const RENDER_VERSION: u32 = 1;
+/// v2: links inside a note point at the note's page or the image's key;
+/// the `file://` link is on the grid row only; each heading starts a
+/// section a link can name.
+pub const RENDER_VERSION: u32 = 2;
 
 /// The notes at one commit, and which of them this run renders.
 #[derive(Debug, Default)]
@@ -31,11 +41,14 @@ pub struct Loaded {
     pub gone: Vec<String>,
     /// The commit read.
     pub head: Option<String>,
+    /// Every note and image the commit holds, which a link resolves
+    /// against.
+    pub vault: Vault,
 }
 
 /// One open of the store for the whole pass. `None` means the store
 /// could not be read, which is not the same as a folder with no notes.
-pub async fn load(raw_dir: &Path, range: RawRange<'_>) -> Result<Option<Loaded>> {
+pub async fn load(raw_dir: &Path, source_id: &str, range: RawRange<'_>) -> Result<Option<Loaded>> {
     let db_path = db_path_for(raw_dir);
     if !db_path.exists() {
         return Ok(None);
@@ -43,20 +56,35 @@ pub async fn load(raw_dir: &Path, range: RawRange<'_>) -> Result<Option<Loaded>>
     let Some(db) = RawDb::open_reader(&db_path, range.pin).await? else {
         return Ok(None);
     };
-    let loaded = read(&db, range).await;
+    let blob_step = datalib_etl::blob_cas::step_of_store(&db_path);
+    let loaded = read(&db, source_id, &blob_step, range).await;
     // Closed before returning, on the error path too: the next open of
     // this store is a second connection until this one is gone.
     db.close().await;
     loaded.map(Some)
 }
 
-async fn read(db: &RawDb, range: RawRange<'_>) -> Result<Loaded> {
+async fn read(db: &RawDb, source_id: &str, blob_step: &str, range: RawRange<'_>) -> Result<Loaded> {
     let pin = db.pin().expect("open_reader returns a pinned handle");
+    let (note_paths, image_paths) = db.paths().await?;
+    let vault = Vault::new(
+        source_id,
+        blob_step,
+        note_paths.iter().map(String::as_str),
+        image_paths.iter().map(String::as_str),
+    );
     // A render unit is a note's path, which is its row's key: the notes whose
-    // rows changed, joined with the ones the render driver found stale
-    // (a new scan root makes every note stale, since every note read its row).
-    let changed = changed_rows(db.pool(), range, pin, &[MARKDOWN_FILES]).await?;
-    let forward = changed.map(|mut by_table| by_table.remove(MARKDOWN_FILES).unwrap_or_default());
+    // rows changed, the notes whose links a file that came or went may now
+    // resolve to, and the ones the render driver found stale (a new scan
+    // root makes every note stale, since every note read its row).
+    let forward = match range.cursor {
+        Some(from) => changes(db, from, pin.commit()).await?,
+        None => None,
+    };
+    let forward = match forward {
+        Some(by_table) => Some(forward_keys(db, by_table).await?),
+        None => None,
+    };
     let render = range.narrow(forward.as_ref());
     let notes = db.notes(render.as_ref()).await?;
     let held: HashSet<&str> = notes.iter().map(|n| n.id.as_str()).collect();
@@ -72,7 +100,102 @@ async fn read(db: &RawDb, range: RawRange<'_>) -> Result<Loaded> {
         notes,
         gone,
         head: Some(pin.commit().to_string()),
+        vault,
     })
+}
+
+/// What happened to each row of the notes and images since `from`, or
+/// `None` when the store cannot say (everything renders).
+async fn changes(
+    db: &RawDb,
+    from: &str,
+    to: &str,
+) -> Result<Option<HashMap<&'static str, Vec<(String, RowChange)>>>> {
+    let mut out = HashMap::new();
+    for table in [MARKDOWN_FILES, MARKDOWN_ATTACHMENTS] {
+        match changed_keys(db.pool(), table, from, to).await {
+            Ok(keys) => {
+                out.insert(table, keys.into_iter().map(|k| (k.key, k.change)).collect());
+            }
+            Err(e) => {
+                tracing::warn!(
+                    table,
+                    from,
+                    error = %format!("{e:#}"),
+                    "the cursor cannot be diffed; rendering everything"
+                );
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
+/// The notes whose rows changed, and every note whose text holds the name
+/// of a note or image that was added or removed, or of an image whose row
+/// now names another path than its key: a link to that name may now
+/// resolve to another file, or to one where it found none. An image whose
+/// bytes alone changed renders no note, since its address is its path.
+async fn forward_keys(
+    db: &RawDb,
+    by_table: HashMap<&'static str, Vec<(String, RowChange)>>,
+) -> Result<HashSet<String>> {
+    let mut forward = HashSet::new();
+    let mut names = Vec::new();
+    let mut modified_images = Vec::new();
+    for (table, keys) in by_table {
+        for (key, change) in keys {
+            let modified = matches!(change, RowChange::Modified);
+            if !modified {
+                names.extend(link_spellings(name_in_key(&key)));
+            }
+            if table == MARKDOWN_FILES {
+                forward.insert(key);
+            } else if modified {
+                modified_images.push(key);
+            }
+        }
+    }
+    for row in db.attachments(&modified_images).await? {
+        if MarkdownAttachmentRow::new(&row.path, String::new()).id != row.id
+            || folder_of(&row.path) != row.folder
+        {
+            names.extend(link_spellings(name_in_key(&row.id)));
+            names.extend(link_spellings(name_in_key(&row.path)));
+        }
+    }
+    names.sort();
+    names.dedup();
+    forward.extend(db.notes_mentioning(&names).await?);
+    Ok(forward)
+}
+
+/// The file name a key ends in: a note's key is its path, an image's
+/// `<folder>#<path>`.
+fn name_in_key(key: &str) -> &str {
+    let last = key.rsplit('/').next().unwrap_or(key);
+    last.strip_prefix('#').unwrap_or(last)
+}
+
+fn folder_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// How a link may spell the file named `name`, ASCII-lowercased: its name
+/// without its extension, as written and with its spaces as `%20`.
+fn link_spellings(name: &str) -> Vec<String> {
+    let lower = name.to_ascii_lowercase();
+    let stem = lower
+        .rsplit_once('.')
+        .map_or(lower.as_str(), |(stem, _)| stem);
+    if stem.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![stem.to_string()];
+    if stem.contains(' ') {
+        out.push(stem.replace(' ', "%20"));
+    }
+    out
 }
 
 /// What one note's document reads: its row, and the scan row its link

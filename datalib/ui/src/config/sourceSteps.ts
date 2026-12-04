@@ -1347,7 +1347,7 @@ export function setTimeSeriesStep(
       `${next.replace(/\s*$/, "")}\n\n[[groups]]\nid = ${quote(TIME_SERIES_GROUP)}\n` +
         `name = "Time Series Index"\n\n${index}\n\n[[applets]]\n` +
         `group = ${quote(TIME_SERIES_GROUP)}\nid = ${quote(TIME_SERIES_GROUP)}\n` +
-        `command = ${quote(`datalib-applet ${TIME_SERIES_GROUP}`)}\n`,
+        `command = ${quote(`datalib-applet ${TIME_SERIES_GROUP}`)}\nnetwork = "none"\n`,
     );
   }
   return wireIntoFanIns(next, id, "time_series_index");

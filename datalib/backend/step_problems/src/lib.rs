@@ -18,6 +18,11 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 
 pub const FILE_NAME: &str = "problems.sqlite";
 
+/// The runner's own problems file in a step's folder: what it saw the
+/// step's process try that its sandbox refused. The runner is its one
+/// writer and never clears it; a person mutes what they have seen.
+pub const SANDBOX_FILE_NAME: &str = "sandbox.sqlite";
+
 pub fn file_of(data_root: &Path, step_id: &str) -> PathBuf {
     data_root.join(step_id).join(FILE_NAME)
 }
@@ -241,12 +246,16 @@ pub struct StepFile {
 
 impl StepFile {
     pub async fn open(data_root: &Path, step_id: &str, now: StoredStamp) -> Result<Self> {
-        let path = file_of(data_root, step_id);
+        Self::open_file(&file_of(data_root, step_id), now).await
+    }
+
+    /// A problems file of another name in a step's folder.
+    pub async fn open_file(path: &Path, now: StoredStamp) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
         }
         let opts = SqliteConnectOptions::new()
-            .filename(datalib_runtime::plain_sqlite::uri(&path))
+            .filename(datalib_runtime::plain_sqlite::uri(path))
             .create_if_missing(true)
             // Readers read it while the step is still writing.
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
@@ -291,6 +300,11 @@ impl StepFile {
         let result = clear(&self.pool, &self.found, covered, ended).await;
         self.pool.close().await;
         result
+    }
+
+    /// Close the file, clearing nothing.
+    pub async fn close(self) {
+        self.pool.close().await;
     }
 }
 

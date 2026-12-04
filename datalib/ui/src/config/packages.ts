@@ -142,6 +142,7 @@ function appletBlock(id: string, group: string, dir: string, a: PackageApplet): 
     `id = ${quote(id)}`,
     `group = ${quote(group)}`,
     `command = ${quote(inPackage(dir, a.command))}`,
+    `network = ${quote(a.network ?? "none")}`,
     "[applets.params]",
     `source = ${quote(group)}`,
   ];

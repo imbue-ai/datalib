@@ -1,0 +1,160 @@
+//! A note cut at its headings, one section each, so a link can name a
+//! heading (`datalib:doc/<note>#<section>`) and the page opens there. A
+//! heading's section uuid is minted from the note's path and the heading's
+//! text alone, so a link is pointed at it without reading the note it
+//! names.
+
+use datalib_etl_render::html::{closes_fence, opens_fence};
+use datalib_id::{composite_key, IdNamespace, Identity};
+
+/// The `entity_kind` of a heading's section uuid.
+pub const ENTITY_KIND_HEADING: &str = "heading";
+
+/// What a heading is known by: its letters and digits, lowercased. The
+/// text as written (`Captain's log, stardate 41153.7`) and the slug a
+/// markdown link writes for it (`captains-log-stardate-411537`) are known
+/// by the same key.
+pub fn key(heading: &str) -> String {
+    heading
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The section uuid of the `nth` heading known by `key` in the note at
+/// `rel_path`, counting from 1. A link names the first.
+pub fn section_id(source_id: &str, rel_path: &str, key: &str, nth: usize) -> Identity {
+    let nth = nth.to_string();
+    let parts: &[&str] = if nth == "1" {
+        &[rel_path, key]
+    } else {
+        &[rel_path, key, &nth]
+    };
+    Identity::mint(
+        IdNamespace::Markdown,
+        source_id,
+        None,
+        ENTITY_KIND_HEADING,
+        composite_key(parts),
+        None,
+    )
+}
+
+/// `body` cut before each ATX heading (`#` to `######`) outside a fenced
+/// code block, each piece with its heading's key: `None` for the text
+/// before the first heading. Joined in order, the pieces are `body`.
+pub fn cut(body: &str) -> Vec<(Option<String>, &str)> {
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    let mut heading: Option<String> = None;
+    let mut fence: Option<String> = None;
+    let mut at = 0;
+    for line in body.split_inclusive('\n') {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let trimmed = line[indent..].trim_end_matches(['\n', '\r']);
+        match &fence {
+            Some(open) => {
+                if indent <= 3 && closes_fence(trimmed, open) {
+                    fence = None;
+                }
+            }
+            None if indent > 3 => {}
+            None => {
+                if let Some(text) = atx_heading(trimmed) {
+                    if at > start || heading.is_some() {
+                        pieces.push((heading.take(), &body[start..at]));
+                    }
+                    start = at;
+                    heading = Some(key(text));
+                } else {
+                    fence = opens_fence(trimmed);
+                }
+            }
+        }
+        at += line.len();
+    }
+    if at > start || heading.is_some() {
+        pieces.push((heading, &body[start..]));
+    }
+    pieces
+}
+
+/// The text of the ATX heading `line` is, without its marks: `# Text`,
+/// `## Text ##`. `None` for a line that is no heading (`#tag`, `####### x`).
+fn atx_heading(line: &str) -> Option<&str> {
+    let marks = line.len() - line.trim_start_matches('#').len();
+    if !(1..=6).contains(&marks) {
+        return None;
+    }
+    let rest = &line[marks..];
+    if !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+        return None;
+    }
+    let text = rest.trim();
+    let closed = text.trim_end_matches('#');
+    Some(if closed.is_empty() || closed.ends_with([' ', '\t']) {
+        closed.trim_end()
+    } else {
+        text
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_heading_and_its_slug_have_one_key() {
+        assert_eq!(
+            key("Captain's log, stardate 41153.7"),
+            "captainslogstardate411537"
+        );
+        assert_eq!(
+            key("captains-log-stardate-411537"),
+            "captainslogstardate411537"
+        );
+        assert_eq!(key("Ärztin **Crusher**"), "ärztincrusher");
+    }
+
+    #[test]
+    fn a_note_is_cut_before_each_heading_outside_code() {
+        let body =
+            "intro\n# One\ntext\n```\n# not a heading\n```\n## Two ##\n#tag\n    # indented code\n";
+        let pieces = cut(body);
+        assert_eq!(
+            pieces,
+            vec![
+                (None, "intro\n"),
+                (
+                    Some("one".to_string()),
+                    "# One\ntext\n```\n# not a heading\n```\n"
+                ),
+                (
+                    Some("two".to_string()),
+                    "## Two ##\n#tag\n    # indented code\n"
+                ),
+            ]
+        );
+        assert_eq!(pieces.iter().map(|(_, p)| *p).collect::<String>(), body);
+    }
+
+    #[test]
+    fn a_note_that_opens_with_a_heading_has_no_piece_before_it() {
+        assert_eq!(
+            cut("# Spot\n\nData's cat."),
+            vec![(Some("spot".to_string()), "# Spot\n\nData's cat.")]
+        );
+        assert_eq!(cut("no headings"), vec![(None, "no headings")]);
+        assert_eq!(cut(""), Vec::<(Option<String>, &str)>::new());
+    }
+
+    #[test]
+    fn a_repeated_heading_has_a_section_of_its_own() {
+        let first = section_id("notes", "log.md", "entry", 1).uuid;
+        let second = section_id("notes", "log.md", "entry", 2).uuid;
+        let elsewhere = section_id("notes", "other.md", "entry", 1).uuid;
+        assert_ne!(first, second);
+        assert_ne!(first, elsewhere);
+    }
+}

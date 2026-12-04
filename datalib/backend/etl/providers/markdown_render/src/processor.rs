@@ -46,7 +46,7 @@ impl SourceRender for MarkdownRender {
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         // `None`, not an empty folder: a store that could not be read must
         // stop the pass rather than look like one that lost every note.
-        let Some(loaded) = render::load(raw_path, ctx.raw_range())
+        let Some(loaded) = render::load(raw_path, ctx.name, ctx.raw_range())
             .await
             .context("markdown load notes")?
         else {
@@ -61,7 +61,7 @@ impl SourceRender for MarkdownRender {
         let mut units = Vec::with_capacity(loaded.notes.len());
         for n in &loaded.notes {
             ctx.progress.inc(1);
-            ctx.emit_doc(note::render_note(ctx.name, n, root))
+            ctx.emit_doc(note::render_note(ctx.name, n, root, &loaded.vault))
                 .with_context(|| format!("store the document for {}", n.id))?;
             units.push(RenderUnit {
                 key: n.id.clone(),

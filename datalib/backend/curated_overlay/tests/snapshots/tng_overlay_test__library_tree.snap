@@ -269,6 +269,7 @@ Data  [area]
         - Engineering notes  (Google Doc)
       Senior staff  [Folder]
         - Captain's log, stardate 41153.7  (Google Doc)
+        - Duty roster  (Google Doc)
         - Warp core maintenance schedule  (Google Doc)
     People  [People]
       - Jean-Luc Picard  (Contact)
@@ -333,6 +334,7 @@ Data  [area]
     Ready room: Lieutenant Barclay  [Granola meeting] · document
     Engineering status: warp core  [Granola meeting] · document
     Senior staff: the Dyson sphere  [Granola meeting] · document
+  tng_notes  [data]
 Applets  [area]
   Contacts  [applet]
   Annotations  [applet]
@@ -455,6 +457,10 @@ Manage  [area]
       render_markdown  [step]
       embed  [step]
     granola  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    tng_notes  [group]
       ingest  [step]
       render_markdown  [step]
       embed  [step]

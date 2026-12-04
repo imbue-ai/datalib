@@ -6,7 +6,8 @@
 #
 #   serve_applets.sh <data_root> <state_dir>
 #
-# Each applet's port lands in <state_dir>/port.<applet id>; send the
+# The path of each applet's unix socket lands in
+# <state_dir>/socket.<applet id> (`curl --unix-socket <path>`); send the
 # secret in <state_dir>/applet-secret as `X-Datalib-Applet-Secret`. Runs
 # until interrupted. DATALIB_APPLET names the binary; the default is
 # the one `bazelisk build //datalib/backend:bin` stages.

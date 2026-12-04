@@ -166,6 +166,8 @@ pub enum Retired {
     UncheckedParams,
     /// Steps none of which names its `network` (`step_network.rs`).
     NoStepNetwork,
+    /// Applets none of which names its `network` (`applet_network.rs`).
+    NoAppletNetwork,
 }
 
 /// Which retired shape this config is in, or `None` when it is already

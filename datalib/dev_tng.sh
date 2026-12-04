@@ -52,10 +52,12 @@ cat >> "$ROOT/config.toml" <<EOF
 [[applets]]
 id = "datalib_contacts"
 command = "'$APPLET_BIN' datalib_contacts"
+network = "none"
 
 [[applets]]
 id = "datalib_annotations"
 command = "'$APPLET_BIN' datalib_annotations"
+network = "none"
 EOF
 
 # Use serve_dev.sh (backend-only) rather than dev.sh (backend + vite).

@@ -2,7 +2,8 @@
 
 Reads a folder on this machine — an Obsidian vault, a folder of notes —
 and stores the text of every `.md` and `.markdown` file under it, one
-row per file, keyed by the file's path under the folder. No account and
+row per file, keyed by the file's path under the folder, and the bytes
+of every image beside them, so a note can show the images it embeds. No account and
 no credentials: the config is `fswalk.path`. Turning a note into a page
 is the render step's job ([`../markdown_render/TRANSLATE.md`](../markdown_render/TRANSLATE.md)).
 
@@ -40,10 +41,23 @@ read it, and so does an `.ignore` file anywhere in the tree.
 | table | key | holds |
 |---|---|---|
 | `markdown_files` | the path under the folder, slash-separated (`Bridge/Warp core.md`) | `blake3` and `size` of the bytes read, `modified_at` (the file's mtime, ending `Z`: a filesystem stamp names no clock), and `text`, the whole file |
-| `markdown_scan_meta` | the source's id | `abs_root`, the folder as the scan resolved it; render builds each note's `file://` link from it |
+| `markdown_scan_meta` | the source's id | `abs_root`, the folder as the config names it, `~` expanded; render builds each note's `file://` link from it, and gives none for a folder named relative to the library |
+| `markdown_attachments` | `<folder>#<path>` | an image's `path` under the folder and the `blake3` its bytes are under in `blobs.sqlite`, the blob store beside this one |
 | `ingested_files` | `(scope, rel_path)` | the cursor: each file's hash when it was last stored |
 
-Both data tables have the usual `_bookkeeping` sidecar.
+The two note tables have the usual `_bookkeeping` sidecar;
+`markdown_attachments` is a blob edge table (`CasEdgeRow`), so a page
+reaches an image at its key,
+`/data/<group>/ingest/ref/markdown_attachments/<path>`
+(`datalib/backend/blob_store/README.md`).
+
+An image is a file whose name ends `.png`, `.jpg`, `.jpeg`, `.gif`,
+`.webp`, `.avif`, `.bmp` or `.svg`, in any case: what Obsidian embeds as
+a picture. It is read, hashed and stored like a note, under the same
+cursor, and goes when its file goes; its bytes stay in the blob store,
+as every blob does (`datalib/backend/etl/README.md` §"Blob CAS and
+per-provider edge tables"). A link to a picture is the picture under
+the link's path, stored once.
 
 The note's text is in the store, not read from disk at render time, so
 the store's history holds every version a sync read, including notes
@@ -67,8 +81,9 @@ since deleted from the folder.
 
 - It does not follow Obsidian's links (`[[Note]]`), embeds (`![[x]]`)
   or tags into anything structured: they stay as the text of the note.
-- It does not read attachments (images, PDFs) beside the notes; point a
-  `media` or `pdf` source at the same folder for those.
+- It does not read attachments other than images (PDFs, audio) beside
+  the notes; point a `pdf` source at the same folder for those. A
+  `media` source over the same folder keeps a second copy of the images.
 - A folder is not yet a container a person can browse by; where a note
   is filed is its `source_path`.
 

@@ -100,6 +100,7 @@ locks = ["embedder"]
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
+network = "any"
 EOF
 
 # Deterministic `--now` so re-runs of this script don't bump the
