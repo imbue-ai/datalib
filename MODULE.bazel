@@ -182,7 +182,9 @@ http_archive(
 # The sha256s come from the SHA256SUMS published with the release, and
 # each tarball's build provenance attestation was verified with
 # `gh attestation verify` before its sum was written here.
-LATCHKEY_CURL_SHIMS_RELEASE = "v0.8.0"
+# .github/workflows/curl-shims.yml checks the pinned release daily for
+# known vulnerabilities in what it bundles.
+LATCHKEY_CURL_SHIMS_RELEASE = "v0.8.1"
 
 [
     http_archive(
@@ -195,8 +197,8 @@ LATCHKEY_CURL_SHIMS_RELEASE = "v0.8.0"
         strip_prefix = "latchkey-curl-shims-%s" % triple,
         # The two binaries, and the notices the shims' release packs beside
         # the impersonator (curl, BoringSSL, nghttp2/3, ngtcp2, brotli, zstd,
-        # zlib): the release tarball and the .app carry them under licenses/
-        # (see //third-party:bundled_licenses).
+        # zlib, c-ares): the release tarball and the .app carry them under
+        # licenses/ (see //third-party:bundled_licenses).
         build_file_content = """
 exports_files(["latchkey-curl-router", "curl-impersonate"])
 filegroup(
@@ -207,12 +209,12 @@ filegroup(
 """,
     )
     for triple, sha in [
-        ("aarch64-apple-darwin", "9844ebb7780a434a350d636b366713922dae9a59273bf4ab1b0b739c262a1b59"),
-        ("x86_64-apple-darwin", "5dbcab5397f3b6e917aef0f5b376c32ec418166302f6f7471a22d2ef31e3d4a9"),
-        ("x86_64-unknown-linux-gnu", "5ba3b35a17b755dc69781e3237a7dc8f2d17084e756d83da9e1110284f12b7eb"),
-        ("aarch64-unknown-linux-gnu", "079550f6431546931788fb0de10c6fef58df68465231e37ae23cecc8f165506b"),
-        ("x86_64-unknown-linux-musl", "e267922e8b085e81daa587e5d4fae69e185c45742dfc0aecb3ea138851439ee0"),
-        ("aarch64-unknown-linux-musl", "c644320a055e95cfbfb178823a04ac133ea585ac4adc16f41d3d08e014a5a08f"),
+        ("aarch64-apple-darwin", "bb7b3b916e7d194c9f9e5f7cdbb6d9e0dff05c6eab445234e596b315fff462ab"),
+        ("x86_64-apple-darwin", "6e86bcc34451be2e1c34dc90fffa31fe915f831a43c70f6b269a28c73afea9d6"),
+        ("x86_64-unknown-linux-gnu", "f1371f6aae2dc167feb0ced43720e36b387549a71e44607bb4e986dbbffa0ef7"),
+        ("aarch64-unknown-linux-gnu", "01731d8b76e7a7b72bca804fe0b0ab2dd5373d8af1926374dfe9dd945aa579aa"),
+        ("x86_64-unknown-linux-musl", "c487d1b4ad278b4f1487e28ea29d1f9a5624b70910d23f64511ec74ae137fa49"),
+        ("aarch64-unknown-linux-musl", "fc8a6aead35e6f2d2fa65493adc4593ddd49848b885693ee6ffb45303f3b5cdd"),
     ]
 ]
 
