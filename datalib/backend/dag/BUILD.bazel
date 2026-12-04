@@ -262,12 +262,14 @@ rust_test(
     data = [
         "//datalib/backend:bin",
         "//tests/fixtures:sample_library",
+        "@sample_library_0_59_0//file",
     ],
     edition = "2021",
     env = {
         "BIN_RLOC": "$(rlocationpath //datalib/backend:bin)",
         "SAMPLES": " ".join([
             "this_build=$(rlocationpath //tests/fixtures:sample_library)",
+            "0.59.0=$(rlocationpath @sample_library_0_59_0//file)",
         ]),
     },
     deps = [
