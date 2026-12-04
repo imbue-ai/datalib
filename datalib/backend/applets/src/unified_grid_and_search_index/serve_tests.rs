@@ -1237,16 +1237,18 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
                 .await
                 .unwrap();
             datalib_sql::test_sql!(
-                "UPDATE data_nodes SET name = NULL \
-                 WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment'"
+                "UPDATE grid_rows SET name = NULL \
+                 WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment' \
+                 AND owner_uuid IS NOT NULL"
             )
             .query()
             .execute(&mut grid)
             .await
             .unwrap();
             let rows = datalib_sql::test_sql!(
-                "SELECT n.uuid, n.kind, g.preview FROM data_nodes n JOIN grid_rows g ON g.uuid = n.uuid \
-                 WHERE n.source_id = 'google-drive' AND n.name IS NULL AND g.preview != ''"
+                "SELECT uuid, kind, preview FROM grid_rows \
+                 WHERE source_id = 'google-drive' AND owner_uuid IS NOT NULL \
+                 AND name IS NULL AND preview != ''"
             )
             .query_as()
             .fetch_all(&mut grid)
@@ -1418,7 +1420,7 @@ fn a_drive_opens_onto_its_folders() {
         assert_eq!(status, 200, "{body}");
         body["rows"].as_array().unwrap().clone()
     };
-    let tops: Vec<(String, String)> = sql("SELECT kind, name FROM data_nodes \
+    let tops: Vec<(String, String)> = sql("SELECT kind, name FROM grid_rows \
          WHERE source_id = 'google-drive' AND is_place AND parent_uuid IS NULL ORDER BY name")
     .iter()
     .map(|r| (r[0].as_str().unwrap().into(), r[1].as_str().unwrap().into()))
@@ -1435,8 +1437,8 @@ fn a_drive_opens_onto_its_folders() {
     );
     let place = |kind: &str, name: &str| {
         sql(&format!(
-            "SELECT uuid FROM data_nodes WHERE source_id = 'google-drive' \
-             AND kind = '{kind}' AND name = '{}'",
+            "SELECT uuid FROM grid_rows WHERE source_id = 'google-drive' \
+             AND owner_uuid IS NOT NULL AND kind = '{kind}' AND name = '{}'",
             name.replace('\'', "''")
         ))[0][0]
             .as_str()

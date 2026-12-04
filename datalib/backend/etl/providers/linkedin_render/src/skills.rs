@@ -63,9 +63,7 @@ pub fn render_skills(
         return Ok(FeedOutcome::default());
     };
 
-    let mut docs: Vec<SkillsDoc> = build(source.name, &rows, source.account, source.account_inputs)
-        .into_iter()
-        .collect();
+    let mut docs: Vec<SkillsDoc> = build(source.name, &rows).into_iter().collect();
     let mut outcome = narrow_docs(&mut docs, doc_key, changed, source.range, new_head);
     for SkillsDoc { doc, inputs } in docs {
         outcome.render_units.push(RenderUnit {
@@ -83,21 +81,13 @@ fn doc_key(d: &SkillsDoc) -> (&str, &[Input]) {
 }
 
 /// The one skills document, or `None` when the export lists no skill.
-pub fn build(
-    source_id: &str,
-    rows: &[(String, Value)],
-    account: Option<&str>,
-    account_inputs: &[Input],
-) -> Option<SkillsDoc> {
+pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
     if rows.is_empty() {
         return None;
     }
     let inputs = Inputs::default();
     for (row_id, _) in rows {
         inputs.read(TABLE, row_id);
-    }
-    for input in account_inputs {
-        inputs.read(&input.table, &input.id);
     }
     let doc_id = ids::skills(source_id);
 
@@ -131,11 +121,7 @@ pub fn build(
         crate::kinds::LINKEDIN_SKILLS,
     )
     .named(Some(TITLE.to_string()))
-    .upstream(
-        doc_id.entity_kind,
-        doc_id.natural_key.clone(),
-        account.map(str::to_string),
-    )
+    .upstream(doc_id.entity_kind, doc_id.natural_key.clone(), None)
     .read_together();
     let in_doc = Lineage::top().below(&node);
     let mut sections = vec![Section::unkeyed(head(&doc_id))];
@@ -166,16 +152,12 @@ pub fn build(
         rows_out.extend(row);
     }
     let doc_row = GridRow::builder()
-        .uuid(doc_id.uuid.clone())
+        .node(&node)
         .provider(Provider::Linkedin)
-        .kind(crate::kinds::LINKEDIN_SKILLS)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(skills.len() as i64))
-        .name(Some(TITLE.to_string()))
         .body(escaped.join("\n"))
-        .upstream_id(Some(doc_id.natural_key.clone()))
-        .upstream_entity_kind(Some(doc_id.entity_kind.to_string()))
         .document_uuid(Some(doc_id.uuid.clone()))
         .build_or_record(source_id, TABLE, RENDER_VERSION, &mut problems);
     rows_out.splice(0..0, doc_row);
@@ -242,8 +224,7 @@ mod tests {
     #[test]
     fn every_skill_is_a_section_and_a_row() {
         let rows = skill_rows(&["Tactical Analysis", "Diplomacy"]);
-        let SkillsDoc { doc, inputs } =
-            build("li", &rows, Some("data@enterprise.starfleet.test"), &[]).unwrap();
+        let SkillsDoc { doc, inputs } = build("li", &rows).unwrap();
         let kinds: Vec<(&str, &str)> = doc
             .rows
             .iter()
@@ -298,7 +279,7 @@ mod tests {
     #[test]
     fn a_skill_in_markup_renders_escaped() {
         let rows = skill_rows(&["<script>x</script> & co"]);
-        let doc = build("li", &rows, None, &[]).unwrap().doc;
+        let doc = build("li", &rows).unwrap().doc;
         let md = &doc.sections[1].md;
         assert!(
             md.contains("&lt;script&gt;x&lt;/script&gt; &amp; co"),
@@ -309,14 +290,14 @@ mod tests {
 
     #[test]
     fn no_skills_is_no_document() {
-        assert!(build("li", &[], None, &[]).is_none());
+        assert!(build("li", &[]).is_none());
     }
 
     #[test]
     fn a_skill_with_no_name_is_dropped_on_record() {
         let mut rows = skill_rows(&["Diplomacy"]);
         rows.push(("hash".to_string(), json!({ "Name": " " })));
-        let doc = build("li", &rows, None, &[]).unwrap().doc;
+        let doc = build("li", &rows).unwrap().doc;
         assert_eq!(doc.rows.len(), 2, "the document and Diplomacy");
         assert_eq!(doc.problems.len(), 1);
     }
