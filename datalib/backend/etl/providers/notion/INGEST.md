@@ -374,8 +374,8 @@ document.
 ~3 requests/second per connection, plus a workspace-wide limit that
 scales with plan. `429` and `502`–`504` are retried, honouring
 `Retry-After`, by the shared HTTP layer
-(`datalib_etl_web::http::default_retryability`), and any other 5xx is
-sent up to two more times. Expect roughly one
+(`datalib_etl_web::http::default_retryability`), and a 500, or an
+unassigned 5xx (509, or 512 and above), is sent up to two more times. Expect roughly one
 empty-body response per 130 requests on a long walk; a loop that read
 one as the end of a listing would silently truncate.
 

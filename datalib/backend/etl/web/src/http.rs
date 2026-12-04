@@ -711,16 +711,18 @@ pub enum Retryability {
     /// admitted, and sending earlier only meets another refusal.
     RetryAfterUncapped(Duration),
     /// A failure no service documents as transient, but which may be: an
-    /// HTTP 500, or an answer not in the API's format. Sent again up to
+    /// HTTP 500, an unassigned 5xx (509, or 512 and above), or an answer
+    /// not in the API's format. Sent again up to
     /// [`UNEXPECTED_RETRIES`] times, then handed back to the caller as it
     /// came. These sends do not count toward the retry guard's limits.
     Unexpected,
 }
 
 /// Default response classifier: HTTP 429 and 502–504 are retried until the
-/// retry guard gives up (honoring `Retry-After`), any other 5xx is
-/// [`Retryability::Unexpected`], and everything else, every 4xx included,
-/// is accepted. Providers whose rate-limit signal isn't visible by status
+/// retry guard gives up (honoring `Retry-After`); a 500, and an unassigned
+/// 5xx (509, or 512 and above), is [`Retryability::Unexpected`];
+/// everything else is accepted: every 4xx, and the 5xx HTTP defines as
+/// lasting ([`LASTING_5XX`]). Providers whose rate-limit signal isn't visible by status
 /// code — Slack's HTTP-200 `error:"ratelimited"`, GitHub's `403`s — wrap
 /// this and call [`latchkey_curl_classified`].
 pub fn default_retryability(resp: &HttpResponse) -> Retryability {
@@ -728,10 +730,17 @@ pub fn default_retryability(resp: &HttpResponse) -> Retryability {
         429 | 502 | 503 | 504 => Retryability::Retry {
             retry_after: parse_retry_after(resp.header("retry-after")),
         },
+        status if LASTING_5XX.contains(&status) => Retryability::Accept,
         500..=599 => Retryability::Unexpected,
         _ => Retryability::Accept,
     }
 }
+
+/// The 5xx HTTP defines for a condition that sending again does not
+/// change: 501 Not Implemented, 505 HTTP Version Not Supported, 506
+/// Variant Also Negotiates, 507 Insufficient Storage, 508 Loop Detected,
+/// 510 Not Extended, 511 Network Authentication Required.
+const LASTING_5XX: [u16; 7] = [501, 505, 506, 507, 508, 510, 511];
 
 /// [`default_retryability`] for an API that answers only JSON: a 2xx whose
 /// body is not JSON, such as a proxy's HTML error page, is also
@@ -783,7 +792,8 @@ pub const IMPERSONATE_MARKER_HEADER: &str = "X-Imbue-Impersonate: 1";
 /// Issue an HTTP request and return the full response, with the shared retry
 /// policy applied — 429, 502–504 and transient transport failures, honoring
 /// `Retry-After` else backing off exponentially, bounded by the ambient
-/// [`crate::retry::RetryGuard`]; any other 5xx a few times
+/// [`crate::retry::RetryGuard`]; a 500 or an unassigned 5xx (509, or 512
+/// and above) a few times
 /// ([`Retryability::Unexpected`]).
 ///
 /// The entry point for every provider whose rate-limit signal is expressible
@@ -2032,14 +2042,14 @@ mod tests {
             default_retryability(&mk(503, None)),
             Retryability::Retry { retry_after: None }
         );
-        for status in [500, 501, 505, 520, 599] {
+        for status in [500, 509, 512, 520, 599] {
             assert_eq!(
                 default_retryability(&mk(status, None)),
                 Retryability::Unexpected,
                 "{status}"
             );
         }
-        for status in [400, 401, 403, 409, 422] {
+        for status in [400, 401, 403, 409, 422, 501, 505, 506, 507, 508, 510, 511] {
             assert_eq!(
                 default_retryability(&mk(status, None)),
                 Retryability::Accept,

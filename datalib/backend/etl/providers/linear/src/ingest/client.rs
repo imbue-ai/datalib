@@ -183,7 +183,8 @@ fn names_ratelimited(body: &[u8]) -> bool {
 /// handed back, and [`LinearClient::query`] ends the run with it. An error
 /// Linear marks as the asker's (`extensions.userError`) is never sent
 /// again; one it calls internal, under any status, is sent again a few
-/// times, as is any 5xx and a 2xx that is not JSON.
+/// times, as is a 500, an unassigned 5xx (509, or 512 and above), and a
+/// 2xx that is not JSON.
 pub fn linear_retryability(resp: &HttpResponse) -> Retryability {
     match rate_limit_refusal(resp) {
         Some(RateLimitRefusal {

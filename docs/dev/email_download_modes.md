@@ -332,7 +332,7 @@ into it and keep going, the way the Slack provider does.
   and **403 `userRateLimitExceeded`** — and a 403 read as an auth error
   is the trap: the run would walk on and "succeed" with every
   remaining message marked failed. 500 `backendError` is
-  retried too, per Google's own guidance; any other 5xx, and a 2xx
+  retried too, per Google's own guidance; an unassigned 5xx (509, or 512 and above), and a 2xx
   that is not JSON, is sent up to two more times
   (`json_api_retryability`); a 403 about scopes, or
   `dailyLimitExceeded`, is not — nothing shorter than a person, or a

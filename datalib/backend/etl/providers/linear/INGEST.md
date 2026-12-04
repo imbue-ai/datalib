@@ -159,7 +159,8 @@ this way (`linear_retryability`):
 
 - **502 to 504** are retried by the shared loop until the source's
   `download_params` give-up bounds are spent, as for every source.
-- **Any other 5xx, an error typed `"internal error"` or coded
+- **A 500, an unassigned 5xx (509, or 512 and above), an error
+  typed `"internal error"` or coded
   `INTERNAL_SERVER_ERROR` under any status, and a 200 that is not
   JSON** (an HTML error page) are sent again up to two more times, a
   few seconds apart (`Retryability::Unexpected`,
