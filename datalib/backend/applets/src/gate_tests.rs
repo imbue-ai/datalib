@@ -3,7 +3,8 @@
 //! the secret and answers one that does.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -22,20 +23,35 @@ fn applets() -> Vec<String> {
         .collect()
 }
 
-struct Running(Child);
+/// The applet, and the directory its socket is in, removed when it ends.
+struct Running {
+    child: Child,
+    _socket_dir: tempfile::TempDir,
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
-fn start(applet: &str, root: &std::path::Path, secret_file: &std::path::Path) -> (Running, u16) {
+fn start(
+    applet: &str,
+    root: &std::path::Path,
+    secret_file: &std::path::Path,
+) -> (Running, PathBuf) {
     let bin = std::env::var("APPLET_BIN").expect("APPLET_BIN from the BUILD rule");
     let params = serde_json::json!({ "tree": root.join("slack/render_markdown") });
+    let dir = tempfile::Builder::new()
+        .prefix("datalib-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = dir.path().join("s");
     let mut child = Command::new(std::fs::canonicalize(bin).expect("the applet binary"))
-        .args([applet, "-p", "0"])
+        .arg(applet)
+        .arg("--socket")
+        .arg(&socket)
         .env(crate::gate::ENV_SECRET_FILE, secret_file)
         .env(datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT, root)
         .env(
@@ -52,27 +68,28 @@ fn start(applet: &str, root: &std::path::Path, secret_file: &std::path::Path) ->
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(port) = line.strip_prefix("DATALIB_APPLET_PORT=") {
-                let _ = tx.send(port.parse::<u16>().expect("a port number"));
+            if line == "DATALIB_APPLET_READY" {
+                let _ = tx.send(());
             }
         }
     });
-    let running = Running(child);
-    let port = rx
-        .recv_timeout(DEADLINE)
-        .unwrap_or_else(|_| panic!("{applet} never announced a port"));
-    (running, port)
+    let running = Running {
+        child,
+        _socket_dir: dir,
+    };
+    rx.recv_timeout(DEADLINE)
+        .unwrap_or_else(|_| panic!("{applet} never said it was ready"));
+    (running, socket)
 }
 
-fn status_of_health(port: u16, secret: Option<&str>) -> (u16, String) {
+fn status_of_health(socket: &std::path::Path, secret: Option<&str>) -> (u16, String) {
     let secret = secret
         .map(|s| format!("{}: {s}\r\n", crate::gate::SECRET_HEADER))
         .unwrap_or_default();
-    let request = format!(
-        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{secret}Connection: close\r\n\r\n"
-    );
+    let request =
+        format!("GET /health HTTP/1.1\r\nHost: applet\r\n{secret}Connection: close\r\n\r\n");
     // One write: the Slack applet reads a request with one `read`.
-    let mut conn = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    let mut conn = UnixStream::connect(socket).expect("connect");
     conn.write_all(request.as_bytes()).expect("send");
     let mut response = String::new();
     conn.read_to_string(&mut response).expect("read");
@@ -95,8 +112,8 @@ fn every_applet_refuses_a_request_without_the_gateways_secret() {
     datalib_env::secret_file::write(&secret_file, SECRET).unwrap();
 
     for applet in &names {
-        let (_running, port) = start(applet, root.path(), &secret_file);
-        let (status, response) = status_of_health(port, None);
+        let (_running, socket) = start(applet, root.path(), &secret_file);
+        let (status, response) = status_of_health(&socket, None);
         assert_eq!(
             status, 401,
             "{applet} answered without the secret:\n{response}"
@@ -105,7 +122,7 @@ fn every_applet_refuses_a_request_without_the_gateways_secret() {
             response.ends_with(crate::gate::REFUSAL),
             "{applet}:\n{response}"
         );
-        let (status, response) = status_of_health(port, Some(SECRET));
+        let (status, response) = status_of_health(&socket, Some(SECRET));
         assert_ne!(status, 401, "{applet} refused the gateway:\n{response}");
     }
 }

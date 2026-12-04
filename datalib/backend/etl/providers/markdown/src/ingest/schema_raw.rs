@@ -1,6 +1,7 @@
 //! Raw-store schema for the `markdown` provider.
 
-use datalib_etl_macros::RawTable;
+use datalib_etl::blob_cas::CasEdgeRow as _;
+use datalib_etl_macros::{CasEdgeRow, RawTable};
 
 /// The tables a row of which a scan writes, each with a `_bookkeeping`
 /// sidecar.
@@ -8,6 +9,7 @@ pub const DATA_TABLES: &[&str] = &[MARKDOWN_FILES, MARKDOWN_SCAN_META];
 
 pub const MARKDOWN_FILES: &str = "markdown_files";
 pub const MARKDOWN_SCAN_META: &str = "markdown_scan_meta";
+pub const MARKDOWN_ATTACHMENTS: &str = "markdown_attachments";
 
 /// One row per markdown file under the scan root, keyed by its path
 /// relative to the root, slash-separated (`Projects/Warp core.md`). A
@@ -40,6 +42,32 @@ pub struct MarkdownScanMetaRow {
     pub abs_root: String,
 }
 
+/// An image under the folder, by its path there: its bytes are in the
+/// blob store beside this one, under `blake3`. A page shows it at its key,
+/// `/data/<group>/ingest/ref/markdown_attachments/<path>`, which names the
+/// path, not where the folder is.
+#[derive(Debug, Clone, PartialEq, Eq, CasEdgeRow)]
+#[cas_edge_row(table = "markdown_attachments")]
+pub struct MarkdownAttachmentRow {
+    pub id: String,
+    /// The folder the image is in, `""` at the top.
+    pub folder: String,
+    pub path: String,
+    pub blake3: Option<String>,
+}
+
+impl MarkdownAttachmentRow {
+    pub fn new(path: &str, blake3: String) -> Self {
+        let folder = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        Self {
+            id: Self::pk_recipe(folder, path),
+            folder: folder.to_string(),
+            path: path.to_string(),
+            blake3: Some(blake3),
+        }
+    }
+}
+
 pub fn full_ddl() -> Vec<String> {
     let mut out = vec![
         MarkdownFileRow::ddl(),
@@ -53,5 +81,6 @@ pub fn full_ddl() -> Vec<String> {
             .iter()
             .map(|t| datalib_etl::doltlite_raw::bookkeeping_ddl_for(t)),
     );
+    out.extend(MarkdownAttachmentRow::all_ddl());
     out
 }

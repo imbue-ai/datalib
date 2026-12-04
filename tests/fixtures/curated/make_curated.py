@@ -27,7 +27,7 @@ def config_applets(applet_bin):
     none of: the tree places the labels under the Annotations app only when
     the config runs it."""
     return "".join(
-        f'\n[[applets]]\nid = "{app}"\ncommand = "\'{applet_bin}\' {app}"\n'
+        f'\n[[applets]]\nid = "{app}"\ncommand = "\'{applet_bin}\' {app}"\nnetwork = "none"\n'
         for app in ("datalib_contacts", "datalib_annotations")
     )
 

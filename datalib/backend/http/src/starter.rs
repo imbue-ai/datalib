@@ -60,6 +60,8 @@ locks = ["index"]
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
+# It fetches the search model the first time it searches by meaning.
+network = "any"
 
 # The contacts app: the contacts a person makes and the handles they
 # link to them, which the person chips and search read. Without it the
@@ -70,6 +72,7 @@ command = "datalib-applet unified_grid_and_search_index"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
+network = "none"
 
 # The Annotations app: labels a person makes and nests, and the stars,
 # thumbs and comments they give anything, the contacts' labels among
@@ -79,6 +82,7 @@ command = "datalib-applet datalib_contacts"
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
+network = "none"
 "##;
 
 /// Write [`STARTER_CONFIG`] as `root`'s config, creating the root, unless

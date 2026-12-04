@@ -10,7 +10,6 @@
 mod review;
 
 use std::collections::BTreeMap;
-use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -57,7 +56,7 @@ const SEARCH_LIMIT: u32 = 20;
 /// store can say why in its own words.
 const PHOTO_BODY_LIMIT: usize = 8 * 1024 * 1024;
 
-pub fn serve(port: u16) -> Result<()> {
+pub fn serve(socket: PathBuf) -> Result<()> {
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
         .with_context(|| {
@@ -76,18 +75,14 @@ pub fn serve(port: u16) -> Result<()> {
             .await
             .with_context(|| format!("open {}", path.display()))?;
         let store = Arc::new(store);
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .with_context(|| format!("bind {addr}"))?;
-        let bound = listener.local_addr().context("read the bound address")?;
-        let gate = Arc::new(crate::gate::Gate::from_env(bound.port())?);
+        let listener = crate::listen(&socket)?;
+        let gate = Arc::new(crate::gate::Gate::from_env()?);
         let app = routes(store, &root).layer(middleware::from_fn_with_state(
             gate,
             crate::gate::require_gateway,
         ));
-        tracing::info!(address = %bound, "listening");
-        crate::print_port(bound.port());
+        tracing::info!(socket = %socket.display(), "listening");
+        crate::print_ready();
         axum::serve(listener, app).await.context("serve")
     })
 }

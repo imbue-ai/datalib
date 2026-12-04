@@ -431,6 +431,10 @@ pub struct AppletEntry {
     /// Extra environment for the child process.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// What it may reach over the network, as a step's `network`. Left
+    /// out, nothing.
+    #[serde(default)]
+    pub network: Network,
 }
 
 impl AppletEntry {
@@ -2124,6 +2128,19 @@ mod tests {
         assert_eq!(step("network = \"any\"").unwrap().network, Network::Any);
         assert_eq!(step("network = \"none\"").unwrap().network, Network::None);
         assert!(step("network = \"lan\"").is_err());
+    }
+
+    /// An applet is held to its `network` as a step is, and left out it
+    /// gets none too.
+    #[test]
+    fn an_applet_that_names_no_network_gets_none() {
+        let applet = |extra: &str| -> std::result::Result<AppletEntry, String> {
+            let text = format!("id = \"a\"\ncommand = \"prog\"\n{extra}");
+            toml::from_str::<AppletEntry>(&text).map_err(|e| e.to_string())
+        };
+        assert_eq!(applet("").unwrap().network, Network::None);
+        assert_eq!(applet("network = \"any\"").unwrap().network, Network::Any);
+        assert!(applet("network = \"lan\"").is_err());
     }
 
     /// strum and serde spell a verb independently: the config is read

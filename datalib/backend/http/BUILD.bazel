@@ -128,6 +128,7 @@ rust_library(
         "//datalib/backend/parent_watch:datalib_parent_watch",
         "//datalib/backend/env:datalib_env",
         "//datalib/backend/step_protocol:datalib_step_protocol",
+        "//datalib/backend/step_sandbox:datalib_step_sandbox",
         "//datalib/backend/core:datalib_core",
         "//datalib/backend/config:datalib_config",
         "//datalib/backend/dag:datalib_dag",
