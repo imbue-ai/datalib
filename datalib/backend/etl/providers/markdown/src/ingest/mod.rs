@@ -137,6 +137,7 @@ async fn scan_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
                 Some(content_type),
                 CHECKPOINT_SCOPE,
                 &file.file,
+                &now,
             )
             .await?;
             summary.images += 1;

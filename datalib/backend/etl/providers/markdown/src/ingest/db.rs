@@ -70,6 +70,7 @@ impl RawDb {
         content_type: Option<&str>,
         scope: &str,
         file: &ScannedFile,
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let blake3 = self
             .cas()
@@ -92,7 +93,7 @@ impl RawDb {
         .execute(&mut *tx)
         .await
         .context("write markdown_attachments")?;
-        file_checkpoint::record_file_with_problem(&mut tx, scope, file, None).await?;
+        file_checkpoint::record_file_with_problem(&mut tx, scope, file, None, now).await?;
         tx.commit().await.context("commit image tx")?;
         Ok(())
     }
