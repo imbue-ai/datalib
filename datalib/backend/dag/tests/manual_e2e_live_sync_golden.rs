@@ -389,6 +389,7 @@ fn manual_e2e_live_sync_golden() {
     // upgrade: the stores the last bake left, laid over this one's data.
     let curated_src = src_config.with_file_name(datalib_contacts::CURATED_DIR);
     datalib_curated_overlay::copy_in(&curated_src, &data_root);
+    copy_sources_in(&src_config.with_file_name(SOURCES_DIR), &data_root);
 
     let now = "2026-05-21T18:00:00Z";
     let run1 = run_pipeline(&bin, &cfg_path, &run_root, now, &["sync"]);
@@ -421,8 +422,8 @@ fn manual_e2e_live_sync_golden() {
         assert_snapshot!("run_summary_steps", step_id_list(&summary1));
     });
 
-    // Layout invariant: data_root is a flat set of group dirs plus the one
-    // reserved `system/` dir — never the old top-level `raw/` or
+    // Layout invariant: data_root is a flat set of group dirs plus
+    // `system/`, `datalib_curated/` and `sources/` — never the old top-level `raw/` or
     // `rendered_md/`, and the aggregate index DB lives under the
     // `unified_grid_and_search_index` group. Guards against a regression to the
     // pre-grouping layout.
@@ -451,13 +452,16 @@ fn manual_e2e_live_sync_golden() {
     // `ingest/`, `render_markdown/`, a time-series source's
     // `render_time_series/` and the time-series index's `time_series_index/`.
     // `system/` and the grid and search index are skipped, and so is
-    // `datalib_curated/`, which is no group: it is checked below.
+    // `datalib_curated/`, which is no group: it is checked below, and
+    // `sources/`, the files the root reads.
     let mut stanzas: Vec<String> = std::fs::read_dir(&data_root)
         .expect("read data_root")
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|name| name != "system" && name != datalib_contacts::CURATED_DIR)
+        .filter(|name| {
+            name != "system" && name != datalib_contacts::CURATED_DIR && name != SOURCES_DIR
+        })
         .collect();
     stanzas.sort();
 
@@ -1415,9 +1419,62 @@ fn upgraded_config(path: &Path, text: String, write_back: bool) -> String {
     up.text
 }
 
+/// The data dir's folder of the files the file-based sources read, which
+/// `dag.toml` names relative to the library (`sources/takeout`), as a
+/// person's config would (docs/dev/config_model.md §"Paths: relative to the
+/// library").
+const SOURCES_DIR: &str = "sources";
+
+/// Every `path` the config names that does not resolve under the root: an
+/// absolute one, or one under `~`.
+fn paths_outside_the_root(v: &toml::Value) -> Vec<String> {
+    match v {
+        toml::Value::Table(t) => t
+            .iter()
+            .flat_map(|(k, v)| match v.as_str() {
+                Some(p) if k == "path" && (p.starts_with('/') || p.starts_with('~')) => {
+                    vec![p.to_string()]
+                }
+                _ => paths_outside_the_root(v),
+            })
+            .collect(),
+        toml::Value::Array(a) => a.iter().flat_map(paths_outside_the_root).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Copies the data dir's `sources/` into the root, so the bake reads the
+/// files of the checkout `DATALIB_MANUAL_E2E_DIR` names and no other. On a
+/// mac each copy is a clone, which takes no disk.
+fn copy_sources_in(src: &Path, data_root: &Path) {
+    assert!(
+        src.is_dir(),
+        "no {}: the files the config's file-based sources read are kept there",
+        src.display()
+    );
+    let dst = data_root.join(SOURCES_DIR);
+    for entry in WalkDir::new(src) {
+        let entry = entry.expect("walk sources/");
+        let to = dst.join(entry.path().strip_prefix(src).expect("under sources/"));
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(&to).expect("make a sources/ folder");
+        } else {
+            std::fs::copy(entry.path(), &to)
+                .unwrap_or_else(|e| panic!("copy {}: {e}", entry.path().display()));
+        }
+    }
+}
+
 fn rewrite_config(text: &str) -> String {
     let mut doc: toml::Table = toml::from_str(text).expect("parse config toml");
     doc.remove("data_root");
+    let outside = paths_outside_the_root(&toml::Value::Table(doc.clone()));
+    assert!(
+        outside.is_empty(),
+        "the config names files outside the library, so the bake would read \
+         whatever is there rather than this data dir's {SOURCES_DIR}/: {outside:?}. \
+         Name them relative to the library ({SOURCES_DIR}/…)."
+    );
 
     // A step's id is `<group>/<function>`; its provider is the group's `type`.
     let slack_groups: Vec<String> = doc
