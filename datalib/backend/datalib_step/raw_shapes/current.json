@@ -644,11 +644,14 @@
     ]
   },
   "markdown": {
-    "schema_hash": "b67103db12779a748d3f77f6dbbb52420307eb4a41d7305a8a7fce2ed3c2e68b",
+    "schema_hash": "708f4035119e0106c294f3d3a15995f7cab895b39a419f51899d7315d5e82030",
     "schema_version": 0,
     "shared_schema_version": 2,
     "sql": [
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
+      "CREATE TABLE markdown_attachments( id TEXT PRIMARY KEY, folder TEXT NOT NULL, path TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE INDEX markdown_attachments_by_folder ON markdown_attachments(folder)",
+      "CREATE INDEX markdown_attachments_by_path ON markdown_attachments(path, blake3)",
       "CREATE TABLE markdown_files( id TEXT PRIMARY KEY, blake3 TEXT NOT NULL, size INTEGER NOT NULL, modified_at TEXT NULL, text TEXT NOT NULL)",
       "CREATE TABLE markdown_files_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE markdown_scan_meta( id TEXT PRIMARY KEY, abs_root TEXT NOT NULL)",

@@ -1,0 +1,104 @@
+---
+source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
+expression: text
+---
+=== tng_notes 00000000-0000-8070-a9de-01e39618f484 Captain's log
+--- chunk 0
+title: Captain's log | text: Source: Markdown
+Path: Ready room/Captain's log.md
+
+Captain's log
+```yaml
+tags: [log, enterprise]
+aliases: [Stardate 41153.7]
+created: 2364-04-13
+```
+# Captain's log, stardate 41153.7
+
+Our destination is planet [[Deneb IV]], beyond which lies the great unexplored
+mass of the galaxy. See the Warp core notes before we leave orbit.
+
+earth_from_orbit.jpg
+
+- [x] Meet Commander Riker at Farpoint Station
+- [ ] Investigate the Bandi
+
+=== tng_notes 00000000-0000-830f-b1bb-611641484238 Roster
+--- chunk 0
+title: Roster | text: Source: Markdown
+Path: Bridge/Away teams/Roster.markdown
+
+Roster
+| Officer | Station |
+| Riker | Away team lead |
+| Data | Science |
+| Worf | Security |
+
+Data stays aboard when the away team beams down to a planet with cats; see his cat.
+
+=== tng_notes 00000000-0000-83f0-84ba-2866ffc5ea2b Captain's log
+--- chunk 0
+title: Captain's log | text: Source: Markdown
+Path: Captain's log.md
+
+Captain's log
+```yaml
+tags: [log, enterprise]
+aliases: [Stardate 41153.7]
+created: 2364-04-13
+```
+# Captain's log, stardate 41153.7
+
+Our destination is planet [[Deneb IV]], beyond which lies the great unexplored
+mass of the galaxy. See the Warp core notes before we leave orbit.
+
+earth_from_orbit.jpg
+
+- [x] Meet Commander Riker at Farpoint Station
+- [ ] Investigate the Bandi
+
+=== tng_notes 00000000-0000-848e-824e-8be851f24e1a Spot
+--- chunk 0
+title: Spot | text: Source: Markdown
+Path: Crew/Data/Spot.md
+
+Spot
+# Spot
+
+Data's cat. Feed her Feline Supplement No. 74, and not on the console.
+
+Spot, asleep at ops
+
+See also the Medical log for her allergy to Commander Riker.
+
+=== tng_notes 00000000-0000-8a8b-b97f-9bc9dc02c83c Medical log
+--- chunk 0
+title: Medical log | text: Source: Markdown
+Path: Sickbay/Medical log.md
+
+Medical log
+# Medical log
+
+Dr. Crusher: patient temperature 38�C, recovering.
+
+=== tng_notes 00000000-0000-8ca4-9bae-01a6b1db131e Warp core
+--- chunk 0
+title: Warp core | text: Source: Markdown
+Path: Bridge/Warp core.md
+
+Warp core
+# Warp core
+
+Antimatter containment holding at 98%. Geordi recommends a full
+diagnostic before the next jump.
+
+The warp core at full power
+
+```text
+dilithium matrix: aligned
+plasma flow:      nominal
+```
+
+Engineering note
+
+Do not reroute power through the main deflector again.
