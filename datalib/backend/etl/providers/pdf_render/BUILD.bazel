@@ -23,7 +23,6 @@ rust_library(
         "@datalib_crates//:anyhow",
         "@datalib_crates//:pdf-inspector",
         "@datalib_crates//:tracing",
-        "@datalib_crates//:url",
     ],
 )
 
