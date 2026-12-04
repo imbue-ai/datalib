@@ -30,6 +30,7 @@ exports_files([
     )
     for script, imported in [
         ("build_search_index", []),
+        ("check_build_paths", []),
         ("check_ingested", []),
         ("grid_alone", []),
         ("make_apple_mail_folder", []),
@@ -179,7 +180,8 @@ genrule(
         # emits no download step and renders over the store this binary
         # writes.
         "//datalib/backend/etl/providers/yolink:yolink_make_fixture",
-        # Reads the index back for check_ingested.py.
+        # Reads the stores back for check_ingested.py and
+        # check_build_paths.py.
         "//third-party/doltlite:doltlite",
         # No embedding model: the sync runs no `embed`, and with fetching
         # off, a step that reached for the model would fail the build.
@@ -194,6 +196,7 @@ genrule(
         "ingested/sql_scans.jsonl",
     ],
     tools = [
+        ":check_build_paths",
         ":check_ingested",
         ":grid_alone",
         ":run_sync_pipeline",
@@ -326,6 +329,18 @@ genrule(
             "$(RULEDIR)/exported_md",
             "$(execpath ingested/library.tar)",
         ]),
+        # What ships holds no path under the folder the build ran in
+        # (`$$PWD`): it would change with the sandbox, and carry the
+        # builder's home directory into the sample library.
+        " ".join([
+            "$(execpath :check_build_paths)",
+            "$(execpath //third-party/doltlite:doltlite)",
+            "\"$$PWD\"",
+            "$(execpath ingested/backend_index.sqlite)",
+            "$(execpath ingested/rendered.tar)",
+            "$(execpath ingested/time_series.tar)",
+            "$(execpath ingested/library.tar)",
+        ]),
     ]),
     visibility = ["//visibility:public"],
 )
@@ -446,6 +461,17 @@ py_test(
         "ingested/backend_index.sqlite",
         "ingested/config_body.toml",
         "ingested/time_series.tar",
+        "//third-party/doltlite:doltlite",
+    ],
+)
+
+py_test(
+    name = "check_build_paths_test",
+    size = "small",
+    srcs = ["check_build_paths_test.py"],
+    args = ["$(rootpath //third-party/doltlite:doltlite)"],
+    data = [
+        "check_build_paths.py",
         "//third-party/doltlite:doltlite",
     ],
 )

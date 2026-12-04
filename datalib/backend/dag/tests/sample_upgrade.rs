@@ -293,12 +293,6 @@ fn samples() -> Vec<(String, PathBuf)> {
     all
 }
 
-/// Guards an upgrade that changes what a library holds: a rung that
-/// rewrites a value otherwise than a fresh build writes it, a render store
-/// climbed in place that differs from one rendered anew, a source's
-/// files not read again when this build reads them otherwise, a kept
-/// source losing rows; and a library a release published that this build
-/// cannot open and sync.
 /// The sample's notes are last modified at the zip's earliest time
 /// (`VAULT_MTIME` in `tests/fixtures/run_sync_pipeline.py`); an unpack
 /// that read it otherwise would date every note differently from the
@@ -316,12 +310,18 @@ fn a_zip_entry_time_is_read_as_utc() {
     assert_eq!(at(2000, 2, 29, 23, 59, 58), 951_868_798);
 }
 
+/// Guards an upgrade that changes what a library holds: a rung that
+/// rewrites a value otherwise than a fresh build writes it, a render store
+/// climbed in place that differs from one rendered anew, a source's
+/// files not read again when this build reads them otherwise, a kept
+/// source losing rows; and a library a release published that this build
+/// cannot open and sync.
 #[test]
 fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
     let mut findings = Vec::new();
     for (sample, archive) in samples() {
         let dir = temp_dir();
-        let mut upgraded = unpack(&archive, &dir.path().join("upgraded"));
+        let upgraded = unpack(&archive, &dir.path().join("upgraded"));
         let up_cache = dir.path().join("upgraded_cache");
         drop_embeds(&upgraded);
         let kept = carried_ingests(&upgraded);
@@ -361,13 +361,9 @@ fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
             }
         }
 
-        // The same library made from nothing by this build, in the folder
-        // the upgraded one was in, which is moved aside: a page's link to a
-        // file under the library names that folder. The new folder holds
-        // only the config, the inputs and the carried raw stores.
-        let fresh = upgraded.clone();
-        upgraded = dir.path().join("upgraded_aside");
-        std::fs::rename(&fresh, &upgraded).expect("move the upgraded library aside");
+        // The same library made from nothing by this build: a new folder
+        // holding only the config, the inputs and the carried raw stores.
+        let fresh = dir.path().join("fresh");
         std::fs::create_dir_all(&fresh).expect("make the fresh library");
         std::fs::copy(upgraded.join("config.toml"), fresh.join("config.toml"))
             .expect("copy the config");

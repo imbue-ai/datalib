@@ -5964,7 +5964,7 @@ note's `file://` link from it.
 | column | what it holds |
 |---|---|
 | `id` | the source's id |
-| `abs_root` | the folder as the scan resolved it, an absolute path |
+| `abs_root` | the folder as the config names it, `~` expanded: relative to the library when the config names it so |
 
 ## Media (`media`)
 

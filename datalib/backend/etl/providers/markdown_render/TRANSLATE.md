@@ -18,7 +18,8 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   carries `modified_at`, the file's mtime. The note's `file://` link,
   built from the scan's root, is on its grid row only: in the page's
   text it would change every page when the folder moved, and every
-  page's embedding with it.
+  page's embedding with it. A root the config names relative to the
+  library gives no link, since a `file://` URL cannot be relative.
 - **Properties**: a note that opens with a YAML block (`---` on its
   first line, closed by `---` or `...`) has the block split off and
   shown as a fenced `yaml` code block, so markdown does not read it as

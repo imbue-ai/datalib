@@ -3535,7 +3535,8 @@ file has changed or gone.
   `source_label` `Markdown`. Its title is the file name without `.md`
   or `.markdown`; its front matter carries `source_path` (the path
   under the folder) and `modified_at`. The grid row's `source_url` is a
-  `file://` link to the note on disk, and its `modified_at` is the
+  `file://` link to the note on disk, or none when `fswalk.path` names
+  the folder relative to the library, and its `modified_at` is the
   file's mtime; it has no `created_at`. No time series, no occurrences.
 - **Each heading starts a section of the page**, with a 🔗 that copies
   a link to it. Only `#` headings do; text underlined with `===` or

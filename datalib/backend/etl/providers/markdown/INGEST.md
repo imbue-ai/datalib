@@ -41,7 +41,7 @@ read it, and so does an `.ignore` file anywhere in the tree.
 | table | key | holds |
 |---|---|---|
 | `markdown_files` | the path under the folder, slash-separated (`Bridge/Warp core.md`) | `blake3` and `size` of the bytes read, `modified_at` (the file's mtime, ending `Z`: a filesystem stamp names no clock), and `text`, the whole file |
-| `markdown_scan_meta` | the source's id | `abs_root`, the folder as the scan resolved it; render builds each note's `file://` link from it |
+| `markdown_scan_meta` | the source's id | `abs_root`, the folder as the config names it, `~` expanded; render builds each note's `file://` link from it, and gives none for a folder named relative to the library |
 | `markdown_attachments` | `<folder>#<path>` | an image's `path` under the folder and the `blake3` its bytes are under in `blobs.sqlite`, the blob store beside this one |
 | `ingested_files` | `(scope, rel_path)` | the cursor: each file's hash when it was last stored |
 

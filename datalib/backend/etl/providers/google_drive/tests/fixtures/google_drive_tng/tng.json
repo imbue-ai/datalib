@@ -838,6 +838,77 @@
      }
     ]
    }
+  },
+  {
+   "entry": {
+    "kind": "drive#file",
+    "id": "1RikerDutyRoster",
+    "name": "Duty roster",
+    "mimeType": "application/vnd.google-apps.document",
+    "version": "3",
+    "createdTime": "2369-04-07T08:00:00.000Z",
+    "modifiedTime": "2369-04-11T08:00:00.000Z",
+    "ownedByMe": false,
+    "owners": [
+     {
+      "kind": "drive#user",
+      "displayName": "William Riker",
+      "me": false,
+      "permissionId": "riker",
+      "emailAddress": "riker@enterprise.starfleet"
+     }
+    ],
+    "lastModifyingUser": {
+     "kind": "drive#user",
+     "displayName": "William Riker",
+     "me": false,
+     "permissionId": "riker",
+     "emailAddress": "riker@enterprise.starfleet"
+    },
+    "capabilities": {
+     "canEdit": false,
+     "canComment": true,
+     "canReadRevisions": false
+    },
+    "webViewLink": "https://docs.google.com/document/d/1RikerDutyRoster/edit",
+    "trashed": false
+   },
+   "native": {
+    "documentId": "1RikerDutyRoster",
+    "title": "Duty roster",
+    "revisionId": "ALm37-roster-1",
+    "suggestionsViewMode": "SUGGESTIONS_INLINE",
+    "tabs": [
+     {
+      "tabProperties": {
+       "tabId": "t.0",
+       "title": "Tab 1",
+       "index": 0
+      },
+      "documentTab": {
+       "body": {
+        "content": [
+         {
+          "paragraph": {
+           "elements": [
+            {
+             "textRun": {
+              "content": "Alpha shift: Data at ops, Worf at tactical.\n",
+              "textStyle": {}
+             }
+            }
+           ],
+           "paragraphStyle": {
+            "namedStyleType": "NORMAL_TEXT"
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    ]
+   }
   }
  ],
  "root": {
@@ -942,6 +1013,15 @@
    ],
    "shortcutDetails": {
     "targetId": "1FolderCaptainsLogs"
+   }
+  },
+  {
+   "id": "1ShortcutDutyRoster",
+   "parents": [
+    "1FolderSeniorStaff"
+   ],
+   "shortcutDetails": {
+    "targetId": "1RikerDutyRoster"
    }
   }
  ]
