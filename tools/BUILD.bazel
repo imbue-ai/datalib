@@ -208,8 +208,8 @@ py_test(
 
 # --- Hermetic GitHub Actions lint -----------------------------------
 #
-# zizmor over every workflow, local action and `dependabot.yml`, offline,
-# from the hash-pinned `//:requirements.txt`. See tools/lint_workflows.py.
+# zizmor, in its pedantic mode, over every workflow, local action and
+# `dependabot.yml`, offline, from the hash-pinned `//:requirements.txt`. See tools/lint_workflows.py.
 py_test(
     name = "zizmor_test",
     size = "small",

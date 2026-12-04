@@ -29,6 +29,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels its older run; a dispatch runs alone.
+concurrency:
+  group: cuda-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: build libggml-cuda.so

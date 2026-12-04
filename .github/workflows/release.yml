@@ -306,7 +306,9 @@ jobs:
       # `:bin` is `:dist` under the public names, the one list of what
       # ships; the stage step below copies it whole.
       - name: Build dist bins
-        run: bazel build //datalib/backend:bin -c opt --config=release --build_metadata=ROLE=CI ${{ matrix.bazel-config }}
+        env:
+          BAZEL_CONFIG: ${{ matrix.bazel-config }}
+        run: bazel build //datalib/backend:bin -c opt --config=release --build_metadata=ROLE=CI ${BAZEL_CONFIG}
 
       # musl legs only: refuse to publish anything that isn't fully
       # static. A regression here (say, a new crate sneaking in a

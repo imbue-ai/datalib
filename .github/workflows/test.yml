@@ -254,6 +254,7 @@ jobs:
     env:
       PR_TESTS: ${{ github.event_name != 'push' && '--config=pr-tests' || '' }}
       SHARD: ${{ matrix.shard }}
+      REMOTE_EXECUTION: ${{ inputs.remote_execution }}
 
     # GitHub Actions defaults `run:` steps to `sh` (dash) when the job
     # runs inside a container, which rejects `set -o pipefail` and `[[ ]]`.
@@ -353,13 +354,13 @@ jobs:
           # miss the entries those write.
           #
           # Remote execution is opt-in per dispatch (see the workflow
-          # inputs). `inputs.remote_execution` is empty on push and
+          # inputs). `REMOTE_EXECUTION` is empty on push and
           # pull_request, so those take the local branch.
           #
           # `--jobs` is set by `--config=remote` (80, the free tier's
           # core ceiling). A command-line `--jobs` beats an rc file, so
           # the local branch is the only one that may pass it.
-          if [[ "${{ inputs.remote_execution }}" == "true" ]]; then
+          if [[ "${REMOTE_EXECUTION}" == "true" ]]; then
               mode=(--config=remote)
           else
               mode=(--jobs=16)
@@ -421,7 +422,7 @@ jobs:
         run: |
           set -euo pipefail
           flags=(-c opt --config=release --config=ci --nostamp ${PR_TESTS})
-          if [[ "${{ inputs.remote_execution }}" == "true" ]]; then
+          if [[ "${REMOTE_EXECUTION}" == "true" ]]; then
               mode=(--config=remote)
           else
               mode=(--jobs=16)
@@ -495,6 +496,7 @@ jobs:
 
     env:
       PR_TESTS: ${{ github.event_name != 'push' && '--config=pr-tests' || '' }}
+      REMOTE_EXECUTION: ${{ inputs.remote_execution }}
       PART: ${{ matrix.part }}
 
     # Same shell, image, checkout depth and cache as `bazel-test` above,
@@ -591,7 +593,7 @@ jobs:
           # action cache, before it can start — the reason the suite
           # carries one model and not three. HuggingFace is reached
           # only when that cache has lost them, with retries on a 429.
-          if [[ "${{ inputs.remote_execution }}" == "true" ]]; then
+          if [[ "${REMOTE_EXECUTION}" == "true" ]]; then
               mode=(--config=remote)
           else
               mode=(--jobs=16)
