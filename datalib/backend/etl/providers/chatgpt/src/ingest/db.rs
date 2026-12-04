@@ -489,9 +489,15 @@ mod tests {
         db.store_conversation(&mut tx, &conversation("c1", &["f1", "f2"]))
             .await
             .unwrap();
-        owed::hold(&mut tx, "conversations", "c1", Some("1"))
-            .await
-            .unwrap();
+        owed::hold(
+            &mut tx,
+            "conversations",
+            "c1",
+            Some("1"),
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .unwrap();
         db.store_blob(&mut tx, "c1#f1", &"ab".repeat(32))
             .await
             .unwrap();
@@ -513,9 +519,15 @@ mod tests {
         db.store_conversation(&mut tx, &conversation("c1", &["f1", "f3"]))
             .await
             .unwrap();
-        owed::hold(&mut tx, "conversations", "c1", Some("2"))
-            .await
-            .unwrap();
+        owed::hold(
+            &mut tx,
+            "conversations",
+            "c1",
+            Some("2"),
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         let listed = db.attachments_listed().await.unwrap();
         assert_eq!(

@@ -76,6 +76,7 @@ impl DataProcessor for NotionIngest {
                 attachments: self.sync.attachments,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
                 sealer: Some(sealer.clone()),
                 ..ingest::FetchOptions::new(db.clone())
             })
@@ -95,7 +96,7 @@ impl DataProcessor for NotionIngest {
                     ctx,
                     &allows,
                     Some(&sealer),
-                ),
+                )?,
                 |page_id: &str| documents.get(page_id).cloned(),
             )
             .await?;

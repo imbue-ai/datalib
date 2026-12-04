@@ -56,7 +56,8 @@ pub struct IngestSummary {
 #[instrument(skip_all, fields(export = %opts.input_path.display()))]
 pub async fn ingest(opts: IngestOptions) -> Result<IngestSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_export(opts, found)).await
+    let now = datalib_time::parse_strict(&opts.now).context("run-pinned now")?;
+    run_problems::collecting(&pool, &stop, &now, |found| read_export(opts, found)).await
 }
 
 async fn read_export(opts: IngestOptions, found: RunProblems) -> Result<IngestSummary> {
@@ -88,7 +89,7 @@ async fn ingest_all(
     })?;
     let projects = read_project_files(dir)?;
 
-    let now = datalib_time::parse_strict(&opts.now).context("run-pinned now")?;
+    let now = found.now().clone();
     let mut tx = db.pool().begin().await.context("begin export ingest tx")?;
 
     if let Some(users) = users.as_ref() {

@@ -29,6 +29,7 @@ async fn run(store: &std::path::Path, api: &GoogleDriveApi) -> FetchSummary {
         progress: Default::default(),
         control: Default::default(),
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await;
     let sealed = datalib_etl::doltlite_raw::commit_run(db.pool(), "google_drive_live").await;

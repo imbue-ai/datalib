@@ -359,8 +359,14 @@ pub async fn read_changed<T: BulkUpsertable, R: BulkUpsertable>(
                     file_problem(lossy, counts.skipped, counts.undecodable_images)
                 }
             };
-            file_checkpoint::record_file_with_problem(&mut tx, &tree.scope, &read.file, problem)
-                .await?;
+            file_checkpoint::record_file_with_problem(
+                &mut tx,
+                &tree.scope,
+                &read.file,
+                problem,
+                found.now(),
+            )
+            .await?;
             bar.doing(&format!(
                 "{provider}: {} transcripts / {} records ({} of {} files read)",
                 summary.transcripts, summary.records, summary.files_read, summary.files,

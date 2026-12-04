@@ -79,6 +79,7 @@ impl DataProcessor for SignalIngest {
                 aep,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
             })
             .await?;
             Ok(format!(

@@ -147,6 +147,7 @@ impl DataProcessor for EmailIngest {
                         blob_flush_bytes: None,
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                     })
                     .await?;
                     format!(
@@ -213,6 +214,7 @@ impl DataProcessor for EmailIngest {
                         flush_batch: None,
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                     })
                     .await?;
                     format!(
@@ -261,6 +263,7 @@ impl DataProcessor for EmailIngest {
                         cache: Some(host_fingerprints().await?),
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                     })
                     .await?;
                     if s.unchanged {
@@ -294,6 +297,7 @@ impl DataProcessor for EmailIngest {
                         cache: host_fingerprints().await?,
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                     })
                     .await?;
                     format!(
@@ -328,7 +332,7 @@ impl DataProcessor for EmailIngest {
                         ctx,
                         &allows,
                         Some(&sealer),
-                    )
+                    )?
                 },
                 |email_id: &str| threads.get(email_id).cloned(),
             )

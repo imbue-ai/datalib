@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{
-    default_retryability, latchkey_curl_classified, percent_encode, HttpError, HttpMethod,
+    json_api_retryability, latchkey_curl_classified, percent_encode, HttpError, HttpMethod,
     HttpRequest, HttpResponse, HttpService, LatchkeySettings, Retryability, WhatFailed,
 };
 
@@ -129,7 +129,7 @@ pub async fn send(req: HttpRequest, latchkey: &LatchkeySettings) -> Result<Value
 /// Todoist may name the wait in its error body (`error_extra.retry_after`,
 /// in seconds) rather than in a `Retry-After` header.
 fn retryability(resp: &HttpResponse) -> Retryability {
-    match default_retryability(resp) {
+    match json_api_retryability(resp) {
         Retryability::Retry { retry_after: None } => Retryability::Retry {
             retry_after: body_retry_after(resp),
         },

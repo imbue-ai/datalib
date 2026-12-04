@@ -160,7 +160,9 @@ impl Ctx<'_> {
 
     async fn place(&self, placed: &[Placed], s: &mut FetchSummary) -> Result<()> {
         let mut tx = self.db.pool().begin().await?;
-        self.db.store_placed(&mut tx, placed).await?;
+        self.db
+            .store_placed(&mut tx, placed, self.found.now())
+            .await?;
         tx.commit().await?;
         self.wrote(placed.len() as u64).await;
         s.placed += placed
@@ -256,7 +258,9 @@ impl Ctx<'_> {
                 listed += rows.len();
                 next.extend(rows.iter().map(|r| Node::Blocks(r.id.clone())));
                 let mut tx = self.db.pool().begin().await?;
-                self.db.store_listed_pages(&mut tx, &rows).await?;
+                self.db
+                    .store_listed_pages(&mut tx, &rows, self.found.now())
+                    .await?;
                 tx.commit().await?;
                 self.wrote(rows.len() as u64).await;
                 s.placed += rows.len();

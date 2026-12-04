@@ -54,19 +54,21 @@ pub struct Options<'a> {
     pub sealer: Option<&'a Sealer>,
     /// What the server's retired proxy kept, taken before a host is asked.
     pub kept: Arc<Kept>,
+    /// The run's now, which every sidecar row it writes is stamped with.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 impl<'a> Options<'a> {
     /// What a download step's run holds: its source, the allow rows it
-    /// read, its stop flag. No size limit but the fetch's own.
+    /// read, its stop flag, its now. No size limit but the fetch's own.
     pub fn of_run(
         pool: &'a SqlitePool,
         cas: &'a BlobCas,
         ctx: &RunCtx<'a>,
         allows: &'a [RemoteMediaAllowRow],
         sealer: Option<&'a Sealer>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self> {
+        Ok(Self {
             pool,
             cas,
             source_id: ctx.name,
@@ -76,7 +78,8 @@ impl<'a> Options<'a> {
             control: ctx.control,
             sealer,
             kept: ctx.kept(),
-        }
+            now: ctx.run_now()?,
+        })
     }
 }
 
@@ -171,30 +174,31 @@ async fn drain<E: CasEdgeRow>(
         .into_keys()
         .map(|id| Listed::new(id, None::<String>))
         .collect();
-    let drained = run_problems::collecting_sealed(o.pool, &o.control.stop, o.sealer, |found| {
-        let fetcher = &fetcher;
-        async move {
-            let the_loop = owed::Loop {
-                pool: o.pool,
-                table: E::TABLE,
-                phase: if own.is_some() {
-                    "own files"
-                } else {
-                    "remote media"
-                },
-                stop: &o.control.stop,
-                found: &found,
-                sealer: o.sealer,
-                batch: 1,
-                concurrency: FETCHES_AT_ONCE,
-                flush: 16,
-                flush_bytes: 32 << 20,
-                failures_in_a_row: 0,
-            };
-            owed::drain(&the_loop, listed, fetcher).await
-        }
-    })
-    .await?;
+    let drained =
+        run_problems::collecting_sealed(o.pool, &o.control.stop, o.sealer, &o.now, |found| {
+            let fetcher = &fetcher;
+            async move {
+                let the_loop = owed::Loop {
+                    pool: o.pool,
+                    table: E::TABLE,
+                    phase: if own.is_some() {
+                        "own files"
+                    } else {
+                        "remote media"
+                    },
+                    stop: &o.control.stop,
+                    found: &found,
+                    sealer: o.sealer,
+                    batch: 1,
+                    concurrency: FETCHES_AT_ONCE,
+                    flush: 16,
+                    flush_bytes: 32 << 20,
+                    failures_in_a_row: 0,
+                };
+                owed::drain(&the_loop, listed, fetcher).await
+            }
+        })
+        .await?;
     s.fetched = drained.got;
     s.failed = drained.failed;
     Ok(s)

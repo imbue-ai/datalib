@@ -31,6 +31,7 @@ fn opts(
         no_stamp: true,
         progress: Progress::noop(),
         control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     }
 }
 

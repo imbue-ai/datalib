@@ -406,6 +406,22 @@ place, and in one only. Besides its parent, a document or a container
 read together may be filed under others, an email thread under each of
 its labels: those are `filings` rows, and a place has none.
 
+A document's items have two orders, and they need not agree:
+
+- **`(sort_key, uuid)` is the time order.** Siblings may share a sort
+  key, as the blocks of one Claude reply or two reactions in the same
+  second do. `uuid` breaks the tie, as every page of children read past
+  that pair does. A shared sort key is not a fault, and nothing renumbers
+  siblings to make one unique.
+- **`message_index` is the page order**: where the item sits on its
+  rendered page, from 0, unique within the document. It follows time
+  except where the page does not: a Google Doc's comment sits after the
+  text it is on, and a GitHub pull request's page shows its reviews
+  before its comments, as a GitLab merge request's shows its discussion
+  notes before its inline notes. It is null on the document's own row and on
+  an item the page shows inside another, as a reaction is shown under
+  its message.
+
 The search's `at:<node>` (`unified_grid_and_search_index/src/at_node.rs`)
 reads these: the rows whose `place_uuid` the node is, those in what is
 filed under it, and its own document when it is one, off

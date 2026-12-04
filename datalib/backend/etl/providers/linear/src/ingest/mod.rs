@@ -53,6 +53,8 @@ pub struct FetchOptions {
     pub progress: datalib_etl::progress::Progress,
     pub control: datalib_etl::control::DownloadControl,
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: IsoOffsetTimestamp,
 }
 
 impl FetchOptions {
@@ -64,6 +66,7 @@ impl FetchOptions {
             progress: datalib_etl::progress::Progress::noop(),
             control: datalib_etl::control::DownloadControl::default(),
             sealer: None,
+            now: IsoOffsetTimestamp::now_local(),
         }
     }
 }
@@ -310,7 +313,7 @@ impl Ctx<'_> {
         records: &[Value],
         s: &mut FetchSummary,
     ) -> Result<()> {
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.found.now().clone();
         let tx = self.writes.tx().await?;
         let n = db::write(tx, kind, records, Stamp::FirstSeen, &now).await?;
         s.workspace += n;
@@ -458,7 +461,7 @@ impl Ctx<'_> {
             self.rest_of_history(issue, cursor, &mut history).await?;
         }
 
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.found.now().clone();
         let tx = self.writes.tx().await?;
         let n = db::write(tx, w.kind, &changed, Stamp::Fetched, &now).await?;
         for r in &changed {
@@ -519,7 +522,8 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 pub async fn fetch_with(api: &dyn Api, opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         download(api, opts, found)
     })
     .await

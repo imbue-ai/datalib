@@ -95,7 +95,7 @@ pub struct FetchOptions {
     /// paginated listing walk; `/me` is still fetched (cheap, captures
     /// account id).
     pub conv_uuids: Vec<String>,
-    /// The run-pinned `--now`, which stamps the `me` row; `None`
+    /// The run-pinned `--now`, which every stamp this download writes says; `None`
     /// samples the clock.
     pub now: Option<String>,
     /// A data export of this account (`export.path`), asked for a
@@ -170,8 +170,14 @@ pub struct FetchSummary {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
+    let now = match &opts.now {
+        Some(s) => datalib_time::parse_strict(s).context("--now")?,
+        None => IsoOffsetTimestamp::now_local(),
+    };
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        download(opts, found)
+    })
+    .await
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -323,7 +329,14 @@ impl Ctx<'_> {
                     let version = version_of(full.get("update_time"));
                     let mut tx = self.db.pool().begin().await?;
                     self.db.store_conversation(&mut tx, &c).await?;
-                    owed::hold(&mut tx, CONVERSATIONS, &target, version.as_deref()).await?;
+                    owed::hold(
+                        &mut tx,
+                        CONVERSATIONS,
+                        &target,
+                        version.as_deref(),
+                        self.found.now(),
+                    )
+                    .await?;
                     tx.commit().await?;
                     self.remember_files(&c);
                     s.fetched += 1;
@@ -354,7 +367,14 @@ impl Ctx<'_> {
                 }
                 Err(ChatGPTError::Permanent(msg, _)) => {
                     let mut tx = self.db.pool().begin().await?;
-                    dr::record_object_error(&mut tx, CONVERSATIONS, &target, &msg).await?;
+                    dr::record_object_error(
+                        &mut tx,
+                        CONVERSATIONS,
+                        &target,
+                        &msg,
+                        self.found.now(),
+                    )
+                    .await?;
                     tx.commit().await?;
                     s.errors += 1;
                 }
@@ -616,10 +636,7 @@ async fn upsert_me(ctx: &Ctx<'_>, payload: &Value) -> Result<()> {
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("/me response missing id"))?;
-    let now = match &ctx.opts.now {
-        Some(s) => datalib_time::parse_strict(s).context("--now")?,
-        None => IsoOffsetTimestamp::now_local(),
-    };
+    let now = ctx.found.now();
     let (base, volatile) = dr::split_volatile(payload, ME_VOLATILE_PATHS);
     let row = MeRow {
         id_and_payload: WirePayload {
@@ -636,7 +653,7 @@ async fn upsert_me(ctx: &Ctx<'_>, payload: &Value) -> Result<()> {
             .map(String::from),
     };
     let mut tx = ctx.db.pool().begin().await.context("begin upsert_me tx")?;
-    bulk_upsert_in_tx(&mut tx, &[row], &now).await?;
+    bulk_upsert_in_tx(&mut tx, &[row], now).await?;
     let volatile = volatile
         .as_ref()
         .map(serde_json::to_string)
