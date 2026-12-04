@@ -392,10 +392,12 @@ thread, a chat) takes that row's sort key unless its renderer gave it
 one. The Library tree's route lists the places in a place in that
 order ([the route](../user/applets.md#places)), off `grid_rows_places`,
 a partial index over the rows with `is_place = 1`, which only the grid
-index has (`data_nodes::TREE_INDEXES`). `grid_rows_by_parent` finds the
-rows whose parent a container is, which is how `channel:` and the other
-keys above keep every row under a node (`data_nodes::UNDER_INDEXES`).
-A container is **read together** (what a
+index has (`data_nodes::TREE_INDEXES`). The keys that walk down the tree
+(`channel:`, `subject:`, `datalib_node_id:`) find the rows whose parent a
+container is off `grid_rows_by_parent` (`data_nodes::UNDER_INDEXES`).
+Their clause is an `OR` of the row's own uuid and its parent, which
+SQLite answers from two indexes, so it cannot name one;
+`dolt_backend_integration`'s plan test checks it is served. A container is **read together** (what a
 search groups by and the viewer opens: a thread, a chat, a page) or a
 **place** (what a person browses: a channel, a mailbox, a calendar), or
 both; `read_uuid` and `place_uuid` are the nearest container above the
@@ -403,6 +405,22 @@ row of each kind, so grouping by either is one column. A place lives in a
 place, and in one only. Besides its parent, a document or a container
 read together may be filed under others, an email thread under each of
 its labels: those are `filings` rows, and a place has none.
+
+A document's items have two orders, and they need not agree:
+
+- **`(sort_key, uuid)` is the time order.** Siblings may share a sort
+  key, as the blocks of one Claude reply or two reactions in the same
+  second do. `uuid` breaks the tie, as every page of children read past
+  that pair does. A shared sort key is not a fault, and nothing renumbers
+  siblings to make one unique.
+- **`message_index` is the page order**: where the item sits on its
+  rendered page, from 0, unique within the document. It follows time
+  except where the page does not: a Google Doc's comment sits after the
+  text it is on, and a GitHub pull request's page shows its reviews
+  before its comments, as a GitLab merge request's shows its discussion
+  notes before its inline notes. It is null on the document's own row and on
+  an item the page shows inside another, as a reaction is shown under
+  its message.
 
 The search's `at:<node>` (`unified_grid_and_search_index/src/at_node.rs`)
 reads these: the rows whose `place_uuid` the node is, those in what is
@@ -466,6 +484,15 @@ kept in its source's render store under that id, and nowhere else; the
 store refuses a document holding a row of another document (`misfiled`
 in `grid_index.rs`). A search hit names its document by that id and
 finds the document's rows through `grid_rows_by_document`.
+
+`grid_rows_by_document` is a prefix of `grid_rows_in_document`, and both
+are kept on purpose. `grid_rows_in_document` is one of the search's read
+indexes, which a build into an empty index, or one that rewrites a large
+share of it, drops first and makes again at its end
+(`grid_index::drop_search_indexes`). `grid_rows_by_document` stays
+throughout (`grid_index::DOCUMENT_LOOKUP_INDEXES`), since replacing a
+document deletes its old rows by it, and without it each document
+written during such a build would scan the table.
 
 ### `byte_size`, `item_count`
 

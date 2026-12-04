@@ -1240,10 +1240,15 @@ async fn nothing_to_mirror_is_a_problem_inside_a_collector() -> Result<()> {
     std::fs::write(&f.catalog, b"")?;
     let pool = mirror::open_mirror(&f.mirror).await?;
     let stop = datalib_etl::stop::StopFlag::new();
-    let ran = datalib_etl::run_problems::collecting(&pool, &stop, |found| {
-        let (pool, opts) = (pool.clone(), f.options());
-        async move { mirror::run_or_report(&pool, &opts, &Progress::noop(), &found).await }
-    })
+    let ran = datalib_etl::run_problems::collecting(
+        &pool,
+        &stop,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+        |found| {
+            let (pool, opts) = (pool.clone(), f.options());
+            async move { mirror::run_or_report(&pool, &opts, &Progress::noop(), &found).await }
+        },
+    )
     .await?;
     assert!(ran.is_none());
     assert_eq!(mirrored_tables(&pool).await?, CATALOG_TABLES);
@@ -1266,10 +1271,15 @@ async fn a_colliding_table_is_a_problem_inside_a_collector() -> Result<()> {
     f.ingest().await?;
     let pool = mirror::open_mirror(&f.mirror).await?;
     let stop = datalib_etl::stop::StopFlag::new();
-    let ran = datalib_etl::run_problems::collecting(&pool, &stop, |found| {
-        let (pool, opts) = (pool.clone(), f.options());
-        async move { mirror::run_or_report(&pool, &opts, &Progress::noop(), &found).await }
-    })
+    let ran = datalib_etl::run_problems::collecting(
+        &pool,
+        &stop,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+        |found| {
+            let (pool, opts) = (pool.clone(), f.options());
+            async move { mirror::run_or_report(&pool, &opts, &Progress::noop(), &found).await }
+        },
+    )
     .await?;
     assert!(ran.is_some(), "a clean source mirrors");
     let clean: i64 = test_sql!("SELECT COUNT(*) FROM problems")
@@ -1283,10 +1293,15 @@ async fn a_colliding_table_is_a_problem_inside_a_collector() -> Result<()> {
         .await?;
     let pool = mirror::open_mirror(&f.mirror).await?;
     let stop = datalib_etl::stop::StopFlag::new();
-    let ran = datalib_etl::run_problems::collecting(&pool, &stop, |found| {
-        let (pool, opts) = (pool.clone(), f.options());
-        async move { mirror::run_or_report(&pool, &opts, &Progress::noop(), &found).await }
-    })
+    let ran = datalib_etl::run_problems::collecting(
+        &pool,
+        &stop,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+        |found| {
+            let (pool, opts) = (pool.clone(), f.options());
+            async move { mirror::run_or_report(&pool, &opts, &Progress::noop(), &found).await }
+        },
+    )
     .await?;
     assert!(ran.is_none());
     assert_eq!(mirrored_tables(&pool).await?, CATALOG_TABLES);

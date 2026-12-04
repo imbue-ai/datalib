@@ -69,5 +69,6 @@ rust_test(
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
+        "//datalib/backend/time:datalib_time",
     ],
 )

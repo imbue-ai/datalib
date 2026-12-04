@@ -124,6 +124,7 @@ impl DataProcessor for ContactsIngest {
                         latchkey: self.latchkey.clone(),
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                         sealer: Some(sealer),
                     })
                     .await?;
@@ -148,6 +149,7 @@ impl DataProcessor for ContactsIngest {
                         latchkey: self.latchkey.clone(),
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                         sealer: Some(sealer),
                     })
                     .await?;
@@ -173,6 +175,7 @@ impl DataProcessor for ContactsIngest {
                         account_id_override: account_id_override.clone(),
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                     })
                     .await?;
                     format!(

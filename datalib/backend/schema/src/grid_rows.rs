@@ -59,7 +59,7 @@ pub struct GridRow {
     pub provider: String,
     /// Display label for the Kind column; drives the row-type filter and the
     /// icon. Not the same thing as `upstream_entity_kind`.
-    #[col(sql = "VARCHAR(32)", search)]
+    #[col(sql = "VARCHAR(64)", search)]
     pub kind: String,
     /// Human-friendly provider name for the Source column.
     #[col(sql = "VARCHAR(32)")]
@@ -174,8 +174,10 @@ pub struct GridRow {
     /// mailbox, a workspace): what a person browses or filters by.
     #[col(sql = "VARCHAR(96)")]
     pub place_uuid: Option<String>,
-    /// Zero-based position within the conversation, in the order the rendered markdown
-    /// renders messages. Null for thread-level rows.
+    /// Zero-based position among its document's items, in the order the
+    /// rendered page shows them; unique within a document. Null on the
+    /// document's own row and on an item the page shows inside another
+    /// (a reaction, under its message).
     #[col(sql = "INT")]
     pub message_index: Option<i64>,
     /// The start of the row's body as plain text on one line: what the grid's

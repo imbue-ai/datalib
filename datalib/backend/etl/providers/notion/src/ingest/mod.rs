@@ -86,6 +86,8 @@ pub struct FetchOptions {
     pub control: datalib_etl::control::DownloadControl,
     /// Seals as pages land, when the step driver hands one over.
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 impl FetchOptions {
@@ -105,6 +107,7 @@ impl FetchOptions {
             progress: datalib_etl::progress::Progress::noop(),
             control: datalib_etl::control::DownloadControl::default(),
             sealer: None,
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         }
     }
 }
@@ -637,8 +640,11 @@ async fn phase(
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        download(opts, found)
+    })
+    .await
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {

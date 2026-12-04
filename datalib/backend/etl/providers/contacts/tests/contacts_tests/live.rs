@@ -34,6 +34,7 @@ async fn run(store: &std::path::Path) -> FetchSummary {
         progress: Default::default(),
         control: Default::default(),
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await;
     db.commit_all("contacts_live")

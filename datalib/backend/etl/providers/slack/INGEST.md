@@ -849,7 +849,10 @@ transient issue on our end", which Slack recommends retrying) or
 `TRANSIENT_CODES` so `latchkey_curl` can see the `200` forms. It
 honors `Retry-After`, otherwise backs off, and enforces the source's
 `common.download_params` give-up policy. When it gives up, the call
-surfaces as `SlackError::Permanent`.
+surfaces as `SlackError::Permanent`. A 500, an unassigned 5xx (509, or 512 and above), and a `200` whose
+body is not JSON (an HTML error page), is sent up to two more times
+and then handed back as it came, an error row like any other
+([`data_architecture_ingestion.md`](/docs/dev/data_architecture_ingestion.md#error-handling)).
 
 Every other `ok:false` answer is handed back on the first try. That
 includes `fatal_error`, which Slack calls catastrophic rather than

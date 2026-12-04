@@ -55,6 +55,7 @@ impl DataProcessor for CodexIngest {
                 input_path: self.input_path.clone(),
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
             })
             .await?;
             let media = datalib_etl_web::remote_media::fetch_allowed::<
@@ -66,7 +67,7 @@ impl DataProcessor for CodexIngest {
                     ctx,
                     &ctx.allows(),
                     None,
-                ),
+                )?,
                 |tid| Some(crate::ids::thread(ctx.name, tid).uuid),
             )
             .await?;

@@ -44,6 +44,7 @@ async fn run_with(
         progress: Default::default(),
         control: Default::default(),
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     });
     let summary = playback::scope(playback, download)
         .await

@@ -80,6 +80,8 @@ pub struct FetchOptions {
     pub cache: Option<FingerprintCache>,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 impl FetchOptions {
@@ -95,6 +97,7 @@ impl FetchOptions {
             cache: None,
             progress: Progress::noop(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         }
     }
 }
@@ -126,7 +129,8 @@ const SEED_SCOPE: &str = "email/takeout_seed";
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_files(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_files(opts, found)).await
 }
 
 async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -243,7 +247,7 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
                     emails_seen += 1;
                     opts.progress.set_message(&format!("{emails_seen} emails"));
                     if batch.emails.len() >= FLUSH_BATCH {
-                        flush_batch(&db, &mut batch, &mut summary).await?;
+                        flush_batch(&db, &mut batch, &mut summary, found.now()).await?;
                     }
                 }
                 Ok(false) => {} // duplicate, or outside the label filter
@@ -281,13 +285,14 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
         )
         .await?;
     }
-    flush_batch(&db, &mut batch, &mut summary).await?;
+    flush_batch(&db, &mut batch, &mut summary, found.now()).await?;
     flush_account_and_lookups(
         &db,
         &account_id,
         &opts.account_config,
         &accumulator,
         &mut summary,
+        found.now(),
     )
     .await?;
     found.skipped("mbox", unparsed_files);
@@ -301,7 +306,7 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
         // filter, so narrowing `only_labels` never deletes.
         summary.emails_removed = db.prune_emails_to(&account_id, seen).await?;
         for was in other_accounts(&db, &account_id).await? {
-            summary.emails_removed += retire_account(&db, &was).await?;
+            summary.emails_removed += retire_account(&db, &was, found.now()).await?;
         }
         // Every message was read and refiled, so a label this run's
         // own recipe minted that none of them carries is gone from the
@@ -320,15 +325,14 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
                 .map(|id| (id.clone(), None))
                 .collect();
             summary.mailboxes_removed = gone.len();
-            let now = datalib_time::IsoOffsetTimestamp::now_local();
-            super::refile_mailboxes(&db, &now, &gone).await?;
+            super::refile_mailboxes(&db, found.now(), &gone).await?;
         }
         found.config(unmatched_labels(
             &opts.only_labels,
             &accumulator.labels_seen,
         ));
         if let Some(stamp) = stamp.filter(|_| !opts.control.stop.requested()) {
-            stamp.record(db.pool()).await?;
+            stamp.record(db.pool(), found.now()).await?;
         }
     } else {
         let held_back = stored_but_unseen(&db, &account_id, seen).await?;
@@ -387,7 +391,7 @@ async fn read_again(
                 summary,
             ) {
                 Ok(true) if batch.emails.len() >= FLUSH_BATCH => {
-                    flush_batch(db, batch, summary).await?;
+                    flush_batch(db, batch, summary, found.now()).await?;
                 }
                 Ok(_) => {}
                 Err(_) => summary.parse_errors += 1,
@@ -481,7 +485,7 @@ pub async fn seed(s: Seed<'_>, found: &RunProblems) -> Result<SeedSummary> {
     let mut ignored = FetchSummary::default();
     let mut batch = PendingBatch::default();
     let mut skipped: Vec<SkippedRecord> = Vec::new();
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
+    let now = found.now().clone();
 
     let (mut opened, reading) = read_in_background(input);
     while let Some(Opened {
@@ -565,7 +569,7 @@ pub async fn seed(s: Seed<'_>, found: &RunProblems) -> Result<SeedSummary> {
     found.skipped("takeout", skipped);
     let clean = walk_errors.is_empty() && parts_read && summary.parse_errors == 0;
     if let Some(stamp) = stamp.filter(|_| clean && !s.stop.requested()) {
-        stamp.record(s.db.pool()).await?;
+        stamp.record(s.db.pool(), &now).await?;
     }
     tracing::info!(
         event = "gmail_takeout_seed",
@@ -901,7 +905,11 @@ async fn stored_but_unseen(db: &RawDb, account_id: &str, seen: &BTreeSet<String>
 /// emails (no file holds them), its threads and its name-keyed labels. The
 /// account row goes once nothing names it; a label with a real Gmail id is
 /// the API sync's.
-async fn retire_account(db: &RawDb, account_id: &str) -> Result<usize> {
+async fn retire_account(
+    db: &RawDb,
+    account_id: &str,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<usize> {
     let removed = db.prune_emails_to(account_id, &BTreeSet::new()).await?;
     let labels: Vec<(String, Option<String>)> = db
         .mailbox_names(account_id)
@@ -910,8 +918,7 @@ async fn retire_account(db: &RawDb, account_id: &str) -> Result<usize> {
         .filter(|id| id.starts_with(labels::NAME_KEYED_PREFIX))
         .map(|id| (id, None))
         .collect();
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
-    super::refile_mailboxes(db, &now, &labels).await?;
+    super::refile_mailboxes(db, now, &labels).await?;
     let still_named: i64 = sql!(
         "email.mbox.count_rows_of_account",
         "SELECT (SELECT count(*) FROM emails WHERE account_id = ?1) \
@@ -1433,19 +1440,24 @@ async fn flush_batch(
     db: &RawDb,
     batch: &mut PendingBatch,
     summary: &mut FetchSummary,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    summary.emails_upserted += write_batch(db, batch).await?;
+    summary.emails_upserted += write_batch(db, batch, now).await?;
     Ok(())
 }
 
 /// Write `batch` and empty it; how many emails it held.
-pub(super) async fn write_batch(db: &RawDb, batch: &mut PendingBatch) -> Result<usize> {
+pub(super) async fn write_batch(
+    db: &RawDb,
+    batch: &mut PendingBatch,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<usize> {
     if batch.emails.is_empty() {
         return Ok(0);
     }
 
     let mut etx = db.pool().begin().await.context("begin entity tx")?;
-    bulk_insert_emails(&mut etx, &batch.emails).await?;
+    bulk_insert_emails(&mut etx, &batch.emails, now).await?;
     bulk_insert_email_mailboxes(&mut etx, &batch.emails).await?;
     bulk_insert_email_keywords(&mut etx, &batch.emails).await?;
     read_marks::write(&mut etx, &batch.marks).await?;
@@ -1455,7 +1467,7 @@ pub(super) async fn write_batch(db: &RawDb, batch: &mut PendingBatch) -> Result<
     // blake3) + edge bookkeeping, all via the shared primitive.
     batch
         .cas
-        .flush(db.pool(), db.cas(), |email_id, blob_id, blake3| {
+        .flush(db.pool(), db.cas(), now, |email_id, blob_id, blake3| {
             EmlBlobRow {
                 id: EmlBlobRow::pk_recipe(email_id, blob_id),
                 email_id: email_id.to_string(),
@@ -1487,7 +1499,7 @@ async fn flush_seed(
         .map(|r| (r.account_id.clone(), r.thread_id.clone()))
         .collect();
     let mut tx = db.pool().begin().await.context("begin seed tx")?;
-    bulk_insert_emails(&mut tx, &batch.emails).await?;
+    bulk_insert_emails(&mut tx, &batch.emails, now).await?;
     bulk_insert_email_mailboxes(&mut tx, &batch.emails).await?;
     bulk_insert_email_keywords(&mut tx, &batch.emails).await?;
     read_marks::write(&mut tx, &batch.marks).await?;
@@ -1495,7 +1507,7 @@ async fn flush_seed(
     tx.commit().await.context("commit seed tx")?;
     batch
         .cas
-        .flush(db.pool(), db.cas(), |email_id, blob_id, blake3| {
+        .flush(db.pool(), db.cas(), now, |email_id, blob_id, blake3| {
             EmlBlobRow {
                 id: EmlBlobRow::pk_recipe(email_id, blob_id),
                 email_id: email_id.to_string(),
@@ -1515,8 +1527,8 @@ async fn flush_account_and_lookups(
     account_config: &MboxAccountConfig,
     accumulator: &Accumulator,
     summary: &mut FetchSummary,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = db.pool().begin().await.context("begin lookups tx")?;
 
     // Account row: route through `AccountRow::from_mbox_config` and
@@ -1534,7 +1546,7 @@ async fn flush_account_and_lookups(
         account_config.email_address.as_deref(),
         account_config.is_personal.unwrap_or(true),
     );
-    datalib_etl::bulk::bulk_upsert_first_seen_in_tx(&mut tx, &[account_row], &now).await?;
+    datalib_etl::bulk::bulk_upsert_first_seen_in_tx(&mut tx, &[account_row], now).await?;
 
     // Mailboxes.
     let mailbox_specs: Vec<(String, String, Option<&'static str>, String)> = accumulator
@@ -1563,7 +1575,7 @@ async fn flush_account_and_lookups(
         &mut tx,
         "mailboxes",
         mailbox_specs.iter().map(|(id, _, _, _)| id.as_str()),
-        &now,
+        now,
     )
     .await?;
     summary.mailboxes_upserted = mailbox_specs.len();
@@ -1590,7 +1602,7 @@ async fn flush_account_and_lookups(
         &mut tx,
         "threads",
         thread_specs.iter().map(|(id, ..)| id.as_str()),
-        &now,
+        now,
     )
     .await?;
     summary.threads_upserted = thread_specs.len();
@@ -1599,11 +1611,14 @@ async fn flush_account_and_lookups(
     Ok(())
 }
 
-async fn bulk_insert_emails(tx: &mut Transaction<'_, Sqlite>, rows: &[EmailRow]) -> Result<()> {
+async fn bulk_insert_emails(
+    tx: &mut Transaction<'_, Sqlite>,
+    rows: &[EmailRow],
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
     // `EmailRow` carries its own `BulkUpsertable` impl; the sidecar is
     // stamped once, since every run reads every file.
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
-    datalib_etl::bulk::bulk_upsert_first_seen_in_tx(tx, rows, &now).await
+    datalib_etl::bulk::bulk_upsert_first_seen_in_tx(tx, rows, now).await
 }
 
 async fn bulk_insert_email_mailboxes(

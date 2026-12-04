@@ -134,6 +134,7 @@ impl Account {
                 progress,
                 control,
                 sealer: None,
+                now: datalib_time::IsoOffsetTimestamp::now_local(),
             }),
         );
         let summary = playback::scope(&self.playback, download).await;

@@ -150,7 +150,13 @@ async fn pages_are_owed_bodies_before_database_rows() {
     .iter()
     .map(|p| datalib_etl_notion::ingest::db::PageUpsert::from_object(p).unwrap())
     .collect();
-    db.store_pages(&mut tx, &rows).await.unwrap();
+    db.store_pages(
+        &mut tx,
+        &rows,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     let order: Vec<String> = db
         .pages_listed()

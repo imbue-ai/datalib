@@ -244,8 +244,9 @@ pub struct HttpRequest {
     /// than the field so a new knob reaches all of them at once.
     pub latchkey: LatchkeySettings,
     /// How many times this request is sent while it fails by itself (no
-    /// answer, or a 5xx with no `Retry-After`) before it is handed back
-    /// to its caller as that failure. For a request whose failure costs
+    /// answer, a 5xx with no `Retry-After`, or an answer classified
+    /// [`Retryability::Unexpected`]) before it is handed back to its
+    /// caller as that failure. For a request whose failure costs
     /// one record, such as a file: one link that always breaks would
     /// otherwise hold the source until its guard gave up on all of it.
     /// A rate limit is not counted. `None`: tried until the guard gives up.
@@ -687,6 +688,14 @@ impl std::error::Error for HttpError {
 /// [`Retryability::RetryAfterUncapped`].
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(600);
 
+/// How many more times a request is sent after an answer classified
+/// [`Retryability::Unexpected`], before that answer is handed back.
+pub const UNEXPECTED_RETRIES: u32 = 2;
+
+/// The most a request waits in all between the sends that follow an
+/// [`Retryability::Unexpected`] answer.
+pub const MAX_UNEXPECTED_WAIT: Duration = Duration::from_secs(30);
+
 /// What the retry loop should do with one completed attempt's response.
 /// Returned by the response classifier passed to [`latchkey_curl_classified`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -701,20 +710,61 @@ pub enum Retryability {
     /// [`MAX_RETRY_AFTER`]: the service named when the request will be
     /// admitted, and sending earlier only meets another refusal.
     RetryAfterUncapped(Duration),
+    /// A failure no service documents as transient, but which may be: an
+    /// HTTP 500, an unassigned 5xx (509, or 512 and above), or an answer
+    /// not in the API's format. Sent again up to
+    /// [`UNEXPECTED_RETRIES`] times, then handed back to the caller as it
+    /// came. These sends do not count toward the retry guard's limits.
+    Unexpected,
 }
 
-/// Default response classifier: HTTP 429 and 502–504 are retryable (honoring
-/// `Retry-After`); everything else is accepted. Providers whose rate-limit
-/// signal isn't visible by status code — Slack's HTTP-200
-/// `error:"ratelimited"`, GitHub's `403`s — wrap this
-/// and call [`latchkey_curl_classified`].
+/// Default response classifier: HTTP 429 and 502–504 are retried until the
+/// retry guard gives up (honoring `Retry-After`); a 500, and an unassigned
+/// 5xx (509, or 512 and above), is [`Retryability::Unexpected`];
+/// everything else is accepted: every 4xx, and the 5xx HTTP defines as
+/// lasting ([`LASTING_5XX`]). Providers whose rate-limit signal isn't visible by status
+/// code — Slack's HTTP-200 `error:"ratelimited"`, GitHub's `403`s — wrap
+/// this and call [`latchkey_curl_classified`].
 pub fn default_retryability(resp: &HttpResponse) -> Retryability {
     match resp.status {
         429 | 502 | 503 | 504 => Retryability::Retry {
             retry_after: parse_retry_after(resp.header("retry-after")),
         },
+        status if LASTING_5XX.contains(&status) => Retryability::Accept,
+        500..=599 => Retryability::Unexpected,
         _ => Retryability::Accept,
     }
+}
+
+/// The 5xx HTTP defines for a condition that sending again does not
+/// change: 501 Not Implemented, 505 HTTP Version Not Supported, 506
+/// Variant Also Negotiates, 507 Insufficient Storage, 508 Loop Detected,
+/// 510 Not Extended, 511 Network Authentication Required.
+const LASTING_5XX: [u16; 7] = [501, 505, 506, 507, 508, 510, 511];
+
+/// [`default_retryability`] for an API that answers only JSON: a 2xx whose
+/// body is not JSON, such as a proxy's HTML error page, is also
+/// [`Retryability::Unexpected`]. An empty body is not, since a 204 has none.
+pub fn json_api_retryability(resp: &HttpResponse) -> Retryability {
+    match default_retryability(resp) {
+        Retryability::Accept if (200..300).contains(&resp.status) && !is_json(&resp.body) => {
+            Retryability::Unexpected
+        }
+        other => other,
+    }
+}
+
+fn is_json(body: &[u8]) -> bool {
+    body.is_empty() || serde_json::from_slice::<serde::de::IgnoredAny>(body).is_ok()
+}
+
+/// `d` less up to half of it at random, so that requests which failed
+/// together are not all sent again at the same moment.
+fn jittered(d: Duration) -> Duration {
+    use std::hash::BuildHasher;
+    let random = std::collections::hash_map::RandomState::new().hash_one(0u8);
+    let fraction = random as f64 / u64::MAX as f64;
+    d.mul_f64(1.0 - fraction / 2.0)
 }
 
 /// Parse a `Retry-After` header value into a wait duration. Supports the
@@ -740,9 +790,11 @@ pub fn parse_retry_after(value: Option<&str>) -> Option<Duration> {
 pub const IMPERSONATE_MARKER_HEADER: &str = "X-Imbue-Impersonate: 1";
 
 /// Issue an HTTP request and return the full response, with the shared retry
-/// policy applied — 429, 5xx and transient transport failures, honoring
+/// policy applied — 429, 502–504 and transient transport failures, honoring
 /// `Retry-After` else backing off exponentially, bounded by the ambient
-/// [`crate::retry::RetryGuard`].
+/// [`crate::retry::RetryGuard`]; a 500 or an unassigned 5xx (509, or 512
+/// and above) a few times
+/// ([`Retryability::Unexpected`]).
 ///
 /// The entry point for every provider whose rate-limit signal is expressible
 /// by status code; the rest wrap [`default_retryability`] and call
@@ -769,6 +821,8 @@ where
     let guard = crate::retry::current_or_default();
     let mut backoff = guard.backoff_now();
     let mut failed_alone = 0u32;
+    let mut unexpected = 0u32;
+    let mut unexpected_waited = Duration::ZERO;
     loop {
         // Held for the attempt only, never through a backoff, so a request
         // waiting to retry leaves its slot to one that can go now.
@@ -825,6 +879,22 @@ where
                 Retryability::Accept => None,
                 Retryability::Retry { retry_after } => Some((retry_after, true)),
                 Retryability::RetryAfterUncapped(wait) => Some((Some(wait), false)),
+                Retryability::Unexpected => {
+                    unexpected += 1;
+                    let Some(wait) =
+                        unexpected_wait(req, &guard, resp, unexpected, unexpected_waited)
+                    else {
+                        return outcome;
+                    };
+                    if guard.stop().sleep_unless_stopped(wait).await {
+                        return Err(HttpError::Interrupted {
+                            service: req.service,
+                            url: ShownUrl::of(req),
+                        });
+                    }
+                    unexpected_waited += wait;
+                    continue;
+                }
             },
             // The service did not answer: retry without a server-specified
             // delay. Everything else is terminal and returned as-is.
@@ -929,6 +999,50 @@ where
         }
         backoff = next_backoff;
     }
+}
+
+/// How long to wait before sending `req` again after its `nth` answer
+/// classified [`Retryability::Unexpected`], or `None` once it has been
+/// sent as often as it may be. The waits double from the guard's first
+/// backoff, less a random part ([`jittered`]), and stop at
+/// [`MAX_UNEXPECTED_WAIT`] in all. A request with attempts of its own
+/// ([`HttpRequest::attempts`]) is sent no more often than they allow.
+fn unexpected_wait(
+    req: &HttpRequest,
+    guard: &crate::retry::RetryGuard,
+    resp: &HttpResponse,
+    nth: u32,
+    waited: Duration,
+) -> Option<Duration> {
+    let sends = (1 + UNEXPECTED_RETRIES).min(req.attempts.unwrap_or(u32::MAX));
+    let left = MAX_UNEXPECTED_WAIT.saturating_sub(waited);
+    if nth >= sends || left.is_zero() {
+        tracing::warn!(
+            service = %req.service,
+            url = %ShownUrl::of(req),
+            status = resp.status,
+            sends = nth,
+            "HTTP {} from {} {nth} times: handing it back to its caller",
+            resp.status,
+            ShownUrl::of(req),
+        );
+        return None;
+    }
+    let doubled = guard
+        .initial_backoff()
+        .saturating_mul(2u32.saturating_pow(nth - 1));
+    let wait = jittered(doubled).min(left);
+    tracing::warn!(
+        service = %req.service,
+        url = %ShownUrl::of(req),
+        status = resp.status,
+        wait_ms = wait.as_millis() as u64,
+        "unexpected HTTP {} from {}: waiting {:.1}s before sending it again ({nth} of {sends} sends)",
+        resp.status,
+        req.service,
+        wait.as_secs_f64(),
+    );
+    Some(wait)
 }
 
 /// A plain request whose body passed `max_bytes`, as the transport and
@@ -1927,6 +2041,227 @@ mod tests {
         assert_eq!(
             default_retryability(&mk(503, None)),
             Retryability::Retry { retry_after: None }
+        );
+        for status in [500, 509, 512, 520, 599] {
+            assert_eq!(
+                default_retryability(&mk(status, None)),
+                Retryability::Unexpected,
+                "{status}"
+            );
+        }
+        for status in [400, 401, 403, 409, 422, 501, 505, 506, 507, 508, 510, 511] {
+            assert_eq!(
+                default_retryability(&mk(status, None)),
+                Retryability::Accept,
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_json_api_sends_again_an_answer_that_is_not_json() {
+        let mk = |status: u16, body: &str| HttpResponse {
+            status,
+            headers: BTreeMap::new(),
+            body: body.as_bytes().to_vec(),
+            duration_ms: 0,
+        };
+        assert_eq!(
+            json_api_retryability(&mk(200, "<!DOCTYPE html><html>502 Bad Gateway</html>")),
+            Retryability::Unexpected
+        );
+        assert_eq!(
+            json_api_retryability(&mk(200, r#"{"ok":true}"#)),
+            Retryability::Accept
+        );
+        assert_eq!(json_api_retryability(&mk(204, "")), Retryability::Accept);
+        assert_eq!(
+            json_api_retryability(&mk(404, "<html>Not Found</html>")),
+            Retryability::Accept,
+            "a 4xx is the caller's whatever its body"
+        );
+    }
+
+    #[test]
+    fn a_jittered_wait_is_between_half_and_all_of_it() {
+        let d = Duration::from_secs(4);
+        for _ in 0..100 {
+            let w = jittered(d);
+            assert!(w >= d / 2 && w <= d, "{w:?}");
+        }
+    }
+
+    /// Answers every request with `status` until the classifier has seen
+    /// it `times` times, then with 200, by rewriting the tape inside the
+    /// classifier, which runs before the next send.
+    fn answer_then_ok(
+        dir: &std::path::Path,
+        req: &HttpRequest,
+        status: u16,
+        times: usize,
+    ) -> impl Fn(&HttpResponse) -> Retryability {
+        let tape = dir.join("slack").join(fixture_key(req));
+        std::fs::create_dir_all(tape.parent().unwrap()).unwrap();
+        let write = move |status: u16| {
+            let resp = HttpResponse {
+                status,
+                headers: BTreeMap::new(),
+                body: b"{}".to_vec(),
+                duration_ms: 0,
+            };
+            std::fs::write(&tape, serde_json::to_vec(&resp).unwrap()).unwrap();
+        };
+        write(status);
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        move |resp: &HttpResponse| {
+            if resp.status == status
+                && seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 >= times
+            {
+                write(200);
+            }
+            default_retryability(resp)
+        }
+    }
+
+    async fn send_counted(
+        dir: &std::path::Path,
+        req: &HttpRequest,
+        guard: std::sync::Arc<crate::retry::RetryGuard>,
+        classify: impl Fn(&HttpResponse) -> Retryability,
+        asked: playback::Asked,
+    ) -> (Result<HttpResponse, HttpError>, usize) {
+        let playback = playback::Playback::at(dir).asked(asked.clone());
+        let outcome = playback::scope(
+            playback,
+            crate::retry::scope(guard, latchkey_curl_classified(req, classify)),
+        )
+        .await;
+        (outcome, asked.count("auth.test"))
+    }
+
+    fn fast_guard(stop: datalib_etl::stop::StopFlag) -> std::sync::Arc<crate::retry::RetryGuard> {
+        let fast = Duration::from_millis(1);
+        crate::retry::RetryGuard::new(Duration::from_secs(3600), 100, fast, fast, stop)
+    }
+
+    /// A v0.58.0 Linear run met one HTTP 500 on a page and failed that page
+    /// at once. One 500 is now sent again, and the next answer is the one
+    /// the caller gets.
+    #[tokio::test]
+    async fn a_single_500_is_sent_again_and_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = HttpRequest::get(HttpService::Slack, "https://slack.com/api/auth.test");
+        let classify = answer_then_ok(dir.path(), &req, 500, 1);
+        let guard = fast_guard(datalib_etl::stop::StopFlag::default());
+        let (outcome, sends) = send_counted(
+            dir.path(),
+            &req,
+            guard.clone(),
+            classify,
+            Default::default(),
+        )
+        .await;
+        assert_eq!(outcome.unwrap().status, 200);
+        assert_eq!(sends, 2);
+        assert_eq!(
+            guard.budget().sequential_failures,
+            0,
+            "an unexpected answer does not count toward the guard's limits"
+        );
+    }
+
+    /// A 500 that does not go away is handed back after the limit as the
+    /// 500 itself, as it was before it was retried, so its caller records
+    /// the same problem.
+    #[tokio::test]
+    async fn a_persistent_500_is_handed_back_after_its_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = HttpRequest::get(HttpService::Slack, "https://slack.com/api/auth.test");
+        let classify = answer_then_ok(dir.path(), &req, 500, usize::MAX);
+        let stop = datalib_etl::stop::StopFlag::new();
+        let (outcome, sends) = send_counted(
+            dir.path(),
+            &req,
+            fast_guard(stop.clone()),
+            classify,
+            Default::default(),
+        )
+        .await;
+        assert_eq!(outcome.unwrap().status, 500);
+        assert_eq!(sends, 1 + UNEXPECTED_RETRIES as usize);
+        assert_eq!(stop.gave_up(), None, "the source goes on");
+    }
+
+    /// A request with attempts of its own is sent no more often than they
+    /// allow.
+    #[tokio::test]
+    async fn a_requests_own_attempts_bound_its_unexpected_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = HttpRequest::get(HttpService::Slack, "https://slack.com/api/auth.test");
+        let classify = answer_then_ok(dir.path(), &req, 500, usize::MAX);
+        let guard = fast_guard(datalib_etl::stop::StopFlag::default());
+        let (outcome, sends) = send_counted(
+            dir.path(),
+            &req.attempts(1),
+            guard,
+            classify,
+            Default::default(),
+        )
+        .await;
+        assert_eq!(outcome.unwrap().status, 500);
+        assert_eq!(sends, 1);
+    }
+
+    /// A 4xx fails the same way every time: it is handed back at once.
+    #[tokio::test]
+    async fn a_4xx_is_not_sent_again() {
+        for status in [400, 401, 403, 404] {
+            let dir = tempfile::tempdir().unwrap();
+            let req = HttpRequest::get(HttpService::Slack, "https://slack.com/api/auth.test");
+            let classify = answer_then_ok(dir.path(), &req, status, usize::MAX);
+            let guard = fast_guard(datalib_etl::stop::StopFlag::default());
+            let (outcome, sends) =
+                send_counted(dir.path(), &req, guard, classify, Default::default()).await;
+            assert_eq!(outcome.unwrap().status, status);
+            assert_eq!(sends, 1, "{status}");
+        }
+    }
+
+    /// A stop requested while a request waits to be sent again after a 500
+    /// ends the wait at once, as `Interrupted`.
+    #[tokio::test]
+    async fn a_stop_cuts_an_unexpected_answers_wait_short() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = HttpRequest::get(HttpService::Slack, "https://slack.com/api/auth.test");
+        let classify = answer_then_ok(dir.path(), &req, 500, usize::MAX);
+        let stop = datalib_etl::stop::StopFlag::new();
+        // A first wait long enough that only the stop can end this test in time.
+        let long = Duration::from_secs(600);
+        let guard =
+            crate::retry::RetryGuard::new(Duration::from_secs(3600), 100, long, long, stop.clone());
+        let asked = playback::Asked::default();
+        let started = std::time::Instant::now();
+        let request = send_counted(dir.path(), &req, guard, classify, asked.clone());
+        tokio::pin!(request);
+        // Stop once the first send has gone, so the stop lands in the wait.
+        let (outcome, sends) = loop {
+            tokio::select! {
+                done = &mut request => break done,
+                _ = tokio::time::sleep(Duration::from_millis(5)) => {
+                    if asked.count("auth.test") > 0 {
+                        stop.request();
+                    }
+                }
+            }
+        };
+        assert!(
+            matches!(outcome, Err(HttpError::Interrupted { .. })),
+            "got {outcome:?}"
+        );
+        assert_eq!(sends, 1);
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the wait must end on the stop, not run its course"
         );
     }
 

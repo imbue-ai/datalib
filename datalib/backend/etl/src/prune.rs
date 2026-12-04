@@ -399,9 +399,15 @@ mod tests {
 
     async fn record_failed(pool: &SqlitePool, id: &str) {
         let mut tx = pool.begin().await.unwrap();
-        crate::doltlite_raw::record_object_error(&mut tx, "notes", id, "HTTP 500")
-            .await
-            .unwrap();
+        crate::doltlite_raw::record_object_error(
+            &mut tx,
+            "notes",
+            id,
+            "HTTP 500",
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
     }
 

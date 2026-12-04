@@ -12,6 +12,7 @@ use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl_slack_config::InvolvesMe;
 use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::http::LatchkeySettings;
+use datalib_time::IsoOffsetTimestamp;
 use tracing::info;
 
 use super::db::{self, RawDb};
@@ -221,6 +222,7 @@ pub(super) struct InvolvingSearch<'a> {
     pub user_id: &'a str,
     pub latchkey: &'a LatchkeySettings,
     pub progress: &'a datalib_etl::progress::Progress,
+    pub now: &'a IsoOffsetTimestamp,
 }
 
 impl InvolvingSearch<'_> {
@@ -258,7 +260,7 @@ impl InvolvingSearch<'_> {
                         .collect();
                     totals.found += rows.len();
                     self.db
-                        .store_involving_page(&rows, &scope, page.covered.as_ref())
+                        .store_involving_page(&rows, &scope, page.covered.as_ref(), self.now)
                         .await?;
                 }
             }

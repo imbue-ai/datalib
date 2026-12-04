@@ -206,7 +206,7 @@ impl Ctx<'_> {
         let Some(id) = id_of(&me).map(String::from) else {
             anyhow::bail!("Discord's /users/@me names no account");
         };
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.opts.now.clone();
         let tx = self.writes.tx().await?;
         db::write_account(tx, &[(&id, &me)], &now).await?;
         db::delete_other_accounts(tx, &id).await?;
@@ -224,7 +224,7 @@ impl Ctx<'_> {
         };
         let (chosen, problems) = select::dms(&listed, self.opts.sync.dm_conversations.as_deref());
         self.found.config(problems);
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.opts.now.clone();
         let channels: Vec<&Value> = chosen.iter().collect();
         let mut people: BTreeMap<&str, &Value> = BTreeMap::new();
         for person in channels
@@ -259,7 +259,7 @@ impl Ctx<'_> {
             self.opts.sync.all_servers,
         );
         self.found.config(problems);
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.opts.now.clone();
         let rows: Vec<(&str, &Value)> = servers
             .iter()
             .filter_map(|g| Some((id_of(g)?, g)))
@@ -314,12 +314,11 @@ impl Ctx<'_> {
             let (Some(roles), Some(member)) = (roles, member) else {
                 return Ok(None);
             };
-            let now = IsoOffsetTimestamp::now_local();
-            let run_now = self.opts.now.clone();
+            let now = self.opts.now.clone();
             let tx = self.writes.tx().await?;
             db::write_roles(tx, guild_id, &roles, &now).await?;
             db::write_member(tx, &[(guild_id, &member)], &now).await?;
-            db::SWEEPS.record(&mut **tx, &key, &run_now).await?;
+            db::SWEEPS.record(&mut **tx, &key, &now).await?;
             self.writes.wrote(roles.len() as u64 + 1).await?;
         }
         let tx = self.writes.tx().await?;
@@ -379,7 +378,7 @@ impl Ctx<'_> {
                 Some(oldest) if !ends => oldest,
                 _ => self.floor,
             };
-            let now = IsoOffsetTimestamp::now_local();
+            let now = self.opts.now.clone();
             let refs: Vec<&Value> = threads.iter().collect();
             let tx = self.writes.tx().await?;
             db::write_channels(tx, &refs, &now).await?;
@@ -514,8 +513,7 @@ impl Ctx<'_> {
             .filter_map(|m| m.get("thread"))
             .filter(|t| is_thread(t))
             .collect();
-        let now = IsoOffsetTimestamp::now_local();
-        let run_now = self.opts.now.clone();
+        let now = self.opts.now.clone();
         let stamp = match page_read.reread {
             Some(_) => Stamp::FirstSeen,
             None => Stamp::Fetched,
@@ -530,7 +528,7 @@ impl Ctx<'_> {
         coverage::cover(tx, &history_scope(&channel), page_read.span).await?;
         if page_read.refreshed {
             db::SWEEPS
-                .record(&mut **tx, &refresh_key(&channel), &run_now)
+                .record(&mut **tx, &refresh_key(&channel), &now)
                 .await?;
         }
         s.messages += kept.len();
@@ -626,8 +624,11 @@ fn people_in<'a>(messages: &[&'a Value]) -> BTreeMap<&'a str, &'a Value> {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        download(opts, found)
+    })
+    .await
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
