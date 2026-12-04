@@ -127,21 +127,21 @@ fn generate() -> String {
          {}\n\
          # The app's search, grid and document view.\n\
          [[applets]]\ngroup = \"{DOCUMENT_INDEX}\"\nid = \"{DOCUMENT_INDEX}\"\n\
-         command = \"datalib-applet {DOCUMENT_INDEX}\"\n\n\
+         command = \"datalib-applet {DOCUMENT_INDEX}\"\nnetwork = \"any\"\n\n\
          # The contacts app: your own record of who a handle is, which the person\n\
          # chips and search read. `datalib-step help contacts-app`.\n\
          [[applets]]\ngroup = \"{DOCUMENT_INDEX}\"\nid = \"datalib_contacts\"\n\
-         command = \"datalib-applet datalib_contacts\"\n\n\
+         command = \"datalib-applet datalib_contacts\"\nnetwork = \"none\"\n\n\
          # The Annotations app: labels, stars, thumbs and comments on anything, the\n\
          # contacts' labels among them. `datalib-step help annotations-app`.\n\
          [[applets]]\ngroup = \"{DOCUMENT_INDEX}\"\nid = \"datalib_annotations\"\n\
-         command = \"datalib-applet datalib_annotations\"\n\n\
+         command = \"datalib-applet datalib_annotations\"\nnetwork = \"none\"\n\n\
          # The time-series index reads every source's time series, without copying\n\
          # the points, for the charts.\n\
          [[groups]]\nid = \"{TIME_SERIES_INDEX}\"\nname = \"Time Series Index\"\n\n\
          {}\n\
          [[applets]]\ngroup = \"{TIME_SERIES_INDEX}\"\nid = \"{TIME_SERIES_INDEX}\"\n\
-         command = \"datalib-applet {TIME_SERIES_INDEX}\"\n",
+         command = \"datalib-applet {TIME_SERIES_INDEX}\"\nnetwork = \"none\"\n",
         index_step(
             DOCUMENT_INDEX,
             Function::UnifiedGridAndSearchIndex,

@@ -662,6 +662,11 @@ mirror's silence means nothing there, and the service is the one to
 ask. The full column list is in [raw_stores.md](raw_stores.md)
 § "`problems`".
 
+A row with `stage = 'run'` and `reason = 'network_refused'` is not
+about a record: a step that may not reach the network tried to, and
+was refused. Its `scope_key` is `process:<program>`, its `field` the
+call it made, and it sits in `sandbox.sqlite` in the step's folder.
+
 ## Shared rate limits
 
 The mirror and your app spend the same allowance when they use the

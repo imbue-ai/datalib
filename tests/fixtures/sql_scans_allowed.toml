@@ -1566,3 +1566,23 @@ why = "Reads every row by design: the statement has no WHERE."
 statement = "/* sql:whatsapp_render.list_locations */ SELECT message_row_id, latitude, longitude, live_location_final_latitude, live_location_final_longitude, place_name, place_address, url FROM message_location"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:markdown.list_notes */ SELECT id, blake3, size, modified_at, text FROM markdown_files ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A render with no cursor to diff from (the first, or after a reset or a new render version) renders every note. Later renders read the notes they render by key (`markdown.list_notes_named`)."
+
+[[scan]]
+statement = "/* sql:markdown.list_note_paths */ SELECT id FROM markdown_files ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass: every note's path, which a link inside a note is resolved against (markdown_render TRANSLATE.md §\"Links\"). Keys only, no text."
+
+[[scan]]
+statement = "/* sql:markdown.list_image_paths */ SELECT path FROM markdown_attachments INDEXED BY markdown_attachments_by_path ORDER BY path"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass: every image's path, which a link inside a note is resolved against, read from the index on `path`."
+
+[[scan]]
+statement = "/* sql:markdown.read_scan_root */ SELECT id, abs_root FROM markdown_scan_meta ORDER BY id LIMIT 1"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass, of a table of one row."

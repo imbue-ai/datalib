@@ -22,7 +22,9 @@ import zipfile
 TOP = "star_trek_tng_demo_library.datalib"
 
 # The earliest time a zip entry can record: every entry gets it, so the
-# archive is the same bytes for the same stores.
+# archive is the same bytes for the same stores. The notes folder's files
+# are last modified at this time already (`VAULT_MTIME` in
+# `run_sync_pipeline.py`), since a note's date is its file's.
 ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 
 # Where the library's config says its inputs are, as the fixture build
@@ -63,7 +65,11 @@ def is_lock(name):
 
 def pack(root, out):
     """`root` as `TOP/…`, zipped with no time or owner of its own, so the
-    archive is the same bytes for the same stores."""
+    archive is the same bytes for the same stores. A symbolic link (the
+    notes folder under `inputs/` has three) is not packed as a link, since
+    Windows Explorer's unzip makes none: a link to a file is packed as a
+    copy of the file, which the scan reads as the same note, and a link to
+    a folder, which the scan never follows, is left out."""
 
     def entry(arcname, mode):
         info = zipfile.ZipInfo(arcname, date_time=ZIP_EPOCH)
@@ -72,6 +78,7 @@ def pack(root, out):
         info.compress_type = zipfile.ZIP_DEFLATED
         return info
 
+    inside = os.path.realpath(root) + os.sep
     with zipfile.ZipFile(out, "w") as zf:
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames.sort()
@@ -81,8 +88,10 @@ def pack(root, out):
                 if is_lock(name):
                     continue
                 path = os.path.join(dirpath, name)
-                if os.path.islink(path):
-                    raise SystemExit(f"a link in the sample library: {path}")
+                if os.path.islink(path) and not os.path.realpath(path).startswith(
+                    inside
+                ):
+                    raise SystemExit(f"a link out of the sample library: {path}")
                 with open(path, "rb") as f:
                     data = f.read()
                 zf.writestr(entry(f"{rel}/{name}", stat.S_IFREG | 0o644), data)

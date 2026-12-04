@@ -38,6 +38,7 @@ pub const NON_CONTENT_TABLES: &[&str] = &[
     "scan_meta",
     "media_scan_meta",
     "pdf_scan_meta",
+    "markdown_scan_meta",
     "render_cursor",
 ];
 

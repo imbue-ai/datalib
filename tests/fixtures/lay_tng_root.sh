@@ -123,11 +123,13 @@ body="$(cat "$CONFIG_BODY")"
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "'$APPLET_BIN' unified_grid_and_search_index"
+network = "any"
 
 [[applets]]
 group = "unified_time_series_index"
 id = "unified_time_series_index"
 command = "'$APPLET_BIN' unified_time_series_index"
+network = "none"
 EOF
 } > "$OUT_ROOT/config.toml"
 

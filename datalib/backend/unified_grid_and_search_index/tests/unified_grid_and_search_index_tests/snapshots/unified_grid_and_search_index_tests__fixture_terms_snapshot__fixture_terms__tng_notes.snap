@@ -1,0 +1,16 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
+expression: source.render()
+---
+00000000-0000-8070-a9de-01e39618f484  Note
+  title: Captain's log
+00000000-0000-830f-b1bb-611641484238  Note
+  title: Roster
+00000000-0000-83f0-84ba-2866ffc5ea2b  Note
+  title: Captain's log
+00000000-0000-848e-824e-8be851f24e1a  Note
+  title: Spot
+00000000-0000-8a8b-b97f-9bc9dc02c83c  Note
+  title: Medical log
+00000000-0000-8ca4-9bae-01a6b1db131e  Note
+  title: Warp core
