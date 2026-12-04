@@ -7,7 +7,9 @@ use datalib_schema::folds::FoldRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::sections::SectionRow;
 
-use crate::item::Item;
+use std::collections::HashMap;
+
+use crate::item::{Item, RowFacts};
 
 /// One section of a rendered document, in document order. `uuid` is the
 /// section's `data-section-uuid` — a message, a contact — so a row of the
@@ -235,12 +237,14 @@ impl SpelledSection {
 }
 
 /// A document spelled back from what the store keeps of it, section by
-/// section in order: an item drawn from its facts, a whole piece as its
-/// text, layout as its drawing.
+/// section in order: an item drawn from its facts and the grid rows in
+/// `rows` (its own and its reactions'), a whole piece as its text, layout
+/// as its drawing.
 pub fn spell(
     sections: &[SectionRow],
     drawn: &[DrawingRow],
     folds: &[FoldRow],
+    rows: &HashMap<String, RowFacts>,
 ) -> Vec<SpelledSection> {
     let fold_at: std::collections::HashMap<i64, Fold> = folds
         .iter()
@@ -273,7 +277,7 @@ pub fn spell(
             s.seq,
             SpelledSection {
                 uuid: s.uuid.clone(),
-                md: spell_section(s),
+                md: spell_section(s, rows),
                 class: s.class.clone(),
                 fold: None,
             },
@@ -290,8 +294,8 @@ pub fn spell(
 
 /// A section as the store keeps it, drawn: an item from its facts in its
 /// box, anything else as its text.
-fn spell_section(s: &SectionRow) -> String {
-    let Some(item) = Item::of_row(s) else {
+fn spell_section(s: &SectionRow, rows: &HashMap<String, RowFacts>) -> String {
+    let Some(item) = Item::of_row(s, rows) else {
         if let Some(form) = &s.form {
             tracing::warn!(%form, seq = s.seq, "an item in a form this build does not know; drawn as its body");
         }
@@ -559,6 +563,20 @@ pub fn draw_fold_open(class: &str, summary: &str) -> String {
 /// How a fold closes, the blank line after it included.
 pub const FOLD_CLOSE: &str = "</details>\n\n";
 
+/// The grid rows an item in `sections` reads, by uuid: its own and its
+/// reactions'.
+#[cfg(test)]
+pub(crate) fn rows_of(sections: &[Section]) -> HashMap<String, RowFacts> {
+    sections
+        .iter()
+        .filter_map(|s| match (&s.kept, &s.uuid) {
+            (Kept::Item(item), Some(uuid)) => Some(item.rows(uuid)),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,7 +610,7 @@ mod tests {
             "the layout alone"
         );
         assert_eq!(rows[0].text, "Engage.");
-        let spelled = spell(&rows, &drawings, &[]);
+        let spelled = spell(&rows, &drawings, &[], &rows_of(&sections));
         let joined: String = spelled.iter().map(|p| p.md.as_str()).collect();
         assert_eq!(joined, join(&sections));
         let uuids: Vec<Option<&str>> = spelled.iter().map(|p| p.uuid.as_deref()).collect();
@@ -717,7 +735,7 @@ mod tests {
             rows.iter().map(|r| r.class.as_deref()).collect::<Vec<_>>(),
             [Some("msg"), Some("msg")]
         );
-        let spelled = spell(&rows, &drawn("doc", &sections), &[]);
+        let spelled = spell(&rows, &drawn("doc", &sections), &[], &rows_of(&sections));
         assert_eq!(
             spelled
                 .iter()
@@ -737,6 +755,7 @@ mod tests {
             &stored("doc", sections),
             &drawn("doc", sections),
             &folds("doc", sections),
+            &rows_of(sections),
         )
     }
 

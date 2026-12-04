@@ -279,8 +279,6 @@ pub fn feed_chat(
         display: display.to_string(),
         title: None,
         author: Some(ME.to_string()),
-        account: None,
-        project: Some(profile(chat_id).source_label),
         external_id: Some(feed.natural_key),
         source_url: None,
         upstream_account: None,

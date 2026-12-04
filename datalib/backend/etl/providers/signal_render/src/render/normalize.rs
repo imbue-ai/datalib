@@ -84,8 +84,6 @@ pub fn to_chats(parsed: &ParsedSignal, source_id: &str) -> (Vec<NormalizedChat>,
             // "Signal · {recipient}" heading rather than us restating it.
             title: None,
             author: None,
-            account: None,
-            project: None,
             external_id: Some(chat_id.natural_key),
             upstream_account: None,
             // Signal Android backups expose no per-thread web URL.

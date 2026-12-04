@@ -180,7 +180,6 @@ pub fn build(image: &ImageRow, ctx: &Context<'_>) -> Built {
 fn front(photo: &NormalizedPhoto, image: &ImageRow) -> Front {
     Front::new()
         .plain("document_uuid", &photo.uuid)
-        .plain("source_id", &photo.source_id)
         .plain("provider", Provider::Lightroom)
         .plain("kind", photo.kind.as_str())
         .name("name", subject(photo))

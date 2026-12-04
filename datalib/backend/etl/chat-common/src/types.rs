@@ -427,20 +427,11 @@ pub struct NormalizedChat {
     /// still comes from `display`. `None` falls back to the derived
     /// heading — the default for anything that doesn't set it.
     pub title: Option<String>,
-    /// Whose mirror this is, written as `account` in each document's
-    /// front matter: the login's email where the raw store has it
-    /// (see [`crate::account_label`]), never who wrote the thing — a
-    /// page someone else created still belongs to the account that
-    /// downloaded it. `None` for a source with no login at all.
-    pub account: Option<String>,
     /// Who the page is by, where it has a single author (a Claude
     /// project's creator). Surfaced in the chat-level grid_row's
     /// `author`, which is otherwise null — a chat's authors are on its
     /// items.
     pub author: Option<String>,
-    /// Optional sub-group context (matrix workspace, slack
-    /// channel-network). Surfaced in `project`.
-    pub project: Option<String>,
     /// Upstream id used by the source app (matrix room id, WhatsApp
     /// JID, Anthropic conversation UUID, Slack
     /// `{channel_id}:{thread_ts}`). Goes into the chat-level grid_row's

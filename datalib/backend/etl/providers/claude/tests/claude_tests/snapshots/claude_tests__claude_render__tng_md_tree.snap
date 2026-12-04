@@ -7,10 +7,7 @@ expression: bundle
 name: "Holodeck Malfunction Report"
 provider: claude
 source_label: "Claude"
-chat_uuid: 00000000-0000-8305-8a74-7d4a860e0d82
 document_uuid: 00000000-0000-8305-8a74-7d4a860e0d82
-display: "Holodeck Malfunction Report"
-account: "jlpicard@enterprise.starfleet.test"
 external_id: "c0000008-1701-4d00-8000-00000000c008"
 item_count: 13
 ---
@@ -361,14 +358,10 @@ A second look: the arch is the holodeck's exit, and the forest is the Robin Hood
 
 === 00000000-0000-83ab-b990-357eea87eda5 ===
 ---
-name: "Claude Project · Stellar Cartography"
+name: "Stellar Cartography"
 provider: claude
 source_label: "Claude"
-chat_uuid: 00000000-0000-83ab-b990-357eea87eda5
 document_uuid: 00000000-0000-83ab-b990-357eea87eda5
-display: "Stellar Cartography"
-account: "jlpicard@enterprise.starfleet.test"
-project: "Stellar Cartography"
 external_id: "70000002-1701-4d00-8000-000000000702"
 item_count: 3
 ---
@@ -410,10 +403,7 @@ Bearings are given from the ship's current heading, not from galactic north.
 name: "Poisoned: a message with an unreadable stamp"
 provider: claude
 source_label: "Claude"
-chat_uuid: 00000000-0000-84d9-a07c-75bb3c93c654
 document_uuid: 00000000-0000-84d9-a07c-75bb3c93c654
-display: "Poisoned: a message with an unreadable stamp"
-account: "jlpicard@enterprise.starfleet.test"
 external_id: "c0000006-1701-4d00-8000-00000000c006"
 item_count: 2
 ---
@@ -442,11 +432,7 @@ Stardate 47988.1. The chronometer is on ship's time.
 name: "Klingon Diplomatic Greeting Drafting"
 provider: claude
 source_label: "Claude"
-chat_uuid: 00000000-0000-856b-944c-412bf8dca640
 document_uuid: 00000000-0000-856b-944c-412bf8dca640
-display: "Klingon Diplomatic Greeting Drafting"
-account: "jlpicard@enterprise.starfleet.test"
-project: "Bridge Operations"
 external_id: "c0000003-1701-4d00-8000-00000000c003"
 item_count: 4
 ---
@@ -543,10 +529,7 @@ Perfect. Make it so.
 name: "Warp Field Recalibration"
 provider: claude
 source_label: "Claude"
-chat_uuid: 00000000-0000-8731-b6c5-2d66a2c4265c
 document_uuid: 00000000-0000-8731-b6c5-2d66a2c4265c
-display: "Warp Field Recalibration"
-account: "jlpicard@enterprise.starfleet.test"
 external_id: "c0000007-1701-4d00-8000-00000000c007"
 item_count: 6
 ---
@@ -766,10 +749,7 @@ Coil 2 is under threshold; schedule it for recalibration.
 name: "Borg Encryption Signature Lookup"
 provider: claude
 source_label: "Claude"
-chat_uuid: 00000000-0000-882d-b21e-5e54f3f20dbb
 document_uuid: 00000000-0000-882d-b21e-5e54f3f20dbb
-display: "Borg Encryption Signature Lookup"
-account: "jlpicard@enterprise.starfleet.test"
 external_id: "c0000005-1701-4d00-8000-00000000c005"
 item_count: 2
 ---
@@ -868,10 +848,7 @@ Signature 7-of-9-alpha registered 2368-11-02. Counter: rotating phaser modulatio
 name: "Tricorder Image Diagnostic"
 provider: claude
 source_label: "Claude"
-chat_uuid: 00000000-0000-8b06-828d-f59d39f6190d
 document_uuid: 00000000-0000-8b06-828d-f59d39f6190d
-display: "Tricorder Image Diagnostic"
-account: "bcrusher@enterprise.starfleet.test"
 external_id: "c0000004-1701-4d00-8000-00000000c004"
 item_count: 2
 ---
@@ -899,14 +876,10 @@ The readout shows elevated isoboramine (62 ng/mL; reference 35–40) and depress
 
 === 00000000-0000-8da1-84c9-7ed998e5bd85 ===
 ---
-name: "Claude Project · Bridge Operations"
+name: "Bridge Operations"
 provider: claude
 source_label: "Claude"
-chat_uuid: 00000000-0000-8da1-84c9-7ed998e5bd85
 document_uuid: 00000000-0000-8da1-84c9-7ed998e5bd85
-display: "Bridge Operations"
-account: "jlpicard@enterprise.starfleet.test"
-project: "Bridge Operations"
 external_id: "70000001-1701-4d00-8000-000000000701"
 item_count: 4
 ---

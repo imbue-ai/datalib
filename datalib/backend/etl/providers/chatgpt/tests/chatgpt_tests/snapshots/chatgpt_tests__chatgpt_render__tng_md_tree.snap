@@ -7,10 +7,7 @@ expression: bundle
 name: "Sonnet on a Cat Named Spot"
 provider: chatgpt
 source_label: "ChatGPT"
-chat_uuid: 00000000-0000-84b7-85ef-23cb38507f8b
 document_uuid: 00000000-0000-84b7-85ef-23cb38507f8b
-display: "Sonnet on a Cat Named Spot"
-account: "data@enterprise.starfleet.test"
 external_id: "68fa0001-fake-7000-8000-positronic0001"
 item_count: 4
 ---
@@ -71,10 +68,7 @@ Curious. The closing couplet is satisfying. Thank you.
 name: "Risa Survey Briefing"
 provider: chatgpt
 source_label: "ChatGPT"
-chat_uuid: 00000000-0000-869c-aa85-d9b7911f2b27
 document_uuid: 00000000-0000-869c-aa85-d9b7911f2b27
-display: "Risa Survey Briefing"
-account: "data@enterprise.starfleet.test"
 external_id: "68fa0005-fake-7000-8000-positronic0005"
 item_count: 15
 ---
@@ -269,10 +263,7 @@ Four surveys of Risa are on record; the most recent was led by the USS Enterpris
 name: "Holodeck Cave on Risa"
 provider: chatgpt
 source_label: "ChatGPT"
-chat_uuid: 00000000-0000-86dd-be81-c87daeff7764
 document_uuid: 00000000-0000-86dd-be81-c87daeff7764
-display: "Holodeck Cave on Risa"
-account: "data@enterprise.starfleet.test"
 external_id: "68fa0004-fake-7000-8000-positronic0004"
 item_count: 2
 ---
@@ -307,10 +298,7 @@ If you have a specific resort in mind, feel free to ask!
 name: "I have been reviewing the Daystrom Institute archives on subspace harmonic stabilization, and I'm increasingly convinced that our current dilithium recrystallization approach is a dead end for sustained warp 9+ travel. The original Cochrane equations assume a near-uniform subspace medium, but the Romulan border surveys from stardate 41153 onward show clear evidence of localized subspace shear that the standard recrystallization lattice cannot absorb without micro-fractures propagating along the c-axis. I've been sketching out an alternative: a layered dilithium/trilithium composite with an active feedback loop driven by the warp coil sensor array, similar in spirit to the adaptive optics work the Vulcan Science Academy published last year. The catch is that trilithium is wildly unstable above 1.8K, so we'd need a containment field two orders of magnitude tighter than anything currently flying. Before I take this to Geordi, I want a sanity check from someone who isn't on the engineering team. Does any of this have legs, or am I chasing a phantom?"
 provider: chatgpt
 source_label: "ChatGPT"
-chat_uuid: 00000000-0000-888f-8dff-2bdaf3aa5faa
 document_uuid: 00000000-0000-888f-8dff-2bdaf3aa5faa
-display: "I have been reviewing the Daystrom Institute archives on subspace harmonic stabilization, and I'm increasingly convinced that our current dilithium recrystallization approach is a dead end for sustained warp 9+ travel. The original Cochrane equations assume a near-uniform subspace medium, but the Romulan border surveys from stardate 41153 onward show clear evidence of localized subspace shear that the standard recrystallization lattice cannot absorb without micro-fractures propagating along the c-axis. I've been sketching out an alternative: a layered dilithium/trilithium composite with an active feedback loop driven by the warp coil sensor array, similar in spirit to the adaptive optics work the Vulcan Science Academy published last year. The catch is that trilithium is wildly unstable above 1.8K, so we'd need a containment field two orders of magnitude tighter than anything currently flying. Before I take this to Geordi, I want a sanity check from someone who isn't on the engineering team. Does any of this have legs, or am I chasing a phantom?"
-account: "data@enterprise.starfleet.test"
 external_id: "68fa0003-fake-7000-8000-positronic0003"
 item_count: 2
 ---
@@ -339,10 +327,7 @@ The premise has merit, but the trilithium containment problem is the load-bearin
 name: "Polynomial Fit for Sensor Calibration"
 provider: chatgpt
 source_label: "ChatGPT"
-chat_uuid: 00000000-0000-893e-9200-2f457298a582
 document_uuid: 00000000-0000-893e-9200-2f457298a582
-display: "Polynomial Fit for Sensor Calibration"
-account: "data@enterprise.starfleet.test"
 external_id: "68fa0002-fake-7000-8000-positronic0002"
 item_count: 3
 ---

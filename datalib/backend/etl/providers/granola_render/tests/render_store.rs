@@ -140,7 +140,7 @@ async fn each_meeting_becomes_a_chat_with_every_turn() {
             ("Me", "Then we shall find out."),
         ]
     );
-    assert_eq!(chat.account.as_deref(), Some(PICARD));
+    assert!(chat.account_handles.iter().any(|h| h.value() == PICARD));
 }
 
 /// A new transcript for one meeting names that meeting, and only it.

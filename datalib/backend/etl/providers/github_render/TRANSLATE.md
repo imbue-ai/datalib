@@ -16,8 +16,8 @@ crate reads the raw tables into it (`src/render/parse.rs`), mints the ids
 
 ## Markdown layout
 
-1. **Front matter** — `provider`, `repo`, `pr_number`, `title`, `state`,
-   `author`, `created_at`, `updated_at`, `merged_at`, `head_sha`,
+1. **Front matter** — `provider`, `repo`, `pr_number`, `name`, `state`,
+   `author`, `created_at`, `modified_at`, `merged_at`, `head_sha`,
    `base_sha`, `head_ref`, `base_ref`.
 2. **Title** — `{title} (#{num})` as the page title, with a ↗ link to
    the PR, then a one-line

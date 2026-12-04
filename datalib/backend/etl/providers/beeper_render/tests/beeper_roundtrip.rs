@@ -239,8 +239,8 @@ async fn each_room_renders_one_document() -> Result<()> {
         "{march}"
     );
     assert!(
-        march.contains("project: \"tng-picard-account-uuid\""),
-        "{march}"
+        !march.contains("\nproject: "),
+        "the account is the tree's, not the front matter's: {march}"
     );
     let riker = md_of(&docs, "Google Chat", "");
     assert!(
