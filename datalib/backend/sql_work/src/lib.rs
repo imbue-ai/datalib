@@ -56,6 +56,10 @@ pub const CENSUS_ENV: &str = datalib_env::DATALIB_SQL_CENSUS;
 /// The longest statement text a line carries.
 const SQL_CHARS: usize = 4_000;
 
+/// The most parameter shapes a line names; a batched insert binds tens of
+/// thousands.
+const PARAM_SHAPES: usize = 64;
+
 /// The table-valued functions a statement is handed a set of keys through.
 /// A loop over one visits the keys, not a table.
 const SET_FUNCTIONS: [&str; 2] = ["json_each", "json_tree"];
@@ -237,7 +241,7 @@ fn say(work: &Work, sql: &str, file: &str, expanded: &str, loops: &[(&str, u64)]
     let shown: String = shown.split_whitespace().collect::<Vec<_>>().join(" ");
     let shown: String = shown.chars().take(SQL_CHARS).collect();
     let params = match params::shapes(sql, expanded) {
-        Some(shapes) => shapes.join(", "),
+        Some(shapes) => params::listed(&shapes, PARAM_SHAPES),
         None => "(unread)".to_string(),
     };
     let msg = format!(

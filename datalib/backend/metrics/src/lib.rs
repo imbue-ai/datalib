@@ -121,6 +121,23 @@ pub const SQL_MICROSECONDS: &str = "sql_microseconds_total";
 /// (x=?)`), which names the index it read.
 pub const SQL_LOOP_ROWS_SCANNED: &str = "sql_loop_rows_scanned_total";
 
+/// The series a step reports once, as it ends: what its statements did.
+/// Its invocation's metric row is all there is of one, so the run store
+/// keeps no samples of them, and the sync dashboard, which charts samples,
+/// draws none.
+pub const REPORTED_AT_END: [&str; 5] = [
+    SQL_RUNS,
+    SQL_ROWS,
+    SQL_ROWS_SCANNED,
+    SQL_MICROSECONDS,
+    SQL_LOOP_ROWS_SCANNED,
+];
+
+/// Whether the run store keeps samples of a series beside its newest value.
+pub fn is_sampled(name: &str) -> bool {
+    !REPORTED_AT_END.contains(&name)
+}
+
 /// Whether a series is a running total — a counter — by the naming rule
 /// above. `GET /metrics` types a series by this, and the runner warns
 /// when one goes down within a step's attempt.
