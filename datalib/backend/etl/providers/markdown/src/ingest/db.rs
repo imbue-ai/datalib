@@ -12,14 +12,16 @@ use datalib_etl_files::file_checkpoint;
 use datalib_problems::{Outcome, Problem};
 use datalib_time::IsoOffsetTimestamp;
 
-use super::schema_raw::{full_ddl, MarkdownFileRow, MarkdownScanMetaRow, MARKDOWN_FILES};
+use super::schema_raw::{
+    full_ddl, MarkdownAttachmentRow, MarkdownFileRow, MarkdownScanMetaRow, MARKDOWN_FILES,
+};
 use datalib_sql::sql;
 
 pub fn db_path_for(raw_dir: &Path) -> PathBuf {
     datalib_etl::raw_layout::entities_db(raw_dir)
 }
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl());
 
 impl RawDb {
     /// Record where this scan ran. A root that did not move commits
@@ -58,7 +60,44 @@ impl RawDb {
         Ok(())
     }
 
-    /// Delete the note of a file that is gone, with its sidecar row, its
+    /// Store an image's bytes in the blob store, then its row and the
+    /// file's stamp in one transaction: the bytes are committed before
+    /// any row names them.
+    pub async fn write_attachment(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        content_type: Option<&str>,
+        scope: &str,
+        file: &ScannedFile,
+    ) -> Result<()> {
+        let blake3 = self
+            .cas()
+            .put(bytes, content_type)
+            .await
+            .with_context(|| format!("put {path} in the blob store"))?;
+        let row = MarkdownAttachmentRow::new(path, blake3);
+        let mut tx = self.pool().begin().await.context("begin image tx")?;
+        sql!(
+            "markdown.write_attachment",
+            "INSERT INTO markdown_attachments (id, folder, path, blake3) VALUES (?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET blake3 = excluded.blake3
+             WHERE blake3 IS NOT excluded.blake3"
+        )
+        .query()
+        .bind(&row.id)
+        .bind(&row.folder)
+        .bind(&row.path)
+        .bind(&row.blake3)
+        .execute(&mut *tx)
+        .await
+        .context("write markdown_attachments")?;
+        file_checkpoint::record_file_with_problem(&mut tx, scope, file, None).await?;
+        tx.commit().await.context("commit image tx")?;
+        Ok(())
+    }
+
+    /// Delete the note or image of a file that is gone, with its sidecar row, its
     /// problems and its row in `ingested_files` — in one transaction, so a
     /// crash leaves the file stamped and the next run retries.
     pub async fn delete_file(&self, scope: &str, rel: &str) -> Result<()> {
@@ -72,12 +111,17 @@ impl RawDb {
                 "markdown.delete_file.delete_markdown_files_bookkeeping",
                 "DELETE FROM markdown_files_bookkeeping WHERE id = ?"
             ),
+            sql!(
+                "markdown.delete_file.delete_markdown_attachments",
+                "DELETE FROM markdown_attachments INDEXED BY markdown_attachments_by_path
+                  WHERE path = ?"
+            ),
         ] {
             sql.query()
                 .bind(rel)
                 .execute(&mut *tx)
                 .await
-                .context("delete a note")?;
+                .context("delete a note or an image")?;
         }
         datalib_etl::prune::delete_record_problems_in_tx(&mut tx, MARKDOWN_FILES, rel).await?;
         file_checkpoint::delete_file_stamp(&mut tx, scope, rel).await?;
@@ -105,16 +149,98 @@ impl RawDb {
         }))
     }
 
-    /// Every stored note, or the ones `only` names, in path order.
-    pub async fn notes(&self, only: Option<&HashSet<String>>) -> Result<Vec<MarkdownFileRow>> {
-        let rows = sql!(
-            "markdown.list_notes",
-            "SELECT id, blake3, size, modified_at, text FROM markdown_files ORDER BY id"
+    /// The path of every note and of every image, each in path order.
+    pub async fn paths(&self) -> Result<(Vec<String>, Vec<String>)> {
+        let notes = sql!(
+            "markdown.list_note_paths",
+            "SELECT id FROM markdown_files ORDER BY id"
         )
-        .query()
+        .query_scalar()
         .fetch_all(self.pool())
         .await
-        .context("read markdown_files")?;
+        .context("read markdown_files' paths")?;
+        let images = sql!(
+            "markdown.list_image_paths",
+            "SELECT path FROM markdown_attachments INDEXED BY markdown_attachments_by_path
+              ORDER BY path"
+        )
+        .query_scalar()
+        .fetch_all(self.pool())
+        .await
+        .context("read markdown_attachments' paths")?;
+        Ok((notes, images))
+    }
+
+    /// The image rows `ids` name, those still held.
+    pub async fn attachments(&self, ids: &[String]) -> Result<Vec<MarkdownAttachmentRow>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = sql!(
+            "markdown.list_attachments_named",
+            "SELECT id, folder, path, blake3 FROM markdown_attachments
+              WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id"
+        )
+        .query()
+        .bind(serde_json::to_string(ids)?)
+        .fetch_all(self.pool())
+        .await
+        .context("read markdown_attachments")?;
+        Ok(rows
+            .into_iter()
+            .map(|r| MarkdownAttachmentRow {
+                id: r.get("id"),
+                folder: r.get("folder"),
+                path: r.get("path"),
+                blake3: r.get("blake3"),
+            })
+            .collect())
+    }
+
+    /// The notes whose text, ASCII-lowercased, holds any of `words`.
+    pub async fn notes_mentioning(&self, words: &[String]) -> Result<Vec<String>> {
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        sql!(
+            "markdown.list_notes_mentioning",
+            "SELECT id FROM markdown_files
+              WHERE EXISTS (SELECT 1 FROM json_each(?)
+                             WHERE instr(lower(markdown_files.text), value) > 0)"
+        )
+        .query_scalar()
+        .bind(serde_json::to_string(words)?)
+        .fetch_all(self.pool())
+        .await
+        .context("find the notes that mention a name")
+    }
+
+    /// Every stored note, or the ones `only` names, in path order.
+    pub async fn notes(&self, only: Option<&HashSet<String>>) -> Result<Vec<MarkdownFileRow>> {
+        let rows = match only {
+            None => sql!(
+                "markdown.list_notes",
+                "SELECT id, blake3, size, modified_at, text FROM markdown_files ORDER BY id"
+            )
+            .query()
+            .fetch_all(self.pool())
+            .await
+            .context("read markdown_files")?,
+            Some(ids) => {
+                let mut ids: Vec<&String> = ids.iter().collect();
+                ids.sort();
+                sql!(
+                    "markdown.list_notes_named",
+                    "SELECT id, blake3, size, modified_at, text FROM markdown_files
+                      WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id"
+                )
+                .query()
+                .bind(serde_json::to_string(&ids)?)
+                .fetch_all(self.pool())
+                .await
+                .context("read markdown_files")?
+            }
+        };
         Ok(rows
             .into_iter()
             .map(|r| MarkdownFileRow {
@@ -124,7 +250,6 @@ impl RawDb {
                 modified_at: r.get("modified_at"),
                 text: r.get("text"),
             })
-            .filter(|row| only.is_none_or(|ids| ids.contains(&row.id)))
             .collect())
     }
 }

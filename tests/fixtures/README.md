@@ -100,6 +100,9 @@ render step for each, and syncs it. A fixture gets in one of four ways:
   read a person's own folder. The copies are real files, because a
   sandbox's inputs are links and some readers follow none, and they are
   the library's `inputs/` too.
+  The markdown notes folder is copied the same way and then given the
+  symbolic links its manifest lists, since Bazel turns every file into
+  a link and follows a link to a folder.
 - **A spec expanded into a backup.** Signal's and WhatsApp's fixtures
   are a JSON spec; `signal-make-fixture` and `whatsapp-make-fixture`
   turn each into an encrypted backup in the data root, which the
@@ -157,6 +160,7 @@ table is in `:ingested_tng`.
 | `sms_backup_restore` | `P/sms_backup_restore/tests/fixtures/sms_backup_restore_tng/` | files |
 | `facebook` | `P/facebook/tests/fixtures/facebook_tng/` | files |
 | `pdf` | `P/pdf/tests/fixtures/pdf_tng/` | files, written by [`make_pdf_fixtures.py`](make_pdf_fixtures.py) |
+| `markdown` | `P/markdown/tests/fixtures/markdown_tng/`, and the symbolic links `markdown_tng_links.json` lists beside it | files: notes, images and links; every file last modified at 1980-01-01T00:00:00 UTC (`VAULT_MTIME` in [`run_sync_pipeline.py`](run_sync_pipeline.py)) |
 | `claude_code` | `P/claude_code/tests/fixtures/claude_code_tng/` | files, written by [`make_claude_code_fixtures.py`](make_claude_code_fixtures.py) |
 | `codex` | `P/codex/tests/fixtures/codex_tng/` | files, written by [`make_codex_fixtures.py`](make_codex_fixtures.py) |
 | `calendar` | `P/calendar/tests/fixtures/calendar_tng/` | files (two `.ics` calendars) |

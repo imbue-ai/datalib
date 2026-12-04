@@ -398,11 +398,6 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads the partial index `row_people_accounts` whole by design: it holds only the account lines, one or two per document of a source that names its account, and `account_handles` is rewritten whole from them each pass."
 
 [[scan]]
-statement = "/* sql:signal_render.count_messages_of_missing_chats */ SELECT i.chat_id, COUNT(*) FROM chat_items i WHERE NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = i.chat_id) GROUP BY i.chat_id ORDER BY i.chat_id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Suspect: once per render pass this reads every chat item to find ones whose chat is gone, whatever changed."
-
-[[scan]]
 statement = "/* sql:etl.prune.list_ids_in_scope */ SELECT id FROM chat_items"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -988,9 +983,9 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once per render pass: the render store's own problems by severity, a few rows beside the documents."
 
 [[scan]]
-statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, document_uuid FROM documents UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM data_nodes n WHERE n.owner_uuid = n.uuid AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.document_uuid = n.uuid)"
+statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, document_uuid FROM documents UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM grid_rows n INDEXED BY grid_rows_node_rows WHERE n.document_uuid IS NULL AND n.owner_uuid = n.uuid"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Reads every row by design: the statement has no WHERE that an index answers. Once a pass, every document and every node that owns itself the index holds, by source: all of `documents`, and all of `data_nodes` with a lookup in `documents` for each node that owns itself."
+why = "Reads every row by design: the statement has no WHERE that an index answers. Once a pass, every document and every node that owns itself the index holds, by source: all of `documents`, and all of `grid_rows_node_rows`, the partial index of the rows of nodes no document has as a row."
 
 [[scan]]
 statement = "/* sql:etl.time_series.list_sources */ SELECT source_id, store, commit_hash FROM time_series_sources ORDER BY source_id"
@@ -1518,6 +1513,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "What is walked is the recursion's own rows, one per conversation; each is found by a seek past the one before it."
 
 [[scan]]
+statement = "/* sql:signal_render.count_messages_of_missing_chats */ WITH RECURSIVE named(chat_id) AS ( SELECT min(chat_id) FROM chat_items INDEXED BY chat_items_by_chat UNION ALL SELECT (SELECT min(chat_id) FROM chat_items INDEXED BY chat_items_by_chat WHERE chat_id > named.chat_id) FROM named WHERE named.chat_id IS NOT NULL ) SELECT n.chat_id, (SELECT COUNT(*) FROM chat_items INDEXED BY chat_items_by_chat WHERE chat_id = n.chat_id) FROM named n WHERE n.chat_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = n.chat_id) ORDER BY n.chat_id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "What is walked is the recursion's own rows, one per chat; each is found by a seek past the one before it, and only a chat that `chats` lacks has its messages counted. Once per render pass."
+
+[[scan]]
 statement = "/* sql:core.read_remote_media_allows */ SELECT allow_uuid, scope, key, created_at_utc, tz_offset FROM remote_media_allow"
 files = ["*/remote_media.doltlite_db"]
 why = "Each ingest run reads every allow row: one row per decision a person made by hand, so the table stays small."
@@ -1566,3 +1566,23 @@ why = "Reads every row by design: the statement has no WHERE."
 statement = "/* sql:whatsapp_render.list_locations */ SELECT message_row_id, latitude, longitude, live_location_final_latitude, live_location_final_longitude, place_name, place_address, url FROM message_location"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:markdown.list_notes */ SELECT id, blake3, size, modified_at, text FROM markdown_files ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A render with no cursor to diff from (the first, or after a reset or a new render version) renders every note. Later renders read the notes they render by key (`markdown.list_notes_named`)."
+
+[[scan]]
+statement = "/* sql:markdown.list_note_paths */ SELECT id FROM markdown_files ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass: every note's path, which a link inside a note is resolved against (markdown_render TRANSLATE.md §\"Links\"). Keys only, no text."
+
+[[scan]]
+statement = "/* sql:markdown.list_image_paths */ SELECT path FROM markdown_attachments INDEXED BY markdown_attachments_by_path ORDER BY path"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass: every image's path, which a link inside a note is resolved against, read from the index on `path`."
+
+[[scan]]
+statement = "/* sql:markdown.read_scan_root */ SELECT id, abs_root FROM markdown_scan_meta ORDER BY id LIMIT 1"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass, of a table of one row."

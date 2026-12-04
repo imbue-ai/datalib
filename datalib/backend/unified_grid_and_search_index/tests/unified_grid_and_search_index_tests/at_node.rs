@@ -13,7 +13,9 @@ use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
 
 use crate::dolt_backend_integration::{unique_db_path, writer};
-use crate::places::{channel, container, plan, row, stamp, sync, thread_in, workspace, SOURCE};
+use crate::places::{
+    channel, container, node_document, plan, row, stamp, sync, thread_in, workspace, SOURCE,
+};
 
 const WS: &str = "00000000-0000-8000-a000-000000000001";
 const BRIDGE: &str = "00000000-0000-8000-a000-000000000002";
@@ -81,17 +83,12 @@ fn documents() -> Vec<RenderedDocument> {
 
 /// A page is a document, read together and a place.
 fn page_under(uuid: &str, parent: Option<&str>, minute: u32) -> RenderedDocument {
-    let mut doc = thread_in(WS, BRIDGE, uuid, minute);
     let mut page = DataNodeRow::new(uuid, uuid, SOURCE, datalib_schema::kinds::Kind::new("Page"))
         .place()
         .read_together();
     page.parent_uuid = parent.map(String::from);
     page.place_uuid = parent.map(String::from);
-    doc.rows[0].parent_uuid = parent.map(String::from);
-    doc.rows[0].place_uuid = parent.map(String::from);
-    doc.rows[0].read_uuid = None;
-    doc.data_nodes = vec![page];
-    doc
+    node_document(page, minute)
 }
 
 async fn library() -> DoltRepo {

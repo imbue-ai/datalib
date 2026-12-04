@@ -55,6 +55,7 @@ locks = ["index"]
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
+network = "any"
 ```
 
 **A group** is one thing on the Manage screen: an `id`, an optional
@@ -119,7 +120,8 @@ step's own `env`. `datalib-step` reads three knobs from it:
 **An applet** is a server the http gateway spawns on demand. Its `id`
 is the mount prefix and a JavaScript identifier, unique on its own and
 not composed; `group` on an applet only says which Manage row it is
-filed under.
+filed under. Its `network` works as a step's (§"What a step may reach:
+`network`").
 
 **A diff group** is a group of `type = "diff"`: it mirrors nothing
 itself and renders what changed in another source's raw store between
@@ -543,8 +545,9 @@ A step's `network` is `"none"` or `"any"`, and left out it is
 it, and every process it starts, cannot open an internet socket: not
 to another machine, not to `localhost`. A unix socket still works, and
 so does everything else. A program that tries fails with "Operation
-not permitted" (`EPERM`), the step fails as any failed call would make
-it, and nothing it would have sent leaves the machine.
+not permitted" (`EPERM`) and carries on however it handles that, most
+often by failing the step; nothing it would have sent leaves the
+machine.
 
 How the runner holds the process (`datalib/backend/step_sandbox/`):
 
@@ -558,8 +561,39 @@ How the runner holds the process (`datalib/backend/step_sandbox/`):
 
 Neither needs a privilege, and a program cannot undo either. The
 `--prepare`, `--check` and other verb runs of a step go through the
-same start, so they are held to the same `network`. An applet is not
-held at all yet.
+same start, so they are held to the same `network`.
+
+**A refused attempt is reported.** For each one the runner writes an
+error line in the step's log, naming the program, its pid and what it
+tried, and an error row in `sandbox.sqlite` in the step's folder: stage
+`run`, reason `network_refused`, scope `process:<program>`, the call as
+its `field`. That file is read with the step's own problems, so the row
+shows in the problems grid and in the Manage count (counted with the
+source's render, `CountedBy::of`; a step with no count of its own, such
+as the index or the embedding map, has it in the grid and the log
+only). The runner never clears it: a person mutes a row once they have
+seen it. What each platform can say:
+
+- **Linux** reports every refused call, as `socket(AF_INET,
+  SOCK_STREAM)`. The filter stops the call and hands it to a thread of
+  the runner, which records it and answers `EPERM`
+  (`SECCOMP_RET_USER_NOTIF`, Linux 5.8). No address is known yet when a
+  socket is created.
+- **macOS** reports what the kernel's log says, which `log stream`
+  reads back by a tag each start's profile carries:
+  `network-outbound remote:*:443`, with the address left out. The log
+  has every refusal of an Apple program (`curl`, `nc`, `python3` under
+  `/usr/bin`), but of any other program only the refusals that repeat
+  one of the same kind; a program of ours that tries once goes
+  unreported. Inside a sandbox the runner was told of
+  (`DATALIB_OUTER_SANDBOX`), nothing is held, so nothing is reported.
+
+An `[[applets]]` entry's `network` means the same, and the server's
+applet gateway starts the applet the same way. An applet listens on a
+unix socket the gateway names (`--socket`), so `"none"` costs it
+nothing it needs ([`applets.md`](applets.md) §"What a command has to
+do"). A refused attempt of an applet's is an error line in the server's
+log, naming the applet; an applet has no step folder to keep a row in.
 
 `network` is not in the fingerprint: changing it runs nothing again.
 
@@ -708,7 +742,7 @@ download …` command lines become groups and steps, retired type words become t
 `common.input_path` / `common.raw_path` become method tables with
 their own `path` (`convert.rs`). The rewrite is value-level, so comments do not
 survive. The loader and `datalib-step` recognize the old shapes only
-well enough to name the tool. Nineteen rewrites are made without asking,
+well enough to name the tool. Twenty rewrites are made without asking,
 all text edits that keep comments, and each refuses a result that would
 drop an entry the original ran, other than one it exists to take out. They are listed, in this
 order, in `datalib_migrate_config::UNATTENDED`, which `datalib-http` runs
@@ -883,6 +917,13 @@ the next would put the first back:
     needs the rewrite cannot know; every other `datalib-step` step gets
     `network = "none"`. A step whose `command` spans lines is refused,
     naming it.
+20. Each applet's network (`upgrade_applet_network`,
+    `applet_network.rs`): in a file that has applets and none writes
+    `network`, each applet gets the `network` that keeps it doing what
+    it did. `datalib-applet unified_grid_and_search_index` gets
+    `network = "any"`, since it fetches the search model, as does an
+    applet of another program; every other `datalib-applet` applet gets
+    `network = "none"`.
 
 `datalib-migrate-config` is Datalib's own migration tool, and it may
 know `datalib-step`: most of its rewrites are about `datalib-step`'s

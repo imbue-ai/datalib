@@ -68,6 +68,7 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     .named(Some(channel.to_string()));
     let mut thread = DataNodeRow::new(md, md, "slack", Kind::new("Slack Thread"));
     thread.parent_uuid = Some(channel_uuid);
+    rows[0].parent_uuid = thread.parent_uuid.clone();
     let store = IndexedMarkdownStore::open(tree).unwrap();
     store
         .put_nodes(&[RenderedNode::new(

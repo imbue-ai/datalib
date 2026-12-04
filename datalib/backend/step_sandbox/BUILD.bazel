@@ -1,10 +1,11 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# Holds a step's process to its config entry's `network`. The runner and
-# nothing else links it.
+# Holds a step's or an applet's process to its config entry's `network`,
+# and reports what it refuses.
+# The runner and the server's applet gateway link it.
 rust_library(
     name = "datalib_step_sandbox",
-    srcs = ["src/lib.rs"],
+    srcs = glob(["src/*.rs"]),
     crate_name = "datalib_step_sandbox",
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
@@ -13,6 +14,7 @@ rust_library(
         "//datalib/backend/env:datalib_env",
     ] + select({
         "@platforms//os:linux": ["@datalib_crates//:libc"],
+        "@platforms//os:macos": ["@datalib_crates//:serde_json"],
         "//conditions:default": [],
     }),
 )

@@ -30,8 +30,9 @@ use super::{calendly, google, ics, ids};
 /// written as HTML began to read as text; 12 when each calendar was
 /// emitted once rather than copied into every event; 13 when an "Added"
 /// or "Last changed" the service wrote in `Z` kept it; 14 when the
-/// account became one card under the source's `People`.
-pub const RENDER_VERSION: u32 = 14;
+/// account became one card under the source's `People`; 15 when an
+/// event's node stopped naming the account its row does not.
+pub const RENDER_VERSION: u32 = 15;
 
 /// A calendar as its events need it.
 #[derive(Debug, Clone)]

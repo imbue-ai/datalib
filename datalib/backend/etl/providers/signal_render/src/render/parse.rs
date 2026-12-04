@@ -371,11 +371,25 @@ async fn load_chats(pool: &sqlx::SqlitePool) -> Result<HashMap<String, ParsedCha
 }
 
 async fn load_orphan_chats(pool: &sqlx::SqlitePool) -> Result<Vec<(String, i64)>> {
+    // `named` finds each distinct `chat_id` with one seek of the index, as
+    // SQLite's own DISTINCT would walk every entry: a run costs a seek per
+    // chat, plus the messages of the chats that are gone.
     sql!(
         "signal_render.count_messages_of_missing_chats",
-        "SELECT i.chat_id, COUNT(*) FROM chat_items i \
-         WHERE NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = i.chat_id) \
-         GROUP BY i.chat_id ORDER BY i.chat_id"
+        "WITH RECURSIVE named(chat_id) AS (
+             SELECT min(chat_id) FROM chat_items INDEXED BY chat_items_by_chat
+             UNION ALL
+             SELECT (SELECT min(chat_id) FROM chat_items INDEXED BY chat_items_by_chat
+                      WHERE chat_id > named.chat_id)
+               FROM named WHERE named.chat_id IS NOT NULL
+         )
+         SELECT n.chat_id,
+                (SELECT COUNT(*) FROM chat_items INDEXED BY chat_items_by_chat
+                  WHERE chat_id = n.chat_id)
+           FROM named n
+          WHERE n.chat_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = n.chat_id)
+          ORDER BY n.chat_id"
     )
     .query_as()
     .fetch_all(pool)
@@ -781,7 +795,9 @@ mod load_tests {
     use datalib_etl::blob_cas::CasEdgeRow;
     use datalib_etl::bulk::SQLITE_MAX_VARIABLES;
     use datalib_etl::doltlite_raw::WirePayloadRow;
-    use datalib_etl_signal::ingest::schema_raw::{ChatItemAttachmentRow, ChatItemRow, ChatRow};
+    use datalib_etl_signal::ingest::schema_raw::{
+        ChatItemAttachmentRow, ChatItemRow, ChatRow, CHAT_ITEMS_BY_CHAT_INDEX_DDL,
+    };
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::str::FromStr;
 
@@ -833,7 +849,11 @@ mod load_tests {
             .connect_with(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
             .await
             .unwrap();
-        for ddl in [ChatRow::ddl(), ChatItemRow::ddl()] {
+        for ddl in [
+            ChatRow::ddl(),
+            ChatItemRow::ddl(),
+            CHAT_ITEMS_BY_CHAT_INDEX_DDL.to_string(),
+        ] {
             Sql::dynamic(test_sql_id!(), ddl)
                 .query()
                 .execute(&pool)
@@ -853,6 +873,66 @@ mod load_tests {
             load_orphan_chats(&pool).await.unwrap(),
             [("stargazer".to_string(), 2)]
         );
+    }
+
+    /// Finding the messages whose chat is gone walked every message in the
+    /// backup on every render, a run where nothing changed included. It
+    /// costs a seek per chat, and the orphans' own messages.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn finding_messages_whose_chat_is_gone_walks_chats_not_messages() {
+        const MESSAGES: i64 = 2_000;
+        // Counting covers only connections opened after it starts.
+        datalib_sql_work::budget::start_counting();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
+            .await
+            .unwrap();
+        for ddl in [
+            ChatRow::ddl(),
+            ChatItemRow::ddl(),
+            CHAT_ITEMS_BY_CHAT_INDEX_DDL.to_string(),
+        ] {
+            Sql::dynamic(test_sql_id!(), ddl)
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        test_sql!(
+            "INSERT INTO chats (id, recipient_id, payload) VALUES \
+            ('enterprise', 'picard', '{}'), ('defiant', 'sisko', '{}')"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+        test_sql!("WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)
+             INSERT INTO chat_items (id, chat_id, author_id, date_sent, payload)
+             SELECT chat || value, chat, 'worf', value, '{}'
+               FROM s, (SELECT 'enterprise' AS chat UNION ALL SELECT 'defiant')").query()
+        .bind(MESSAGES)
+        .execute(&pool)
+        .await
+        .unwrap();
+        test_sql!(
+            "INSERT INTO chat_items (id, chat_id, author_id, date_sent, payload) VALUES \
+            ('s1', 'stargazer', 'picard', 1, '{}'), ('s2', 'stargazer', 'picard', 2, '{}')"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let (orphans, statements) = datalib_sql_work::Budget::rows_scanned(50)
+            .check("the messages whose chat is gone", load_orphan_chats(&pool))
+            .await;
+
+        assert_eq!(orphans.unwrap(), [("stargazer".to_string(), 2)]);
+        let counted = statements.get("signal_render.count_messages_of_missing_chats");
+        assert_eq!(counted.map(|w| w.runs), Some(1), "{statements:?}");
     }
 }
 

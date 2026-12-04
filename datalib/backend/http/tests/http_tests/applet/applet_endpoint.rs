@@ -287,10 +287,10 @@ async fn an_applet_that_never_binds_is_bounded() {
     );
     assert!(waited < bound * 20, "boot waited {waited:?}");
     let err = view["applet_errors"]["hang"].as_str().unwrap();
-    assert!(err.contains("did not report a listening port"), "{err}");
+    assert!(err.contains("did not print DATALIB_APPLET_READY"), "{err}");
 }
 
-/// Readiness is the line the applet prints on stdout, not an open port.
+/// Readiness is the line the applet prints on stdout, not an open socket.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listening_applet_that_never_announces_is_not_adopted() {
     let tmp = tempfile::tempdir().unwrap();
@@ -310,7 +310,10 @@ async fn a_listening_applet_that_never_announces_is_not_adopted() {
     let (_, view) = get_json(&app, "/api/frontend").await;
 
     let err = view["applet_errors"]["mute"].as_str().unwrap_or_default();
-    assert!(err.contains("listening port"), "{view}");
+    assert!(
+        err.contains("without printing DATALIB_APPLET_READY"),
+        "{view}"
+    );
     // …and nothing is proxied to it, however alive it looked.
     let (status, _) = get_json(&app, "/applet/mute/channels").await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
@@ -437,7 +440,10 @@ fn starts(log: &Path, id: &str) -> usize {
 }
 
 fn applet_stanza(id: &str, command: &str, workspace: Option<&str>) -> String {
-    let mut s = format!("[[applets]]\nid = \"{id}\"\ncommand = \"{command}\"\n[applets.params]\ntree = \"slack/rendered_md\"\n");
+    // `network` written, so the server's upgrade at boot leaves the
+    // entry as the test wrote it, and a later save of the same text
+    // changes nothing.
+    let mut s = format!("[[applets]]\nid = \"{id}\"\ncommand = \"{command}\"\nnetwork = \"none\"\n[applets.params]\ntree = \"slack/rendered_md\"\n");
     if let Some(w) = workspace {
         s.push_str(&format!("workspace = \"{w}\"\n"));
     }
@@ -541,7 +547,8 @@ async fn an_unchanged_config_does_not_restart_anything() {
         ),
     );
     let cfg = format!(
-        "[[applets]]\nid = \"a\"\ncommand = \"sh {}\"\n[applets.params]\ntree = \"slack/rendered_md\"\n",
+        "[[applets]]\nid = \"a\"\ncommand = \"sh {}\"\nnetwork = \"none\"\n\
+         [applets.params]\ntree = \"slack/rendered_md\"\n",
         wrapper.display()
     );
     let state = state_with(tmp.path(), &cfg).await;
@@ -838,7 +845,7 @@ async fn the_old_index_prefixes_reach_the_index_applet() {
 }
 
 /// `ps eww` shows a process's environment to any other process of the same
-/// user, and an applet's secret is what guards its port. In the environment
+/// user, and an applet's secret is what guards its socket. In the environment
 /// it would let any such process past the protected folder, by asking the
 /// applet instead of opening the folder.
 #[tokio::test(flavor = "multi_thread")]
@@ -851,7 +858,7 @@ async fn an_applets_secret_is_in_a_private_file_and_not_its_environment() {
         "dump_env.sh",
         "#!/bin/sh\nenv > \"$DATALIB_DAG_DATA_ROOT/applet-environment.tmp\"\n\
          mv \"$DATALIB_DAG_DATA_ROOT/applet-environment.tmp\" \"$DATALIB_DAG_DATA_ROOT/applet-environment\"\n\
-         echo DATALIB_APPLET_PORT=1\nexec cat\n",
+         echo DATALIB_APPLET_READY\nexec cat\n",
     );
     let config = format!(
         "[[applets]]\nid = \"dump\"\ncommand = \"{}\"\n",
