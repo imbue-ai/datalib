@@ -674,7 +674,9 @@ const HANDLES_BY_HANDLE: &str =
 /// What replacing one document looks its old rows up by, in every store
 /// that holds documents. Without them each document's `DELETE` scans the
 /// whole table, and a full render is quadratic in the store's size.
-/// Apart from `GRID_ROWS_INDEXES`, which are the search bar's.
+/// Apart from `GRID_ROWS_INDEXES`, which are the search bar's. In the grid
+/// index `grid_rows_by_document` is a prefix of `grid_rows_in_document`,
+/// but that one is a read index, dropped while a large build runs.
 pub(crate) const DOCUMENT_LOOKUP_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS grid_rows_by_document ON grid_rows (document_uuid)",
     "CREATE INDEX IF NOT EXISTS edges_by_src_document ON edges (src_document_uuid)",

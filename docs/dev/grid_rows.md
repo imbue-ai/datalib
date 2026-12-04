@@ -377,9 +377,10 @@ the place on no page. A container that is also a row of its document (a
 thread, a chat) takes that row's sort key unless its renderer gave it
 one. The Library tree's route lists the places in a place in that
 order ([the route](../user/applets.md#places)), off `data_nodes_places`,
-which only the grid index has (`data_nodes::TREE_INDEXES`). No index finds the
-rows whose parent a container is: a search finds them by their place or
-their conversation. A container is **read together** (what a
+which only the grid index has (`data_nodes::TREE_INDEXES`). The keys
+that walk down the tree (`channel:`, `subject:`, `datalib_node_id:`)
+find the rows whose parent a container is off `grid_rows_by_parent`
+(`data_nodes::UNDER_INDEXES`). A container is **read together** (what a
 search groups by and the viewer opens: a thread, a chat, a page) or a
 **place** (what a person browses: a channel, a mailbox, a calendar), or
 both; `read_uuid` and `place_uuid` are the nearest container above the
@@ -448,6 +449,15 @@ kept in its source's render store under that id, and nowhere else; the
 store refuses a document holding a row of another document (`misfiled`
 in `grid_index.rs`). A search hit names its document by that id and
 finds the document's rows through `grid_rows_by_document`.
+
+`grid_rows_by_document` is a prefix of `grid_rows_in_document`, and both
+are kept on purpose. `grid_rows_in_document` is one of the search's read
+indexes, which a build into an empty index, or one that rewrites a large
+share of it, drops first and makes again at its end
+(`grid_index::drop_search_indexes`). `grid_rows_by_document` stays
+throughout (`grid_index::DOCUMENT_LOOKUP_INDEXES`), since replacing a
+document deletes its old rows by it, and without it each document
+written during such a build would scan the table.
 
 ### `byte_size`, `item_count`
 

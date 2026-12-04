@@ -6,6 +6,7 @@
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl_macros::WirePayloadRow;
+use datalib_sql::sql;
 use sqlx::query::Query;
 use sqlx::sqlite::SqliteArguments;
 use sqlx::Sqlite;
@@ -267,25 +268,41 @@ pub fn event_pk(calendar_id: &str, event_key: &str) -> String {
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "dav_resources lists what each CalDAV calendar holds",
-    apply: |conn| {
-        Box::pin(datalib_etl_web::dav::state::adopt(
-            conn,
-            "ics_objects",
-            "calendar_id",
-        ))
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "dav_resources lists what each CalDAV calendar holds",
+        apply: |conn| {
+            Box::pin(datalib_etl_web::dav::state::adopt(
+                conn,
+                "ics_objects",
+                "calendar_id",
+            ))
+        },
     },
-}];
+    Migration {
+        version: 2,
+        name: "ics_objects lose their calendar index; ics_objects_by_href starts with it",
+        apply: |conn| {
+            Box::pin(async move {
+                sql!(
+                    "calendar.migrate_drop_ics_objects_by_calendar",
+                    "DROP INDEX IF EXISTS ics_objects_by_calendar"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
+                Ok(())
+            })
+        },
+    },
+];
 
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
         ACCOUNTS_DDL.to_string(),
         CALENDARS_DDL.to_string(),
         IcsObjectRow::ddl(),
-        "CREATE INDEX IF NOT EXISTS ics_objects_by_calendar ON ics_objects(calendar_id)"
-            .to_string(),
         "CREATE INDEX IF NOT EXISTS ics_objects_by_href ON ics_objects(calendar_id, href)"
             .to_string(),
         GoogleEventRow::ddl(),

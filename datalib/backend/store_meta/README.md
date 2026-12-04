@@ -70,6 +70,19 @@ does not make, or makes over other columns
 `CREATE INDEX IF NOT EXISTS` leaves an index as it was under a shape that
 says it is new, so one whose columns change takes a new name.
 
+**No store declares a `FOREIGN KEY`.** A column that names another
+table's row (`messages.channel_id`, `grid_rows.document_uuid`) is a
+plain column, and nothing in the engine checks it:
+
+- A raw store keeps what upstream listed, in the order it listed it, and
+  keeps a row upstream has since deleted. A message can arrive before
+  its channel, or outlive it, and a key would refuse the very row the
+  store exists to keep.
+- A render store and the grid index are rebuilt from the raw stores, one
+  document at a time. A reference there that points nowhere is a bug in
+  a renderer, and a query finds it (the TNG audits under
+  `docs/dev/audits/` run one per implied key).
+
 ## The check
 
 `require(store, step, meta, want)` compares the shape a store records
