@@ -182,7 +182,8 @@ starts** in a tick, visited in topological order, iff:
    `[disk_space]` floor (below, "When the disk runs low").
 
 A step that waits says why twice in its row. `waiting_for` is the
-kind, one word a program can test (`WaitKind` in `supervisor/tick.rs`):
+kind, one word a program can test (`WaitKind` in
+`datalib_supervisor_store::state`):
 `upstream`, `reader`, `lock`, `disk_space`, `config` for a step a
 request names that the config the loop runs does not have yet,
 `prepare` for a step the prepare pass has not yet reached, `upgrade`
@@ -293,7 +294,7 @@ that starts something, so an edit to `log_level` or `[env]` reaches the
 next invocation; while the config cannot be read, the last one built
 stands, as the graph does.
 
-A reset, a purge and freeing disk space are carried out by the loop too
+A reset, a purge and a compaction are carried out by the loop too
 (§"Resets and purges").
 
 ## When the disk runs low
@@ -478,7 +479,7 @@ the upgrade is on (`upgrading`), whether the pass still runs
 the steps the pass marked `needs_rerun` from the same store
 (`rerender`). Every commit to
 `system/supervisor.sqlite` is announced as `pass_changed` on
-`/api/sync/stream`, so the pill goes as soon as that request closes. Freeing disk space is drawn by the same pill
+`/api/sync/stream`, so the pill goes as soon as that request closes. A compaction is drawn by the same pill
 (§"Resets and purges").
 
 Before any of that, the http server moves each tree a config rewrite
@@ -683,8 +684,10 @@ them would be the cheaper code and the worse error message.
 
 A group whose id is bad costs the group *and* every step under it, and
 those steps are `Blocked`, not `Rejected`: nothing is wrong with them,
-and the fix is on the group's line. The two warnings: a group nothing
-is filed under, and an applet filed under a group that does not exist.
+and the fix is on the group's line. The warnings: a group nothing is
+filed under, an applet filed under a group that does not exist, a verb
+a `[[programs]]` entry lists that the runner does not know, and each
+warning a step's `--check` reports (`src/check.rs`).
 The Manage screen's System row counts the warnings and shows their
 words on hover. A config in the shape from before the runner stopped
 knowing `datalib-step` is refused entry by entry, each refusal naming
@@ -987,7 +990,8 @@ does not wait for the sync to end. What it decides is in
   started. The toolbar draws it with the prepare pass's pill: amber with
   "Compacting · 7 of 20 · 5.2 GB freed" while it runs, then green
   with what it freed (red with a source it could not shrink) until
-  dismissed. Its run is a `shrink`, its reason who asked.
+  dismissed. Its invocations are filed under the job's id in the run
+  store (`invocation_requests`), each with its `verb`.
 - **Then it does it, in the loop.** A reset invokes each step whose
   program takes the verb with `--reset`, deletes the tree of any other,
   and replaces each step's `steps` row with one that keeps only the
@@ -1056,7 +1060,7 @@ root run the newer one.
 A step a request reached records how that went, including when it was
 skipped or blocked and never "ran" (its last invocation's id stays, so
 its log is still found). The loop keeps a copy of the second set of
-tables in memory (`record::Record`) and saves only what changed since
+tables in memory (`record::LoopState`) and saves only what changed since
 its last save (`record::changes`), after every tick and every event, not
 only on terminal states; a Manage row's Status is `steps.state`, read
 straight from it.

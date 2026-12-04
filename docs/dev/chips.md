@@ -36,13 +36,11 @@ carries only what the producer knew when it wrote it:
 
 ```markdown
 ## [Will Riker](mailto:riker@enterprise.org "Will Riker <riker@enterprise.org>") <time …>…</time>
-# [slack](datalib:group/slack "slack") — storage
-| Store | [ingest](datalib:step/slack/ingest "slack/ingest") | …
+# [Beverly Crusher](datalib:contact_page/<page> "No address or full number")
 ```
 
 - **text** — the name to show until the chip resolves: what the
-  source showed for a person, the id for a group, the function for a
-  step.
+  source showed for a person, the card's name for a contact's page.
 - **href** — the entity URI.
 - **title** — the hover any other viewer shows; Datalib shows a live
   tooltip instead.
@@ -211,7 +209,7 @@ The two instances:
 | keyed by | handle (`email:…`) | entity URI (`datalib:group/…`) |
 | asks | the unified grid and search index's `POST /people` and the contacts app's `POST /resolve` | datalib-http's `POST /api/entities` (`manage::post_entities`, from the rows the Manage table reads) |
 | answer | each source's record of the person, and the contact a person made | label, icon token, detail, status, and its row of the Sources table (`row`), whose actions are its menu |
-| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`forget`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`), as on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer counts every step's problems — and on a resync |
+| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`dropAnswers`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`), as on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer counts every step's problems — and on a resync |
 
 Why the viewer joins this itself rather than the producer sending
 finished chips: a contact a person linked and a step's status are live
@@ -354,8 +352,10 @@ node's; a link under *Home* as the chip of what it names, with ↪ after
 it, or greyed words once that is gone; and its pane's title as the
 shown node's. An area, an entry under *Manage*, *Contacts*, a label, an
 applet and a folder of *Home* are their words. The tree's `menu`
-event and the title's `contextmenu` show `ChipMenu`, with *Home*'s own
-entries after a chip's (`library.ts::homeMenu`), and a double-click
+event and the title's `contextmenu` show `ChipMenu`, with the tree's
+own entries after a chip's (`library.ts::treeMenu`: a new folder,
+renaming or removing one of *Home*'s, a link to it in *Home*, pinning
+it), and a double-click
 on a chip opens its card. The chip menu of a source, a step, a node, a
 document, a contact and a contact's page has *Show in canonical
 location* after its first entry, everywhere: the Library shows the thing
@@ -441,8 +441,11 @@ contact group's card) carries the document's uuid beside it, as
   name and link, a link as a document chip's is.
 
 The Library card draws one for every place in its tree, and as its
-pane's title (§"In a card's own template"). Nothing else does yet, and
-no render writes a `datalib:node/` link.
+pane's title (§"In a card's own template"). Nothing else does yet. A
+render may write a `datalib:node/` link (Notion's breadcrumb names a
+database or a page it does not mirror this way), and the viewer leaves
+it a plain link, which the document card opens beside itself on a
+click.
 
 ## A date
 
@@ -617,8 +620,9 @@ A new kind — a channel, a document — is these steps, in this order:
 
 1. **Its URI.** A standard scheme if one exists, else
    `datalib:<kind>/<id>`. Parse and write it on both sides
-   (`datalib_columns::Entity` and `chipLinks.js`), tested over the same
-   cases, and admit a new scheme in `sanitize.ts`.
+   (`datalib_uri::Name` and `ui/src/uri.ts`, and `chipLinks.js`, which
+   reads its kinds itself), tested over the same cases, and admit a new
+   scheme in `sanitize.ts`.
 2. **Its resolver.** An endpoint that answers a batch of URIs, absent
    for one that names nothing, and a `Resolver` instance over it. Say
    what makes its answers go stale: an edit in this page (`dropAnswers`),
@@ -636,9 +640,9 @@ A new kind of *handle* is a person and goes through
 ## Where it is tested
 
 - The URIs: `uri_unittests` and `tests/uri.test.ts` over the same
-  `uri-fixtures.json` (documents, photos and nodes),
-  `handle_unittests` (every handle kind's round trip),
-  `columns_unittests` (groups and steps), `tests/chip_links.test.ts`
+  `uri-fixtures.json` (every `datalib:` kind, groups and steps among
+  them), `handle_unittests` (every handle kind's round trip),
+  `tests/chip_links.test.ts`
   (the TypeScript mirror over the same cases, and the plugin's marking).
 - The resolver: `resolver.test.ts` (one request per pass, kept answers,
   `dropAnswers` and stale answers, revalidating, failures).
@@ -651,8 +655,7 @@ A new kind of *handle* is a person and goes through
   header and reactor tests.
 - End to end: `problems-grid.spec.ts` (a problem's Document chip),
   `chip-menu.spec.ts` (a person in a document),
-  `grid-chips.spec.ts` (the Author and Source cells, the storage
-  report), `contacts.spec.ts` (two handles linked to one contact,
+  `grid-chips.spec.ts` (the Author and Source cells), `contacts.spec.ts` (two handles linked to one contact,
   followed by an open grid), and `data-sources-sync.spec.ts` (a run
   log's chips, and a group chip following a failed sync without a
   reload), and `library.spec.ts` (the Library card's chips).

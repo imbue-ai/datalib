@@ -59,9 +59,10 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 
 # Slack workspace mirror. Credentials come from `latchkey` at runtime;
 # `datalib-step help slack` says how to sign in. `channels` restricts
-# the sync to the listed channels; omit it (or set `all_channels =
-# true`) to mirror every channel the account can see. `media = true`
-# pulls file attachments into blobs.
+# the sync to the listed channels; omit it to mirror every channel the
+# account is a member of, or set `all_channels = true` as well for every
+# channel it can see. `media = true` (the default) pulls file
+# attachments into blobs.
 [[groups]]
 id = "slack"
 type = "slack"

@@ -619,9 +619,9 @@ tries the same thing and it works. Problems are how an app tells "not
 in the mirror because it does not exist" from "not in the mirror
 because the download could not get it".
 
-Each problem stays in the store of the step that found it, and nothing
-copies it. A download's are in its raw store's `problems` table, under
-the source's id, current at every seal:
+Each problem stays in the store of the step that found it. A
+download's are in its raw store's `problems` table, under the source's
+id, current at every seal:
 
 ```sh
 datalib-doltlite -readonly gmail/ingest/entities.doltlite_db \
@@ -634,11 +634,18 @@ serves every step's rows together, a page at a time, in the search
 bar's grammar: `source:gmail severity:error`, with `outcome:`,
 `reason:`, `stage:` and `field:` too. There a download's problem is
 linked to the document its record renders into, once render has run.
-Each step's counts are its `problems` series in the run store's
-`invocation_metrics`, one per `severity=` label; they are the errors and warnings
-cell on the Manage screen, less the problems a person muted there
+The route reads the copy of every step's problems that
+`unified_grid_and_search_index` makes at the end of each of its runs,
+so it answers as of the index's last run; the raw store's table above
+has a download's problems as of its last seal.
+
+The errors and warnings cell on the Manage screen counts each step's
+rows in its own stores, less the problems a person muted there
 (`muted:yes` lists those; `POST /problems/mute`,
-[applets.md](applets.md)). A muted problem is still in its table.
+[applets.md](applets.md)). While a step runs, the cell shows instead
+the counts the step reports, its `problems` series in the run store's
+`invocation_metrics`, one per `severity=` label. A muted problem is
+still in its table.
 
 Reading a download's problem (`stage = 'fetch'`):
 

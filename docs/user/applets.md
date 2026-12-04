@@ -99,6 +99,7 @@ has the parameters.
 | `GET /search/keys`, `GET /search/values?key=&typed=&q=` | every key the search takes, and the values one takes |
 | `GET /docs` | the documents |
 | `GET /doc/{document_uuid}` | one document (`/chat/{document_uuid}`, its first name, answers the same): its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
+| `GET /node/{uuid}` | one node of a source's tree, what a `/name/node/<uuid>` address opens: `{uuid, source_id, kind, name, preview, document_uuid, places_below}`; 404 for one the index does not hold |
 | `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
 | `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
 | `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "open"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
@@ -159,8 +160,8 @@ A node is named one of these ways:
   whose uuids are minted from their names
   (`datalib_uri::library::Area`); a source's data, whose uuid is minted
   from the source's id (`datalib_uri::library::source_data_uuid`); a
-  place of a source; a folder or a link of *Home*; a label you gave
-  contacts;
+  place of a source; a folder or a link of *Home*; a label you made in
+  the Annotations app;
 - `datalib:group/<id>`: a source's group, which is its config and its
   state; a comparison; or an index;
 - `datalib:step/<id>`: one of a group's steps;
@@ -243,7 +244,7 @@ a change that cannot be made is a 400 saying why.
 | Route | Body | |
 | --- | --- | --- |
 | `POST /library/folder` | `{"parent": <folder uuid or null>, "name": "Away missions"}` | makes a folder; null is *Home* itself. Answers `{"uuid"}` |
-| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "bridge"}` | puts a link in a folder. `target` is `datalib:group/<id>`, `datalib:step/<id>`, `datalib:applet/<id>`, a `doc`, `node`, `photo` or `contact` name, or a handle's link (`mailto:<address>`); `name` is what it shows once its target is gone. Answers `{"uuid"}` |
+| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "bridge"}` | puts a link in a folder. `target` is `datalib:group/<id>`, `datalib:step/<id>`, `datalib:applet/<id>`, a `doc`, `node`, `photo`, `contact`, `annotation` or `file` name, or a handle's link (`mailto:<address>`); `name` is what it shows once its target is gone. Answers `{"uuid"}` |
 | `POST /library/rename` | `{"uuid", "name"}` | renames a folder or a link |
 | `POST /library/move` | `{"uuid", "parent": …}` | moves a folder or a link into another folder, or to *Home*; never a folder into itself |
 | `POST /library/remove` | `{"uuid"}` | removes a link, or a folder and everything in it, never what a link names. Answers `{"removed": n}` |

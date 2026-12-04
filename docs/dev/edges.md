@@ -35,6 +35,10 @@ written from the enum every time the index opens.
 another in the same document (`NormalizedChatItem::reply_to`): a
 quote-reply, an email's `In-Reply-To`. Both anchors are messages.
 
+**forge-render-common** (GitHub, GitLab) writes a `ReplyTo` edge from
+each comment that answers another on the same pull request or merge
+request (`tree::reply_edges`). Both anchors are comments.
+
 **calendar-common** links a recurring series to each changed
 occurrence, and the occurrence back to its series (`Link`, labelled
 with the occurrence's or series' title).

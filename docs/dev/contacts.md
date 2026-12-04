@@ -722,7 +722,7 @@ Everything is in `datalib/ui/src/cards/`:
   is, for the whole app: the resolver ([`chips.md`](chips.md)
   §"Resolving") over `/people` and the contacts app's `/resolve`; an
   edit made in the page drops the resolver's answers for the handles it
-  touched (`forget`). An edit made
+  touched (`dropAnswers`). An edit made
   anywhere else (another window, an agent) reaches every page as the
   live stream's `curated` frame, on which `people` asks again. After
   every write it forwards to an applet, the gateway sends
@@ -985,7 +985,7 @@ chip in the UI is separate and always uses the latest answer.
 | a new handle kind | nothing stored; the places above |
 | a provider's handles or source contacts | that provider's `RENDER_VERSION` |
 | the header, the recipients line, or what `people.rs` counts | chat-common's `LAYOUT_VERSION`, which renders every chat source again |
-| what contact-common writes | the `RENDER_VERSION` of each source that uses it (contacts, linkedin, facebook) |
+| what contact-common writes | the `RENDER_VERSION` of each source that uses it: contacts, LinkedIn, Facebook, Slack, Discord, Signal, WhatsApp, Beeper, Google Drive, calendar, Notion, and GitHub and GitLab through forge-render-common |
 | a link, an unlink, a handle marked stopped, a label | no document; open chips are drawn again |
 | the contacts store's shape | a rung on `LADDER`; never a reset |
 
@@ -1024,7 +1024,7 @@ chip in the UI is separate and always uses the latest answer.
 - deleting from the person card;
 - undo;
 - the triage grid of unresolved handles;
-- labels in search (`label:` and its negation) and on a chip;
+- a person's labels on their chip;
 - a handle for a text thread known only by a number without its
   country code;
 - a handle that stopped working in some apps but not others;

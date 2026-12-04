@@ -935,7 +935,9 @@ Creating and dropping a table in one open still appends chunks, though
   compact` on every step's doltlite store
   (`doltlite_raw::collect_garbage`). With `--drop-old-versions-on-derived-data` it folds
   the render stores' history into one commit first
-  (`doltlite_raw::fold_history`).
+  (`doltlite_raw::fold_history`), and so does the compaction the loop
+  opens once an upgrade has rendered sources again
+  ([`dag/README.md`](../../datalib/backend/dag/README.md#upgrading-a-root)).
 
 ### Trees, and keeping one through a fold
 

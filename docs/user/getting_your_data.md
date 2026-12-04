@@ -1155,10 +1155,15 @@ deletes stays in the mirror.
   versions appear one after the other. The raw store keeps each line's
   `parentUuid`. This is Datalib's render.
 - **On the page, a tool result and a tool call's input are cut at 16
-  KiB, and pictures are not shown** (the page says how many there
-  were). The raw store keeps them whole. The render step's
+  KiB.** The raw store keeps them whole. The render step's
   `max_tool_result_bytes` (16 KiB unless set) changes the cut, and a
-  re-render backfills. Nothing changes the pictures.
+  re-render backfills.
+- **A picture whose base64 does not decode is not shown.** The download
+  moves each picture (one pasted into a prompt, or one a tool returned)
+  into the blob store, and the page shows it as an attachment of the
+  prompt or tool result it was in. One that does not decode stays in
+  its record as written, the page says it is not shown, and the file's
+  `problems` row counts it.
 - **A subagent's transcript is its own document**, titled after the
   session it ran in; the page does not link it to the `Agent` call that
   started it.
@@ -1254,10 +1259,13 @@ mirror.
   raw store or on the page.
 - **On the page, a tool output, and anything Codex put under the user
   or developer role (its AGENTS.md, a permissions note), is cut at 16
-  KiB, and pictures are not shown** (the page says how many there
-  were). The raw store keeps them whole. The render step's
+  KiB.** The raw store keeps them whole. The render step's
   `max_tool_result_bytes` (16 KiB unless set) changes the cut, and a
-  re-render backfills.
+  re-render backfills. A picture Codex wrote as base64 (one pasted into
+  a prompt, or one `view_image` returned) is moved into the blob store
+  and shown as an attachment; one named by an ordinary URL, or whose
+  base64 does not decode, stays as written and is not shown (the page
+  says how many).
 - **Through Codex 0.115, telling what the person typed from what Codex
   injected under the user role is a guess when the two differ.** Those
   rollouts tag nothing. The page counts a message as typed when its text
@@ -1360,8 +1368,8 @@ Both ways in (`carddav`, a server; `vcf`, a folder of files):
   raw store (`contacts.payload`), so these fields can be read there.
 - **A photo the card only links to is not copied.** A photo inside the
   card is copied into the source's blob store; a `PHOTO` that is only a
-  web address is shown by that address, so it loads from the remote
-  server and is gone if the server drops it. A photo in a format a
+  web address is neither fetched nor drawn: the page lists the address
+  as a link labelled Photo. A photo in a format a
   browser cannot draw (not PNG, JPEG, GIF or WebP) is kept but not shown.
   Cause: Datalib's implementation. Nothing changes it.
 - **There is no history depth and no `since`.** The address book is
@@ -1551,7 +1559,9 @@ closed, until it opens again.
   stage chat, forums and media channels; a private thread the account
   is not in. File bytes are not fetched with `media = false`, or for a
   file over `common.blob_size_limit_bytes` (no limit unless set), or
-  from any host but Discord's own file host.
+  from any host but Discord's own file host. A file held back by the
+  size limit shows as "not downloaded"; right-click it and choose
+  **Fetch this file**, and the next sync fetches that one file.
 - **Copying a personal account is against Discord's rules.** Cause:
   Discord's terms forbid automating a user account outside its bot API,
   and can terminate the account; a bot cannot read DMs or servers that
@@ -2168,7 +2178,7 @@ latchkey auth set github -H "Authorization: Bearer $(pbpaste)"
 - **A deleted comment or review may stay in the copy for a long time.** A comment, review or review comment is removed from the copy when a fresh fetch of its pull request no longer lists it. That fetch happens only when the pull request's `updated_at` moves (see above). Whether deleting a comment moves `updated_at` has not been measured. The cause is Datalib's own implementation. `when_deleted_upstream` is not offered.
 - **A pull request that GitHub no longer serves is kept as it was last fetched.** This happens when GitHub answers 404 or 410, for example because the repository was deleted or the token lost access. The pull request leaves the list of pull requests to fetch, and no later sync asks for it again. Its copy stays, and is rendered and searched like any other. The cause is Datalib's own implementation. Nothing changes it.
 - **Pull requests named in `api.pull_requests` are fetched on every run, whatever the store holds.** While the list is set, no search runs, so pull requests found earlier are not refreshed. A pull request that an earlier run could not fetch whole waits for the next run with an empty list. The cause is Datalib's own implementation.
-- **The copy holds the conversation, not the code.** It keeps each pull request's record as `GET /repos/{repo}/pulls/{n}` returns it (title, body, state, branches, head and base commits, labels, requested reviewers) and its three comment lists. It does not keep the diff, the changed files, the commits, CI checks or statuses. Images and files attached in a comment are not downloaded: the text keeps their links. The rendered document does not show reactions or labels. The cause is Datalib's own implementation. Nothing changes it.
+- **The copy holds the conversation, not the code.** It keeps each pull request's record as `GET /repos/{repo}/pulls/{n}` returns it (title, body, state, branches, head and base commits, labels, requested reviewers) and its three comment lists. It does not keep the diff, the changed files, the commits, CI checks or statuses. An image uploaded to GitHub in a description or comment is downloaded with the pull request; an image on another host is downloaded only once you let it load in the app; any other attached file is not downloaded, and the text keeps its link. The rendered document does not show reactions or labels. The cause is Datalib's own implementation. Nothing changes it.
 - **When a search answers more results than it can return, part of a scope may never be listed.** GitHub's search returns at most 1,000 results. The download then searches again below the oldest result, until the scope is covered. That cannot get past more than 1,000 pull requests that share one `updated_at` to the second. Those are left unlisted, a `listing:search <scope>` warning says so, and each run tries again. The cause is the service's API (the search's 1,000-result cap).
 - **A search that GitHub answers with `incomplete_results` counts as not done.** Whatever it listed is kept, and the next run searches the same stretch again. A `listing:search <scope>` row says so. The cause is the service's API.
 - **If the source is ever signed in as a second GitHub account, the rendered documents may treat the wrong account as "you".** The store keeps one `self_identity` row per account it has signed in as, and nothing removes a row. Render takes the row with the lowest id. The cause is Datalib's own implementation: an accidental limitation. A reset of the source clears it.
@@ -2199,12 +2209,12 @@ latchkey auth set gitlab -H "PRIVATE-TOKEN: $(pbpaste)"
 - **Only merge requests are mirrored, and only the ones you created, are assigned to, or are a reviewer on.** GitLab's merge request list can only filter by author, assignee and reviewer. Datalib runs one list for each of these three. It does not read your to-do items. A merge request where you only commented or were @mentioned is therefore not in the copy. Issues, epics, snippets and wiki pages are never read. The cause is the service's API (GitLab has no "commented by" or "mentions" filter on `GET /merge_requests`) and Datalib's own implementation (the three lists are fixed in the code). No option changes them. The one way to add other merge requests is `api.merge_requests`, which names merge requests one by one. While that list is set, no list is run.
 - **Only gitlab.com is reached; a self-managed GitLab is not supported.** The cause is Datalib's own implementation. The API address `https://gitlab.com/api/v4` is fixed in the code, and a merge request whose address is not on `https://gitlab.com/` is ignored. Nothing can change it.
 - **There is no `since`: the whole history is mirrored.** The first sync lists every matching merge request back to the start of the account and fetches each one. The cause is Datalib's own implementation: the source has no date option. `api.max_mrs` (no cap unless set) spreads the first fetch over several runs. It does not narrow what is mirrored.
-- **Merge requests are fetched one at a time, two requests each.** Each merge request costs one request for its record and one per 100 of its discussions. A large first sync therefore takes a while. When GitLab answers 429 (rate limited) or a 5xx error, the download waits for as long as GitLab's `Retry-After` header says, or backs off on its own when there is none. The cause is Datalib's own implementation (one request at a time) and the service's rate limits. `common.download_params` decides when the download gives up waiting.
+- **Merge requests are fetched one at a time, two requests each.** Each merge request costs one request for its record and one per 100 of its discussions. A large first sync therefore takes a while. When GitLab answers 429 (rate limited), 502, 503 or 504, the download waits for as long as GitLab's `Retry-After` header says, or backs off on its own when there is none. A 500 is sent up to twice more; a 501 is not sent again. The cause is Datalib's own implementation (one request at a time) and the service's rate limits. `common.download_params` decides when the download gives up waiting.
 - **An edit or a new comment is seen only when GitLab moves the merge request's `updated_at`.** Each later sync lists only merge requests updated since the last list. It fetches a merge request again only when the list reports a newer `updated_at` than the stored copy has. When it does, the merge request and all its discussions are fetched again. The cause is Datalib's own implementation, which trusts GitLab's `updated_at`. No one has measured which GitLab actions move it. Nothing changes this.
 - **A deleted comment or thread is removed only on the next fetch of its merge request.** The copy drops a discussion that a fresh fetch no longer lists, and a deleted note leaves its discussion's stored copy. Both happen only when the merge request is fetched again (see above). The cause is Datalib's own implementation. `when_deleted_upstream` is not offered.
 - **A merge request that GitLab no longer serves is kept as it was last fetched.** This happens when GitLab answers 404 or 410, for example because the project was deleted or the token lost access. The merge request leaves the list of merge requests to fetch, and no later sync asks for it again. The cause is Datalib's own implementation.
 - **GitLab's system notes are stored but not rendered.** These include approvals, pushed commits, label and draft changes, and "resolved" events. The raw store keeps every note GitLab returns. The rendered document leaves out every note GitLab marks `system`, so an approval does not show there. The cause is Datalib's own implementation (a deliberate choice: those notes are GitLab's audit log). To see them, read the raw store.
-- **The copy holds the conversation, not the code.** It keeps each merge request's record as `GET /projects/{id}/merge_requests/{iid}` returns it and its discussions. It does not keep the diff, the changed files, the commits, pipelines or the approval state. Images and files uploaded in a comment are not downloaded: the text keeps their links. Unsubmitted draft review comments are not read. The cause is Datalib's own implementation (only those two endpoints are read). Nothing changes it.
+- **The copy holds the conversation, not the code.** It keeps each merge request's record as `GET /projects/{id}/merge_requests/{iid}` returns it and its discussions. It does not keep the diff, the changed files, the commits, pipelines or the approval state. An image, audio or video file uploaded to GitLab in a description or note is downloaded with the merge request; an image on another host is downloaded only once you let it load in the app; any other uploaded file is not downloaded, and the text keeps its link. Unsubmitted draft review comments are not read. The cause is Datalib's own implementation (besides the uploads, only those two endpoints are read). Nothing changes it.
 - **Avatar links are not stored exactly as sent.** A numeric `v=` parameter is removed from every `avatar_url`, so that a changed avatar version alone is not counted as a change. The `local_time` field of your own user record is moved to `self_identity_bookkeeping.volatile_payload`. The cause is Datalib's own implementation (deliberate).
 - **If the source is ever signed in as a second GitLab account, the rendered documents may treat the wrong account as "you".** The store keeps one `self_identity` row per account it has signed in as, and nothing removes a row. Render takes the row with the lowest id. The cause is Datalib's own implementation: an accidental limitation. A reset of the source clears it.
 
@@ -2474,11 +2484,17 @@ feed of. The Add source form ticks it; in a hand-written config, set
   downloaded.** Only its title and link are kept. Only files Takeout
   wrote beside `messages.json` are stored. Cause: the export format,
   and this source makes no network requests.
-- **An attachment the export does not hold is a warning, looked for
-  again every run.** It is a `chat_attachments:<message>#<message>/<name>` row
-  with reason `not_found`, and its `chat_attachments.blake3` stays NULL.
-  Cause: the export format (Takeout sometimes names files it did not
-  include).
+- **An attachment the export does not hold, or that could be any of
+  several files in it, is a warning, looked for again every run.** It
+  is a `chat_attachments:<message>#<message>/<name>` row with reason
+  `not_found`, and its `chat_attachments.blake3` stays NULL. Takeout
+  often saves an attachment under another name than the message gives
+  (`?` and `%` become `_`, a long name is cut short), and the file is
+  found under that name; but where two names were cut to one and
+  Takeout numbered the files (`x.jpg`, `x(1).jpg`), nothing says which
+  goes with which message, so neither is guessed and the warning says
+  how many files it could be. Cause: the export format (Takeout also
+  sometimes names files it did not include).
 
 ## Google Contacts
 
@@ -2549,8 +2565,10 @@ whole and in Google's own form, beside its comments, its revision list
 and the images it shows. It can also keep a copy LibreOffice opens
 (`exports`, below). Older versions stay, and a file you delete from
 Drive stays in the backup. Each sync also reads every folder and shared
-drive's name, so a Doc sits in the library under its folders, from My
-Drive or its shared drive down, and moves when you move or rename them.
+drive's name, and every shortcut, so a Doc sits in the library under its
+folders, from My Drive or its shared drive down, is filed under every
+folder you keep a shortcut to it in, and moves when you move or rename
+them.
 
 The download reaches four Google APIs, and latchkey signs each with its
 own service, so it needs all four signed in as the same account. In the
@@ -2595,9 +2613,9 @@ file with a long history then fetches every revision.
 
 ### Limitations
 
-- **By default the copy holds every Google Doc, Sheet and Slides deck the account can open, and nothing else.** That is the files it owns, the files shared with it, and the files in shared drives it belongs to, as long as they are not in the trash. PDFs, images, uploaded Word or Excel files, and other Google file types (Forms, Drawings, Sites, shortcuts) are never copied. Folders are read only for their names and where they sit. Cause: Datalib's implementation lists only the three native types (`files.list` with a `mimeType` filter). `kinds` (default all three), `owned_only` (default `false`) and `file_ids` (default empty, meaning every file) narrow it; nothing widens it.
+- **By default the copy holds every Google Doc, Sheet and Slides deck the account can open, and nothing else.** That is the files it owns, the files shared with it, and the files in shared drives it belongs to, as long as they are not in the trash. PDFs, images, uploaded Word or Excel files, and other Google file types (Forms, Drawings, Sites, shortcuts) are never copied. Folders are read only for their names and where they sit, and shortcuts only for the folder each is in. Cause: Datalib's implementation lists only the three native types (`files.list` with a `mimeType` filter). `kinds` (default all three), `owned_only` (default `false`) and `file_ids` (default empty, meaning every file) narrow it; nothing widens it.
 - **A file named in `file_ids` that is not a Doc, Sheet or deck, or is of a kind `kinds` leaves out, is skipped without any warning.** Cause: Datalib's implementation (an accidental limitation: the kind filter drops it after it is fetched by id, and records nothing).
-- **Every sync lists the whole account again.** Drive's `changes` feed is not used, so each sync costs one request per 1,000 files, one per 1,000 folders, one for My Drive's root and one per 100 shared drives, before anything is fetched. Cause: Datalib's implementation.
+- **Every sync lists the whole account again.** Drive's `changes` feed is not used, so each sync costs one request per 1,000 files, one per 1,000 folders, one per 1,000 shortcuts, one for My Drive's root and one per 100 shared drives, before anything is fetched. Cause: Datalib's implementation.
 - **An edit is seen at the next sync, as a new version beside the old ones.** A file is fetched again whenever Drive's `version` for it has moved since the stored copy. Several edits between two syncs become one stored version. Drive also moves `version` with nothing edited, most often for files shared with the account; each such move fetches the file again (measured: 5 of 6 files owed in one sync came back unchanged). Cause: the Drive API's `version` field. Nothing changes it.
 - **Versions from before the first sync are not in Google's own form.** Google's Docs, Sheets and Slides APIs return only the current version. With `revision_exports` set (default none), each Doc and Sheet revision Drive lists is fetched once as an export (`odf`, `ooxml` or `pdf`); a deck's revisions never are, because Drive's export link for a deck ignores the revision asked for and exports the deck as it is now (measured). Drive may already have merged or dropped old revisions. Cause: the Google APIs. `revision_exports` is the only way in.
 - **Comments, and the revision list, are read only when the file is fetched again.** They are not checked on their own: a new comment or reply reaches the copy at the next sync after the file's `version` moves. Cause: Datalib's implementation. Nothing changes it.
@@ -2618,7 +2636,7 @@ file with a long history then fetches every revision.
 
 - One rendered document per Google Doc, from its newest stored version: the text as markdown (headings, lists, tables, images linked to the stored bytes, suggestions as `<ins>`/`<del>`), with each comment thread folded in after the paragraph it was made on. Sheets and decks render nothing.
 - Grid rows: the Doc has kind `Google Doc`; each comment and each reply has kind `Google Doc Comment`. Each row's `source_url` opens the Doc in Google Docs; a comment's opens that comment.
-- Each Doc sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others.
+- Each Doc sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`, beside `blobs.sqlite`. `files` holds each file's Drive listing entry; `captures` one row per stored version; `capture_parts` points at the bytes (the native JSON, gzipped, the images, the exports) in `blobs.sqlite`; `comments` and `revisions` hang off a file by `file_id`.
 - **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `part = 'native.json.gz'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.
@@ -2835,7 +2853,11 @@ folder stays out unless `google_voice_include_spam = true`.
   the `<img>` files its page shows; any other file Takeout writes beside
   it is not stored and no problem row says so. Cause: Datalib's
   implementation. An attachment the page names and the export does not
-  hold is a `skipped:google_voice:…` warning on the file.
+  hold is a `skipped:google_voice:…` warning on the file, saying how
+  many could not be matched to a file in the export. A file Takeout
+  saved under a changed name is found as in
+  [Google Chat](#google-chat-takeout); one that could be any of several
+  numbered files is not guessed.
 - **There are no edits, reactions or read state in Voice.** Takeout's
   Voice pages do not carry them. A deletion upstream is seen only with a
   newer export, and only after the sync has read every Voice file
@@ -2864,7 +2886,9 @@ to copy only meetings from then on, by their calendar start. Each sync
 lists every meeting again, newest first, a hundred to a request, and
 fetches only the ones whose summary or content changed since the copy
 was made; a sync with nothing new is a request per hundred meetings and
-one more.
+one more. The listing has no end date, so a meeting scheduled for later
+can be copied before it has notes; the sync after its notes change
+copies them.
 
 Nothing is deleted from the copy: a meeting you delete in Granola, or
 one no longer shared with you, keeps its document. A transcript Granola
@@ -4086,8 +4110,10 @@ new unless Slack unarchives it.
 - **Some content is not captured.** Slack Lists (the session token is
   refused `slackLists.*`); files hosted outside Slack (for example a
   linked Google Drive file) and deleted files, which carry no bytes to
-  fetch; file bytes when `media = false`, or over
-  `common.blob_size_limit_bytes` (no limit unless set); a workspace's
+  fetch; file bytes when `media = false`; file bytes over
+  `common.blob_size_limit_bytes` (no limit unless set), until you
+  right-click the "not downloaded" file and choose **Fetch this file**,
+  which has the next sync fetch that one file; a workspace's
   custom emoji pictures, which stay `:name:`; link-preview pictures.
   Profiles and the bot list change in the copy at most every
   `list_every_hours` (6 unless set); a bot's name is asked once and not
@@ -4452,13 +4478,17 @@ so a backup with no new messages makes no new commit.
   not recognised.** The quoted message is copied into the store but not
   drawn. Cause: Datalib's implementation (the render sets no reply or
   mention). Nothing changes it.
-- **Calls, group membership, polls, locations and contact cards are
-  copied but not rendered as such.** Only messages, their attachments
-  and their reactions become documents. A message of a kind the render
-  does not know (anything below type 50 without an attachment) shows
-  as a plain text message, often empty; type 50 and above show as a
-  system line. Cause: Datalib's implementation. Nothing changes it; the
-  tables are in the raw store.
+- **Some kinds of message are copied but not drawn as what they
+  are.** Messages, their attachments and reactions, system notices,
+  calls ("Missed voice call from …"), deleted messages ("… deleted a
+  message"), locations and album headers are drawn. Group membership,
+  polls and contact cards, and business templates (types 27 and 28),
+  are not: such a message with text shows its text, and one without
+  text shows as a system line naming its type, with an
+  `uncovered_type` problem on the chat's document. A media message
+  whose file is not in the backup shows as, for example, "Photo, not in
+  this backup". Cause: Datalib's implementation. Nothing changes it;
+  the tables are in the raw store.
 - **Times are shown in UTC with the local clock marked as unknown.**
   WhatsApp stores milliseconds since 1970 with no time zone, so a
   rendered time ends in `Z`. Cause: the export format.
