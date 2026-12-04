@@ -204,7 +204,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
     places.sort();
     assert_eq!(
         places,
-        vec![("Folder", Some("Logs")), ("Shared drive", Some("Bridge"))]
+        vec![("Folder", Some("Logs")), ("Shared Drive", Some("Bridge"))]
     );
     assert_eq!(
         md.rows[0].place_uuid,

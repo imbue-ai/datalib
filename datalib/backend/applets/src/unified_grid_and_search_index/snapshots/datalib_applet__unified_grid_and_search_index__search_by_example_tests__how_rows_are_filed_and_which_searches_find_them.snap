@@ -95,7 +95,7 @@ riker-thread
 
 senior-staff-card
   columns
-    kind           Contact group
+    kind           Contact Group
     contact        Senior Staff
     email          senior-staff@enterprise.org
   terms

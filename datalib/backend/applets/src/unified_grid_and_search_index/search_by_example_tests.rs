@@ -367,7 +367,7 @@ fn cast_documents() -> Vec<RenderedDocument> {
     .unwrap();
     // The real contacts source renders a person and a group under two
     // profiles that differ only in the kind.
-    for (kind, doc) in ["Contact", "Contact group"].into_iter().zip(cards()) {
+    for (kind, doc) in ["Contact", "Contact Group"].into_iter().zip(cards()) {
         let profile = ContactRenderProfile {
             provider: Provider::Contacts,
             source_label: "Contacts".into(),

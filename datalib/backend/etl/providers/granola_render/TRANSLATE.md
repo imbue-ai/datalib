@@ -65,11 +65,11 @@ each get a header.
 
 | row | kind |
 |---|---|
-| the meeting (the document) | `Granola meeting` |
-| the invitation | `Granola invitation` |
-| the summary | `Granola summary` |
-| the notes | `Granola notes` |
-| each turn | `Granola transcript line` |
+| the meeting (the document) | `Granola Meeting` |
+| the invitation | `Granola Invitation` |
+| the summary | `Granola Summary` |
+| the notes | `Granola Notes` |
+| each turn | `Granola Transcript Line` |
 
 ## Ids
 

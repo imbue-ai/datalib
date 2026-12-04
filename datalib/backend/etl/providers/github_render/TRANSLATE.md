@@ -60,7 +60,7 @@ number) for the PR's row and (repo, comment or review id) for the rest. A row th
 is dropped and recorded as a problem rather than failing the render.
 
 **Where a row sits** (`grid_rows.md` §"`parent_uuid`…"). The repository
-is a place of kind `GitHub repository`, named by its full name and
+is a place of kind `GitHub Repository`, named by its full name and
 found by `project:`, keyed by the id GitHub gives it on the PR's
 `base.repo`, which a rename keeps (its full name where the payload has no id),
 emitted once for every repository a stored PR is in (render unit

@@ -24,8 +24,9 @@ in `render.rs`:
 | `user` | `User Input` | no |
 | `assistant`, `thoughts` / `reasoning_recap` content | `LLM Thinking` | no |
 | `assistant`, anything else | `LLM Response` (authored by `model_slug`) | no |
-| `tool`, `function` | `Tool Call` | yes, unless it carries a file (a generated image) |
-| anything else (`system`, …) | `Tool Call` | no |
+| `tool`, `function` | `Tool Result` | yes, unless it carries a file (a generated image) |
+| `system` | `System` | no |
+| anything else | `Tool Call` | no |
 
 A message's body is its content parts in order: text as prose, `code`
 as a fence with its `language`, `execution_output` as a bare fence,

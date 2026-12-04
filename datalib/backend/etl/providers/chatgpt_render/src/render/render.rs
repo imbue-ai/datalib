@@ -496,11 +496,8 @@ fn is_aside(role: Option<&str>, carries_a_file: bool) -> bool {
 }
 
 /// Whether a message is tool traffic, and so belongs in a collapsed
-/// aside rather than in the reading flow.
-///
-/// Read off the role, *not* off `kind_for_role_and_type` below: that
-/// function lumps `system` in with the tool roles under one "Tool Call"
-/// label, and a system prompt is content someone may well want to read.
+/// aside rather than in the reading flow: a system prompt is content
+/// someone may well want to read.
 fn is_tool_role(role: Option<&str>) -> bool {
     matches!(
         role.unwrap_or("").to_ascii_lowercase().as_str(),
@@ -515,6 +512,8 @@ fn kind_for_role_and_type(role: Option<&str>, content_type: Option<&str>) -> Kin
             Some("thoughts") | Some("reasoning_recap") => chat_kinds::LLM_THINKING,
             _ => chat_kinds::LLM_RESPONSE,
         },
+        "system" => chat_kinds::SYSTEM,
+        "tool" | "function" => chat_kinds::TOOL_RESULT,
         _ => chat_kinds::TOOL_CALL,
     }
 }

@@ -734,7 +734,7 @@ mod tests {
                 "",
                 "book",
                 "linkedin",
-                datalib_schema::kinds::Kind::new("Address book"),
+                datalib_schema::kinds::Kind::new("Address Book"),
             )
             .upstream("addressbook", "acct!/books/bridge/", None)
             .place(),
@@ -821,7 +821,7 @@ mod tests {
             "",
             "book",
             "linkedin",
-            datalib_schema::kinds::Kind::new("Address book"),
+            datalib_schema::kinds::Kind::new("Address Book"),
         )
         .place();
         let mut group = mk_contact();

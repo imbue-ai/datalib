@@ -46,7 +46,7 @@ use crate::unsupported;
 /// v12: the account is one card under the source's `People`, and a Doc's
 ///     row no longer names it.
 /// v13: a comment thread with no quote is named for its first comment.
-pub const RENDER_VERSION: u32 = 13;
+pub const RENDER_VERSION: u32 = 14;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 

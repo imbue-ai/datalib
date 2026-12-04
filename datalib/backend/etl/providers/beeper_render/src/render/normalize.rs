@@ -146,8 +146,14 @@ fn to_chat(
         })
         .collect();
 
+    // Beeper names a Slack channel `#bridge`; Slack's own source names it
+    // `bridge`.
+    let title = room.title.as_deref().map(|t| match room.network.as_str() {
+        "slack" => t.strip_prefix('#').unwrap_or(t),
+        _ => t,
+    });
     // A room with no name of its own is called by its other people.
-    let named_after: Vec<NamedPerson> = match &room.title {
+    let named_after: Vec<NamedPerson> = match title {
         Some(_) => Vec::new(),
         None => people
             .iter()
@@ -158,9 +164,8 @@ fn to_chat(
             })
             .collect(),
     };
-    let display = room
-        .title
-        .clone()
+    let display = title
+        .map(str::to_string)
         .or_else(|| {
             let names: Vec<&str> = named_after.iter().map(|p| p.shown.as_str()).collect();
             (!names.is_empty()).then(|| names.join(", "))

@@ -34,7 +34,7 @@ use crate::store::{flag, str_of, uid_of, Store};
 ///     their own documents.
 /// v5: a due date, a deadline or a "completed" Todoist wrote in `Z` keeps
 ///     it.
-pub const RENDER_VERSION: u32 = 5;
+pub const RENDER_VERSION: u32 = 6;
 
 pub const SOURCE_LABEL: &str = "Todoist";
 

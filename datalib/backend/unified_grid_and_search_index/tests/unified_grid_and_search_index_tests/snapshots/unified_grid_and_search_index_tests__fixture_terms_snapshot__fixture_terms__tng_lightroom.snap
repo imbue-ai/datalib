@@ -2,63 +2,63 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
-00000000-0000-8019-9aa4-27f8beac1d79  Lightroom section
+00000000-0000-8019-9aa4-27f8beac1d79  Lightroom Section
   title: Folders
-00000000-0000-8043-8103-ba9c200e2e73  Lightroom folder
+00000000-0000-8043-8103-ba9c200e2e73  Lightroom Folder
   title: Bridge
-00000000-0000-8045-807e-9043599a9fe8  Lightroom person
+00000000-0000-8045-807e-9043599a9fe8  Lightroom Person
   title: Data
-00000000-0000-809e-b933-e75384c6d8f5  Lightroom collection
+00000000-0000-809e-b933-e75384c6d8f5  Lightroom Collection
   title: Risa
-00000000-0000-813a-8b8d-ee7bc67d1da6  Lightroom folder
+00000000-0000-813a-8b8d-ee7bc67d1da6  Lightroom Folder
   title: Enterprise
-00000000-0000-81eb-853e-6ac5813f22d4  Lightroom collection
+00000000-0000-81eb-853e-6ac5813f22d4  Lightroom Collection
   title: Away missions
-00000000-0000-82a9-89c9-f145e82cd067  Lightroom person
+00000000-0000-82a9-89c9-f145e82cd067  Lightroom Person
   title: Guinan
-00000000-0000-83b3-b907-af676ae2e331  Lightroom published collection
+00000000-0000-83b3-b907-af676ae2e331  Lightroom Published Collection
   title: Hard Drive
-00000000-0000-84a3-8198-bb26b4b0b03a  Lightroom keyword
+00000000-0000-84a3-8198-bb26b4b0b03a  Lightroom Keyword
   title: Bridge
-00000000-0000-8555-a485-c03a4bcbb6de  Lightroom person
+00000000-0000-8555-a485-c03a4bcbb6de  Lightroom Person
   title: Jean-Luc Picard
-00000000-0000-8560-a428-ea072e4bad7c  Lightroom folder
+00000000-0000-8560-a428-ea072e4bad7c  Lightroom Folder
   title: Pictures
-00000000-0000-859a-abe5-4e680cf8b249  Lightroom keyword
+00000000-0000-859a-abe5-4e680cf8b249  Lightroom Keyword
   title: Species
-00000000-0000-862d-a980-c19207730a28  Lightroom collection
+00000000-0000-862d-a980-c19207730a28  Lightroom Collection
   title: Shore leave
-00000000-0000-865f-95c3-86ce398a758a  Lightroom keyword
+00000000-0000-865f-95c3-86ce398a758a  Lightroom Keyword
   title: Crew
-00000000-0000-8806-ae95-f6552b300bb2  Lightroom folder
+00000000-0000-8806-ae95-f6552b300bb2  Lightroom Folder
   title: TenForward
-00000000-0000-886a-93ba-e3ad34d3484f  Lightroom person
+00000000-0000-886a-93ba-e3ad34d3484f  Lightroom Person
   title: Deanna Troi
-00000000-0000-88dd-9569-573073f70d7a  Lightroom keyword
+00000000-0000-88dd-9569-573073f70d7a  Lightroom Keyword
   title: Starbase
-00000000-0000-88f9-a48a-336a238a7ad7  Lightroom section
+00000000-0000-88f9-a48a-336a238a7ad7  Lightroom Section
   title: People
-00000000-0000-89c8-8d99-e2fb8b4c94e0  Lightroom section
+00000000-0000-89c8-8d99-e2fb8b4c94e0  Lightroom Section
   title: Collections
-00000000-0000-89d7-b2a9-cf627a943d59  Lightroom collection
+00000000-0000-89d7-b2a9-cf627a943d59  Lightroom Collection
   title: Crew portraits
-00000000-0000-8a0d-bd87-111d300e5b08  Lightroom collection
+00000000-0000-8a0d-bd87-111d300e5b08  Lightroom Collection
   title: Quick Collection
-00000000-0000-8b34-998f-d29470bcc9d2  Lightroom folder
+00000000-0000-8b34-998f-d29470bcc9d2  Lightroom Folder
   title: Holodeck
-00000000-0000-8c10-bf5e-ae7b11c427b2  Lightroom keyword
+00000000-0000-8c10-bf5e-ae7b11c427b2  Lightroom Keyword
   title: Places
-00000000-0000-8c3c-be3f-ed7436b00e25  Lightroom section
+00000000-0000-8c3c-be3f-ed7436b00e25  Lightroom Section
   title: Keywords
-00000000-0000-8c83-81ca-7532ce9b8547  Lightroom keyword
+00000000-0000-8c83-81ca-7532ce9b8547  Lightroom Keyword
   title: Android
-00000000-0000-8d7e-a84d-37ae97b8c39c  Lightroom smart collection
+00000000-0000-8d7e-a84d-37ae97b8c39c  Lightroom Smart Collection
   title: Five stars
-00000000-0000-8ef3-989e-9289a03f3972  Lightroom person
+00000000-0000-8ef3-989e-9289a03f3972  Lightroom Person
   title: Worf
-00000000-0000-8f4a-a68d-f18df42707c2  Lightroom published collection
+00000000-0000-8f4a-a68d-f18df42707c2  Lightroom Published Collection
   title: Ship's newsletter
-00000000-0000-8fab-84e9-09a0cbe98f42  Lightroom catalog
+00000000-0000-8fab-84e9-09a0cbe98f42  Lightroom Catalog
 00000000-0000-830c-ba62-fd6e0dce5b52  Photo
   title: worf_tactical.dng
   label: Crew portraits

@@ -2909,7 +2909,7 @@ mod tests {
             "a",
             "channel",
             "src",
-            datalib_schema::kinds::Kind::new("Slack channel"),
+            datalib_schema::kinds::Kind::new("Slack Channel"),
         )
         .named(Some("#bridge".to_string()))
         .upstream("channel", "C01", None)
@@ -2918,7 +2918,7 @@ mod tests {
             "a",
             "a",
             "src",
-            datalib_schema::kinds::Kind::new("Slack thread"),
+            datalib_schema::kinds::Kind::new("Slack Thread"),
         )
         .read_together()
         .under(&Lineage::top().below(&channel));

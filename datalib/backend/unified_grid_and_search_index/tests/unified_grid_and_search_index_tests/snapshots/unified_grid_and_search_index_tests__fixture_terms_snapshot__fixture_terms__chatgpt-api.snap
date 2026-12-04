@@ -6,7 +6,7 @@ expression: source.render()
   title: Sonnet on a Cat Named Spot
   participant: System
   participant: ai_model:gpt-5
-0b80ee6f-7000-8780-8c9c-f86c1c65ce83  Tool Call
+0b80ee6f-7000-8780-8c9c-f86c1c65ce83  System
   author: System
 0b80ee6f-7000-8264-8005-f040582f6f37  User Input
   from: me:self
@@ -18,7 +18,7 @@ expression: source.render()
   from: me:self
   author: Me
 00000000-0000-89af-8390-876943e6455b  Chat
-  title: I have been reviewing the Daystrom Institute archives on subspace harmonic stabilization, and I'm increasingly convinced that our current dilithium recrystallization approach is a dead end for sustained warp 9+ travel. The original Cochrane equations assume a near-uniform subspace medium, but the Romulan border surveys from stardate 41153 onward show clear evidence of localized subspace shear that the standard recrystallization lattice cannot absorb without micro-fractures propagating along the c-axis. I've been sketching out an alternative: a layered dilithium/trilithium composite with an active feedback loop driven by the warp coil sensor array, similar in spirit to the adaptive optics work the Vulcan Science Academy published last year. The catch is that trilithium is wildly unstable above 1.8K, so we'd need a containment field two orders of magnitude tighter than anything currently flying. Before I take this to Geordi, I want a sanity check from someone who isn't on the engineering team. Does any of this have legs, or am I chasing a phantom?
+  title: I have been reviewing the Daystrom Institute archives on subspace harmonic stabilization,…
   participant: ai_model:gpt-5
 0b80f8bc-2800-8a69-bb7f-1e0df1cbf549  User Input
   from: me:self
@@ -69,7 +69,7 @@ expression: source.render()
 0b810309-dde8-82d2-b56c-34ce9633dd84  LLM Response
   from: ai_model:gpt-5
   author: gpt-5
-0b810309-e1d0-83cb-b81d-91088fee6b5d  Tool Call
+0b810309-e1d0-83cb-b81d-91088fee6b5d  Tool Result
   author: Tool
 0b810309-e5b8-84ea-be76-c57447df09d4  LLM Response
   from: ai_model:gpt-5
@@ -77,7 +77,7 @@ expression: source.render()
 0b81030a-b4c0-8a1c-89fa-a5cbfbed339b  User Input
   from: me:self
   author: Me
-0b81030a-bc90-8a3d-b7b3-3f8b83016a2a  Tool Call
+0b81030a-bc90-8a3d-b7b3-3f8b83016a2a  Tool Result
   author: Tool
 0b81030a-c078-8615-ae99-32cf8970dfff  LLM Response
   from: ai_model:gpt-5
@@ -85,7 +85,7 @@ expression: source.render()
 0b81030b-9f20-8da2-9a36-e142d74fb02a  User Input
   from: me:self
   author: Me
-0b81030b-c630-85bd-947f-8c9ccfe6c432  Tool Call
+0b81030b-c630-85bd-947f-8c9ccfe6c432  Tool Result
   author: Tool
 0b81030b-ca18-8eed-9f10-eb73e8e7eb4e  LLM Response
   from: ai_model:gpt-5

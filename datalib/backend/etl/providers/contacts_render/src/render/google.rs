@@ -593,7 +593,7 @@ mod tests {
         let docs = rendered(vec![riker(), data]);
         assert_eq!(docs.len(), 3);
         let label = named(&docs, "Bridge crew");
-        assert_eq!(label.rows[0].kind, "Contact group");
+        assert_eq!(label.rows[0].kind, "Contact Group");
         assert_eq!(
             label.rows[0].source_url.as_deref(),
             Some("https://contacts.google.com/label/5ea9?authuser=picard%40enterprise.test")
