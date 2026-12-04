@@ -28,10 +28,4 @@ pub struct SourceCursorRow {
     /// `indexed_at_utc`.
     #[col(sql = "VARCHAR(8)")]
     pub tz_offset: Option<String>,
-    /// How many documents the run that advanced this cursor applied.
-    /// Diagnostic only — it is what makes "the index did nothing
-    /// because nothing changed" distinguishable from "the index did
-    /// nothing because it was broken" when reading the table by hand.
-    #[col(sql = "INT")]
-    pub documents_applied: i64,
 }
