@@ -67,10 +67,12 @@ def _add(tf: tarfile.TarFile, path: Path, arcname: str) -> None:
     ti.gid = 0
     ti.uname = ""
     ti.gname = ""
-    if path.is_file():
+    if path.is_file() and not path.is_symlink():
         with open(path, "rb") as f:
             tf.addfile(ti, f)
     else:
+        # A folder, or a symbolic link (the notes folder under `inputs/`
+        # has three), which goes in as the link it is.
         tf.addfile(ti)
 
 

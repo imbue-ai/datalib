@@ -5862,14 +5862,16 @@ in the render step's store, not here.
 ## Markdown (`markdown`)
 
 The download stores each note's text as it read it, not a service's
-JSON, so its tables have no `payload` column. Nothing is read from disk
-at render time.
+JSON, so its tables have no `payload` column, and each image's bytes in
+`blobs.sqlite` beside the store. Nothing is read from disk at render
+time.
 
 **Which id is which:**
 
 | you have | it is in the mirror as |
 |---|---|
 | a note's path under the folder (`Bridge/Warp core.md`) | `markdown_files.id`; `ingested_files.rel_path` under scope `markdown/files`; the grid row's `upstream_id` |
+| an image's path under the folder (`Attachments/spot.png`) | `markdown_attachments.path`; `ingested_files.rel_path` under scope `markdown/files`; the ref of its key, `/data/<group>/ingest/ref/markdown_attachments/<path>` |
 | the folder that was scanned | `markdown_scan_meta.abs_root` |
 | the source's id | `markdown_scan_meta.id` |
 
@@ -5917,8 +5919,8 @@ SELECT scope_key, severity, outcome, sample
 - `file:markdown/files:<path>`: a file that is not UTF-8, stored with
   replaced bytes (outcome `nulled`). It stays until the file changes.
 
-Every stored note has a stamp in `ingested_files`. A note with no stamp
-would mean a write that did not finish:
+Every stored note and image has a stamp in `ingested_files`. A note
+with no stamp would mean a write that did not finish:
 
 ```sql
 SELECT f.id FROM markdown_files f
@@ -5940,6 +5942,20 @@ and deletes the old one.
 | `modified_at` | the file's modification time, to the second, ending `Z` (a file system names no time zone) |
 | `text` | the whole file, as UTF-8; a byte that was not UTF-8 is U+FFFD |
 
+### `markdown_attachments`
+
+One row per image under the folder: a `.png`, `.jpg`, `.jpeg`, `.gif`,
+`.webp`, `.avif`, `.bmp` or `.svg` file, keyed like every blob edge
+table. Its bytes are in `blobs.sqlite`, in `cas_objects`, under
+`blake3`; they stay there after the file is gone.
+
+| column | what it holds |
+|---|---|
+| `id` | `<folder>#<path>` |
+| `folder` | the folder the image is in, empty at the top |
+| `path` | the image's path under the folder, slash-separated |
+| `blake3` | the hash its bytes are stored under |
+
 ### `markdown_scan_meta`
 
 One row, keyed by the source's id: where the scan ran. Render builds each
@@ -5948,7 +5964,7 @@ note's `file://` link from it.
 | column | what it holds |
 |---|---|
 | `id` | the source's id |
-| `abs_root` | the folder as the scan resolved it, an absolute path |
+| `abs_root` | the folder as the config names it, `~` expanded: relative to the library when the config names it so |
 
 ## Media (`media`)
 
