@@ -15,11 +15,13 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   That is the fact search's page head reads as `Path:`, so a note is
   found by the folders it is filed in, as a PDF is
   (`datalib/backend/search_index/src/text.rs`, `PAGE_FACTS`). It also
-  carries `modified_at`, the file's mtime. The note's `file://` link,
-  built from the scan's root, is on its grid row only: in the page's
-  text it would change every page when the folder moved, and every
-  page's embedding with it. A root the config names relative to the
-  library gives no link, since a `file://` URL cannot be relative.
+  carries `modified_at`, the file's mtime. The link to the note's
+  file, built from the scan's root, is on its grid row only: in the
+  page's text it would change every page when the folder moved, and
+  every page's embedding with it. It is `file:///…` for a root the
+  config names by its absolute path, and `datalib:file/<path>` for one
+  it names relative to the library, which the app joins to the
+  library's folder (`datalib_etl_render::file_link`).
 - **Properties**: a note that opens with a YAML block (`---` on its
   first line, closed by `---` or `...`) has the block split off and
   shown as a fenced `yaml` code block, so markdown does not read it as

@@ -47,6 +47,9 @@ pub enum Name {
     /// be on several contacts and in any source, so it lives nowhere in
     /// the tree.
     Handle(Handle),
+    /// A file in the library's folder, by its path from the library's
+    /// root ([`is_library_path`]); the server says where that is on disk.
+    File { path: String },
 }
 
 const SCHEME: &str = "datalib:";
@@ -58,6 +61,7 @@ const STEP: &str = "step/";
 const APPLET: &str = "applet/";
 const CONTACT: &str = "contact/";
 const ANNOTATION: &str = "annotation/";
+const FILE: &str = "file/";
 
 impl Name {
     /// A page, at `section` when it is not the page itself.
@@ -76,6 +80,14 @@ impl Name {
         Name::Node { id: id.to_string() }
     }
 
+    /// The file at `path` under the library's root; `None` for a path
+    /// that is not one ([`is_library_path`]).
+    pub fn file(path: &str) -> Option<Self> {
+        is_library_path(path).then(|| Name::File {
+            path: path.to_string(),
+        })
+    }
+
     pub fn write(&self) -> String {
         match self {
             Name::Doc { page, section } => match section {
@@ -90,6 +102,10 @@ impl Name {
             Name::Contact { id } => format!("{SCHEME}{CONTACT}{id}"),
             Name::Annotation { id } => format!("{SCHEME}{ANNOTATION}{id}"),
             Name::Handle(handle) => handle.to_uri(),
+            Name::File { path } => {
+                let segments: Vec<String> = path.split('/').map(encode_segment).collect();
+                format!("{SCHEME}{FILE}{}", segments.join("/"))
+            }
         }
     }
 
@@ -107,6 +123,10 @@ impl Name {
         if let Some(id) = rest.strip_prefix(ANNOTATION) {
             return datalib_uuid_text::is_dashed(id)
                 .then(|| Name::Annotation { id: id.to_string() });
+        }
+        if let Some(path) = rest.strip_prefix(FILE) {
+            let segments: Option<Vec<String>> = path.split('/').map(decode_segment).collect();
+            return Name::file(&segments?.join("/"));
         }
         if let Some(id) = rest.strip_prefix(PHOTO) {
             return datalib_uuid_text::is_dashed(id).then(|| Name::photo(id));
@@ -158,6 +178,76 @@ fn is_config_id(id: &str) -> bool {
                     .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
                 && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
         })
+}
+
+/// Whether `path` names a place under a folder, and no other: segments
+/// joined by `/`, none of them empty, `.` or `..`, and none holding a `\`
+/// or a NUL. So it is neither absolute nor climbs out of the folder it is
+/// joined to.
+pub fn is_library_path(path: &str) -> bool {
+    path.split('/')
+        .all(|seg| !matches!(seg, "" | "." | "..") && !seg.contains(['\\', '\0']))
+}
+
+/// A path segment with every byte but RFC 3986's unreserved characters
+/// (`A-Z a-z 0-9 - . _ ~`) written `%XX`.
+fn encode_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for b in segment.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// A segment as a link writes it, read back: `%XX` escapes and the
+/// characters RFC 3986 lets a path segment hold as they are. `None` for
+/// anything else, for bytes that are not UTF-8, and for a `/`, which only
+/// ever comes between segments.
+fn decode_segment(segment: &str) -> Option<String> {
+    let bytes = segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'%' {
+            let hex = segment
+                .get(i + 1..i + 3)
+                .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+            continue;
+        }
+        let plain = b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'-' | b'.'
+                    | b'_'
+                    | b'~'
+                    | b'!'
+                    | b'$'
+                    | b'&'
+                    | b'\''
+                    | b'('
+                    | b')'
+                    | b'*'
+                    | b'+'
+                    | b','
+                    | b';'
+                    | b'='
+                    | b':'
+                    | b'@'
+            );
+        if !plain {
+            return None;
+        }
+        out.push(b);
+        i += 1;
+    }
+    String::from_utf8(out).ok().filter(|s| !s.contains('/'))
 }
 
 /// A name with the library it is in: what a link that leaves the app
@@ -254,6 +344,9 @@ mod tests {
         contact: Option<String>,
         #[serde(default)]
         annotation: Option<String>,
+        /// A file's path under the library's root, as it is on disk.
+        #[serde(default)]
+        file: Option<String>,
         /// A handle as it is stored, `<kind>:<value>`.
         #[serde(default)]
         handle: Option<String>,
@@ -287,6 +380,7 @@ mod tests {
                 .or(f.applet.map(|id| Name::Applet { id }))
                 .or(f.contact.map(|id| Name::Contact { id }))
                 .or(f.annotation.map(|id| Name::Annotation { id }))
+                .or(f.file.map(|path| Name::File { path }))
                 .or(f
                     .handle
                     .map(|h| Name::Handle(Handle::rebuild(&h).expect("a handle"))));
@@ -313,6 +407,34 @@ mod tests {
                 };
                 assert_eq!(link.write(), f.link, "{}: writing", f.name);
             }
+        }
+    }
+
+    /// A path that would leave the folder it is joined to names no file.
+    #[test]
+    fn a_file_is_a_path_under_the_library_and_nowhere_else() {
+        for path in [
+            "",
+            "/etc/passwd",
+            "a/../b",
+            "..",
+            "./a",
+            "a//b",
+            "a/",
+            "a\\b",
+        ] {
+            assert_eq!(Name::file(path), None, "{path:?}");
+        }
+        for link in [
+            "datalib:file/a/%2E%2E/b",
+            "datalib:file/a%2Fb",
+            "datalib:file/a%5Cb",
+            "datalib:file/%FF",
+            "datalib:file/a%2",
+            "datalib:file/a%+1",
+            "datalib:file/a b",
+        ] {
+            assert_eq!(Name::parse(link), None, "{link}");
         }
     }
 

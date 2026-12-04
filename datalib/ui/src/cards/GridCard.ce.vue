@@ -76,6 +76,7 @@ import {
 } from "./chipActions";
 import {
   SEARCH,
+  healthSnapshot,
   type ColumnSpec,
   type DocIndexState,
   type RowsResponse,
@@ -1768,7 +1769,8 @@ function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
       }
     : null;
   // A row's outbound linkout is source_url (Slack permalink, LinkedIn
-  // post, …). Local files (the `pdf` source, for one) carry a `file://` URL, which
+  // post, …). Local files (the `pdf` source, for one) carry a `file://`
+  // URL or, under the library's folder, a `datalib:file/…` name, which
   // `window.open` cannot usefully follow from an http origin — a
   // browser blocks it silently. Split on the URL SCHEME rather than on
   // provider, so any future local-file source inherits this.
@@ -1790,7 +1792,9 @@ function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
     notion: notionCtx ? keepExcludeEntries(notionCtx) : [],
     links: {
       web: linked.filter((r) => isWebUrl(linkOf(r))),
-      local: linked.map((r) => filePathFromUrl(linkOf(r))).filter((p): p is string => p !== null),
+      local: linked
+        .map((r) => filePathFromUrl(linkOf(r), healthSnapshot()?.root ?? null))
+        .filter((p): p is string => p !== null),
     },
   };
 }

@@ -641,6 +641,7 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                     Some(format!("the handle {}", handle.as_str()))
                 }
                 Some(datalib_uri::Name::Annotation { id }) => Some(format!("the annotation {id}")),
+                Some(datalib_uri::Name::File { path }) => Some(format!("the file {path}")),
                 Some(datalib_uri::Name::Node { id }) if labels.contains_key(&id) => {
                     Some(format!("the label {}", labels[&id]))
                 }

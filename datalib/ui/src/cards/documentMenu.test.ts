@@ -15,7 +15,7 @@ const CHAT: DocumentAbout = {
   source_url: "https://chatgpt.com/c/4c1e7b20-0000-4000-8000-000000009a07",
   source_ref: { id: "chatgpt-api", label: "chatgpt-api" },
 };
-const CARD: Host = { preview: false, revealLabel: null };
+const CARD: Host = { preview: false, revealLabel: null, root: "/Users/picard/Datalib" };
 
 describe("documentMenu", () => {
   it("names the app it opens in, then the source, then the copies", () => {
@@ -56,6 +56,18 @@ describe("outlinkOf", () => {
       target: "/Users/picard/Logs/Stardate 47988.pdf",
     });
     expect(outlinkOf(pdf, { ...CARD, revealLabel: "Reveal in Finder" })?.id).toBe("reveal");
+  });
+
+  /** A file in the library is named from the library's folder, which the
+   *  page knows once `/api/health` has answered. */
+  it("reveals a file in the library under the library's folder", () => {
+    const note = { ...CHAT, source_url: "datalib:file/inputs/notes/Captain%27s%20log.md" };
+    expect(outlinkOf(note, CARD)).toEqual({
+      id: "copy-path",
+      label: "Copy file path",
+      target: "/Users/picard/Datalib/inputs/notes/Captain's log.md",
+    });
+    expect(outlinkOf(note, { ...CARD, root: null })).toBeNull();
   });
 
   it("is null with no source URL", () => {

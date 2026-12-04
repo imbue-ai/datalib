@@ -4,7 +4,7 @@
 // it came from, a link to it, and a ⋯ menu of everything else
 // (`documentMenu.ts`). It draws; the card does what is picked.
 import { computed, onBeforeUnmount, ref, watchEffect } from "vue";
-import type { DocumentResponse } from "@/api";
+import { healthSnapshot, type DocumentResponse } from "@/api";
 import { iconUrl } from "@/config/icons";
 import ChipMenu from "./ChipMenu.ce.vue";
 import { people as resolver, peopleTitle } from "./contacts";
@@ -26,7 +26,11 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ act: [id: DocumentAction] }>();
 
-const host = computed(() => ({ preview: props.preview, revealLabel: props.revealLabel }));
+const host = computed(() => ({
+  preview: props.preview,
+  revealLabel: props.revealLabel,
+  root: healthSnapshot()?.root ?? null,
+}));
 const title = computed(() => documentTitle(props.doc));
 const tile = computed(() => iconUrl(props.doc.source_ref?.icon));
 const link = computed(() => outlinkOf(props.doc, host.value));

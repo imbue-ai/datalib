@@ -397,7 +397,10 @@ among them, still finds what it names:
   source reads), are relative to the data root. A step's program runs
   with the data root as its working directory (`step_protocol.md`), and
   so do a probe the server runs and an applet the gateway starts, so a
-  program reads such a path as it is written.
+  program reads such a path as it is written. A row from a file read
+  under such a folder links the file as `datalib:file/<path>`, not
+  `file://`, so the row does not change when the library moves
+  (`datalib/backend/uri/README.md`).
 - **`~/`** at the start of any of them is the home directory.
 
 The command line's `--binary-dir` is relative to where it was typed.
