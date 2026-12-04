@@ -1044,7 +1044,8 @@ function networkOf(opts: {
   const { fn, type, builtin, scheduling } = opts;
   if (scheduling) return scheduling.network ?? "none";
   if (!builtin) return "none";
-  const fetches = fn === "ingest" || fn === "embed" || (fn === "render_markdown" && type === "perseus");
+  const fetches =
+    fn === "ingest" || fn === "embed" || (fn === "render_markdown" && type === "perseus");
   return fetches ? "any" : "none";
 }
 
