@@ -174,7 +174,11 @@ async fn a_scan_stores_each_note_under_its_path() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_link_to_a_note_is_a_second_note_and_a_link_to_a_folder_is_not_followed() {
     let h = Harness::new();
-    for link in ["Ready room/Captain's log.md", "Crew/Data/Bridge", "Attachments/cat.png"] {
+    for link in [
+        "Ready room/Captain's log.md",
+        "Crew/Data/Bridge",
+        "Attachments/cat.png",
+    ] {
         let meta = std::fs::symlink_metadata(h.root.join(link)).unwrap();
         assert!(meta.file_type().is_symlink(), "{link} is not a link");
     }
@@ -191,7 +195,9 @@ async fn a_link_to_a_note_is_a_second_note_and_a_link_to_a_folder_is_not_followe
         note("Captain's log.md").map(|n| &n.text)
     );
     assert!(
-        !ids(&loaded).iter().any(|id| id.starts_with("Crew/Data/Bridge/")),
+        !ids(&loaded)
+            .iter()
+            .any(|id| id.starts_with("Crew/Data/Bridge/")),
         "{:?}",
         ids(&loaded)
     );
@@ -212,7 +218,9 @@ async fn a_link_left_pointing_nowhere_is_reported_and_deletes_nothing() {
     let s = h.scan().await;
     assert_eq!((s.added, s.removed, s.errors), (1, 0, 1), "{s:?}");
     let problems = h
-        .query(test_sql!("SELECT scope_key FROM problems ORDER BY scope_key"))
+        .query(test_sql!(
+            "SELECT scope_key FROM problems ORDER BY scope_key"
+        ))
         .await;
     assert!(
         problems.iter().any(|p| p == "listing:files"),
@@ -244,7 +252,11 @@ async fn an_edit_a_move_and_a_delete_render_only_those_notes() {
     let cursor = h.head().await.unwrap();
 
     h.write("Bridge/Warp core.md", "# Warp core\n\nEjected. Again.\n");
-    std::fs::rename(h.root.join("Crew/Data/Spot.md"), h.root.join("Bridge/Spot.md")).unwrap();
+    std::fs::rename(
+        h.root.join("Crew/Data/Spot.md"),
+        h.root.join("Bridge/Spot.md"),
+    )
+    .unwrap();
     std::fs::remove_file(h.root.join("Bridge/Away teams/Roster.markdown")).unwrap();
     let s = h.scan().await;
     assert_eq!((s.added, s.changed, s.removed), (1, 1, 2), "{s:?}");
@@ -258,10 +270,7 @@ async fn an_edit_a_move_and_a_delete_render_only_those_notes() {
         stale: Some(&stale),
     };
     let loaded = render::load(&h.raw_dir, range).await.unwrap().unwrap();
-    assert_eq!(
-        ids(&loaded),
-        ["Bridge/Spot.md", "Bridge/Warp core.md"]
-    );
+    assert_eq!(ids(&loaded), ["Bridge/Spot.md", "Bridge/Warp core.md"]);
     assert_eq!(
         loaded.gone,
         ["Bridge/Away teams/Roster.markdown", "Crew/Data/Spot.md"]
