@@ -155,14 +155,15 @@ const NODES_ABOVE_SQL: Sql = sql!(
     "unified_grid_and_search_index.read_nodes_above",
     "WITH RECURSIVE up(start, uuid, depth) AS ( \
          SELECT s.value, n.parent_uuid, 1 FROM json_each(?1) s \
-         JOIN data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 ON n.uuid = s.value \
-         WHERE n.parent_uuid IS NOT NULL \
+         JOIN grid_rows n INDEXED BY sqlite_autoindex_grid_rows_1 ON n.uuid = s.value \
+         WHERE n.owner_uuid IS NOT NULL AND n.parent_uuid IS NOT NULL \
          UNION ALL \
          SELECT up.start, n.parent_uuid, up.depth + 1 FROM up \
-         JOIN data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 ON n.uuid = up.uuid \
-         WHERE n.parent_uuid IS NOT NULL AND up.depth < 64) \
+         JOIN grid_rows n INDEXED BY sqlite_autoindex_grid_rows_1 ON n.uuid = up.uuid \
+         WHERE n.owner_uuid IS NOT NULL AND n.parent_uuid IS NOT NULL AND up.depth < 64) \
      SELECT up.start, n.uuid, n.name, n.kind, n.search_key FROM up \
-     JOIN data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 ON n.uuid = up.uuid \
+     JOIN grid_rows n INDEXED BY sqlite_autoindex_grid_rows_1 ON n.uuid = up.uuid \
+     WHERE n.owner_uuid IS NOT NULL \
      ORDER BY up.start, up.depth DESC"
 );
 

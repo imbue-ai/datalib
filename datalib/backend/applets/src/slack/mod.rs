@@ -480,7 +480,7 @@ mod tests {
         dir: &Path,
         md: &str,
         channel: &str,
-        rows: Vec<datalib_schema::grid_rows::GridRow>,
+        mut rows: Vec<datalib_schema::grid_rows::GridRow>,
     ) {
         use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
         use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
@@ -497,6 +497,9 @@ mod tests {
         .named(Some(channel.to_string()));
         let mut thread = DataNodeRow::new(md, md, "slack", Kind::new("Slack Thread"));
         thread.parent_uuid = Some(channel_uuid);
+        for row in rows.iter_mut().filter(|row| row.uuid == md) {
+            row.parent_uuid = thread.parent_uuid.clone();
+        }
         let store = IndexedMarkdownStore::open(dir).unwrap();
         store
             .put_nodes(&[RenderedNode::new(

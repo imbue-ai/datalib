@@ -88,7 +88,7 @@ export function parsePhoto(link: string): string | null {
 
 const NODE = "datalib:node/";
 
-/** A node of a source's tree, by its `data_nodes` uuid. */
+/** A node of a source's tree, by its uuid. */
 export function writeNode(id: string): string {
   return NODE + id;
 }

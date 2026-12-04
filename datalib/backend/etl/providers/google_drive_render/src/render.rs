@@ -46,7 +46,9 @@ use crate::unsupported;
 /// v12: the account is one card under the source's `People`, and a Doc's
 ///     row no longer names it.
 /// v13: a comment thread with no quote is named for its first comment.
-pub const RENDER_VERSION: u32 = 13;
+/// v14: a comment thread's first row is its node: named as the thread is;
+///      no node names the account.
+pub const RENDER_VERSION: u32 = 14;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -137,7 +139,7 @@ pub fn render_doc(
         rows.extend(comment_rows_of(
             &file,
             t,
-            &tree.inside,
+            &thread,
             &tree.inside.below(&thread),
             &mut problems,
         ));
@@ -300,11 +302,7 @@ impl FileFacts {
         let (filings, at) = places.tree(&self.source_id, md, &parents, inputs);
         let file = DataNodeRow::new(md, md, &self.source_id, crate::kinds::GOOGLE_DOC)
             .named(Some(self.title.clone()))
-            .upstream(
-                self.id.entity_kind,
-                self.id.natural_key.clone(),
-                self.account(),
-            )
+            .upstream(self.id.entity_kind, self.id.natural_key.clone(), None)
             .read_together()
             .under(&at);
         let inside = at.below(&file);
@@ -333,7 +331,7 @@ impl FileFacts {
                 .or_else(|| first_line_name(&t.messages[0].text))
                 .unwrap_or_else(|| "(empty thread)".to_string()),
         )
-        .upstream(first.entity_kind, first.natural_key.clone(), self.account())
+        .upstream(first.entity_kind, first.natural_key.clone(), None)
         .read_together()
         .under(in_file)
     }
@@ -362,10 +360,6 @@ impl FileFacts {
             .render(),
         );
         s
-    }
-
-    fn account(&self) -> Option<String> {
-        self.me.as_ref().map(|h| h.value().to_string())
     }
 
     fn row(&self, text: &str, at: &Lineage, problems: &mut Vec<ProblemRow>) -> Option<GridRow> {
@@ -398,10 +392,12 @@ impl FileFacts {
     }
 }
 
+/// The rows of `t`'s comments: the first is the thread's node, the
+/// replies sit in it.
 fn comment_rows_of(
     file: &FileFacts,
     t: &Thread,
-    in_file: &Lineage,
+    thread: &DataNodeRow,
     in_thread: &Lineage,
     problems: &mut Vec<ProblemRow>,
 ) -> Vec<GridRow> {
@@ -420,10 +416,16 @@ fn comment_rows_of(
             if let (0, Some(q)) = (i, &t.quote) {
                 body = format!("{q}\n{body}");
             }
-            GridRow::builder()
-                .uuid(m.id.uuid.clone())
-                .provider(Provider::GoogleDrive)
-                .kind(crate::kinds::GOOGLE_DOC_COMMENT)
+            let row = match i {
+                0 => GridRow::builder().node(thread),
+                _ => GridRow::builder()
+                    .uuid(m.id.uuid.clone())
+                    .kind(crate::kinds::GOOGLE_DOC_COMMENT)
+                    .upstream_id(Some(m.id.natural_key.clone()))
+                    .upstream_entity_kind(Some(m.id.entity_kind.to_string()))
+                    .lineage(in_thread),
+            };
+            row.provider(Provider::GoogleDrive)
                 .source_label(SOURCE_LABEL)
                 .item_count(Some(1))
                 .created_at(m.created.clone())
@@ -433,10 +435,7 @@ fn comment_rows_of(
                 .message_index(Some(i as i64))
                 .body(body)
                 .source_url(url.clone())
-                .upstream_id(Some(m.id.natural_key.clone()))
-                .upstream_entity_kind(Some(m.id.entity_kind.to_string()))
                 .document_uuid(Some(file.id.uuid.clone()))
-                .lineage(if i == 0 { in_file } else { in_thread })
                 .build_or_record(&file.source_id, &t.key, RENDER_VERSION, problems)
         })
         .collect()

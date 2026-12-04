@@ -33,7 +33,6 @@ const FULL_TEXT_PREFIXES: &[&str] = &["search_fts", "vals_fts", "vals_tri"];
 const AS_THEY_STAND: &[&str] = &[
     "_datalib_meta",
     "account_handles",
-    "data_nodes",
     "documents",
     "edge_kinds",
     "edges",
