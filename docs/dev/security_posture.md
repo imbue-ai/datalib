@@ -45,12 +45,17 @@ Two facts make it possible:
 - **Compiling runs other people's code.** A crate's `build.rs` is a
   program that runs while the crate compiles, as the same user as the
   build, and so do proc macros and any tool a Bazel rule runs. Nothing
-  there is a security boundary. On `test.yml`'s and the release's Linux
-  jobs, actions run under `processwrapper-sandbox`, which in Bazel's
-  source is a symlink tree with no mounts and no network isolation. On a
-  Mac, a Bazel action under `darwin-sandbox` read a stand-in
-  `.bazelrc.user` and got an answer from BuildBuddy's host (measured);
-  `cargo`, which builds the desktop app, has no sandbox at all.
+  there is a security boundary. In a `bazel test`, every sandboxed
+  action, a build script's included, reaches loopback and nothing else
+  ([`testing.md`](testing.md) §"Tests run with no network"), and
+  `test.yml`'s test jobs run `--privileged` so that `linux-sandbox`
+  can enforce it. A `bazel build` keeps the network: on the musl
+  build and the release's Linux jobs, actions run under
+  `processwrapper-sandbox`, which in Bazel's source is a symlink tree
+  with no mounts and no network isolation, and on a Mac a Bazel action
+  under `darwin-sandbox` read a stand-in `.bazelrc.user` and got an
+  answer from BuildBuddy's host (measured). `cargo`, which builds the
+  desktop app, has no sandbox at all.
 - **Bazel trusts a cache.** The action cache maps a hash of an action's
   command and inputs to its recorded outputs, and on a hit Bazel uses
   those outputs without running anything and without checking them. The

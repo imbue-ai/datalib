@@ -48,6 +48,16 @@ test --test_env=DATALIB_EMBED_THREADS=2
 # DATALIB_CHILD_ENV itself names them there too.
 test --test_env=DATALIB_CHILD_ENV=DATALIB_EMBED_THREADS,DATALIB_CACHE_DIR
 
+# A sandboxed action in a `bazel test` reaches loopback and nothing else,
+# so code that calls home fails a test instead of passing it; a target
+# tagged `requires-network` keeps the network. On Linux only
+# `linux-sandbox` can enforce this, and `//tools:network_blocked_test`
+# fails where it was not. docs/dev/testing.md §"Tests run with no
+# network". The setting is not in a test's cache key, so the variable
+# below is: a result cached before the block was run with the network.
+test --sandbox_default_allow_network=false
+test --test_env=DATALIB_TEST_NETWORK=blocked
+
 # Every bazel action inherits a fixed PATH, not the developer's host
 # PATH. Build and test actions resolve `npx`, `perl`, etc. against
 # this PATH, so those tools must be installed somewhere here
