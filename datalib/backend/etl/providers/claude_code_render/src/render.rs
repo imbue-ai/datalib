@@ -30,8 +30,8 @@ use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
     clamp, details, fenced, harness_details, item, json_block, parent_session_node, project_node,
-    project_of, render_paged, str_of, with_images as attach, PagedOutcome, ReadClock,
-    SessionRender, TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
+    render_paged, str_of, with_images as attach, PagedOutcome, ReadClock, SessionRender,
+    TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
 use datalib_etl_claude_code::ids;
@@ -344,8 +344,6 @@ fn build_chat(
         display,
         title: Some(own_title),
         author: None,
-        account: None,
-        project: str_of(meta, "cwd").map(project_of),
         external_id: Some(id.natural_key.clone()),
         source_url: str_of(meta, "cloud_session_id").map(|c| format!("https://claude.ai/code/{c}")),
         upstream_account: None,
@@ -786,7 +784,10 @@ mod tests {
         assert_eq!(chats.len(), 1);
         let c = &chats[0];
         assert_eq!(c.display, "Deflector realignment");
-        assert_eq!(c.project.as_deref(), Some("enterprise"));
+        assert!(c
+            .containers
+            .iter()
+            .any(|n| n.name.as_deref() == Some("enterprise")));
         assert_eq!(c.external_id.as_deref(), Some("s1"));
         let items = &c.render_units[0].items;
         let labels: Vec<&str> = items

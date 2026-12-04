@@ -27,7 +27,7 @@ pub(crate) fn front(profile: &ForgeProfile, cr: &ChangeRequest) -> Front {
         .text_or_null("state", cr.state.as_deref())
         .text_or_null("author", cr.author.as_deref())
         .text_or_null("created_at", cr.created_at.as_deref())
-        .text_or_null("updated_at", cr.updated_at.as_deref())
+        .text_or_null("modified_at", cr.updated_at.as_deref())
         .text_or_null("merged_at", cr.merged_at.as_deref())
         .text_or_null("head_sha", cr.head_sha.as_deref())
         .text_or_null("base_sha", cr.base_sha.as_deref())

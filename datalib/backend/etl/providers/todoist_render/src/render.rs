@@ -539,8 +539,8 @@ fn front(facts: &ProjectFacts, project: Option<&Value>) -> Front {
         .text("source_label", SOURCE_LABEL)
         .plain("document_uuid", &facts.id.uuid)
         .text("project_id", &facts.project_id);
-    for k in ["created_at", "updated_at"] {
-        front = front.text_if(k, project.and_then(|p| str_of(p, k)));
+    for (key, upstream) in [("created_at", "created_at"), ("modified_at", "updated_at")] {
+        front = front.text_if(key, project.and_then(|p| str_of(p, upstream)));
     }
     front.text("source_url", &facts.url)
 }

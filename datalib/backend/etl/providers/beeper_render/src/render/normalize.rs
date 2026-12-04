@@ -187,10 +187,7 @@ fn to_chat(
         // get — here "Beeper:Signal · Bridge Crew".
         title: None,
         author: None,
-        account: room.account_id.clone(),
-        project: room.external_workspace_id.clone(),
-        // The room's id is minted from its native (Matrix) id; the
-        // bridge's own id stays on `project`'s neighbour columns.
+        // The room's id is minted from its native (Matrix) id.
         external_id: Some(room.native_room_id.clone()),
         upstream_account: None,
         source_url: room.source_url.clone(),

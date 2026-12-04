@@ -347,7 +347,6 @@ fn render_markdown(
 
     let front = Front::new()
         .plain("document_uuid", m_uuid)
-        .plain("source_id", source_id)
         .plain("provider", profile.tag)
         .name("name", &title)
         .text_if("created_at", earliest.and_then(iso).as_deref())

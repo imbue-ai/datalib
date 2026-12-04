@@ -3450,8 +3450,7 @@ shows a profile only to someone signed in.
   conversations.
 - **Who is "me"**: your posts and comments are written as "Me" under the
   primary address in `email_addresses` (else the first listed, else your
-  name from `profile`); that label is also the `account` in each
-  conversation's and post's front matter.
+  name from `profile`).
   In messages nothing marks you: find your messages by your own profile
   link in `SENDER PROFILE URL`.
 

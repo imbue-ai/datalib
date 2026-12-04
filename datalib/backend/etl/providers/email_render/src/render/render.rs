@@ -733,13 +733,6 @@ fn build_chat(
         display: subject.clone(),
         title: Some(subject),
         author: None,
-        account: Some(
-            account_label
-                .get(account_id)
-                .cloned()
-                .unwrap_or_else(|| account_id.clone()),
-        ),
-        project: None,
         external_id: Some(thread_id.natural_key),
         source_url: thread_source_url,
         upstream_account: Some(account_id.clone()),

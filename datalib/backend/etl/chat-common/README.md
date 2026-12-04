@@ -6,11 +6,18 @@ and get back a rendered document plus the `grid_rows` that go with it
 the parts of that markdown you have to know about before changing it.
 
 Each message is handed over as an `Item` (`etl/render/src/item.rs`): its
-body and every fact its box shows, which the render store keeps in
-`sections`. Whatever reads the document draws the message again from
-those facts with `Item::draw`, the function render drew it with, so the
-header, the recipients, reactions and replies lines below are drawn in
-that one place and stored nowhere as markup.
+body and every fact its box shows. The render store keeps in `sections`
+the facts its grid row does not hold; who wrote it, when, and who
+reacted are read from its row and its reactions' rows.
+Whatever reads the document draws the message again from those facts
+with `Item::draw`, the function render drew it with, so the header, the
+recipients, reactions and replies lines below are drawn in that one
+place and stored nowhere as markup.
+
+A document's front matter names it (`name`, which is its row's name),
+its source, its own ids and its count of messages. Where the chat sits,
+its account, workspace, channel or folder, is the tree's to say
+(`NormalizedChat::containers`), and is not repeated there.
 
 ## The message header
 
@@ -131,8 +138,10 @@ name. Say so with the item's `author_kind` (a reaction's
 one wrote the item at all, the label says what it is instead: a heading
 ("Description", a file's name) on a page whose sections have no author,
 or how many reacted ("3 people") where the source names no one. That is
-`NoAuthor`, and its row's `author` stays empty; a count's row keeps the
-count in `item_count`. Every one of these labels is still drawn, but
+`NoAuthor`, and its row's `author` stays empty; the label is kept in
+`sections` (an item's `heading`, a reaction's `shown`), since no row
+holds it, and a count's row keeps the count in `item_count`. Every one
+of these labels is still drawn, but
 none is a participant; only a handle behind it is. Whatever stand-in the source
 uses for the account, chat-common writes "Me", by the `me:self` handle
 where the source gave none, which is not a participant either
