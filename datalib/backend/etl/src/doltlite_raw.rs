@@ -5489,8 +5489,9 @@ mod tests {
     async fn a_clean_fetch_stamps_its_attempt_and_keeps_its_offset() {
         let d = tempdir().unwrap();
         let pool = open_test(&d.path().join("f.doltlite_db")).await;
+        let now = datalib_time::parse_strict("2369-04-15T09:00:00+02:00").unwrap();
         let mut tx = pool.begin().await.unwrap();
-        record_object_attempt(&mut tx, "widgets", "w1", None)
+        record_object_attempt(&mut tx, "widgets", "w1", None, &now)
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -5503,10 +5504,13 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert!(fetched.is_some(), "a clean fetch is stamped fetched");
+        assert_eq!(
+            fetched.as_deref(),
+            Some("2369-04-15T07:00:00.000000+00:00"),
+            "a clean fetch is stamped fetched, at the run's now"
+        );
         assert_eq!(attempted, fetched, "the attempt is the fetch");
-        let (_, want_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
-        assert_eq!(offset, Some(want_offset), "the writer's offset");
+        assert_eq!(offset.as_deref(), Some("+02:00"), "the run's offset");
         pool.close().await;
     }
 
