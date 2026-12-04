@@ -19,7 +19,7 @@
 // ctx.host.openCards — structural changes never go through the bus —
 // and the menu can open it in a new tab instead. On the problems, the
 // menu also mutes or unmutes the rows it is about (`RowsResponse.mutes`).
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { timeView } from "@/config/timeView";
 // The grid is the framework-agnostic bundle, not the Vue wrapper: a
 // card is a custom element, and the wrapper finds its container by a
@@ -96,7 +96,6 @@ import { KEEP_COLUMN_WIDTHS } from "@/grid/columnLayout";
 import { followFrame, isDarkTheme } from "@/grid/gridFrame";
 import { pictureRowHeight } from "@/grid/pictureRows";
 import {
-  filterToken,
   keepExcludeEntries,
   sameSearch,
   searchDelay,
@@ -383,12 +382,12 @@ function refreshIndexState() {
   else void askIndexState([]);
 }
 
-// Who the Author, Contact and Subject chips are comes from `people`, the one resolver every
+// Who the Author, Contact and Name chips are comes from `people`, the one resolver every
 // document and grid asks (docs/dev/chips.md § Resolving): a
 // cell that draws a handle asks as it draws, and when an answer changes —
 // it lands, or a link made anywhere drops it — the cells are drawn again.
 // The Source cells are group chips, answered by `entities` the same way.
-const PERSON_COLUMNS = ["author_ref", "contact_ref", "subject_ref"];
+const PERSON_COLUMNS = ["author_ref", "contact_ref", "name_ref"];
 const SOURCE_COLUMN = "source_ref";
 const stopPeople = people.subscribe(() => PERSON_COLUMNS.forEach(refreshCells));
 const stopPages = contactPages.subscribe(() => PERSON_COLUMNS.forEach(refreshCells));
@@ -1318,7 +1317,7 @@ const ADAPTIVE_FIELDS: Record<string, keyof SearchRow> = {
   image: "image",
   score: "score",
   kind: "kind",
-  subject_ref: "document_uuid",
+  name_ref: "document_uuid",
   above_ref: "above_uuid",
   touched_at: "touched_at",
   author_ref: "author",
@@ -1760,7 +1759,10 @@ function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
         key: "notion_page",
         header: "Notion Page",
         value: formatSlugUuid(
-          anchor?.document_uuid === page ? (anchor?.document_ref?.label ?? "") : "",
+          anchor?.document_uuid === page
+            ? ((anchor.document_uuid === anchor.uuid ? anchor.name : anchor.above?.at(-1)?.name) ??
+                "")
+            : "",
           page,
         ),
       }

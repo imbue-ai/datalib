@@ -410,7 +410,7 @@ was read stays in the copy.
 ### Reading the copy
 
 - One rendered document per child, titled with the child's name, holding every entry for that child: a heading per day, then each entry in clock order with its time, its kind, who logged it, Baby Connect's sentence for it (`Txt`) and the note typed with it (`n`). A child with no entry has no document.
-- Grid rows: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). Each entry is a row of its child's document, so the grid's Document column shows the child's name; `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
+- Grid rows: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). Each entry is a row of its child's document, so the grid's In column ends at the child's name; `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
 - No time series and no occurrences are rendered: a weight or a temperature is an entry with text, not a number over time.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `entries` holds the entries, `kids` the children, `users` the people who logged them.
 - An entry's child is `payload.Kid`, and who logged it is `payload.By`; both are Baby Connect ids that join `kids.id` and `users.id` once cast to text. The ids are numbers larger than 2^53, so compare them as text, never as floating-point numbers.

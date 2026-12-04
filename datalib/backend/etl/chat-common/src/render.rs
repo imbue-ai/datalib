@@ -531,7 +531,7 @@ fn front(
     chat_title: &str,
 ) -> Front {
     Front::new()
-        .name("title", chat_title)
+        .name("name", chat_title)
         .plain("provider", profile.provider)
         .text("source_label", &profile.source_label)
         .plain("chat_uuid", &chat.chat_uuid)
@@ -3014,7 +3014,7 @@ mod tests {
             }
         }
         assert!(
-            sections[0].md.starts_with("---\ntitle:"),
+            sections[0].md.starts_with("---\nname:"),
             "{}",
             sections[0].md
         );
@@ -3692,7 +3692,7 @@ mod tests {
     fn front_matter_values_stay_on_their_lines() {
         let mut chat = mk_chat();
         chat.display = "a\n---\nb".into();
-        chat.account = Some("acct\ntitle: forged".into());
+        chat.account = Some("acct\nname: forged".into());
         chat.project = Some("p: q".into());
         chat.external_id = Some("e\n\n".into());
         let sections = render_markdown(&test_profile(), &chat, &chat.render_units[0], "t\n---");
@@ -3706,7 +3706,7 @@ mod tests {
             );
         }
         assert!(
-            lines[close + 1..].iter().all(|l| !l.starts_with("title:")),
+            lines[close + 1..].iter().all(|l| !l.starts_with("name:")),
             "{front}"
         );
     }

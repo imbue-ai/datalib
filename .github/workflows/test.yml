@@ -254,6 +254,7 @@ jobs:
     env:
       PR_TESTS: ${{ github.event_name != 'push' && '--config=pr-tests' || '' }}
       SHARD: ${{ matrix.shard }}
+      REMOTE_EXECUTION: ${{ inputs.remote_execution }}
 
     # GitHub Actions defaults `run:` steps to `sh` (dash) when the job
     # runs inside a container, which rejects `set -o pipefail` and `[[ ]]`.
@@ -271,6 +272,15 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # Bazel runs each test under `linux-sandbox`, which makes namespaces
+      # and mounts that Docker's default seccomp and AppArmor profiles
+      # refuse; refused, bazel falls back to `processwrapper-sandbox`, which
+      # cannot take a test's network away (`.bazelrc`'s
+      # `--sandbox_default_allow_network=false`, and
+      # `//tools:network_blocked_test`, which fails when that happens). The
+      # job's code already runs as root on a VM of its own, and a PR can
+      # edit this file, so the flag gives that code nothing it lacked.
+      options: --privileged
       # The runner's preinstalls this image never uses, mounted so
       # `prepare-bazel` can delete them: see its "Free the runner's disk".
       volumes:
@@ -295,7 +305,7 @@ jobs:
       # PRs, dispatches — uses the contributor group, which laptops write
       # too. No release reads either. `.bazelrc`'s BuildBuddy block has
       # the reasoning.
-      - uses: ./.github/actions/prepare-bazel
+      - uses: $/.github/actions/prepare-bazel
         with:
           buildbuddy-api-key: ${{ github.event_name == 'push' && secrets.BUILD_BUDDY_RELEASE_API_KEY || secrets.BUILD_BUDDY_API_KEY }}
           buildbuddy-config: ${{ github.event_name == 'push' && 'buildbuddy-release' || 'buildbuddy' }}
@@ -353,13 +363,13 @@ jobs:
           # miss the entries those write.
           #
           # Remote execution is opt-in per dispatch (see the workflow
-          # inputs). `inputs.remote_execution` is empty on push and
+          # inputs). `REMOTE_EXECUTION` is empty on push and
           # pull_request, so those take the local branch.
           #
           # `--jobs` is set by `--config=remote` (80, the free tier's
           # core ceiling). A command-line `--jobs` beats an rc file, so
           # the local branch is the only one that may pass it.
-          if [[ "${{ inputs.remote_execution }}" == "true" ]]; then
+          if [[ "${REMOTE_EXECUTION}" == "true" ]]; then
               mode=(--config=remote)
           else
               mode=(--jobs=16)
@@ -421,7 +431,7 @@ jobs:
         run: |
           set -euo pipefail
           flags=(-c opt --config=release --config=ci --nostamp ${PR_TESTS})
-          if [[ "${{ inputs.remote_execution }}" == "true" ]]; then
+          if [[ "${REMOTE_EXECUTION}" == "true" ]]; then
               mode=(--config=remote)
           else
               mode=(--jobs=16)
@@ -446,7 +456,7 @@ jobs:
           path: artifact/datalib-x86_64-unknown-linux-gnu.tar.gz
           retention-days: 3
 
-      - uses: ./.github/actions/disk-low-point
+      - uses: $/.github/actions/disk-low-point
         if: ${{ !cancelled() }}
 
   # The check the merge ruleset requires, under the name the test job had
@@ -495,6 +505,7 @@ jobs:
 
     env:
       PR_TESTS: ${{ github.event_name != 'push' && '--config=pr-tests' || '' }}
+      REMOTE_EXECUTION: ${{ inputs.remote_execution }}
       PART: ${{ matrix.part }}
 
     # Same shell, image, checkout depth and cache as `bazel-test` above,
@@ -521,7 +532,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: ./.github/actions/prepare-bazel
+      - uses: $/.github/actions/prepare-bazel
         with:
           buildbuddy-api-key: ${{ github.event_name == 'push' && secrets.BUILD_BUDDY_RELEASE_API_KEY || secrets.BUILD_BUDDY_API_KEY }}
           buildbuddy-config: ${{ github.event_name == 'push' && 'buildbuddy-release' || 'buildbuddy' }}
@@ -591,7 +602,7 @@ jobs:
           # action cache, before it can start — the reason the suite
           # carries one model and not three. HuggingFace is reached
           # only when that cache has lost them, with retries on a 429.
-          if [[ "${{ inputs.remote_execution }}" == "true" ]]; then
+          if [[ "${REMOTE_EXECUTION}" == "true" ]]; then
               mode=(--config=remote)
           else
               mode=(--jobs=16)
@@ -664,7 +675,7 @@ jobs:
           path: e2e-report/*.log
           retention-days: 14
 
-      - uses: ./.github/actions/disk-low-point
+      - uses: $/.github/actions/disk-low-point
         if: ${{ !cancelled() }}
 
   # The check the merge ruleset requires, under the name the e2e job had
@@ -726,6 +737,8 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # `--privileged` for `linux-sandbox`, as in `bazel-test` above.
+      options: --privileged
       # The runner's preinstalls this image never uses, mounted so
       # `prepare-bazel` can delete them: see its "Free the runner's disk".
       volumes:
@@ -741,9 +754,9 @@ jobs:
 
       # The contributor key unconditionally — that is the whole point of
       # this job, and the reason it cannot just be a flag on `bazel-test`.
-      - uses: ./.github/actions/prepare-bazel
+      - uses: $/.github/actions/prepare-bazel
         with:
-          buildbuddy-api-key: ${{ secrets.BUILD_BUDDY_API_KEY }}
+          buildbuddy-api-key: ${{ secrets.BUILD_BUDDY_API_KEY }}  # zizmor: ignore[secrets-outside-env] the contributor key, which every laptop and PR run holds (ci.md)
           buildbuddy-config: buildbuddy
 
       # The same two commands the PR jobs run, in the same modes, so the
@@ -765,7 +778,7 @@ jobs:
             --build_metadata=ROLE=CACHE \
             //datalib/backend:dist
 
-      - uses: ./.github/actions/disk-low-point
+      - uses: $/.github/actions/disk-low-point
         if: ${{ !cancelled() }}
 
   # PR-time gate for the fully-static musl release leg. The musl dist
@@ -819,7 +832,7 @@ jobs:
       # PRs, dispatches — uses the contributor group, which laptops write
       # too. No release reads either. `.bazelrc`'s BuildBuddy block has
       # the reasoning.
-      - uses: ./.github/actions/prepare-bazel
+      - uses: $/.github/actions/prepare-bazel
         with:
           buildbuddy-api-key: ${{ github.event_name == 'push' && secrets.BUILD_BUDDY_RELEASE_API_KEY || secrets.BUILD_BUDDY_API_KEY }}
           buildbuddy-config: ${{ github.event_name == 'push' && 'buildbuddy-release' || 'buildbuddy' }}
@@ -866,7 +879,7 @@ jobs:
           DATALIB_VCF_DIR="datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng" \
               datalib/backend/doltlite_link_test.sh
 
-      - uses: ./.github/actions/disk-low-point
+      - uses: $/.github/actions/disk-low-point
         if: ${{ !cancelled() }}
 
 

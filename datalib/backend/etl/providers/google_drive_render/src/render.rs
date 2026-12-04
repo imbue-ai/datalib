@@ -333,7 +333,7 @@ impl FileFacts {
 
     fn front(&self) -> Front {
         Front::new()
-            .name("title", &self.title)
+            .name("name", &self.title)
             .plain("provider", Provider::GoogleDrive)
             .text("source_label", SOURCE_LABEL)
             .plain("document_uuid", &self.id.uuid)

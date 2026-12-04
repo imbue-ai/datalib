@@ -206,6 +206,27 @@ py_test(
     main = "lint_python.py",
 )
 
+# --- Hermetic GitHub Actions lint -----------------------------------
+#
+# zizmor, in its auditor mode, over every workflow, local action and
+# `dependabot.yml`, offline, from the hash-pinned `//:requirements.txt`. See tools/lint_workflows.py.
+py_test(
+    name = "zizmor_test",
+    size = "small",
+    srcs = ["lint_workflows.py"],
+    args = [
+        "$(rootpath @py_pip//zizmor:whl)",
+        "$(rootpaths //:github_actions_files)",
+    ],
+    data = [
+        "//:github_actions_files",
+        # The wheel only locates `bin/zizmor`; this puts it in the runfiles.
+        "@py_pip//zizmor:extracted_whl_files",
+        "@py_pip//zizmor:whl",
+    ],
+    main = "lint_workflows.py",
+)
+
 # --- Cross-file version pin consistency -----------------------------
 #
 # One declarative table covering every version that is written down in
@@ -264,6 +285,15 @@ py_test(
     main = "check_tool_crates_test.py",
 )
 
+# A test reaches loopback and nothing else: fails where the sandbox
+# lets a test out (docs/dev/testing.md §"Tests run with no network").
+py_test(
+    name = "network_blocked_test",
+    size = "small",
+    srcs = ["network_blocked_test.py"],
+    main = "network_blocked_test.py",
+)
+
 # The parsing behind .github/workflows/tzdata.yml, which needs the network.
 py_test(
     name = "check_tzdata_current_test",
@@ -274,6 +304,21 @@ py_test(
     ],
     imports = ["."],
     main = "check_tzdata_current_test.py",
+)
+
+# The parsing behind .github/workflows/curl-shims.yml, which needs the
+# network; it reads the real MODULE.bazel, so a pin that changes shape
+# fails here first.
+py_test(
+    name = "check_curl_shims_test",
+    size = "small",
+    srcs = [
+        "check_curl_shims.py",
+        "check_curl_shims_test.py",
+    ],
+    data = ["//:MODULE.bazel"],
+    imports = ["."],
+    main = "check_curl_shims_test.py",
 )
 
 # How a release's notes read the raw shapes and the migration ladders.

@@ -242,15 +242,16 @@ A grid draws a chip from an `identity` typed cell,
   chip when the grid is given `chips.contact` (the contacts app's table,
   for a contact with no handle).
 - **Several people**: an `identities` cell holds a list, each drawn as
-  above. The search grid's Subject column is one (`subject_ref`, built
-  by `columns.rs::subject_identities`): a contact's own row is its
-  Contact chip, a conversation named by its people is a chip for each
-  of them, and anything else is its conversation's name. Who a
+  above. The search grid's Name column is one (`name_ref`, built by
+  `columns.rs::name_identities`): a contact's own row is its Contact
+  chip, a conversation's own row, where it is named by its people, a
+  chip for each of them, and any other named row its own chip (a
+  document's, or a node's). A row inside a document has none. Who a
   conversation is named after is the provider's to say
   (`NormalizedChat::named_after`: a DM's other party, an untitled
   group's members); chat-common writes them as `subject` terms on the
-  document's row, and the applet reads them beside the row with the name
-  this conversation knows each by, most active first. The search list
+  document's row, and the applet reads them beside that row with the
+  name this conversation knows each by, most active first. The search list
   titles a result and its preview by the same people
   (`contacts.ts::peopleTitle`): one person's chip, or for several one
   pill with their photos overlapping and each name a chip of its own.
@@ -261,11 +262,13 @@ A grid draws a chip from an `identity` typed cell,
   is one (`Sources::identity` sets `entity` for every source the
   config declares).
 - **A document**: the cell's `entity` is its `datalib:doc/<uuid>`, its
-  `label` the document's title (its document row's, the heading its page
+  `label` the document's name (its document row's, the heading its page
   opens with, or "Untitled document"), its `icon` and `detail` its
-  source's mark and name. The search grid's Document column is one,
-  and so is the problems grid's (`columns.rs::document_identity`, the
-  titles read beside the rows by `dolt_repo.rs::document_titles`). It
+  source's mark and name. The search grid's Name cell on a document's
+  row is one, and so is the last chip of the In cell on a row inside a
+  document; so is the problems grid's Document column
+  (`columns.rs::document_identity`, the names read beside the rows by
+  `dolt_repo.rs::documents_as_nodes`). It
   is drawn by `documentChip.ts::documentCell` whether or not the grid
   resolves chips, since nothing in it needs resolving (§"A document").
 - **A date**: a `datetime` cell (the search grid's Touched, Created
@@ -285,7 +288,7 @@ A grid draws a chip from an `identity` typed cell,
 
 `typedColumns.ts` draws such a cell through `chipCell` or `entityCell`
 when given its `chips` option, and `GridCard` redraws the Author,
-Contact, Subject and Source columns when `people` or `entities` says an
+Contact, Name and Source columns when `people` or `entities` says an
 answer changed. A right-click acts on the chip it landed on, so each
 chip in a cell of several has its own menu. The
 run log draws its Group and Step columns as chips the same way
@@ -385,7 +388,7 @@ does not open what the chip names. The right-click menu is the field's
 
 A card may hold no handle: only a number with no country code, or no way
 to reach the person at all. Its person is then named by the card's own
-page, in the page's heading, the grid's Contact and Subject cells and
+page, in the page's heading, the grid's Contact and Name cells and
 the search list's title. `contactPages.ts` resolves the page
 (`POST /people`'s `pages`) and draws the chip grey, under the card's
 name, or as your contact's where its number is the only one a source

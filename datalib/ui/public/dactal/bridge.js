@@ -20,11 +20,17 @@
 const FACETS = [
   { field: "author", dataset: "author" },
   { field: "source", dataset: "source" },
-  // conversation: id is the document's uuid, label is its title.
-  { field: "document_uuid", dataset: "conversation", name: (r) => r.document_ref?.label },
+  // conversation: id is the document's uuid, label is its name.
+  { field: "document_uuid", dataset: "conversation", name: documentName },
 ];
 
-// The nodes above a row's document that a search key finds (`channel`,
+// The name of the document a row is part of: its own on the document's
+// row, else the last of the nodes above it.
+function documentName(r) {
+  return r.document_uuid === r.uuid ? r.name : (r.above || []).at(-1)?.name;
+}
+
+// The nodes above a row that a search key finds (`channel`,
 // `project`, `org`, `account`) become a dataset per key, keyed by the
 // node's uuid and labelled by its name, and the row gets a property of
 // that key naming the node.
@@ -39,7 +45,7 @@ function placesOf(r) {
 // "" entity for every row missing an author.
 function rowToItem(r) {
   const item = { id: r.uuid };
-  const name = r.snippet || r.name || r.document_ref?.label || r.uuid;
+  const name = r.snippet || r.name || documentName(r) || r.uuid;
   if (name) item.name = name;
   for (const [k, v] of Object.entries(r)) {
     if (k === "uuid" || k === "name") continue;

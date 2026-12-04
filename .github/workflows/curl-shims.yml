@@ -1,0 +1,67 @@
+# Goes red when the latchkey-curl-shims release Datalib pins (MODULE.bazel,
+# LATCHKEY_CURL_SHIMS_RELEASE) bundles a known vulnerability that the shims
+# repo's accepted-vulnerabilities.txt does not accept. The impersonating
+# curl in it is the last process to hold a user's session cookies, and
+# v0.2.1 shipped curl 8.21.0 and brotli 1.2.0 for months with published
+# CVEs and nothing said so. Daily, and on every change to MODULE.bazel, so
+# a bump to a vulnerable release is red on its PR.
+name: curl-shims
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  pull_request:
+    paths:
+      - MODULE.bazel
+      - tools/check_curl_shims.py
+      - .github/workflows/curl-shims.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels its older run; a scheduled or dispatched run
+# runs alone.
+concurrency:
+  group: curl-shims-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  vulnerabilities:
+    name: pinned curl shims have no unaccepted known vulnerability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I tools/check_curl_shims.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  # A red scheduled run notifies nobody, so it opens an issue, or comments
+  # on the one already open.
+  report:
+    name: open or comment on the issue for a red scheduled run
+    needs: vulnerabilities
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write  # open the issue, or comment on the open one
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          set -euo pipefail
+          title="The pinned curl shims have a known vulnerability"
+          body="The daily curl-shims check failed: ${RUN_URL}. Its log lists each finding. Bump LATCHKEY_CURL_SHIMS_RELEASE (docs/dev/curl_impersonate.md, \"Bumping the pin\"), or, where the finding does not apply, accept it in imbue-ai/latchkey-curl-shims's curl-impersonate/accepted-vulnerabilities.txt."
+          number=$(gh issue list --state open --search "in:title \"${title}\"" --json number,title \
+            --jq "map(select(.title == \"${title}\")) | first | .number // empty")
+          if [ -n "${number}" ]; then
+              gh issue comment "${number}" --body "${body}"
+          else
+              gh issue create --title "${title}" --body "${body}"
+          fi

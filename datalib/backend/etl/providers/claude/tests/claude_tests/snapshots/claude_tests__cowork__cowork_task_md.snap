@@ -3,7 +3,7 @@ source: datalib/backend/etl/providers/claude/tests/claude_tests/cowork.rs
 expression: md
 ---
 ---
-title: "Senior staff roster"
+name: "Senior staff roster"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-8916-81e1-fc590e392e83

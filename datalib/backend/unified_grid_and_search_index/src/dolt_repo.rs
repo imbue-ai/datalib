@@ -122,30 +122,31 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
     }
     add_contact_handles(at, by_uuid.values_mut()).await?;
     add_subject_people(at, by_uuid.values_mut()).await?;
-    let docs: Vec<String> = by_uuid
-        .values()
-        .filter_map(|r| r.document_uuid.clone())
-        .collect();
-    let titles = at.document_titles(&docs).await?;
+    let docs: Vec<String> = by_uuid.values().filter_map(document_above).collect();
+    let documents = at.documents_as_nodes(&docs).await?;
     let starts: Vec<String> = by_uuid.values().map(above_start).collect();
     let above = at.nodes_above(&starts).await?;
     for row in by_uuid.values_mut() {
-        row.document_title = row
-            .document_uuid
-            .as_ref()
-            .and_then(|d| titles.get(d).cloned());
         row.above = above.get(&above_start(row)).cloned().unwrap_or_default();
+        row.above
+            .extend(document_above(row).and_then(|d| documents.get(&d).cloned()));
         row.above_uuid = row.above.last().map(|n| n.uuid.clone());
     }
     Ok(uuids.iter().filter_map(|u| by_uuid.remove(u)).collect())
 }
 
-/// Where a row's [`SearchRow::above`] starts: its document, or the row
-/// itself where it is in none (a folder, a channel).
+/// Where the walk up to a row's [`SearchRow::above`] starts: its
+/// document, or the row itself where it is in none (a folder, a channel).
 fn above_start(row: &SearchRow) -> String {
     row.document_uuid
         .clone()
         .unwrap_or_else(|| row.uuid.clone())
+}
+
+/// The document a row is inside, which ends its [`SearchRow::above`];
+/// `None` for a document's own row and a row in no document.
+fn document_above(row: &SearchRow) -> Option<String> {
+    row.document_uuid.clone().filter(|d| *d != row.uuid)
 }
 
 /// The nodes above each node of the JSON array `?1`, each with the node it
@@ -276,19 +277,17 @@ fn json_array(values: &[String]) -> Result<String, RepoError> {
         .map_err(|e| RepoError::Internal(format!("encode a set of values: {e}")))
 }
 
-/// Each row in a conversation named by its people gets them, read from
-/// its document's `subject` terms, with the name this conversation knows
-/// each handle by and how much they wrote, the most active first.
+/// A conversation's own row, where the conversation is named by its
+/// people, gets them, read from its `subject` terms, with the name it
+/// knows each handle by and how much they wrote, the most active first.
 async fn add_subject_people<'r>(
     at: &mut At,
     rows: impl Iterator<Item = &'r mut SearchRow>,
 ) -> Result<(), RepoError> {
     let mut by_doc: std::collections::HashMap<String, Vec<&'r mut SearchRow>> =
         std::collections::HashMap::new();
-    for row in rows.filter(|r| r.contact.is_none()) {
-        if let Some(doc) = row.document_uuid.clone() {
-            by_doc.entry(doc).or_default().push(row);
-        }
+    for row in rows.filter(|r| r.contact.is_none() && r.is_document) {
+        by_doc.entry(row.uuid.clone()).or_default().push(row);
     }
     if by_doc.is_empty() {
         return Ok(());
@@ -528,9 +527,7 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> SearchRow {
         contact_page: None,
         contact_ref: None,
         subject_people: Vec::new(),
-        subject_ref: Vec::new(),
-        document_title: None,
-        document_ref: None,
+        name_ref: Vec::new(),
         author_term: None,
         source_url: r.try_get(G::SourceUrl.as_str()).unwrap_or_default(),
         notion_page_uuid: r.try_get(G::NotionPageUuid.as_str()).unwrap_or_default(),
@@ -1010,11 +1007,13 @@ impl At {
             })
             .collect();
         let docs: Vec<String> = located.iter().filter_map(|(_, d)| d.clone()).collect();
-        let titles = self.document_titles(&docs).await?;
+        let documents = self.documents_as_nodes(&docs).await?;
         Ok(located
             .into_iter()
             .map(|(row, document_uuid)| LocatedProblem {
-                document_title: document_uuid.as_ref().and_then(|d| titles.get(d).cloned()),
+                document_title: document_uuid
+                    .as_ref()
+                    .and_then(|d| documents.get(d)?.name.clone()),
                 row,
                 document_uuid,
             })
@@ -1050,36 +1049,37 @@ impl At {
         Ok(above)
     }
 
-    /// The title of each of `documents` that has one: its document row's.
-    async fn document_titles(
+    /// Each of `documents` as the last of a row's [`SearchRow::above`]:
+    /// its document row's name, where it has one, and kind.
+    async fn documents_as_nodes(
         &mut self,
         documents: &[String],
-    ) -> Result<std::collections::HashMap<String, String>, RepoError> {
+    ) -> Result<std::collections::HashMap<String, AboveNode>, RepoError> {
         if documents.is_empty() {
             return Ok(std::collections::HashMap::new());
         }
         let wanted = serde_json::to_string(documents)
             .map_err(|e| RepoError::Internal(format!("encode documents: {e}")))?;
         let sql = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.read_document_titles"),
+            sql_id!("unified_grid_and_search_index.read_documents_as_nodes"),
             format!(
-                "SELECT document_uuid, name FROM {} \
+                "SELECT document_uuid AS uuid, NULLIF(name, '') AS name, kind, \
+                        NULL AS search_key FROM {} \
              INDEXED BY grid_rows_by_document \
              WHERE document_uuid IN (SELECT value FROM json_each(?)) \
-               AND is_document = 1 \
-               AND name IS NOT NULL AND name != ''",
+               AND is_document = 1",
                 self.grid_rows
             ),
         );
         // Audited: the table name is a literal; the uuids are one bound array.
         match sql
-            .query_as::<(String, String)>()
+            .query_as::<AboveNode>()
             .bind(wanted)
             .fetch_all(&mut *self.tx)
             .await
         {
-            Ok(rows) => Ok(rows.into_iter().collect()),
-            Err(e) => Err(RepoError::Internal(format!("read document titles: {e}"))),
+            Ok(rows) => Ok(rows.into_iter().map(|n| (n.uuid.clone(), n)).collect()),
+            Err(e) => Err(RepoError::Internal(format!("read documents: {e}"))),
         }
     }
 

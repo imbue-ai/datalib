@@ -182,7 +182,7 @@ fn front(photo: &NormalizedPhoto, image: &ImageRow) -> Front {
         .plain("source_id", &photo.source_id)
         .plain("provider", Provider::Lightroom)
         .plain("kind", photo.kind.as_str())
-        .name("title", subject(photo))
+        .name("name", subject(photo))
         .text("upstream_id", &image.id_global)
         .text_if("captured_at", photo.captured_at.as_deref())
 }

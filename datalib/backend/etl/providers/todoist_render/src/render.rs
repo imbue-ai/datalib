@@ -538,7 +538,7 @@ fn tree<'t, 'a>(tasks: &[&'t Task<'a>]) -> Vec<(&'t Task<'a>, usize)> {
 /// The document's front matter.
 fn front(facts: &ProjectFacts, project: Option<&Value>) -> Front {
     let mut front = Front::new()
-        .name("title", &facts.name)
+        .name("name", &facts.name)
         .plain("provider", Provider::Todoist)
         .text("source_label", SOURCE_LABEL)
         .plain("document_uuid", &facts.id.uuid)

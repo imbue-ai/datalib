@@ -864,8 +864,8 @@ contacts store (`ContactsReader::filing`, a detached read):
   rule `contact-common::chip_handle` writes the members' chips by, else
   any handle the index holds for the contact), and the search list
   titles such a row with the same chip. Browsing an address book opens
-  on Subject (the contact's chip), Phone, Email, Contents (the note
-  first), Touched, Type and Channel (`config/browsePresets.ts`).
+  on Name (the contact's chip), Phone, Email, Contents (the note
+  first), Touched, Type and In (`config/browsePresets.ts`).
 
 A chip shows your contact's name; on no contact of yours, the name its
 document showed, beside the address, and where it showed none, the
@@ -922,8 +922,9 @@ What a document's own row answers to:
 - **Who an untitled conversation is named after.** The provider fills
   `NormalizedChat::named_after` (a DM's other party, an untitled
   group's members) and chat-common writes each as a `member` of the
-  document row's `people`, which gives it a `subject` term. The Subject
-  cell draws them as chips under the name the conversation showed, and
+  document row's `people`, which gives it a `subject` term. The Name
+  cell on that row draws them as chips under the name the conversation
+  showed, and
   `with:` reads the term, so
   `with:riker` finds a DM with him where only you wrote. LinkedIn, Slack
   DMs, Messenger, Signal and WhatsApp one-to-one chats, Messages, Google

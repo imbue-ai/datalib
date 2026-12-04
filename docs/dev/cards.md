@@ -564,7 +564,7 @@ besides components:
   moves it reads again as many rows as it holds, through the picked one,
   so a sync costs nobody their place. Its table is the grid below, over the search: row click
   opens the row's document via `host.openCards`, as does a double-click
-  on a Document cell's chip, at the row's own section; double-click on the row
+  on the document's chip that ends an In cell, at the row's own section; double-click on the row
   opens it as a standalone single-column page in a new tab. In an
   order newest first by a date (its own, or a Touched, Created or
   Modified sort going down) the table opens at now: the first page

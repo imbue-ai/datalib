@@ -36,7 +36,8 @@ function isRemoteHost(url: string): boolean {
 type EmailRow = {
   uuid: string;
   kind: string;
-  document_ref?: { label: string } | null;
+  name: string | null;
+  above: { name: string | null }[];
   document_uuid: string;
 };
 
@@ -45,7 +46,7 @@ async function marketingEmail(page: Page): Promise<EmailRow> {
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: EmailRow[] };
   const email = rows.find(
-    (r) => r.kind === "Email" && r.document_ref?.label === "Your shore leave awaits!",
+    (r) => r.kind === "Email" && (r.name ?? r.above.at(-1)?.name) === "Your shore leave awaits!",
   );
   expect(email, "the fixture's Risa marketing email").toBeDefined();
   return email!;

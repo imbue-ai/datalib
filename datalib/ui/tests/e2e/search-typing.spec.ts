@@ -5,7 +5,7 @@
 // applet, `datalib-http`'s `applets::Hangup`).
 
 import { test, expect, type Page, type Request } from "@playwright/test";
-import { EVERY_ROW, SEARCH_ROWS, shownCards, SEARCH_TIMEOUT } from "./grid-helpers";
+import { EVERY_ROW, SEARCH_ROWS, SEARCH_TIMEOUT } from "./grid-helpers";
 
 const field = (page: Page) => page.getByTestId("search-input");
 const shownQuery = (page: Page) => page.locator(".grid-wrap");

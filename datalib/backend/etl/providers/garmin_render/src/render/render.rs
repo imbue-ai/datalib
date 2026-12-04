@@ -200,7 +200,7 @@ fn head(m_uuid: &str, source_id: &str, title: &str, created_at: Option<&str>) ->
         .plain("document_uuid", m_uuid)
         .plain("source_id", source_id)
         .plain("provider", Provider::Garmin)
-        .name("title", title)
+        .name("name", title)
         .text_if("created_at", created_at);
     let mut out = String::with_capacity(8 * 1024);
     out.push_str(&front.draw());

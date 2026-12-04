@@ -29,7 +29,6 @@
 // works and a filter that is a spelling test.
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import {
-  CATALOG,
   KIND_LABELS,
   entryKey,
   filterCatalog,

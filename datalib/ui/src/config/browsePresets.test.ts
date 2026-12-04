@@ -24,7 +24,7 @@ describe("browseColumns", () => {
   it("shows the contents right after the row's kind and name", () => {
     const naming = [
       "kind",
-      "subject_ref",
+      "name_ref",
       "diff_status",
       "diff_changed_columns",
       "phone",
@@ -55,7 +55,7 @@ describe("browseColumns", () => {
   /// filed in last — never as the name of the row.
   it("browses an address book by who", () => {
     expect(browseColumns("contacts")).toEqual([
-      "subject_ref",
+      "name_ref",
       "phone",
       "email",
       "snippet",
@@ -125,13 +125,12 @@ describe("browseColumns", () => {
     }
   });
 
-  /// A chat's conversation is its subject, and nothing else repeats it:
-  /// no Document, no Contact beside the Subject.
-  it("names a chat once, by its subject", () => {
+  /// A chat is named once, in its Name, and nothing else repeats it: no
+  /// Contact beside the Name.
+  it("names a chat once, by its name", () => {
     for (const type of ["slack", "whatsapp", "signal", "email", "facebook", "linkedin"]) {
       const cols = browseColumns(type)!;
-      expect(cols).toContain("subject_ref");
-      expect(cols).not.toContain("document_ref");
+      expect(cols).toContain("name_ref");
       expect(cols).not.toContain("contact_ref");
     }
   });

@@ -29,6 +29,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels its older run; a dispatch runs alone.
+concurrency:
+  group: cuda-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: build libggml-cuda.so
@@ -44,14 +49,14 @@ jobs:
 
       # As the release's `cuda` job does, so the build is checked on a
       # runner whose SDKs are gone.
-      - uses: ./.github/actions/free-runner-disk
+      - uses: $/.github/actions/free-runner-disk
 
       # The contributor cache, as test.yml's PR runs use it
       # (.github/actions/prepare-bazel, whose disk and output-base steps
       # are for the devcontainer and do not apply on a bare runner).
       - name: Configure BuildBuddy remote cache
         env:
-          BUILDBUDDY_API_KEY: ${{ secrets.BUILD_BUDDY_API_KEY }}
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILD_BUDDY_API_KEY }}  # zizmor: ignore[secrets-outside-env] the contributor key, which every laptop and PR run holds (ci.md)
         run: |
           if [[ -n "${BUILDBUDDY_API_KEY:-}" ]]; then
             printf 'common --remote_header=x-buildbuddy-api-key=%s\nbuild --config=buildbuddy\n' \
@@ -129,7 +134,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/free-runner-disk
+      - uses: $/.github/actions/free-runner-disk
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

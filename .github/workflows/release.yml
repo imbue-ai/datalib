@@ -306,7 +306,9 @@ jobs:
       # `:bin` is `:dist` under the public names, the one list of what
       # ships; the stage step below copies it whole.
       - name: Build dist bins
-        run: bazel build //datalib/backend:bin -c opt --config=release --build_metadata=ROLE=CI ${{ matrix.bazel-config }}
+        env:
+          BAZEL_CONFIG: ${{ matrix.bazel-config }}
+        run: bazel build //datalib/backend:bin -c opt --config=release --build_metadata=ROLE=CI ${BAZEL_CONFIG}
 
       # musl legs only: refuse to publish anything that isn't fully
       # static. A regression here (say, a new crate sneaking in a
@@ -446,7 +448,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: ./.github/actions/free-runner-disk
+      - uses: $/.github/actions/free-runner-disk
 
       # No cache of any kind, as in `build`.
       - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
@@ -769,7 +771,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/free-runner-disk
+      - uses: $/.github/actions/free-runner-disk
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -890,7 +892,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/free-runner-disk
+      - uses: $/.github/actions/free-runner-disk
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -983,7 +985,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/free-runner-disk
+      - uses: $/.github/actions/free-runner-disk
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1067,7 +1069,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/free-runner-disk
+      - uses: $/.github/actions/free-runner-disk
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

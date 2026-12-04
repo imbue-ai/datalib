@@ -17,7 +17,7 @@ describe("the order control", () => {
       "Largest first",
       "Smallest first",
       "Author A to Z",
-      "Title A to Z",
+      "Name A to Z",
     ]);
     expect(sortChoices(null, false)[0]).toEqual({ label: "Newest first", sort: "" });
     expect(sortChoices(null, false).map((c) => c.label)).not.toContain("Best match");

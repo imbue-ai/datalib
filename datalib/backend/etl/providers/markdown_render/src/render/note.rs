@@ -93,7 +93,7 @@ pub fn render_note(
     let (properties, body) = split_properties(&note.text);
 
     let front = Front::new()
-        .name("title", &title)
+        .name("name", &title)
         .plain("provider", PROVIDER)
         .text("source_label", SOURCE_LABEL)
         .plain("document_uuid", &id.uuid)
