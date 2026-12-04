@@ -8,7 +8,7 @@ pub mod render;
 pub mod samples;
 pub mod types;
 
-pub use directory::emit_directory;
+pub use directory::{account_directory, emit_directory, Account, AccountIds};
 pub use render::{
     card_node, chip_handle, field_rows, people_node, render_all, render_into, ContactRenderProfile,
     FieldRow, RenderSummary, PEOPLE_RENDER_UNIT,

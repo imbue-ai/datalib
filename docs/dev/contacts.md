@@ -244,7 +244,7 @@ What each source writes:
 | SMS backup | the number; an MMS by the sender its `addrs` name (`type` 137), a group MMS's member included and the account's own number on one it sent, still shown as "Me"; a call by the other side's number | the number or numbers a text the account sent went to, as recipients; every number the account sent an MMS from (its `addrs` entry of `type` 137), as the account, tied to `me:self` |
 | address books | | a card's numbers and addresses, in the source contact |
 | LinkedIn | a message's sender, by `SENDER PROFILE URL`; the account's owner, by their primary address, on every post and comment | a connection's profile and email address, in the source contact |
-| Google Drive | a comment's author, by name; the account's own comments by its address, where the file names the account | a person chip in a Doc, by address |
+| Google Drive | a comment's author, by name; the account's own comments by its address, where the file names the account | a person chip in a Doc, by address; the account's address and name, on its card under `People`, marked as the account |
 | Facebook | a Messenger message's sender, by name; a deleted account by its conversation, where it is that conversation's only one; the account's owner, by name, on every post, album, comment, reaction and edit (a store with no profile knows them only as "Me", and gives none) | each Messenger reaction's; a friend's name, in the source contact |
 | Beeper | a Slack user by `slack:<team>/<user>`, read out of the bridge's Matrix id (the owner by the Slack user the room was bridged for); anyone else by a number or address the app lists for them (`participant_identifiers`); a Matrix id alone has no kind | each reaction's; the person's numbers, addresses and cached avatar, on their card under `People` |
 | calendar | an event's organizer, by address | each guest with an address, as a chip on the event's page |
@@ -953,11 +953,11 @@ marking a contact, or linking a handle to a marked one, changes the
 next search with no re-index. An index from before `account_handles`
 refuses `me` by name until its next sync. A source names its owner's
 handles on each document's own row, as people with the role `account`
-(`NormalizedChat::account_handles`, `RenderedDocument::name_account`;
+(`NormalizedChat::account_handles`;
 `chat-common::people::stand_in_account` for a source that shows its
 owner as "Me", which ties `me:self` to the account's address), or,
 where it lists its people under `People`, marks the owner's own card
-`account` (Slack, Discord, Beeper, GitHub, GitLab). `account_handles` is both, gathered
+`account` (Slack, Discord, Beeper, GitHub, GitLab, Google Drive). `account_handles` is both, gathered
 at each index pass. Which sources do, and what `me` cannot find, is
 [`searching.md`](../user/searching.md) §"`me`"; change it with them.
 

@@ -85,8 +85,13 @@ on text since deleted or rewritten.
 no address. The author's handle is `google:name/<the name>`, which the
 contacts app can link to a person. The account's own comments use its
 address, where the file names the account among its owners, last editor
-or sharer. Each author with a handle is a source contact of the Doc:
-the names they showed, how many messages they wrote, and when.
+or sharer.
+
+**The account.** The account is one card under the source's `People`,
+with its address and display name, marked as the account, which is how
+search reads that address as `me`. Any file may name the account, so
+the card reads every listing entry, and a Doc's own row does not name
+it.
 
 **A Doc whose text is lost.** When the store no longer holds a capture's
 native JSON, or it will not unpack, the Doc still renders its title and

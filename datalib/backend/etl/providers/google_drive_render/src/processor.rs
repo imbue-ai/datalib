@@ -6,6 +6,11 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
+use datalib_etl_contact_common::{
+    account_directory, emit_directory, Account, AccountIds, ContactRenderProfile,
+    PEOPLE_RENDER_UNIT,
+};
+use datalib_etl_google_drive::ingest::schema_raw::FILES;
 use datalib_etl_google_drive::ingest::{db_path_for, RawDb};
 use datalib_etl_google_drive_config::GoogleDriveRenderConfig;
 use datalib_etl_render::inputs::{Inputs, RenderUnit};
@@ -75,6 +80,34 @@ impl SourceRender for GoogleDriveRender {
 const FOLDERS_RENDER_UNIT: &str = "folders";
 const FOLDERS_READ: &[&str] = &["folders", "drives", "file_parents", "files", "captures"];
 
+/// The account's card under the source's `People`. Any file may name
+/// the account, so the card reads every listing entry.
+fn emit_people(ctx: &RenderCtx<'_>, account: Option<&Account>) -> Result<()> {
+    emit_directory(
+        ctx,
+        &Containers {
+            render_unit_key: PEOPLE_RENDER_UNIT,
+            reads: &[FILES],
+            provider: Provider::GoogleDrive,
+            source_label: SOURCE_LABEL,
+            render_version: RENDER_VERSION,
+        },
+        &ContactRenderProfile {
+            provider: Provider::GoogleDrive,
+            source_label: SOURCE_LABEL.to_string(),
+            contact_kind: datalib_etl_contact_common::kinds::CONTACT,
+            contact_entity_kind: ids::KIND_USER,
+            render_version: RENDER_VERSION,
+        },
+        || {
+            Ok(account_directory(account, ctx.name, |handle| AccountIds {
+                people: ids::people(ctx.name).uuid,
+                card: ids::user(ctx.name, handle.as_str()).uuid,
+            }))
+        },
+    )
+}
+
 async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<String> {
     let head = db.pin().map(|p| p.commit().to_string());
     let listing = store::load(db, ctx.raw_range()).await?;
@@ -97,6 +130,7 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<
         },
         || Ok(listing.places.containers(ctx.name, &listing.rendered_docs)),
     )?;
+    emit_people(ctx, listing.account.as_ref())?;
     for (file_id, capture) in work {
         ctx.progress.inc(1);
         let native = store::native(db, &capture).await?;

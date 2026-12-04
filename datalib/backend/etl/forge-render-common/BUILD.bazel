@@ -12,7 +12,6 @@ rust_library(
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
     deps = [
-        "//datalib/backend/contact_schema:datalib_contact_schema",
         "//datalib/backend/etl/contact-common:datalib_etl_contact_common",
         "//datalib/backend/etl/forge-ingest-common:datalib_etl_forge_ingest_common",
         "//datalib/backend/blob_store:datalib_blob_store",

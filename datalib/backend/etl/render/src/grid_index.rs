@@ -1460,29 +1460,6 @@ pub struct RenderedDocument {
     pub problems: Vec<datalib_schema::problems::ProblemRow>,
 }
 
-impl RenderedDocument {
-    /// Says on the document's own row that the account holding it goes by
-    /// `handles`, which is how the index reads them as `me` and as one
-    /// person in this source.
-    pub fn name_account(&mut self, handles: &[datalib_handle::Handle]) -> Result<()> {
-        if handles.is_empty() {
-            return Ok(());
-        }
-        let row = self
-            .rows
-            .iter_mut()
-            .find(|r| r.uuid == self.document_uuid)
-            .with_context(|| {
-                format!(
-                    "document {} has no row of its own to name its account on",
-                    self.document_uuid
-                )
-            })?;
-        row.add_people(account_people(handles))
-            .map_err(anyhow::Error::msg)
-    }
-}
-
 /// The handles the account holding a document goes by, as its own row's
 /// people.
 pub fn account_people(
